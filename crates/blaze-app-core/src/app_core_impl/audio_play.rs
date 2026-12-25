@@ -1,0 +1,530 @@
+//! **A playing track** (task #179, audio plan §8.1): `P` on an audio item starts an
+//! [`AudioSession`](crate::audio_session::AudioSession), and the session's commands become the
+//! shell's audio effects.
+//!
+//! The track opens with `StartAudio`; pause, resume, seek, mute and stop are the effects films
+//! use, with the same session id, and the engine's clock samples come back through
+//! [`video_audio_clock`](AppCore::video_audio_clock), which routes a sample for this session
+//! here. A track never touches the video session, the decode pool or the animation machinery.
+
+use super::*;
+use crate::audio_session::{AudioSession, Command, Intent, Report, State};
+use crate::video::{AudioClockSample, AudioClockState, VideoSessionId};
+
+/// How close a clock sample must be to a seek's target to count as its landing.
+const LANDED: Duration = Duration::from_millis(300);
+/// Left and Right step a track as they step a film: ±2 s, Shift ±10 s.
+const STEP: Duration = Duration::from_secs(2);
+const SHIFT_STEP: Duration = Duration::from_secs(10);
+
+/// `PB_AUDIO_TRACE=1`: one line per state change and key, beside the engine's own lines.
+fn trace(msg: impl FnOnce() -> String) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("PB_AUDIO_TRACE").is_ok_and(|v| v != "0")) {
+        eprintln!("[blaze-audio core] {}", msg());
+    }
+}
+
+/// The track being played.
+#[derive(Debug)]
+pub struct ActiveAudio {
+    pub item: usize,
+    input: blaze_decode::AudioInput,
+    pub session: AudioSession,
+    /// The session's clock epoch: `now` is passed to it as the time since this.
+    epoch: Instant,
+}
+
+impl AppCore {
+    fn audio_now(&self) -> Option<Duration> {
+        self.audio_play
+            .as_ref()
+            .map(|a| self.now.saturating_duration_since(a.epoch))
+    }
+
+    /// The track of the displayed item, if one is open.
+    pub(super) fn audio_here(&self) -> Option<&ActiveAudio> {
+        self.audio_play
+            .as_ref()
+            .filter(|a| Some(a.item) == self.displayed_item && a.session.state() != &State::Stopped)
+    }
+
+    /// `P` or Space on an audio item: play or pause it, replay it after its end, retry it after a
+    /// failure, or start it.
+    pub(super) fn audio_play_pause(&mut self, item: usize) {
+        let Some(now) = self.audio_now() else {
+            return self.start_audio(item);
+        };
+        let a = self
+            .audio_play
+            .as_mut()
+            .expect("audio_now said there is one");
+        trace(|| format!("P on {item}: track {} {:?}", a.item, a.session.state()));
+        if a.item != item {
+            return self.start_audio(item);
+        }
+        match a.session.state() {
+            State::Ended | State::Failed(_) => a.session.replay(now),
+            State::Stopped => return self.start_audio(item),
+            _ => a.session.toggle(now),
+        }
+        self.flush_audio();
+        self.draw();
+    }
+
+    fn start_audio(&mut self, item: usize) {
+        self.stop_playback();
+        let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
+            return; // slice 1: tracks on disk only
+        };
+        self.video_seq += 1;
+        let id = VideoSessionId(self.video_seq);
+        let session = AudioSession::open(id, Duration::ZERO, Intent::Play, Duration::ZERO);
+        self.audio_play = Some(ActiveAudio {
+            item,
+            input: blaze_decode::AudioInput::file(path),
+            session,
+            epoch: self.now,
+        });
+        self.anim_hint_shown_for = Some(item); // engaged: the play hint is done
+        self.flush_audio();
+        self.update_video_progress();
+        self.draw();
+    }
+
+    /// Stop the track, if one plays: leaving the item, a new source, quitting.
+    pub(super) fn stop_audio(&mut self) {
+        if let Some(a) = self.audio_play.as_mut() {
+            a.session.stop();
+            self.flush_audio();
+            self.audio_play = None;
+            self.update_video_progress();
+        }
+    }
+
+    /// Turn the session's commands into the shell's effects.
+    fn flush_audio(&mut self) {
+        let muted = self.effective_mute();
+        let gain = if muted { 0.0 } else { self.movie_gain() };
+        let Some(a) = self.audio_play.as_mut() else {
+            return;
+        };
+        for c in a.session.take_commands() {
+            self.effects.push(match c {
+                Command::Open { at, .. } => contract::CoreEffect::StartAudio {
+                    session_id: a.session.id(),
+                    input: a.input.clone(),
+                    muted,
+                    gain,
+                    start: at,
+                },
+                Command::Start => contract::CoreEffect::ResumeVideoAudio,
+                Command::Pause => contract::CoreEffect::PauseVideoAudio,
+                Command::Seek { to, .. } => contract::CoreEffect::SeekVideoAudio { position: to },
+                Command::Close => contract::CoreEffect::StopVideoAudio,
+            });
+        }
+    }
+
+    /// A clock sample for the track's session, as the session's reports. `false`: not this
+    /// session's, so the film path should have it.
+    pub(super) fn audio_clock(&mut self, sample: AudioClockSample) -> bool {
+        let Some(now) = self.audio_now() else {
+            return false;
+        };
+        let a = self
+            .audio_play
+            .as_mut()
+            .expect("audio_now said there is one");
+        if sample.session_id != a.session.id() {
+            return false;
+        }
+        let id = sample.session_id;
+        let s = &mut a.session;
+        let before = s.state().clone();
+        match sample.state {
+            AudioClockState::Opening => {}
+            AudioClockState::Playing | AudioClockState::Paused => {
+                match s.state() {
+                    State::Opening => {
+                        let generation = s.generation();
+                        s.report(
+                            id,
+                            Report::Prerolled {
+                                generation,
+                                queued: true,
+                                finished: false,
+                            },
+                            now,
+                        );
+                    }
+                    State::Seeking => {
+                        let target = s.position();
+                        let near = sample.position.abs_diff(target) <= LANDED;
+                        if near {
+                            let generation = s.generation();
+                            s.report(
+                                id,
+                                Report::SeekLanded {
+                                    generation,
+                                    queued: true,
+                                },
+                                now,
+                            );
+                        }
+                    }
+                    State::Buffering if sample.state == AudioClockState::Playing => {
+                        s.report(id, Report::Refilled, now);
+                    }
+                    _ => {}
+                }
+                s.report(
+                    id,
+                    Report::Heard {
+                        position: sample.position,
+                    },
+                    now,
+                );
+            }
+            AudioClockState::Buffering => s.report(id, Report::Underrun, now),
+            AudioClockState::Ended => {
+                s.report(
+                    id,
+                    Report::Heard {
+                        position: sample.position,
+                    },
+                    now,
+                );
+                s.report(id, Report::DecoderFinished, now);
+                s.report(id, Report::Drained, now);
+            }
+            AudioClockState::Failed | AudioClockState::Absent => s.report(
+                id,
+                Report::Error {
+                    reason: "Can't play this file".into(),
+                },
+                now,
+            ),
+        }
+        let after = s.state().clone();
+        self.flush_audio();
+        if before != after {
+            trace(|| {
+                format!(
+                    "{before:?} -> {after:?} on {:?} {:?}",
+                    sample.state, sample.position
+                )
+            });
+            if let State::Failed(why) = &after {
+                self.show_toast(why);
+            }
+            self.update_video_progress();
+            self.draw();
+        }
+        true
+    }
+
+    /// The engine read the track's length from its open.
+    pub fn audio_track_duration(&mut self, session_id: u64, duration: Option<Duration>) {
+        if let Some(a) = self.audio_play.as_mut() {
+            if a.session.id().0 == session_id && a.session.duration() != duration {
+                a.session.set_duration(duration);
+                self.update_video_progress();
+            }
+        }
+    }
+
+    /// Per tick: stop a track whose item is no longer on screen, and run the session's timers.
+    pub(super) fn poll_audio(&mut self) {
+        let Some(now) = self.audio_now() else {
+            return;
+        };
+        let gone = self
+            .audio_play
+            .as_ref()
+            .is_some_and(|a| self.target_item.is_some_and(|t| t != a.item));
+        if gone {
+            trace(|| format!("left the track for {:?}", self.target_item));
+            return self.stop_audio();
+        }
+        let a = self
+            .audio_play
+            .as_mut()
+            .expect("audio_now said there is one");
+        let before = a.session.state().clone();
+        a.session.tick(now);
+        let after = a.session.state().clone();
+        self.flush_audio();
+        if before != after {
+            if let State::Failed(why) = &after {
+                self.show_toast(why);
+            }
+            self.update_video_progress();
+            self.draw();
+        }
+    }
+
+    /// While a track is open, wake to take the engine's clock: a track has no frames to
+    /// wake the loop, and without this the end (or a failure) would go unnoticed until the
+    /// next key, which would then act on a stale state. Quicker while opening or seeking.
+    pub(super) fn audio_wake(&self, now: Instant) -> Option<Instant> {
+        let a = self.audio_play.as_ref()?;
+        match a.session.state() {
+            State::Opening | State::Seeking => Some(now + Duration::from_millis(20)),
+            s if s.is_live() => Some(now + Duration::from_millis(250)),
+            _ => None,
+        }
+    }
+
+    /// Whether the displayed track's clock runs (it holds a slideshow and drives repaints).
+    pub(super) fn audio_playing(&self) -> bool {
+        self.audio_here().is_some_and(|a| a.session.is_playing())
+    }
+
+    /// Whether a track is engaged (not ended, failed or stopped): Space and the arrows act on
+    /// it, and a slideshow waits.
+    pub(super) fn audio_engaged(&self) -> bool {
+        self.audio_here()
+            .is_some_and(|a| a.session.state().is_live())
+    }
+
+    /// Left/Right on a playing track: ±2 s, Shift ±10 s. `false` if there is no track here.
+    pub(super) fn audio_seek(&mut self, back: bool) -> bool {
+        let step = if self.mods.shift { SHIFT_STEP } else { STEP };
+        let Some(now) = self.audio_now() else {
+            return false;
+        };
+        if self.audio_here().is_none() {
+            return false;
+        }
+        let a = self
+            .audio_play
+            .as_mut()
+            .expect("audio_here said there is one");
+        let base = a.session.position();
+        let target = if back {
+            base.saturating_sub(step)
+        } else {
+            base.saturating_add(step)
+        };
+        a.session.seek(target, now);
+        self.flush_audio();
+        self.arm_video_line_flash();
+        self.update_video_progress();
+        true
+    }
+
+    /// A click or drag on the bar: `frac` of the track's length.
+    pub(super) fn audio_seek_fraction(&mut self, frac: f32) -> bool {
+        let Some(now) = self.audio_now() else {
+            return false;
+        };
+        let Some(d) = self.audio_here().and_then(|a| a.session.duration()) else {
+            return self.audio_here().is_some(); // no length, no bar to click
+        };
+        let a = self
+            .audio_play
+            .as_mut()
+            .expect("audio_here said there is one");
+        a.session.seek(d.mul_f32(frac.clamp(0.0, 1.0)), now);
+        self.flush_audio();
+        self.update_video_progress();
+        true
+    }
+
+    /// The info line's playback row for the displayed track.
+    pub(super) fn audio_progress_row(&self) -> Option<hud::ProgressRow> {
+        let a = self.audio_here()?;
+        if matches!(a.session.state(), State::Failed(_)) {
+            return None;
+        }
+        let duration = a.session.duration();
+        let pos = duration.map_or(a.session.position(), |d| a.session.position().min(d));
+        let (total, fraction) = match duration {
+            Some(d) if !d.is_zero() => (
+                Some(crate::video::format_video_duration(d)),
+                (pos.as_secs_f32() / d.as_secs_f32()).clamp(0.0, 1.0),
+            ),
+            _ => (None, 0.0),
+        };
+        Some(hud::ProgressRow {
+            elapsed: crate::video::format_video_duration(pos),
+            total,
+            fraction,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_core_impl::test_support::test_core;
+
+    fn song_core() -> (AppCore, crate::audio::Forced) {
+        let on = crate::audio::force(true);
+        let mut core = test_core();
+        let dir = std::env::temp_dir().join(format!("blaze-audio-play-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("song.flac");
+        std::fs::write(&song, b"fLaC").unwrap();
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(vec![song]));
+        core.displayed_item = Some(0);
+        core.target_item = Some(0);
+        (core, on)
+    }
+
+    fn sample(id: VideoSessionId, state: AudioClockState, secs: f64) -> AudioClockSample {
+        AudioClockSample {
+            session_id: id,
+            state,
+            position: Duration::from_secs_f64(secs),
+            sampled_at_monotonic: Duration::ZERO,
+            output_latency: None,
+        }
+    }
+
+    fn has(fx: &[contract::CoreEffect], f: impl Fn(&contract::CoreEffect) -> bool) -> bool {
+        fx.iter().any(f)
+    }
+
+    fn effects(core: &mut AppCore) -> Vec<contract::CoreEffect> {
+        std::mem::take(&mut core.effects)
+    }
+
+    #[test]
+    fn p_on_a_song_starts_it_and_the_engine_drives_it_to_the_end() {
+        let (mut core, _on) = song_core();
+        assert!(core.item_is_audio(0));
+        core.toggle_play_pause();
+        let fx = effects(&mut core);
+        let id = match fx
+            .iter()
+            .find(|e| matches!(e, contract::CoreEffect::StartAudio { .. }))
+        {
+            Some(contract::CoreEffect::StartAudio {
+                session_id, start, ..
+            }) => {
+                assert_eq!(*start, Duration::ZERO);
+                *session_id
+            }
+            _ => panic!("no StartAudio in {fx:?}"),
+        };
+        assert!(core.space_toggles_video(), "Space acts on the song");
+        core.audio_track_duration(id.0, Some(Duration::from_secs(30)));
+        // The engine prerolled: the session starts it.
+        core.video_audio_clock(sample(id, AudioClockState::Paused, 0.0));
+        assert!(has(&effects(&mut core), |e| matches!(
+            e,
+            contract::CoreEffect::ResumeVideoAudio
+        )));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 12.0));
+        assert!(core.video_playing(), "the clock runs");
+        let row = core.video_progress_row().expect("the bar");
+        assert_eq!(
+            (row.elapsed.as_str(), row.total.as_deref()),
+            ("0:12", Some("0:30"))
+        );
+        // Space pauses.
+        core.nav_press(BlazeKey::Space, Action::Next);
+        assert!(has(&effects(&mut core), |e| matches!(
+            e,
+            contract::CoreEffect::PauseVideoAudio
+        )));
+        assert!(!core.video_playing());
+        core.toggle_play_pause();
+        assert!(has(&effects(&mut core), |e| matches!(
+            e,
+            contract::CoreEffect::ResumeVideoAudio
+        )));
+        // The last sample heard.
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 30.0));
+        assert!(!core.video_playing());
+        assert!(!core.space_toggles_video(), "Space goes on after the end");
+        // P replays from the start.
+        core.toggle_play_pause();
+        assert!(effects(&mut core).iter().any(|e| matches!(
+            e,
+            contract::CoreEffect::StartAudio { start, .. } if *start == Duration::ZERO
+        )));
+    }
+
+    #[test]
+    fn a_seek_lands_when_the_clock_reaches_its_target() {
+        let (mut core, _on) = song_core();
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.audio_track_duration(id.0, Some(Duration::from_secs(60)));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 10.0));
+        effects(&mut core);
+        assert!(core.audio_seek(false));
+        assert!(has(
+            &effects(&mut core),
+            |e| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if *position == Duration::from_secs(12))
+        ));
+        // A straggler from before the seek doesn't land it.
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 10.1));
+        assert_eq!(
+            core.audio_play.as_ref().unwrap().session.state(),
+            &State::Seeking
+        );
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 12.0));
+        assert_eq!(
+            core.audio_play.as_ref().unwrap().session.state(),
+            &State::Playing
+        );
+        // The bar takes a click.
+        assert!(core.audio_seek_fraction(0.5));
+        assert!(has(
+            &effects(&mut core),
+            |e| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if *position == Duration::from_secs(30))
+        ));
+    }
+
+    #[test]
+    fn leaving_the_song_stops_it_and_late_samples_are_ignored() {
+        let (mut core, _on) = song_core();
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        effects(&mut core);
+        core.target_item = Some(1);
+        core.poll_audio();
+        assert!(core.audio_play.is_none());
+        assert!(has(&effects(&mut core), |e| matches!(
+            e,
+            contract::CoreEffect::StopVideoAudio
+        )));
+        core.video_audio_clock(sample(id, AudioClockState::Failed, 0.0));
+        assert!(effects(&mut core).is_empty(), "nothing from a gone session");
+    }
+
+    /// Nothing else wakes the loop for a track, so the session must, until it ends.
+    #[test]
+    fn an_open_track_keeps_the_loop_awake_until_it_ends() {
+        let (mut core, _on) = song_core();
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        let now = core.now;
+        assert!(core
+            .audio_wake(now)
+            .is_some_and(|w| w <= now + Duration::from_millis(20)));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 1.0));
+        assert!(core
+            .audio_wake(now)
+            .is_some_and(|w| w <= now + Duration::from_millis(250)));
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 9.0));
+        assert_eq!(core.audio_wake(now), None);
+    }
+
+    #[test]
+    fn a_failed_open_says_so() {
+        let (mut core, _on) = song_core();
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.video_audio_clock(sample(id, AudioClockState::Failed, 0.0));
+        assert!(matches!(
+            core.audio_play.as_ref().unwrap().session.state(),
+            State::Failed(_)
+        ));
+        assert!(core.video_progress_row().is_none());
+    }
+}

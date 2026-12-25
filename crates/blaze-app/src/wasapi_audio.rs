@@ -79,6 +79,35 @@ const ST_OPENING: u8 = 0;
 const ST_PLAYING: u8 = 1;
 const ST_PAUSED: u8 = 2;
 const ST_FAILED: u8 = 3;
+/// A track (task #179) whose last sample has been heard.
+const ST_ENDED: u8 = 4;
+
+/// What the engine plays: a film's audio, or a track on the restricted input (task #179).
+#[derive(Clone)]
+enum EngineInput {
+    Video(VideoInput),
+    /// A track, and where to start it.
+    #[cfg(feature = "ffprobe")]
+    Track(blaze_decode::AudioInput, Duration),
+}
+
+impl EngineInput {
+    fn is_track(&self) -> bool {
+        match self {
+            EngineInput::Video(_) => false,
+            #[cfg(feature = "ffprobe")]
+            EngineInput::Track(..) => true,
+        }
+    }
+
+    fn start(&self) -> Duration {
+        match self {
+            EngineInput::Video(_) => Duration::ZERO,
+            #[cfg(feature = "ffprobe")]
+            EngineInput::Track(_, at) => *at,
+        }
+    }
+}
 
 struct Shared {
     /// One of the `ST_*` constants.
@@ -98,6 +127,8 @@ struct Shared {
     /// only ever has one switch in flight.
     switch_done: AtomicU64,
     switch_ok: AtomicBool,
+    /// A track's length from its open, in nanoseconds; 0 = unknown (task #179).
+    duration_nanos: AtomicU64,
 }
 
 impl Shared {
@@ -158,6 +189,42 @@ impl WasapiAudio {
             Some(blaze_decode::TrackLocator::MfStream(i)) => Some((-1, i64::from(*i))),
             _ => None,
         };
+        Self::spawn(
+            EngineInput::Video(input.clone()),
+            session_id,
+            gain,
+            night_mode,
+            initial,
+        )
+    }
+
+    /// A **track** (task #179): opened only on the restricted input, never by Media
+    /// Foundation (which would read the file by name), paused and prerolled. Unlike a film's
+    /// audio, the clock stops at the last real sample, and the engine reports Ended once that
+    /// is heard, or Failed if the decoder broke off.
+    #[cfg(feature = "ffprobe")]
+    pub fn open_track(
+        input: &blaze_decode::AudioInput,
+        session_id: VideoSessionId,
+        gain: f32,
+        start: Duration,
+    ) -> Option<WasapiAudio> {
+        Self::spawn(
+            EngineInput::Track(input.clone(), start),
+            session_id,
+            gain,
+            false,
+            None,
+        )
+    }
+
+    fn spawn(
+        input: EngineInput,
+        session_id: VideoSessionId,
+        gain: f32,
+        night_mode: bool,
+        initial: Option<(i64, i64)>,
+    ) -> Option<WasapiAudio> {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared {
             state: AtomicU8::new(ST_OPENING),
@@ -166,9 +233,9 @@ impl WasapiAudio {
             active_mf: AtomicI64::new(-1),
             switch_done: AtomicU64::new(0),
             switch_ok: AtomicBool::new(false),
+            duration_nanos: AtomicU64::new(0),
         });
         let thread_shared = shared.clone();
-        let input = input.clone();
         std::thread::Builder::new()
             .name("blaze-video-audio".into())
             .spawn(move || {
@@ -245,12 +312,19 @@ impl WasapiAudio {
         self.shared.active_mf.load(Ordering::Acquire)
     }
 
+    /// A track's length, once its decoder has opened (task #179).
+    pub fn duration(&self) -> Option<Duration> {
+        let n = self.shared.duration_nanos.load(Ordering::Acquire);
+        (n > 0).then(|| Duration::from_nanos(n))
+    }
+
     /// The current clock sample (lock-free reads). The core drops stale session ids.
     pub fn sample(&self) -> Option<AudioClockSample> {
         let state = match self.shared.state.load(Ordering::Acquire) {
             ST_PLAYING => AudioClockState::Playing,
             ST_PAUSED => AudioClockState::Paused,
             ST_FAILED => AudioClockState::Failed,
+            ST_ENDED => AudioClockState::Ended,
             _ => AudioClockState::Opening,
         };
         Some(AudioClockSample {
@@ -375,7 +449,19 @@ struct PendingOpen {
 /// refuses, and its R10 policy picks the *authored default* track rather than the
 /// first stream), MF as the fallback for containers the trimmed demuxer list
 /// can't open. `mf_rate` is the resample target the MF decoder needs.
-fn open_default_decoder(input: &VideoInput, mf_rate: u32) -> Result<AudioDecoder, String> {
+fn open_default_decoder(input: &EngineInput, mf_rate: u32) -> Result<AudioDecoder, String> {
+    // One arm without `ffprobe`.
+    #[allow(clippy::infallible_destructuring_match)]
+    let input = match input {
+        EngineInput::Video(v) => v,
+        // A track: the restricted input or nothing (audio plan §5.4).
+        #[cfg(feature = "ffprobe")]
+        EngineInput::Track(t, _) => {
+            return FfAudioDecoder::open_audio(t, u16::MAX)
+                .map(|d| AudioDecoder::Ff(Box::new(d)))
+                .map_err(|e| e.to_string())
+        }
+    };
     #[cfg(feature = "ffprobe")]
     match FfAudioDecoder::open(input) {
         Ok(d) if d.rate() > 0 && d.channels() > 0 => return Ok(AudioDecoder::Ff(Box::new(d))),
@@ -631,7 +717,7 @@ unsafe fn mix_rate(device: &IMMDevice) -> Result<u32, String> {
 /// Build + run the render engine to completion (returns on Stop / channel
 /// disconnect / a fatal error). All WASAPI + decoder objects are thread-local.
 fn run_engine(
-    input: &VideoInput,
+    input: &EngineInput,
     mut gain: f32,
     night_mode: bool,
     initial: Option<(i64, i64)>,
@@ -649,10 +735,10 @@ fn run_engine(
         let mf_rate = mix_rate(&device)?;
 
         // 2. Open the poster pick directly. A different part can lack it.
-        let decoder = match initial {
-            Some((ff, mf)) => open_track_decoder(input, mf_rate, ff, mf)
+        let decoder = match (initial, input) {
+            (Some((ff, mf)), EngineInput::Video(v)) => open_track_decoder(v, mf_rate, ff, mf)
                 .or_else(|_| open_default_decoder(input, mf_rate))?,
-            None => open_default_decoder(input, mf_rate)?,
+            _ => open_default_decoder(input, mf_rate)?,
         };
         shared.set_active(decoder.active());
 
@@ -688,11 +774,27 @@ fn run_engine(
             frames_since_base: 0,
             eos: false,
             underruns: 0,
+            track: input.is_track(),
+            real_frames: 0,
+            failure: None,
         };
+        #[cfg(feature = "ffprobe")]
+        if let AudioDecoder::Ff(d) = &engine.decoder {
+            if let Some(len) = d.facts().and_then(|f| f.duration) {
+                shared
+                    .duration_nanos
+                    .store(len.as_nanos() as u64, Ordering::Release);
+            }
+        }
+        // A track replayed from a point (a seek after its end) starts there.
+        let start = input.start();
+        if !start.is_zero() {
+            engine.reseek(start)?;
+        }
 
         // 4. Preroll one full buffer while stopped, then report Paused (ready).
         engine.fill(&sink, gain)?;
-        shared.set_position(Duration::ZERO);
+        shared.set_position(start);
         shared.set_state(ST_PAUSED);
 
         // 5. Command + render loop.
@@ -748,6 +850,10 @@ fn run_engine(
                         let seek_wall = t_seek.map(|t| t.elapsed());
                         engine.fill(&sink, gain)?; // preroll at the new position
                         shared.set_position(pos);
+                        if engine.track {
+                            // Out of Ended, if it was there.
+                            shared.set_state(if was_playing { ST_PLAYING } else { ST_PAUSED });
+                        }
                         if was_playing {
                             sink.client.Start().map_err(w)?;
                             playing = true;
@@ -770,6 +876,11 @@ fn run_engine(
                     // AND froze the master clock the video follows (owner-hit:
                     // jerky playback after every switch). The commit below re-aims
                     // at a FRESH playhead for the same reason.
+                    Ok(Cmd::SetTrack { seq, .. }) if engine.track => {
+                        // A track has one audio stream to play.
+                        shared.switch_ok.store(false, Ordering::Release);
+                        shared.switch_done.store(seq, Ordering::Release);
+                    }
                     Ok(Cmd::SetTrack { ff, mf, seq }) => {
                         // Supersede an older in-flight open: the shell only ever
                         // tracks its newest ask. Dropping the receiver makes the
@@ -780,7 +891,11 @@ fn run_engine(
                         }
                         atrace(|| format!("switch asked: ff={ff} mf={mf} (seq {seq})"));
                         let (tx, rx) = std::sync::mpsc::channel();
-                        let worker_input = input.clone();
+                        let worker_input = match input {
+                            EngineInput::Video(v) => v.clone(),
+                            #[cfg(feature = "ffprobe")]
+                            EngineInput::Track(..) => continue,
+                        };
                         let spawned = std::thread::Builder::new()
                             .name("blaze-audio-switch".into())
                             .spawn(move || {
@@ -963,6 +1078,14 @@ struct Engine {
     /// Fills that came up short of the available space with the decoder still
     /// live — the decoder not keeping real-time. Diagnostic (`PB_AUDIO_TRACE`).
     underruns: u64,
+    /// Playing a track (task #179): the clock stops at the last real sample, and the end
+    /// and errors are reported.
+    track: bool,
+    /// Frames of real audio (not the zeros after the end) written since `base_position`.
+    real_frames: u64,
+    /// A track's decoder broke off with this error: reported as Failed once what was
+    /// queued has been heard, apart from a clean end.
+    failure: Option<String>,
 }
 
 impl Engine {
@@ -1004,7 +1127,15 @@ impl Engine {
                             break;
                         }
                     }
-                    Ok(None) | Err(_) => {
+                    Ok(None) => {
+                        self.eos = true;
+                        break;
+                    }
+                    Err(e) => {
+                        if self.track {
+                            atrace(|| format!("track decoder error: {e}"));
+                            self.failure = Some(e);
+                        }
                         self.eos = true;
                         break;
                     }
@@ -1020,6 +1151,7 @@ impl Engine {
             }
             self.pending_pos += take;
         }
+        self.real_frames += u64::from(produced);
         // Zero any remainder (EOS/underrun) so the endpoint never repeats stale data.
         if produced < avail {
             zero_frames(sink, ptr, produced, avail - produced);
@@ -1049,6 +1181,8 @@ impl Engine {
         self.pending_pos = 0;
         self.base_position = pos;
         self.frames_since_base = 0;
+        self.real_frames = 0;
+        self.failure = None;
         self.eos = false;
         Ok(())
     }
@@ -1064,20 +1198,38 @@ impl Engine {
         self.pending_pos = 0;
         self.base_position = at;
         self.frames_since_base = 0;
+        self.real_frames = 0;
         self.eos = false;
     }
 
     /// The media position right now: base + (written − still-queued) / rate.
     fn playhead(&self, sink: &Sink) -> Duration {
         let padding = unsafe { sink.client.GetCurrentPadding() }.unwrap_or(0);
-        let rendered = self.frames_since_base.saturating_sub(padding as u64);
+        let mut rendered = self.frames_since_base.saturating_sub(padding as u64);
+        if self.track {
+            // A track's clock stops at its last sample; the zeros after it aren't the track.
+            rendered = rendered.min(self.real_frames);
+        }
         self.base_position
             + Duration::from_secs_f64(rendered as f64 / sink.fmt.sample_rate.max(1) as f64)
     }
 
-    /// Publish the media position.
+    /// Publish the media position, and for a track the end once its last sample is heard.
     fn publish_clock(&self, sink: &Sink, shared: &Arc<Shared>) {
         shared.set_position(self.playhead(sink));
+        if self.track && self.eos && shared.state.load(Ordering::Acquire) == ST_PLAYING {
+            let padding = unsafe { sink.client.GetCurrentPadding() }.unwrap_or(0);
+            let heard = self.frames_since_base.saturating_sub(padding as u64);
+            if heard >= self.real_frames {
+                if let Some(e) = &self.failure {
+                    eprintln!("track playback stopped: {e}");
+                    shared.set_state(ST_FAILED);
+                } else {
+                    atrace(|| format!("track ended: {} frames heard", self.real_frames));
+                    shared.set_state(ST_ENDED);
+                }
+            }
+        }
     }
 }
 

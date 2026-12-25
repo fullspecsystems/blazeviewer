@@ -1026,6 +1026,8 @@ pub struct AppCore {
     /// the shell's `AVPlayer` (task 79.9). Entirely separate from `playback`
     /// (animations retain frames; video is forward-only with constant memory).
     pub video: Option<crate::video_native::ActiveVideoBackend>,
+    /// The track playing (task #179): its own session, apart from `video`.
+    pub audio_play: Option<crate::app_core_impl::audio_play::ActiveAudio>,
     /// Last audible movie level, 1–100. Shared across movies for this launch only.
     pub movie_volume: u8,
     /// Last measured by the shell. Only used while the movie bar is visible.

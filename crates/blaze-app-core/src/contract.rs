@@ -669,6 +669,18 @@ pub enum CoreEffect {
         session_id: crate::video::VideoSessionId,
         muted: bool,
     },
+    /// Open a **track** for playback (task #179, audio plan §8.1): paused and prerolled at
+    /// `start`, on the restricted input only. Pause, resume, seek, mute and stop are the
+    /// video-audio effects below, with the same session id, and the clock comes back through
+    /// `AppCore::video_audio_clock`; the length through `AppCore::audio_track_duration`.
+    /// `gain` is the movie volume, already 0 when `muted`.
+    StartAudio {
+        session_id: crate::video::VideoSessionId,
+        input: blaze_decode::AudioInput,
+        muted: bool,
+        gain: f32,
+        start: std::time::Duration,
+    },
     /// Switch the playing video's audio to picker row `row` (task #99) — `A` / `Shift+A`.
     ///
     /// The core decides WHICH row and stops there: it cannot perform the switch. The player

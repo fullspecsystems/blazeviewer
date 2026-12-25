@@ -363,7 +363,7 @@ impl AppCore {
     /// `nav_press` (the keyboard) consults this; the menu's "Next image" always
     /// navigates.
     pub fn space_toggles_video(&self) -> bool {
-        self.media_session_id() != 0 && !self.slide_plays()
+        (self.media_session_id() != 0 || self.audio_engaged()) && !self.slide_plays()
     }
 
     /// `P` on a video item (task #79 phase 4): toggle the streaming session —
@@ -374,6 +374,9 @@ impl AppCore {
     /// the "start fresh" default still opens playback through `start_video_session`.
     pub fn video_play_pause(&mut self, item: usize) {
         use crate::video::VideoSessionState::*;
+        if self.item_is_audio(item) {
+            return self.audio_play_pause(item);
+        }
         let existing = self.video.as_ref().map(|v| (v.item(), v.state()));
         match existing {
             Some((playing_item, state)) if playing_item == item => match state {
@@ -1105,6 +1108,9 @@ impl AppCore {
     /// relative to the **desired** target so a held key scrubs the intent. Seeks
     /// audio alongside and surfaces the position feedback.
     pub fn video_seek(&mut self, back: bool) {
+        if self.audio_seek(back) {
+            return;
+        }
         let step = if self.mods.shift {
             Duration::from_secs(10)
         } else {
@@ -1208,6 +1214,9 @@ impl AppCore {
     /// decodes (a press and a release stay precise). `held`: the button is still
     /// down, so audio waits for the full settle instead of resuming between seeks.
     pub fn video_scrub_fraction(&mut self, frac: f32, preview: bool, held: bool) {
+        if self.audio_seek_fraction(frac) {
+            return;
+        }
         let Some(v) = self.session_ref() else {
             return; // macOS drives seeks through the native player (79.9 phase 3)
         };
@@ -1880,7 +1889,7 @@ impl AppCore {
     /// shared by the seek/step OSD and the pointer hover reveal. `true` when the
     /// flash path applies (native-line shells, chrome not Tab-hidden); the tick
     /// arm drops the line at the deadline.
-    fn arm_video_line_flash(&mut self) -> bool {
+    pub(super) fn arm_video_line_flash(&mut self) -> bool {
         // A Live Photo has no time line to flash (task #216).
         if !self.native_info
             || self.panels.hidden
@@ -2053,6 +2062,9 @@ impl AppCore {
     /// (task #79 phase 5). Routed to the active session, which uses it as the
     /// master clock while both sides play.
     pub fn video_audio_clock(&mut self, sample: crate::video::AudioClockSample) {
+        if self.audio_clock(sample) {
+            return; // the track's session (task #179)
+        }
         // Session backends only — on macOS the native `AVPlayer` is its own clock.
         let now = self.now;
         if let Some(v) = self.session_mut() {
@@ -2071,6 +2083,9 @@ impl AppCore {
     /// Public: the winit shell's egui info line (and later the macOS SwiftUI one)
     /// reads it to draw the `elapsed ▰▰▰▱▱ total` row natively.
     pub fn video_progress_row(&self) -> Option<hud::ProgressRow> {
+        if self.audio_here().is_some() {
+            return self.audio_progress_row();
+        }
         // Session backends only: the row is computed from the session's clock. On
         // macOS the SwiftUI info row reads the native `AVPlayer` directly (79.9
         // phase 5), so the core provides no progress there.
@@ -2246,6 +2261,7 @@ impl AppCore {
         self.video
             .as_ref()
             .is_some_and(|v| Some(v.item()) == self.displayed_item && v.is_playing())
+            || self.audio_playing()
     }
 
     /// Keep the info line's playback row in step with the session (task #79):

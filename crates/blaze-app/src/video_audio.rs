@@ -40,6 +40,17 @@ mod imp {
         ) -> Option<VideoAudio> {
             None
         }
+        pub fn open_track(
+            _input: &blaze_decode::AudioInput,
+            _session_id: VideoSessionId,
+            _gain: f32,
+            _start: std::time::Duration,
+        ) -> Option<VideoAudio> {
+            None
+        }
+        pub fn duration(&self) -> Option<std::time::Duration> {
+            None
+        }
         pub fn pause(&self) {}
         pub fn resume(&self) {}
         pub fn set_gain(&self, _gain: f32) {}
@@ -172,6 +183,23 @@ mod imp {
     }
 
     impl VideoAudio {
+        /// A track (task #179). The Linux engine for tracks (preroll, the end reported once
+        /// heard, no catch-up) is still to come in slice 1; until then a track fails to open,
+        /// which the session reports.
+        pub fn open_track(
+            _input: &blaze_decode::AudioInput,
+            _session_id: VideoSessionId,
+            _gain: f32,
+            _start: Duration,
+        ) -> Option<VideoAudio> {
+            None
+        }
+
+        /// A track's length (task #179); none until the Linux engine plays tracks.
+        pub fn duration(&self) -> Option<Duration> {
+            None
+        }
+
         /// Open the sound, **paused** (the core's `ResumeVideoAudio` starts it with the video
         /// preroll). The feeder opens the file, because that can take seconds on a slow share
         /// and this is the event loop. Without a track, a decoder or a sound server the clock
@@ -570,6 +598,31 @@ mod imp {
                 initial_track,
             )
             .map(VideoAudio)
+        }
+
+        /// A track (task #179), on the restricted input only, paused and prerolled. `None`
+        /// in a build without FFmpeg, which lists no audio files anyway.
+        pub fn open_track(
+            input: &blaze_decode::AudioInput,
+            session_id: VideoSessionId,
+            gain: f32,
+            start: std::time::Duration,
+        ) -> Option<VideoAudio> {
+            #[cfg(feature = "ffprobe")]
+            {
+                crate::wasapi_audio::WasapiAudio::open_track(input, session_id, gain, start)
+                    .map(VideoAudio)
+            }
+            #[cfg(not(feature = "ffprobe"))]
+            {
+                let _ = (input, session_id, gain, start);
+                None
+            }
+        }
+
+        /// A track's length, once the engine has opened it (task #179).
+        pub fn duration(&self) -> Option<std::time::Duration> {
+            self.0.duration()
         }
 
         /// Pause (session paused / rebuffering) — keeps the position.

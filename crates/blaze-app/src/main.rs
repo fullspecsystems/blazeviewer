@@ -1282,6 +1282,7 @@ impl App {
             selection: Default::default(),
             anim_stream: None,
             video: None,
+            audio_play: None,
             video_seq: 0,
             // The macOS FFmpeg dual-backend fallback session (inert on the winit shell).
             video_ffmpeg_fallback: None,
@@ -4339,6 +4340,31 @@ impl App {
                                 });
                         }
                     }
+                    // A track (task #179): the same audio front as a film's sound, on the
+                    // restricted input, paused and prerolled at `start`.
+                    contract::CoreEffect::StartAudio {
+                        session_id,
+                        input,
+                        muted: _,
+                        gain,
+                        start,
+                    } => {
+                        self.video_audio_ready = false; // fast sampling until it opens
+                        self.pending_audio_switch = None;
+                        self.audio_row_reported = -1;
+                        self.video_audio =
+                            video_audio::VideoAudio::open_track(&input, session_id, gain, start);
+                        if self.video_audio.is_none() {
+                            self.core
+                                .video_audio_clock(blaze_app_core::video::AudioClockSample {
+                                    session_id,
+                                    state: blaze_app_core::video::AudioClockState::Failed,
+                                    position: Duration::ZERO,
+                                    sampled_at_monotonic: Duration::ZERO,
+                                    output_latency: None,
+                                });
+                        }
+                    }
                     // Audio track selection (task #99): translate the row to the
                     // engine's currency and ask it to switch; the outcome comes back
                     // through the sample tick (`switch_result`) and only a confirmed
@@ -5790,6 +5816,11 @@ impl ApplicationHandler for App {
                         sample.state,
                         blaze_app_core::video::AudioClockState::Opening
                     );
+                    // A track's length, once its engine has opened it (task #179).
+                    if let Some(len) = va.duration() {
+                        self.core
+                            .audio_track_duration(sample.session_id.0, Some(len));
+                    }
                     self.core.video_audio_clock(sample);
                 }
                 // Audio track selection (task #99): pick up a finished switch, and keep

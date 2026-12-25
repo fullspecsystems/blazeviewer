@@ -205,6 +205,7 @@ pub mod text_cue;
 // The media-track catalog (task #98): the platform-neutral audio/subtitle track
 // description every backend produces. Pure data + pure maps.
 pub mod audio_input;
+pub use audio_input::{AudioFacts, AudioInput};
 pub mod chapters;
 pub mod movie_audio;
 #[cfg(any(feature = "ffprobe", test, feature = "fuzz-internals"))]

@@ -462,7 +462,7 @@ impl AppCore {
         let (raw_px, py) = self.pan_held();
         let mut px = raw_px;
         if raw_px != 0.0
-            && self.video.as_ref().is_some_and(|v| !v.is_live_photo())
+            && (self.video.as_ref().is_some_and(|v| !v.is_live_photo()) || self.audio_engaged())
             && !self.pannable_horizontally()
         {
             let due = self

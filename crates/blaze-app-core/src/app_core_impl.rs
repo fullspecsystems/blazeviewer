@@ -15,6 +15,7 @@
 mod animation;
 mod archive_open;
 mod arrows;
+pub mod audio_play;
 mod audio_tracks;
 mod background;
 mod batch;
@@ -423,6 +424,7 @@ impl AppCore {
             selection: Default::default(),
             anim_stream: None,
             video: None,
+            audio_play: None,
             movie_volume: 100,
             movie_bar: None,
             video_seq: 0,
@@ -1650,6 +1652,7 @@ impl AppCore {
         // position pill's second in step.
         self.start_pending_disc_title();
         self.poll_video();
+        self.poll_audio();
         self.update_video_progress();
 
         // 1c. Pick up a finished off-thread text scan (OCR + QR, task #45): cache it,
@@ -1741,6 +1744,7 @@ impl AppCore {
                     | crate::video::VideoSessionState::Stopped
             )
         }) || self.live_session_shown()
+            || self.audio_engaged()
             || self.live_reland.is_some()
             || self.live_revert_at.is_some()
             || self.playback.as_ref().is_some_and(|pb| {
@@ -2245,6 +2249,7 @@ impl AppCore {
             self.library_news_wake(),
             self.library_change_wake(),
             self.passing_wake(),
+            self.audio_wake(now),
         ]
         .into_iter()
         .flatten()

@@ -30,6 +30,7 @@ impl AppCore {
             _ => return None,
         };
         let taken = self.displayed_movie().is_some()
+            || self.audio_engaged()
             || self.arrows_turn_a_model()
             || self.pannable_horizontally();
         (!taken).then_some(nav)
@@ -51,6 +52,9 @@ impl AppCore {
             return true;
         }
         let sideways = matches!(action, Action::PanLeft | Action::PanRight);
+        if sideways && self.audio_engaged() && !self.pannable_horizontally() {
+            return true;
+        }
         if let Some(movie) = self.displayed_movie() {
             if sideways && !self.pannable_horizontally() {
                 // At the end there's nothing ahead, only behind.

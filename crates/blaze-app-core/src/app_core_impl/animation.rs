@@ -69,6 +69,12 @@ impl AppCore {
     pub fn toggle_play_pause(&mut self) {
         let leaving = self.target_item.is_some() && self.target_item != self.displayed_item;
         if leaving {
+            if self.audio_play.is_some() && std::env::var_os("PB_AUDIO_TRACE").is_some() {
+                eprintln!(
+                    "[blaze-audio core] P ignored: leaving, target {:?} shown {:?}",
+                    self.target_item, self.displayed_item
+                );
+            }
             return;
         }
         self.disc_fallback = None;
@@ -102,6 +108,11 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
+        // A track (task #179): its own audio session, never read into RAM.
+        if self.item_is_audio(item) {
+            self.audio_play_pause(item);
+            return;
+        }
         // A video item (task #79 phase 4): its own streaming session — never the
         // animation decode machinery (that would read the file into RAM).
         if self.item_is_video(item) || self.library_live_photo(item) {
@@ -522,6 +533,7 @@ impl AppCore {
                                    // stop the session; the producer exits on the Stop/disconnect and its
                                    // reader retires on a detached thread (never joined here).
         self.stop_video();
+        self.stop_audio();
         self.prepared = None;
         self.framestep_started = None;
         self.framestep_last = None;
