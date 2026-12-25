@@ -3006,6 +3006,12 @@ impl AppCoreHandle {
         self.core.info_line_is_audio()
     }
 
+    /// The audio files that the Open dialog offers, with spaces between. Empty while audio is off.
+    fn audio_extensions(&self) -> String {
+        let all: Vec<_> = blaze_app_core::audio::extensions().collect();
+        all.join(" ")
+    }
+
     /// The display link can be asleep during a long hover on a paused movie.
     fn set_video_controls_held(&mut self, held: bool) {
         self.core.now = Instant::now();
@@ -6756,6 +6762,7 @@ mod ffi {
         fn info_line_is_animated(&self) -> bool;
         fn info_line_is_video(&self) -> bool;
         fn info_line_is_audio(&self) -> bool;
+        fn audio_extensions(&self) -> String;
         fn set_video_controls_held(&mut self, held: bool);
         fn take_pending_video_bytes(&mut self) -> Vec<u8>;
         fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8>;

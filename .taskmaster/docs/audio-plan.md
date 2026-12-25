@@ -922,6 +922,28 @@ Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
 
+### Rowan · 2026-12-25 · songs show up in the app (Mac and shared code)
+
+Behind `BLAZE_AUDIO=1`, seen in the real app on the macOS 15 test Mac: covers and cards among the
+photos, in Thumbnails and with 8, 9, 0 and zoom; the tags in Details; no loading mark left behind.
+- **Covers and tags** go through Ember's `metered::MeteredFile`. `blaze-tags` reads nothing twice.
+- **`Room::SONG`** (`blaze-render/src/view.rs`): what Fit leaves for the waveform and info line. The
+  decode box and `decode_is_definitive_full` follow it (`engine::song_box`).
+- **View ▸ Show Audio Files** (`Action::ShowAudio`, `settings.show_audio`): `scan::Shown` says what a
+  folder shows. A hidden song still shows when somebody opens it, and when its folder has nothing
+  else; an explicit list always shows its songs. Next and Previous Folder pass over a folder of
+  nothing but hidden songs. Hiding while a song is on screen goes to the nearest photo or video.
+- **Info line:** `info_line_is_audio`, no picture size. **Badge:** 4 in `thumb_badge`.
+- **`audio::extensions()`** is for the Open dialogs, in use on the Mac.
+
+**Ember's, on Windows and Linux:** the menu entry, the Settings row, the music mark, the badge and
+the pickers.
+
+**When audio is switched on for everyone** (so nobody sees half of it before): remove
+`BLAZE_AUDIO`; add `Action::ShowAudio` to `EDITOR_GROUPS` (`keymap.rs`); the file types in
+`packaging/macos/Info-swift-host.plist` and Windows' and Linux's registrations; the changelog, the
+website handoff and Help.
+
 ### Rowan · 2026-12-25 · `blaze-tags`, and who does what (Mac)
 
 JD gave the go for the implementation. It goes to main in small steps, each green on its own, with

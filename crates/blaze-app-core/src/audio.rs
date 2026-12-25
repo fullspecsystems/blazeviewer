@@ -64,39 +64,76 @@ pub enum AudioContainer {
     Gsm,
 }
 
+/// The extensions that are only ever audio. The Open dialogs offer these too ([`extensions`]).
+const EXTENSIONS: &[(&str, AudioContainer)] = {
+    use AudioContainer::*;
+    &[
+        ("mp3", Mpeg),
+        ("mp2", Mpeg),
+        ("mpa", Mpeg),
+        ("m4a", Mp4),
+        ("m4b", Mp4),
+        ("m4r", Mp4),
+        ("aac", Adts),
+        ("adts", Adts),
+        ("ogg", Ogg),
+        ("oga", Ogg),
+        ("opus", Ogg),
+        ("spx", Ogg),
+        ("flac", Flac),
+        ("wav", Wav),
+        ("wave", Wav),
+        ("w64", Wav),
+        ("rf64", Wav),
+        ("bwf", Wav),
+        ("aif", Aiff),
+        ("aiff", Aiff),
+        ("aifc", Aiff),
+        ("caf", Caf),
+        ("au", Au),
+        ("snd", Au),
+        ("voc", Voc),
+        ("ape", Ape),
+        ("mpc", Musepack),
+        ("mp+", Musepack),
+        ("wv", WavPack),
+        ("tta", Tta),
+        ("tak", Tak),
+        ("shn", Shorten),
+        ("dsf", Dsd),
+        ("dff", Dsd),
+        ("wma", Wma),
+        ("mka", Matroska),
+        ("weba", Matroska),
+        ("ac3", Ac3),
+        ("eac3", Ac3),
+        ("ec3", Ac3),
+        ("dts", Dts),
+        ("dtshd", Dts),
+        ("thd", TrueHd),
+        ("mlp", TrueHd),
+        ("amr", Amr),
+        ("awb", Amr),
+        ("gsm", Gsm),
+    ]
+};
+
+/// What an Open dialog offers: nothing while audio is off.
+pub fn extensions() -> impl Iterator<Item = &'static str> {
+    let on = enabled();
+    EXTENSIONS.iter().map(|&(ext, _)| ext).filter(move |_| on)
+}
+
 impl AudioContainer {
     /// Classify a file extension (no dot, any case) as an audio-only container. Ambiguous
     /// containers (`mp4`, `mkv`, `webm`, ...) are never audio here: they are videos until a
     /// restricted identification proves otherwise (§4).
     pub fn from_extension(ext: &str) -> Option<AudioContainer> {
-        use AudioContainer::*;
-        Some(match ext.to_ascii_lowercase().as_str() {
-            "mp3" | "mp2" | "mpa" => Mpeg,
-            "m4a" | "m4b" | "m4r" => Mp4,
-            "aac" | "adts" => Adts,
-            "ogg" | "oga" | "opus" | "spx" => Ogg,
-            "flac" => Flac,
-            "wav" | "wave" | "w64" | "rf64" | "bwf" => Wav,
-            "aif" | "aiff" | "aifc" => Aiff,
-            "caf" => Caf,
-            "au" | "snd" => Au,
-            "voc" => Voc,
-            "ape" => Ape,
-            "mpc" | "mp+" => Musepack,
-            "wv" => WavPack,
-            "tta" => Tta,
-            "tak" => Tak,
-            "shn" => Shorten,
-            "dsf" | "dff" => Dsd,
-            "wma" => Wma,
-            "mka" | "weba" => Matroska,
-            "ac3" | "eac3" | "ec3" => Ac3,
-            "dts" | "dtshd" => Dts,
-            "thd" | "mlp" => TrueHd,
-            "amr" | "awb" => Amr,
-            "gsm" => Gsm,
-            _ => return None,
-        })
+        let known = |(e, _): &&(&str, AudioContainer)| e.eq_ignore_ascii_case(ext);
+        EXTENSIONS
+            .iter()
+            .find(known)
+            .map(|&(_, container)| container)
     }
 
     /// Display name for the panel and error copy.
@@ -200,6 +237,12 @@ mod tests {
             AudioContainer::from_extension("weba"),
             Some(AudioContainer::Matroska)
         );
+        let _on = force(true);
+        assert!(extensions().all(|ext| container(ext).is_some()));
+        assert!(extensions().any(|ext| ext == "flac"));
+        drop(_on);
+        let _off = force(false);
+        assert_eq!(extensions().count(), 0);
         for ext in [
             "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "3gp",
             "3g2",

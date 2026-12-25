@@ -3775,7 +3775,8 @@ final class CoreModel {
                 "tar", "tgz", "tbz2", "tbz", "tzst", "txz", "gz", "bz2", "zst", "xz",
                 "rar", "cbr", "cbz",
             ]
-            panel.allowedContentTypes = exts.compactMap { UTType(filenameExtension: $0) }
+            let audio = core.audio_extensions().toString().split(separator: " ").map(String.init)
+            panel.allowedContentTypes = (exts + audio).compactMap { UTType(filenameExtension: $0) }
         }
         panelOpen = true
         panel.begin { [weak self] response in
