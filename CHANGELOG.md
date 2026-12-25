@@ -33,6 +33,9 @@ with any pre-release suffix carried only by the tag.
   to pick a speed. A double-click on it goes back to 1×. The speed stays for the next film or podcast until you
   change it or quit. Songs start at normal speed.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
+- On Windows, music and films keep playing when the sound moves to another output: unplug your headphones or
+  plug in new ones, and they go on from where you were, at the same speed and volume. Paused, they stay
+  paused.
 - **Hide archives while browsing, on the Mac too.** View > Show > Archives takes ZIP, 7z and other
   archives out of the folders you browse, or brings them back. Opening an archive yourself always
   works.

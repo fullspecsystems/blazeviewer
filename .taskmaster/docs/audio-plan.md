@@ -1403,3 +1403,28 @@ measurements, §12's missing fixtures.
 - **Windows:** read, not run. `run_engine` opens the default endpoint once, so a lost device ends in `ST_FAILED` (a song fails, a
   film goes on silently), and a new default isn't noticed. Ember has it (§8.1's Recovering).
 - **Mac:** `reprimeAudio` restarts the engine after a change. **Owed:** JD plugging headphones in while a song plays.
+
+### Ember · 2026-12-25 · Recovering on Windows (§8.1)
+
+- **Before:** `run_engine` asked for the default output once, any
+  device error ended the thread as Failed (a song failed, a film went on silent), and a new default went
+  unnoticed. Now `wasapi_audio.rs` tells a gone output (`AUDCLNT_E_DEVICE_INVALIDATED`, `RESOURCES_INVALIDATED`,
+  `SERVICE_NOT_RUNNING`, `ENDPOINT_CREATE_FAILED`, `DEVICE_IN_USE`, `ERROR_NOT_FOUND`) from a real failure
+  (`EngineError::Lost`). It then opens the default output again for up to 5 s and goes on from the place last
+  heard (`Engine::heard`, since a gone device can't say how much it played), at the same speed, volume and
+  intent. A new default (an `IMMNotificationClient`, eRender/eConsole) moves it once Windows has stopped saying
+  so for 150 ms, if the device id really changed; a paused engine looks when it's resumed. Meanwhile a playing
+  engine reports Buffering and a paused one Paused. A seek asked for meanwhile is held (the newest wins) and
+  moves the decoder; a track switch is refused. After 5 s with nothing: a song is Absent, anything else Failed.
+  A Media Foundation decoder is opened again at the new rate only when the device refuses the direct sink.
+- Tests (`wasapi_audio::tests`, on the real output, muted, skipped where there's none): a loss while playing,
+  while paused, with a seek held at 2x, an output that comes back after 1.5 s, a song with none for 5 s, and a
+  new default said twice (one move). The first three failed before the change (the loss went straight
+  to Failed). The injected loss reopens the same device in 6–10 ms; in the app (debug build, `PB_AUDIO_LOSE_AFTER=2`) a film and a 5.1 film kept av_ms within -12 to
+  -63 ms with nothing dropped, and a song played on.
+- **The picture during a long recovery:** `VideoSession` waits for the sound only after a speed change, so in a
+  recovery the picture runs on and the sound comes back behind it; under 500 ms that's corrected in steps, at
+  500 ms or more it re-anchors (jumps back). Gremlin's own device takes 6–10 ms, so this only matters for a slow
+  device. Told Rowan, whose part that is.
+- **Owed on Windows:** a real switch (headphones plugged in or out, a Bluetooth headset), which only the owner
+  can do; and the Media Foundation path on a device that refuses the direct sink, which Gremlin's doesn't.

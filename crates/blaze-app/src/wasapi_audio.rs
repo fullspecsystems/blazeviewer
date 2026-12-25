@@ -32,29 +32,42 @@
 //! mix as the Mac. Night mode operates before the user's volume on both paths. A
 //! track switch that changes the source format rebuilds the sink; a failed
 //! rebuild refuses the switch and keeps the old track playing.
+//!
+//! ## Recovering (audio plan §8.1)
+//!
+//! When the output goes away (a device error such as `AUDCLNT_E_DEVICE_INVALIDATED`) or Windows
+//! makes another one the default (headphones plugged in, told by an `IMMNotificationClient`), the
+//! engine opens the default output again and goes on from the place that was heard, at the same
+//! speed, volume and intent. It reports Buffering meanwhile, or Paused if it was paused, and gives
+//! up after [`RECOVER_FOR`]: a film's sound has then failed, and a song has no output. Tests inject
+//! the loss (`lose_device`); a debug build loses it once with `PB_AUDIO_LOSE_AFTER=<seconds>`.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use blaze_app_core::video::{AudioClockSample, AudioClockState, VideoInput, VideoSessionId};
 #[cfg(feature = "ffprobe")]
 use blaze_decode::FfAudioDecoder;
 use blaze_decode::{MfAudioDecoder, Paced};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::core::{implement, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY};
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
-    WAVEFORMATEXTENSIBLE_0,
+    eConsole, eRender, EDataFlow, ERole, IAudioClient, IAudioRenderClient, IMMDevice,
+    IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_DEVICE_IN_USE,
+    AUDCLNT_E_ENDPOINT_CREATE_FAILED, AUDCLNT_E_RESOURCES_INVALIDATED,
+    AUDCLNT_E_SERVICE_NOT_RUNNING, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE,
+    WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
 };
 use windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
 use windows::Win32::Media::Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+    COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
@@ -131,11 +144,26 @@ struct Shared {
     switch_ok: AtomicBool,
     /// A new speed was asked for, and the engine hasn't got to it yet (task #201).
     changing: AtomicBool,
+    /// The output went away or the default moved, and the engine is looking for one (audio plan
+    /// §8.1, Recovering). The clock holds the place that was heard meanwhile.
+    recovering: AtomicBool,
     /// A track's length from its open, in nanoseconds; 0 = unknown (task #179).
     duration_nanos: AtomicU64,
     /// A track stopped before its end because the rest can't be shown (an Ogg over the page
     /// limit, task #179).
     ended_early: AtomicBool,
+    /// Tests and debug builds: the next device call fails as if the output had been unplugged.
+    #[cfg(any(test, debug_assertions))]
+    lose_device: AtomicBool,
+    /// Tests: there is no output to find.
+    #[cfg(test)]
+    no_output: AtomicBool,
+    /// Tests: Windows says the default changed, and the engine takes it for another device.
+    #[cfg(test)]
+    new_default: AtomicBool,
+    /// Tests: how many times the engine went on with an output it opened again.
+    #[cfg(test)]
+    recoveries: AtomicU64,
 }
 
 impl Shared {
@@ -242,8 +270,17 @@ impl WasapiAudio {
             switch_done: AtomicU64::new(0),
             switch_ok: AtomicBool::new(false),
             changing: AtomicBool::new(false),
+            recovering: AtomicBool::new(false),
             duration_nanos: AtomicU64::new(0),
             ended_early: AtomicBool::new(false),
+            #[cfg(any(test, debug_assertions))]
+            lose_device: AtomicBool::new(false),
+            #[cfg(test)]
+            no_output: AtomicBool::new(false),
+            #[cfg(test)]
+            new_default: AtomicBool::new(false),
+            #[cfg(test)]
+            recoveries: AtomicU64::new(0),
         });
         let thread_shared = shared.clone();
         std::thread::Builder::new()
@@ -326,6 +363,30 @@ impl WasapiAudio {
         self.shared.active_mf.load(Ordering::Acquire)
     }
 
+    /// Tests: the next call to the device fails as if it had been unplugged.
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn lose_device(&self) {
+        self.shared.lose_device.store(true, Ordering::Release);
+    }
+
+    /// Tests: Windows says the default output changed (to the same device, taken for another).
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn new_default(&self) {
+        self.shared.new_default.store(true, Ordering::Release);
+    }
+
+    /// Tests: how many times the engine opened an output again and went on.
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn recoveries(&self) -> u64 {
+        self.shared.recoveries.load(Ordering::Acquire)
+    }
+
+    /// Tests: the PC has no output to find (`true`), or has its own again.
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn no_output(&self, none: bool) {
+        self.shared.no_output.store(none, Ordering::Release);
+    }
+
     /// Whether the track ended before its end because the rest can't be shown (task #179).
     pub fn ended_early(&self) -> bool {
         self.shared.ended_early.load(Ordering::Acquire)
@@ -340,7 +401,11 @@ impl WasapiAudio {
     /// The current clock sample (lock-free reads). The core drops stale session ids.
     pub fn sample(&self) -> Option<AudioClockSample> {
         let state = match self.shared.state.load(Ordering::Acquire) {
-            ST_PLAYING if self.shared.changing.load(Ordering::Acquire) => {
+            // A film's picture waits for the sound at a new speed or on a new output.
+            ST_PLAYING
+                if self.shared.changing.load(Ordering::Acquire)
+                    || self.shared.recovering.load(Ordering::Acquire) =>
+            {
                 AudioClockState::Buffering
             }
             ST_PLAYING => AudioClockState::Playing,
@@ -376,6 +441,10 @@ enum AudioDecoder {
     #[cfg(feature = "ffprobe")]
     Song(Box<blaze_decode::SoundDecoder>),
 }
+
+/// How long the engine looks for an output after it lost one before it gives up (audio plan §8.1,
+/// Recovering).
+const RECOVER_FOR: Duration = Duration::from_secs(5);
 
 /// Frames per FFmpeg pull (~50 ms @ 48 kHz) — the same chunking the Linux feeder
 /// uses; MF picks its own sample sizes.
@@ -597,7 +666,7 @@ impl Sink {
         rate: u32,
         channels: u16,
         mask: Option<u64>,
-    ) -> Result<Sink, String> {
+    ) -> Result<Sink, EngineError> {
         // `PB_AUDIO_MIX_SINK=1` — diagnostic lever: skip the direct path entirely,
         // so a suspected OS-converter problem can be A/B'd in one relaunch.
         if std::env::var("PB_AUDIO_MIX_SINK").is_ok_and(|v| v != "0") {
@@ -606,6 +675,8 @@ impl Sink {
         }
         match Self::build_direct(device, rate, channels, mask) {
             Ok(sink) => Ok(sink),
+            // Gone is gone: the mix format won't be had either.
+            Err(EngineError::Lost(e)) => Err(EngineError::Lost(e)),
             Err(e) => {
                 eprintln!("video audio: source-format sink refused ({e}); using the mix format");
                 Self::build_mix(device)
@@ -628,9 +699,9 @@ impl Sink {
         rate: u32,
         channels: u16,
         mask: Option<u64>,
-    ) -> Result<Sink, String> {
+    ) -> Result<Sink, EngineError> {
         if rate == 0 || channels == 0 {
-            return Err("zero source format".into());
+            return Err(EngineError::Fatal("zero source format".into()));
         }
         let client: IAudioClient = device
             .Activate(CLSCTX_ALL, None)
@@ -677,13 +748,13 @@ impl Sink {
 
     /// The fallback: the device mix format, channels mapped by us (as this
     /// engine always did before the direct path existed).
-    unsafe fn build_mix(device: &IMMDevice) -> Result<Sink, String> {
+    unsafe fn build_mix(device: &IMMDevice) -> Result<Sink, EngineError> {
         let client: IAudioClient = device
             .Activate(CLSCTX_ALL, None)
             .map_err(ws("Activate(IAudioClient)"))?;
         let mix_ptr = client.GetMixFormat().map_err(ws("GetMixFormat"))?;
         if mix_ptr.is_null() {
-            return Err("no device mix format".into());
+            return Err(EngineError::Fatal("no device mix format".into()));
         }
         let fmt = device_format(mix_ptr);
         // The mix format is CoTaskMemAlloc'd and technically ours to free; it is
@@ -703,7 +774,7 @@ impl Sink {
         wf: *const WAVEFORMATEX,
         fmt: DeviceFormat,
         direct: bool,
-    ) -> Result<Sink, String> {
+    ) -> Result<Sink, EngineError> {
         // ~200 ms buffer for slack, in 100-ns units.
         let buffer_hns: i64 = 2_000_000;
         client
@@ -751,13 +822,13 @@ fn default_speaker_mask(channels: u16) -> u64 {
 /// The device mix rate — the resample target handed to the MF decoder (which
 /// converts decoder-side; the FFmpeg decoder doesn't need one, the direct sink
 /// takes its native rate).
-unsafe fn mix_rate(device: &IMMDevice) -> Result<u32, String> {
+unsafe fn mix_rate(device: &IMMDevice) -> Result<u32, EngineError> {
     let client: IAudioClient = device
         .Activate(CLSCTX_ALL, None)
         .map_err(ws("Activate(IAudioClient)"))?;
     let mix_ptr = client.GetMixFormat().map_err(ws("GetMixFormat"))?;
     if mix_ptr.is_null() {
-        return Err("no device mix format".into());
+        return Err(EngineError::Fatal("no device mix format".into()));
     }
     Ok((*mix_ptr).nSamplesPerSec)
 }
@@ -766,21 +837,65 @@ unsafe fn mix_rate(device: &IMMDevice) -> Result<u32, String> {
 /// disconnect / a fatal error). All WASAPI + decoder objects are thread-local.
 fn run_engine(
     input: &EngineInput,
-    mut gain: f32,
+    gain: f32,
     night_mode: bool,
     initial: Option<(i64, i64)>,
     shared: &Arc<Shared>,
     cmd_rx: &Receiver<Cmd>,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(ws("CoCreateInstance"))?;
+        // Told when the default output changes, to move there (audio plan §8.1).
+        let watch = Arc::new(DefaultWatch::new());
+        let notifier: IMMNotificationClient = Notifier(watch.clone()).into();
+        let listening = enumerator
+            .RegisterEndpointNotificationCallback(&notifier)
+            .is_ok();
+        let run = Run {
+            input,
+            night_mode,
+            initial,
+            shared,
+            cmd_rx,
+        };
+        let result = drive(&run, enumerator.clone(), watch, gain);
+        if listening {
+            let _ = enumerator.UnregisterEndpointNotificationCallback(&notifier);
+        }
+        result
+    }
+}
+
+/// What the engine was opened with.
+struct Run<'a> {
+    input: &'a EngineInput,
+    night_mode: bool,
+    initial: Option<(i64, i64)>,
+    shared: &'a Arc<Shared>,
+    cmd_rx: &'a Receiver<Cmd>,
+}
+
+unsafe fn drive(
+    run: &Run,
+    enumerator: IMMDeviceEnumerator,
+    watch: Arc<DefaultWatch>,
+    mut gain: f32,
+) -> Result<(), EngineError> {
+    let Run {
+        input,
+        night_mode,
+        initial,
+        shared,
+        cmd_rx,
+    } = *run;
     // First sound (audio plan §13): from the open to the device starting with the prerolled
     // buffer in it. `PB_AUDIO_TRACE` prints it once per engine.
     let opened_at = std::time::Instant::now();
     let mut first_start = true;
-    unsafe {
+    {
         // 1. Default render endpoint.
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(ws("CoCreateInstance"))?;
         let device = match enumerator.GetDefaultAudioEndpoint(eRender, eConsole) {
             Ok(d) => d,
             // A track says "no audio output", not "can't play this file" (task #179).
@@ -792,18 +907,28 @@ fn run_engine(
             Err(e) => return Err(ws("GetDefaultAudioEndpoint")(e)),
         };
         let mf_rate = mix_rate(&device)?;
+        let mut out = Output {
+            id: device_id(&device),
+            enumerator,
+            device,
+            mf_rate,
+            seen: watch.changes.load(Ordering::Acquire),
+            watch,
+        };
 
         // 2. Open the poster pick directly. A different part can lack it.
         let decoder = match (initial, input) {
-            (Some((ff, mf)), EngineInput::Video(v)) => open_track_decoder(v, mf_rate, ff, mf)
-                .or_else(|_| open_default_decoder(input, mf_rate))?,
-            _ => open_default_decoder(input, mf_rate)?,
+            (Some((ff, mf)), EngineInput::Video(v)) => {
+                open_track_decoder(v, out.mf_rate, ff, mf)
+                    .or_else(|_| open_default_decoder(input, out.mf_rate))?
+            }
+            _ => open_default_decoder(input, out.mf_rate)?,
         };
         shared.set_active(decoder.active());
 
         // 3. A sink in the decoder's own format (mix-format fallback inside).
         let mut sink = Sink::build(
-            &device,
+            &out.device,
             decoder.rate(),
             decoder.channels(),
             decoder.layout_mask(),
@@ -839,6 +964,7 @@ fn run_engine(
             track: input.is_track(),
             real_frames: 0,
             failure: None,
+            heard: Duration::ZERO,
         };
         #[cfg(feature = "ffprobe")]
         if let AudioDecoder::Song(d) = &engine.decoder {
@@ -862,10 +988,33 @@ fn run_engine(
 
         // 5. Command + render loop.
         let mut playing = false;
+        // Play or pause, as last asked: kept through a recovery (audio plan §8.1).
+        let mut want_play = false;
+        // The output went away or the default moved: why, for Recovering at the top of the loop.
+        let mut lost_why: Option<String> = None;
         let mut pending_open: Option<PendingOpen> = None;
         // A command the stopped wait below already received; it is handled first.
         let mut received: Option<Cmd> = None;
-        loop {
+        #[cfg(debug_assertions)]
+        let mut lose_after = debug_lose_after();
+        'run: loop {
+            if let Some(why) = lost_why.take() {
+                let mut ctx = Recovery {
+                    out: &mut out,
+                    sink: &mut sink,
+                    engine: &mut engine,
+                    want_play: &mut want_play,
+                    gain: &mut gain,
+                };
+                match recover(&why, &mut ctx, run)? {
+                    Recovered::Playing => playing = true,
+                    Recovered::Paused => playing = false,
+                    Recovered::Stop | Recovered::GaveUp => {
+                        sink.close();
+                        return Ok(());
+                    }
+                }
+            }
             // Drain commands (a disconnect = teardown).
             loop {
                 match received.take().map_or_else(|| cmd_rx.try_recv(), Ok) {
@@ -882,9 +1031,24 @@ fn run_engine(
                     // keep the link warm) was prototyped and reverted as unnecessary —
                     // it's in git history if a device ever makes it worth shipping.
                     Ok(Cmd::Resume) => {
+                        want_play = true;
                         if !playing {
-                            sink.client.Start().map_err(w)?;
+                            // A paused film or song plays on where the default has gone since.
+                            if out.default_moved() {
+                                engine.note_heard(&sink);
+                                lost_why = Some("the default output changed".into());
+                                continue 'run;
+                            }
+                            let started =
+                                injected_loss(shared).and_then(|()| sink.client.Start().map_err(w));
+                            let Some(()) = lost(started, &mut lost_why)? else {
+                                continue 'run;
+                            };
                             playing = true;
+                            #[cfg(debug_assertions)]
+                            if let Some((_, armed)) = &mut lose_after {
+                                armed.get_or_insert_with(Instant::now);
+                            }
                             if std::mem::take(&mut first_start) {
                                 let pre = prerolled_at;
                                 atrace(|| {
@@ -899,10 +1063,12 @@ fn run_engine(
                         shared.set_state(ST_PLAYING);
                     }
                     Ok(Cmd::Pause) => {
+                        want_play = false;
                         if playing {
                             let _ = sink.client.Stop();
                             playing = false;
                         }
+                        engine.note_heard(&sink);
                         shared.set_state(ST_PAUSED);
                     }
                     Ok(Cmd::SetGain(m)) => gain = m,
@@ -921,14 +1087,21 @@ fn run_engine(
                         let t_seek = trace_on().then(std::time::Instant::now);
                         engine.reseek(pos)?;
                         let seek_wall = t_seek.map(|t| t.elapsed());
-                        engine.fill(&sink, gain)?; // preroll at the new position
+                        // Preroll at the new position.
+                        let filled = injected_loss(shared).and_then(|()| engine.fill(&sink, gain));
+                        let Some(()) = lost(filled, &mut lost_why)? else {
+                            continue 'run;
+                        };
                         shared.set_position(pos);
                         if engine.track {
                             // Out of Ended, if it was there.
                             shared.set_state(if was_playing { ST_PLAYING } else { ST_PAUSED });
                         }
                         if was_playing {
-                            sink.client.Start().map_err(w)?;
+                            let started = sink.client.Start().map_err(w);
+                            let Some(()) = lost(started, &mut lost_why)? else {
+                                continue 'run;
+                            };
                             playing = true;
                         }
                         if let Some(t0) = t0 {
@@ -954,11 +1127,17 @@ fn run_engine(
                         let _ = sink.client.Reset();
                         engine.set_speed(speed, heard)?;
                         if !over {
-                            engine.fill(&sink, gain)?;
+                            let filled = engine.fill(&sink, gain);
+                            let Some(()) = lost(filled, &mut lost_why)? else {
+                                continue 'run;
+                            };
                         }
                         shared.set_position(engine.base_position);
                         if was_playing {
-                            sink.client.Start().map_err(w)?;
+                            let started = sink.client.Start().map_err(w);
+                            let Some(()) = lost(started, &mut lost_why)? else {
+                                continue 'run;
+                            };
                             playing = true;
                         }
                         shared.changing.store(false, Ordering::Release);
@@ -986,6 +1165,7 @@ fn run_engine(
                         }
                         atrace(|| format!("switch asked: ff={ff} mf={mf} (seq {seq})"));
                         let (tx, rx) = std::sync::mpsc::channel();
+                        let mf_rate = out.mf_rate;
                         let worker_input = match input {
                             EngineInput::Video(v) => v.clone(),
                             #[cfg(feature = "ffprobe")]
@@ -1029,7 +1209,7 @@ fn run_engine(
                         pending_open = None;
                         let ok = match result {
                             Ok(SendDecoder(next)) => match commit_switch(
-                                &device,
+                                &out.device,
                                 next,
                                 &mut sink,
                                 &mut engine,
@@ -1038,6 +1218,12 @@ fn run_engine(
                                 shared,
                             ) {
                                 Ok(()) => true,
+                                // The output went away while the new track was being made
+                                // ready: it is refused, and Recovering takes over below.
+                                Err(EngineError::Lost(e)) => {
+                                    lost_why = Some(e);
+                                    false
+                                }
                                 Err(e) => {
                                     eprintln!(
                                         "audio track switch failed, keeping the current track: {e}"
@@ -1055,6 +1241,9 @@ fn run_engine(
                         atrace(|| format!("switch seq {seq}: ok={ok}"));
                         shared.switch_ok.store(ok, Ordering::Release);
                         shared.switch_done.store(seq, Ordering::Release);
+                        if lost_why.is_some() {
+                            continue 'run;
+                        }
                     }
                     Err(TryRecvError::Empty) => {}
                     Err(TryRecvError::Disconnected) => {
@@ -1085,8 +1274,29 @@ fn run_engine(
             }
 
             // Top up the buffer whenever there is space (no-op while stopped/full).
-            engine.fill(&sink, gain)?;
+            #[cfg(debug_assertions)]
+            if let Some((after, Some(since))) = lose_after {
+                if since.elapsed() >= after {
+                    shared.lose_device.store(true, Ordering::Release);
+                    lose_after = None;
+                }
+            }
+            let filled = injected_loss(shared).and_then(|()| engine.fill(&sink, gain));
+            let Some(()) = lost(filled, &mut lost_why)? else {
+                continue 'run;
+            };
             engine.publish_clock(&sink, shared);
+            #[cfg(test)]
+            if shared.new_default.swap(false, Ordering::AcqRel) {
+                out.watch.note();
+                out.id.clear();
+            }
+            // Headphones plugged in: go on there.
+            if playing && out.default_moved() {
+                engine.note_heard(&sink);
+                lost_why = Some("the default output changed".into());
+                continue 'run;
+            }
             // A track that has been heard to its end (or broke off) stops the device rather than
             // playing silence: a running stream keeps Windows awake (task #179). The core opens
             // a fresh engine to play it again.
@@ -1094,10 +1304,321 @@ fn run_engine(
             if engine.track && playing && done {
                 let _ = sink.client.Stop();
                 playing = false;
+                want_play = false;
                 atrace(|| "track over: device stopped".into());
             }
         }
     }
+}
+
+// ── Recovering: the output goes away or the default moves (audio plan §8.1) ──────────
+
+/// Windows says a new default several times in a row: the engine moves once it has stopped this long.
+const SETTLE: Duration = Duration::from_millis(150);
+
+/// Windows' "the default output changed", counted for the engine.
+struct DefaultWatch {
+    epoch: Instant,
+    /// Changes of the default output for the console role so far.
+    changes: AtomicU64,
+    /// When the last came, in milliseconds after `epoch`.
+    last_ms: AtomicU64,
+}
+
+impl DefaultWatch {
+    fn new() -> DefaultWatch {
+        DefaultWatch {
+            epoch: Instant::now(),
+            changes: AtomicU64::new(0),
+            last_ms: AtomicU64::new(0),
+        }
+    }
+
+    fn note(&self) {
+        let now = self.epoch.elapsed().as_millis() as u64;
+        self.last_ms.store(now, Ordering::Release);
+        self.changes.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The count of changes, once there are some the engine hasn't looked at and they've stopped.
+    fn settled(&self, seen: u64) -> Option<u64> {
+        let changes = self.changes.load(Ordering::Acquire);
+        let last = Duration::from_millis(self.last_ms.load(Ordering::Acquire));
+        settled(seen, changes, self.epoch.elapsed().saturating_sub(last))
+    }
+}
+
+/// Changes not yet looked at, and `quiet` since the last of them: time to look.
+fn settled(seen: u64, changes: u64, quiet: Duration) -> Option<u64> {
+    (changes != seen && quiet >= SETTLE).then_some(changes)
+}
+
+/// Windows calls this on a thread of its own: it only counts.
+#[implement(IMMNotificationClient)]
+struct Notifier(Arc<DefaultWatch>);
+
+impl IMMNotificationClient_Impl for Notifier_Impl {
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnDefaultDeviceChanged(
+        &self,
+        flow: EDataFlow,
+        role: ERole,
+        _: &PCWSTR,
+    ) -> windows::core::Result<()> {
+        if flow == eRender && role == eConsole {
+            self.0.note();
+        }
+        Ok(())
+    }
+
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+/// An endpoint's id, to tell a new default from the same one again.
+unsafe fn device_id(device: &IMMDevice) -> String {
+    let Ok(id) = device.GetId() else {
+        return String::new();
+    };
+    let text = id.to_string().unwrap_or_default();
+    CoTaskMemFree(Some(id.0 as *const _));
+    text
+}
+
+/// The output the engine plays on.
+struct Output {
+    enumerator: IMMDeviceEnumerator,
+    device: IMMDevice,
+    id: String,
+    /// The device's mix rate, which Media Foundation decodes to.
+    mf_rate: u32,
+    watch: Arc<DefaultWatch>,
+    /// The changes of the default already looked at.
+    seen: u64,
+}
+
+impl Output {
+    /// Whether the default output is another device now, once Windows has stopped saying so.
+    unsafe fn default_moved(&mut self) -> bool {
+        let Some(changes) = self.watch.settled(self.seen) else {
+            return false;
+        };
+        self.seen = changes;
+        // None at all: the next call to the device says so, and Recovering waits for one.
+        self.enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .is_ok_and(|d| device_id(&d) != self.id)
+    }
+}
+
+/// `Some` to carry on; `None` when the output went away, noted in `why` for Recovering; or a
+/// failure.
+fn lost<T>(
+    result: Result<T, EngineError>,
+    why: &mut Option<String>,
+) -> Result<Option<T>, EngineError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(EngineError::Lost(e)) => {
+            *why = Some(e);
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// What Recovering works on.
+struct Recovery<'a> {
+    out: &'a mut Output,
+    sink: &'a mut Sink,
+    engine: &'a mut Engine,
+    want_play: &'a mut bool,
+    gain: &'a mut f32,
+}
+
+/// How Recovering ended.
+enum Recovered {
+    Playing,
+    Paused,
+    /// The engine was told to stop meanwhile.
+    Stop,
+    /// No output within [`RECOVER_FOR`]: the state says Failed, or Absent for a song.
+    GaveUp,
+}
+
+/// Recovering (audio plan §8.1): the output went away or the default moved. Look for the default
+/// output for up to [`RECOVER_FOR`], and go on there from the place heard, at the same speed and
+/// volume, playing or paused as last asked. Meanwhile a playing film or song reports Buffering, so
+/// the picture waits, and a paused one stays paused. A seek asked for meanwhile is held, the
+/// newest winning; a track switch is refused.
+unsafe fn recover(why: &str, ctx: &mut Recovery, run: &Run) -> Result<Recovered, EngineError> {
+    let shared = run.shared;
+    let began = Instant::now();
+    let mut place = ctx.engine.heard;
+    let mut speed = ctx.engine.paced.speed();
+    let mut found = false;
+    let _ = ctx.sink.client.Stop();
+    shared.set_position(place);
+    shared.recovering.store(true, Ordering::Release);
+    atrace(|| format!("recovering from {:.3}s: {why}", place.as_secs_f64()));
+    let result = 'look: loop {
+        loop {
+            match run.cmd_rx.try_recv() {
+                Ok(Cmd::Resume) => *ctx.want_play = true,
+                Ok(Cmd::Pause) => *ctx.want_play = false,
+                Ok(Cmd::SetGain(gain)) => *ctx.gain = gain,
+                Ok(Cmd::Seek(at)) => {
+                    place = at;
+                    shared.set_position(at);
+                }
+                Ok(Cmd::SetSpeed(s)) => speed = s,
+                Ok(Cmd::SetTrack { seq, .. }) => {
+                    shared.switch_ok.store(false, Ordering::Release);
+                    shared.switch_done.store(seq, Ordering::Release);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break 'look Ok(Recovered::Stop),
+            }
+        }
+        shared.set_state(if *ctx.want_play {
+            ST_PLAYING
+        } else {
+            ST_PAUSED
+        });
+        match reopen(ctx, run, place, speed, &mut found) {
+            Ok(()) if *ctx.want_play => break 'look Ok(Recovered::Playing),
+            Ok(()) => break 'look Ok(Recovered::Paused),
+            Err(EngineError::Lost(_)) => {}
+            Err(e) => break 'look Err(e),
+        }
+        if began.elapsed() >= RECOVER_FOR {
+            eprintln!("audio: no output to go on with after {RECOVER_FOR:?} ({why})");
+            // A song with nothing to play it on says so; anything else has failed.
+            let gone = ctx.engine.track && !found;
+            shared.set_state(if gone { ST_ABSENT } else { ST_FAILED });
+            break 'look Ok(Recovered::GaveUp);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    shared.recovering.store(false, Ordering::Release);
+    shared.changing.store(false, Ordering::Release);
+    if let Ok(Recovered::Playing | Recovered::Paused) = result {
+        #[cfg(test)]
+        shared.recoveries.fetch_add(1, Ordering::AcqRel);
+        shared.set_position(place);
+        atrace(|| {
+            format!(
+                "recovered in {:.0} ms at {:.3}s (clock from {:.3}s): {} Hz {} ch sink={}",
+                began.elapsed().as_secs_f64() * 1000.0,
+                place.as_secs_f64(),
+                ctx.engine.base_position.as_secs_f64(),
+                ctx.sink.fmt.sample_rate,
+                ctx.sink.fmt.channels,
+                if ctx.sink.direct { "direct" } else { "mix" },
+            )
+        });
+    }
+    result
+}
+
+/// One try at going on with the default output from `place`.
+unsafe fn reopen(
+    ctx: &mut Recovery,
+    run: &Run,
+    place: Duration,
+    speed: f32,
+    found: &mut bool,
+) -> Result<(), EngineError> {
+    #[cfg(test)]
+    if run.shared.no_output.load(Ordering::Acquire) {
+        return Err(classify(NOT_FOUND, "no output (test)".into()));
+    }
+    let device = ctx
+        .out
+        .enumerator
+        .GetDefaultAudioEndpoint(eRender, eConsole)
+        .map_err(ws("GetDefaultAudioEndpoint"))?;
+    *found = true;
+    let rate = mix_rate(&device)?;
+    let decoder = &ctx.engine.decoder;
+    let fresh = Sink::build(
+        &device,
+        decoder.rate(),
+        decoder.channels(),
+        decoder.layout_mask(),
+    )?;
+    let play = *ctx.want_play;
+    match go_on(ctx.engine, &fresh, run, place, speed, *ctx.gain, play) {
+        Ok(()) => {
+            std::mem::replace(ctx.sink, fresh).close();
+            ctx.out.id = device_id(&device);
+            ctx.out.device = device;
+            ctx.out.mf_rate = rate;
+            // This move answers the notifications so far.
+            ctx.out.seen = ctx.out.watch.changes.load(Ordering::Acquire);
+            Ok(())
+        }
+        Err(e) => {
+            fresh.close();
+            Err(e)
+        }
+    }
+}
+
+/// Make the engine ready on `sink` from `place`, and start it if it's to play.
+// Without `ffprobe` every decoder is Media Foundation's and every input a film's.
+#[cfg_attr(not(feature = "ffprobe"), allow(irrefutable_let_patterns))]
+unsafe fn go_on(
+    engine: &mut Engine,
+    sink: &Sink,
+    run: &Run,
+    place: Duration,
+    speed: f32,
+    gain: f32,
+    play: bool,
+) -> Result<(), EngineError> {
+    // Media Foundation decodes to the old device's rate. The direct sink converts any rate, so only
+    // a sink in the device's own format needs the sound decoded again at the new one.
+    if !sink.direct && sink.fmt.sample_rate != engine.decoder.rate() {
+        if let (AudioDecoder::Mf(_), EngineInput::Video(v)) = (&engine.decoder, run.input) {
+            let (_, mf) = engine.decoder.active();
+            let mut next = open_track_decoder(v, sink.fmt.sample_rate, -1, mf)?;
+            next.seek(place)?;
+            engine.swap_decoder(next, place, sink);
+        }
+    }
+    engine.mix = engine.decoder.mix(sink, engine.mix.night_mode());
+    // A seek asked for meanwhile moves the decoder: what Paced remembers ends where it had got to.
+    if place != engine.heard {
+        engine.reseek(place)?;
+    }
+    // Back to the place heard: from what was decoded already, or by a seek.
+    engine.set_speed(speed, place)?;
+    engine.fill(sink, gain)?;
+    if play {
+        sink.client.Start().map_err(w)?;
+    }
+    Ok(())
+}
+
+/// Debug builds: `PB_AUDIO_LOSE_AFTER=<seconds>` loses the output once, that long after it first
+/// starts, to try Recovering in the app without unplugging anything.
+#[cfg(debug_assertions)]
+fn debug_lose_after() -> Option<(Duration, Option<Instant>)> {
+    let secs: f64 = std::env::var("PB_AUDIO_LOSE_AFTER").ok()?.parse().ok()?;
+    Some((Duration::from_secs_f64(secs.max(0.0)), None))
 }
 
 /// Commit a switch whose decoder finished opening off-thread: seek it to the
@@ -1114,7 +1635,7 @@ unsafe fn commit_switch(
     playing: &mut bool,
     gain: f32,
     shared: &Arc<Shared>,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     let target = engine.playhead(sink);
     next.seek(target)?;
     let fmt_changed = (next.rate(), next.channels(), next.layout_mask())
@@ -1147,7 +1668,9 @@ unsafe fn commit_switch(
         let _ = sink.client.Reset();
     }
     engine.swap_decoder(next, target, sink);
-    engine.fill(sink, gain)?; // preroll the new track at the playhead
+    // Preroll the new track at the playhead. The switch is made: if the output has gone, the
+    // loop's next top-up finds that out and recovers.
+    let _ = engine.fill(sink, gain);
     shared.set_position(target);
     shared.set_active(engine.decoder.active());
     atrace(|| {
@@ -1160,7 +1683,7 @@ unsafe fn commit_switch(
         )
     });
     if was_playing {
-        sink.client.Start().map_err(w)?;
+        let _ = sink.client.Start();
         *playing = true;
     }
     Ok(())
@@ -1192,12 +1715,15 @@ struct Engine {
     /// A track's decoder broke off with this error: reported as Failed once what was
     /// queued has been heard, apart from a clean end.
     failure: Option<String>,
+    /// The place last known to have been heard, kept for Recovering: a lost device can't say
+    /// how much of what it was given it played (audio plan §8.1).
+    heard: Duration,
 }
 
 impl Engine {
     /// Fill all currently-available buffer space with channel-mapped audio (zeros
     /// past EOS, or when muted). Safe to call while stopped — space is then 0.
-    unsafe fn fill(&mut self, sink: &Sink, gain: f32) -> Result<(), String> {
+    unsafe fn fill(&mut self, sink: &Sink, gain: f32) -> Result<(), EngineError> {
         let padding = sink.client.GetCurrentPadding().map_err(w)?;
         let avail = sink.buffer_frames.saturating_sub(padding);
         if avail == 0 {
@@ -1315,6 +1841,7 @@ impl Engine {
         self.real_frames = 0;
         self.failure = None;
         self.eos = false;
+        self.heard = pos;
     }
 
     /// Replace the decoder with one already positioned at `at` (a track switch,
@@ -1331,25 +1858,46 @@ impl Engine {
         self.frames_since_base = 0;
         self.real_frames = 0;
         self.eos = false;
+        self.heard = at;
     }
 
     /// The media position right now: base + (written − still-queued) / rate.
     fn playhead(&self, sink: &Sink) -> Duration {
         let padding = unsafe { sink.client.GetCurrentPadding() }.unwrap_or(0);
+        self.playhead_at(padding, sink.fmt.sample_rate)
+    }
+
+    /// The media position with `padding` frames still queued in the endpoint.
+    fn playhead_at(&self, padding: u32, rate: u32) -> Duration {
         let mut rendered = self.frames_since_base.saturating_sub(padding as u64);
         if self.track {
             // A track's clock stops at its last sample; the zeros after it aren't the track.
             rendered = rendered.min(self.real_frames);
         }
-        let heard = rendered as f64 / sink.fmt.sample_rate.max(1) as f64;
+        let heard = rendered as f64 / f64::from(rate.max(1));
         self.base_position + Duration::from_secs_f64(heard * f64::from(self.paced.speed()))
     }
 
-    /// Publish the media position, and for a track the end once its last sample is heard.
-    fn publish_clock(&self, sink: &Sink, shared: &Arc<Shared>) {
-        shared.set_position(self.playhead(sink));
+    /// Note what has been heard, while the device can still say. False if it can't.
+    fn note_heard(&mut self, sink: &Sink) -> bool {
+        match unsafe { sink.client.GetCurrentPadding() } {
+            Ok(padding) => {
+                self.heard = self.playhead_at(padding, sink.fmt.sample_rate);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Publish the media position, and for a track the end once its last sample is heard. A
+    /// device that has gone leaves the place as it was last heard.
+    fn publish_clock(&mut self, sink: &Sink, shared: &Arc<Shared>) {
+        let Ok(padding) = (unsafe { sink.client.GetCurrentPadding() }) else {
+            return;
+        };
+        self.heard = self.playhead_at(padding, sink.fmt.sample_rate);
+        shared.set_position(self.heard);
         if self.track && self.eos && shared.state.load(Ordering::Acquire) == ST_PLAYING {
-            let padding = unsafe { sink.client.GetCurrentPadding() }.unwrap_or(0);
             let heard = self.frames_since_base.saturating_sub(padding as u64);
             if heard >= self.real_frames {
                 if let Some(e) = &self.failure {
@@ -1447,12 +1995,337 @@ unsafe fn device_format(p: *const WAVEFORMATEX) -> DeviceFormat {
     }
 }
 
-fn w(e: windows::core::Error) -> String {
-    format!("WASAPI: {e}")
+/// Why the engine couldn't go on.
+#[derive(Debug)]
+enum EngineError {
+    /// The output went away (unplugged, turned off, the audio service restarted): Recovering looks
+    /// for another (audio plan §8.1).
+    Lost(String),
+    /// Anything else, which fails the engine.
+    Fatal(String),
+}
+
+impl From<String> for EngineError {
+    fn from(e: String) -> Self {
+        EngineError::Fatal(e)
+    }
+}
+
+impl std::fmt::Display for EngineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EngineError::Lost(e) => write!(f, "{e} (the output went away)"),
+            EngineError::Fatal(e) => f.write_str(e),
+        }
+    }
+}
+
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: no output has the role any more.
+const NOT_FOUND: windows::core::HRESULT = windows::core::HRESULT(0x8007_0490_u32 as i32);
+
+/// Whether a device error means the output has gone, not that the engine asked for something wrong.
+fn output_gone(code: windows::core::HRESULT) -> bool {
+    [
+        AUDCLNT_E_DEVICE_INVALIDATED,
+        AUDCLNT_E_RESOURCES_INVALIDATED,
+        AUDCLNT_E_SERVICE_NOT_RUNNING,
+        AUDCLNT_E_ENDPOINT_CREATE_FAILED,
+        // Taken for exclusive use by another program: it may let go within the time allowed.
+        AUDCLNT_E_DEVICE_IN_USE,
+        NOT_FOUND,
+    ]
+    .contains(&code)
+}
+
+fn classify(code: windows::core::HRESULT, text: String) -> EngineError {
+    if output_gone(code) {
+        EngineError::Lost(text)
+    } else {
+        EngineError::Fatal(text)
+    }
+}
+
+/// Tests and debug builds: a device loss asked for with [`WasapiAudio::lose_device`].
+#[cfg(any(test, debug_assertions))]
+fn injected_loss(shared: &Shared) -> Result<(), EngineError> {
+    if shared.lose_device.swap(false, Ordering::AcqRel) {
+        return Err(w(windows::core::Error::from(AUDCLNT_E_DEVICE_INVALIDATED)));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(test, debug_assertions)))]
+fn injected_loss(_: &Shared) -> Result<(), EngineError> {
+    Ok(())
+}
+
+fn w(e: windows::core::Error) -> EngineError {
+    classify(e.code(), format!("WASAPI: {e}"))
 }
 
 /// Step-labeled error mapper: names the WASAPI call that failed, so a device
 /// setup failure points at the exact stage rather than a bare HRESULT.
-fn ws(step: &'static str) -> impl Fn(windows::core::Error) -> String {
-    move |e| format!("WASAPI {step}: {e}")
+fn ws(step: &'static str) -> impl Fn(windows::core::Error) -> EngineError {
+    move |e| classify(e.code(), format!("WASAPI {step}: {e}"))
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+
+    #[test]
+    fn a_gone_output_is_told_from_a_real_failure() {
+        for code in [
+            AUDCLNT_E_DEVICE_INVALIDATED,
+            AUDCLNT_E_RESOURCES_INVALIDATED,
+            AUDCLNT_E_SERVICE_NOT_RUNNING,
+            NOT_FOUND,
+        ] {
+            assert!(
+                matches!(classify(code, String::new()), EngineError::Lost(_)),
+                "{code:?}"
+            );
+        }
+        let unsupported = windows::Win32::Media::Audio::AUDCLNT_E_UNSUPPORTED_FORMAT;
+        assert!(matches!(
+            classify(unsupported, String::new()),
+            EngineError::Fatal(_)
+        ));
+    }
+
+    #[test]
+    fn a_burst_of_new_defaults_is_one_move_once_it_stops() {
+        let ms = Duration::from_millis;
+        assert_eq!(settled(0, 0, ms(1000)), None, "nothing new");
+        assert_eq!(settled(0, 3, ms(20)), None, "still coming");
+        assert_eq!(settled(0, 3, SETTLE), Some(3), "one move for all three");
+        assert_eq!(settled(3, 3, ms(1000)), None, "already looked at");
+    }
+}
+
+#[cfg(all(test, feature = "ffprobe"))]
+mod tests {
+    //! The engine on the PC's real output, muted. Where there is none (a CI service), each test
+    //! says so and passes.
+    use super::*;
+    use std::time::Instant;
+
+    const SID: VideoSessionId = VideoSessionId(7);
+
+    /// `secs` of a quiet stereo tone as a WAV, in RAM.
+    fn tone(secs: u32) -> blaze_decode::AudioInput {
+        let rate = 44_100u32;
+        let frames = rate * secs;
+        let mut wav = Vec::with_capacity(44 + frames as usize * 4);
+        let data = frames * 4;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        for i in 0..frames {
+            let v =
+                ((i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 3000.0) as i16;
+            wav.extend_from_slice(&v.to_le_bytes());
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        blaze_decode::AudioInput::memory(Arc::new(wav), "tone.wav")
+    }
+
+    fn state(a: &WasapiAudio) -> (AudioClockState, Duration) {
+        let s = a.sample().expect("a sample");
+        (s.state, s.position)
+    }
+
+    /// Waits up to `most` for `want`; the states seen on the way.
+    fn wait(
+        a: &WasapiAudio,
+        most: Duration,
+        want: impl Fn(AudioClockState, Duration) -> bool,
+    ) -> Option<Vec<AudioClockState>> {
+        let until = Instant::now() + most;
+        let mut seen = Vec::new();
+        while Instant::now() < until {
+            let (s, at) = state(a);
+            if seen.last() != Some(&s) {
+                seen.push(s);
+            }
+            if want(s, at) {
+                return Some(seen);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        eprintln!("seen: {seen:?}, now {:?}", state(a));
+        None
+    }
+
+    /// A muted tone, playing past `from`; `None` where the PC has no output.
+    fn playing(from: Duration) -> Option<WasapiAudio> {
+        let a = WasapiAudio::open_track(&tone(30), SID, 0.0, Duration::ZERO).expect("a thread");
+        let ready = wait(&a, Duration::from_secs(5), |s, _| {
+            s != AudioClockState::Opening
+        });
+        if state(&a).0 != AudioClockState::Paused {
+            eprintln!("no output to play on ({ready:?}): skipped");
+            return None;
+        }
+        a.resume();
+        wait(&a, Duration::from_secs(5), |s, at| {
+            s == AudioClockState::Playing && at >= from
+        })
+        .expect("it plays");
+        Some(a)
+    }
+
+    #[test]
+    fn a_lost_device_plays_on_from_what_was_heard() {
+        let Some(a) = playing(Duration::from_millis(800)) else {
+            return;
+        };
+        let before = state(&a).1;
+        a.lose_device();
+        let seen = wait(&a, RECOVER_FOR, |s, _| s == AudioClockState::Playing).expect("plays");
+        assert!(!seen.contains(&AudioClockState::Failed), "{seen:?}");
+        // From the place heard, not from the start and not from the end of what was queued.
+        std::thread::sleep(Duration::from_millis(100));
+        let again = state(&a).1;
+        let near = before..before + Duration::from_millis(500);
+        assert!(near.contains(&again), "{before:?} → {again:?}");
+        // And on at the normal pace.
+        std::thread::sleep(Duration::from_secs(1));
+        let went = state(&a).1.saturating_sub(again).as_secs_f64();
+        assert!((0.8..1.3).contains(&went), "{went}");
+    }
+
+    #[test]
+    fn a_paused_track_stays_paused_through_a_loss_and_plays_on_after() {
+        let Some(a) = playing(Duration::from_millis(800)) else {
+            return;
+        };
+        a.pause();
+        wait(&a, Duration::from_secs(2), |s, _| {
+            s == AudioClockState::Paused
+        })
+        .expect("paused");
+        let here = state(&a).1;
+        a.lose_device();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(state(&a), (AudioClockState::Paused, here));
+        a.resume();
+        let seen = wait(&a, RECOVER_FOR, |s, _| s == AudioClockState::Playing).expect("plays");
+        assert!(!seen.contains(&AudioClockState::Failed), "{seen:?}");
+        std::thread::sleep(Duration::from_millis(100));
+        let again = state(&a).1;
+        let near = here..here + Duration::from_millis(500);
+        assert!(near.contains(&again), "{here:?} → {again:?}");
+    }
+
+    #[test]
+    fn the_speed_and_a_seek_held_through_a_loss_are_kept() {
+        let Some(a) = playing(Duration::from_millis(500)) else {
+            return;
+        };
+        a.set_speed(2.0);
+        std::thread::sleep(Duration::from_millis(300));
+        // The seek comes while it looks for an output, past anything decoded so far.
+        a.no_output(true);
+        a.lose_device();
+        wait(&a, Duration::from_secs(2), |s, _| {
+            s == AudioClockState::Buffering
+        })
+        .expect("recovering");
+        a.seek(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(200));
+        a.no_output(false);
+        wait(&a, Duration::from_secs(2), |s, _| {
+            s == AudioClockState::Playing
+        })
+        .expect("it plays again");
+        std::thread::sleep(Duration::from_millis(100));
+        let from = state(&a).1;
+        let near = Duration::from_millis(10_000)..Duration::from_millis(10_700);
+        assert!(near.contains(&from), "from the seek: {from:?}");
+        std::thread::sleep(Duration::from_secs(1));
+        let went = state(&a).1.saturating_sub(from).as_secs_f64();
+        assert!((1.6..2.6).contains(&went), "twice the speed: {went}");
+    }
+
+    #[test]
+    fn an_output_that_comes_back_within_the_time_allowed_is_played_on() {
+        let Some(a) = playing(Duration::from_millis(500)) else {
+            return;
+        };
+        let before = state(&a).1;
+        a.no_output(true);
+        a.lose_device();
+        std::thread::sleep(Duration::from_millis(1500));
+        let waiting = (AudioClockState::Buffering, before);
+        assert_eq!(
+            state(&a),
+            waiting,
+            "it waits where it was, so the picture waits too"
+        );
+        a.no_output(false);
+        let seen = wait(&a, Duration::from_secs(2), |s, _| {
+            s == AudioClockState::Playing
+        })
+        .expect("it plays on");
+        assert!(!seen.contains(&AudioClockState::Failed), "{seen:?}");
+        std::thread::sleep(Duration::from_millis(100));
+        let again = state(&a).1;
+        let near = before..before + Duration::from_millis(500);
+        assert!(near.contains(&again), "{before:?} → {again:?}");
+    }
+
+    #[test]
+    fn a_new_default_output_is_moved_to_once_and_played_on_from_what_was_heard() {
+        let Some(a) = playing(Duration::from_millis(500)) else {
+            return;
+        };
+        a.new_default();
+        std::thread::sleep(Duration::from_millis(40));
+        a.new_default(); // Windows says it more than once
+        let before = state(&a).1;
+        let moved = Instant::now() + Duration::from_secs(2);
+        while a.recoveries() == 0 && Instant::now() < moved {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(a.recoveries(), 1, "one move");
+        wait(&a, Duration::from_secs(1), |s, _| {
+            s == AudioClockState::Playing
+        })
+        .expect("plays");
+        std::thread::sleep(Duration::from_millis(100));
+        let again = state(&a).1;
+        let near = before..before + Duration::from_millis(500);
+        assert!(near.contains(&again), "{before:?} → {again:?}");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(a.recoveries(), 1, "and no more");
+    }
+
+    #[test]
+    fn a_song_with_no_output_left_says_so_after_the_time_allowed() {
+        let Some(a) = playing(Duration::from_millis(300)) else {
+            return;
+        };
+        a.no_output(true);
+        a.lose_device();
+        let lost_at = Instant::now();
+        let seen = wait(&a, RECOVER_FOR + Duration::from_secs(2), |s, _| {
+            s == AudioClockState::Absent
+        })
+        .expect("no audio output");
+        assert!(
+            lost_at.elapsed() >= RECOVER_FOR,
+            "not before the time allowed"
+        );
+        assert!(!seen.contains(&AudioClockState::Failed), "{seen:?}");
+    }
 }

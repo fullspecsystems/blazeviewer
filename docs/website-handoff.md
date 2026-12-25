@@ -23,6 +23,15 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Video, Audio, Shortcuts. **Every picture that shows the playback bar changes**, so wait for the audio pictures and take them
   together.
 
+**Unreleased · Ember · The sound follows the output (Windows)**
+
+- When the output goes away (headphones unplugged, a USB or Bluetooth device turned off) or Windows makes another one the default
+  (headphones plugged in), a song or a film's sound goes on there from where it was, at the same speed and volume. Paused, it stays
+  paused and plays on the new output. A film's picture carries on meanwhile; the change takes a few milliseconds on Gremlin.
+- With no output at all for 5 seconds, a song says there's no audio output and a film plays on without sound.
+- The Mac does this for films already; for songs it hasn't been tried. Linux leaves it to PulseAudio or PipeWire.
+- Guides: Audio and Video could say it in a sentence. No pictures change.
+
 **Unreleased · Rowan · Settings ▸ Video is now Settings ▸ Playback (all platforms)**
 
 - The tab has a new name and keeps its film icon and its place. Everything that was in it is still there.
