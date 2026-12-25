@@ -731,6 +731,41 @@ pub(crate) mod tests {
         }
     }
 
+    /// For comparing how it could look: `BLAZE_SONGS=<files, with commas> BLAZE_LOOKS=<folder>`, a line of
+    /// peaks and one of levels for each number of bars.
+    #[test]
+    #[ignore = "writes files for a comparison"]
+    #[cfg(feature = "ffprobe")]
+    fn how_it_could_look() {
+        let to = std::env::var("BLAZE_LOOKS").expect("BLAZE_LOOKS");
+        for file in std::env::var("BLAZE_SONGS")
+            .expect("BLAZE_SONGS")
+            .split(',')
+        {
+            let mut maker = Maker::default();
+            maker.begin((0, 0), disk(Path::new(file)), 0, false);
+            maker.played((0, 0));
+            while !maker.is_done((0, 0), false) {
+                maker.collect();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let wave = maker.wave((0, 0)).unwrap();
+            let mut text = String::new();
+            for count in [160, 320, 1280] {
+                let bars = wave.form.bars(count, wave.total);
+                let bars: Vec<Bar> = bars.into_iter().flatten().collect();
+                let row = |of: &dyn Fn(&Bar) -> f32| {
+                    let all: Vec<String> = bars.iter().map(|b| of(b).to_string()).collect();
+                    all.join(" ") + "\n"
+                };
+                text += &row(&|b| b.peak);
+                text += &row(&|b| b.level);
+            }
+            let name = Path::new(file).file_stem().unwrap().to_string_lossy();
+            std::fs::write(Path::new(&to).join(format!("{name}.txt")), text).unwrap();
+        }
+    }
+
     #[test]
     #[ignore = "a measurement"]
     fn an_hour_takes() {
