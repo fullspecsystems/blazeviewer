@@ -345,9 +345,9 @@ impl AppCore {
     pub fn audio_track_duration(&mut self, session_id: u64, duration: Option<Duration>) {
         // Counting beats what the file says, unless it's only the rounding.
         let here = self.audio_here().is_some();
-        let counted = self.counted_length().filter(|c| {
-            here && duration.is_none_or(|d| c.abs_diff(d) > Duration::from_millis(500))
-        });
+        let counted = self.counted_length();
+        let same = crate::track_details::same_length;
+        let counted = counted.filter(|&c| here && !same(duration, c));
         let duration = counted.or(duration);
         if let Some(a) = self.audio_play.as_mut() {
             if a.session.id().0 == session_id && a.session.duration() != duration {

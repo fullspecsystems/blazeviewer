@@ -81,9 +81,9 @@ impl AppCore {
         let corrected = details
             .and_then(|d| d.track.as_mut())
             .is_some_and(|t| t.correct(length));
-        let playing = self.audio_bar().map(|a| a.session.0);
-        if let Some(session) = playing {
-            self.audio_track_duration(session, Some(length));
+        let playing = self.audio_bar().map(|a| (a.session.0, a.length));
+        if let Some((session, said)) = playing {
+            self.audio_track_duration(session, said.or(Some(length)));
         }
         if corrected {
             self.draw();
@@ -376,6 +376,33 @@ mod tests {
         core.audio_track_duration(id, close);
         assert_eq!(core.audio_bar().unwrap().length, close);
     }
+    /// The bar and Details say the same, whether the file is off by a rest that fades out or by more.
+    #[test]
+    fn a_length_that_was_counted_agrees_everywhere() {
+        for (said, right) in [(9_600, 9_600), (7_000, 10_000)] {
+            let (_on, _dir, mut core) = song();
+            let now = core.now + SETTLED;
+            let said = Duration::from_millis(said);
+            let mut details = crate::app_core::ItemDetails::ready(0, Vec::new());
+            details.track = Some(crate::track_details::Track {
+                facts: Some(blaze_decode::AudioFacts {
+                    duration: Some(said),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            core.exif_cache.insert(0, details);
+            core.toggle_play_pause();
+            let id = core.audio_bar().unwrap().session.0;
+            core.audio_track_duration(id, Some(said));
+            read(&mut core, now, false);
+            let right = Some(Duration::from_millis(right));
+            let track = core.exif_cache[&0].track.as_ref().unwrap();
+            let details = track.facts.as_ref().unwrap().duration;
+            assert_eq!((core.audio_bar().unwrap().length, details), (right, right));
+        }
+    }
+
     /// A press goes there, a drag follows the pointer, and before the song plays it starts there.
     #[test]
     fn a_click_on_the_waveform_goes_there() {

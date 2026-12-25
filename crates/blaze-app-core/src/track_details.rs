@@ -28,10 +28,18 @@ pub struct Track {
     pub generation: u64,
 }
 
+/// Whether a song is as long as it was `said` to be. Counting often finds a little more, such as the
+/// end of a module fading out, and that's no reason for another number.
+pub fn same_length(said: Option<Duration>, counted: Duration) -> bool {
+    said.is_some_and(|d| d.abs_diff(counted) <= Duration::from_millis(500))
+}
+
 impl Track {
-    /// Replace a guess with the length that was counted. Whether that changed anything.
+    /// Replace a guess, or what the file says if that's wrong, with the length that was counted.
+    /// Whether that changed anything.
     pub fn correct(&mut self, length: Duration) -> bool {
-        let Some(facts) = self.facts.as_mut().filter(|f| f.estimated) else {
+        let wrong = |f: &&mut AudioFacts| f.estimated || !same_length(f.duration, length);
+        let Some(facts) = self.facts.as_mut().filter(wrong) else {
             return false;
         };
         facts.duration = Some(length);
