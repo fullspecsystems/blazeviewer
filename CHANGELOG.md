@@ -90,7 +90,7 @@ with any pre-release suffix carried only by the tag.
 
 - When Apple's on-device model isn't ready, Blaze no longer claims that it's still downloading. It says
   that your Mac can run it, and what's in the way if it can tell, such as Siri being set to another
-  language than your Mac.
+  language than your Mac. A link takes you to the right page in System Settings.
 - On Windows, a shortcut changed in Settings shows in the menus at once, not after the next start.
 - On Windows, deleting `x.jpg` and then `x.jpg.jpg` from one folder in the same second, with file
   extensions shown, no longer lets Undo bring back the first file under the second's name. When the

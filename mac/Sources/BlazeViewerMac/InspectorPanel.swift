@@ -295,7 +295,7 @@ struct InspectorPanelView: View {
             }
         case 3:
             // A muted status line (scanning / idle / error).
-            Text(row.a)
+            Text(OnDeviceReadiness.linked(row.a))
                 .font(.callout)
                 .foregroundStyle(Color.panelSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -38,6 +38,7 @@ the published manual. Use the Git history of this file for earlier releases.
     Siri's language in System Settings ▸ Siri."
   - A Mac language that the model doesn't know is named.
   - Otherwise macOS may still be downloading it, and System Settings ▸ Siri shows if something's missing.
+- **System Settings ▸ Siri** in these messages is a link to that page, in Settings and in the panel.
 - Worth a line in the guide on setting up a vision model: **Siri and the Mac need the same language, region included**. English (Canada)
   and English (United States) don't match. Apple's requirements: support.apple.com/121115.
 - No screenshots affected.

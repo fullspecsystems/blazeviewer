@@ -36,7 +36,8 @@ final class OnDeviceDescriber: NSObject {
         case .unavailable(.deviceNotEligible):
             return "This Mac can't run Apple Intelligence."
         case .unavailable(.appleIntelligenceNotEnabled):
-            return "Turn on Apple Intelligence in System Settings to use Apple's on-device model."
+            return "Turn on Apple Intelligence in \(OnDeviceReadiness.page) to use Apple's on-device "
+                + "model."
         case .unavailable(.modelNotReady):
             var why = OnDeviceReadiness.now()
             if let language = why.macLanguage {

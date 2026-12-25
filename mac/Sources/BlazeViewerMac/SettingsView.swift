@@ -457,7 +457,7 @@ struct SettingsView: View {
                 // Intelligence on shows up without reopening Settings: whoever comes back from
                 // System Settings has just made this app the active one.
                 if let status = onDeviceStatusLine {
-                    Text(status)
+                    Text(OnDeviceReadiness.linked(status))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .id(timesActive)

@@ -21,10 +21,24 @@ struct OnDeviceReadiness {
         if let siri = siriLanguage, let mac = macLanguage, Self.differ(siri, mac) {
             return can + "it isn't ready. Siri is set to \(Self.name(siri)) and your Mac to "
                 + "\(Self.name(mac)), and Apple Intelligence needs them to match. Change Siri's "
-                + "language in System Settings ▸ Siri."
+                + "language in \(Self.page)."
         }
         return can + "it isn't ready yet. macOS may still be downloading it. "
-            + "System Settings ▸ Siri shows if something's missing."
+            + "\(Self.page) shows if something's missing."
+    }
+
+    /// Where Apple Intelligence is set up, in macOS 27's own words.
+    static let page = "System Settings ▸ Siri"
+
+    /// The same text with `page` as a link to it, tried on macOS 27.2.1 and 27.3.1. The words say where
+    /// to go should a later macOS move it.
+    static func linked(_ message: String) -> AttributedString {
+        var text = AttributedString(message)
+        if let words = text.range(of: page) {
+            text[words].link = URL(
+                string: "x-apple.systempreferences:com.apple.Siri-Settings.extension")
+        }
+        return text
     }
 
     /// The same language spoken elsewhere counts as another one, but only when both say where.
