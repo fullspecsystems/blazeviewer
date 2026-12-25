@@ -17,6 +17,7 @@ libfuzzer-sys = "0.4"
 blaze-decode = { path = "../crates/blaze-decode", features = ["fuzz-internals"] }
 blaze-source = { path = "../crates/blaze-source", features = ["fuzz-internals"] }
 blaze-mesh = { path = "../crates/blaze-mesh" }
+blaze-tags = { path = "../crates/blaze-tags" }
 # Blaze's fork of pdftext (task #182), fuzzed directly: it is platform-independent.
 pdftext = { path = "../crates/blaze-decode/vendor/pdftext" }
 
@@ -51,6 +52,13 @@ bench = false
 [[bin]]
 name = "rar4_open"
 path = "fuzz_targets/rar4_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_tags"
+path = "fuzz_targets/audio_tags.rs"
 test = false
 doc = false
 bench = false

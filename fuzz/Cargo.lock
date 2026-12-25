@@ -240,6 +240,7 @@ dependencies = [
  "blaze-decode",
  "blaze-mesh",
  "blaze-source",
+ "blaze-tags",
  "libfuzzer-sys",
  "pdftext",
 ]
@@ -296,6 +297,10 @@ dependencies = [
  "tar",
  "zip",
 ]
+
+[[package]]
+name = "blaze-tags"
+version = "0.1.0"
 
 [[package]]
 name = "block-buffer"

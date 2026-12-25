@@ -915,6 +915,34 @@ Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
 
+### Rowan · 2026-12-25 · `blaze-tags`, and who does what (Mac)
+
+JD gave the go for the implementation. It goes to main in small steps, each green on its own, with
+audio off unless `BLAZE_AUDIO=1` is set, until slice 1 works on all three systems (this replaces the
+branch). A fix for 0.10 would start from the tag `v0.10.0`. **Ember:** the item kind and its
+scheduling, identification, the restricted input, `AudioSession`, the Windows and Linux engines.
+**Rowan:** `blaze-tags`, cover decoding within its limits, everything on the Mac. **Armin:** ARM64.
+
+`crates/blaze-tags` is there: no dependencies, no `unsafe`, 14 tests, a fuzz target (`audio_tags`).
+Two changes from §5.4 and §6, both simpler:
+- **All tags are read by Blaze**, not only what FFmpeg misses: ID3v2.2 to 2.4 with chapters and their
+  pictures, ID3v1, APEv2, Vorbis comments (FLAC, Ogg Vorbis, Opus, Speex, Ogg FLAC), FLAC pictures,
+  iTunes' MP4 tags, RIFF INFO and AIFF's texts. So no bounded reader for FFmpeg's dictionaries is
+  needed. ASF, Matroska, MP4 and Ogg chapters are still to come (phase 5) or FFmpeg's.
+- **An ID3v2 tag is always hidden as a whole**, by giving it a version that doesn't exist: FFmpeg
+  then skips it by its size in one seek (`id3v2.c`, `default:` in `id3v2_parse`). MP4 keeps
+  everything but covers and what's over 1 MB, since FFmpeg takes the trimming from `iTunSMPB`.
+  Matroska's attachments are always hidden, FLAC's pictures too. An ID3v1 or APE tag at the end is cut
+  off by a shorter length.
+
+Measured on the corpus: the tags, picture hashes and ID3 chapters of 75 files equal mutagen's (plus the
+number of tracks, which mutagen leaves out for Vorbis comments). A 70 MB cover costs 32 KB of reading.
+With what `view` shows, Homebrew's FFmpeg 9.0.2 decodes 144 of 148 files to the same samples; three
+play neither way, and `tags/apev2_on_mp3.mp3` no longer plays its tag as noise. Its peak memory for
+`real_apic_70mb.mp3` and `real_mkv_attachment_70mb.mka` goes from 74 to 3 MB. FFmpeg 8.1.4 with counted
+allocations is still to do, with the restricted input. Known limit: a Matroska file whose index leaves out
+attachments after the audio.
+
 ### Ember · 2026-12-24 · revision 10d: TAK in, all four border codecs counted in (Windows x64)
 
 JD decided TAK: in, "if support is basically free", with no engineering of its own on any platform

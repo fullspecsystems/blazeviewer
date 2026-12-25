@@ -57,6 +57,7 @@ an `AppCore` method.
 | settings, keymap, launch flags | `settings.rs`, `keymap.rs`, `launch.rs`, `config.rs` |
 | file edits (delete, rotation, sidecars) | `delete.rs`, `save_rotation.rs`, `sidecar.rs`, `undo.rs` |
 | AI description, OCR | `describe.rs`, `image_text.rs` |
+| What an audio file says about itself (titles, covers, chapters), and what FFmpeg gets to see of it | the `blaze-tags` crate: no dependencies, fuzzed (`fuzz_targets/audio_tags.rs`) |
 | 3D models: parsing, framing, the still render, the live camera (pure) | the `blaze-mesh` crate; its decode entry is `blaze-decode/src/model.rs` |
 | Live Photo motion through the video session (route, profile, revert, re-land) | `animation.rs` (`LiveRoute`) + `app_core_impl/live_photo.rs`; the session itself is `video_session.rs` |
 | the live 3D model view (prepare on park, input → camera, teardown) | `live_model.rs` + `app_core_impl/live_model.rs`; the GPU pass is `blaze-render/src/mesh.rs` |

@@ -46,8 +46,8 @@ echo ">> Linux gate  ($PLATFORM, via $ENGINE)"
 # not run its lints — blaze-decode + blaze-ui both had fixes in f71c0720). Features are package-qualified
 # to blaze-app so the non-livephoto crates (blaze-core, blaze-ui, …) don't get asked for a feature they lack;
 # blaze-app/livephoto + blaze-app/libheif still pull the livephoto/libheif paths through blaze-app-core/blaze-decode.
-CLIPPY_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-dvd -p blaze-source -p blaze-render -p blaze-hud -p blaze-ui"
-TEST_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-dvd"
+CLIPPY_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-dvd -p blaze-tags -p blaze-source -p blaze-render -p blaze-hud -p blaze-ui"
+TEST_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-dvd -p blaze-tags"
 FEATURES="blaze-app/ffvideo,blaze-app/livephoto,blaze-app/libheif,blaze-app/linux-pdf"
 
 # A container-only target dir (cached volume) keeps it off the host's macOS `target/`; the shared
