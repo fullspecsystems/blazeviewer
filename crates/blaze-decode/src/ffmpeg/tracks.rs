@@ -104,28 +104,7 @@ pub fn catalog_with_dvd(
     if ctx.nb_chapters() != 0 {
         if let Some(video) = super::probe::select_video_stream(ctx) {
             let tb = video.time_base();
-            let st = video.start_time();
-            let origin = if st == ff::ffi::AV_NOPTS_VALUE {
-                (0, 1, 1)
-            } else {
-                (st, tb.numerator(), tb.denominator())
-            };
-            let mut marks = Vec::new();
-            for ch in ctx.chapters().take(crate::chapters::MAX_CHAPTERS) {
-                let base = ch.time_base();
-                let Some(start) =
-                    chapter_time(ch.start(), (base.numerator(), base.denominator()), origin)
-                else {
-                    continue;
-                };
-                // SAFETY: the chapter belongs to this live input and the title
-                // is copied out of its dictionary before the input is dropped.
-                let title = unsafe { dictionary_value((*ch.as_ptr()).metadata, c"title", 640) };
-                marks.push(crate::chapters::Chapter::new(
-                    start,
-                    title.as_deref().unwrap_or_default(),
-                ));
-            }
+            let mut marks = read_chapters(ctx, tb, video.start_time(), false);
             crate::chapters::normalize(&mut marks, super::probe::stream_duration(ctx, &video));
             catalog.chapters = marks.into();
         }
@@ -138,6 +117,39 @@ pub fn catalog_with_dvd(
 
 // Each chapter has its own time base. Convert both clocks to nanoseconds before
 // subtracting, rounding once per clock. Invalid time bases and sentinels are absent.
+/// The chapters of an open input, counted from `origin` in `tb`. What's `early`, before that, is left
+/// out for a film. A song's encoder delay may put its first chapter there, so that one starts it.
+pub(super) fn read_chapters(
+    ctx: &ff::format::context::Input,
+    tb: ff::Rational,
+    origin: i64,
+    early: bool,
+) -> Vec<crate::chapters::Chapter> {
+    let origin = if origin == ff::ffi::AV_NOPTS_VALUE {
+        (0, 1, 1)
+    } else {
+        (origin, tb.numerator(), tb.denominator())
+    };
+    let mut marks = Vec::new();
+    for ch in ctx.chapters().take(crate::chapters::MAX_CHAPTERS) {
+        let base = ch.time_base();
+        let base = (base.numerator(), base.denominator());
+        let valid = ch.start() != ff::ffi::AV_NOPTS_VALUE && base.0 > 0 && base.1 > 0;
+        let start = chapter_time(ch.start(), base, origin);
+        let Some(start) = start.or((early && valid).then_some(std::time::Duration::ZERO)) else {
+            continue;
+        };
+        // SAFETY: the chapter belongs to this live input and the title
+        // is copied out of its dictionary before the input is dropped.
+        let title = unsafe { dictionary_value((*ch.as_ptr()).metadata, c"title", 640) };
+        marks.push(crate::chapters::Chapter::new(
+            start,
+            title.as_deref().unwrap_or_default(),
+        ));
+    }
+    marks
+}
+
 fn chapter_time(
     start: i64,
     (num, den): (i32, i32),

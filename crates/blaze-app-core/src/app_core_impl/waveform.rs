@@ -71,7 +71,9 @@ impl AppCore {
     /// The card in place of a cover, for a song that has none. While it moves by, too: it came with
     /// what stands in for the picture.
     pub fn song_card(&self) -> Option<&blaze_decode::SongCard> {
-        let shown = self.presented_epoch == Some(self.epoch);
+        // A chapter's picture takes its place.
+        let picture = self.chapter_art.is_up(self.displayed_item?);
+        let shown = self.presented_epoch == Some(self.epoch) && !picture;
         self.current.as_ref()?.song.as_deref().filter(|_| shown)
     }
 
@@ -83,6 +85,18 @@ impl AppCore {
         let height = height.saturating_sub(self.content_top_inset) as f32 / scale;
         let bottom = 0.5 + room.lift - room.height / 2.0;
         (height * room.height, height * bottom)
+    }
+
+    /// Where its chapters begin, from 0 to 1. The first one's start says nothing.
+    pub fn waveform_marks(&self) -> Vec<f32> {
+        let Some(length) = self.song_length().filter(|l| !l.is_zero()) else {
+            return Vec::new();
+        };
+        let starts = self.video_chapters().iter().map(|c| c.start);
+        let starts = starts.filter(|s| !s.is_zero());
+        starts
+            .map(|s| s.div_duration_f32(length).min(1.0))
+            .collect()
     }
 
     /// Its bars from left to right: heights from 0 to 1, or -1 where the song hasn't been read yet.

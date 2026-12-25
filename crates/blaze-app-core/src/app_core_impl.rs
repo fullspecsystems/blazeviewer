@@ -20,6 +20,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 mod bursts;
+mod chapter_art;
 mod chapters;
 mod clipboard;
 mod compare;
@@ -415,6 +416,7 @@ impl AppCore {
             anim_decode: None,
             live_model: Default::default(),
             waveform: Default::default(),
+            chapter_art: Default::default(),
             waveform_drawn: None,
             vector_detail: Default::default(),
             scad_watch: Default::default(),
@@ -2222,8 +2224,10 @@ impl AppCore {
         } else {
             None
         };
+        let art_wake = self.tick_chapter_art(now);
         let waveform_wake = self.tick_waveform(now, blazing);
         let wake = [
+            art_wake,
             waveform_wake,
             poster_wake,
             text_wake,
@@ -3589,11 +3593,7 @@ impl AppCore {
         if !self.item_is_audio(item) {
             return fit;
         }
-        let (max_width, max_height) = crate::engine::song_box(fit.max_width, fit.max_height);
-        FitBox {
-            max_width,
-            max_height,
-        }
+        crate::engine::song_fit(fit)
     }
 
     /// Whether a landed **display-rep** decode is the DEFINITIVE full for the current fit — i.e. it
@@ -4342,6 +4342,7 @@ impl AppCore {
     /// after a geometry change bumps the epoch (task #18 finding #5).
     fn mark_resolved(&mut self, item: usize) {
         if self.displayed_item != Some(item) {
+            self.chapter_art.gone();
             self.poster_audio = None;
         }
         self.displayed_item = Some(item);

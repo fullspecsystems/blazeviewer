@@ -3047,6 +3047,11 @@ impl AppCoreHandle {
         self.core.audio_track_duration(session, length);
     }
 
+    /// Where its chapters begin, from 0 to 1.
+    fn waveform_marks(&self) -> Vec<f32> {
+        self.core.waveform_marks()
+    }
+
     /// Where the waveform of the song on screen goes (task #179).
     fn waveform_frame(&self) -> ffi::WaveformFrameFfi {
         let frame = self.core.waveform_frame();
@@ -6885,6 +6890,7 @@ mod ffi {
         fn song_card_height(&self) -> f32;
         fn song_card_bottom(&self) -> f32;
         fn waveform_frame(&self) -> WaveformFrameFfi;
+        fn waveform_marks(&self) -> Vec<f32>;
         // Heights from 0 to 1, or -1 where the song hasn't been read yet.
         fn waveform_bars(&self) -> Vec<f32>;
         fn set_video_controls_held(&mut self, held: bool);

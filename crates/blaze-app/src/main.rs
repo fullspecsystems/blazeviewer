@@ -1273,6 +1273,7 @@ impl App {
             anim_decode: None,
             live_model: Default::default(),
             waveform: Default::default(),
+            chapter_art: Default::default(),
             waveform_drawn: None,
             vector_detail: Default::default(),
             scad_watch: Default::default(),

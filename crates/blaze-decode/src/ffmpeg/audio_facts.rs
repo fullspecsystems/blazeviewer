@@ -135,6 +135,7 @@ pub(super) fn read(input: &mut FfInput<'_>, index: usize, _format: &str) -> Audi
         variable: matches!(id, VORBIS | OPUS | SPEEX),
         duration,
         estimated,
+        chapters: super::tracks::read_chapters(ctx, tb, stream.start_time(), true),
     }
 }
 

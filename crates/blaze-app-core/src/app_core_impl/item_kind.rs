@@ -40,7 +40,12 @@ impl AppCore {
         if self.next_at_end().is_some() {
             return 6; // Play Next Title
         }
-        if self.playback.is_some() || self.video.is_some() || self.pending_disc_play.is_some() {
+        let song = self.audio_play.is_some();
+        if self.playback.is_some()
+            || self.video.is_some()
+            || song
+            || self.pending_disc_play.is_some()
+        {
             return 0; // engaged — no hint while it plays/pauses
         }
         let Some(item) = self.displayed_item else {
@@ -58,7 +63,7 @@ impl AppCore {
             0 // nobody has to press P
         } else if self.is_live_photo(item) || self.library_live_photo(item) {
             1
-        } else if self.shows_animation() || self.item_is_video(item) {
+        } else if self.shows_animation() || self.item_is_video(item) || self.item_is_audio(item) {
             2
         } else if self.live_model_ready() && !self.live_model.active {
             4

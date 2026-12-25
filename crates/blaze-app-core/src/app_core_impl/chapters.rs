@@ -1,4 +1,4 @@
-//! Chapter navigation is scoped to the displayed movie. All three players use
+//! Chapter navigation is scoped to the displayed movie or song. All players use
 //! the same marks, boundary rules and selection checks.
 use super::*;
 use blaze_decode::chapters::{self, Chapter};
@@ -44,6 +44,18 @@ fn menu_label(marks: &[Chapter], row: usize) -> String {
 }
 
 impl AppCore {
+    /// What's known about the song on screen (task #179), once it has been read.
+    fn song_here(&self) -> Option<&crate::track_details::Track> {
+        let item = self.displayed_item.filter(|&i| self.item_is_audio(i))?;
+        self.exif_cache.get(&item)?.track.as_ref()
+    }
+
+    /// Its length, from the player if there's one.
+    pub(super) fn song_length(&self) -> Option<Duration> {
+        let playing = self.audio_bar().and_then(|a| a.length);
+        playing.or_else(|| self.song_here()?.facts.as_ref()?.duration)
+    }
+
     /// One wake per settled poster. A track picker, Details or Play can
     /// already have requested this same catalog. Give explicit work priority.
     pub(super) fn poster_chapter_wake(&mut self, now: Instant) -> Option<Instant> {
@@ -64,7 +76,8 @@ impl AppCore {
         }
         self.poster_probe = None;
         // Check again after the dwell. A deck rebuild can reuse an index.
-        if self.item_is_video(item) && self.source.media_path(item).is_some() {
+        let has_chapters = self.item_is_video(item) || self.item_is_audio(item);
+        if has_chapters && self.source.media_path(item).is_some() {
             self.ensure_exif_cached(item);
         }
         None
@@ -80,6 +93,12 @@ impl AppCore {
     /// Keep the poster menu distinct from a live session, even when the two
     /// counters coincide. Catalog generations are unique across deck rebuilds.
     pub fn chapter_menu_id(&self) -> u64 {
+        if let Some(playing) = self.audio_bar() {
+            return playing.session.0;
+        }
+        if let Some(song) = self.song_here() {
+            return (1 << 63) | song.generation;
+        }
         self.poster_catalog().map_or_else(
             || self.video_controls_session_id(),
             |catalog| (1 << 63) | catalog.generation,
@@ -117,6 +136,14 @@ impl AppCore {
 
     /// A borrowed slice, also used by the playback bar on each draw.
     pub fn video_chapters(&self) -> &[Chapter] {
+        if let Some(song) = self.song_here() {
+            let marks = &song.chapters[..];
+            let known = song.facts.as_ref().is_some_and(|f| !f.estimated);
+            return match self.song_length().filter(|_| known) {
+                Some(d) => &marks[..marks.partition_point(|c| c.start < d)],
+                None => marks,
+            };
+        }
         let Some(video) = self.displayed_movie() else {
             return self.poster_catalog().map_or(&[], |c| c.chapters.as_ref());
         };
@@ -137,6 +164,10 @@ impl AppCore {
     /// Cheap retained overlay snapshot for the winit player. Titles are never
     /// copied on a frame or scrub.
     pub fn session_chapters(&self) -> Option<(Arc<[Chapter]>, Duration)> {
+        if let Some(song) = self.song_here().filter(|_| self.audio_bar().is_some()) {
+            let marks = (!self.video_chapters().is_empty()).then(|| Arc::clone(&song.chapters));
+            return marks.zip(self.song_length());
+        }
         let player = self.video.as_ref()?.as_session()?;
         if self.video_chapters().is_empty() {
             return None;
@@ -150,6 +181,9 @@ impl AppCore {
 
     /// Active chapter follows the landed clock, including while a seek is pending.
     pub fn current_chapter(&self) -> Option<usize> {
+        if let Some(a) = self.audio_here() {
+            return chapters::at(self.video_chapters(), a.session.position());
+        }
         let at = match self.video.as_ref()? {
             ActiveVideoBackend::Native(proxy) => proxy.position()?,
             ActiveVideoBackend::Session(v) => {
@@ -161,6 +195,10 @@ impl AppCore {
 
     /// Repeated commands advance from the last request even before the player lands.
     pub fn chapter_destination(&self, forward: bool) -> Option<usize> {
+        if self.audio_bar().is_some() {
+            let at = self.audio_here()?.session.position();
+            return destination(self.video_chapters(), at, forward);
+        }
         let video = self.video.as_ref()?;
         let at = video
             .as_native()
@@ -172,7 +210,9 @@ impl AppCore {
 
     pub(super) fn step_chapter(&mut self, forward: bool) {
         if let Some(row) = self.chapter_destination(forward) {
-            self.jump_chapter(self.video_controls_session_id(), row);
+            let song = self.audio_bar().map(|a| a.session.0);
+            let session = song.unwrap_or_else(|| self.video_controls_session_id());
+            self.jump_chapter(session, row);
         }
     }
 
@@ -183,7 +223,9 @@ impl AppCore {
         let Some(position) = self.video_chapters().get(row).map(|m| m.start) else {
             return;
         };
-        if self.video.is_none() {
+        if let Some(item) = self.displayed_item.filter(|&i| self.item_is_audio(i)) {
+            self.audio_go_to(item, position);
+        } else if self.video.is_none() {
             let Some(item) = self.displayed_video_item() else {
                 return;
             };

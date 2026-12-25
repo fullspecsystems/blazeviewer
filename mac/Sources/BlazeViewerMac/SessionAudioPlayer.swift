@@ -635,7 +635,8 @@ final class SessionAudioPlayer {
     /// usable clock. Once ready, keep the normal four updates per second.
     func pollClock(at now: TimeInterval) -> (state: UInt8, positionSecs: Double, latencySecs: Double?)? {
         guard opened || failed, now >= nextClockReport else { return nil }
-        nextClockReport = now + 0.25
+        // A short song's place on the waveform would jump otherwise.
+        nextClockReport = now + (length > 0 ? min(max(length / 1280, 1 / 60), 0.25) : 0.25)
         topUp()
         return sample()
     }

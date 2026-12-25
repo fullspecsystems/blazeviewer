@@ -50,4 +50,6 @@ pub struct AudioFacts {
     pub duration: Option<std::time::Duration>,
     /// The file doesn't say how long it is, so this is worked out from its size and bitrate.
     pub estimated: bool,
+    /// What the container says, in its own order. Blaze reads those in ID3 tags itself.
+    pub chapters: Vec<crate::chapters::Chapter>,
 }

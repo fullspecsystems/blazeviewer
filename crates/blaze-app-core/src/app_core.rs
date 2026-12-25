@@ -1001,6 +1001,7 @@ pub struct AppCore {
     pub live_model: crate::live_model::LiveModel,
     /// The waveform of the song on screen, and of the last ones (task #179).
     pub waveform: crate::waveform::Maker,
+    pub chapter_art: crate::chapter_art::ChapterArt,
     /// Where the shell last heard that it is.
     pub waveform_drawn: Option<crate::app_core_impl::WaveformFrame>,
     /// Sharp zoom for vector pictures (task #169.5): the worker redrawing a zoomed SVG/DXF's

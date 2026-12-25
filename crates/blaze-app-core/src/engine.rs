@@ -777,6 +777,15 @@ pub(crate) fn song_box(w: u32, h: u32) -> (u32, u32) {
     (of(w, room.width).max(1), of(h, room.height).max(1))
 }
 
+/// The same for a [`FitBox`].
+pub(crate) fn song_fit(fit: FitBox) -> FitBox {
+    let (max_width, max_height) = song_box(fit.max_width, fit.max_height);
+    FitBox {
+        max_width,
+        max_height,
+    }
+}
+
 pub fn decode_item_for(
     source: &dyn ItemSource,
     item: usize,
@@ -790,13 +799,7 @@ pub fn decode_item_for(
     let kind = crate::video::item_kind(source, item);
     let mut img = match (kind, source.path(item).filter(|_| on_screen)) {
         (Audio(container), Some(path)) => {
-            let fit = fit.map(|f| {
-                let (max_width, max_height) = song_box(f.max_width, f.max_height);
-                FitBox {
-                    max_width,
-                    max_height,
-                }
-            });
+            let fit = fit.map(song_fit);
             let name = source.name(item);
             crate::track_picture::on_screen(path, name, container.name(), fit, cancel)?
         }

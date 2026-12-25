@@ -62,7 +62,7 @@ pub enum ProbeState {
 }
 
 /// A song's tags, and what the decoder says about its sound. What can't be read is left out.
-fn track(path: &std::path::Path, container: &str) -> crate::track_details::Track {
+fn track(path: &std::path::Path, container: &str, generation: u64) -> crate::track_details::Track {
     use crate::metered::{Budget, MeteredFile};
     let file = MeteredFile::open(path, Budget::DETAILS, None);
     let tags = file.map(|mut f| blaze_tags::tags(&mut f));
@@ -73,8 +73,7 @@ fn track(path: &std::path::Path, container: &str) -> crate::track_details::Track
             format: container.into(),
             ..Default::default()
         });
-    let rows = crate::track_details::rows(&tags.unwrap_or_default(), Some(&shown));
-    crate::track_details::Track { rows, facts }
+    crate::track_details::Track::new(&tags.unwrap_or_default(), &shown, facts, generation)
 }
 
 /// Spawn the probe for `item`, returning the handle to poll. The worker owns an `Arc` of
@@ -124,7 +123,9 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
 
     if let crate::video::LibraryItemKind::Audio(container) = crate::video::item_kind(source, item) {
         let mut details = ItemDetails::ready(size, Vec::new());
-        details.track = source.path(item).map(|p| track(p, container.name()));
+        details.track = source
+            .path(item)
+            .map(|p| track(p, container.name(), generation));
         return details;
     }
 
@@ -675,5 +676,52 @@ fn transport_stream_uses_the_playback_catalog() {
             catalog.locator(track.id),
             Some(TrackLocator::FfStream(_))
         ));
+    }
+}
+
+#[cfg(all(test, feature = "ffprobe"))]
+mod song_tests {
+    use super::*;
+    use blaze_source::FsSource;
+
+    /// Every chapter in the audio corpus, whoever reads it: ID3, MP4, Matroska, Ogg and FLAC.
+    /// `BLAZE_AUDIO_CORPUS=<folder> cargo test -p blaze-app-core --features ffvideo --lib -- --ignored corpus_chapters`
+    #[test]
+    #[ignore = "needs the audio corpus"]
+    fn corpus_chapters() {
+        let _on = crate::audio::force(true);
+        let root = std::path::PathBuf::from(std::env::var("BLAZE_AUDIO_CORPUS").unwrap());
+        let manifest = std::fs::read(root.join("manifest.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        let (mut seen, mut wrong) = (0, Vec::new());
+        for file in manifest["files"].as_array().unwrap() {
+            let Some(count) = file["chapters"].as_u64() else {
+                continue;
+            };
+            seen += 1;
+            let name = file["file"].as_str().unwrap();
+            let src = FsSource::new(vec![root.join(name)]);
+            let track = probe_job(&src, 0, 1).track.unwrap();
+            let said = file["mutagen"]["chapters"].as_array();
+            let starts = said.into_iter().flatten();
+            let mut starts: Vec<u64> = starts.filter_map(|c| c["start_ms"].as_u64()).collect();
+            starts.sort();
+            let close = |(a, b): (&u64, &blaze_decode::chapters::Chapter)| {
+                a.abs_diff(b.start.as_millis() as u64) <= 1
+            };
+            let pictures = if file["chapter_art"] == true {
+                count
+            } else {
+                0
+            };
+            let right = track.chapters.len() as u64 == count
+                && starts.iter().zip(track.chapters.iter()).all(close)
+                && track.pictured.len() as u64 == pictures;
+            if !right {
+                wrong.push(format!("{name}: {:?} {:?}", track.chapters, track.pictured));
+            }
+        }
+        assert!(seen > 8, "{seen}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

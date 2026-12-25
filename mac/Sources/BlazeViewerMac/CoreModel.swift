@@ -2950,7 +2950,8 @@ final class CoreModel {
         if card != songCard { songCard = card }
         let waveFrame = core.waveform_frame()
         let wave = waveFrame.valid ? Waveform(
-            bars: Array(core.waveform_bars()), played: songPlayed(),
+            bars: Array(core.waveform_bars()), marks: Array(core.waveform_marks()),
+            played: songPlayed(),
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
             bottom: CGFloat(waveFrame.bottom), overCover: waveFrame.over_cover
         ) : nil
@@ -4670,10 +4671,10 @@ final class CoreModel {
         if playing != videoPlaying { videoPlaying = playing }
     }
 
-    /// How much of the song on screen has been played, from 0 to 1.
-    private func songPlayed() -> Double {
+    /// How much of the song on screen has been played, from 0 to 1, if it was started.
+    private func songPlayed() -> Double? {
         let length = core.song_showing() ? core.video_session_duration_secs() : 0
-        return length > 0 ? min(core.video_session_elapsed_secs() / length, 1) : 0
+        return length > 0 ? min(core.video_session_elapsed_secs() / length, 1) : nil
     }
 
     func scrubVideo(_ step: MovieScrub.Step) {

@@ -974,7 +974,14 @@ the output isn't.
   it's let go. A click goes there at once.
 - **`AudioClockState::Absent`** means that the file is fine and there's nothing to hear it on: "No audio
   output found". Found by taking the test Mac's sound device away.
-- **Not yet:** media keys (phase 8), chapters and their pictures, songs in archives.
+- **Chapters** (`Track::chapters`): the ID3 tag's, or FFmpeg's (MP4, Matroska, Ogg, a FLAC's cue
+  sheet), right for all of the corpus (`corpus_chapters`). The menu, the keys, the buttons, the marks on
+  the bar and those on the waveform (`waveform_marks`) all use `video_chapters()`. They come with the
+  Details reading, half a second after a song is on screen, or once it plays.
+- **A chapter's own picture** takes the cover's place while its chapter plays (`chapter_art.rs`). It
+  goes to the renderer like a frame of an animation, and `may_present_still` keeps the cover from
+  coming back over it. 8, 9, 0 and zoom work on it. ID3 only so far.
+- **Not yet:** media keys (phase 8), chapter pictures in an MP4's video track, songs in archives.
 - The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 
 ### Rowan · 2026-12-25 · songs show up in the app (Mac and shared code)

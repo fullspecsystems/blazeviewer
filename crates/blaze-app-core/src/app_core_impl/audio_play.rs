@@ -39,6 +39,13 @@ pub struct ActiveAudio {
 }
 
 impl ActiveAudio {
+    /// How often to look at the clock: for every half point of the waveform, but not all the time.
+    fn step(&self) -> Duration {
+        let (least, most) = (Duration::from_millis(16), Duration::from_millis(250));
+        let length = self.session.duration();
+        length.map_or(most, |d| (d / 1280).clamp(least, most))
+    }
+
     /// What the bar shows.
     fn position(&self) -> Duration {
         let position = self.knob.unwrap_or(self.session.position());
@@ -99,13 +106,33 @@ impl AppCore {
     }
 
     fn start_audio(&mut self, item: usize) {
+        self.start_audio_at(item, Duration::ZERO);
+    }
+
+    /// Go to a chapter, and start there if it doesn't play yet.
+    pub(super) fn audio_go_to(&mut self, item: usize, to: Duration) {
+        let now = self.audio_now().unwrap_or_default();
+        if self.audio_bar().is_none() {
+            return self.start_audio_at(item, to);
+        }
+        if let Some(a) = self.audio_play.as_mut() {
+            a.knob = None;
+            a.session.seek(to, now);
+        }
+        self.flush_audio();
+        self.arm_video_line_flash();
+        self.update_video_progress();
+        self.draw();
+    }
+
+    fn start_audio_at(&mut self, item: usize, at: Duration) {
         self.stop_playback();
         let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
             return; // slice 1: tracks on disk only
         };
         self.video_seq += 1;
         let id = VideoSessionId(self.video_seq);
-        let session = AudioSession::open(id, Duration::ZERO, Intent::Play, Duration::ZERO);
+        let session = AudioSession::open(id, at, Intent::Play, Duration::ZERO);
         self.audio_play = Some(ActiveAudio {
             item,
             input: blaze_decode::AudioInput::file(path),
@@ -114,6 +141,7 @@ impl AppCore {
             knob: None,
         });
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done
+        self.poster_probe = Some(item); // its chapters
         self.flush_audio();
         self.update_video_progress();
         self.draw();
@@ -305,7 +333,7 @@ impl AppCore {
         let a = self.audio_play.as_ref()?;
         match a.session.state() {
             State::Opening | State::Seeking => Some(now + Duration::from_millis(20)),
-            s if s.is_live() => Some(now + Duration::from_millis(250)),
+            s if s.is_live() => Some(now + a.step()),
             _ => None,
         }
     }
@@ -661,6 +689,56 @@ mod tests {
         core.video_scrub_fraction(0.125, false, false);
         core.end_video_scrub();
         assert_eq!(seeks(&mut core), [12.5]);
+    }
+
+    /// Its chapters come once it's on screen, and the menu, the keys and the bar use them.
+    #[test]
+    fn the_chapters_of_a_song() {
+        use blaze_decode::chapters::Chapter;
+        let (mut core, _on) = song_core();
+        let secs = Duration::from_secs;
+        let mark = |s, title: &str| Chapter::new(secs(s), title);
+        let mut details = crate::app_core::ItemDetails::ready(0, Vec::new());
+        details.track = Some(crate::track_details::Track {
+            facts: Some(blaze_decode::AudioFacts {
+                duration: Some(secs(100)),
+                ..Default::default()
+            }),
+            chapters: [mark(0, "Intro"), mark(30, "News"), mark(60, "Mail")].into(),
+            generation: 7,
+            ..Default::default()
+        });
+        core.exif_cache.insert(0, details);
+        assert_eq!(core.video_chapters().len(), 3);
+        assert_eq!(core.waveform_marks(), [0.3, 0.6]);
+        assert!(core.session_chapters().is_none(), "there's no bar yet");
+        let start = |fx: &[contract::CoreEffect]| {
+            fx.iter().find_map(|e| match e {
+                contract::CoreEffect::StartAudio { start, .. } => Some(*start),
+                _ => None,
+            })
+        };
+        // A chapter from the menu starts it there.
+        let menu = core.chapter_menu_id();
+        core.jump_chapter(menu, 1);
+        let fx = effects(&mut core);
+        assert_eq!(start(&fx), Some(secs(30)));
+        let id = core.audio_bar().unwrap().session;
+        assert_eq!(core.chapter_menu_id(), id.0);
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 30.0));
+        assert_eq!(core.current_chapter(), Some(1));
+        assert_eq!(core.session_chapters().unwrap().1, secs(100));
+        effects(&mut core);
+        core.step_chapter(true);
+        let to = |e: &_| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if *position == secs(60));
+        let fx = effects(&mut core);
+        assert!(has(&fx, to), "{fx:?}");
+        assert_eq!(core.chapter_destination(true), None, "that was the last");
+        core.jump_chapter(menu, 0);
+        assert!(
+            effects(&mut core).is_empty(),
+            "a menu from before it played"
+        );
     }
 
     #[test]

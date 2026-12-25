@@ -293,7 +293,8 @@ impl AppCore {
     /// stops, so it is never refused.
     pub(super) fn may_present_still(&self, item: usize) -> bool {
         let animation_shown = self.playback.is_some() && self.displayed_item == Some(item);
-        !animation_shown && !self.live_motion_on_screen(item)
+        let chapter = self.chapter_art.is_up(item);
+        !animation_shown && !chapter && !self.live_motion_on_screen(item)
     }
 
     /// Arm the revert when a Live Photo session reaches its end (plan §4.4). Called from

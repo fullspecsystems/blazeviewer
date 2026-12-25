@@ -5,16 +5,22 @@ import SwiftUI
 
 struct Waveform: Equatable {
     var bars: [Float]
-    /// How many of them have been played. Whole ones, so it isn't drawn again for less.
-    var playedBars: Int
+    /// Where chapters begin, from 0 to 1.
+    var marks: [Float]
+    /// How far it has been played, in points. Halves, so it isn't drawn again for less.
+    var played: CGFloat?
     var size: CGSize
     /// How far it is above the bottom of the window.
     var bottom: CGFloat
     var overCover: Bool
 
-    init(bars: [Float], played: Double, size: CGSize, bottom: CGFloat, overCover: Bool) {
+    init(
+        bars: [Float], marks: [Float], played: Double?, size: CGSize, bottom: CGFloat,
+        overCover: Bool
+    ) {
         self.bars = bars
-        playedBars = Int((played * Double(bars.count)).rounded())
+        self.marks = marks
+        self.played = played.map { (CGFloat($0) * size.width * 2).rounded() / 2 }
         self.size = size
         self.bottom = bottom
         self.overCover = overCover
@@ -26,26 +32,39 @@ struct WaveformView: View {
     let panelOpacity: Double
 
     private let padding = CGSize(width: 18, height: 14)
+    /// How far the line for the current place stands out, above and below.
+    private let reach: CGFloat = 8
 
     var body: some View {
-        let picture = Canvas { context, size in
+        let picture = Canvas { context, canvas in
+            let size = waveform.size
+            let left = (canvas.width - size.width) / 2
+            let middle = canvas.height / 2
+            func fill(x: CGFloat, width: CGFloat, height: CGFloat, _ color: Color) {
+                let bar = CGRect(
+                    x: left + x, y: middle - height / 2, width: width, height: height)
+                context.fill(Path(roundedRect: bar, cornerRadius: width / 2), with: .color(color))
+            }
             let pitch = size.width / CGFloat(max(waveform.bars.count, 1))
             let width = pitch / 2
             for (i, level) in waveform.bars.enumerated() {
+                let x = (CGFloat(i) + 0.25) * pitch
                 let height = level < 0 ? 3 : max(CGFloat(level) * size.height, width)
-                let bar = CGRect(
-                    x: (CGFloat(i) + 0.25) * pitch, y: (size.height - height) / 2,
-                    width: width, height: height
-                )
-                let color = i < waveform.playedBars ? Color.accentColor : .primary
-                let strength = level < 0 ? 0.15 : i < waveform.playedBars ? 1 : 0.55
-                context.fill(
-                    Path(roundedRect: bar, cornerRadius: width / 2),
-                    with: .color(color.opacity(strength))
-                )
+                let color: Color = x < (waveform.played ?? 0) ? .accentColor : .primary.opacity(0.55)
+                fill(x: x, width: width, height: height, level < 0 ? .primary.opacity(0.15) : color)
+            }
+            for mark in waveform.marks {
+                let x = CGFloat(mark) * size.width - 0.5
+                fill(x: x, width: 1, height: size.height + reach, .primary.opacity(0.35))
+            }
+            if let played = waveform.played {
+                fill(x: played - 1, width: 2, height: size.height + 2 * reach, .primary)
             }
         }
-        .frame(width: waveform.size.width, height: waveform.size.height)
+        // The line may be at either end.
+        .frame(width: waveform.size.width + 4, height: waveform.size.height + 2 * reach)
+        .padding(.horizontal, -2)
+        .padding(.vertical, -reach)
         .accessibilityHidden(true)
         if waveform.overCover {
             picture

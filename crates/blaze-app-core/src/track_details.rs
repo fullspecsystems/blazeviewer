@@ -1,9 +1,11 @@
 //! What the Details panel says about an audio file (task #179), as in the approved mockup.
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use blaze_decode::audio_input::AudioFacts;
+use blaze_decode::chapters::{self, Chapter};
 use blaze_decode::SongCard;
 use blaze_tags::{Field, Tags};
 
@@ -16,6 +18,45 @@ pub struct Track {
     pub rows: Vec<DetailRow>,
     /// `None` when the decoder couldn't open it.
     pub facts: Option<AudioFacts>,
+    pub chapters: Arc<[Chapter]>,
+    /// The starts of those with a picture of their own.
+    pub pictured: Arc<[Duration]>,
+    /// Which reading this is, for the chapter menu.
+    pub generation: u64,
+}
+
+impl Track {
+    pub fn new(
+        tags: &Tags,
+        shown: &AudioFacts,
+        facts: Option<AudioFacts>,
+        generation: u64,
+    ) -> Self {
+        let own = tags.chapters.iter().filter(|c| c.picture.is_some());
+        Track {
+            rows: rows(tags, Some(shown)),
+            chapters: marks(tags, facts.as_ref()).into(),
+            pictured: own.map(|c| Duration::from_millis(c.start_ms)).collect(),
+            facts,
+            generation,
+        }
+    }
+}
+
+/// Its chapters: the tags', which can have pictures, or what the container says.
+fn marks(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<Chapter> {
+    let one = |c: &blaze_tags::Chapter| {
+        let title = c.title.as_deref().unwrap_or_default();
+        Chapter::new(Duration::from_millis(c.start_ms), title)
+    };
+    let mut marks: Vec<Chapter> = tags.chapters.iter().map(one).collect();
+    if marks.is_empty() {
+        marks = facts.map(|f| f.chapters.clone()).unwrap_or_default();
+    }
+    // An estimated end is no reason to leave one out.
+    let end = facts.filter(|f| !f.estimated).and_then(|f| f.duration);
+    chapters::normalize(&mut marks, end);
+    marks
 }
 
 /// What the decoder says about a file, in `container`. `None` if it can't be opened.
@@ -111,7 +152,7 @@ pub fn rows(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<DetailRow> {
     section(&mut out, "Track", track(tags));
     section(&mut out, "Audio", audio(tags, facts));
     section(&mut out, "Pictures", pictures(tags));
-    section(&mut out, "Chapters", chapters(tags));
+    section(&mut out, "Chapters", chapter_rows(&marks(tags, facts)));
     section(&mut out, "Tags", {
         let mut found = tags.found.clone();
         found.dedup();
@@ -222,16 +263,15 @@ fn picture(kind: u8) -> &'static str {
     }
 }
 
-fn chapters(tags: &Tags) -> Vec<(String, String)> {
-    let one = |(i, c): (usize, &blaze_tags::Chapter)| {
-        let title = c
-            .title
-            .clone()
-            .unwrap_or_else(|| format!("Chapter {}", i + 1));
-        let start = Duration::from_millis(c.start_ms);
-        (format_video_duration(start), title)
+fn chapter_rows(marks: &[Chapter]) -> Vec<(String, String)> {
+    let one = |(i, c): (usize, &Chapter)| {
+        let title = match c.title.as_str() {
+            "" => format!("Chapter {}", i + 1),
+            title => title.into(),
+        };
+        (format_video_duration(c.start), title)
     };
-    tags.chapters.iter().enumerate().map(one).collect()
+    marks.iter().enumerate().map(one).collect()
 }
 
 #[cfg(test)]

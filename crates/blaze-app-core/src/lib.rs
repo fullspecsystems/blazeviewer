@@ -152,6 +152,8 @@ mod test_memory;
 pub mod tracks;
 pub mod undo;
 // Sharp zoom for vector pictures (task #169.5).
+/// How loud a song is over its length (task #179).
+pub mod chapter_art;
 pub mod scad_watch;
 /// What Details says about an audio file (task #179).
 pub mod track_details;
@@ -162,7 +164,6 @@ pub mod video;
 pub mod video_native;
 pub mod video_session;
 pub mod walk;
-/// How loud a song is over its length (task #179).
 pub mod waveform;
 
 pub use action::{Action, ActionKind};

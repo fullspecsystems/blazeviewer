@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use blaze_decode::audio_input::AudioFacts;
 use blaze_decode::{decode_cover, DecodeError, DecodedImage, FitBox};
@@ -76,6 +77,18 @@ pub fn on_screen(
         song: Some(song.into()),
         ..crate::engine::clear_pixel(codec)
     })
+}
+
+/// The picture of the chapter that begins at `start`.
+pub fn of_chapter(path: &Path, start: Duration, fit: Option<FitBox>) -> Option<DecodedImage> {
+    let mut file = MeteredFile::open(path, Budget::COVER_AND_TAGS, None).ok()?;
+    let tags = blaze_tags::tags(&mut file);
+    let mut here = tags.chapters.iter();
+    let picture = here.find_map(|c| {
+        let picture = c.picture.as_ref();
+        picture.filter(|_| Duration::from_millis(c.start_ms) == start)
+    })?;
+    decode_cover(&picture.load(&mut file, MAX_COVER).ok()?, fit).ok()
 }
 
 fn cancelled() -> DecodeError {
