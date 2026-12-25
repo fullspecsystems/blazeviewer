@@ -119,6 +119,10 @@ mod imp {
         /// The decoder drained and the last of the sound has played.
         ended: AtomicBool,
         failed: AtomicBool,
+        /// A track with nowhere to play it: no sound server (task #179).
+        absent: AtomicBool,
+        /// A track's length from its open, in nanoseconds; 0 = unknown (task #179).
+        duration_nanos: AtomicU64,
         /// The **FFmpeg stream index** actually decoding (`-1` = unknown) — the
         /// `TrackLocator::FfStream` currency, for the picker's tick (task #99).
         active_track: AtomicI64,
@@ -183,21 +187,88 @@ mod imp {
     }
 
     impl VideoAudio {
-        /// A track (task #179). The Linux engine for tracks (preroll, the end reported once
-        /// heard, no catch-up) is still to come in slice 1; until then a track fails to open,
-        /// which the session reports.
-        pub fn open_track(
-            _input: &blaze_decode::AudioInput,
-            _session_id: VideoSessionId,
-            _gain: f32,
-            _start: Duration,
-        ) -> Option<VideoAudio> {
-            None
+        fn new_shared(gain: f32) -> Arc<Shared> {
+            Arc::new(Shared {
+                heard: Mutex::new((Duration::ZERO, Instant::now())),
+                opening: AtomicBool::new(true),
+                paused: AtomicBool::new(true),
+                played: Mutex::default(),
+                gain: AtomicU32::new(gain.to_bits()),
+                ended: AtomicBool::new(false),
+                failed: AtomicBool::new(false),
+                absent: AtomicBool::new(false),
+                duration_nanos: AtomicU64::new(0),
+                active_track: AtomicI64::new(-1),
+                switch_done: AtomicU64::new(0),
+                switch_ok: AtomicBool::new(false),
+            })
         }
 
-        /// A track's length (task #179); none until the Linux engine plays tracks.
+        /// A track (task #179), on the restricted input only, paused and prerolled at `start`.
+        /// Unlike a film's sound nothing is skipped to catch up (there's no picture to join),
+        /// the end is reported once the last sample has played, and no sound server is
+        /// `Absent`, not a broken file.
+        pub fn open_track(
+            input: &blaze_decode::AudioInput,
+            session_id: VideoSessionId,
+            gain: f32,
+            start: Duration,
+        ) -> Option<VideoAudio> {
+            let shared = Self::new_shared(gain);
+            let (ctl_tx, ctl_rx) = std::sync::mpsc::channel();
+            let feeder = std::thread::spawn({
+                let shared = shared.clone();
+                let input = input.clone();
+                move || {
+                    let mut decoder = match FfAudioDecoder::open_audio(&input, u16::MAX) {
+                        Ok(d) if d.rate() > 0 && d.channels() > 0 => d,
+                        Ok(_) | Err(_) => {
+                            eprintln!("track: can't open {}", input.display_name());
+                            shared.failed.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                    };
+                    if let Some(len) = decoder.facts().and_then(|f| f.duration) {
+                        shared
+                            .duration_nanos
+                            .store(len.as_nanos() as u64, Ordering::Relaxed);
+                    }
+                    let Some(mut sink) = open_sink(&decoder) else {
+                        eprintln!("track: no sound server to play it on");
+                        shared.absent.store(true, Ordering::Relaxed);
+                        return;
+                    };
+                    let mut anchor = None;
+                    if !start.is_zero() {
+                        let landed = match decoder.seek(start) {
+                            Ok(_) => land(start, &mut decoder, &mut sink, &shared),
+                            Err(_) => None,
+                        };
+                        match landed {
+                            Some(landing) => anchor = Some(shared.landed(landing)),
+                            None => {
+                                shared.failed.store(true, Ordering::Relaxed);
+                                return;
+                            }
+                        }
+                    }
+                    shared.opening.store(false, Ordering::Release);
+                    feeder_loop(decoder, sink, None, anchor, shared, ctl_rx)
+                }
+            });
+            Some(VideoAudio {
+                session_id,
+                ctl: ctl_tx,
+                shared,
+                feeder: Some(feeder),
+                switch_seq: AtomicU64::new(0),
+            })
+        }
+
+        /// A track's length, once the feeder has opened it (task #179).
         pub fn duration(&self) -> Option<Duration> {
-            None
+            let n = self.shared.duration_nanos.load(Ordering::Relaxed);
+            (n > 0).then(|| Duration::from_nanos(n))
         }
 
         /// Open the sound, **paused** (the core's `ResumeVideoAudio` starts it with the video
@@ -215,18 +286,7 @@ mod imp {
                 Some(blaze_decode::TrackLocator::FfStream(index)) => Some(*index),
                 _ => None,
             };
-            let shared = Arc::new(Shared {
-                heard: Mutex::new((Duration::ZERO, Instant::now())),
-                opening: AtomicBool::new(true),
-                paused: AtomicBool::new(true),
-                played: Mutex::default(),
-                gain: AtomicU32::new(gain.to_bits()),
-                ended: AtomicBool::new(false),
-                failed: AtomicBool::new(false),
-                active_track: AtomicI64::new(-1),
-                switch_done: AtomicU64::new(0),
-                switch_ok: AtomicBool::new(false),
-            });
+            let shared = Self::new_shared(gain);
             let (ctl_tx, ctl_rx) = std::sync::mpsc::channel();
             let feeder = std::thread::spawn({
                 let shared = shared.clone();
@@ -241,7 +301,7 @@ mod imp {
                             let track = decoder.stream_index() as i64;
                             shared.active_track.store(track, Ordering::Relaxed);
                             shared.opening.store(false, Ordering::Release);
-                            feeder_loop(decoder, sink, input, shared, ctl_rx)
+                            feeder_loop(decoder, sink, Some(input), None, shared, ctl_rx)
                         }
                         None => {
                             eprintln!("video audio: no sound to play, or nowhere to play it");
@@ -322,7 +382,9 @@ mod imp {
         /// but never by more than one chunk.
         pub fn sample(&self) -> Option<AudioClockSample> {
             let s = &self.shared;
-            let state = if s.failed.load(Ordering::Relaxed) {
+            let state = if s.absent.load(Ordering::Relaxed) {
+                AudioClockState::Absent
+            } else if s.failed.load(Ordering::Relaxed) {
                 AudioClockState::Failed
             } else if s.opening.load(Ordering::Acquire) {
                 AudioClockState::Opening
@@ -364,16 +426,19 @@ mod imp {
 
     /// The feeder: pull ~50 ms PCM chunks, apply the volume and queue them (a full
     /// queue waits, which is the pacing), polling the control channel between chunks.
-    /// `input` is held to reopen the decoder for another track (task #99).
+    /// `input` is held to reopen the decoder for another track (task #99); `None` for a song
+    /// (task #179), which has one stream and no picture to catch up with. `start` is where
+    /// counting starts, when the opener has already seeked there.
     fn feeder_loop(
         mut decoder: FfAudioDecoder,
         mut sink: Sink,
-        input: VideoInput,
+        input: Option<VideoInput>,
+        start: Option<Duration>,
         shared: Arc<Shared>,
         ctl: Receiver<Ctl>,
     ) {
         // The place in the movie where the sink began counting.
-        let mut anchor = decoder.position();
+        let mut anchor = start.unwrap_or_else(|| decoder.position());
         loop {
             // 1. Control (block while paused/ended — no busy spin).
             let blocking = shared.paused.load(Ordering::Relaxed)
@@ -411,7 +476,16 @@ mod imp {
                     }
                     continue;
                 }
+                Ok(Ctl::SetTrack { seq, .. }) if input.is_none() => {
+                    // A song has one stream to play.
+                    shared.switch_ok.store(false, Ordering::Release);
+                    shared.switch_done.store(seq, Ordering::Release);
+                    continue;
+                }
                 Ok(Ctl::SetTrack { stream, at, seq }) => {
+                    let Some(input) = input.as_ref() else {
+                        continue;
+                    };
                     // Build the ENTIRE new pipeline — decoder, seek, sink — before touching
                     // the old one, so a failed switch costs the choice, never the sound. Note
                     // `open_movie` with a stale/non-audio index falls back to the policy and
@@ -424,7 +498,7 @@ mod imp {
                     let played = || shared.played.lock().unwrap().total();
                     let asked = played();
                     let night = decoder.night_mode();
-                    let next = FfAudioDecoder::open_movie(&input, u16::MAX, Some(stream), night)
+                    let next = FfAudioDecoder::open_movie(input, u16::MAX, Some(stream), night)
                         .ok()
                         .and_then(|d| open_sink(&d).map(|sink| (d, sink)))
                         // Its first sound has to come out too. The picture went on while it
@@ -479,7 +553,9 @@ mod imp {
                     let behind = |at: Duration| (place + started.elapsed()).saturating_sub(at);
                     let mut at = anchor + sink.heard();
                     let mut tries = 0;
-                    while started.elapsed() > STALLED
+                    // A song has no picture to join: it plays on from where it is.
+                    while input.is_some()
+                        && started.elapsed() > STALLED
                         && behind(at) > Duration::from_millis(100)
                         && tries < 3
                         && !shared.paused.load(Ordering::Relaxed)
