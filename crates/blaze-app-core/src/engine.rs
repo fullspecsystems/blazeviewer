@@ -2537,6 +2537,17 @@ mod tests {
             item_kind(&src, 1),
             LibraryItemKind::Video(VideoContainer::Mp4)
         );
+        // With Show Audio Files off, a scan hides the song it has become, and only that.
+        let hide = crate::scan::Shown {
+            archives: true,
+            audio: false,
+        };
+        assert!(!crate::scan::admits_library_file(&song, hide));
+        assert!(crate::scan::admits_library_file(&film, hide));
+        assert!(crate::scan::admits_library_file(
+            &song,
+            crate::scan::Shown::ALL
+        ));
     }
 
     /// A photo library says why it shows nothing, whoever asks, and is never read (task #256).

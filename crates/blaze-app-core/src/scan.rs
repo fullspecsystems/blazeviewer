@@ -219,6 +219,10 @@ pub fn admits_library_file(p: &Path, shown: Shown) -> bool {
         None => false,
         Some(crate::video::LibraryItemKind::Archive(_)) => shown.archives,
         Some(crate::video::LibraryItemKind::Audio(_)) => shown.audio,
+        // A video file that identification found holds only sound is a song (audio plan §4).
+        Some(crate::video::LibraryItemKind::Video(c)) => {
+            shown.audio || crate::video::identified_audio_at(p, c).is_none()
+        }
         Some(_) => true,
     }
 }

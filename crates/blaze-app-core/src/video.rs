@@ -298,12 +298,21 @@ fn identified_audio(
     item: usize,
     c: VideoContainer,
 ) -> Option<crate::audio::AudioContainer> {
+    identified_audio_at(source.path(item)?, c)
+}
+
+/// [`identified_audio`] for a path: what a scan asks when Show Audio Files is off, so a file
+/// that only identification made a song is hidden like any other.
+pub(crate) fn identified_audio_at(
+    path: &Path,
+    c: VideoContainer,
+) -> Option<crate::audio::AudioContainer> {
     #[cfg(feature = "ffprobe")]
     {
         if !c.ambiguous() || !crate::audio::enabled() {
             return None;
         }
-        let id = blaze_decode::ff_identified(source.path(item)?)?;
+        let id = blaze_decode::ff_identified(path)?;
         (id.identity == blaze_decode::Identity::AudioOnly).then_some(match c {
             VideoContainer::Mkv | VideoContainer::Webm => crate::audio::AudioContainer::Matroska,
             VideoContainer::Wmv => crate::audio::AudioContainer::Wma,
@@ -314,7 +323,7 @@ fn identified_audio(
     }
     #[cfg(not(feature = "ffprobe"))]
     {
-        let _ = (source, item, c);
+        let _ = (path, c);
         None
     }
 }
