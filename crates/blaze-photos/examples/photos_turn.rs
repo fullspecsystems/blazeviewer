@@ -186,6 +186,19 @@ mod mac {
         })
     }
 
+    /// Revert to Original, in Photos.
+    fn revert_elsewhere(id: &str) -> Result<(), String> {
+        let photo = asset(id);
+        perform(move || {
+            // SAFETY: documented methods, inside the block of `performChanges`.
+            unsafe {
+                let request: Any =
+                    msg_send![class!(PHAssetChangeRequest), changeRequestForAsset: &*photo];
+                let () = msg_send![&*request, revertAssetContentToOriginal];
+            }
+        })
+    }
+
     struct Held(Any);
     // SAFETY: handed over once, and then only the other thread's.
     unsafe impl Send for Held {}
@@ -273,7 +286,15 @@ mod mac {
             self.is("back once", look, ((h, w), edited.clone()));
             self.turn(&back);
             let look = self.look(&id);
-            self.is("back where it was, and nothing left", look, first);
+            self.is("back where it was, and nothing left", look, first.clone());
+            // Someone reverts it in Photos, and Undo would turn it the other way.
+            let did = self.turn(&once);
+            let back = once.undone_by(&did).expect("that can be undone");
+            println!("      reverted elsewhere: {:?}", revert_elsewhere(&id));
+            let answer = self.ask(&back);
+            self.is("reverted since", answer, Some(Answer::Cant(Cant::Changed)));
+            let look = self.look(&id);
+            self.is("and left alone", look, first);
             self.turn(&once);
             let name = still.file_stem()?.to_string_lossy().to_string();
             for (kind, file) in files(&id) {

@@ -622,8 +622,10 @@ from these tests, not from the code.
   - **Space that a cancelled download took doesn't come back soon** (Giz, 2026-12-24): nothing of the 124 MB or of the video
     test's 5.2 GB in five quiet hours overnight. Later rises can't be told from Time Machine's snapshots.
   - **Undo only takes back what's still the way Blaze left it** (2026-12-24, from the reviews before 0.10): an album by its
-    name (`Rename.was`, `DropAlbum.title`), a new album also by a hidden photo in it, a rotation by how far the photo is turned
-    (`Turn.from`, from `Changed.turned`). `Cant::Changed` says so.
+    name (`Rename.was`, `DropAlbum.title`), a rotation by how far the photo is turned (`Turn.from`, from
+    `Changed.turned`). `Cant::Changed` says so. Tried on macOS 15.8 with `photos_change --undo` and `photos_turn`. A hidden photo
+    in a new album can't be seen: PhotoKit doesn't list it, not with `includeHiddenAssets` either. macOS asks before an
+    album goes, so nothing is lost without a yes.
   - **A photo that has left counts as gone everywhere at once** (`left_the_library`): for the decoder's late results, for the
     selection (`ids_to_select`), and for what comes next in the Selected view.
   - **No internet at all is `Connection::Offline`**. It changes nothing by itself; coming back from it gives what failed new tries.

@@ -103,7 +103,9 @@ fn inside(album: &PHAssetCollection) -> Vec<PhotoId> {
     listed(&all).iter().map(|p| id_of(p)).collect()
 }
 
-/// Whether an album holds anything but `known`, a hidden photo as well.
+/// Whether an album holds anything but `known`. PhotoKit doesn't tell about a hidden photo, not even when
+/// asked for those (tried on macOS 15.8, where the Hidden album is locked). But macOS itself asks before an
+/// album goes.
 fn holds_others(album: &PHAssetCollection, known: &[PhotoId]) -> bool {
     // SAFETY: a new options object with one plain property, and a class method with an album PhotoKit
     // gave us.

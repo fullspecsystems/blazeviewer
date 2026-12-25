@@ -6,8 +6,8 @@
 //!
 //! It needs an app around it with a `NSPhotoLibraryUsageDescription`, like `scripts/photos-check.sh`
 //! makes one, and a folder of pictures to put into an empty library:
-//! `photos_change FOLDER [--many | --delete | --delete-many | --elsewhere STEP]`.
-//! `--many` wants a folder with 2,000. `--elsewhere` does one thing while Blaze is open next to it: `photo`,
+//! `photos_change FOLDER [--many | --delete | --delete-many | --undo | --elsewhere STEP]`.
+//! `--undo` tries undoing what someone has changed since. `--many` wants a folder with 2,000. `--elsewhere` does one thing while Blaze is open next to it: `photo`,
 //! `album` (a new one with the three oldest), `more` (one more in that) or `rename`.
 
 #[cfg(not(target_os = "macos"))]
@@ -210,6 +210,11 @@ mod mac {
         if let Some(at) = args.iter().position(|a| a == "--elsewhere") {
             return elsewhere(&mut c, &photos, &args[0], &args[at + 1]);
         }
+        if has("--undo") {
+            undo(&mut c, &photos);
+            println!("{} wrong", c.failed);
+            return i32::from(c.failed > 0);
+        }
         if has("--delete") {
             return delete(&mut c, &photos[..2]);
         }
@@ -322,6 +327,91 @@ mod mac {
             "adding to it isn't allowed",
             matches!(answer, Some(Answer::NotAllowed)),
             true,
+        );
+    }
+
+    /// Someone has renamed an album since, or hidden a photo in it. Undo leaves it alone.
+    fn undo(c: &mut Check, all: &[PhotoId]) {
+        use blaze_app_core::library_change::Cant;
+        const TITLE: &str = "Blaze trial of undo";
+        let new = Change::NewAlbum {
+            title: TITLE.into(),
+            photos: vec![all[0].clone()],
+        };
+        let made = c.done("a new album", &new);
+        let Some(id) = made.album.clone() else {
+            return c.is("the new album has an id", false, true);
+        };
+        let album = CollectionId::Album(id.clone());
+        let title = |c: &Check| {
+            let all = c.library.collections(Some(&CollectionId::Albums));
+            all.into_iter().find(|a| a.id == album).map(|a| a.title)
+        };
+        let named = Change::Rename {
+            album: id.clone(),
+            title: "Birds".into(),
+            was: TITLE.into(),
+        };
+        let did = c.done("another name", &named);
+        let back = named.undone_by(&did).expect("that can be undone");
+        rename(&id, "Seabirds");
+        let answer = c.ask(&back, 20);
+        let changed = Some(Answer::Cant(Cant::Changed));
+        c.is("that name isn't ours any more", answer, changed);
+        let now = title(c);
+        c.is("and it stays", now, Some("Seabirds".into()));
+        let drop = new.undone_by(&made).expect("that can be undone");
+        let answer = c.ask(&drop, 20);
+        c.is("nor does it go", answer, Some(Answer::NotAllowed));
+        rename(&id, "Birds");
+        c.done("undone after all", &back);
+        let now = title(c);
+        c.is("its first name", now, Some(TITLE.into()));
+        let more = Change::Add {
+            photos: vec![all[1].clone()],
+            to: id.clone(),
+        };
+        c.done("one more", &more);
+        hide(&all[1], true);
+        // PhotoKit keeps that one to itself, so macOS asks about the album. Say no.
+        let answer = c.ask(&drop, 120);
+        c.is("only if someone says so", answer, Some(Answer::Refused));
+        hide(&all[1], false);
+    }
+
+    /// What someone does in Photos.
+    fn hide(id: &str, hidden: bool) {
+        let id = NSString::from_str(id);
+        let (tx, rx) = mpsc::channel();
+        let change = RcBlock::new(move || {
+            // SAFETY: documented class methods, inside the block of `performChanges`.
+            unsafe {
+                let ids: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObject: &*id];
+                let options: Retained<AnyObject> = msg_send![class!(PHFetchOptions), new];
+                let () = msg_send![&*options, setIncludeHiddenAssets: true];
+                let found: Retained<AnyObject> = msg_send![
+                    class!(PHAsset),
+                    fetchAssetsWithLocalIdentifiers: &*ids, options: &*options
+                ];
+                let photo: Option<Retained<AnyObject>> = msg_send![&*found, firstObject];
+                let Some(photo) = photo else { return };
+                let edit: Retained<AnyObject> =
+                    msg_send![class!(PHAssetChangeRequest), changeRequestForAsset: &*photo];
+                let () = msg_send![&*edit, setHidden: hidden];
+            }
+        });
+        let done = RcBlock::new(move |ok: Bool, _: *mut NSError| {
+            let _ = tx.send(ok.as_bool());
+        });
+        // SAFETY: the documented method with its two blocks.
+        unsafe {
+            let library: Retained<AnyObject> =
+                msg_send![class!(PHPhotoLibrary), sharedPhotoLibrary];
+            let () = msg_send![&*library, performChanges: &*change, completionHandler: &*done];
+        }
+        println!(
+            "      hidden = {hidden}: {:?}",
+            rx.recv_timeout(Duration::from_secs(20))
         );
     }
 
