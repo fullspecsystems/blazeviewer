@@ -131,6 +131,9 @@ struct Shared {
     switch_ok: AtomicBool,
     /// A track's length from its open, in nanoseconds; 0 = unknown (task #179).
     duration_nanos: AtomicU64,
+    /// A track stopped before its end because the rest can't be shown (an Ogg over the page
+    /// limit, task #179).
+    ended_early: AtomicBool,
 }
 
 impl Shared {
@@ -236,6 +239,7 @@ impl WasapiAudio {
             switch_done: AtomicU64::new(0),
             switch_ok: AtomicBool::new(false),
             duration_nanos: AtomicU64::new(0),
+            ended_early: AtomicBool::new(false),
         });
         let thread_shared = shared.clone();
         std::thread::Builder::new()
@@ -314,6 +318,11 @@ impl WasapiAudio {
         self.shared.active_mf.load(Ordering::Acquire)
     }
 
+    /// Whether the track ended before its end because the rest can't be shown (task #179).
+    pub fn ended_early(&self) -> bool {
+        self.shared.ended_early.load(Ordering::Acquire)
+    }
+
     /// A track's length, once its decoder has opened (task #179).
     pub fn duration(&self) -> Option<Duration> {
         let n = self.shared.duration_nanos.load(Ordering::Acquire);
@@ -352,6 +361,9 @@ enum AudioDecoder {
     Mf(MfAudioDecoder),
     #[cfg(feature = "ffprobe")]
     Ff(Box<FfAudioDecoder>),
+    /// A song (task #179): a file on the restricted input, or a tracker module.
+    #[cfg(feature = "ffprobe")]
+    Song(Box<blaze_decode::SoundDecoder>),
 }
 
 /// Frames per FFmpeg pull (~50 ms @ 48 kHz) — the same chunking the Linux feeder
@@ -365,6 +377,8 @@ impl AudioDecoder {
             AudioDecoder::Mf(d) => d.format().sample_rate,
             #[cfg(feature = "ffprobe")]
             AudioDecoder::Ff(d) => d.rate(),
+            #[cfg(feature = "ffprobe")]
+            AudioDecoder::Song(d) => d.rate(),
         }
     }
 
@@ -373,6 +387,8 @@ impl AudioDecoder {
             AudioDecoder::Mf(d) => d.format().channels,
             #[cfg(feature = "ffprobe")]
             AudioDecoder::Ff(d) => d.channels(),
+            #[cfg(feature = "ffprobe")]
+            AudioDecoder::Song(d) => d.channels(),
         }
     }
 
@@ -386,6 +402,12 @@ impl AudioDecoder {
                 Ok(chunk) => Ok(Some(chunk)),
                 Err(e) => Err(e.to_string()),
             },
+            #[cfg(feature = "ffprobe")]
+            AudioDecoder::Song(d) => match d.read(FF_CHUNK_FRAMES) {
+                Ok(chunk) if chunk.is_empty() => Ok(None),
+                Ok(chunk) => Ok(Some(chunk)),
+                Err(e) => Err(e.to_string()),
+            },
         }
     }
 
@@ -394,6 +416,8 @@ impl AudioDecoder {
             AudioDecoder::Mf(d) => d.seek(pos).map_err(|e| e.to_string()),
             #[cfg(feature = "ffprobe")]
             AudioDecoder::Ff(d) => d.seek(pos).map(|_| ()).map_err(|e| e.to_string()),
+            #[cfg(feature = "ffprobe")]
+            AudioDecoder::Song(d) => d.seek(pos).map(|_| ()).map_err(|e| e.to_string()),
         }
     }
 
@@ -405,6 +429,8 @@ impl AudioDecoder {
             AudioDecoder::Mf(d) => (-1, d.reader_stream().map_or(-1, |s| s as i64)),
             #[cfg(feature = "ffprobe")]
             AudioDecoder::Ff(d) => (d.stream_index() as i64, -1),
+            #[cfg(feature = "ffprobe")]
+            AudioDecoder::Song(d) => (d.stream_index() as i64, -1),
         }
     }
 
@@ -428,6 +454,8 @@ impl AudioDecoder {
             AudioDecoder::Mf(_) => None, // MF's native types expose no mask (measured)
             #[cfg(feature = "ffprobe")]
             AudioDecoder::Ff(d) => d.layout_mask(),
+            #[cfg(feature = "ffprobe")]
+            AudioDecoder::Song(d) => d.layout_mask(),
         }
     }
 }
@@ -460,8 +488,8 @@ fn open_default_decoder(input: &EngineInput, mf_rate: u32) -> Result<AudioDecode
         // A track: the restricted input or nothing (audio plan §5.4).
         #[cfg(feature = "ffprobe")]
         EngineInput::Track(t, _) => {
-            return FfAudioDecoder::open_audio(t, u16::MAX)
-                .map(|d| AudioDecoder::Ff(Box::new(d)))
+            return blaze_decode::SoundDecoder::open_audio(t, u16::MAX)
+                .map(|d| AudioDecoder::Song(Box::new(d)))
                 .map_err(|e| e.to_string())
         }
     };
@@ -771,6 +799,8 @@ fn run_engine(
                     AudioDecoder::Mf(_) => "MF",
                     #[cfg(feature = "ffprobe")]
                     AudioDecoder::Ff(_) => "FFmpeg",
+                    #[cfg(feature = "ffprobe")]
+                    AudioDecoder::Song(_) => "song",
                 },
                 decoder.rate(),
                 decoder.channels(),
@@ -793,7 +823,7 @@ fn run_engine(
             failure: None,
         };
         #[cfg(feature = "ffprobe")]
-        if let AudioDecoder::Ff(d) = &engine.decoder {
+        if let AudioDecoder::Song(d) = &engine.decoder {
             if let Some(len) = d.facts().and_then(|f| f.duration) {
                 shared
                     .duration_nanos
@@ -1260,6 +1290,10 @@ impl Engine {
                     shared.set_state(ST_FAILED);
                 } else {
                     atrace(|| format!("track ended: {} frames heard", self.real_frames));
+                    #[cfg(feature = "ffprobe")]
+                    if let AudioDecoder::Song(d) = &self.decoder {
+                        shared.ended_early.store(d.ended_early(), Ordering::Release);
+                    }
                     shared.set_state(ST_ENDED);
                 }
             }

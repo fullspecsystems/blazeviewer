@@ -5843,6 +5843,10 @@ impl ApplicationHandler for App {
                         self.core
                             .audio_track_duration(sample.session_id.0, Some(len));
                     }
+                    // It stopped before its end; the core says so once (task #179).
+                    if va.ended_early() {
+                        self.core.audio_track_ended_early(sample.session_id.0);
+                    }
                     self.core.video_audio_clock(sample);
                 }
                 // Audio track selection (task #99): pick up a finished switch, and keep

@@ -51,6 +51,9 @@ mod imp {
         pub fn duration(&self) -> Option<std::time::Duration> {
             None
         }
+        pub fn ended_early(&self) -> bool {
+            false
+        }
         pub fn pause(&self) {}
         pub fn resume(&self) {}
         pub fn set_gain(&self, _gain: f32) {}
@@ -123,6 +126,8 @@ mod imp {
         absent: AtomicBool,
         /// A track's length from its open, in nanoseconds; 0 = unknown (task #179).
         duration_nanos: AtomicU64,
+        /// The track ended before its end: the rest can't be shown (task #179).
+        ended_early: AtomicBool,
         /// The **FFmpeg stream index** actually decoding (`-1` = unknown) — the
         /// `TrackLocator::FfStream` currency, for the picker's tick (task #99).
         active_track: AtomicI64,
@@ -198,6 +203,7 @@ mod imp {
                 failed: AtomicBool::new(false),
                 absent: AtomicBool::new(false),
                 duration_nanos: AtomicU64::new(0),
+                ended_early: AtomicBool::new(false),
                 active_track: AtomicI64::new(-1),
                 switch_done: AtomicU64::new(0),
                 switch_ok: AtomicBool::new(false),
@@ -269,6 +275,11 @@ mod imp {
         pub fn duration(&self) -> Option<Duration> {
             let n = self.shared.duration_nanos.load(Ordering::Relaxed);
             (n > 0).then(|| Duration::from_nanos(n))
+        }
+
+        /// The track ended before its end: the rest can't be shown (task #179).
+        pub fn ended_early(&self) -> bool {
+            self.shared.ended_early.load(Ordering::Relaxed)
         }
 
         /// Open the sound, **paused** (the core's `ResumeVideoAudio` starts it with the video
@@ -540,6 +551,9 @@ mod imp {
             let (started, place) = (Instant::now(), anchor + sink.heard());
             match decoder.read(CHUNK_FRAMES) {
                 Ok(chunk) if chunk.is_empty() => {
+                    shared
+                        .ended_early
+                        .store(decoder.ended_early(), Ordering::Relaxed);
                     sink.finish();
                     shared.measured(anchor + sink.heard());
                     shared.ended.store(true, Ordering::Relaxed);
@@ -699,6 +713,11 @@ mod imp {
         /// A track's length, once the engine has opened it (task #179).
         pub fn duration(&self) -> Option<std::time::Duration> {
             self.0.duration()
+        }
+
+        /// The track ended before its end: the rest can't be shown (task #179).
+        pub fn ended_early(&self) -> bool {
+            self.0.ended_early()
         }
 
         /// Pause (session paused / rebuffering) — keeps the position.
