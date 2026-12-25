@@ -125,3 +125,27 @@ Overcast's Smart Speed does (the owner likes it there, but it's too niche for Bl
   3 and 4 times by ear, a 4K film at 4x on a slower computer, headphones that go to sleep.
 - **Not done:** the opt-in sample buffer route on the Mac (`PB_SAMPLE_BUFFER=1`) ignores the speed. Tracker modules go
   through Sonic like any song, though libopenmpt could play them faster without it.
+
+**2026-12-25 (Ember, Windows x64 on Gremlin, RTX 5090, 125% scaling):** checked 481e7b3a in a test window, muted, with
+synthetic clips that show their own time in the picture.
+
+- **Speed of the clock** (from `PB_AUDIO_TRACE`'s "speed ... from" over set times): FFmpeg's sound in an MP4 (AAC) and an
+  MKV (5.1 AC-3), Media Foundation's sound (a build without `ffprobe`, the AAC MP4) and a FLAC song all ran at 1.25, 1.5,
+  2, 3 and 4 times to within 0.5%, and 0.5 times. Changes while paused leave the place where it was. A film whose sound
+  Media Foundation can't decode (AC-3 without FFmpeg) plays silent, and its picture keeps the speed too.
+- **No jump** (`PB_TRACE`): at every change the picture stops at the place the sound starts again from, within 20 ms,
+  and waits 8 to 17 ms. Picture minus sound stays between -5 and -110 ms at 1080p, with 0 or 1 frames dropped.
+- **At 1x nothing changed** (four runs each against 2ce53bf4, alternated): first sound 45-52 ms for a film and 21-30 ms
+  for a song, against 44-51 and 20-24; the overlay's frame time p50 0.26-0.39 ms against 0.27-0.43.
+- **4K at 60 frames a second, 4x:** H.264 through Media Foundation on the GPU kept the time with 2 frames dropped,
+  picture minus sound -52 to -66 ms. HEVC 10-bit through FFmpeg (D3D11VA) kept the time with none dropped but ran
+  steadily behind, -200 to -255 ms of the film at 4x (about 60 ms of real time) and -88 to -118 ms at 2x, against
+  -20 ms at 1x. It read every packet (240 a second). Neither fell back to jumping.
+- **The bar and the menu:** the arrows, the list on the number (picking a row closes it), the double-click back to 1x,
+  and changes while paused all work. At 900 and 700 px wide the bar has the arrows, at 560 only the number, at 460 no
+  speed. Playback > Speed is off until something plays, its tick follows Slower, Faster and the rows, and choosing the
+  ticked row again keeps the tick.
+- **Fixed:** the number sat above the icons (it was centred on its line box, not its capitals: now `paint_vtext`), and a
+  paused song's bar kept the old speed (its redraw signature now has the speed).
+- **Owed:** 150% scaling (Gremlin is at 125% and its scaling is the owner's), listening at 0.5, 3 and 4 times, the
+  HEVC lag at 4x.

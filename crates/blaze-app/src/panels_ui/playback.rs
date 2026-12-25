@@ -289,14 +289,16 @@ pub(super) fn controls(
             } else {
                 p.accent
             };
-            let font = FontId::proportional(13.);
-            ui.painter().text(
-                number.center(),
-                Align2::CENTER_CENTER,
-                speed_label(pr.speed),
-                font,
+            // Its digits centered on the icons' line, not its line box (which has room below).
+            let label = galley(
+                ui,
+                &speed_label(pr.speed),
+                FontId::proportional(13.),
                 tone,
+                f32::INFINITY,
             );
+            let left = number.center().x - label.size().x / 2.;
+            paint_vtext(ui, left, number.center().y, &label);
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
