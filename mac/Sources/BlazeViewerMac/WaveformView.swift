@@ -42,6 +42,18 @@ struct WaveformColumns: Equatable {
     }
 }
 
+/// The chapter or track that's playing.
+struct PlayingTitle: Equatable {
+    /// "3 of 9"
+    let place: String
+    let title: String
+
+    init?(_ said: [String]) {
+        guard said.count == 2 else { return nil }
+        (place, title) = (said[0], said[1])
+    }
+}
+
 struct Waveform: Equatable {
     var columns: WaveformColumns
     /// Instead of those, if that's what the person chose.
@@ -53,11 +65,13 @@ struct Waveform: Equatable {
     var size: CGSize
     /// How far it is above the bottom of the window.
     var bottom: CGFloat
+    var title: PlayingTitle?
+    var titleBottom: CGFloat
     var overCover: Bool
 
     init(
         columns: WaveformColumns, spectrogram: Spectrogram?, marks: [Float], played: Double?, size: CGSize,
-        bottom: CGFloat, overCover: Bool
+        bottom: CGFloat, title: PlayingTitle?, titleBottom: CGFloat, overCover: Bool
     ) {
         self.columns = columns
         self.spectrogram = spectrogram
@@ -65,6 +79,8 @@ struct Waveform: Equatable {
         self.played = played.map { (CGFloat($0) * size.width * 2).rounded() / 2 }
         self.size = size
         self.bottom = bottom
+        self.title = title
+        self.titleBottom = titleBottom
         self.overCover = overCover
     }
 }
@@ -147,14 +163,39 @@ struct WaveformView: View {
         .padding(.horizontal, -2)
         .padding(.vertical, -reach)
         .accessibilityHidden(true)
-        if waveform.overCover {
+        let bottom = waveform.title == nil ? waveform.bottom : waveform.titleBottom
+        let whole = VStack(spacing: 0) {
             picture
-                .padding(.horizontal, padding.width)
-                .padding(.vertical, padding.height)
-                .panelBackground(cornerRadius: PanelMetrics.cornerRadius, opacity: panelOpacity)
-                .padding(.bottom, waveform.bottom - padding.height)
-        } else {
-            picture.padding(.bottom, waveform.bottom)
+            if let title = waveform.title {
+                playing(title)
+                    .frame(width: waveform.size.width, height: waveform.bottom - bottom, alignment: .bottom)
+            }
         }
+        if waveform.overCover {
+            let below = waveform.title == nil ? padding.height : 8
+            whole
+                .padding(.horizontal, padding.width)
+                .padding(.top, padding.height)
+                .padding(.bottom, below)
+                .panelBackground(cornerRadius: PanelMetrics.cornerRadius, opacity: panelOpacity)
+                .padding(.bottom, bottom - below)
+        } else {
+            whole.padding(.bottom, bottom)
+        }
+    }
+
+    private func playing(_ title: PlayingTitle) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title.place)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Text(title.title)
+                .font(.system(size: 14, weight: .semibold))
+                .truncationMode(.tail)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
     }
 }

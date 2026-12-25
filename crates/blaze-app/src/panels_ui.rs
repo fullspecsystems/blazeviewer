@@ -605,6 +605,8 @@ impl PanelFrame {
                 width: f.width,
                 height: f.height,
                 bottom: f.bottom,
+                title: core.playing_title().map(|(n, title)| (n, title.into())),
+                title_bottom: f.title_bottom,
                 over_cover: f.over_cover,
                 columns: core.waveform_columns(),
                 marks: core.waveform_marks(),
@@ -2309,6 +2311,9 @@ pub struct WaveformPanel {
     pub width: f32,
     pub height: f32,
     pub bottom: f32,
+    /// "3 of 9" and the title of the chapter or track that's playing, and how far below it is.
+    pub title: Option<(String, String)>,
+    pub title_bottom: f32,
     /// The cover reaches under it, so it sits on a panel to be seen.
     pub over_cover: bool,
     /// For each pixel how high its peak and its loudness are, from 0 to 1, or -1 where the song hasn't
@@ -2401,7 +2406,9 @@ fn waveform(
     if w.columns.is_empty() || w.width <= 0.0 || w.height <= 0.0 {
         return;
     }
-    let size = egui::vec2(w.width, w.height);
+    // The title is below it, in the same panel.
+    let below = w.title.as_ref().map_or(0.0, |_| w.bottom - w.title_bottom);
+    let size = egui::vec2(w.width, w.height + below);
     let min = egui::pos2(
         content.center().x - w.width / 2.0,
         content.bottom() - w.bottom - w.height,
@@ -2421,7 +2428,22 @@ fn waveform(
         });
         handle.id()
     });
-    let paint = |ui: &egui::Ui, rect: egui::Rect| {
+    let paint = |ui: &egui::Ui, whole: egui::Rect| {
+        let rect = whole.with_max_y(whole.bottom() - below);
+        if let Some((place, title)) = &w.title {
+            const GAP: f32 = 8.0;
+            let small = FontId::new(12.0, FontFamily::Proportional);
+            let place = galley(ui, place, small, p.text_secondary, rect.width());
+            let room = rect.width() - place.size().x - GAP;
+            let bold = FontId::new(14.0, FontFamily::Name(blaze_ui::SEMIBOLD.into()));
+            let title = galley(ui, title, bold, p.text, room);
+            let x = rect.center().x - (place.size().x + GAP + title.size().x) / 2.0;
+            let y = whole.bottom() - 9.0;
+            for (x, line) in [(x, &place), (x + place.size().x + GAP, &title)] {
+                let at = egui::pos2(x, y - line.size().y / 2.0);
+                ui.painter().galley(at, line.clone(), p.text);
+            }
+        }
         let shade = |a: f32| {
             let c = p.text;
             Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8)
@@ -2471,14 +2493,18 @@ fn waveform(
     };
     if w.over_cover {
         let offset = (min - PAD) - ctx.screen_rect().left_top();
+        let bottom = if below > 0.0 { 8.0 } else { PAD.y };
         sdf_window(
             ctx,
             p,
             base_alpha,
             "blaze_waveform",
-            (Align2::LEFT_TOP, offset, w.height + 2.0 * PAD.y),
+            (Align2::LEFT_TOP, offset, size.y + PAD.y + bottom),
             PANEL_RADIUS,
-            egui::Margin::symmetric(PAD.x, PAD.y),
+            egui::Margin {
+                bottom,
+                ..egui::Margin::symmetric(PAD.x, PAD.y)
+            },
             1.0,
             false,
             |ui| {
@@ -6047,6 +6073,8 @@ mod tests {
             width: 640.0,
             height: 64.0,
             bottom: 200.0,
+            title: Some(("3 of 9".into(), "A title that's long ".repeat(9))),
+            title_bottom: 168.0,
             over_cover: true,
             columns: vec![[0.5, 0.3]; 1280],
             spectrogram: None,

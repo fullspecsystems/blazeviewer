@@ -16,6 +16,7 @@ with any pre-release suffix carried only by the tag.
   recording. Click it to go somewhere else. If you'd rather
   see the song's frequencies, choose Spectrogram under Show audio as in Settings > Playback.
 - Audiobooks, podcasts and albums in a single file have their chapters in the bar and the Playback menu.
+  The title of the one that's playing is under the waveform.
   That includes cue sheets and Ogg files made of several songs. Podcast chapters that come with a picture
   show it while they play.
 - Details lists a song's tags, sound format and lyrics.

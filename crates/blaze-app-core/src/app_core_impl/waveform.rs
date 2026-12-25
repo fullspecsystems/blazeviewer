@@ -10,6 +10,11 @@ const SETTLED: Duration = Duration::from_millis(120);
 
 /// How far above and below it a click still counts, in points: as far as the line for the place reaches.
 const REACH: f32 = 8.0;
+/// The height of the title of what's playing, below it, and the space between them.
+const TITLE: f32 = 18.0;
+const TITLE_GAP: f32 = 6.0;
+/// How far the bar with the buttons reaches up from the window's bottom, and a little space.
+const BAR: f32 = 108.0;
 
 /// Where a shell draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,6 +23,8 @@ pub struct WaveformFrame {
     pub width: f32,
     pub height: f32,
     pub bottom: f32,
+    /// The same for the title of what's playing, if it has one ([`AppCore::playing_title`]).
+    pub title_bottom: f32,
     /// The cover reaches under it, so it needs a panel to be seen.
     pub over_cover: bool,
 }
@@ -99,6 +106,7 @@ impl AppCore {
             width,
             height,
             bottom: h - y - height,
+            title_bottom: (h - y - height - REACH - TITLE_GAP - TITLE).max(BAR),
             over_cover: self.song_card().is_none() && (cover.y + cover.h) / scale > y - 1.0,
         })
     }
@@ -296,6 +304,9 @@ mod tests {
         assert!(high > 1200 && key > 0, "{high}");
         let low = (frame.bottom - 202.0).abs() < 1.5;
         assert!(low && !frame.over_cover, "{frame:?}");
+        // A title fits between it and the bar.
+        let title = frame.bottom - REACH - frame.title_bottom;
+        assert!(title > TITLE && frame.title_bottom > 104.0, "{frame:?}");
 
         // The other one takes its place, once the song has been read for it.
         assert!(core.spectrogram().is_none());

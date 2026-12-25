@@ -771,7 +771,7 @@ struct App {
     door_sig: Option<Option<usize>>,
     /// Where a playing song is, in half points along its waveform (task #179): the overlay
     /// redraws when it moves, since nothing else wakes it while the info line is hidden.
-    song_place: Option<i64>,
+    song_place: Option<(i64, Option<usize>)>,
     /// Which of a module's notes are up, and how loud its channels are (task #294).
     notes_sig: Option<(u64, u64)>,
     disc_notice_id: Option<u64>,
@@ -5990,7 +5990,9 @@ impl ApplicationHandler for App {
         let song_place = self.core.audio_bar().and_then(|b| {
             let length = b.length.filter(|l| !l.is_zero())?;
             let width = self.core.waveform_frame()?.width;
-            Some((b.position.div_duration_f32(length).min(1.0) * width * 2.0).round() as i64)
+            let place = b.position.div_duration_f32(length).min(1.0) * width * 2.0;
+            // In a long recording, half a point takes longer than a title should be late.
+            Some((place.round() as i64, self.core.playing_chapter()))
         });
         if song_place != self.song_place {
             self.song_place = song_place;

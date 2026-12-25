@@ -3112,8 +3112,14 @@ impl AppCoreHandle {
             width: frame.map_or(0.0, |f| f.width),
             height: frame.map_or(0.0, |f| f.height),
             bottom: frame.map_or(0.0, |f| f.bottom),
+            title_bottom: frame.map_or(0.0, |f| f.title_bottom),
             over_cover: frame.is_some_and(|f| f.over_cover),
         }
+    }
+
+    fn playing_title(&self) -> Vec<String> {
+        let title = self.core.playing_title();
+        title.map_or_else(Vec::new, |(place, title)| vec![place, title.into()])
     }
 
     fn waveform_columns(&self) -> Vec<f32> {
@@ -6436,6 +6442,8 @@ mod ffi {
         width: f32,
         height: f32,
         bottom: f32,
+        // The same for the title of what's playing.
+        title_bottom: f32,
         over_cover: bool,
     }
 
@@ -6985,6 +6993,8 @@ mod ffi {
         fn song_card_bottom(&self) -> f32;
         fn waveform_frame(&self) -> WaveformFrameFfi;
         fn waveform_marks(&self) -> Vec<f32>;
+        // "3 of 9" and the title of the chapter or track that's playing, or nothing.
+        fn playing_title(&self) -> Vec<String>;
         // For each pixel the height of its peak and of its loudness, from 0 to 1, or -1 where the song
         // hasn't been read yet. The key is another number whenever they're others.
         fn waveform_columns(&self) -> Vec<f32>;

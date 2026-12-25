@@ -44,6 +44,7 @@ struct ModuleNotes: Equatable {
 }
 
 struct ModuleNotesView: View {
+    @Environment(\.colorScheme) private var scheme
     let notes: ModuleNotes
     let levels: [Float]
     let card: SongCard
@@ -154,12 +155,14 @@ struct ModuleNotesView: View {
             line += run
         }
         let faint = Color.primary.opacity(0.2)
+        // The system's orange is too pale to read on white.
+        let instrument = scheme == .dark ? Color.orange : Color(red: 0.72, green: 0.34, blue: 0)
         add(String(format: "%3d ", number), heard ? .primary : .secondary)
         let letters = Array(row.text)
         let step = notes.cell + notes.gap
         for start in stride(from: 0, to: letters.count, by: step) {
             for (from, to, color) in [
-                (0, 4, Color.primary), (4, 6, .orange), (6, 10, .accentColor), (10, step, .secondary),
+                (0, 4, Color.primary), (4, 6, instrument), (6, 10, .accentColor), (10, step, .secondary),
             ] where start + from < letters.count {
                 let part = String(letters[(start + from)..<min(start + min(to, step), letters.count)])
                 let empty = part.allSatisfy { $0 == "." || $0 == " " }

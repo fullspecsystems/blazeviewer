@@ -1377,3 +1377,11 @@ measurements, §12's missing fixtures.
   raised up to 8 times (`waveform::heights`). It replaces the 160 bars of the first mockup. The shells ask
   for it only when `AppCore::waveform_key` changes.
 - **Settings ▸ Video is Settings ▸ Playback** (JD, 2026-12-25), with groups for video, audio and subtitles.
+- **The title of what's playing is under the waveform** (JD, 2026-12-25: "let's try A and see how it looks"; B was
+  a line in the bar). `AppCore::playing_title`, placed by `WaveformFrame::title_bottom`. When the cover reaches
+  under the waveform, both are on one panel. winit draws again when `playing_chapter` changes, since half a point
+  of a ten-hour recording takes half a minute.
+- **Seen once, not explained:** on the macOS 15 test Mac, one launch of about 17 showed a cover drawn as if there
+  were no toolbar, until the next key press. The waveform was in the right place, so the core knew the toolbar's
+  height and only the canvas was old. The same steps didn't show it again. Dropped frames are drawn again already
+  (`app_core_impl.rs`, "Retry a dropped frame"), so start there if it comes back.

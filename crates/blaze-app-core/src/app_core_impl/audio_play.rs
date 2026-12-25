@@ -925,6 +925,59 @@ mod tests {
         assert_eq!(core.media_session_id(), 0, "it's over");
     }
 
+    /// The title of the part that's playing, for under the waveform.
+    #[test]
+    fn the_title_of_whats_playing() {
+        use blaze_decode::chapters::Chapter;
+        let (mut core, _on) = song_core();
+        let secs = Duration::from_secs;
+        let show = |core: &mut AppCore, marks: &[(u64, &str)]| {
+            let marks: Vec<_> = marks.iter().map(|m| Chapter::new(secs(m.0), m.1)).collect();
+            let mut details = crate::app_core::ItemDetails::ready(0, Vec::new());
+            details.track = Some(crate::track_details::Track {
+                facts: Some(blaze_decode::AudioFacts {
+                    duration: Some(secs(100)),
+                    ..Default::default()
+                }),
+                chapters: marks.into(),
+                ..Default::default()
+            });
+            core.exif_cache.insert(0, details);
+        };
+        let title = |core: &AppCore| {
+            let title = core.playing_title();
+            title.map(|(place, title)| format!("{place}|{title}"))
+        };
+        let marks = [(5, "Intro"), (30, "News"), (60, ""), (80, "Mail")];
+        show(&mut core, &marks);
+        assert_eq!(title(&core), None, "it isn't playing yet");
+        core.toggle_play_pause();
+        let id = core.audio_bar().unwrap().session;
+        core.audio_track_duration(id.0, Some(secs(100)));
+        for (at, there) in [
+            (0.0, None),
+            (5.0, Some("1 of 4|Intro")),
+            (29.9, Some("1 of 4|Intro")),
+            (30.0, Some("2 of 4|News")),
+            (61.0, None),
+            (99.0, Some("4 of 4|Mail")),
+        ] {
+            core.video_audio_clock(sample(id, AudioClockState::Playing, at));
+            assert_eq!(title(&core).as_deref(), there, "at {at}");
+        }
+        // It says where the knob would land, and stays while the song is paused.
+        core.audio_seek_fraction(0.4, true);
+        assert_eq!(title(&core).as_deref(), Some("2 of 4|News"));
+        core.audio_drop_knob();
+        core.toggle_play_pause();
+        assert_eq!(title(&core).as_deref(), Some("2 of 4|News"));
+        // One chapter for all of it isn't worth a line.
+        show(&mut core, &[(0, "All of it")]);
+        assert_eq!(title(&core), None);
+        core.displayed_item = Some(1);
+        assert_eq!(title(&core), None);
+    }
+
     #[test]
     fn a_failed_open_says_so() {
         let (mut core, _on) = song_core();

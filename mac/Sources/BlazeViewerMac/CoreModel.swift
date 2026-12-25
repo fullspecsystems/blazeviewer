@@ -2982,7 +2982,9 @@ final class CoreModel {
             columns: waveformColumns, spectrogram: spectrogram, marks: Array(core.waveform_marks()),
             played: songPlayed(),
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
-            bottom: CGFloat(waveFrame.bottom), overCover: waveFrame.over_cover
+            bottom: CGFloat(waveFrame.bottom),
+            title: PlayingTitle(core.playing_title().map { $0.as_str().toString() }),
+            titleBottom: CGFloat(waveFrame.title_bottom), overCover: waveFrame.over_cover
         ) : nil
         if wave != waveform { waveform = wave }
         // The native one-line info readout.

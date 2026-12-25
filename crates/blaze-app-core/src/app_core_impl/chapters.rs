@@ -193,6 +193,20 @@ impl AppCore {
         chapters::at(self.video_chapters(), at)
     }
 
+    /// The chapter, or the track of an album in one file, where the song on screen is playing. It
+    /// follows the knob while that's dragged, so one sees where it would land.
+    pub fn playing_chapter(&self) -> Option<usize> {
+        chapters::at(self.video_chapters(), self.audio_bar()?.position)
+    }
+
+    /// Its place among them and its title, for under the waveform: "3 of 9". `None` if it has no title.
+    pub fn playing_title(&self) -> Option<(String, &str)> {
+        let marks = self.video_chapters();
+        let row = self.playing_chapter().filter(|_| marks.len() > 1)?;
+        let title = marks[row].title.as_str();
+        (!title.is_empty()).then(|| (format!("{} of {}", row + 1, marks.len()), title))
+    }
+
     /// Repeated commands advance from the last request even before the player lands.
     pub fn chapter_destination(&self, forward: bool) -> Option<usize> {
         if self.audio_bar().is_some() {
