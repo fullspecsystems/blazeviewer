@@ -703,6 +703,7 @@ impl AppCore {
                 // Neither a video nor a door Live-pairs: a door is not half of
                 // anything, and a same-stem .mov beside `holiday.zip` is unrelated.
                 crate::video::LibraryItemKind::Video(_)
+                | crate::video::LibraryItemKind::Audio(_)
                 | crate::video::LibraryItemKind::Archive(_)
                 | crate::video::LibraryItemKind::PhotoLibrary => None,
             };

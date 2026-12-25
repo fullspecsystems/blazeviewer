@@ -76,6 +76,15 @@ impl AppCore {
             )
     }
 
+    /// Whether item `item` is an audio file (task #179) — typed off the path, no I/O. Never
+    /// true unless [`crate::audio::enabled`].
+    pub fn item_is_audio(&self, item: usize) -> bool {
+        matches!(
+            crate::video::item_kind(self.source.as_ref(), item),
+            crate::video::LibraryItemKind::Audio(_)
+        )
+    }
+
     /// Take a full decode's original size (and codec) into `item`'s cached facts and, when
     /// it's on screen, the live mirror. Used for a video, whose cache the flat placeholder
     /// preview may have seeded at 320×180 before the poster landed (see `drain_results`).
@@ -152,6 +161,7 @@ impl AppCore {
             crate::video::LibraryItemKind::Archive(kind) => Some(kind),
             crate::video::LibraryItemKind::Image
             | crate::video::LibraryItemKind::Video(_)
+            | crate::video::LibraryItemKind::Audio(_)
             | crate::video::LibraryItemKind::PhotoLibrary => None,
         }
     }

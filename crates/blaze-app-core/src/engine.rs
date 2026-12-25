@@ -1062,6 +1062,11 @@ pub fn decode_item_cancellable(
         // so scrubbing past a folder of 2 GB archives touches none of them. The
         // archive is read only when the viewer presses `P` to enter it.
         crate::video::LibraryItemKind::Archive(kind) => return Ok(archive_placeholder(kind)),
+        // A track (audio plan §5.5): never read whole, never poster-walked. Its picture comes
+        // from bounded reads of the cover and folder art; until then, a flat tile.
+        crate::video::LibraryItemKind::Audio(container) => {
+            return Ok(flat_placeholder(container.name()))
+        }
         crate::video::LibraryItemKind::PhotoLibrary => {
             return Err(DecodeError::NothingToShow(PHOTO_LIBRARY_NOTE.into()))
         }
@@ -1112,6 +1117,11 @@ pub fn decode_item_cancellable(
 /// Phase 2 (posters) replaces this with the clip's first non-black frame; the reported
 /// dimensions become real then too.
 pub fn video_placeholder(container: crate::video::VideoContainer) -> DecodedImage {
+    flat_placeholder(container.name())
+}
+
+/// The flat dark tile behind [`video_placeholder`], with `codec` as its codec row.
+pub(crate) fn flat_placeholder(codec: &'static str) -> DecodedImage {
     const W: u32 = 320;
     const H: u32 = 180;
     // A near-black neutral: visibly "an item", clearly not a decoded photo.
@@ -1121,7 +1131,7 @@ pub fn video_placeholder(container: crate::video::VideoContainer) -> DecodedImag
         height: H,
         orig_width: W,
         orig_height: H,
-        codec: container.name(),
+        codec,
         format: PixelFormat::Rgba8,
         pixels,
         is_preview: false,
@@ -2306,6 +2316,44 @@ mod tests {
                     !img.codec.is_empty() && img.is_well_formed(),
                     "{file} via {entry} should be the door tile"
                 );
+            }
+        }
+    }
+
+    /// A track is never read whole (audio plan §5.5), through any entry point. Until its cover
+    /// comes from bounded reads it is a flat tile that names its container.
+    #[test]
+    fn a_track_is_never_read_through_any_entry_point() {
+        use crate::decode_pool::Purpose;
+        let _on = crate::audio::force(true);
+        let cancel = AtomicBool::new(false);
+        for (file, codec) in [
+            ("song.mp3", "MP3"),
+            ("song.m4a", "M4A"),
+            ("song.flac", "FLAC"),
+            ("song.wav", "WAV"),
+            ("song.ogg", "Ogg"),
+            ("song.opus", "Ogg"),
+        ] {
+            let src = ExplodingSource(PathBuf::from(r"C:\music").join(file));
+            for (entry, got) in [
+                ("decode_item", decode_item(&src, 0, None, true)),
+                (
+                    "decode_item_cancellable",
+                    decode_item_cancellable(&src, 0, None, true, &cancel),
+                ),
+                (
+                    "decode_item_for/Display",
+                    decode_item_for(&src, 0, None, true, Purpose::Display, &cancel),
+                ),
+                (
+                    "decode_item_for/Thumb",
+                    decode_item_for(&src, 0, None, true, Purpose::Thumb, &cancel),
+                ),
+            ] {
+                let img = got.unwrap_or_else(|e| panic!("{file} via {entry}: {e:?}"));
+                assert_eq!(img.codec, codec, "{file} via {entry}");
+                assert!(img.is_well_formed(), "{file} via {entry}");
             }
         }
     }

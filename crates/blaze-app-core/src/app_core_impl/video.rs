@@ -961,6 +961,9 @@ impl AppCore {
                 // A Live Photo keeps its still as the item. Only the session has
                 // the companion input. AVPlayer would try to open the HEIC/JPEG.
                 crate::video::LibraryItemKind::Image => false,
+                // A track never goes to AVPlayer: it plays on the restricted input
+                // (audio plan §5.4, §9).
+                crate::video::LibraryItemKind::Audio(_) => false,
                 crate::video::LibraryItemKind::Archive(_)
                 | crate::video::LibraryItemKind::PhotoLibrary => true,
             }
@@ -991,6 +994,7 @@ impl AppCore {
             ),
             // Neither is a video, so neither uses the presenter.
             crate::video::LibraryItemKind::Image
+            | crate::video::LibraryItemKind::Audio(_)
             | crate::video::LibraryItemKind::Archive(_)
             | crate::video::LibraryItemKind::PhotoLibrary => false,
         }

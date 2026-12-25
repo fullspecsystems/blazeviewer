@@ -383,6 +383,23 @@ impl AppCore {
                     ),
                 );
             }
+            // A track's size is a stat, like a door's. Its tags come from bounded reads
+            // (audio plan §5.3, §6), never the whole file.
+            LibraryItemKind::Audio(container) => {
+                let size = self
+                    .source
+                    .path(item)
+                    .and_then(|p| std::fs::metadata(p).ok())
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                self.exif_cache.insert(
+                    item,
+                    crate::app_core::ItemDetails::ready(
+                        size,
+                        vec![("Format".to_string(), format!("{} audio", container.name()))],
+                    ),
+                );
+            }
             // Its size would take reading all of it.
             LibraryItemKind::PhotoLibrary => {
                 self.exif_cache.insert(

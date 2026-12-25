@@ -1,0 +1,247 @@
+//! Audio files as library items (task #179, slice 1; `.taskmaster/docs/audio-plan.md` §4).
+//!
+//! Pure classification: which extensions are only ever audio, and whether audio is switched on
+//! at all. Until slice 1 works on all three systems it is off unless `BLAZE_AUDIO=1`; with it off
+//! no audio file is listed and no item ever becomes [`LibraryItemKind::Audio`], so nothing takes
+//! a new path. It also needs FFmpeg (`ffprobe`, which `ffvideo` implies): a build without it
+//! lists no audio files.
+//!
+//! [`LibraryItemKind::Audio`]: crate::video::LibraryItemKind::Audio
+
+/// The container an audio-only extension names. Recognition is not playability, as for
+/// video: the decoder FFmpeg was built with decides, and a file it can't play is a visible item
+/// with an error on play. The container the content really is comes from `blaze_tags::view` and
+/// FFmpeg's probe, never from this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioContainer {
+    /// .mp3 .mp2 .mpa (MPEG audio)
+    Mpeg,
+    /// .m4a .m4b .m4r (MP4 holding only audio)
+    Mp4,
+    /// .aac .adts (raw ADTS)
+    Adts,
+    /// .ogg .oga .opus .spx
+    Ogg,
+    /// .flac
+    Flac,
+    /// .wav .wave .w64 .rf64 .bwf
+    Wav,
+    /// .aif .aiff .aifc
+    Aiff,
+    /// .caf (Core Audio Format)
+    Caf,
+    /// .au .snd
+    Au,
+    /// .voc
+    Voc,
+    /// .ape (Monkey's Audio)
+    Ape,
+    /// .mpc .mp+ (Musepack)
+    Musepack,
+    /// .wv (WavPack)
+    WavPack,
+    /// .tta (True Audio)
+    Tta,
+    /// .tak
+    Tak,
+    /// .shn (Shorten)
+    Shorten,
+    /// .dsf .dff (DSD)
+    Dsd,
+    /// .wma
+    Wma,
+    /// .mka .weba (Matroska or WebM holding only audio)
+    Matroska,
+    /// .ac3 .eac3 .ec3
+    Ac3,
+    /// .dts .dtshd
+    Dts,
+    /// .thd .mlp (TrueHD, MLP)
+    TrueHd,
+    /// .amr .awb
+    Amr,
+    /// .gsm
+    Gsm,
+}
+
+impl AudioContainer {
+    /// Classify a file extension (no dot, any case) as an audio-only container. Ambiguous
+    /// containers (`mp4`, `mkv`, `webm`, ...) are never audio here: they are videos until a
+    /// restricted identification proves otherwise (§4).
+    pub fn from_extension(ext: &str) -> Option<AudioContainer> {
+        use AudioContainer::*;
+        Some(match ext.to_ascii_lowercase().as_str() {
+            "mp3" | "mp2" | "mpa" => Mpeg,
+            "m4a" | "m4b" | "m4r" => Mp4,
+            "aac" | "adts" => Adts,
+            "ogg" | "oga" | "opus" | "spx" => Ogg,
+            "flac" => Flac,
+            "wav" | "wave" | "w64" | "rf64" | "bwf" => Wav,
+            "aif" | "aiff" | "aifc" => Aiff,
+            "caf" => Caf,
+            "au" | "snd" => Au,
+            "voc" => Voc,
+            "ape" => Ape,
+            "mpc" | "mp+" => Musepack,
+            "wv" => WavPack,
+            "tta" => Tta,
+            "tak" => Tak,
+            "shn" => Shorten,
+            "dsf" | "dff" => Dsd,
+            "wma" => Wma,
+            "mka" | "weba" => Matroska,
+            "ac3" | "eac3" | "ec3" => Ac3,
+            "dts" | "dtshd" => Dts,
+            "thd" | "mlp" => TrueHd,
+            "amr" | "awb" => Amr,
+            "gsm" => Gsm,
+            _ => return None,
+        })
+    }
+
+    /// Display name for the panel and error copy.
+    pub fn name(self) -> &'static str {
+        use AudioContainer::*;
+        match self {
+            Mpeg => "MP3",
+            Mp4 => "M4A",
+            Adts => "AAC",
+            Ogg => "Ogg",
+            Flac => "FLAC",
+            Wav => "WAV",
+            Aiff => "AIFF",
+            Caf => "CAF",
+            Au => "AU",
+            Voc => "VOC",
+            Ape => "Monkey's Audio",
+            Musepack => "Musepack",
+            WavPack => "WavPack",
+            Tta => "TTA",
+            Tak => "TAK",
+            Shorten => "Shorten",
+            Dsd => "DSD",
+            Wma => "WMA",
+            Matroska => "Matroska",
+            Ac3 => "AC-3",
+            Dts => "DTS",
+            TrueHd => "TrueHD",
+            Amr => "AMR",
+            Gsm => "GSM",
+        }
+    }
+}
+
+/// Whether audio files are part of the library: `BLAZE_AUDIO=1` in a build with FFmpeg.
+/// Read once per process. Tests set it per thread with [`force`].
+pub fn enabled() -> bool {
+    #[cfg(test)]
+    if let Some(on) = FORCED.with(|f| f.get()) {
+        return on;
+    }
+    #[cfg(feature = "ffprobe")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("BLAZE_AUDIO").is_ok_and(|v| v == "1"))
+    }
+    #[cfg(not(feature = "ffprobe"))]
+    false
+}
+
+/// An audio-only extension's container, when audio is [`enabled`].
+pub fn container(ext: &str) -> Option<AudioContainer> {
+    if enabled() {
+        AudioContainer::from_extension(ext)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Switch audio on or off for this test thread until the guard drops.
+#[cfg(test)]
+pub(crate) fn force(on: bool) -> Forced {
+    let was = FORCED.with(|f| f.replace(Some(on)));
+    Forced(was)
+}
+
+#[cfg(test)]
+pub(crate) struct Forced(Option<bool>);
+
+#[cfg(test)]
+impl Drop for Forced {
+    fn drop(&mut self) {
+        FORCED.with(|f| f.set(self.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_only_extensions_are_audio_and_ambiguous_ones_are_not() {
+        assert_eq!(
+            AudioContainer::from_extension("MP3"),
+            Some(AudioContainer::Mpeg)
+        );
+        assert_eq!(
+            AudioContainer::from_extension("opus"),
+            Some(AudioContainer::Ogg)
+        );
+        assert_eq!(
+            AudioContainer::from_extension("mp+"),
+            Some(AudioContainer::Musepack)
+        );
+        assert_eq!(
+            AudioContainer::from_extension("weba"),
+            Some(AudioContainer::Matroska)
+        );
+        for ext in [
+            "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "3gp",
+            "3g2",
+        ] {
+            assert_eq!(
+                AudioContainer::from_extension(ext),
+                None,
+                "{ext} is ambiguous"
+            );
+            assert!(
+                crate::video::VideoContainer::from_extension(ext).is_some(),
+                "{ext} stays a video"
+            );
+        }
+    }
+
+    #[test]
+    fn no_audio_extension_is_also_an_image_or_a_video() {
+        let all = [
+            "mp3", "mp2", "mpa", "m4a", "m4b", "m4r", "aac", "adts", "ogg", "oga", "opus", "spx",
+            "flac", "wav", "wave", "w64", "rf64", "bwf", "aif", "aiff", "aifc", "caf", "au", "snd",
+            "voc", "ape", "mpc", "mp+", "wv", "tta", "tak", "shn", "dsf", "dff", "wma", "mka",
+            "weba", "ac3", "eac3", "ec3", "dts", "dtshd", "thd", "mlp", "amr", "awb", "gsm",
+        ];
+        for ext in all {
+            assert!(AudioContainer::from_extension(ext).is_some(), "{ext}");
+            assert!(
+                !blaze_decode::is_supported_extension(ext),
+                "{ext} is also an image"
+            );
+            assert!(
+                crate::video::VideoContainer::from_extension(ext).is_none(),
+                "{ext} is also a video"
+            );
+        }
+    }
+
+    #[test]
+    fn audio_is_off_unless_switched_on() {
+        let _off = force(false);
+        assert_eq!(container("flac"), None);
+        let _on = force(true);
+        assert_eq!(container("flac"), Some(AudioContainer::Flac));
+    }
+}

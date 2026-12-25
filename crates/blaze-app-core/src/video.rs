@@ -50,6 +50,45 @@ pub enum LibraryItemKind {
     /// A photo library on disk, such as Photos' (task #256). It shows a card saying Blaze
     /// doesn't support it yet. Nothing in it is read, and nothing changes it.
     PhotoLibrary,
+    /// An audio file on disk (task #179), named by an extension that is only ever audio, and
+    /// only while [`crate::audio::enabled`]. Never read whole: its cover and tags come from
+    /// bounded reads, and it plays from the file through the restricted input (plan §5).
+    Audio(crate::audio::AudioContainer),
+}
+
+impl LibraryItemKind {
+    /// Whether `P` plays it in the movie bar: a video or a track.
+    pub fn plays(self) -> bool {
+        match self {
+            LibraryItemKind::Video(_) | LibraryItemKind::Audio(_) => true,
+            LibraryItemKind::Image
+            | LibraryItemKind::Archive(_)
+            | LibraryItemKind::PhotoLibrary => false,
+        }
+    }
+
+    /// Whether Copy, Export, Describe and text recognition take a frame of it: a picture or a
+    /// video. A track's cover is the file's tags, not a frame (audio plan §5.5).
+    pub fn captures_frames(self) -> bool {
+        match self {
+            LibraryItemKind::Image | LibraryItemKind::Video(_) => true,
+            LibraryItemKind::Audio(_)
+            | LibraryItemKind::Archive(_)
+            | LibraryItemKind::PhotoLibrary => false,
+        }
+    }
+
+    /// Whether its picture is art found for it (an embedded cover, folder art or the card)
+    /// rather than decoded from the item.
+    pub fn has_art(self) -> bool {
+        match self {
+            LibraryItemKind::Audio(_) => true,
+            LibraryItemKind::Image
+            | LibraryItemKind::Video(_)
+            | LibraryItemKind::Archive(_)
+            | LibraryItemKind::PhotoLibrary => false,
+        }
+    }
 }
 
 /// The **one cross-platform recognition list** of video containers (locked decision:
@@ -156,6 +195,9 @@ pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
     if let Some(c) = VideoContainer::from_extension(ext) {
         return Some(LibraryItemKind::Video(c));
     }
+    if let Some(c) = crate::audio::container(ext) {
+        return Some(LibraryItemKind::Audio(c));
+    }
     // Archives are doors (task #104). Classified off the **whole path**, not the
     // extension above, because `archive_kind` is the one classifier that knows
     // `.tar.gz` is not a `.gz`. Must agree with `item_kind`'s archive arm — a
@@ -204,6 +246,16 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
         .and_then(VideoContainer::from_extension)
     {
         return LibraryItemKind::Video(c);
+    }
+    // Audio is on disk only in slice 1 (archived audio is phase 5), so an entry never is.
+    if source.path(item).is_some() {
+        if let Some(c) = source
+            .name(item)
+            .rsplit_once('.')
+            .and_then(|(_, ext)| crate::audio::container(ext))
+        {
+            return LibraryItemKind::Audio(c);
+        }
     }
     // Doors are **path**-gated (task #104): only an archive sitting on disk is
     // enterable, so an archive entry (`path` = `None`) can never be one. This is
@@ -535,6 +587,45 @@ mod tests {
                 "{ext} must not be an image extension"
             );
         }
+    }
+
+    #[test]
+    fn what_each_kind_offers() {
+        let audio = LibraryItemKind::Audio(crate::audio::AudioContainer::Flac);
+        let video = LibraryItemKind::Video(VideoContainer::Mp4);
+        assert!(audio.plays() && video.plays() && !LibraryItemKind::Image.plays());
+        assert!(!audio.captures_frames() && video.captures_frames());
+        assert!(LibraryItemKind::Image.captures_frames());
+        assert!(audio.has_art() && !video.has_art() && !LibraryItemKind::Image.has_art());
+        let door = LibraryItemKind::Archive(blaze_source::ArchiveKind::Zip);
+        assert!(!door.plays() && !door.captures_frames() && !door.has_art());
+    }
+
+    #[test]
+    fn audio_files_are_listed_only_when_audio_is_on() {
+        use std::path::PathBuf;
+        let song = PathBuf::from(r"C:\music\song.FLAC");
+        {
+            let _off = crate::audio::force(false);
+            assert_eq!(classify_library_file(&song), None, "not listed at all");
+            assert!(!crate::scan::admits_library_file(&song, true));
+        }
+        let _on = crate::audio::force(true);
+        assert_eq!(
+            classify_library_file(&song),
+            Some(LibraryItemKind::Audio(crate::audio::AudioContainer::Flac))
+        );
+        assert!(crate::scan::admits_library_file(&song, true));
+        // Ambiguous containers stay videos until identified (plan §4).
+        assert_eq!(
+            classify_library_file(&PathBuf::from(r"C:\music\song.m4v")),
+            Some(LibraryItemKind::Video(VideoContainer::Mp4))
+        );
+        let src = blaze_source::FsSource::new(vec![song]);
+        assert_eq!(
+            item_kind(&src, 0),
+            LibraryItemKind::Audio(crate::audio::AudioContainer::Flac)
+        );
     }
 
     #[test]

@@ -119,6 +119,10 @@ impl AppCore {
             crate::video::LibraryItemKind::PhotoLibrary => {
                 Some(crate::engine::PHOTO_LIBRARY_NOTE.to_string())
             }
+            // No Export of a track in v1 (audio plan §5.5): a cover is not the file's picture.
+            crate::video::LibraryItemKind::Audio(_) => {
+                Some("Audio files can't be exported".to_string())
+            }
         }
     }
 
@@ -178,9 +182,11 @@ impl AppCore {
         }
         if matches!(
             crate::video::item_kind(self.source.as_ref(), item),
-            crate::video::LibraryItemKind::Archive(_) | crate::video::LibraryItemKind::PhotoLibrary
+            crate::video::LibraryItemKind::Archive(_)
+                | crate::video::LibraryItemKind::PhotoLibrary
+                | crate::video::LibraryItemKind::Audio(_)
         ) {
-            return None; // a door's frame is a sentinel, not a size
+            return None; // a door's frame is a sentinel, not a size; a track's is its cover
         }
         let meta = self.meta_cache.get(&item)?;
         let (w, h) = (meta.w, meta.h);

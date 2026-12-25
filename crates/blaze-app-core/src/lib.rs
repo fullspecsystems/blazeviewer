@@ -55,6 +55,7 @@ pub mod archive;
 // retrying and secret-bearing where the walk is streaming. Read its privacy note before
 // touching the password path.
 pub mod archive_open;
+pub mod audio;
 pub mod background;
 pub mod batch;
 pub mod bursts;

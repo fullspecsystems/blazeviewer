@@ -7161,6 +7161,8 @@ mod tests {
                 // read guarantee is pinned by `engine`'s panicking-source tests.
                 blaze_app_core::video::LibraryItemKind::Archive(_) => {}
                 blaze_app_core::video::LibraryItemKind::PhotoLibrary => {}
+                // A track is never read whole either (audio plan §5.5).
+                blaze_app_core::video::LibraryItemKind::Audio(_) => {}
             }
             if let Some(p) = source.path(i) {
                 let _ = fs::metadata(p).expect("stat");

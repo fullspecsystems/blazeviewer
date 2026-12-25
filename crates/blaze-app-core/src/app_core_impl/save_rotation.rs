@@ -75,6 +75,11 @@ impl AppCore {
                 self.show_toast("Can't save rotation for an archive");
                 return;
             }
+            // A track's cover belongs to the file's tags, not to an orientation tag.
+            crate::video::LibraryItemKind::Audio(_) => {
+                self.show_toast("Can't save rotation for audio");
+                return;
+            }
             // Refused above, like everything in one.
             crate::video::LibraryItemKind::PhotoLibrary => return,
             // Exhaustive so a new kind states its own answer: what follows assumes a
