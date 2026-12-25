@@ -2,7 +2,8 @@ import AppKit
 import BlazeMacFfi
 import SwiftUI
 
-/// Playback uses the shared settings draft. Subtitle style keeps its own
+/// Settings ▸ Playback: videos, audio files and subtitles. All but the subtitles' style uses the shared
+/// settings draft. Subtitle style keeps its own
 /// draft and debounce so each live preview update only sends style fields.
 ///
 /// ## What each control is measured in, and why
@@ -41,7 +42,7 @@ struct VideoPane: View {
 
     var body: some View {
         Form {
-            Section("Playback") {
+            Section("Video") {
                 Toggle(isOn: $deinterlace) {
                     Text("Deinterlace video automatically")
                     Text("Smooth motion in interlaced footage. Reopen the video to apply changes.")
@@ -54,7 +55,10 @@ struct VideoPane: View {
                     Text("Play the next episode automatically")
                     Text("Continue through episodes on a DVD or Blu-ray. Stop before extras.")
                 }
-                if model.playsAudioFiles {
+            }
+
+            if model.playsAudioFiles {
+                Section("Audio") {
                     Picker(selection: $soundPicture) {
                         Text("Waveform").tag(0)
                         Text("Spectrogram").tag(1)

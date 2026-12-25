@@ -67,7 +67,7 @@ struct SettingsView: View {
                 movieNightMode: $draft.movieNightMode,
                 soundPicture: $draft.soundPicture, continuousEpisodes: $draft.continuousEpisodes)
                 .settingsTab(cap: settingsHeightCap)
-                .tabItem { tabLabel("Video", symbol: "film") }
+                .tabItem { tabLabel("Playback", symbol: "film") }
                 .tag(SettingsTab.video)
             aiPane
                 .settingsTab(cap: settingsHeightCap)

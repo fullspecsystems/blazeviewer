@@ -184,7 +184,7 @@ struct SettingsDraft {
     /// can't cross the bridge; egui binds the struct directly, so there is nothing to
     /// flatten and no second definition to keep in sync.
     subtitle: blaze_app_core::subtitle::SubtitleStyle,
-    /// Settings ▸ Video ▸ Subtitles ▸ "Always show forced subtitles" (task #99). Behaviour, not
+    /// Settings ▸ Playback ▸ Subtitles ▸ "Always show forced subtitles" (task #99). Behaviour, not
     /// style, so it sits beside `subtitle` rather than inside it.
     forced_subtitles: bool,
     /// The drop shadow, held **apart** from `subtitle.shadow` (which is an `Option`).
@@ -2379,7 +2379,7 @@ fn settings_tab_bar(ui: &mut egui::Ui, current: &mut SettingsTab) {
                 "Appearance",
                 Some(pbui::icon::Icon::Brush),
             ),
-            (SettingsTab::Video, "Video", Some(pbui::icon::Icon::Film)),
+            (SettingsTab::Video, "Playback", Some(pbui::icon::Icon::Film)),
             (SettingsTab::Ai, "AI", Some(pbui::icon::Icon::Sparkles)),
             (
                 SettingsTab::QuickSort,
@@ -3295,7 +3295,7 @@ fn video_tab(
 
     #[cfg(any(feature = "ffvideo", windows))]
     {
-        pbui::group_card(ui, p, Some("Playback"), |ui| {
+        pbui::group_card(ui, p, Some("Video"), |ui| {
             #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
             pbui::card_row(
                 ui,
@@ -3317,9 +3317,25 @@ fn video_tab(
                 Some("Boost quiet scenes and soften loud ones as the movie plays. Leave off for the original dynamics. Reopen the video to apply changes."),
                 |ui| {pbui::toggle(ui,p,&mut d.movie_night_mode);},
             );
-            #[cfg(feature = "ffprobe")]
-            if blaze_app_core::audio::enabled() {
-                pbui::card_row(
+            #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                "Play the next episode automatically",
+                Some("Continue through episodes on a DVD or Blu-ray. Stop before extras."),
+                |ui| {
+                    pbui::toggle(ui, p, &mut d.continuous_episodes);
+                },
+            );
+        });
+        ui.add_space(pbui::SECTION_GAP);
+    }
+
+    #[cfg(feature = "ffprobe")]
+    if blaze_app_core::audio::enabled() {
+        pbui::group_card(ui, p, Some("Audio"), |ui| {
+            pbui::card_row(
                     ui,
                     p,
                     None,
@@ -3342,18 +3358,6 @@ fn video_tab(
                             });
                     },
                 );
-            }
-            #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
-            pbui::card_row(
-                ui,
-                p,
-                None,
-                "Play the next episode automatically",
-                Some("Continue through episodes on a DVD or Blu-ray. Stop before extras."),
-                |ui| {
-                    pbui::toggle(ui, p, &mut d.continuous_episodes);
-                },
-            );
         });
         ui.add_space(pbui::SECTION_GAP);
     }
