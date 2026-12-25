@@ -302,6 +302,71 @@ fn the_count_leads_to_whats_selected_and_its_x_deselects() {
     assert!(Count::snapshot(&core).is_none());
 }
 
+/// One move onto the count, then the pointer stays still: the label still comes up. The window draws
+/// only when egui asks it to, as the shell does, and Armin's ARM64 run found it asleep with no label
+/// until the next pixel of movement.
+#[test]
+fn the_label_comes_up_when_the_pointer_rests_after_one_move() {
+    let count = Count::snapshot(&sample(true, false)).unwrap();
+    let ctx = egui::Context::default();
+    blaze_ui::install_fonts(&ctx);
+    let p = Palette::new(true);
+    let pos = egui::pos2(TALL.x - EDGE - 10.0, EDGE + 13.0);
+    fn has_label(shape: &egui::Shape, labels: &[String]) -> bool {
+        match shape {
+            egui::Shape::Text(t) => labels.iter().any(|l| l == t.galley.text()),
+            egui::Shape::Vec(v) => v.iter().any(|s| has_label(s, labels)),
+            _ => false,
+        }
+    }
+    let mut time = 0.0;
+    let mut actions = Vec::new();
+    // A frame with the pointer away, then the move that brings it, then only what egui asks for.
+    for (frame, events) in [vec![], vec![egui::Event::PointerMoved(pos)]]
+        .into_iter()
+        .chain(std::iter::repeat_with(Vec::new))
+        .enumerate()
+        .take(40)
+    {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, TALL)),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            selection::corner(
+                ctx,
+                &p,
+                235,
+                egui::Vec2::ZERO,
+                false,
+                Some(&count),
+                &mut actions,
+            );
+        });
+        if out
+            .shapes
+            .iter()
+            .any(|c| has_label(&c.shape, &count.labels))
+        {
+            assert!(time >= LABEL_AFTER, "not before it has rested ({time}s)");
+            return;
+        }
+        let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        if frame == 0 {
+            time += 1.0;
+            continue;
+        }
+        assert!(
+            delay < std::time::Duration::MAX,
+            "asleep at {time}s with no label (frame {frame})"
+        );
+        time += delay.as_secs_f64().max(1.0 / 120.0);
+    }
+    panic!("no label after 40 frames");
+}
+
 #[test]
 fn the_x_is_on_the_left() {
     let count = Count::snapshot(&sample(true, false)).unwrap();

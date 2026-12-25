@@ -242,7 +242,17 @@ fn count(
 
             let label = over.filter(|_| {
                 let now = ui.input(|i| i.time);
-                since(ui.ctx()).is_some_and(|at| now - at >= LABEL_AFTER)
+                let Some(at) = since(ui.ctx()) else {
+                    return false;
+                };
+                let left = LABEL_AFTER - (now - at);
+                // Ask for the frame that shows it, from every frame until then. One request when the
+                // pointer arrived isn't enough: the repaint egui does at once takes its place.
+                if left > 0.0 {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs_f64(left));
+                }
+                left <= 0.0
             });
             if let Some(n) = label {
                 let text = text(&count.labels[n]);
@@ -268,9 +278,6 @@ fn count(
         ctx.data_mut(|d| d.insert_temp(id, since));
         actions.push(PanelAction::PointAtCount(now));
         ctx.request_repaint();
-        if now {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(LABEL_AFTER));
-        }
     }
 }
 
