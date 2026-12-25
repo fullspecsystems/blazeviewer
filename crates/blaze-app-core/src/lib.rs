@@ -102,6 +102,7 @@ mod live_pair;
 // wait, so it never happens on the event loop.
 pub mod media_details;
 pub mod meta;
+pub mod metered;
 pub mod metrics;
 pub mod perf;
 // Double-encoded-UTF-8 repair (task #90.2). Subtitles are the worst-encoded text on a
