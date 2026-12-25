@@ -770,7 +770,11 @@ pub fn fill_quick_sort(
 
 /// Fill File ▸ Move Selected To: the same folders, for everything that's selected (task #259).
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-pub fn fill_sort_selected(sub: &Submenu, slots: &[blaze_app_core::quick_sort::QuickSortSlot]) {
+pub fn fill_sort_selected(
+    sub: &Submenu,
+    slots: &[blaze_app_core::quick_sort::QuickSortSlot],
+    files: bool,
+) {
     // "Copy Selected To" when every slot that's set copies.
     sub.set_text(blaze_app_core::quick_sort::selection_verb(slots).selection_menu());
     while sub.remove_at(0).is_some() {}
@@ -787,6 +791,20 @@ pub fn fill_sort_selected(sub: &Submenu, slots: &[blaze_app_core::quick_sort::Qu
     }
     let _ = sub.append(&PredefinedMenuItem::separator());
     let _ = sub.append(&item(ids::QUICK_SORT_SETTINGS, "Configure Slots\u{2026}"));
+    enable_sort_selected(sub, files);
+}
+
+/// Grey out File ▸ Move Selected To's folders while nothing that's selected can move (`files`,
+/// as for Delete Selected). Configure Slots… stays: it's how a folder gets set up.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn enable_sort_selected(sub: &Submenu, files: bool) {
+    for it in sub.items() {
+        if let Some(it) = it.as_menuitem() {
+            if it.id().as_ref().starts_with(ids::SORT_SELECTED_PREFIX) {
+                it.set_enabled(files);
+            }
+        }
+    }
 }
 
 /// The items for the selection (task #259), kept for their labels and states.
@@ -827,6 +845,7 @@ impl SelectionItems {
         self.all.set_enabled(s.compare_pin_enabled);
         self.deselect.set_enabled(s.selection.count > 0);
         self.delete.set_enabled(s.selection.files);
+        enable_sort_selected(&self.sort, s.selection.files);
     }
 }
 
@@ -2252,7 +2271,7 @@ mod tests {
         let quick = Submenu::new("Quick Sort", true);
         fill_quick_sort(&quick, &slots, &Keymap::defaults());
         let selected = Submenu::new("Move Selected To", true);
-        fill_sort_selected(&selected, &slots);
+        fill_sort_selected(&selected, &slots, true);
         assert_eq!(selected.text(), "Move Selected To", "no slot set: Move");
         for sub in [quick, selected] {
             let last = sub.items().pop().expect("a footer");
@@ -2262,6 +2281,33 @@ mod tests {
             assert_eq!(item.text(), "Configure Slots\u{2026}");
             assert_eq!(item.id().as_ref(), ids::QUICK_SORT_SETTINGS);
         }
+    }
+
+    /// With nothing selected, File ▸ Move Selected To's folders are greyed out, as Delete Selected
+    /// is; Configure Slots… stays, being the way to set one up.
+    #[test]
+    fn move_selected_to_waits_for_a_selection() {
+        let folder = blaze_app_core::quick_sort::QuickSortSlot {
+            folder: Some(std::path::PathBuf::from(r"C:\keepers")),
+            label: String::new(),
+            mode: blaze_app_core::quick_sort::SortMode::Move,
+        };
+        let sub = Submenu::new("Move Selected To", true);
+        let enabled = |sub: &Submenu| -> Vec<(String, bool)> {
+            let items = sub.items();
+            let plain = items.iter().filter_map(|i| i.as_menuitem());
+            plain
+                .map(|i| (i.id().as_ref().to_string(), i.is_enabled()))
+                .collect()
+        };
+        fill_sort_selected(&sub, &[folder], false);
+        let quick = (ids::QUICK_SORT_SETTINGS.to_string(), true);
+        let slot = format!("{}0", ids::SORT_SELECTED_PREFIX);
+        assert_eq!(enabled(&sub), [(slot.clone(), false), quick.clone()]);
+        enable_sort_selected(&sub, true);
+        assert_eq!(enabled(&sub), [(slot.clone(), true), quick.clone()]);
+        enable_sort_selected(&sub, false);
+        assert_eq!(enabled(&sub), [(slot, false), quick]);
     }
 
     #[test]
