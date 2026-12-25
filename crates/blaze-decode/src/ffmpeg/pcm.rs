@@ -39,11 +39,15 @@ pub fn append_interleaved_f32(
             | Sample::I16(Type::Planar)
             | Sample::I32(Type::Planar)
             | Sample::F32(Type::Planar)
+            | Sample::I64(Type::Planar)
+            | Sample::F64(Type::Planar)
     );
     let sample_bytes = match frame.format() {
         Sample::U8(_) => 1,
         Sample::I16(_) => 2,
         Sample::I32(_) | Sample::F32(_) => 4,
+        // 64-bit float WAV (task #179 slice 1), and 64-bit integer for completeness.
+        Sample::I64(_) | Sample::F64(_) => 8,
         other => return Err(format!("{other:?}")),
     };
     // A plane's valid bytes: per-channel for planar, all channels for packed.
@@ -72,6 +76,11 @@ pub fn append_interleaved_f32(
             Sample::U8(_) => (b[0] as f32 - 128.0) / 128.0,
             Sample::I16(_) => i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0,
             Sample::I32(_) => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / 2_147_483_648.0,
+            Sample::F64(_) => f64::from_le_bytes(b[..8].try_into().unwrap_or_default()) as f32,
+            Sample::I64(_) => {
+                (i64::from_le_bytes(b[..8].try_into().unwrap_or_default()) as f64
+                    / 9.223_372_036_854_776e18) as f32
+            }
             _ => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
         }
     };

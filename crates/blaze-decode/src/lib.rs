@@ -204,6 +204,7 @@ mod thumb;
 pub mod text_cue;
 // The media-track catalog (task #98): the platform-neutral audio/subtitle track
 // description every backend produces. Pure data + pure maps.
+pub mod audio_input;
 pub mod chapters;
 pub mod movie_audio;
 #[cfg(any(feature = "ffprobe", test, feature = "fuzz-internals"))]
@@ -246,6 +247,12 @@ pub use ff_live::{
 // Linux integration routes these under its own cfg (there is no competing backend there).
 #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
 pub use ffmpeg::audio_decoder::{AudioError, FfAudioDecoder};
+#[cfg(feature = "ffprobe")]
+pub use ffmpeg::audio_facts::audio_facts;
+#[cfg(feature = "ffprobe")]
+pub use ffmpeg::restricted::{
+    open_restricted, open_restricted_streams, Opened, Purpose as RestrictedPurpose, RestrictedError,
+};
 // The catalog-only probe comes with `ffprobe` — Windows takes it *without* the decode
 // path, because MF cannot enumerate subtitle tracks (task #100). It is the only FFmpeg
 // entry point that needs no decoder, which is what makes the demuxers-only build viable.

@@ -930,6 +930,7 @@ dependencies = [
  "blaze-dvd",
  "blaze-encode",
  "blaze-mesh",
+ "blaze-tags",
  "bytemuck",
  "cc",
  "chrono",

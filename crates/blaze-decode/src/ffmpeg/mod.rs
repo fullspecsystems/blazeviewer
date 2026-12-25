@@ -66,6 +66,13 @@ pub mod pictures;
 pub mod probe;
 pub mod read_stats;
 pub mod readahead;
+// The restricted input for audio items (task #179, audio plan §5.4).
+#[cfg(feature = "ffprobe")]
+pub mod audio_facts;
+#[cfg(feature = "ffprobe")]
+pub mod ogg_guard;
+#[cfg(feature = "ffprobe")]
+pub mod restricted;
 pub mod tracks;
 
 // The audio decoder rides with `ffprobe` too (not just `ffvideo`): the Windows trimmed

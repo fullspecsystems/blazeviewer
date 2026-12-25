@@ -241,7 +241,10 @@ impl Ring {
                 sh.space_ready.notify_all();
                 return ReadOutcome::Data(n);
             }
-            if st.pos >= sh.len {
+            // The end of the file, or where the source ended early (a shorter file, or
+            // the audio Ogg guard stopping at a page: task #179). Without the second
+            // test a reader at that frontier waits until its deadline, again and again.
+            if st.pos >= sh.len || st.eof && st.pos == win_end {
                 return ReadOutcome::Eof;
             }
             if st.pos < st.win_off || st.pos > win_end {
@@ -767,6 +770,29 @@ mod tests {
         assert!(!ring.seek(10_001), "past-end seek is rejected");
         assert!(ring.seek(0));
         assert_eq!(read_exact(&ring, 10_000), expected(0, 10_000));
+    }
+
+    /// A source that ends before its length (the audio Ogg guard stopping at a page) reads
+    /// as the end there, at once, rather than as a wait that times out again and again.
+    #[test]
+    fn a_source_that_ends_early_reads_as_the_end() {
+        struct Short;
+        impl ByteSource for Short {
+            fn len(&self) -> u64 {
+                10_000
+            }
+            fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+                let n = 4_000u64.saturating_sub(at).min(buf.len() as u64) as usize;
+                buf[..n].fill(7);
+                Ok(n)
+            }
+        }
+        let ring = Ring::start(Box::new(Short), 8 * 1024, false).unwrap();
+        assert_eq!(read_exact(&ring, 4_000), vec![7u8; 4_000]);
+        let t = std::time::Instant::now();
+        let mut buf = [0u8; 16];
+        assert_eq!(ring.read(&mut buf, &mut no_abort()), ReadOutcome::Eof);
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 
     /// The window never exceeds capacity under sustained churn.

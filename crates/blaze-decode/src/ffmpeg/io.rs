@@ -190,6 +190,91 @@ unsafe extern "C" fn ra_seek(opaque: *mut c_void, offset: i64, whence: c_int) ->
     r.unwrap_or(ffi::AVERROR(ffi::EINVAL) as i64)
 }
 
+/// A cursor straight over a [`readahead::ByteSource`], no read-ahead: the restricted
+/// input's probes, identification and Details (audio plan §5.3: read-ahead off), where
+/// an eager filler would read past the budget. Checks the interrupt state before every
+/// read, like a blocking libav read would.
+pub(super) struct DirectCursor {
+    src: Box<dyn readahead::ByteSource>,
+    pos: u64,
+    intr: *const InterruptState,
+}
+
+unsafe extern "C" fn direct_read(opaque: *mut c_void, buf: *mut u8, len: c_int) -> c_int {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let c = &mut *(opaque as *mut DirectCursor);
+        if buf.is_null() || len <= 0 {
+            return ffi::AVERROR(ffi::EINVAL);
+        }
+        if interrupt_cb(c.intr as *mut c_void) != 0 {
+            return ffi::AVERROR_EXIT;
+        }
+        let out = std::slice::from_raw_parts_mut(buf, len as usize);
+        match c.src.read_at(c.pos, out) {
+            Ok(0) => ffi::AVERROR_EOF,
+            Ok(n) => {
+                c.pos += n as u64;
+                n as c_int
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::Interrupted | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                ffi::AVERROR_EXIT
+            }
+            Err(_) => ffi::AVERROR(ffi::EIO),
+        }
+    }));
+    r.unwrap_or(ffi::AVERROR(ffi::EINVAL))
+}
+
+unsafe extern "C" fn direct_seek(opaque: *mut c_void, offset: i64, whence: c_int) -> i64 {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let c = &mut *(opaque as *mut DirectCursor);
+        let len = c.src.len() as i64;
+        let mode = whence & !(ffi::AVSEEK_FORCE as c_int);
+        if mode == ffi::AVSEEK_SIZE as c_int {
+            return len;
+        }
+        let base = match mode {
+            0 => 0,
+            1 => c.pos as i64,
+            2 => len,
+            _ => return ffi::AVERROR(ffi::EINVAL) as i64,
+        };
+        match base.checked_add(offset) {
+            Some(t) if (0..=len).contains(&t) => {
+                c.pos = t as u64;
+                t
+            }
+            _ => ffi::AVERROR(ffi::EINVAL) as i64,
+        }
+    }));
+    r.unwrap_or(ffi::AVERROR(ffi::EINVAL) as i64)
+}
+
+/// `io_open` for the restricted input: FFmpeg may open nothing beyond the bytes it was given
+/// (no HLS segment, no reference movie, no second file of any kind).
+unsafe extern "C" fn refuse_io_open(
+    _s: *mut ffi::AVFormatContext,
+    _pb: *mut *mut ffi::AVIOContext,
+    _url: *const std::ffi::c_char,
+    _flags: c_int,
+    _options: *mut *mut ffi::AVDictionary,
+) -> c_int {
+    ffi::AVERROR(ffi::EPERM)
+}
+
+/// Where a custom input's bytes come from.
+pub(super) enum CustomIo {
+    /// Playback: the read-ahead ring.
+    Ring(Ring),
+    /// Probes and analysis: direct reads, no read-ahead.
+    Direct(Box<dyn readahead::ByteSource>),
+}
+
 /// An opened FFmpeg input over a [`VideoInput`], owning every C-side resource in
 /// the right teardown order. `'a` is the borrowed cancel flag's lifetime.
 pub struct FfInput<'a> {
@@ -201,6 +286,8 @@ pub struct FfInput<'a> {
     /// The read-ahead cursor (playback Path inputs only; null otherwise). Its
     /// Drop signals the filler thread to exit — never joins it.
     ra: *mut RaCursor,
+    /// The direct cursor (restricted probes only; null otherwise).
+    direct: *mut DirectCursor,
     intr: *mut InterruptState,
     _cancel: PhantomData<&'a AtomicBool>,
 }
@@ -442,9 +529,136 @@ impl<'a> FfInput<'a> {
             avio,
             cursor,
             ra,
+            direct: std::ptr::null_mut(),
             intr,
             _cancel: PhantomData,
         })
+    }
+
+    /// The **restricted** open (audio plan §5.4): `io` is the only thing FFmpeg reads, through
+    /// our own AVIO context, never a filename; `fmt` is decided by the caller before any header
+    /// is parsed; `io_open` refuses every secondary open; `protocol_whitelist=file` is set too,
+    /// though nothing relies on it. No stream probe: call
+    /// [`find_stream_info`](Self::find_stream_info) when the streams are wanted. Fails closed:
+    /// if the AVIO context can't be made, there is no fallback to opening by name.
+    #[cfg(feature = "ffprobe")]
+    pub(super) fn open_restricted_raw(
+        io: CustomIo,
+        hint: &str,
+        fmt: *const ffi::AVInputFormat,
+        cancel: Option<&'a AtomicBool>,
+        deadline: Duration,
+    ) -> Result<Self, String> {
+        super::init::ff_init();
+        let intr = Box::into_raw(Box::new(InterruptState {
+            cancel: cancel.map_or(std::ptr::null(), |c| c as *const AtomicBool),
+            owned_cancel: None,
+            t0: Instant::now(),
+            deadline_ms: AtomicU64::new(u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX)),
+        }));
+        unsafe {
+            let fail = |msg: &str, intr: *mut InterruptState| {
+                drop(Box::from_raw(intr));
+                Err(msg.to_string())
+            };
+            if fmt.is_null() || (*fmt).flags & ffi::AVFMT_NOFILE != 0 {
+                return fail("not a format the restricted input opens", intr);
+            }
+            let ps = ffi::avformat_alloc_context();
+            if ps.is_null() {
+                return fail("out of memory (AVFormatContext)", intr);
+            }
+            (*ps).interrupt_callback = ffi::AVIOInterruptCB {
+                callback: Some(interrupt_cb),
+                opaque: intr as *mut c_void,
+            };
+            (*ps).io_open = Some(refuse_io_open);
+            let buf = ffi::av_malloc(AVIO_BUF_SIZE) as *mut u8;
+            if buf.is_null() {
+                ffi::avformat_free_context(ps);
+                return fail("out of memory (AVIO buffer)", intr);
+            }
+            let (mut ra, mut direct): (*mut RaCursor, *mut DirectCursor) =
+                (std::ptr::null_mut(), std::ptr::null_mut());
+            let mut avio = match io {
+                CustomIo::Ring(ring) => {
+                    ra = Box::into_raw(Box::new(RaCursor { ring, intr }));
+                    ffi::avio_alloc_context(
+                        buf,
+                        AVIO_BUF_SIZE as c_int,
+                        0,
+                        ra as *mut c_void,
+                        Some(ra_read),
+                        None,
+                        Some(ra_seek),
+                    )
+                }
+                CustomIo::Direct(src) => {
+                    direct = Box::into_raw(Box::new(DirectCursor { src, pos: 0, intr }));
+                    ffi::avio_alloc_context(
+                        buf,
+                        AVIO_BUF_SIZE as c_int,
+                        0,
+                        direct as *mut c_void,
+                        Some(direct_read),
+                        None,
+                        Some(direct_seek),
+                    )
+                }
+            };
+            let free_cursors = |ra: *mut RaCursor, direct: *mut DirectCursor| {
+                if !ra.is_null() {
+                    drop(Box::from_raw(ra));
+                }
+                if !direct.is_null() {
+                    drop(Box::from_raw(direct));
+                }
+            };
+            if avio.is_null() {
+                ffi::av_free(buf as *mut c_void);
+                free_cursors(ra, direct);
+                ffi::avformat_free_context(ps);
+                return fail("out of memory (AVIOContext)", intr);
+            }
+            (*ps).pb = avio;
+            let mut opts: *mut ffi::AVDictionary = std::ptr::null_mut();
+            ffi::av_dict_set(
+                &mut opts,
+                c"protocol_whitelist".as_ptr(),
+                c"file".as_ptr(),
+                0,
+            );
+            let url = name_cstring(hint);
+            let mut ps_mut = ps;
+            let rc = ffi::avformat_open_input(&mut ps_mut, url.as_ptr(), fmt, &mut opts);
+            ffi::av_dict_free(&mut opts);
+            if rc < 0 {
+                ffi::av_freep(&mut (*avio).buffer as *mut _ as *mut c_void);
+                ffi::avio_context_free(&mut avio);
+                free_cursors(ra, direct);
+                drop(Box::from_raw(intr));
+                return Err(format!("couldn't open {hint}: {}", ff::Error::from(rc)));
+            }
+            Ok(FfInput {
+                ctx: Some(ff::format::context::Input::wrap(ps_mut)),
+                avio,
+                cursor: std::ptr::null_mut(),
+                ra,
+                direct,
+                intr,
+                _cancel: PhantomData,
+            })
+        }
+    }
+
+    /// The stream probe, under `budget`. Returns whether it succeeded.
+    #[cfg(feature = "ffprobe")]
+    pub(super) fn find_stream_info(&mut self, budget: Duration) -> bool {
+        self.set_op_deadline(Some(budget));
+        let ok =
+            unsafe { ffi::avformat_find_stream_info(self.ctx_ptr(), std::ptr::null_mut()) >= 0 };
+        self.set_op_deadline(None);
+        ok
     }
 
     /// The wrapped demuxer context.
@@ -536,6 +750,9 @@ impl Drop for FfInput<'_> {
             }
             if !self.ra.is_null() {
                 drop(Box::from_raw(self.ra));
+            }
+            if !self.direct.is_null() {
+                drop(Box::from_raw(self.direct));
             }
             drop(Box::from_raw(self.intr));
         }

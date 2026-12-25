@@ -226,6 +226,10 @@ pub struct FfAudioDecoder {
     pending_pts: i64,
     /// Post-seek: drop decoded audio before this target (stream units).
     discard_until: Option<i64>,
+    /// A track's facts, read from the same open (restricted opens only).
+    facts: Option<crate::audio_input::AudioFacts>,
+    /// For an Ogg track, the page guard's verdict (ended early: the rest can't be shown).
+    ogg: Option<std::sync::Arc<super::ogg_guard::OggStatus>>,
 }
 
 // SAFETY: the decoder is a single-owner value used strictly through `&mut self`
@@ -283,8 +287,56 @@ impl FfAudioDecoder {
         // the read-ahead ring like the video input. Deliberately NO stream
         // discard here: it saves no Matroska bytes and would risk the `-1`
         // default-stream seek below (see `seek`'s comment).
-        let mut opened = FfInput::open_playback(input, None)?;
+        let opened = FfInput::open_playback(input, None)?;
         let dvd = matches!(input, VideoInput::Dvd(_));
+        Self::from_opened(
+            opened,
+            dvd,
+            input.disc_stream_languages(),
+            max_channels,
+            track,
+            night_mode,
+        )
+    }
+
+    /// A **track** (task #179): opened on the restricted input only (audio plan §5.4), at its
+    /// native channel count up to `max_channels`, with no level matching. Its facts come from
+    /// the same open ([`facts`](Self::facts)).
+    #[cfg(feature = "ffprobe")]
+    pub fn open_audio(
+        input: &crate::audio_input::AudioInput,
+        max_channels: u16,
+    ) -> Result<Self, super::restricted::RestrictedError> {
+        use super::restricted::{open_restricted_streams, Purpose, RestrictedError};
+        let opened = open_restricted_streams(input, Purpose::Playback, None)?;
+        let ogg = opened.ogg.clone();
+        let format = opened.format;
+        let mut me = Self::from_opened(opened.input, false, None, max_channels, None, false)
+            .map_err(|e| RestrictedError::Unreadable(format!("{}: {e}", input.display_name())))?;
+        me.facts = Some(super::audio_facts::read(&mut me.input, me.index, format));
+        me.ogg = ogg;
+        Ok(me)
+    }
+
+    /// The track's facts, from the open (`None` for a film's audio).
+    pub fn facts(&self) -> Option<&crate::audio_input::AudioFacts> {
+        self.facts.as_ref()
+    }
+
+    /// Whether an Ogg track stopped early because its pages would make FFmpeg hold too much:
+    /// "the rest of this file can't be shown" (audio plan §5.4).
+    pub fn ended_early(&self) -> bool {
+        self.ogg.as_ref().is_some_and(|s| s.ended())
+    }
+
+    fn from_opened(
+        mut opened: FfInput<'static>,
+        dvd: bool,
+        disc_languages: Option<&std::collections::BTreeMap<u16, String>>,
+        max_channels: u16,
+        track: Option<usize>,
+        night_mode: bool,
+    ) -> Result<Self, String> {
         let (index, rate, channels, native_mask, time_base, start_time) = {
             let ctx = opened.ctx();
             // The user's pick, but only if it really is an audio stream in *this* container.
@@ -299,8 +351,7 @@ impl FfAudioDecoder {
             // R10: an explicit, tested track-selection policy, not blind `best(Audio)`.
             let (index, reason) = match chosen {
                 Some(i) => (i, "user selection"),
-                None => select_audio_stream(ctx, input.disc_stream_languages())
-                    .ok_or("no audio track")?,
+                None => select_audio_stream(ctx, disc_languages).ok_or("no audio track")?,
             };
             if diag() {
                 eprintln!("[blaze-video] audio track: stream #{index} ({reason})");
@@ -391,6 +442,8 @@ impl FfAudioDecoder {
             pts_frames: 0,
             pending_pts: 0,
             discard_until: None,
+            facts: None,
+            ogg: None,
         })
     }
 
