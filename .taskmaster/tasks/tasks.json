@@ -3321,6 +3321,24 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 299,
+        "title": "Windows on DirectX 12: the interface is noticeably lighter than on Vulkan",
+        "description": "Dowd, 2026-12-25, on Gremlin's SDR side display, with 0.9.1 and 0.10.0: with BLAZE_GPU=dx12 the background is (33,33,37) instead of (10,10,12), and the toolbar 68 instead of 28. That looks like colours converted to sRGB twice. Compare with the ARM64 VM, which uses another driver, and check photos too, not only the interface.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 300,
+        "title": "Windows: a white window after a session moves from Remote Desktop to the console",
+        "description": "Dowd, 2026-12-25, on Gremlin: after `tscon` moved the session from Remote Desktop to the console, Blaze on Vulkan drew nothing on any display, and logged nothing. Restarting the graphics driver (Win+Ctrl+Shift+B) helped. Find out whether other Vulkan programs do the same. If only Blaze does, notice the lost surface or device and make it again.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

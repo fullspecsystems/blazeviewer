@@ -202,6 +202,12 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
   copy's uninstall clean-up when Blaze isn't installed. Check on both Windows machines.
 - **Windows downloads the full package** even with a delta in the feed (velopack 0.0.70), so the
   full package has to be there before the manifest.
+- **Every picture for the guides is taken before the launch, the Windows ones too** (owner,
+  2026-12-25: "This one has been a bit of a mess trying to get all the documentation pages done").
+  Windows pictures need the owner at Gremlin's own screens: over Remote Desktop its displays aren't
+  there, and captures come out blank or in the wrong size. So agree on a day for them before the
+  release commit, and change nothing visible after it, or those pictures have to be taken again.
+  Ask the docs team for "all pictures done" before asking for the go.
 - **Guides and pictures go in the same publish.** Tell the docs team when the release commit is
   made. They need the signed build for pictures and can finish while the packages build.
 - **What took the time on 0.10.0 (2026-12-24, about an hour from the go to live).** The ARM64 suites
