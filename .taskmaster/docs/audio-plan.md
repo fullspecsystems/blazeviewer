@@ -962,6 +962,46 @@ Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
 
+### Ember · 2026-12-25 · slice 1 on Windows: restricted input, session, identification (Windows x64)
+
+Everything behind `BLAZE_AUDIO=1`; nothing changes without it. Checked on Gremlin in a test window
+with keys posted to it alone and the default speaker's loopback captured (a recording, not
+listening). Nobody has listened on Gremlin's headphones yet, and the media key is JD's to press.
+- **Restricted input** (`blaze-decode/src/ffmpeg/restricted.rs`, `io.rs` `open_restricted_raw`):
+  our own AVIO over a counted reader, never a name; `io_open` refused; the demuxer from FFmpeg's
+  probe after any leading ID3, accepted only on the allowlist and when it agrees with
+  `blaze_tags::view`'s format; every byte FFmpeg gets has the view's patches applied. Probes read
+  directly (no read-ahead) with a byte budget; playback through the read-ahead ring, which now
+  reports the end where its source ends early.
+- **Ogg page guard** (`ogg_guard.rs`): 8 MB per run, one logical stream delivered, regions per jump
+  so FFmpeg's duration search changes nothing. Refuses `real_ogg_comment_70mb.ogg` and
+  `ogg_flac_300_header_blocks.oga`; `ogg_never_drains.opus` ends early (`ended_early`).
+- **`AudioSession`** (`audio_session.rs`, 19 tests on a fake clock) and its wiring
+  (`app_core_impl/audio_play.rs`): `StartAudio`, then the film audio effects with the song's id. An open
+  track wakes the loop every 250 ms (finer for short ones since): without it the end went unseen
+  until the next key. `PB_AUDIO_TRACE=1` prints the core's states beside the engine's.
+- **WASAPI** plays a track on the restricted input only, its clock stops at the last real sample, it
+  says Ended once that is heard, Failed if the decoder broke off, Absent with no endpoint, and stops the
+  device after the end. **PulseAudio** reuses the film feeder without catch-up (container-green,
+  not listened to).
+- **Identification** (`identify.rs`, `engine::proven_audio`, `video::identified_audio`): the first
+  poster walk, decode, Details probe or P of an `.mp4 .mov .mkv .webm .wmv .avi .3gp` on disk reads
+  its header once on the restricted input; sound only makes it a song for every consumer. Windows'
+  `header_route` reuses the facts (route unchanged, tested). Fixtures `sound_only.mp4`, `.avi`.
+- **winit**: waveform (played bars, current line, chapter marks) and the song card below every panel;
+  the bar for a song (no track buttons); waveform marks in the info line and strip; View ▸ Show
+  submenu (plain checks on Linux); Settings row; Open picker.
+- Measured: a FLAC plays on P, Space pauses and resumes; a 7.2 s Opus plays to 346,962 frames and P
+  replays (5 of 5); seeks land in 1–2 ms; seeking past the end ends it and P replays; the corpus's
+  `aac_audio_only.mp4` shows its cover and waveform and plays. Privacy test for songs
+  (`viewing_and_playing_a_song_writes_nothing_to_disk`).
+- Windows corpus with the trimmed FFmpeg: `corpus_expectations` 139 of 175; the other 36 are tier B's
+  missing demuxers and decoders. `corpus_chained_songs` passes.
+- **Owed**: phase 3's Windows port (tier B measured for JD, then the build lists, `C:\vcpkg-pb`,
+  ARM64); first sound measured by §13's method; the 1,000-video and 1,000-track hold checks;
+  file-system counters for an identified MP4. Show Audio Files doesn't yet hide items that only
+  identification made songs.
+
 ### Rowan · 2026-12-25 · songs play on the Mac
 
 Seen on the macOS 15 test Mac, muted: P plays, pauses and replays, the arrows seek, Space goes on once
