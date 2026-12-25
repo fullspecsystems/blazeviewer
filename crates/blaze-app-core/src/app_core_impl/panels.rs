@@ -15,6 +15,9 @@
 
 use super::*;
 
+/// In Text and Describe, which work on a song's cover.
+pub(super) const NO_COVER: &str = "This track doesn't have a cover.";
+
 /// A menu's title for a list of keys: "Delete from Library…" is "Delete from library" there.
 fn sentence_case(title: &str) -> String {
     let title = title.trim_end_matches('…');
@@ -404,10 +407,10 @@ impl AppCore {
     pub fn text_panel(&self) -> TextPanel {
         let body = match self.displayed_item {
             None => TextBody::NoPhoto,
-            Some(_) if self.current_nothing_to_show() => TextBody::Ready {
+            Some(_) if self.no_picture().is_some() => TextBody::Ready {
                 qr: Vec::new(),
                 paragraphs: Vec::new(),
-                ocr_error: Some(self.current_decode_error()),
+                ocr_error: self.no_picture(),
             },
             Some(item) => match self.recognized_text.get(&item) {
                 Some(r) => TextBody::Ready {
@@ -442,8 +445,8 @@ impl AppCore {
     pub fn describe_panel(&self) -> DescribePanel {
         let body = match self.displayed_item {
             None => DescribeBody::NoPhoto,
-            Some(_) if self.current_nothing_to_show() => {
-                DescribeBody::Error(self.current_decode_error())
+            Some(_) if self.no_picture().is_some() => {
+                DescribeBody::Error(self.no_picture().unwrap_or_default())
             }
             Some(item) => match self.descriptions.get(&item) {
                 Some(Ok(text)) => DescribeBody::Ready(text.clone()),
@@ -831,6 +834,15 @@ impl AppCore {
     pub fn current_nothing_to_show(&self) -> bool {
         self.current_fail_reason()
             .is_some_and(|r| r.nothing_to_show)
+    }
+
+    /// Why there's no picture to read or describe: a file with nothing to show, or a song without
+    /// a cover, whose card is only what Details says.
+    pub(super) fn no_picture(&self) -> Option<String> {
+        if self.current_nothing_to_show() {
+            return Some(self.current_decode_error());
+        }
+        self.song_card().map(|_| NO_COVER.into())
     }
 
     /// The title of that note: what the file is, when Blaze doesn't support it yet.

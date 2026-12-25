@@ -536,6 +536,23 @@ mod tests {
         (core, on)
     }
 
+    /// What's known of the picture that stands in for it.
+    fn meta() -> crate::meta::PhotoMeta {
+        crate::meta::PhotoMeta {
+            rel: "song.flac".into(),
+            w: 1,
+            h: 1,
+            size: None,
+            codec: "FLAC",
+            animated: None,
+            pages: None,
+            model: None,
+            recovered: None,
+            taken: None,
+            song: None,
+        }
+    }
+
     fn sample(id: VideoSessionId, state: AudioClockState, secs: f64) -> AudioClockSample {
         AudioClockSample {
             session_id: id,
@@ -722,19 +739,7 @@ mod tests {
         let (mut core, _on) = song_core();
         core.native_info = true;
         core.info_line = false;
-        core.current = Some(crate::meta::PhotoMeta {
-            rel: "song.flac".into(),
-            w: 1,
-            h: 1,
-            size: None,
-            codec: "FLAC",
-            animated: None,
-            pages: None,
-            model: None,
-            recovered: None,
-            taken: None,
-            song: None,
-        });
+        core.current = Some(meta());
         core.viewport.height = 1000;
         core.video_hover_reveal(900.0);
         assert!(core.video_osd.is_none(), "nothing plays, so there's no bar");
@@ -800,6 +805,35 @@ mod tests {
         core.video_scrub_fraction(0.125, false, false);
         core.end_video_scrub();
         assert_eq!(seeks(&mut core), [12.5]);
+    }
+
+    /// Its card says what Details says. That's nothing to read or describe.
+    #[test]
+    fn text_and_describe_need_a_cover() {
+        use crate::panels::{DescribeBody, TextBody};
+        let (mut core, _on) = song_core();
+        core.presented_epoch = Some(core.epoch);
+        let card = blaze_decode::SongCard {
+            format: "FLAC".into(),
+            title: "Song".into(),
+            artist: String::new(),
+            rows: vec![],
+        };
+        core.current = Some(crate::meta::PhotoMeta {
+            song: Some(card.into()),
+            ..meta()
+        });
+        core.ensure_text_scan();
+        core.ensure_describe_scan(Some("What is this?".into()));
+        assert!(core.text_scan.is_none() && core.describe_scan.is_none());
+        let why = "This track doesn't have a cover.";
+        assert!(matches!(core.text_panel().body,
+            TextBody::Ready { ocr_error: Some(e), .. } if e == why));
+        assert!(matches!(core.describe_panel().body, DescribeBody::Error(e) if e == why));
+        core.copy_image_text();
+        assert!(core.text_scan.is_none(), "it isn't read for a copy either");
+        core.current = Some(meta());
+        assert!(core.no_picture().is_none());
     }
 
     /// Its chapters come once it's on screen, and the menu, the keys and the bar use them.

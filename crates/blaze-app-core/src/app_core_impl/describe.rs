@@ -127,7 +127,7 @@ impl AppCore {
     /// opt-in auto-describe with the panel open — waits for playback to stop: the tick
     /// checks [`frame_is_moving`](Self::frame_is_moving) before calling this.)
     pub(super) fn ensure_describe_scan(&mut self, prompt_override: Option<String>) {
-        if self.current_nothing_to_show() {
+        if self.no_picture().is_some() {
             return;
         }
         let Some(item) = self.displayed_item else {
