@@ -220,6 +220,13 @@
 				<string>com.creative.voc</string>
 				<string>ch.ebu.rf64</string>
 				<string>org.iso.mpeg-audio</string>
+				<string>org.openmpt.mod</string>
+				<string>org.openmpt.xm</string>
+				<string>org.openmpt.it</string>
+				<string>org.openmpt.s3m</string>
+				<string>org.openmpt.mptm</string>
+				<string>org.openmpt.mo3</string>
+				<string>io.iina.xm</string>
 				<string>io.iina.mpeg-audio</string>
 				<string>io.iina.ape</string>
 				<string>io.iina.wv</string>
@@ -311,6 +318,108 @@
 	     that one and this declaration is only the fallback. -->
 	<key>UTImportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openmpt.mod</string>
+			<key>UTTypeDescription</key>
+			<string>Tracker Module (MOD)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mod</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openmpt.xm</string>
+			<key>UTTypeDescription</key>
+			<string>Tracker Module (XM)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>xm</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openmpt.it</string>
+			<key>UTTypeDescription</key>
+			<string>Tracker Module (IT)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>it</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openmpt.s3m</string>
+			<key>UTTypeDescription</key>
+			<string>Tracker Module (S3M)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>s3m</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openmpt.mptm</string>
+			<key>UTTypeDescription</key>
+			<string>Tracker Module (MPTM)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mptm</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openmpt.mo3</string>
+			<key>UTTypeDescription</key>
+			<string>Tracker Module (MO3)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mo3</string>
+				</array>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>org.xiph.ogg-audio</string>

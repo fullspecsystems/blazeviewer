@@ -21,6 +21,8 @@ with any pre-release suffix carried only by the tag.
 - Blaze plays MP3, AAC, M4A, M4B, FLAC, WAV, AIFF, Ogg Vorbis, Opus, Speex, WMA, Apple Lossless, Monkey's
   Audio, WavPack, Musepack, TTA, TAK, Shorten, DSD, AC-3, DTS, TrueHD, AMR, GSM, CAF, AU, VOC and Matroska
   audio, in folders and in archives.
+- Tracker modules from the Amiga, demos and old games play too: MOD, XM, IT, S3M and others. Details shows the
+  author's message and the names of the samples, where many of them left greetings.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Hide archives while browsing, on the Mac too.** View > Show > Archives takes ZIP, 7z and other
   archives out of the folders you browse, or brings them back. Opening an archive yourself always

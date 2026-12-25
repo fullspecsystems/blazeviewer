@@ -22,6 +22,8 @@ The largest news of the next release. It needs a guide of its own.
 - **View ▸ Show ▸ Audio Files**, on by default. Slideshows pass over songs. Quick Sort takes a song's lyrics file (.lrc) and
   cue sheet along.
 - **Formats:** the changelog has the list. FFmpeg's decoders do all of it, on every platform.
+- **Tracker modules** (MOD, XM, IT, S3M, MPTM, MO3 and about 20 rarer kinds) play like any other song. Details adds the author's
+  message, the instrument and sample names with their greetings, the tracker, channels and patterns.
 - **A file's length** is a guess in some MP3 and AAC files. Details says "about 45:23" until Blaze has read all of it.
 - **Privacy:** nothing about what was played is kept, and nothing is looked up online.
 - **Opening from Finder, Explorer or a file manager:** Blaze offers itself for audio files and doesn't replace

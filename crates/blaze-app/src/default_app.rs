@@ -172,13 +172,14 @@ mod win {
         ".mts", ".m2ts", ".3gp", ".3g2",
     ];
     /// Audio files (task #179) → the `<APP_IDENT>.Audio` ProgId. Open-With candidacy only, never
-    /// the default, as for videos. Mirrors `blaze_app_core::audio`'s list.
+    /// the default, as for videos. Mirrors `blaze_app_core::audio`'s list, and the usual tracker
+    /// modules (task #294).
     const AUDIO_EXTS: &[&str] = &[
         ".mp3", ".mp2", ".mpa", ".m4a", ".m4b", ".m4r", ".aac", ".adts", ".ogg", ".oga", ".opus",
         ".spx", ".flac", ".wav", ".wave", ".w64", ".rf64", ".bwf", ".aif", ".aiff", ".aifc",
         ".caf", ".au", ".snd", ".voc", ".ape", ".mpc", ".mp+", ".wv", ".tta", ".tak", ".shn",
         ".dsf", ".dff", ".wma", ".mka", ".weba", ".ac3", ".eac3", ".ec3", ".dts", ".dtshd", ".thd",
-        ".mlp", ".amr", ".awb", ".gsm",
+        ".mlp", ".amr", ".awb", ".gsm", ".mod", ".xm", ".it", ".s3m", ".mptm", ".mo3",
     ];
     /// 3D models (task #151) → the `<APP_IDENT>.Model` ProgId. Open-With candidacy only,
     /// never the default (owner decision D5, 2026-11-23): a slicer owns `.3mf`, a CAD tool
