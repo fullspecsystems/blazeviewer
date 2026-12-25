@@ -140,6 +140,7 @@ pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard 
     let bare = rows.is_empty();
     let mut format = vec![facts.format.clone()];
     if let Some(module) = &facts.module {
+        rows.insert(0, ("File", one_line(file)));
         format = vec![module.format.clone(), voices(module)];
     } else {
         format.extend(rate(facts));
@@ -150,7 +151,9 @@ pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard 
     if bare {
         rows.push(("Size", crate::meta::human_bytes(size)));
     }
-    rows.push(("File", one_line(file)));
+    if facts.module.is_none() {
+        rows.push(("File", one_line(file)));
+    }
     SongCard {
         format: match facts.format.as_str() {
             "Monkey's Audio" => "APE".into(),
@@ -615,8 +618,11 @@ mod module_tests {
             ("city lights", "MOD")
         );
         assert_eq!(
-            card.rows[0],
-            ("Format", "ProTracker MOD (M.K.), 4 channels".into())
+            card.rows[..2],
+            [
+                ("File", "mod.city lights".into()),
+                ("Format", "ProTracker MOD (M.K.), 4 channels".into())
+            ]
         );
 
         let mut song = blaze_decode::SoundDecoder::open_audio(&song.input().unwrap(), 2).unwrap();

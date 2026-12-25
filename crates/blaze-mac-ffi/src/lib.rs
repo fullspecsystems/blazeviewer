@@ -3035,6 +3035,53 @@ impl AppCoreHandle {
         self.core.song_card_room().1
     }
 
+    /// A tracker module's notes, while it plays (task #294).
+    fn module_notes(&self) -> ffi::ModuleNotesFfi {
+        let (notes, frame) = (self.core.module_notes(), self.core.module_notes_frame());
+        let Some((notes, frame)) = notes.zip(frame) else {
+            return ffi::ModuleNotesFfi {
+                key: 0,
+                cell: 0,
+                gap: 0,
+                bottom: 0.0,
+                card_bottom: -1.0,
+                card_width: 0.0,
+            };
+        };
+        ffi::ModuleNotesFfi {
+            key: notes.key,
+            cell: notes.layout.cell,
+            gap: notes.layout.gap,
+            bottom: frame.bottom,
+            card_bottom: frame.card_bottom.unwrap_or(-1.0),
+            card_width: frame.card_width,
+        }
+    }
+
+    fn module_row_numbers(&self) -> Vec<i32> {
+        let rows = self.core.module_notes().map_or(&[][..], |n| &n.rows);
+        let number = |n: Option<usize>| n.map_or(-1, |n| n as i32);
+        rows.iter().map(|r| number(r.number)).collect()
+    }
+
+    fn module_row_text(&self) -> Vec<String> {
+        let rows = self.core.module_notes().map_or(&[][..], |n| &n.rows);
+        rows.iter().map(|r| r.text.clone()).collect()
+    }
+
+    fn module_channels(&self) -> Vec<u32> {
+        let channels = self.core.module_notes().map_or(&[][..], |n| &n.channels);
+        channels.iter().map(|&c| c as u32).collect()
+    }
+
+    fn module_levels(&self) -> Vec<f32> {
+        self.core.module_levels().to_vec()
+    }
+
+    fn module_card_lines(&self) -> Vec<String> {
+        self.core.module_card_lines().to_vec()
+    }
+
     /// The playback bar is a song's, which has no tracks to choose from.
     fn song_showing(&self) -> bool {
         self.core.audio_bar().is_some()
@@ -3532,7 +3579,7 @@ impl AppCoreHandle {
         subtitle_style_to_form(&self.core.settings.subtitle_style)
     }
 
-    /// Settings ▸ Video ▸ Subtitles ▸ "Always show forced subtitles" (task #99), for the pane to
+    /// Settings ▸ Playback ▸ Subtitles ▸ "Always show forced subtitles" (task #99), for the pane to
     /// open on.
     ///
     /// Its own pair rather than a field on `SubtitleStyleFfi`: it is **behaviour, not
@@ -6366,6 +6413,18 @@ mod ffi {
 
     // The native menu's check/enabled state — the mirror of contract::MenuState (scale:
     // 0 fit / 1 fill / 2 original; info: 0 hidden / 1 basic / 2 full-exif).
+    // Where a tracker module's notes go, in points above the window's bottom. `key` is another number
+    // whenever the rows are others, and 0 when there are none. No room for the card is -1.
+    #[swift_bridge(swift_repr = "struct")]
+    struct ModuleNotesFfi {
+        key: u64,
+        cell: usize,
+        gap: usize,
+        bottom: f32,
+        card_bottom: f32,
+        card_width: f32,
+    }
+
     #[swift_bridge(swift_repr = "struct")]
     struct WaveformFrameFfi {
         valid: bool,
@@ -6907,6 +6966,14 @@ mod ffi {
         fn info_line_is_audio(&self) -> bool;
         fn audio_extensions(&self) -> String;
         fn song_card(&self) -> Vec<String>;
+        fn module_notes(&self) -> ModuleNotesFfi;
+        // -1 before the pattern's beginning and after its end.
+        fn module_row_numbers(&self) -> Vec<i32>;
+        fn module_row_text(&self) -> Vec<String>;
+        fn module_channels(&self) -> Vec<u32>;
+        fn module_levels(&self) -> Vec<f32>;
+        // Under the title: what it is, and the name of the file.
+        fn module_card_lines(&self) -> Vec<String>;
         fn song_length(&mut self, session: u64, seconds: f64);
         fn song_ended_early(&mut self, session: u64);
         fn song_showing(&self) -> bool;

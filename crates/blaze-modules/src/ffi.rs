@@ -57,6 +57,7 @@ extern "C" {
     pub fn openmpt_module_get_current_estimated_bpm(m: *mut Mod) -> f64;
     pub fn openmpt_module_get_current_order(m: *mut Mod) -> i32;
     pub fn openmpt_module_get_current_row(m: *mut Mod) -> i32;
+    pub fn openmpt_module_get_current_channel_vu_mono(m: *mut Mod, channel: i32) -> f32;
     pub fn openmpt_module_get_num_channels(m: *mut Mod) -> i32;
     pub fn openmpt_module_get_num_orders(m: *mut Mod) -> i32;
     pub fn openmpt_module_get_num_patterns(m: *mut Mod) -> i32;

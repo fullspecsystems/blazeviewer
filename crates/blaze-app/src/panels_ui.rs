@@ -478,6 +478,8 @@ pub struct PanelFrame {
     pub door: Option<blaze_app_core::app_core::DoorCard>,
     /// A song's waveform (task #179): content, like the door card, drawn below every panel.
     pub waveform: Option<WaveformPanel>,
+    /// A tracker module's notes, in place of its card while it plays (task #294).
+    pub notes: Option<module_notes::NotesPanel>,
     /// A song without a cover (task #179): its card, where the cover would be.
     pub song: Option<SongPanel>,
     pub dark: bool,
@@ -598,6 +600,7 @@ impl PanelFrame {
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
+            notes: module_notes::NotesPanel::of(core),
             waveform: core.waveform_frame().map(|f| WaveformPanel {
                 width: f.width,
                 height: f.height,
@@ -718,7 +721,9 @@ pub fn build(
         door_card(ctx, &p, alpha, content, card, actions);
     }
     // A song's card and waveform are its content too (task #179).
-    if let Some(song) = &frame.song {
+    if let Some(notes) = &frame.notes {
+        module_notes::module_notes(ctx, &p, alpha, content, notes);
+    } else if let Some(song) = &frame.song {
         song_card(ctx, &p, alpha, content, song);
     }
     if let Some(wave) = &frame.waveform {
@@ -1238,6 +1243,7 @@ const INFO_BAR_H: f32 = 4.0;
 const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
 mod date_pill;
+mod module_notes;
 mod playback;
 mod selection;
 pub use date_pill::DatePill;

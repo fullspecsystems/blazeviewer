@@ -244,6 +244,9 @@ final class CoreModel {
     private(set) var infoLineIsAudio = false
     /// In place of a cover, for a song that has none.
     private(set) var songCard: SongCard?
+    /// A tracker module's notes while it plays, and how loud each channel is.
+    private(set) var moduleNotes: ModuleNotes?
+    private(set) var moduleLevels: [Float] = []
     /// Under the cover of a song, once it has been read.
     private(set) var waveform: Waveform?
     @ObservationIgnored private var spectrogram: Spectrogram?
@@ -2949,6 +2952,20 @@ final class CoreModel {
             height: CGFloat(core.song_card_height()), bottom: CGFloat(core.song_card_bottom())
         )
         if card != songCard { songCard = card }
+        let notes = core.module_notes()
+        if notes.key == 0 {
+            if moduleNotes != nil { moduleNotes = nil }
+        } else {
+            if !(moduleNotes?.shows(notes) ?? false) {
+                moduleNotes = ModuleNotes(
+                    notes, numbers: Array(core.module_row_numbers()),
+                    texts: core.module_row_text().map { $0.as_str().toString() },
+                    channels: Array(core.module_channels()),
+                    lines: core.module_card_lines().map { $0.as_str().toString() })
+            }
+            let levels = Array(core.module_levels())
+            if levels != moduleLevels { moduleLevels = levels }
+        }
         let waveFrame = core.waveform_frame()
         let picture = core.spectrogram_key()
         if picture != spectrogram?.key ?? 0 {

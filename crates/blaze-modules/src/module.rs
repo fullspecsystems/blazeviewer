@@ -2,12 +2,10 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::null_mut;
 use std::time::Duration;
 
-use crate::{ffi, Facts};
+use crate::{ffi, Facts, LARGEST};
 
 /// What a module is performed at: the rate most devices run at, so nothing converts it again.
 pub const RATE: u32 = 48_000;
-/// Larger ones exist, but not among those people keep: a file claims memory as it's opened.
-pub const LARGEST: usize = 64 << 20;
 
 /// Playing this much takes some hundredths of a second.
 const LONGEST_RUN_UP: Duration = Duration::from_secs(60);
@@ -253,6 +251,67 @@ impl Module {
         }
     }
 
+    /// Come to a time that somebody else is playing: a step further unheard, or a jump.
+    pub fn follow(&mut self, to: Duration) {
+        /// Further than this, a jump is less work.
+        const STEP: Duration = Duration::from_secs(1);
+        let at = self.position();
+        if at > to + Duration::from_millis(30) || to > at + STEP || self.ended {
+            self.seek(to);
+            return;
+        }
+        let mut left = (to.saturating_sub(at).as_secs_f64() * f64::from(RATE)) as usize;
+        while left > 0 && !self.ended {
+            let some = left.min(1024);
+            self.read(some);
+            left -= some;
+        }
+    }
+
+    /// How loud each channel is right now, from 0 to 1.
+    pub fn levels(&self) -> Vec<f32> {
+        let one = |c: usize| {
+            // SAFETY: the channel is below the count.
+            let level =
+                unsafe { ffi::openmpt_module_get_current_channel_vu_mono(self.module, c as i32) };
+            if level.is_finite() {
+                level.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        (0..self.channels()).map(one).collect()
+    }
+
+    /// The channels with something in them, anywhere in the song. Many files have a lot of empty ones.
+    pub fn used_channels(&self) -> Vec<usize> {
+        let mut left: Vec<usize> = (0..self.channels()).collect();
+        let mut used = Vec::new();
+        // SAFETY: libopenmpt answers 0 for what isn't there.
+        let orders = unsafe { ffi::openmpt_module_get_num_orders(self.module) }.max(0) as usize;
+        let mut patterns: Vec<_> = (0..orders).filter_map(|o| self.pattern(o)).collect();
+        patterns.sort_unstable();
+        patterns.dedup();
+        for (pattern, rows) in patterns {
+            left.retain(|&channel| {
+                let found = (0..rows).any(|row| !self.is_empty(pattern, row, channel));
+                if found {
+                    used.push(channel);
+                }
+                !found
+            });
+        }
+        used.sort_unstable();
+        used
+    }
+
+    fn is_empty(&self, pattern: usize, row: usize, channel: usize) -> bool {
+        let command = ffi::openmpt_module_get_pattern_row_channel_command;
+        let (p, r, c) = (pattern as i32, row as i32, channel as i32);
+        // SAFETY: libopenmpt checks all three, and answers 0 for what isn't there.
+        (0..6).all(|what| unsafe { command(self.module, p, r, c, what) } == 0)
+    }
+
     /// The pattern an order plays, and how many rows it has. `None` where it only separates songs.
     pub fn pattern(&self, order: usize) -> Option<(usize, usize)> {
         let order = i32::try_from(order).ok()?;
@@ -274,13 +333,11 @@ impl Module {
         };
         let cell = |channel: usize| {
             let c = channel as i32;
-            // SAFETY: libopenmpt checks all three, and gives an empty text or 0 for what isn't there.
+            if self.is_empty(pattern, row, channel) {
+                return Cell::new();
+            }
+            // SAFETY: libopenmpt checks all three, and gives an empty text for what isn't there.
             unsafe {
-                let command = ffi::openmpt_module_get_pattern_row_channel_command;
-                let nothing = (0..6).all(|what| command(self.module, p, r, c, what) == 0);
-                if nothing {
-                    return Cell::new();
-                }
                 let write = ffi::openmpt_module_format_pattern_row_channel;
                 own(write(self.module, p, r, c, width, 0))
             }
@@ -374,6 +431,35 @@ mod tests {
         );
         assert!(module.row(0, 17, 13).iter().all(String::is_empty));
         assert!(module.row(9, 900, 13).iter().all(String::is_empty));
+    }
+
+    #[test]
+    fn following_what_somebody_else_plays() {
+        let ms = Duration::from_millis;
+        let mut module = Module::open(&greetings()).unwrap();
+        assert_eq!(module.used_channels(), [0]);
+        // A row takes 120 ms, and the note comes in every 16th.
+        for (at, row) in [
+            (0, 0),
+            (130, 1),
+            (1900, 15),
+            (1930, 16),
+            (400, 3),
+            (7000, 58),
+        ] {
+            module.follow(ms(at));
+            assert_eq!(module.place().row, row, "at {at} ms");
+            assert!(module.position().abs_diff(ms(at)) < ms(1), "at {at} ms");
+        }
+        module.follow(ms(1930));
+        module.follow(ms(1960));
+        let levels = module.levels();
+        assert_eq!(levels.len(), 4);
+        assert!(levels[0] > 0.05 && levels[1..] == [0.0; 3], "{levels:?}");
+        module.follow(ms(60_000));
+        assert!(module.ended());
+        module.follow(ms(130));
+        assert_eq!(module.place().row, 1);
     }
 
     #[test]

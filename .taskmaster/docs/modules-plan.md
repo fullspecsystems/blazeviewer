@@ -32,7 +32,8 @@ it's a song like any other: the player, the bar, the waveform, the spectrogram, 
 1. **Built in**, for about 0.7 MB more to download. `blaze-decode`'s `ffprobe` turns it on, so every build
    with FFmpeg has it.
 2. **The notes while it plays:** below a small card, where the waveform would be, and if possible with the
-   waveform as well. Boards 10 and 11 of the audio mockups show that, waiting for JD's word.
+   waveform as well: "I'd probably put it under the info card, above the waveform." Built like that. The file's
+   name has a line of its own on the small card, and is the first row on the full one.
 
 ## Steps
 
@@ -43,7 +44,8 @@ it's a song like any other: the player, the bar, the waveform, the spectrogram, 
    (`track_details.rs`).
 4. Names: `.mod` and the others, and the Amiga's `mod.name` (`is_module_name`). **Done.** `go.mod` isn't
    one, and neither is `MOV001.MOD`, as JVC's, Panasonic's and Canon's camcorders call their MPEG-2 films.
-5. The pattern view.
+5. The pattern view. **Done** (`module_notes.rs` in the core and in both shells). It has a player of its own
+   that silently comes along to the position that's heard, so no sound engine needs to know of it.
 6. Fuzzing our side of it. libopenmpt is fuzzed by its authors. **Done** in small: 312,000 damaged files
    (`-- --ignored damaged`, release profile). No crash, but a seek inside a row that lasts for days took two
    minutes, since the player goes on from the row's beginning. It now gives up after a minute of sound.

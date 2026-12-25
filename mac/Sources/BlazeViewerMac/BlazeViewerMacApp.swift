@@ -386,7 +386,11 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if let card = model.songCard {
+                if let notes = model.moduleNotes, let card = model.songCard {
+                    ModuleNotesView(
+                        notes: notes, levels: model.moduleLevels, card: card, opacity: model.panelOpacity)
+                        .allowsHitTesting(false)
+                } else if let card = model.songCard {
                     SongCardView(card: card, opacity: model.panelOpacity)
                         .allowsHitTesting(false)
                 }

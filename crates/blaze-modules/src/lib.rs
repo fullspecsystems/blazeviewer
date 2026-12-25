@@ -9,7 +9,7 @@ mod ffi;
 #[cfg(feature = "openmpt")]
 mod module;
 #[cfg(feature = "openmpt")]
-pub use module::{is_module, version, Cell, Module, NotAModule, Place, LARGEST, RATE};
+pub use module::{is_module, version, Cell, Module, NotAModule, Place, RATE};
 
 use std::time::Duration;
 
@@ -39,6 +39,9 @@ pub struct Facts {
     /// Beats a minute at the beginning, as far as can be told.
     pub tempo: f64,
 }
+
+/// In bytes. Larger ones exist, but not among those people keep: a file claims memory as it's opened.
+pub const LARGEST: usize = 64 << 20;
 
 /// The usual names. libopenmpt reads more kinds, but nobody would look for them by name.
 pub const EXTENSIONS: &[&str] = &[

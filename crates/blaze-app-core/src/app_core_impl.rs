@@ -46,6 +46,7 @@ mod live_model;
 mod live_photo;
 mod menu;
 mod meta;
+mod module_notes;
 mod nav;
 mod open;
 mod panels;
@@ -2230,9 +2231,11 @@ impl AppCore {
         };
         let art_wake = self.tick_chapter_art(now);
         let waveform_wake = self.tick_waveform(now, blazing);
+        let notes_wake = self.tick_module_notes(now);
         let wake = [
             art_wake,
             waveform_wake,
+            notes_wake,
             poster_wake,
             text_wake,
             base_wake,

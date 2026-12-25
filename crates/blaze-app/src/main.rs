@@ -772,6 +772,8 @@ struct App {
     /// Where a playing song is, in half points along its waveform (task #179): the overlay
     /// redraws when it moves, since nothing else wakes it while the info line is hidden.
     song_place: Option<i64>,
+    /// Which of a module's notes are up, and how loud its channels are (task #294).
+    notes_sig: Option<(u64, u64)>,
     disc_notice_id: Option<u64>,
     /// The last `play_hint_seq` the shell flashed, so a bump (a fresh motion item) re-arms the
     /// hint. Play-hint fade timing is shell-owned (the `native_play` seam): the core signals
@@ -1408,6 +1410,7 @@ impl App {
             overlay_dirty: false,
             door_sig: None,
             song_place: None,
+            notes_sig: None,
             disc_notice_id: None,
             overlay_active: false,
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -5991,6 +5994,19 @@ impl ApplicationHandler for App {
         });
         if song_place != self.song_place {
             self.song_place = song_place;
+            self.overlay_dirty = true;
+            if let Some(w) = self.window.as_ref() {
+                w.request_redraw();
+            }
+        }
+        // A module's notes and levels, thirty times a second at most.
+        let levels = self.core.module_levels().iter();
+        let levels = levels.fold(0u64, |all, l| {
+            all.wrapping_mul(131).wrapping_add((l * 32.0) as u64)
+        });
+        let notes_sig = self.core.module_notes().map(|n| (n.key, levels));
+        if notes_sig != self.notes_sig {
+            self.notes_sig = notes_sig;
             self.overlay_dirty = true;
             if let Some(w) = self.window.as_ref() {
                 w.request_redraw();

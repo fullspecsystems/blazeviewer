@@ -6,6 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Settings ▸ Video is now Settings ▸ Playback (all platforms)**
+
+- The tab has a new name and keeps its film icon and its place. Everything that was in it is still there.
+- Its first group, which was called Playback, is **Video** now (deinterlacing, Night mode, next episode). **Show audio as** has a group
+  of its own, **Audio**. Subtitles and their appearance are as they were.
+- Every mention of "Settings ▸ Video" in the guides changes, and so do pictures that show the row of tabs. Keep the address of the
+  help page or redirect it, since Blaze 0.10 and older link to it.
+
 **Unreleased · Rowan and Ember · Audio files (all platforms)**
 
 The largest news of the next release. It needs a guide of its own.
@@ -14,7 +22,7 @@ The largest news of the next release. It needs a guide of its own.
   album, format and length. Tracks in Thumbnails have a small waveform mark.
 - **Playing:** **P** starts it, the way it starts a video, and Space pauses it. The bar, volume, M and the Play/Pause media key work
   as for a video. Clicking the waveform goes to that place, and starts the song there if it isn't playing yet. The music stops when you go to another file.
-- **Settings ▸ Video ▸ Show audio as:** Waveform (default) or Spectrogram, never both.
+- **Settings ▸ Playback ▸ Show audio as:** Waveform (default) or Spectrogram, never both.
 - **Chapters** of audiobooks (M4B) and podcasts (MP3, M4A), with their pictures while they play. A **cue sheet** beside an
   album in one file gives it its songs. An Ogg file made of several songs has them as chapters.
 - **Details:** tags, audio format, bitrate, ReplayGain, embedded pictures, chapters and lyrics. Text and Describe work on the
@@ -24,12 +32,16 @@ The largest news of the next release. It needs a guide of its own.
 - **Formats:** the changelog has the list. FFmpeg's decoders do all of it, on every platform.
 - **Tracker modules** (MOD, XM, IT, S3M, MPTM, MO3 and about 20 rarer kinds) play like any other song. Details adds the author's
   message, the instrument and sample names with their greetings, the tracker, channels and patterns.
+  While one plays, the card gets small, with the title, format, length and file name, and **the notes go by** between it and the
+  waveform. The highlighted row is the one that's heard. Over each channel is a bar for how loud it is. With many channels, or in a
+  narrow window, each shows only note and instrument, or only the note. In a low window the small card goes, and then the notes.
+  After the end, the full card is back.
 - **A file's length** is a guess in some MP3 and AAC files. Details says "about 45:23" until Blaze has read all of it.
 - **Privacy:** nothing about what was played is kept, and nothing is looked up online.
 - **Opening from Finder, Explorer or a file manager:** Blaze offers itself for audio files and doesn't replace
   the app that opens them now. Where no app does, macOS picks Blaze: on a new Mac that's FLAC, Ogg, Opus and WMA, among others.
 - Guides: a new one for audio, plus Video (the settings tab), Shortcuts, Folders (View ▸ Show), Quick Sort, Archives and the list
-  of formats. Screenshots affected: Settings ▸ Video, and the open View ▸ Show submenu.
+  of formats. Screenshots affected: Settings ▸ Playback, and the open View ▸ Show submenu.
 
 **Unreleased · Rowan and Ember · View ▸ Show (all platforms)**
 

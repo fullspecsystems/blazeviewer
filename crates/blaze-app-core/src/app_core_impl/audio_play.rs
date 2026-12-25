@@ -43,6 +43,8 @@ pub struct ActiveAudio {
     knob: Option<Duration>,
     /// It's dragged on the waveform, not on the bar.
     pub(super) holds_waveform: bool,
+    /// What a tracker module's channels play (task #294).
+    pub(super) notes: crate::module_notes::Notes,
     /// Whether it was said that it ended early.
     told_early: bool,
 }
@@ -56,7 +58,7 @@ impl ActiveAudio {
     }
 
     /// What the bar shows.
-    fn position(&self) -> Duration {
+    pub(super) fn position(&self) -> Duration {
         let position = self.knob.unwrap_or(self.session.position());
         self.session
             .duration()
@@ -157,6 +159,7 @@ impl AppCore {
             epoch: self.now,
             knob: None,
             holds_waveform: false,
+            notes: self.open_module_notes(item),
             told_early: false,
         });
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done

@@ -13,7 +13,7 @@ with any pre-release suffix carried only by the tag.
   a card with their title, artist and album when they have none. Press P to listen. The bar, the volume and
   the keys are the same as for videos, and so is the Play/Pause media key. The music stops when you move on.
 - A waveform under the cover shows where you are in the song. Click it to go somewhere else. If you'd rather
-  see the song's frequencies, choose Spectrogram under Show audio as in Settings > Video.
+  see the song's frequencies, choose Spectrogram under Show audio as in Settings > Playback.
 - Audiobooks, podcasts and albums in a single file have their chapters in the bar and the Playback menu.
   That includes cue sheets and Ogg files made of several songs. Podcast chapters that come with a picture
   show it while they play.
@@ -21,12 +21,17 @@ with any pre-release suffix carried only by the tag.
 - Blaze plays MP3, AAC, M4A, M4B, FLAC, WAV, AIFF, Ogg Vorbis, Opus, Speex, WMA, Apple Lossless, Monkey's
   Audio, WavPack, Musepack, TTA, TAK, Shorten, DSD, AC-3, DTS, TrueHD, AMR, GSM, CAF, AU, VOC and Matroska
   audio, in folders and in archives.
-- Tracker modules from the Amiga, demos and old games play too: MOD, XM, IT, S3M and others. Details shows the
-  author's message and the names of the samples, where many of them left greetings.
+- Tracker modules from the Amiga, demos and old games play too: MOD, XM, IT, S3M and others. Their notes go by
+  while you listen, with a bar for how loud each channel is. Details shows the author's message and the names
+  of the samples, where many of them left greetings.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Hide archives while browsing, on the Mac too.** View > Show > Archives takes ZIP, 7z and other
   archives out of the folders you browse, or brings them back. Opening an archive yourself always
   works.
+
+### Changed
+
+- Settings > Video is called Settings > Playback now, since it's for music as well.
 
 ### Fixed
 

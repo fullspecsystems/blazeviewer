@@ -93,18 +93,26 @@ struct SongCardView: View {
         .panelBackground(opacity: opacity)
     }
 
-    private var icon: some View {
-        VStack(spacing: 5) {
+    private var icon: some View { SongIcon(format: card.format, size: 68) }
+}
+
+/// The waveform mark with the format under it.
+struct SongIcon: View {
+    let format: String
+    let size: CGFloat
+
+    var body: some View {
+        VStack(spacing: size * 0.07) {
             Image(systemName: InfoLineView.audioMark)
-                .font(.system(size: 26, weight: .semibold))
+                .font(.system(size: size * 0.38, weight: .semibold))
                 .foregroundStyle(.tint)
-            Text(card.format)
-                .font(.system(size: 12, weight: .bold))
+            Text(format)
+                .font(.system(size: size * 0.18, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.horizontal, 4)
         }
-        .frame(width: 68, height: 68)
+        .frame(width: size, height: size)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius - 6))
         .accessibilityHidden(true)
     }

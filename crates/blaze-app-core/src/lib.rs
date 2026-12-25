@@ -155,6 +155,7 @@ pub mod undo;
 /// How loud a song is over its length (task #179).
 pub mod chapter_art;
 pub mod cue_sheet;
+pub mod module_notes;
 pub mod scad_watch;
 pub mod song_file;
 pub mod spectrogram;

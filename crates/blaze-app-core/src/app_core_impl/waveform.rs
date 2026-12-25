@@ -94,7 +94,7 @@ impl AppCore {
         let (iw, ih, sw, sh) = self.screen_and_image()?;
         let sh = sh.saturating_sub(self.content_top_inset);
         let h = sh as f32 / scale;
-        let tall = self.settings.sound_picture == SoundPicture::Spectrogram;
+        let tall = self.waveform_is_tall();
         let [_, y, width, height] = place(sw as f32 / scale, h, tall)?;
         let cover = self.view.placement(iw, ih, sw, sh);
         Some(WaveformFrame {
@@ -103,6 +103,10 @@ impl AppCore {
             bottom: h - y - height,
             over_cover: self.song_card().is_none() && (cover.y + cover.h) / scale > y - 1.0,
         })
+    }
+
+    pub(super) fn waveform_is_tall(&self) -> bool {
+        self.settings.sound_picture == SoundPicture::Spectrogram
     }
 
     /// How far along the waveform the pointer is, from 0 to 1. `None` if it isn't on it. While it's

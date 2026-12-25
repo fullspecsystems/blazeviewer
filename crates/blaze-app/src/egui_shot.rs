@@ -448,6 +448,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         selected_count: None,
         play_hint: None,
         waveform: None,
+        notes: None,
         song: None,
         door: None,
         dark,
@@ -664,6 +665,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             selected_count: None,
             play_hint: None,
             waveform: None,
+            notes: None,
             song: None,
             door: None,
             dark,
@@ -902,6 +904,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             selected_count: None,
             play_hint: None,
             waveform: None,
+            notes: None,
             song: None,
             door: Some(blaze_app_core::app_core::DoorCard {
                 name: if mode == "long" {
@@ -973,6 +976,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         }),
         // The shot has no door mode yet (plan 105 phase 5 adds them).
         waveform: None,
+        notes: None,
         song: None,
         door: None,
         dark,
