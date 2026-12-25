@@ -889,6 +889,45 @@ impl Hud {
         Some((canvas.into_rgba(), pw, ph))
     }
 
+    /// The picture of a track that has no cover (task #179): a square card with a note and the
+    /// title, in the same colours in both themes, since it stands in for a cover. A long title
+    /// gets three lines.
+    pub fn render_card(&self, title: &str, side: u32) -> Option<(Vec<u8>, u32, u32)> {
+        let side = side.clamp(32, 2048);
+        let of = |n: f32| side as f32 * n / 460.0; // the mockup's numbers
+        let mut canvas = Canvas::new(side, side, [0x37, 0x37, 0x37, 255], of(8.0));
+        let line = of(1.0).round().max(1.0) as i32;
+        let inner = side as i32 - 2 * line;
+        let radius = of(8.0) - line as f32;
+        canvas.fill_round_rect(line, line, inner, inner, radius, [0x2B; 3], 1.0);
+        let px = of(24.0).max(9.0);
+        let width = side as f32 - 2.0 * of(40.0);
+        // Nobody reads more than this, and the rest would only be measured.
+        let title: String = title.chars().take(300).collect();
+        let measure = |s: &str| self.layout(s, px, Weight::Semibold).1;
+        let mut lines = wrap_line_with(title.trim(), width, &measure);
+        if lines.len() > 3 {
+            let rest = lines.split_off(2).join(" ");
+            lines.push(self.fit_text(&rest, px, Weight::Semibold, width, Keep::Start));
+        }
+        let (note, gap) = (of(88.0).round() as u32, of(22.0));
+        let line_h = self.line_height(px)? as f32;
+        let height = note as f32 + gap + line_h * lines.len() as f32;
+        let mut y = (side as f32 - height) / 2.0;
+        let (rgba, w, h) = crate::icon::rasterize(crate::icon::assets::MUSIC, note, NOTE)?;
+        canvas.blit_rgba(&rgba, w, h, ((side - w) / 2) as i32, y as i32);
+        y += note as f32 + gap + self.ascent(px)?;
+        for text in &lines {
+            let (glyphs, wide) = self.layout(text, px, Weight::Semibold);
+            let x = (side as f32 - wide) / 2.0;
+            for (m, bitmap, at) in &glyphs {
+                canvas.blit_glyph(m, bitmap, x + at, y, 0, 0, [0xE8; 3], 1.0);
+            }
+            y += line_h;
+        }
+        Some((canvas.into_rgba(), side, side))
+    }
+
     /// Rasterize a left-aligned, **word-wrapped paragraph panel** — arbitrary prose,
     /// unlike the pre-split single lines every other renderer takes. Used by the
     /// recognized-text (`T`) panel (task #45); the future AI-description panel (#44)
@@ -1601,8 +1640,12 @@ impl Hud {
     /// Rasterize `text` into glyphs with their pen offsets; returns them plus the
     /// total advance width.
     fn layout(&self, text: &str, px: f32, weight: Weight) -> (Vec<Glyph>, f32) {
-        // Arabic, Hebrew and India's scripts: the whole line is one picture.
-        if text.contains(crate::shaped::needs_shaping) {
+        // Arabic, Hebrew and India's scripts: the whole line is one picture. So is a line with
+        // letters this font lacks on the Mac, where no others are borrowed one by one.
+        let lacks = |c: char| !c.is_whitespace() && !self.font.has_glyph(c);
+        if text.contains(crate::shaped::needs_shaping)
+            || cfg!(target_os = "macos") && text.contains(lacks)
+        {
             if let Some(line) =
                 crate::shaped::line(text, px, !matches!(weight, Weight::Regular), 16_384)
             {
@@ -1702,6 +1745,9 @@ impl Hud {
         canvas.blit_rgba(rgba, iw, ih, x0, y0);
     }
 }
+
+/// Blaze's orange, for the note on a track's card.
+const NOTE: [u8; 3] = [0xFF, 0x49, 0x15];
 
 /// A straight-alpha RGBA8 software canvas for compositing the panel.
 struct Canvas {

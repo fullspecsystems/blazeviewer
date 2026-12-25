@@ -1,0 +1,352 @@
+//! What an audio file shows as its picture (task #179): the cover inside it, or the one beside it in
+//! its folder, or a card with a note and its title.
+//!
+//! This runs on a decode worker and always comes back with something to show. How much may be read
+//! from the file is up to the [`ReadAt`] it's given.
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
+
+use blaze_decode::{decode_cover, DecodedImage, FitBox};
+use blaze_hud::hud::Hud;
+use blaze_tags::{Field, ReadAt, Refused};
+
+/// Encoded. The largest covers sold are about 20 MB.
+const MAX_COVER: u64 = 32 * 1024 * 1024;
+
+pub struct Still {
+    pub image: DecodedImage,
+    /// Why the file couldn't be read to its end. After a cancelled job ([`Refused::Source`] with the
+    /// reader's own error), the picture isn't the track's last word.
+    pub stopped: Option<Refused>,
+}
+
+/// The picture of the file `name`. `path` is where it is, if that's on a disk, and `codec` is what
+/// the info line says about it.
+pub fn still(
+    src: &mut dyn ReadAt,
+    path: Option<&Path>,
+    name: &str,
+    codec: &'static str,
+    fit: Option<FitBox>,
+) -> Still {
+    let mut tags = blaze_tags::tags(src);
+    let mut stopped = tags.stopped.take();
+    let mut image = None;
+    if let Some(cover) = tags.cover() {
+        match cover.load(src, MAX_COVER) {
+            Ok(bytes) => image = decode_cover(&bytes, fit).ok(),
+            Err(why @ Refused::Source(_)) => stopped = Some(why),
+            Err(_) => {}
+        }
+    }
+    let image = image
+        .or_else(|| beside(path?.parent()?, fit))
+        .unwrap_or_else(|| card(tags.get(Field::Title).next().unwrap_or(stem(name)), fit));
+    Still {
+        image: DecodedImage { codec, ..image },
+        stopped,
+    }
+}
+
+fn stem(name: &str) -> &str {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
+}
+
+/// The card, from nothing but a title. It costs no reading, so it can stand in while someone's on
+/// the way to somewhere else.
+pub fn card(title: &str, fit: Option<FitBox>) -> DecodedImage {
+    static HUD: Mutex<Option<Option<Hud>>> = Mutex::new(None);
+    let side = fit
+        .map_or(1024, |f| f.max_width.min(f.max_height))
+        .clamp(64, 1024);
+    let mut hud = HUD.lock().unwrap_or_else(PoisonError::into_inner);
+    let hud = hud.get_or_insert_with(Hud::load).as_ref();
+    let drawn = hud.and_then(|hud| hud.render_card(title, side));
+    // Without any font, at least it isn't a broken file.
+    let blank = || {
+        (
+            [0x2B, 0x2B, 0x2B, 0xFF].repeat((side * side) as usize),
+            side,
+            side,
+        )
+    };
+    let (pixels, width, height) = drawn.unwrap_or_else(blank);
+    DecodedImage {
+        width,
+        height,
+        orig_width: width,
+        orig_height: height,
+        codec: "Audio",
+        format: blaze_decode::PixelFormat::Rgba8,
+        pixels,
+        is_preview: false,
+        color: blaze_decode::ColorTransform::srgb(),
+        peak: 1.0,
+        animated: None,
+        pages: None,
+        model: None,
+        recovered: None,
+        taken: None,
+    }
+}
+
+/// How good a file is as the cover of the songs beside it, the best being 0.
+fn rank(name: &str) -> Option<usize> {
+    let name = name.to_lowercase();
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ext = ["jpg", "jpeg", "png", "webp"]
+        .iter()
+        .position(|e| *e == ext)?;
+    let known = ["cover", "folder", "front", "album"];
+    let stem = match known.iter().position(|k| *k == stem) {
+        Some(n) => n,
+        // Windows Media Player's: AlbumArt_{…}_Large.jpg, then AlbumArtSmall.jpg.
+        None if stem.starts_with("albumart") => 4 + usize::from(!stem.ends_with("_large")),
+        None => return None,
+    };
+    Some(stem * 8 + ext)
+}
+
+/// CD1, "Disc 2", "disk_03": part of an album whose cover may be one folder up.
+fn is_disc(folder: &str) -> bool {
+    let folder = folder.to_lowercase();
+    let rest = ["cd", "disc", "disk", "dvd"]
+        .iter()
+        .find_map(|d| folder.strip_prefix(d));
+    let rest = rest.map(|r| r.trim_start_matches([' ', '-', '_', '.', '#']));
+    rest.is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The cover in a folder. All the songs of an album ask for the same one, so the last answer is kept
+/// until something is added to the folder or the one around it, or taken out.
+fn folder_art(folder: &Path) -> Option<PathBuf> {
+    type Asked = (PathBuf, [Option<SystemTime>; 2]);
+    static LAST: Mutex<Option<(Asked, Option<PathBuf>)>> = Mutex::new(None);
+    let changed = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified()).ok();
+    let asked = (
+        folder.to_path_buf(),
+        [changed(folder), folder.parent().and_then(changed)],
+    );
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, art)) = last.as_ref().filter(|(before, _)| *before == asked) {
+        return art.clone();
+    }
+    let art = look(folder);
+    *last = Some((asked, art.clone()));
+    art
+}
+
+fn look(folder: &Path) -> Option<PathBuf> {
+    let best = |folder: &Path| {
+        let files = std::fs::read_dir(folder).ok()?.flatten();
+        let ranked = files.filter_map(|f| Some((rank(f.file_name().to_str()?)?, f)));
+        let ranked = ranked.filter(|(_, f)| f.file_type().is_ok_and(|t| t.is_file()));
+        ranked
+            .min_by_key(|(rank, f)| (*rank, f.file_name()))
+            .map(|(_, f)| f.path())
+    };
+    let up = || {
+        let name = folder.file_name()?.to_str()?;
+        best(folder.parent().filter(|_| is_disc(name))?)
+    };
+    best(folder).or_else(up)
+}
+
+fn beside(folder: &Path, fit: Option<FitBox>) -> Option<DecodedImage> {
+    let art = folder_art(folder)?;
+    let len = std::fs::metadata(&art).ok()?.len();
+    let bytes = (len <= MAX_COVER).then(|| std::fs::read(&art).ok())??;
+    decode_cover(&bytes, fit).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIT: Option<FitBox> = Some(FitBox {
+        max_width: 300,
+        max_height: 200,
+    });
+
+    fn png(gray: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        let img = image::GrayImage::from_pixel(64, 64, image::Luma([gray]));
+        let mut to = std::io::Cursor::new(&mut out);
+        img.write_to(&mut to, image::ImageFormat::Png).unwrap();
+        out
+    }
+
+    fn song(title: &str, cover: Option<&[u8]>) -> Vec<u8> {
+        let frame = |id: &str, body: &[u8]| {
+            [
+                id.as_bytes(),
+                &(body.len() as u32).to_be_bytes(),
+                &[0, 0],
+                body,
+            ]
+            .concat()
+        };
+        let mut body = frame("TIT2", &[b"\0", title.as_bytes()].concat());
+        if let Some(cover) = cover {
+            body.extend(frame("APIC", &[b"\0image/png\0\x03\0", cover].concat()));
+        }
+        let n = body.len();
+        let size = [
+            (n >> 21) as u8,
+            (n >> 14) as u8 & 127,
+            (n >> 7) as u8 & 127,
+            n as u8 & 127,
+        ];
+        [
+            &b"ID3\x03\0\0"[..],
+            &size,
+            &body,
+            &[0xFF, 0xFB, 0x90, 0],
+            &[0; 400],
+        ]
+        .concat()
+    }
+
+    fn shown(bytes: &[u8], path: Option<&Path>) -> DecodedImage {
+        still(&mut &bytes[..], path, "Album/My Song.mp3", "MP3", FIT).image
+    }
+
+    #[test]
+    fn a_track_shows_its_own_cover_then_the_folders_then_a_card() {
+        let folder = tempfile::tempdir().unwrap();
+        let disc = folder.path().join("CD 2");
+        std::fs::create_dir(&disc).unwrap();
+        let path = disc.join("song.mp3");
+        let gray = |img: &DecodedImage| img.pixels[0];
+        let plain = song("Title", None);
+
+        let card = shown(&plain, Some(&path));
+        assert_eq!((card.width, card.height, card.codec), (200, 200, "MP3"));
+        std::fs::write(folder.path().join("cover.png"), png(50)).unwrap();
+        assert_eq!(
+            gray(&shown(&plain, Some(&path))),
+            50,
+            "the album's, one folder up"
+        );
+        std::fs::write(disc.join("AlbumArt_{1}_Large.jpg"), png(60)).unwrap();
+        assert_eq!(
+            gray(&shown(&plain, Some(&path))),
+            60,
+            "its own folder's comes first"
+        );
+        std::fs::write(disc.join("Front.PNG"), png(70)).unwrap();
+        std::fs::write(disc.join("back.png"), png(80)).unwrap();
+        assert_eq!(gray(&shown(&plain, Some(&path))), 70);
+        assert_eq!(
+            gray(&shown(&song("Title", Some(&png(90))), Some(&path))),
+            90
+        );
+        assert_eq!(
+            gray(&shown(&song("Title", Some(b"not a picture")), Some(&path))),
+            70
+        );
+        assert_eq!(
+            shown(&plain, None).width,
+            200,
+            "in an archive, there's no folder"
+        );
+    }
+
+    #[test]
+    fn the_best_cover_and_what_isnt_one() {
+        let order = [
+            "cover.jpg",
+            "Cover.png",
+            "FOLDER.JPG",
+            "front.webp",
+            "album.jpeg",
+            "AlbumArt_{9}_Large.jpg",
+            "AlbumArtSmall.jpg",
+        ];
+        let ranks: Vec<_> = order.iter().map(|n| rank(n).unwrap()).collect();
+        assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+        for not in [
+            "back.jpg",
+            "cover.txt",
+            "cover",
+            "discover.jpg",
+            "IMG_1000.jpg",
+        ] {
+            assert_eq!(rank(not), None, "{not}");
+        }
+        assert!(["CD1", "Disc 2", "disk_03", "DVD-1", "cd 1 (live)"]
+            .iter()
+            .all(|n| is_disc(n)));
+        assert!(!["CDs", "Discography", "Album", "1", "Disco 1"]
+            .iter()
+            .any(|n| is_disc(n)));
+    }
+
+    #[test]
+    fn any_title_fits_on_the_card() {
+        let long = "word ".repeat(200);
+        for title in [
+            "Voice memo",
+            "",
+            "日本語のタイトル",
+            "فرقة الاختبار",
+            long.as_str(),
+        ] {
+            let card = card(title, FIT);
+            assert_eq!(card.pixels.len(), 200 * 200 * 4);
+        }
+        assert_eq!(stem("Folder/01. A Song.flac"), "01. A Song");
+        assert_eq!(stem("no extension"), "no extension");
+    }
+
+    /// `BLAZE_AUDIO_CORPUS=<corpus> BLAZE_CARDS=<folder> cargo test -p blaze-app-core --lib
+    /// track_picture -- --ignored`
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn pictures_to_look_at() {
+        let to = std::env::var("BLAZE_CARDS").expect("BLAZE_CARDS");
+        let fit = Some(FitBox {
+            max_width: 460,
+            max_height: 460,
+        });
+        let save = |name: &str, c: DecodedImage| {
+            let img = image::RgbaImage::from_raw(c.width, c.height, c.pixels).unwrap();
+            img.save(format!("{to}/{name}.png")).unwrap();
+        };
+        let titles = [
+            "Voice memo",
+            "Street Lamps Blur Into a Line (Live at the Test Hall, 2026)",
+            "日本語のタイトル — 🎵 ünïcödé",
+            "فرقة الاختبار",
+        ];
+        for (i, title) in titles.iter().enumerate() {
+            save(&format!("0 card {i}"), card(title, fit));
+        }
+        let Ok(corpus) = std::env::var("BLAZE_AUDIO_CORPUS") else {
+            return;
+        };
+        let mut folders: Vec<PathBuf> = ["tags", "folder-art", "broken", "lossy"]
+            .map(|f| Path::new(&corpus).join(f))
+            .into();
+        while let Some(folder) = folders.pop() {
+            for f in std::fs::read_dir(&folder).unwrap().flatten() {
+                if f.path().is_dir() {
+                    folders.push(f.path());
+                }
+                let name = f.file_name().to_string_lossy().into_owned();
+                let audio = ["mp3", "m4a", "flac", "ogg", "opus"];
+                if !audio.iter().any(|e| name.ends_with(e)) {
+                    continue;
+                }
+                let bytes = std::fs::read(f.path()).unwrap();
+                let start = std::time::Instant::now();
+                let one = still(&mut &bytes[..], Some(&f.path()), &name, "x", fit);
+                println!("{name}: {:?} {:?}", start.elapsed(), one.stopped);
+                let folder = folder.file_name().unwrap().to_string_lossy();
+                save(&format!("{folder} {name}"), one.image);
+            }
+        }
+    }
+}

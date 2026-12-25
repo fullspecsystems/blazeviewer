@@ -192,6 +192,8 @@ pub use scad::{
 };
 // Video playback frame contract (task #79 phase 0): the VideoFrame/VideoColorInfo
 // types every platform video producer emits. Pure data — producers come later.
+mod cover;
+pub use cover::decode_cover;
 mod psd;
 mod raw;
 mod svg;

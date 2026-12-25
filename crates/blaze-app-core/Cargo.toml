@@ -41,6 +41,7 @@ blaze-source = { workspace = true }
 # render path. Shell-neutral pure compute (fontdue + resvg), no UI toolkit, so the
 # "no winit/egui" invariant holds.
 blaze-hud = { workspace = true }
+blaze-tags = { workspace = true }
 # Send a deleted photo to the OS Recycle Bin / Trash on the Delete command (NS0 5.6 — the
 # delete op moved off the shell so it's a core arm). Cross-platform; the delete runs on the
 # host's main thread (STA on Windows for OLE), so `coinit_apartmentthreaded` matches.
@@ -93,6 +94,7 @@ export-codecs = ["blaze-encode/webp", "blaze-encode/jxl", "blaze-encode/jpegli"]
 avif-asm = ["blaze-encode/avif-asm"]
 
 [dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 tempfile = "3"
 # Build an actual 7z for the thumbnail privacy regression test.
 sevenz-rust2 = "0.21.3"

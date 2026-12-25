@@ -943,6 +943,14 @@ play neither way, and `tags/apev2_on_mp3.mp3` no longer plays its tag as noise. 
 allocations is still to do, with the restricted input. Known limit: a Matroska file whose index leaves out
 attachments after the audio.
 
+**A track's picture** is there too: `track_picture::still` in blaze-app-core (the embedded cover, then the
+best file in its folder, then the album's folder for `CD1` and the like, then the card from the
+mockup), with `decode_cover` in blaze-decode. A simplification of §6: a cover is decoded like a photo, up
+to 40 megapixels and one at a time, instead of row by row. The 6000 x 6000 PNG takes 147 ms and for that
+moment as much memory as a photo of its size. The card's title is drawn in any script, also on the
+Mac, where Blaze's own text drawing had no other fonts so far. Checked by eye on 73 corpus files
+(`pictures_to_look_at`). The engine doesn't call it yet: that comes with the item kind.
+
 ### Ember · 2026-12-24 · revision 10d: TAK in, all four border codecs counted in (Windows x64)
 
 JD decided TAK: in, "if support is basically free", with no engineering of its own on any platform

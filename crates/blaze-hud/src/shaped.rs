@@ -32,24 +32,18 @@ pub fn needs_shaping(c: char) -> bool {
 }
 
 /// `text` as one line at `px` pixels to the em, `heavy` as headers are. `None` when a letter has
-/// no font here, when the picture would be larger than `max_side` either way, or on the Mac,
-/// whose panels are native.
+/// no font here, or when the picture would be larger than `max_side` either way.
 pub fn line(text: &str, px: f32, heavy: bool, max_side: usize) -> Option<ShapedLine> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = (text, px, heavy, max_side);
-        None
-    }
-    #[cfg(not(target_os = "macos"))]
     imp::line(text, px, heavy, max_side)
 }
 
-#[cfg(not(target_os = "macos"))]
 mod imp {
     use super::ShapedLine;
     use cosmic_text::fontdb::{Database, Source, Weight};
     use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
-    use std::sync::{Arc, Mutex};
+    #[cfg(not(target_os = "macos"))]
+    use std::sync::Arc;
+    use std::sync::Mutex;
 
     struct Shaper {
         fonts: FontSystem,
@@ -61,6 +55,7 @@ mod imp {
     impl Shaper {
         /// Only the fonts Blaze already uses. Looking through every font on the PC, as subtitles
         /// do on a thread of their own, can take a quarter of a second.
+        #[cfg(not(target_os = "macos"))]
         fn new() -> Self {
             let mut db = Database::new();
             let mut heaviest = Weight::NORMAL;
@@ -81,6 +76,27 @@ mod imp {
                     heaviest = heaviest.max(weight.unwrap_or(Weight::NORMAL));
                 }
             }
+            Self::of(db, heaviest)
+        }
+
+        /// The panels are native on the Mac. Only the card of a track is drawn here (task #179), on
+        /// a decode worker, and it comes here only for letters that the interface font lacks.
+        #[cfg(target_os = "macos")]
+        fn new() -> Self {
+            let mut db = Database::new();
+            let own = Source::File("/System/Library/Fonts/SFNS.ttf".into());
+            let own = db.load_font_source(own);
+            let family = own
+                .first()
+                .and_then(|id| db.face(*id)?.families.first().cloned());
+            if let Some((name, _)) = family {
+                db.set_sans_serif_family(name);
+            }
+            db.load_fonts_dir("/System/Library/Fonts");
+            Self::of(db, Weight::SEMIBOLD)
+        }
+
+        fn of(db: Database, heaviest: Weight) -> Self {
             Shaper {
                 fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
                 swash: SwashCache::new(),
@@ -167,7 +183,7 @@ mod imp {
     }
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -221,6 +237,7 @@ mod tests {
         assert!(name.advance > word.advance);
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn arabic_letters_join() {
         let apart: f32 =
