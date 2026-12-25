@@ -4041,6 +4041,7 @@ impl AppCoreHandle {
         );
         // File ▸ Export… (task #89): set here, like `space_toggles_video`.
         next.export_enabled = self.core.export_menu_enabled();
+        next.hide_panels_enabled |= self.core.song_bar_stays();
         next.reveal_last_export_enabled = self.core.export.last_export.is_some();
         // Show Archives (task #104) is a setting, defaulted off by the pure choke point, so
         // override it here the way the winit shell does (`current_menu_state`).

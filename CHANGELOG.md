@@ -12,6 +12,7 @@ with any pre-release suffix carried only by the tag.
 - **Play your music and other audio files.** Songs show up among your photos and videos, with their cover, or
   a card with their title, artist and album when they have none. Press P to listen. The bar, the volume and
   the keys are the same as for videos, and so is the Play/Pause media key. The music stops when you move on.
+  A song's playback bar stays on screen. Tab hides it, or brings it back.
 - A waveform under the cover shows where you are in the song, fine enough to find a short sound in a quiet
   recording. Click it to go somewhere else. If you'd rather
   see the song's frequencies, choose Spectrogram under Show audio as in Settings > Playback.

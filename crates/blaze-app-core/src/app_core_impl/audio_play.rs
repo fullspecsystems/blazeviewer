@@ -215,6 +215,7 @@ impl AppCore {
             self.flush_audio();
             self.audio_play = None;
             self.update_video_progress();
+            self.emit_panels_changed(); // its bar is gone
         }
     }
 
@@ -379,6 +380,7 @@ impl AppCore {
             });
             if let State::Failed(why) = &after {
                 self.show_toast(why);
+                self.emit_panels_changed(); // its bar is gone
             }
             self.update_video_progress();
             self.draw();
@@ -457,6 +459,7 @@ impl AppCore {
         if before != after {
             if let Some(State::Failed(why)) = &after {
                 self.show_toast(why);
+                self.emit_panels_changed(); // its bar is gone
             }
             self.update_video_progress();
             self.draw();
@@ -910,6 +913,48 @@ pub(super) mod tests {
         let fx = effects(&mut core);
         let muted = |e: &_| matches!(e, contract::CoreEffect::SetVideoAudioMuted(true));
         assert!(has(&fx, muted), "{fx:?}");
+    }
+
+    /// A film's controls get out of the picture's way. A song has no picture to look at.
+    #[test]
+    fn a_songs_controls_stay_until_tab_hides_them() {
+        let (mut core, _on) = song_core();
+        (core.native_info, core.info_line) = (true, false);
+        core.current = Some(meta());
+        core.viewport.height = 1000;
+        let told = |core: &mut AppCore| {
+            let fx = effects(core);
+            has(&fx, |e| matches!(e, contract::CoreEffect::PanelsChanged))
+        };
+        assert!(!core.info_line_visible(), "nothing plays yet");
+        effects(&mut core);
+        core.toggle_play_pause();
+        assert!(core.info_line_visible() && told(&mut core));
+        core.video_osd = None; // its time is up
+        assert!(core.info_line_visible(), "playing");
+        core.toggle_play_pause();
+        core.video_osd = None;
+        assert!(core.info_line_visible(), "paused");
+
+        core.dispatch_action(Action::TogglePanels);
+        assert!(!core.info_line_visible(), "Tab hides it");
+        core.toggle_play_pause();
+        core.video_hover_reveal(900.0);
+        assert!(!core.info_line_visible(), "and it stays hidden");
+        core.dispatch_action(Action::TogglePanels);
+        assert!(core.info_line_visible());
+
+        core.video_osd = None;
+        effects(&mut core);
+        core.stop_audio();
+        assert!(!core.info_line_visible() && told(&mut core));
+
+        core.toggle_play_pause();
+        core.video_osd = None;
+        let id = core.audio_bar().unwrap().session;
+        effects(&mut core);
+        core.video_audio_clock(sample(id, AudioClockState::Failed, 0.0));
+        assert!(!core.info_line_visible() && told(&mut core));
     }
 
     #[test]

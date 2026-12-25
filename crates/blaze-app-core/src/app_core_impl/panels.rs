@@ -59,10 +59,10 @@ impl AppCore {
     /// hints stay their own ephemeral layer, untouched by `Tab`.
     pub fn toggle_panels(&mut self) {
         self.pdf_pane_restore = None; // An explicit choice inside a PDF wins on exit.
-        if !self
-            .panels
-            .toggle_hidden(self.folder_tree_open, self.info_line)
-        {
+        if !self.panels.toggle_hidden(
+            self.folder_tree_open,
+            self.info_line || self.song_bar_stays(),
+        ) {
             return;
         }
         self.refresh_tree_visibility();
@@ -749,9 +749,17 @@ impl AppCore {
         // `video_osd` flashes the line as the video seek/step position OSD
         // even when the user's `i` toggle is off (it replaces the position toast).
         // The date going by takes the line's place.
-        ((self.info_line && self.date_passing().is_none()) || self.video_osd.is_some())
+        ((self.info_line && self.date_passing().is_none())
+            || self.video_osd.is_some()
+            || self.song_bar_stays())
             && !self.panels.hidden
             && self.info_line_content().is_some_and(|s| !s.is_empty())
+    }
+
+    /// A song's controls don't come and go like a film's, since they cover no picture (the owner, task
+    /// #179). They're there once it has been played. `Tab` hides them, and nothing else does.
+    pub fn song_bar_stays(&self) -> bool {
+        self.audio_bar().is_some()
     }
 
     /// The info readout's main text (native shell) — `rel · W×H[· Live]`, codec split out so the
