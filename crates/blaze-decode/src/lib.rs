@@ -210,6 +210,11 @@ pub mod chapters;
 pub mod movie_audio;
 #[cfg(any(feature = "ffprobe", test, feature = "fuzz-internals"))]
 pub mod pgs;
+// Playback speed with the pitch kept (task #201). Pure, so every system's sound path can use it.
+mod speed;
+pub use speed::Stretch;
+mod paced;
+pub use paced::Paced;
 pub mod tracks;
 pub mod video;
 // The shared credit/seek/select loop behind the `VideoProducerBackend` seam
@@ -352,8 +357,9 @@ pub use tracks::{
     TrackCapability, TrackCompleteness, TrackFlags, TrackId, TrackKind, TrackLocator, TrackSet,
 };
 pub use video::{
-    DecoderPreference, SeekGeneration, VideoColorInfo, VideoFrame, VideoInput, VideoProducerEvent,
-    VideoProducerMsg, VideoProducerOptions, VideoSessionId, VideoTransfer, YuvMatrix,
+    DecoderPreference, Pace, SeekGeneration, VideoColorInfo, VideoFrame, VideoInput,
+    VideoProducerEvent, VideoProducerMsg, VideoProducerOptions, VideoSessionId, VideoTransfer,
+    YuvMatrix,
 };
 pub use video::{DoviSummary, VideoDetailsProbe, VideoStreamInfo};
 #[cfg(windows)]

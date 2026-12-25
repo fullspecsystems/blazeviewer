@@ -176,6 +176,12 @@ linked** and all permissive — the house rule is that we encode only with permi
 The macOS HEIC export uses the system's Image I/O encoder: an operating-system component (see
 below), not redistributed.
 
+## Sonic (playback speed)
+
+Films and songs play faster or slower through `crates/blaze-decode/src/speed.rs`, a port to Rust of the speed change in
+[Sonic](https://github.com/waywardgeek/sonic), Copyright 2010 Bill Cox, under the Apache License 2.0
+(`licenses/apache-2.0.txt`). The file says what was changed.
+
 ## Tracker modules — BSD-3-Clause, MIT, CC0
 
 MOD, XM, IT, S3M and other tracker modules are played by **libopenmpt** 0.8.11 (© 2004-2026 OpenMPT
