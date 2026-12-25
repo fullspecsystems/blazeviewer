@@ -12,7 +12,6 @@ use crate::{AudioError, FfAudioDecoder};
 
 pub enum SoundDecoder {
     File(Box<FfAudioDecoder>),
-    #[cfg(feature = "openmpt")]
     Module(Box<module::Playing>),
 }
 
@@ -21,7 +20,6 @@ macro_rules! either {
     ($self:ident, $one:ident => $what:expr) => {
         match $self {
             SoundDecoder::File($one) => $what,
-            #[cfg(feature = "openmpt")]
             SoundDecoder::Module($one) => $what,
         }
     };
@@ -41,7 +39,6 @@ impl SoundDecoder {
 
     /// A song: [`FfAudioDecoder::open_audio`], or a module.
     pub fn open_audio(input: &AudioInput, max_channels: u16) -> Result<Self, RestrictedError> {
-        #[cfg(feature = "openmpt")]
         if let Some(module) = module::open(input) {
             return Ok(SoundDecoder::Module(Box::new(module?)));
         }
@@ -90,7 +87,6 @@ impl SoundDecoder {
     pub fn arm_cancel(&mut self, cancel: Arc<AtomicBool>) {
         match self {
             SoundDecoder::File(d) => d.arm_cancel(cancel),
-            #[cfg(feature = "openmpt")]
             SoundDecoder::Module(_) => drop(cancel),
         }
     }
@@ -99,7 +95,6 @@ impl SoundDecoder {
     pub fn stream_index(&self) -> usize {
         match self {
             SoundDecoder::File(d) => d.stream_index(),
-            #[cfg(feature = "openmpt")]
             SoundDecoder::Module(_) => 0,
         }
     }
@@ -107,7 +102,6 @@ impl SoundDecoder {
     pub fn night_mode(&self) -> bool {
         match self {
             SoundDecoder::File(d) => d.night_mode(),
-            #[cfg(feature = "openmpt")]
             SoundDecoder::Module(_) => false,
         }
     }
@@ -118,14 +112,12 @@ pub fn audio_facts(
     input: &AudioInput,
     cancel: Option<&AtomicBool>,
 ) -> Result<AudioFacts, RestrictedError> {
-    #[cfg(feature = "openmpt")]
     if let Some(module) = module::open(input) {
         return Ok(module?.facts);
     }
     crate::ffmpeg::audio_facts::audio_facts(input, cancel)
 }
 
-#[cfg(feature = "openmpt")]
 mod module {
     use super::*;
     use blaze_modules::{Module, RATE};

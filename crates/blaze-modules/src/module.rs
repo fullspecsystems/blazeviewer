@@ -394,10 +394,7 @@ mod tests {
     #[test]
     #[ignore = "prints what's in modules"]
     fn theirs() {
-        let theirs = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../third_party/libopenmpt/test"
-        );
+        let theirs = concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/libopenmpt/test");
         let folder = std::env::var("BLAZE_MODULE_FOLDER").unwrap_or(theirs.into());
         for file in std::fs::read_dir(folder).unwrap().flatten() {
             let name = file.file_name().to_string_lossy().into_owned();
@@ -454,10 +451,7 @@ mod tests {
     #[test]
     #[ignore = "takes a minute"]
     fn damaged() {
-        let theirs = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../third_party/libopenmpt/test"
-        );
+        let theirs = concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/libopenmpt/test");
         let files = std::fs::read_dir(theirs).unwrap().flatten();
         let files = files.filter(|f| crate::is_module_name(&f.file_name().to_string_lossy()));
         let mut files: Vec<Vec<u8>> = files.map(|f| std::fs::read(f.path()).unwrap()).collect();

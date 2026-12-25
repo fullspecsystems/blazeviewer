@@ -7,8 +7,8 @@ publish = false
 build = "build.rs"
 
 [features]
-# Compile libopenmpt from third_party/libopenmpt (scripts/fetch-libopenmpt.sh). 1.4 MB, so whether
-# it ships is the owner's decision (task #294).
+# Compile libopenmpt from vendor/. 1.4 MB. blaze-decode's `ffprobe` turns it on, so every build with
+# FFmpeg has it (owner decision, 2026-12-25).
 openmpt = ["dep:cc"]
 
 [build-dependencies]

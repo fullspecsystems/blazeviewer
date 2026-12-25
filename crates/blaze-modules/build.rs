@@ -8,19 +8,9 @@ fn main() {
 
 #[cfg(feature = "openmpt")]
 fn openmpt() {
-    use std::path::Path;
-    println!("cargo:rerun-if-env-changed=LIBOPENMPT_SRC");
-    let root = std::env::var("LIBOPENMPT_SRC").unwrap_or_else(|_| {
-        let here = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        format!("{here}/../../third_party/libopenmpt")
-    });
-    let root = Path::new(&root);
-    println!("cargo:rerun-if-changed={}", root.join(".version").display());
-    assert!(
-        root.join("libopenmpt/libopenmpt.h").is_file(),
-        "libopenmpt isn't in {}. Run scripts/fetch-libopenmpt.sh first.",
-        root.display()
-    );
+    let here = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let root = std::path::Path::new(&here).join("vendor/libopenmpt");
+    println!("cargo:rerun-if-changed={}", root.display());
     // What the Makefile's LIBOPENMPT_CXX_SOURCES names.
     let folders = [
         "src/openmpt/all",

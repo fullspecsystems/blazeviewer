@@ -64,7 +64,7 @@ impl AudioInput {
     }
 
     /// All of it, up to `most` bytes, for what performs a tracker module.
-    #[cfg(feature = "openmpt")]
+    #[cfg(feature = "ffprobe")]
     pub(crate) fn whole(&self, most: u64) -> std::io::Result<Arc<Vec<u8>>> {
         match &self.from {
             From::Memory(bytes, _) => Ok(bytes.clone()),

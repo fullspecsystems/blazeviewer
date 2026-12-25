@@ -4,5 +4,8 @@ scripts/update-site-version.sh text eol=lf
 # A PDF is binary however ASCII it looks: rewriting its line endings breaks its byte offsets.
 *.pdf binary
 
+# libopenmpt as released, test modules included.
+crates/blaze-modules/vendor/libopenmpt/** -text linguist-vendored
+
 # MPEG transport streams share the TypeScript extension; never treat them as text.
 crates/blaze-decode/tests/fixtures/video/*.ts binary

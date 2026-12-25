@@ -47,12 +47,24 @@ pub const EXTENSIONS: &[&str] = &[
     "mo3",
 ];
 
+/// MOV001.MOD, MOV00A.MOD: the MPEG films of JVC's, Panasonic's and Canon's camcorders.
+fn is_camcorder_film(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let number = name
+        .strip_prefix("mov")
+        .and_then(|n| n.strip_suffix(".mod"));
+    number.is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Whether a file's name says it's a module. On the Amiga the kind came first: `mod.space debris`.
 pub fn is_module_name(name: &str) -> bool {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let is = |part: &str| EXTENSIONS.iter().any(|e| part.eq_ignore_ascii_case(e));
     if name.eq_ignore_ascii_case("go.mod") {
         return false; // what a program in Go is made of
+    }
+    if is_camcorder_film(name) {
+        return false;
     }
     let ends = name.rsplit_once('.').is_some_and(|(_, last)| is(last));
     ends || name
@@ -121,6 +133,8 @@ mod tests {
             "a.mp3",
             "modern.txt",
             "src/go.mod",
+            "MOV001.MOD",
+            "dcim/mov0af.mod",
             "xm.zip",
             "dir.xm/readme",
         ] {

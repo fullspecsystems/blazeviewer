@@ -84,8 +84,6 @@ livephoto = ["blaze-decode/livephoto"]
 # and DVD playback. Implied by ffvideo.
 ffprobe = ["blaze-decode/ffprobe"]
 ffvideo = ["blaze-decode/ffvideo", "ffprobe"]
-# Tracker modules (task #294).
-openmpt = ["blaze-decode/openmpt", "ffprobe"]
 # Export's C/C++ codecs (task #89 rung 4): WebP (libwebp, built with cc), JPEG XL (libjxl,
 # built with cmake) and jpegli for JPEG (built with cc against libjxl's Highway, task #157;
 # without it JPEG export uses the `image` crate's encoder). Off by default so a plain build —

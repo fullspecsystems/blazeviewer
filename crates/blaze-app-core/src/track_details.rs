@@ -556,7 +556,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "openmpt"))]
+#[cfg(all(test, feature = "ffprobe"))]
 mod module_tests {
     use crate::audio::{container_of, AudioContainer};
     use crate::panels::DetailRow;

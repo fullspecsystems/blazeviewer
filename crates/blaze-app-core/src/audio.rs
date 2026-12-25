@@ -129,7 +129,7 @@ pub fn extensions() -> impl Iterator<Item = &'static str> {
 
 /// Those of tracker modules, in a build that plays them.
 fn modules() -> impl Iterator<Item = &'static str> {
-    let on = cfg!(feature = "openmpt");
+    let on = cfg!(feature = "ffprobe");
     blaze_modules::EXTENSIONS
         .iter()
         .copied()
@@ -212,7 +212,7 @@ pub fn container(ext: &str) -> Option<AudioContainer> {
 /// The same for a whole name. On the Amiga a module's kind came first: `mod.axel f`.
 pub fn container_of(name: &str) -> Option<AudioContainer> {
     let known = name.rsplit_once('.').and_then(|(_, ext)| container(ext));
-    let module = cfg!(feature = "openmpt") && blaze_modules::is_module_name(name);
+    let module = blaze_modules::is_module_name(name);
     match known {
         Some(AudioContainer::Module) => module.then_some(AudioContainer::Module),
         None if module && enabled() => Some(AudioContainer::Module),

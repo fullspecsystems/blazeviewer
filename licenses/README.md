@@ -54,6 +54,10 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 | `adobe-glyph-list-LICENSE.txt` | The Adobe Glyph List and ITC Zapf Dingbats list, compiled into pdftext | BSD-3-Clause, as each file states it |
 | `adobe-core14-afm-ReadMe.txt` | Glyph metrics from Adobe's Core 14 AFM files, compiled into pdftext: their copyright notices and Adobe's ReadMe | Adobe's AFM terms |
 | `apache-2.0.txt` | Apache PDFBox's additional glyph list, compiled into pdftext | Apache-2.0 |
+| `libopenmpt-LICENSE.txt` | libopenmpt 0.8.11 (tracker modules) | BSD-3-Clause |
+| `miniz-LICENSE.txt` | miniz, in libopenmpt (compressed modules) | MIT |
+| `minimp3-LICENSE.txt` | minimp3, in libopenmpt (MP3 samples) | CC0 |
+| `stb_vorbis-LICENSE.txt` | stb_vorbis, in libopenmpt (Ogg Vorbis samples) | MIT (or public domain; MIT chosen) |
 
 ## Provenance
 
@@ -68,7 +72,8 @@ from its repository at the 0.4.3 release (its crates don't package one) and `ste
 from the crate; acadrust 0.6.9's `LICENSE` and `THIRD_PARTY_NOTICES.md`, and lopdf 0.48.0's `LICENSE`, from the
 crates; pdftext 0.3.0's `LICENSE-MIT` and `LICENSE-APACHE`, and the terms and notices its data
 files carry (`crates/blaze-decode/vendor/pdftext/data`), from the crate; and jpegli's
-in `crates/blaze-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`). Not fetched
+in `crates/blaze-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`; and libopenmpt's, miniz's and minimp3's from
+`crates/blaze-modules/vendor`, with stb_vorbis's cut from the end of its source). Not fetched
 from the web, not retyped. The
 FFmpeg text was re-checked against 8.1.3's `COPYING.LGPLv2.1` when Windows moved to that pin
 (task #141): identical apart from line endings.

@@ -31,6 +31,7 @@ missing rather than shipping a binary without them:
 | acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/blaze-decode/Cargo.toml` |
 | PDFium (Linux AppImage) | Chromium 8206, without V8 | SHA-256 pins for x86_64 and ARM64 in `scripts/setup-pdfium.sh` |
 | lopdf (PDF details on Windows and Linux, decryption on Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/blaze-decode/Cargo.toml` |
+| libopenmpt (tracker modules) | 0.8.11 | vendored in `crates/blaze-modules/vendor` with miniz, minimp3 and stb_vorbis, SHA-256 of the release in its `refresh.sh` |
 | pdftext (PDF text selection, Windows and Linux) | 0.3.0, modified | `crates/blaze-decode/vendor/pdftext` |
 
 The Linux AppImage bundles libheif, libde265, dav1d and FFmpeg as shared objects.
@@ -174,6 +175,15 @@ linked** and all permissive — the house rule is that we encode only with permi
 
 The macOS HEIC export uses the system's Image I/O encoder: an operating-system component (see
 below), not redistributed.
+
+## Tracker modules — BSD-3-Clause, MIT, CC0
+
+MOD, XM, IT, S3M and other tracker modules are played by **libopenmpt** 0.8.11 (© 2004-2026 OpenMPT
+Project Developers and Contributors, © 1997-2003 Olivier Lapicque), **statically linked** and unmodified,
+BSD-3-Clause. It brings three small decoders for the compressed samples in some modules: **miniz** (MIT,
+© 2013-2014 RAD Game Tools and Valve Software, © 2010-2014 Rich Geldreich and Tenacious Software LLC),
+**stb_vorbis** (used under its MIT licence, © 2017 Sean Barrett) and **minimp3** (CC0). The licence texts
+are in `licenses/`. Homepage: https://lib.openmpt.org
 
 ## STEP CAD kernel (3D models) — Apache-2.0
 
