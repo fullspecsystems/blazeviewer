@@ -11,7 +11,9 @@ use std::fmt;
 use std::io;
 
 mod ape;
+mod asf;
 mod id3;
+mod matroska;
 mod mp4;
 mod riff;
 mod text;
@@ -230,8 +232,8 @@ impl Tags {
     }
 }
 
-/// Read the tags of an MP3, AAC, FLAC, Ogg, MP4, WAV or AIFF file, whatever its name says. A file
-/// without any gives empty ones.
+/// Read the tags of a file, whatever its name says: MP3, AAC, FLAC, Ogg, MP4, WAV, AIFF, Matroska,
+/// Windows Media and those with an APE tag. A file without any gives empty ones.
 pub fn tags(src: &mut dyn ReadAt) -> Tags {
     let mut cur = Cur::new(src);
     let mut out = Tags::default();
@@ -277,7 +279,9 @@ fn the_rest(cur: &mut Cur, start: u64, id3: &mut Tags, out: &mut Tags) -> Res<()
             id3.fill(end);
             result
         }
-        Format::Matroska | Format::Asf | Format::OtherRiff => Ok(()),
+        Format::Matroska => matroska::read(cur, start, out),
+        Format::Asf => asf::read(cur, start, out),
+        Format::OtherRiff => Ok(()),
     }
 }
 

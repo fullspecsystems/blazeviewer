@@ -3,8 +3,7 @@
 //! FFmpeg allocates a tag's claimed size before it reads it. So the parts that can be large are shown
 //! to it as something it skips. Nothing moves: a hidden part keeps its place and its length, so every
 //! position in the file stays right. Checked against FFmpeg 8.1's demuxers.
-use crate::{ape, id3, mp4, riff, vorbis, Cur, ReadAt, Refused, Res};
-use std::collections::BTreeSet;
+use crate::{ape, asf, id3, matroska, mp4, riff, vorbis, Cur, ReadAt, Refused, Res};
 
 /// What the content is, whatever the name says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +119,7 @@ pub fn format_at(cur: &mut Cur, at: u64) -> Res<Format> {
             }
         }
         [b'F', b'O', b'R', b'M', _, _, _, _, b'A', b'I', b'F', b'F' | b'C', ..] => Format::Aiff,
-        _ if head == ASF_HEADER => Format::Asf,
+        _ if head == asf::HEADER => Format::Asf,
         [_, _, _, _, kind @ ..] => match &kind[..4] {
             b"ftyp" | b"moov" | b"mdat" | b"free" | b"skip" | b"wide" | b"pnot" => Format::Mp4,
             _ => Format::Raw,
@@ -259,128 +258,19 @@ fn table(cur: &mut Cur, b: &mp4::Atom) -> Res<()> {
     Ok(())
 }
 
-struct Element {
-    at: u64,
-    id: u32,
-    body: u64,
-    /// Nothing if the file doesn't say, as in a live recording.
-    end: Option<u64>,
-}
-
-fn element(cur: &mut Cur, at: u64) -> Res<Element> {
-    cur.step()?;
-    let bad = || Refused::Malformed("a Matroska element makes no sense");
-    let head = cur.some(at, 12)?.to_vec();
-    let width = head.first().map_or(9, |b| b.leading_zeros() as usize + 1);
-    let id = head.get(..width).filter(|_| width <= 4).ok_or_else(bad)?;
-    let id = id.iter().fold(0, |n, &b| n << 8 | u32::from(b));
-    let (size, wide) = number(&head[width..]).ok_or_else(bad)?;
-    let body = at + (width + wide) as u64;
-    let unknown = size == (1 << (7 * wide)) - 1;
-    Ok(Element {
-        at,
-        id,
-        body,
-        end: (!unknown).then(|| body.saturating_add(size)),
+fn matroska(cur: &mut Cur, start: u64, v: &mut View) -> Res<()> {
+    matroska::parts(cur, start, &mut |_, e, end| {
+        match e.id {
+            matroska::ATTACHMENTS => void(e, end, v),
+            matroska::TAGS | matroska::CHAPTERS if end - e.body > LARGE => void(e, end, v),
+            _ => {}
+        }
+        Ok(())
     })
 }
 
-/// A number whose first byte says how long it is.
-fn number(b: &[u8]) -> Option<(u64, usize)> {
-    let first = *b.first()?;
-    let wide = first.leading_zeros() as usize + 1;
-    let rest = b.get(1..wide).filter(|_| wide <= 8)?;
-    let first = u64::from(first) & ((1 << (8 - wide)) - 1);
-    Some((rest.iter().fold(first, |n, &b| n << 8 | u64::from(b)), wide))
-}
-
-const SEGMENT: u32 = 0x1853_8067;
-const CLUSTER: u32 = 0x1F43_B675;
-const SEEK_HEAD: u32 = 0x114D_9B74;
-const ATTACHMENTS: u32 = 0x1941_A469;
-const TAGS: u32 = 0x1254_C367;
-const CHAPTERS: u32 = 0x1043_A770;
-
-/// The parts before the audio, and the ones the index at the start leads to. A file whose index
-/// leaves out attachments that come after the audio isn't caught: finding those would mean a read for
-/// every few seconds of it.
-fn matroska(cur: &mut Cur, start: u64, v: &mut View) -> Res<()> {
-    let head = element(cur, start)?;
-    let segment = element(cur, head.end.ok_or(crate::CUT_OFF)?)?;
-    if segment.id != SEGMENT {
-        return Err(Refused::Malformed("a Matroska file without a segment"));
-    }
-    let mut at = segment.body;
-    let mut later = Vec::new();
-    while at < cur.len {
-        let e = element(cur, at)?;
-        let Some(end) = e.end.filter(|_| e.id != CLUSTER) else {
-            break;
-        };
-        part(cur, &e, end, segment.body, &mut later, v)?;
-        at = end;
-    }
-    let audio = at;
-    let mut visited = BTreeSet::new();
-    while let Some(at) = later.pop() {
-        // Everything before the audio has been looked at, and an index can lead to itself.
-        if at < audio || at >= cur.len || visited.len() > 64 || !visited.insert(at) {
-            continue;
-        }
-        let e = match element(cur, at) {
-            Err(Refused::Malformed(_)) => continue, // FFmpeg finds nothing there either
-            other => other?,
-        };
-        if let Some(end) = e.end.filter(|_| e.id != CLUSTER) {
-            part(cur, &e, end, segment.body, &mut later, v)?;
-        }
-    }
-    Ok(())
-}
-
-fn part(
-    cur: &mut Cur,
-    e: &Element,
-    end: u64,
-    zero: u64,
-    later: &mut Vec<u64>,
-    v: &mut View,
-) -> Res<()> {
-    let len = end - e.body;
-    if end > cur.len {
-        return Err(Refused::Malformed(
-            "a Matroska part runs past the end of the file",
-        ));
-    }
-    match e.id {
-        SEEK_HEAD if len <= LARGE => {
-            let mut at = e.body;
-            while at < end {
-                let seek = element(cur, at)?;
-                let next = seek.end.filter(|&n| n <= end).ok_or(crate::CUT_OFF)?;
-                let mut inner = seek.body;
-                while seek.id == 0x4DBB && inner < next {
-                    let n = element(cur, inner)?;
-                    let to = n.end.filter(|&n| n <= next).ok_or(crate::CUT_OFF)?;
-                    if n.id == 0x53AC && to - n.body <= 8 {
-                        let b = cur.bytes(n.body, to - n.body)?;
-                        let to = b.iter().fold(0, |n, &b| n << 8 | u64::from(b));
-                        later.push(zero.saturating_add(to));
-                    }
-                    inner = to;
-                }
-                at = next;
-            }
-        }
-        ATTACHMENTS => void(e, end, v),
-        TAGS | CHAPTERS if len > LARGE => void(e, end, v),
-        _ => {}
-    }
-    Ok(())
-}
-
 /// Show an element as an empty one of the same length.
-fn void(e: &Element, end: u64, v: &mut View) {
+fn void(e: &matroska::Element, end: u64, v: &mut View) {
     let wide = (e.body - e.at - 1).min(8);
     let size = end - e.at - 1 - wide;
     let mut bytes = (size | 1 << (7 * wide)).to_be_bytes()[8 - wide as usize..].to_vec();
@@ -388,48 +278,11 @@ fn void(e: &Element, end: u64, v: &mut View) {
     v.patch(e.at, bytes);
 }
 
-const ASF_HEADER: [u8; 16] = guid(0x75B2_2630, 0x668E, 0x11CF, 0xA6D9_00AA_0062_CE6C);
-const ASF_EXTENSION: [u8; 16] = guid(0x5FBF_03B5, 0xA92E, 0x11CF, 0x8EE3_00C0_0C20_5365);
-const ASF_PADDING: [u8; 16] = guid(0x1806_D474, 0xCADF, 0x4509, 0xA4BA_9AAB_CB96_AAE8);
-
-const fn guid(a: u32, b: u16, c: u16, d: u64) -> [u8; 16] {
-    let (a, b, c, d) = (
-        a.to_le_bytes(),
-        b.to_le_bytes(),
-        c.to_le_bytes(),
-        d.to_be_bytes(),
-    );
-    [
-        a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6],
-        d[7],
-    ]
-}
-
 fn asf(cur: &mut Cur, start: u64, v: &mut View) -> Res<()> {
-    let end = start.saturating_add(u64::from_le_bytes(cur.get(start + 16)?));
-    if end > cur.len {
-        return Err(Refused::Malformed(
-            "the ASF header runs past the end of the file",
-        ));
-    }
-    let mut at = start + 30;
-    while at + 24 <= end {
-        cur.step()?;
-        let kind: [u8; 16] = cur.get(at)?;
-        let len = u64::from_le_bytes(cur.get(at + 16)?);
-        // The objects inside this one are looked at like the ones around it, as FFmpeg does.
-        if kind == ASF_EXTENSION {
-            at += 46;
-            continue;
+    asf::objects(cur, start, &mut |_, o| {
+        if o.end - o.at > LARGE {
+            v.patch(o.at, asf::NOTHING.to_vec());
         }
-        let next = at.checked_add(len).filter(|&n| len >= 24 && n <= end);
-        let Some(next) = next else {
-            return Err(Refused::Malformed("an ASF object runs past its header"));
-        };
-        if len > LARGE {
-            v.patch(at, ASF_PADDING.to_vec());
-        }
-        at = next;
-    }
-    Ok(())
+        Ok(())
+    })
 }

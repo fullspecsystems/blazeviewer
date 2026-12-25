@@ -593,6 +593,197 @@ fn asf() {
     assert_eq!(seen[..at], file[..at]);
 }
 
+fn utf16(text: &str) -> Vec<u8> {
+    let units = text.encode_utf16().chain([0]);
+    units.flat_map(u16::to_le_bytes).collect()
+}
+
+/// All four places that Windows Media keeps tags in.
+#[test]
+fn asf_tags() {
+    let object = |id: [u8; 16], body: &[u8]| {
+        [&id[..], &(body.len() as u64 + 24).to_le_bytes(), body].concat()
+    };
+    let description: [u8; 16] = *b"\x33\x26\xB2\x75\x8E\x66\xCF\x11\xA6\xD9\0\xAA\0\x62\xCE\x6C";
+    let extended: [u8; 16] = *b"\x40\xA4\xD0\xD2\x07\xE3\xD2\x11\x97\xF0\0\xA0\xC9\x5E\xA8\x50";
+    let library: [u8; 16] = *b"\x94\x1C\x23\x44\x98\x94\xD1\x49\xA1\x41\x1D\x13\x4E\x45\x70\x54";
+    let texts = ["City Lights", "Blaze Test Band", "©", "A note", ""].map(utf16);
+    let lens = texts.iter().flat_map(|t| (t.len() as u16).to_le_bytes());
+    let one = object(
+        description,
+        &[lens.collect::<Vec<_>>(), texts.concat()].concat(),
+    );
+    let picture = [
+        &[3u8][..],
+        &(PNG.len() as u32).to_le_bytes(),
+        &utf16("image/png"),
+        &utf16("Front"),
+        PNG,
+    ]
+    .concat();
+    let attributes: Vec<(&str, u16, Vec<u8>)> = vec![
+        ("WM/AlbumTitle", 0, utf16("Night Drive")),
+        ("WM/Track", 3, 6u32.to_le_bytes().into()),
+        ("WM/Year", 0, utf16("2026")),
+        ("WM/Something", 1, vec![1, 2, 3]),
+        ("WM/PartOfSet", 0, utf16("1/2")),
+    ];
+    let count = |n: usize| (n as u16).to_le_bytes().to_vec();
+    let mut two = count(attributes.len());
+    for (name, kind, value) in &attributes {
+        let name = utf16(name);
+        two.extend(
+            [
+                count(name.len()),
+                name,
+                count((*kind).into()),
+                count(value.len()),
+                value.clone(),
+            ]
+            .concat(),
+        );
+    }
+    let name = utf16("WM/Picture");
+    let mut three = count(1);
+    three.extend([vec![0; 4], count(name.len()), count(1)].concat());
+    three.extend([&(picture.len() as u32).to_le_bytes()[..], &name, &picture].concat());
+    let file = |old_track: bool| {
+        let mut two = two.clone();
+        if !old_track {
+            // The new one counts from 1, whichever comes first.
+            let n = count(attributes.len() + 1);
+            two[..2].copy_from_slice(&n);
+            let (name, value) = (utf16("WM/TrackNumber"), utf16("9"));
+            two.extend([count(name.len()), name, count(0), count(value.len()), value].concat());
+        }
+        let body = [one.clone(), object(extended, &two), object(library, &three)].concat();
+        let id = b"\x30\x26\xB2\x75\x8E\x66\xCF\x11\xA6\xD9\0\xAA\0\x62\xCE\x6C";
+        let len = (body.len() as u64 + 30).to_le_bytes();
+        [&id[..], &len, &[3, 0, 0, 0, 1, 2], &body, &audio()].concat()
+    };
+    let all = file(true);
+    let t = tags(&mut &all[..]);
+    let said = |t: &Tags, f| t.joined(f).unwrap_or_default();
+    let fields = [
+        (Field::Title, "City Lights"),
+        (Field::Artist, "Blaze Test Band"),
+        (Field::Comment, "A note"),
+        (Field::Album, "Night Drive"),
+        (Field::Track, "7"),
+        (Field::Date, "2026"),
+        (Field::Disc, "1/2"),
+    ];
+    for (field, value) in fields {
+        assert_eq!(said(&t, field), value, "{field:?}");
+    }
+    assert_eq!((t.pictures.len(), t.pictures[0].kind), (1, 3));
+    assert_eq!(t.pictures[0].load(&mut &all[..], 1000).unwrap(), PNG);
+    assert!(t.stopped.is_none(), "{:?}", t.stopped);
+    let all = file(false);
+    assert_eq!(said(&tags(&mut &all[..]), Field::Track), "9");
+    // Cut off anywhere, it ends.
+    for end in (0..all.len()).step_by(7) {
+        tags(&mut &all[..end]);
+    }
+}
+
+/// What's about the song, what's about its album, and the cover among other attachments.
+#[test]
+fn matroska_tags() {
+    let simple = |name: &str, value: &str| {
+        let name = ebml(&[0x45, 0xA3], name.as_bytes());
+        ebml(
+            &[0x67, 0xC8],
+            &[name, ebml(&[0x44, 0x87], value.as_bytes())].concat(),
+        )
+    };
+    let tag = |level: Option<u8>, values: &[Vec<u8>]| {
+        let level = level.map(|l| ebml(&[0x68, 0xCA], &[l])).unwrap_or_default();
+        ebml(
+            &[0x73, 0x73],
+            &[ebml(&[0x63, 0xC0], &level), values.concat()].concat(),
+        )
+    };
+    let attached = |name: &str, mime: &str, data: &[u8]| {
+        let parts = [
+            ebml(&[0x46, 0x6E], name.as_bytes()),
+            ebml(&[0x46, 0x60], mime.as_bytes()),
+            ebml(&[0x46, 0x5C], data),
+        ];
+        ebml(&[0x61, 0xA7], &parts.concat())
+    };
+    let file = |tags: &[Vec<u8>]| {
+        let info = ebml(
+            &[0x15, 0x49, 0xA9, 0x66],
+            &ebml(&[0x7B, 0xA9], b"In the info"),
+        );
+        let tags = ebml(&[0x12, 0x54, 0xC3, 0x67], &tags.concat());
+        let files = [
+            attached("font.ttf", "font/ttf", b"no picture"),
+            attached("small.png", "image/png", b"another one"),
+            attached("cover.png", "image/png", PNG),
+        ];
+        let files = ebml(&ATTACHED, &files.concat());
+        let cluster = ebml(&[0x1F, 0x43, 0xB6, 0x75], &audio());
+        let body = [info, tags, files, cluster].concat();
+        [
+            ebml(&[0x1A, 0x45, 0xDF, 0xA3], b"webm"),
+            ebml(&[0x18, 0x53, 0x80, 0x67], &body),
+        ]
+        .concat()
+    };
+    let said = |t: &Tags, f| t.joined(f).unwrap_or_default();
+
+    // As mkvmerge's guide has it.
+    let album = tag(
+        Some(50),
+        &[
+            simple("TITLE", "Night Drive"),
+            simple("ARTIST", "Various"),
+            simple("PART_NUMBER", "2"),
+        ],
+    );
+    let song = tag(
+        Some(30),
+        &[
+            simple("TITLE", "City Lights"),
+            simple("ARTIST", "Blaze Test Band"),
+            simple("PART_NUMBER", "3"),
+            simple("TOTAL_PARTS", "12"),
+        ],
+    );
+    let all = file(&[album, song]);
+    let t = tags(&mut &all[..]);
+    let fields = [
+        (Field::Title, "City Lights"),
+        (Field::Artist, "Blaze Test Band"),
+        (Field::AlbumArtist, "Various"),
+        (Field::Album, "Night Drive"),
+        (Field::Track, "3/12"),
+        (Field::Disc, "2"),
+    ];
+    for (field, value) in fields {
+        assert_eq!(said(&t, field), value, "{field:?}");
+    }
+    assert_eq!(t.cover().unwrap().load(&mut &all[..], 1000).unwrap(), PNG);
+    assert_eq!(t.pictures.len(), 2);
+
+    // As FFmpeg writes them.
+    let all = file(&[tag(
+        None,
+        &[simple("ALBUM", "Night Drive"), simple("artist", "Someone")],
+    )]);
+    let t = tags(&mut &all[..]);
+    assert_eq!(said(&t, Field::Title), "In the info");
+    assert_eq!(
+        (said(&t, Field::Album), said(&t, Field::Artist)),
+        ("Night Drive".into(), "Someone".into())
+    );
+    for end in (0..all.len()).step_by(3) {
+        tags(&mut &all[..end]);
+    }
+}
+
 /// The reader's own reason comes back as it was, so a cancelled job isn't a damaged file.
 #[test]
 fn a_failing_reader_isnt_a_bad_file() {
@@ -804,7 +995,9 @@ fn corpus() {
             .map(|p| p.load(&mut src, u64::MAX).map_or("?".into(), |b| sha(&b)))
             .collect();
         println!(
-            "{name}: {} + {} KB read, {:?} {:?} {:?}",
+            "{name}: {:?} by {:?}, {} + {} KB read, {:?} {:?} {:?}",
+            t.joined(Field::Title),
+            t.joined(Field::Artist),
             read / 1024,
             looked / 1024,
             v.as_ref().map(|v| (v.format, v.patches.len(), len - v.len)),
@@ -812,8 +1005,7 @@ fn corpus() {
             t.stopped
         );
         let m = &f["mutagen"];
-        // WMA's tags come later (plan phase 5).
-        if m.is_null() || !m["error"].is_null() || ext == "wma" {
+        if m.is_null() || !m["error"].is_null() {
             continue;
         }
         checked += 1;

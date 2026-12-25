@@ -1024,7 +1024,8 @@ Two changes from §5.4 and §6, both simpler:
 - **All tags are read by Blaze**, not only what FFmpeg misses: ID3v2.2 to 2.4 with chapters and their
   pictures, ID3v1, APEv2, Vorbis comments (FLAC, Ogg Vorbis, Opus, Speex, Ogg FLAC), FLAC pictures,
   iTunes' MP4 tags, RIFF INFO and AIFF's texts. So no bounded reader for FFmpeg's dictionaries is
-  needed. ASF, Matroska, MP4 and Ogg chapters are still to come (phase 5) or FFmpeg's.
+  needed. ASF's and Matroska's tags and covers came on 2026-12-25, the album's and the song's kept
+  apart. MP4, Matroska, Ogg and FLAC chapters are FFmpeg's.
 - **An ID3v2 tag is always hidden as a whole**, by giving it a version that doesn't exist: FFmpeg
   then skips it by its size in one seek (`id3v2.c`, `default:` in `id3v2_parse`). MP4 keeps
   everything but covers and what's over 1 MB, since FFmpeg takes the trimming from `iTunSMPB`.
