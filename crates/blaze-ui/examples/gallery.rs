@@ -160,6 +160,13 @@ impl Gallery {
             let _ = blaze_ui::icon_button(ui, p, blaze_ui::icon::Icon::Xmark, "Clear");
         });
 
+        blaze_ui::section_label(ui, p, "Key fields (Shortcuts editor)");
+        ui.horizontal(|ui| {
+            let _ = blaze_ui::key_field(ui, p, "Shift+Space", false);
+            let _ = blaze_ui::key_field(ui, p, "Num -", false);
+            let _ = blaze_ui::key_field(ui, p, "Add", true);
+        });
+
         blaze_ui::section_label(ui, p, "Tab bar (pivot)");
         blaze_ui::tab_bar(
             ui,

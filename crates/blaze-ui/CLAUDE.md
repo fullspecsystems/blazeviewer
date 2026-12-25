@@ -7,7 +7,7 @@ See the [shared guide](../../AGENTS.md) for UI conventions. Check `src/lib.rs` a
 - **Tokens:** `SPACE_1..6` (4px scale), `GAP` (**the** standard gap — between rows, between
   cards, and the dialog button gap/inset; one knob), `RADIUS_CONTROL`/`RADIUS_CARD`,
   `CONTROL_H` (32px — set once, kills "every control a different size"), `FIELD_MARGIN`,
-  `CARD_WRAP_WIDTH`, `PAGE_MARGIN`, `BUTTON_W`, `TAB_GAP`/`TAB_INDICATOR_*`,
+  `CARD_WRAP_WIDTH`, `PAGE_MARGIN`, `BUTTON_W`, `KEY_FIELD_W`, `TAB_GAP`/`TAB_INDICATOR_*`,
   `SLIDER_VALUE_W`, `SECTION_GAP`, and `Palette` (named color roles, light + dark).
 - **Accent API:** `BRAND_ACCENT` (#FF4915), `set_accent`/`accent()` (process-wide,
   lock-free), `ensure_legible` (fallback-to-brand guard), `text_on_accent`.
@@ -22,8 +22,9 @@ See the [shared guide](../../AGENTS.md) for UI conventions. Check `src/lib.rs` a
   `CARD_WRAP_WIDTH`), `toggle` / `toggle_with_label`, `page_title` / `section_label` (type ramp:
   page title 30 / section 17 — both semibold via the bundled Segoe UI Semibold face / card
   title 14.5 / description 12.5), `primary_button` / `secondary_button` / `danger_button` /
-  `placeholder_button`, `text_field`, `slider` / `slider_stepped` (stable-width value box +
-  solid-accent fill — no jitter), `tab_bar` (the Settings tabs), `progress_bar` (the
+  `key_field` (the Shortcuts editor's chord, or a dimmed Set/Add, all `KEY_FIELD_W` wide),
+  `text_field`, `slider` / `slider_stepped` (stable-width value box + solid-accent fill — no
+  jitter), `tab_bar` (the Settings tabs), `progress_bar` (the
   Loading/Scanning views), `icon_sized`, and `breadcrumb::breadcrumb` (the Thumbnails path bar,
   task #185: steps laid out from the end, an overflow list for the rest, roots shown but inert;
   the pure `first_shown` fit is unit-tested, and the click test drives it with real pointer

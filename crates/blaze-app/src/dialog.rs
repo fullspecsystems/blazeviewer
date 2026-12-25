@@ -3909,9 +3909,10 @@ fn chord_slot(ui: &mut egui::Ui, p: &pbui::Palette, kb: &mut KbEdit, action: Act
     // A bound slot shows its chord in the normal button style; an empty slot shows a dimmed
     // "Set"/"Add" placeholder (no ellipsis) so it reads as "nothing here yet, click to bind".
     let clicked = match kb.keymap.slot(action, slot) {
-        Some(c) => pbui::secondary_button(ui, &c.to_string()).clicked(),
-        None => pbui::placeholder_button(ui, p, if slot == 0 { "Set" } else { "Add" }).clicked(),
-    };
+        Some(c) => pbui::key_field(ui, p, &c.word_label(), false),
+        None => pbui::key_field(ui, p, if slot == 0 { "Set" } else { "Add" }, true),
+    }
+    .clicked();
     if clicked {
         *kb.capturing = Some((action, slot));
         *kb.note = None;

@@ -79,6 +79,9 @@ with any pre-release suffix carried only by the tag.
   whole GIF, and browsers still paste one frame. On Linux, Copy still takes the frame you see.
 - The blank window is tidier. The keys for Next and Previous sit at the bottom, under a
   Navigation heading.
+- On Windows and Linux, the key fields in Settings > Shortcuts are a little wider, so they line up.
+  Number pad keys show as "Num -" or "Num 7" rather than "NumpadSubtract" or "Numpad7", as on the
+  Mac, there and in the menus. Your saved shortcuts don't change.
 
 ### Fixed
 

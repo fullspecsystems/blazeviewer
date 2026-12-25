@@ -570,7 +570,7 @@ fn check_item(id: &str, label: &str) -> CheckMenuItem {
 fn shortcut_hint(keymap: &Keymap, action: Action, space_toggles_video: bool) -> String {
     keymap
         .menu_hint(action, space_toggles_video)
-        .map(|c| c.to_string())
+        .map(|c| c.word_label())
         .unwrap_or_default()
 }
 

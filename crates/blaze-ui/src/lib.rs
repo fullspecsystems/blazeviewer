@@ -148,6 +148,9 @@ pub const CONTROL_H: f32 = 32.0;
 pub const PAGE_MARGIN: f32 = 28.0;
 /// Standard dialog action-button width.
 pub const BUTTON_W: f32 = 96.0;
+/// Width of a Shortcuts editor [`key_field`]: fits the longer default chords (`Shift+Space`,
+/// `Shift+Right`, `Backspace`, `Shift+Delete`) so their column stays straight.
+pub const KEY_FIELD_W: f32 = 104.0;
 /// Gap between [`tab_bar`] labels. Deliberately roomy (a full [`SPACE_6`]) so a pivot
 /// reads as section navigation rather than a packed button group.
 pub const TAB_GAP: f32 = SPACE_6;
@@ -857,14 +860,17 @@ pub fn icon_button(
     resp
 }
 
-/// A [`secondary_button`] whose label is **dimmed** (the secondary text color) so it reads as
-/// a *placeholder* rather than a set value — e.g. the empty "Set" / "Add" chord slots in the
-/// shortcut editor. Same fill + hover/press as `secondary_button`; only the text is muted.
-pub fn placeholder_button(ui: &mut egui::Ui, p: &Palette, text: &str) -> egui::Response {
-    ui.add(
-        egui::Button::new(egui::RichText::new(text).color(p.text_secondary))
-            .min_size(egui::vec2(BUTTON_W, CONTROL_H)),
-    )
+/// One **key field** of the Shortcuts editor: a [`secondary_button`] [`KEY_FIELD_W`] wide
+/// showing a bound chord, or, with `placeholder`, a dimmed "Set" / "Add" that reads as
+/// "nothing here yet". Every field shares the width so the column lines up; a chord longer
+/// than that grows its own field rather than being cut off.
+pub fn key_field(ui: &mut egui::Ui, p: &Palette, text: &str, placeholder: bool) -> egui::Response {
+    let text = if placeholder {
+        egui::RichText::new(text).color(p.text_secondary)
+    } else {
+        egui::RichText::new(text)
+    };
+    ui.add(egui::Button::new(text).min_size(egui::vec2(KEY_FIELD_W, CONTROL_H)))
 }
 
 /// A **destructive** action button (e.g. Delete) — the themed [`danger`](Palette::danger)
@@ -1218,6 +1224,37 @@ mod tests {
         // than the card on light.
         assert!(dark.page.r() < dark.card.r());
         assert!(light.page.r() < light.card.r());
+    }
+
+    /// The longer default chords fit a key field, so the Shortcuts editor's column of fields
+    /// lines up (the owner saw Shift+Space widen its field and push the row's Add button left).
+    #[test]
+    fn the_longer_default_chords_fit_a_key_field() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        apply_style(&ctx, true);
+        let p = Palette::new(true);
+        let labels = [
+            "Shift+Space",
+            "Shift+Right",
+            "Backspace",
+            "Shift+Delete",
+            "Ctrl+Shift+A",
+            "Num -",
+            "Add",
+        ];
+        let mut widths = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for label in labels {
+                    let r = key_field(ui, &p, label, label == "Add");
+                    widths.push((label, r.rect.width()));
+                }
+            });
+        });
+        for (label, w) in widths {
+            assert_eq!(w, KEY_FIELD_W, "{label} is {w} wide");
+        }
     }
 
     #[test]

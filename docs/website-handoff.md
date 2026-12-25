@@ -6,6 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Wider key fields in Settings ▸ Shortcuts (Windows, Linux)**
+
+- The key fields are a little wider, so the column of keys and Add buttons lines up. Previous and Next Chapter
+  (Ctrl+Shift+Left and Right) and Export's Ctrl+Num Enter are still wider than the rest.
+- Number pad keys read **Num -**, **Num +**, **Num 7**, **Num Enter**, as they already did on the Mac, in Settings, the menus
+  and tooltips. The saved keymap keeps the full names, so nobody's shortcuts change.
+- Screenshot affected: `features/windows/shortcuts.webp`.
+
 **Unreleased · Rowan · Videos and Live Photos in slideshows (all platforms)**
 
 - **Settings ▸ General ▸ Play videos and Live Photos in slideshows**, under Slideshow interval, off by default. Off, everything goes by

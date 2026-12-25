@@ -73,7 +73,7 @@ impl KeyChord {
 
     /// The shortcut hint shown in the UI: on macOS its compact symbol notation
     /// ([`mac_symbol`](Self::mac_symbol) — e.g. `⇧ O`); elsewhere the spelled-out
-    /// [`Display`](fmt::Display) form (e.g. `Shift+O`), matching Windows habits.
+    /// [`word_label`](Self::word_label) (e.g. `Shift+O`), matching Windows habits.
     pub fn shortcut_label(&self) -> String {
         #[cfg(target_os = "macos")]
         {
@@ -81,8 +81,33 @@ impl KeyChord {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            self.to_string()
+            self.word_label()
         }
+    }
+
+    /// The spelled-out label the Windows and Linux shells show (`Shift+O`), with a number
+    /// pad key as `Num -` so the Shortcuts editor's key fields can share one width.
+    /// Display only: the saved keymap uses [`Display`](fmt::Display), which keeps
+    /// `NumpadSubtract`.
+    pub fn word_label(&self) -> String {
+        let key = numpad_label(self.code).unwrap_or(self.code.as_str());
+        format!("{}{key}", self.modifier_words())
+    }
+
+    /// The modifiers in canonical `Ctrl+Cmd+Alt+Shift+` order, each with its `+`.
+    fn modifier_words(&self) -> String {
+        let mut out = String::new();
+        for (on, word) in [
+            (self.ctrl, "Ctrl+"),
+            (self.logo, "Cmd+"),
+            (self.alt, "Alt+"),
+            (self.shift, "Shift+"),
+        ] {
+            if on {
+                out.push_str(word);
+            }
+        }
+        out
     }
 
     /// A compact, Apple-HIG-ordered **symbol** rendering — the `⌃⌥⇧⌘` modifiers (Control,
@@ -160,6 +185,16 @@ fn key_symbol(code: BlazeKey) -> &'static str {
         BlazeKey::Delete => "\u{2326}",      // ⌦ (erase-right; the forward-delete key)
         BlazeKey::Home => "\u{2196}",        // ↖
         BlazeKey::End => "\u{2198}",         // ↘
+        _ => numpad_label(code).unwrap_or(code.as_str()),
+    }
+}
+
+/// The short `Num x` name of a number pad key (`Num -`, `Num Enter`), or `None` for any
+/// other key. Display only, for every platform's labels: the config format and chord
+/// parsing always use the [`BlazeKey::as_str`] names (`NumpadSubtract`).
+fn numpad_label(code: BlazeKey) -> Option<&'static str> {
+    Some(match code {
+        BlazeKey::NumpadEnter => "Num Enter",
         BlazeKey::NumpadAdd => "Num +",
         BlazeKey::NumpadSubtract => "Num -",
         BlazeKey::NumpadMultiply => "Num *",
@@ -175,27 +210,15 @@ fn key_symbol(code: BlazeKey) -> &'static str {
         BlazeKey::Numpad7 => "Num 7",
         BlazeKey::Numpad8 => "Num 8",
         BlazeKey::Numpad9 => "Num 9",
-        _ => code.as_str(),
-    }
+        _ => return None,
+    })
 }
 
 impl fmt::Display for KeyChord {
     /// Canonical `Ctrl+Cmd+Alt+Shift+Key` order (so `Ctrl+Cmd+F` reads as written),
     /// e.g. `"Ctrl+S"`, `"Cmd+S"`, `"Shift+R"`, `"="`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.ctrl {
-            write!(f, "Ctrl+")?;
-        }
-        if self.logo {
-            write!(f, "Cmd+")?;
-        }
-        if self.alt {
-            write!(f, "Alt+")?;
-        }
-        if self.shift {
-            write!(f, "Shift+")?;
-        }
-        write!(f, "{}", self.code.as_str())
+        write!(f, "{}{}", self.modifier_words(), self.code.as_str())
     }
 }
 
@@ -1596,6 +1619,53 @@ mod tests {
         // Arrow keys render as glyphs; shortcut_label defers to mac_symbol on macOS.
         assert_eq!(p("Left").mac_symbol(), "\u{2190}");
         assert_eq!(p("Shift+O").shortcut_label(), "\u{21e7}\u{2009}O");
+    }
+
+    /// Every number pad key shows as a short `Num x` label (the owner's request: "NumpadSubtract"
+    /// was far wider than the Shortcuts editor's key fields), but saves and reloads under
+    /// its full name, so an existing keymap.toml still means the same keys.
+    #[test]
+    fn number_pad_keys_show_short_and_save_in_full() {
+        let p = |s: &str| KeyChord::parse(s).unwrap();
+        assert_eq!(p("NumpadSubtract").word_label(), "Num -");
+        assert_eq!(p("Ctrl+NumpadAdd").word_label(), "Ctrl+Num +");
+        assert_eq!(p("NumpadEnter").word_label(), "Num Enter");
+        assert_eq!(p("Shift+Space").word_label(), "Shift+Space");
+        use BlazeKey::*;
+        let pad = [
+            NumpadEnter,
+            NumpadAdd,
+            NumpadSubtract,
+            NumpadMultiply,
+            NumpadDivide,
+            NumpadDecimal,
+            Numpad0,
+            Numpad1,
+            Numpad2,
+            Numpad3,
+            Numpad4,
+            Numpad5,
+            Numpad6,
+            Numpad7,
+            Numpad8,
+            Numpad9,
+        ];
+        for code in pad {
+            let chord = KeyChord {
+                code,
+                ctrl: false,
+                shift: false,
+                alt: false,
+                logo: false,
+            };
+            let label = chord.word_label();
+            assert!(label.starts_with("Num ") && label.len() <= 9, "{label}");
+            assert_eq!(chord.to_string(), code.as_str(), "saved in full");
+        }
+        // The others still parse back from what is saved.
+        for name in ["NumpadSubtract", "Ctrl+NumpadAdd", "NumpadEnter"] {
+            assert_eq!(p(name).to_string(), name);
+        }
     }
 
     #[test]

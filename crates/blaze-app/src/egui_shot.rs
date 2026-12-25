@@ -129,7 +129,15 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
             (dw * f64::from(ppp)).round() as u32,
             (dh * f64::from(ppp)).round() as u32,
         ),
-        None => (1120u32, h),
+        // `PB_SHOT_W` (points) checks a narrower window than the default 560.
+        None => {
+            let pts = std::env::var("PB_SHOT_W")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(560.0)
+                .clamp(200.0, 4000.0);
+            ((pts * ppp).round() as u32, h)
+        }
     };
 
     let instance = wgpu::Instance::default();
