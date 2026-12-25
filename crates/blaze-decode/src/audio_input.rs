@@ -8,7 +8,11 @@ use std::sync::Arc;
 
 /// A track to play: a file on disk, or an archive's entry in memory.
 #[derive(Clone, PartialEq, Eq)]
-pub struct AudioInput(From);
+pub struct AudioInput {
+    from: From,
+    /// Only these bytes of it: one of several songs in an Ogg file.
+    part: Option<(u64, u64)>,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum From {
@@ -25,17 +29,33 @@ impl std::fmt::Debug for AudioInput {
 impl AudioInput {
     /// A track on disk.
     pub fn file(path: impl Into<PathBuf>) -> AudioInput {
-        AudioInput(From::Disk(path.into()))
+        AudioInput {
+            from: From::Disk(path.into()),
+            part: None,
+        }
     }
 
     /// A track in an archive, unpacked. `name` is the entry's.
     pub fn memory(bytes: Arc<Vec<u8>>, name: &str) -> AudioInput {
-        AudioInput(From::Memory(bytes, name.into()))
+        AudioInput {
+            from: From::Memory(bytes, name.into()),
+            part: None,
+        }
+    }
+
+    /// The bytes from `from` to `to`, as if they were a file of their own.
+    #[cfg(feature = "ffprobe")]
+    pub(crate) fn part(&self, from: u64, to: u64) -> AudioInput {
+        let base = self.part.map_or(0, |p| p.0);
+        AudioInput {
+            from: self.from.clone(),
+            part: Some((base + from, base + to.max(from))),
+        }
     }
 
     /// The file name, for messages and as the format hint.
     pub fn display_name(&self) -> String {
-        let path = match &self.0 {
+        let path = match &self.from {
             From::Disk(path) => path.as_path(),
             From::Memory(_, name) => Path::new(name),
         };
@@ -45,8 +65,8 @@ impl AudioInput {
 
     /// Where it is, for the restricted reader alone.
     #[cfg(feature = "ffprobe")]
-    pub(crate) fn from(&self) -> &From {
-        &self.0
+    pub(crate) fn from(&self) -> (&From, Option<(u64, u64)>) {
+        (&self.from, self.part)
     }
 }
 

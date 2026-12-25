@@ -149,7 +149,13 @@ fn of(v: String) -> String {
 fn rate(f: &AudioFacts) -> Option<String> {
     let kilohertz = f64::from(f.rate) / 1000.0;
     let bits = f.bits.map(|b| format!(", {b}-bit")).unwrap_or_default();
-    (f.rate > 0).then(|| format!("{kilohertz} kHz{bits}"))
+    let megahertz = f.rate >= 1_000_000; // DSD
+    let (n, unit) = if megahertz {
+        (kilohertz / 1000.0, "MHz")
+    } else {
+        (kilohertz, "kHz")
+    };
+    (f.rate > 0).then(|| format!("{n} {unit}{bits}"))
 }
 
 fn channels(f: &AudioFacts) -> Option<String> {

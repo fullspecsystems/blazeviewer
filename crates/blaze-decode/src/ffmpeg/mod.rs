@@ -76,6 +76,8 @@ pub mod identify;
 #[cfg(feature = "ffprobe")]
 pub mod ogg_guard;
 #[cfg(feature = "ffprobe")]
+pub(crate) mod ogg_links;
+#[cfg(feature = "ffprobe")]
 pub mod restricted;
 pub mod tracks;
 

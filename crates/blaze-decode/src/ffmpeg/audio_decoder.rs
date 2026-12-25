@@ -230,6 +230,9 @@ pub struct FfAudioDecoder {
     facts: Option<crate::audio_input::AudioFacts>,
     /// For an Ogg track, the page guard's verdict (ended early: the rest can't be shown).
     ogg: Option<std::sync::Arc<super::ogg_guard::OggStatus>>,
+    /// For an Ogg file with several songs in a row. The rest of this is the one that's playing.
+    #[cfg(feature = "ffprobe")]
+    chain: Option<Box<super::ogg_links::Chain>>,
 }
 
 // SAFETY: the decoder is a single-owner value used strictly through `&mut self`
@@ -307,6 +310,33 @@ impl FfAudioDecoder {
         input: &crate::audio_input::AudioInput,
         max_channels: u16,
     ) -> Result<Self, super::restricted::RestrictedError> {
+        use super::ogg_links::{links, Chain};
+        let me = Self::open_song(input, max_channels)?;
+        let Some(songs) = me.ogg.as_ref().and_then(|_| links(input, None)) else {
+            return Ok(me);
+        };
+        let mut me = Self::open_song(&songs.all[0].input, max_channels)?;
+        me.facts = Some(songs.facts);
+        me.chain = Some(Box::new(Chain {
+            links: songs.all,
+            now: 0,
+            rate: me.rate,
+            channels: me.out_channels,
+            mask: me.layout_mask,
+            to: None,
+            cancel: None,
+            max_channels,
+            done: false,
+            early: songs.cut,
+        }));
+        Ok(me)
+    }
+
+    #[cfg(feature = "ffprobe")]
+    fn open_song(
+        input: &crate::audio_input::AudioInput,
+        max_channels: u16,
+    ) -> Result<Self, super::restricted::RestrictedError> {
         use super::restricted::{open_restricted_streams, Purpose, RestrictedError};
         let opened = open_restricted_streams(input, Purpose::Playback, None)?;
         let ogg = opened.ogg.clone();
@@ -326,6 +356,10 @@ impl FfAudioDecoder {
     /// Whether an Ogg track stopped early because its pages would make FFmpeg hold too much:
     /// "the rest of this file can't be shown" (audio plan §5.4).
     pub fn ended_early(&self) -> bool {
+        #[cfg(feature = "ffprobe")]
+        if self.chain.as_ref().is_some_and(|c| c.early) {
+            return true;
+        }
         self.ogg.as_ref().is_some_and(|s| s.ended())
     }
 
@@ -444,6 +478,8 @@ impl FfAudioDecoder {
             discard_until: None,
             facts: None,
             ogg: None,
+            #[cfg(feature = "ffprobe")]
+            chain: None,
         })
     }
 
@@ -457,6 +493,10 @@ impl FfAudioDecoder {
     /// network read aborts inside libav instead of holding the queue for the full
     /// op-deadline. No-op-safe to skip (the watchdog is the fallback).
     pub fn arm_cancel(&mut self, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        #[cfg(feature = "ffprobe")]
+        if let Some(chain) = &mut self.chain {
+            chain.cancel = Some(cancel.clone());
+        }
         self.input.set_cancel(cancel);
     }
 
@@ -478,11 +518,19 @@ impl FfAudioDecoder {
     /// `WAVEFORMATEXTENSIBLE` sink declares so >2-channel audio is unambiguous.
     /// `None` when the container never named its layout.
     pub fn layout_mask(&self) -> Option<u64> {
+        #[cfg(feature = "ffprobe")]
+        if let Some(chain) = &self.chain {
+            return chain.mask;
+        }
         self.layout_mask
     }
 
     /// Native sample rate — the sinks hand this to the device layer verbatim.
     pub fn rate(&self) -> u32 {
+        #[cfg(feature = "ffprobe")]
+        if let Some(chain) = &self.chain {
+            return chain.rate;
+        }
         self.rate
     }
     /// Emitted channel count (the interleaved stride of [`read`](Self::read)'s
@@ -491,10 +539,22 @@ impl FfAudioDecoder {
     /// sinks must size buffers by what leaves this decoder, not the source.
     #[allow(clippy::misnamed_getters)]
     pub fn channels(&self) -> u16 {
+        #[cfg(feature = "ffprobe")]
+        if let Some(chain) = &self.chain {
+            return chain.channels;
+        }
         self.out_channels
     }
     /// The stream is fully drained — an empty [`read`](Self::read) is final.
     pub fn at_eof(&self) -> bool {
+        #[cfg(feature = "ffprobe")]
+        if let Some(chain) = &self.chain {
+            return chain.done;
+        }
+        self.drained()
+    }
+
+    fn drained(&self) -> bool {
         self.at_eof && self.pending.is_empty()
     }
 
@@ -503,6 +563,80 @@ impl FfAudioDecoder {
     /// input by the interrupt watchdog + a packet budget; a watchdog abort surfaces
     /// as [`AudioError::Interrupted`] (transient — the caller may retry).
     pub fn read(&mut self, max_frames: usize) -> Result<Vec<f32>, AudioError> {
+        #[cfg(feature = "ffprobe")]
+        if let Some(mut chain) = self.chain.take() {
+            let result = self.read_chain(&mut chain, max_frames);
+            self.chain = Some(chain);
+            return result;
+        }
+        self.read_song(max_frames)
+    }
+
+    #[cfg(feature = "ffprobe")]
+    fn read_chain(
+        &mut self,
+        chain: &mut super::ogg_links::Chain,
+        max_frames: usize,
+    ) -> Result<Vec<f32>, AudioError> {
+        while !chain.done {
+            let ask = chain.to.as_ref().map(|c| c.input_frames(max_frames));
+            let got = self.read_song(ask.unwrap_or(max_frames))?;
+            let ended = got.is_empty() && self.drained();
+            let out = match &mut chain.to {
+                Some(to) => to
+                    .run((!ended).then_some(&got))
+                    .map_err(AudioError::Fatal)?,
+                None => got,
+            };
+            if !out.is_empty() {
+                return Ok(out);
+            }
+            if ended {
+                match chain.now + 1 {
+                    next if next < chain.links.len() => self.enter(chain, next)?,
+                    _ => chain.done = true,
+                }
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    /// Go to the beginning of another song. What comes out stays as it was.
+    #[cfg(feature = "ffprobe")]
+    fn enter(&mut self, chain: &mut super::ogg_links::Chain, to: usize) -> Result<(), AudioError> {
+        let open = Self::open_song(&chain.links[to].input, chain.max_channels);
+        let mut song = open.map_err(|e| AudioError::Fatal(e.to_string()))?;
+        if let Some(cancel) = &chain.cancel {
+            song.input.set_cancel(cancel.clone());
+        }
+        chain.early |= self.ogg.as_ref().is_some_and(|s| s.ended());
+        let (from, out) = ((song.rate, song.out_channels), (chain.rate, chain.channels));
+        chain.to = (from != out)
+            .then(|| super::ogg_links::Converter::new(from, out))
+            .transpose()
+            .map_err(AudioError::Fatal)?;
+        song.facts = self.facts.take();
+        *self = song;
+        (chain.now, chain.done) = (to, false);
+        Ok(())
+    }
+
+    #[cfg(feature = "ffprobe")]
+    fn seek_chain(
+        &mut self,
+        chain: &mut super::ogg_links::Chain,
+        to: Duration,
+    ) -> Result<Duration, AudioError> {
+        let before = chain.links.partition_point(|l| l.start <= to);
+        self.enter(chain, before.saturating_sub(1))?;
+        let within = to.saturating_sub(chain.links[chain.now].start);
+        if !within.is_zero() {
+            self.seek_song(within)?;
+        }
+        Ok(to)
+    }
+
+    fn read_song(&mut self, max_frames: usize) -> Result<Vec<f32>, AudioError> {
         self.input.set_op_deadline(Some(OP_DEADLINE));
         let r = self.read_inner(max_frames);
         self.input.set_op_deadline(None);
@@ -616,6 +750,16 @@ impl FfAudioDecoder {
     /// position (the sink's new clock epoch — audio frames are ~20 ms, so the
     /// landing is within one frame of it).
     pub fn seek(&mut self, to: Duration) -> Result<Duration, AudioError> {
+        #[cfg(feature = "ffprobe")]
+        if let Some(mut chain) = self.chain.take() {
+            let result = self.seek_chain(&mut chain, to);
+            self.chain = Some(chain);
+            return result;
+        }
+        self.seek_song(to)
+    }
+
+    fn seek_song(&mut self, to: Duration) -> Result<Duration, AudioError> {
         let base = self.origin.or(self.start_time).unwrap_or(0);
         // A seek BEFORE the first read (a resume, or the re-position after a track
         // switch) must pin the media-zero base NOW: otherwise `anchor_origin` later
@@ -661,6 +805,14 @@ impl FfAudioDecoder {
     /// Normalized media position of the NEXT sample [`read`](Self::read) will
     /// return — the sink anchors its played-position clock here after open/seek.
     pub fn position(&self) -> Duration {
+        #[cfg(feature = "ffprobe")]
+        if let Some(chain) = &self.chain {
+            return chain.links[chain.now].start + self.position_in_song();
+        }
+        self.position_in_song()
+    }
+
+    fn position_in_song(&self) -> Duration {
         let base = self.origin.or(self.start_time).unwrap_or(0);
         let units = self.pending_pts.saturating_sub(base).max(0);
         let (num, den) = self.time_base;

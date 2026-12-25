@@ -22,13 +22,28 @@ pub fn audio_facts(
     input: &AudioInput,
     cancel: Option<&AtomicBool>,
 ) -> Result<AudioFacts, RestrictedError> {
-    let mut opened = open_restricted_streams(input, DETAILS, cancel)?;
+    let (facts, ogg) = of_one(input, DETAILS, cancel)?;
+    let links = ogg
+        .then(|| super::ogg_links::links(input, cancel))
+        .flatten();
+    Ok(links.map_or(facts, |l| l.facts))
+}
+
+/// The same without looking for more songs behind the first, and whether there can be any: in an Ogg
+/// file.
+pub(crate) fn of_one(
+    input: &AudioInput,
+    purpose: Purpose,
+    cancel: Option<&AtomicBool>,
+) -> Result<(AudioFacts, bool), RestrictedError> {
+    let mut opened = open_restricted_streams(input, purpose, cancel)?;
     let index = super::audio_decoder::select_audio_stream(opened.input.ctx(), None)
         .map(|(i, _)| i)
         .ok_or_else(|| {
             RestrictedError::Unreadable(format!("{}: no audio track", input.display_name()))
         })?;
-    Ok(read(&mut opened.input, index, opened.format))
+    let facts = read(&mut opened.input, index, opened.format);
+    Ok((facts, opened.content == blaze_tags::Format::Ogg))
 }
 
 /// The display name for a codec.
@@ -61,6 +76,8 @@ fn codec_name(id: ff::codec::Id) -> String {
         PCM_ALAW => "A-law",
         PCM_MULAW => "µ-law",
         GSM | GSM_MS => "GSM",
+        AMR_NB | AMR_WB => "AMR",
+        DSD_LSBF | DSD_MSBF | DSD_LSBF_PLANAR | DSD_MSBF_PLANAR | DST => "DSD",
         _ => {
             let raw = format!("{id:?}");
             return if raw.starts_with("PCM_") {
@@ -125,8 +142,14 @@ pub(super) fn read(input: &mut FfInput<'_>, index: usize, _format: &str) -> Audi
         .find(|&b| b > 0)
         .map(|b| b as u64);
     use ff::codec::Id::*;
+    let format = codec_name(id);
+    // FFmpeg counts eight of DSD's bits as one sample.
+    let (rate, bits) = match format.as_str() {
+        "DSD" => (rate.saturating_mul(8), Some(1)),
+        _ => (rate, bits),
+    };
     AudioFacts {
-        format: codec_name(id),
+        format,
         rate,
         bits,
         channels,

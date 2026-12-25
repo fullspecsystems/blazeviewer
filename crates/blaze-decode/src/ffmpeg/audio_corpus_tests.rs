@@ -12,17 +12,9 @@ use serde_json::Value;
 
 /// Files that don't play, and why. When one of them does, it has to leave this list.
 const NOT_PLAYED: &[(&str, &str)] = &[
-    (
-        "lossy/mp3_in.avi",
-        "a video's container, which has to be identified first",
-    ),
     ("obscure/adpcm_g722.g722", "not a file type of Blaze's"),
     ("obscure/codec2_3200.c2", "not a file type of Blaze's"),
     ("obscure/realaudio_14k4.ra", "not a file type of Blaze's"),
-    (
-        "tags/ogg_chained.ogg",
-        "FFmpeg stops at the second song (plan §8.3)",
-    ),
 ];
 
 /// How a file came out.
@@ -144,4 +136,44 @@ fn corpus_expectations() {
     }
     assert!(lines.len() > 100);
     assert!(wrong.is_empty());
+}
+
+/// A chain of songs on one timeline: 6 s at 44.1 kHz, then 6 s at 48 kHz.
+#[test]
+#[ignore = "needs the audio corpus"]
+fn corpus_chained_songs() {
+    let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
+    let input = AudioInput::file(Path::new(&root).join("tags/ogg_chained.ogg"));
+    let facts = crate::audio_facts(&input, None).unwrap();
+    let marks: Vec<_> = facts.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(marks, ["First link", "Second link"]);
+    let at = facts.chapters[1].start.as_secs_f64();
+    assert!((at - 6.0).abs() < 0.03, "{at}");
+    let whole = facts.duration.unwrap().as_secs_f64();
+    assert!((whole - 12.0).abs() < 0.06, "{whole}");
+
+    let mut song = FfAudioDecoder::open_audio(&input, 2).unwrap();
+    assert_eq!(song.facts(), Some(&facts));
+    let all = |song: &mut FfAudioDecoder| {
+        let mut frames = 0;
+        while !song.at_eof() {
+            let got = song.read(4800).unwrap().len() / 2;
+            assert!(got <= 4800);
+            frames += got;
+        }
+        frames as f64 / 44_100.0
+    };
+    assert_eq!((song.rate(), song.channels()), (44_100, 2));
+    let played = all(&mut song);
+    assert!((played - whole).abs() < 0.03, "{played} of {whole} s");
+    // Into the second, back into the first, and to the boundary itself.
+    for to in [9.0, 3.0, at, 0.0, 11.5] {
+        song.seek(Duration::from_secs_f64(to)).unwrap();
+        assert!(!song.at_eof());
+        song.read(441).unwrap();
+        let here = song.position().as_secs_f64();
+        assert!((here - to).abs() < 0.04, "{here}, not {to}");
+        let rest = all(&mut song);
+        assert!((rest + to - whole).abs() < 0.06, "{rest} s from {to}");
+    }
 }

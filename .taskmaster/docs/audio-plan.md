@@ -999,9 +999,22 @@ the output isn't.
   titles beats a FLAC's own block, which has none. Opening a `.cue` itself is for later, with playlists.
 - **Every file of the corpus with the FFmpeg we ship on the Mac** (8.1.4): `corpus_expectations`
   (`blaze-decode/src/ffmpeg/audio_corpus_tests.rs`) compares samples, rate, channels and, for `broken/`,
-  the outcome with the manifest. 170 of 175 are as expected. The others are listed in the test with the
-  reason: MP3 in AVI, G.722, Codec 2, RealAudio and the chained Ogg. DSF, DFF and CAF are new: their
+  the outcome with the manifest. 172 of 175 are as expected. The others are listed in the test with the
+  reason: G.722, Codec 2 and RealAudio aren't file types of ours. DSF, DFF and CAF are new: their
   tags are read, and hidden from FFmpeg (`blaze-tags/src/wide.rs`).
+- **Several songs in one Ogg file** (§8.3; `blaze-decode/src/ffmpeg/ogg_links.rs`): `AudioInput::part` makes
+  a stretch of a file look like a file of its own. The first and last page say whether there's more than
+  one song, and halving finds where each begins. They become chapters with their titles (and artists, when
+  those differ) on one timeline. The decoder opens one after the other and brings each to the first one's
+  rate and channels, so no sink changes. Seeks go to any of them.
+- **AVI** may be opened on the restricted input (`blaze-tags/src/avi.rs`): only the header chunks playing
+  needs are shown. FFmpeg takes any unknown chunk over 1 MB in the header for the film, `JUNK` as well, so
+  hidden ones are called `idx1`. `VideoContainer::ambiguous` still leaves AVI out: Ember's next step.
+- **A seek to the very end** used to hang in "Seeking" for good: the engine only says "ended" there.
+- **The Mac's sound engine rests** 3 s after a pause or the end. While it runs, even silent, macOS doesn't
+  go to sleep. True for films with FFmpeg's sound, too.
+- **Homebrew's FFmpeg 9** decodes `tags/m4a_itunes_full.m4a` 64 samples shorter than the manifest's
+  range. The pinned 8.1.4 doesn't. Look at it before moving the pin.
 - **Not yet:** chapter pictures in an MP4's video track.
 - The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 

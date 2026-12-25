@@ -63,8 +63,7 @@ impl std::fmt::Display for RestrictedError {
 impl std::error::Error for RestrictedError {}
 
 /// The demuxers the restricted input opens (first name of `AVInputFormat::name`), with what
-/// `blaze_tags` must have found the content to be. Containers it can't yet mask are left out
-/// until it can: CAF, DSF and DSDIFF (their art and ID3 chunks).
+/// `blaze_tags` must have found the content to be: it knows what to hide in each.
 const ALLOWED: &[(&str, blaze_tags::Format)] = {
     use blaze_tags::Format::*;
     &[
@@ -100,6 +99,7 @@ const ALLOWED: &[(&str, blaze_tags::Format)] = {
         ("dsf", Dsf),
         ("iff", Dff),
         ("caf", Caf),
+        ("avi", Avi),
     ]
 };
 
@@ -172,10 +172,12 @@ impl Counter {
     }
 }
 
-/// The file on disk, counted, with an optional byte limit.
-struct FileBytes {
+/// The file on disk, or a part of it, counted, with an optional byte limit.
+pub(crate) struct FileBytes {
     file: Bytes,
-    len: u64,
+    /// Where the part begins.
+    base: u64,
+    pub(crate) len: u64,
     limit: u64,
     count: Arc<Counter>,
 }
@@ -186,7 +188,11 @@ enum Bytes {
 }
 
 impl FileBytes {
-    fn open(from: &From, limit: u64, count: Arc<Counter>) -> std::io::Result<FileBytes> {
+    pub(crate) fn open(
+        (from, part): (&From, Option<(u64, u64)>),
+        limit: u64,
+        count: Arc<Counter>,
+    ) -> std::io::Result<FileBytes> {
         let (file, len) = match from {
             From::Disk(path) => {
                 let file = std::fs::File::open(path)?;
@@ -195,9 +201,11 @@ impl FileBytes {
             }
             From::Memory(bytes, _) => (Bytes::Memory(bytes.clone()), bytes.len() as u64),
         };
+        let (base, end) = part.unwrap_or((0, len));
         Ok(FileBytes {
             file,
-            len,
+            base,
+            len: end.min(len).saturating_sub(base),
             limit,
             count,
         })
@@ -217,7 +225,9 @@ impl ByteSource for FileBytes {
                 "read more than its budget",
             ));
         }
-        let want = (buf.len() as u64).min(left) as usize;
+        let rest = self.len.saturating_sub(at);
+        let want = (buf.len() as u64).min(left).min(rest) as usize;
+        let at = at + self.base;
         let n = match &self.file {
             Bytes::Disk(file) => positioned_read(file, &mut buf[..want], at)?,
             Bytes::Memory(all) => {
@@ -231,6 +241,24 @@ impl ByteSource for FileBytes {
         self.count.add(at, n);
         Ok(n)
     }
+}
+
+pub(crate) fn read_at(file: &mut FileBytes, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+    file.read_at(at, buf)
+}
+
+/// What a part of a file says about itself.
+pub(crate) fn tags(
+    input: &AudioInput,
+    until: Instant,
+    cancel: Option<&AtomicBool>,
+) -> std::io::Result<blaze_tags::Tags> {
+    let mut src = FileBytes::open(input.from(), WALK_BYTES, Default::default())?;
+    Ok(blaze_tags::tags(&mut Walk {
+        src: &mut src,
+        until,
+        cancel,
+    }))
 }
 
 #[cfg(windows)]

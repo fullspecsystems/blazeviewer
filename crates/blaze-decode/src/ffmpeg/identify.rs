@@ -148,6 +148,7 @@ mod tests {
             "color_vp9.webm",
             "tone_vp9_opus.webm",
             "rotated90.mp4",
+            "fields-bff.avi",
         ] {
             assert_eq!(
                 identify(&fixture(f), None).identity,
@@ -201,7 +202,7 @@ mod tests {
     /// Containers the restricted input doesn't open stay videos: no evidence, no audio.
     #[test]
     fn what_the_restricted_input_refuses_is_inconclusive() {
-        for f in ["fields-bff.avi", "fields.mpg", "disc-still.m2ts"] {
+        for f in ["fields.mpg", "disc-still.m2ts"] {
             assert_eq!(
                 identify(&fixture(f), None).identity,
                 Identity::Inconclusive,
