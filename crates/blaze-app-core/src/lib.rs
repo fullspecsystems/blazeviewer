@@ -154,6 +154,7 @@ pub mod undo;
 // Sharp zoom for vector pictures (task #169.5).
 /// How loud a song is over its length (task #179).
 pub mod chapter_art;
+pub mod cue_sheet;
 pub mod scad_watch;
 pub mod song_file;
 /// What Details says about an audio file (task #179).

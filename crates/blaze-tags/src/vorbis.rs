@@ -102,6 +102,7 @@ fn comments(cur: &mut Cur, at: u64, len: u64, out: &mut Tags) -> Res<()> {
             "composer" => Field::Composer,
             "description" | "comment" => Field::Comment,
             "lyrics" | "unsyncedlyrics" => Field::Lyrics,
+            "cuesheet" => Field::CueSheet,
             "tracktotal" | "totaltracks" => {
                 tracks = Some(text::utf8(&cur.text(from, len)?));
                 continue;

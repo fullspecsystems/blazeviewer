@@ -108,6 +108,7 @@ fn one(cur: &mut Cur, key: &str, at: u64, len: u64, out: &mut Tags) -> Res<()> {
         "composer" => Field::Composer,
         "comment" => Field::Comment,
         "lyrics" => Field::Lyrics,
+        "cuesheet" => Field::CueSheet,
         _ => match id3::gain(key) {
             Some(field) => field,
             None => return Ok(()),

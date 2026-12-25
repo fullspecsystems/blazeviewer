@@ -8,6 +8,7 @@ use blaze_decode::chapters::{self, Chapter};
 use blaze_decode::SongCard;
 use blaze_tags::{Field, Tags};
 
+use crate::cue_sheet;
 use crate::panels::DetailRow;
 use crate::song_file::SongFile;
 use crate::video::format_video_duration;
@@ -26,16 +27,19 @@ pub struct Track {
 }
 
 impl Track {
+    /// `beside` reads the list of tracks in the song's folder, if that's worth a look.
     pub fn new(
         tags: &Tags,
         shown: &AudioFacts,
         facts: Option<AudioFacts>,
+        beside: impl FnOnce() -> Vec<Chapter>,
         generation: u64,
     ) -> Self {
         let own = tags.chapters.iter().filter(|c| c.picture.is_some());
+        let chapters = marks(tags, facts.as_ref(), beside);
         Track {
-            rows: rows(tags, Some(shown)),
-            chapters: marks(tags, facts.as_ref()).into(),
+            rows: rows(tags, Some(shown), &chapters),
+            chapters: chapters.into(),
             pictured: own.map(|c| Duration::from_millis(c.start_ms)).collect(),
             facts,
             generation,
@@ -43,16 +47,32 @@ impl Track {
     }
 }
 
-/// Its chapters: the tags', which can have pictures, or what the container says.
-fn marks(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<Chapter> {
+/// Its chapters: the tags', which can have pictures, what the container says, or the tracks of a CD in
+/// one file. A FLAC's own list of those has no titles, so one with titles is better.
+fn marks(
+    tags: &Tags,
+    facts: Option<&AudioFacts>,
+    beside: impl FnOnce() -> Vec<Chapter>,
+) -> Vec<Chapter> {
     let one = |c: &blaze_tags::Chapter| {
         let title = c.title.as_deref().unwrap_or_default();
         Chapter::new(Duration::from_millis(c.start_ms), title)
     };
-    let mut marks: Vec<Chapter> = tags.chapters.iter().map(one).collect();
-    if marks.is_empty() {
-        marks = facts.map(|f| f.chapters.clone()).unwrap_or_default();
+    let titled = |marks: &Vec<Chapter>| marks.iter().any(|m| !m.title.is_empty());
+    let mut lists = vec![
+        tags.chapters.iter().map(one).collect(),
+        facts.map(|f| f.chapters.clone()).unwrap_or_default(),
+        tags.get(Field::CueSheet)
+            .next()
+            .map(cue_sheet::inside)
+            .unwrap_or_default(),
+    ];
+    if !lists.iter().any(titled) {
+        lists.push(beside());
     }
+    let best = lists.iter().position(titled);
+    let best = best.or(lists.iter().position(|l| !l.is_empty()));
+    let mut marks = best.map(|i| lists.swap_remove(i)).unwrap_or_default();
     // An estimated end is no reason to leave one out.
     let end = facts.filter(|f| !f.estimated).and_then(|f| f.duration);
     chapters::normalize(&mut marks, end);
@@ -150,12 +170,12 @@ pub fn length(facts: &AudioFacts) -> Option<String> {
     Some(format!("{about}{length}"))
 }
 
-pub fn rows(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<DetailRow> {
+pub fn rows(tags: &Tags, facts: Option<&AudioFacts>, chapters: &[Chapter]) -> Vec<DetailRow> {
     let mut out = Vec::new();
     section(&mut out, "Track", track(tags));
     section(&mut out, "Audio", audio(tags, facts));
     section(&mut out, "Pictures", pictures(tags));
-    section(&mut out, "Chapters", chapter_rows(&marks(tags, facts)));
+    section(&mut out, "Chapters", chapter_rows(chapters));
     section(&mut out, "Tags", {
         let mut found = tags.found.clone();
         found.dedup();
@@ -334,7 +354,8 @@ mod tests {
             duration: Some(Duration::from_secs(252)),
             ..Default::default()
         };
-        let rows = rows(&blaze_tags::tags(&mut &file[..]), Some(&facts));
+        let tags = blaze_tags::tags(&mut &file[..]);
+        let rows = rows(&tags, Some(&facts), &marks(&tags, Some(&facts), Vec::new));
         assert_eq!(
             text(&rows),
             [
@@ -415,7 +436,7 @@ mod tests {
 
     #[test]
     fn only_what_is_known() {
-        assert!(rows(&Tags::default(), None).is_empty());
+        assert!(rows(&Tags::default(), None, &[]).is_empty());
         let facts = AudioFacts {
             format: "MP3".into(),
             rate: 44_100,
@@ -427,7 +448,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            text(&rows(&Tags::default(), Some(&facts))),
+            text(&rows(&Tags::default(), Some(&facts), &[])),
             [
                 "# Audio",
                 "Format: MP3",

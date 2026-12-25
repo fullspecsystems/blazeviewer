@@ -79,7 +79,9 @@ fn track(
             format: container.into(),
             ..Default::default()
         });
-    crate::track_details::Track::new(&tags.unwrap_or_default(), &shown, facts, generation)
+    let tags = tags.unwrap_or_default();
+    let beside = || crate::cue_sheet::beside(song);
+    crate::track_details::Track::new(&tags, &shown, facts, beside, generation)
 }
 
 /// Spawn the probe for `item`, returning the handle to poll. The worker owns an `Arc` of
@@ -719,7 +721,10 @@ mod song_tests {
             } else {
                 0
             };
-            let right = track.chapters.len() as u64 == count
+            // The CD image's titles are in the `.cue` file beside it.
+            let titled = track.chapters.iter().all(|c| !c.title.is_empty());
+            let right = titled
+                && track.chapters.len() as u64 == count
                 && starts.iter().zip(track.chapters.iter()).all(close)
                 && track.pictured.len() as u64 == pictures;
             if !right {

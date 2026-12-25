@@ -56,6 +56,15 @@ impl<'a> SongFile<'a> {
         }
     }
 
+    /// The names of the files in its folder.
+    pub fn siblings(&self) -> Vec<String> {
+        self.source.sibling_names(self.item)
+    }
+
+    pub fn sibling(&self, name: &str) -> Option<Vec<u8>> {
+        self.source.sibling_bytes(self.item, name).ok()
+    }
+
     /// Whether it's on a disk of this computer. Asks the system, so only on a worker.
     pub fn is_local(&self) -> bool {
         let file = self.path().or(self.source.container());

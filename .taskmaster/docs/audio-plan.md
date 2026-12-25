@@ -992,6 +992,11 @@ the output isn't.
   is on a disk of this computer, and over a network only playing does. The player gets it from memory
   (`AudioInput::memory`), and in a ZIP everybody shares one copy (`ZipSource::shared_bytes`). Simpler
   than §5.2: no reading from the middle of stored entries.
+- **Cue sheets** (`cue_sheet.rs`; JD, 2026-12-25: "I used to rip a lot of CDs as a single WAV file,
+  compress that to FLAC, and then have a [cue sheet] that kept the original structure of the CD"): the
+  tracks become chapters. From `Album.cue` or `Album.flac.cue` beside `Album.flac`, another `.cue` in the
+  folder that names the file, or a `CUESHEET` tag. The name in it may still be the WAV's. A list with
+  titles beats a FLAC's own block, which has none. Opening a `.cue` itself is for later, with playlists.
 - **Not yet:** chapter pictures in an MP4's video track.
 - The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 

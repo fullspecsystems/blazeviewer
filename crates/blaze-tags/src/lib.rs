@@ -99,6 +99,8 @@ pub enum Field {
     Composer,
     Comment,
     Lyrics,
+    /// The list of tracks of a CD that's in one file, as in a `.cue` file.
+    CueSheet,
     TrackGain,
     AlbumGain,
 }
