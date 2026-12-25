@@ -82,6 +82,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows, deleting `x.jpg` and then `x.jpg.jpg` from one folder in the same second, with file
+  extensions shown, no longer lets Undo bring back the first file under the second's name. When the
+  Recycle Bin can't tell them apart, there's no Undo for it rather than the wrong file.
 - Configure Slots… in the Quick Sort menus always opens Settings on its Quick Sort tab.
 - On Windows, a folder whose name has an "&" in it shows its name in full in the Quick Sort menus. The
   "&" went missing and the next letter was underlined.
