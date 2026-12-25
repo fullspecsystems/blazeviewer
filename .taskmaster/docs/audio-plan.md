@@ -1361,6 +1361,18 @@ measurements, §12's missing fixtures.
 - **A click on the waveform goes there**, and dragging follows the pointer. Before the song plays, it starts
   there. All of it is in the core (`waveform_press` and what follows it, called by `set_dragging`), where the
   canvas's button already arrives, so the shells have nothing to do for it. The spectrogram works the same way.
-  Tried with a mouse in the Linux desktop container. On the Mac and on Windows only the tests ran.
+  Tried with a mouse in the Linux desktop container, and with posted mouse messages on Windows x64 (Ember):
+  before and during playback, let go over a panel, and over an enlarged cover. On the Mac only the tests ran.
 - On Windows and Linux a song's card, and the waveform over a large cover, no longer keep clicks and the
   wheel from the canvas (`sdf_window`).
+- **Windows x64 with all formats** (Ember, 9c40535c): `corpus_expectations` 175 of 175, `corpus_seeks` 142 files
+  with none wrong, worst 8.25 ms in Vorbis. First sound about 18 ms after the open, 35 ms at most, from the
+  disk cache.
+- **Windows ARM64** (Armin, 43f61a88): `blaze-decode` passes, 688 tests. avcodec is 2,546,688 bytes and avformat
+  619,008. It found that a cover added within a tick of the folder's last change stayed unnoticed (fixed,
+  `track_picture::settled`). `corpus_expectations` 175 of 175. With the fix (f0abe6db) `blaze-app-core` passes,
+  2,062 tests, and the cover test failed 0 of 200 times instead of 110. ARM64 is done for this step.
+- **Still owed on Windows, with JD's PC unlocked and free** (Ember): holding → through 1,500 small JPEGs and
+  1,500 short songs, two runs of each in turn, 12 s with `--metrics`, then over SMB and with the strip open.
+  A run in the locked session couldn't be trusted. **With JD:** `powercfg /requests` with a song paused and
+  after its end, listening, the media key, and `audio-on`'s file types on a throwaway copy.
