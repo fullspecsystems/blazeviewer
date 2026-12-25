@@ -398,13 +398,9 @@ impl AppCore {
         self.last_nav = nav;
         let from = self.step_from();
         let at = self.playlist.current();
-        if !self.step_to_selected(nav) {
-            match nav {
-                Nav::Forward => self.playlist.next(),
-                Nav::Backward => self.playlist.prev(),
-                Nav::Random => self.playlist.random_next(),
-                Nav::RandomPrev => self.playlist.random_prev(),
-            }
+        self.move_playlist(nav);
+        if how == Step::Slideshow {
+            self.pass_over_songs(nav, at);
         }
         let up = self.join_new(Some((nav, at))) || self.close_gaps(nav);
         self.say_went_round(nav, from, how);
@@ -414,6 +410,18 @@ impl AppCore {
         self.follow_playlist();
         if motion_shown.is_some() && self.playlist.current() == motion_shown {
             self.reland_current_still();
+        }
+    }
+
+    pub(super) fn move_playlist(&mut self, nav: Nav) {
+        if self.step_to_selected(nav) {
+            return;
+        }
+        match nav {
+            Nav::Forward => self.playlist.next(),
+            Nav::Backward => self.playlist.prev(),
+            Nav::Random => self.playlist.random_next(),
+            Nav::RandomPrev => self.playlist.random_prev(),
         }
     }
 

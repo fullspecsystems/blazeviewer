@@ -29,6 +29,20 @@ impl AppCore {
         self.show_toast(if on { "Slideshow" } else { "Slideshow Stopped" });
     }
 
+    /// A slideshow shows photos and videos, and no songs (#179). With nothing else around, it stays
+    /// where it was.
+    pub(super) fn pass_over_songs(&mut self, nav: Nav, from: Option<usize>) {
+        for _ in 0..self.source.len() {
+            match self.playlist.current() {
+                Some(item) if self.item_is_audio(item) => self.move_playlist(nav),
+                _ => return,
+            }
+        }
+        if let Some(from) = from {
+            self.playlist.jump_to(from);
+        }
+    }
+
     /// A View ▸ Slideshow Faster / Slower click (`-1` faster, `+1` slower): jump to the
     /// next round value in [`crate::slideshow::MENU_STOPS`] and flash it (e.g. `5.0s`).
     /// The keys go through [`Self::slideshow_adjust_press`] instead, for fine taps that
@@ -169,6 +183,29 @@ mod tests {
         assert!(core.wants_display_awake());
         core.source = std::sync::Arc::new(blaze_source::FsSource::new(Vec::new()));
         assert!(!core.wants_display_awake(), "nothing to show");
+    }
+
+    #[test]
+    fn a_slideshow_passes_over_songs() {
+        use crate::ends::Step;
+        let _on = crate::audio::force(true);
+        let step = |names: &[&str], from: usize, nav, how| {
+            let mut core = running_slideshow();
+            let paths = names.iter().map(Into::into).collect();
+            core.source = std::sync::Arc::new(blaze_source::FsSource::new(paths));
+            core.playlist = Playlist::new(names.len(), 0).with_cursor(from);
+            (core.displayed_item, core.target_item) = (Some(from), Some(from));
+            core.take_step(nav, how);
+            core.playlist.current().unwrap()
+        };
+        let deck = ["0.jpg", "1.mp3", "2.mp3", "3.jpg", "4.flac"];
+        assert_eq!(step(&deck, 0, Nav::Forward, Step::Slideshow), 3);
+        assert_eq!(step(&deck, 3, Nav::Forward, Step::Slideshow), 0);
+        assert_eq!(step(&deck, 0, Nav::Backward, Step::Slideshow), 3);
+        assert_eq!(step(&deck, 0, Nav::Random, Step::Slideshow), 3);
+        assert_eq!(step(&deck, 0, Nav::Forward, Step::Press), 1);
+        let songs = ["0.mp3", "1.mp3"];
+        assert_eq!(step(&songs, 1, Nav::Forward, Step::Slideshow), 1);
     }
 
     #[test]
