@@ -180,7 +180,7 @@ differs follows from the place. The keys and the way of moving stay the same.
 | Save Rotation | Into the file | As an edit in Photos (#258). Until then, not offered |
 | Copy, Copy Text | The file | Fetches the original first (built) |
 | Export | The file | Fetches the original first (stage 3) |
-| Describe, Ask | The folder's setting | Needs its own yes |
+| Describe, Ask | The setting | The same setting, whenever someone asks (#295). Not by itself |
 | Details | Path, file facts | Kind, date, favorite. No path (built) |
 | Show in Finder, Copy Path | | **Show in Apple Photos** (the owner's wording, 2026-12-23) in place of Show in Finder: Photos' `spotlight` command shows a given `media item`. It goes through Apple events, so macOS asks once, and the app needs `NSAppleEventsUsageDescription`. Copy Path isn't offered |
 | Include Subfolders, Show Archives | | Not offered |
@@ -294,7 +294,7 @@ line for line. A library photo reaches a decode worker only when its full file i
 | R4 | Details reads the whole file on the main thread | Provider rows, on a worker |
 | R5 | `name()` is file type, identity and folder at once | `declared_kind`, `stable_id`, `decode_hint`. The name is only shown |
 | R6 | Thumbnails, Text, Copy and Export read the file through `bytes()` | Thumbnails use Quick. The rest wait for Full |
-| R7 | No path means "read the whole video into memory", and posters are retried every tick | Library videos go only to the player item. No FFmpeg fallback, probe, poster read or frame grab |
+| R7 | No path means "read the whole video into memory", and posters are retried every tick | Library videos go only to the player item. No FFmpeg fallback, probe or poster read. A frame for Describe comes from the player (#295) |
 | R8 | A changed deck is rebuilt, which stops playback | A photo that has left is skipped at once and leaves the deck with the next step, so what's on screen isn't touched. New photos join with the next step, read ahead of time. Edited ones still need Refresh |
 | R9 | 100%, pan limits, compare and Details take their size from the loaded picture | One logical size per photo, from the asset, separate from the texture |
 | R10 | Fill and 100% show only the Original slot | They show the best there is, then Full |
@@ -310,9 +310,13 @@ line for line. A library photo reaches a decode worker only when its full file i
 
 - Blaze stores nothing: no ids, position, list or change token. `last_folder` isn't touched.
 - What Photos downloads stays in the Photos library. The guide says so.
-- Describe: automatic descriptions stay off for the library until they're turned on for it,
-  whatever the folder setting says. Asking for one keeps today's consent. It uses Middle, and doesn't
-  send the file name, caption or coordinates.
+- Describe (#295): where a picture goes is what the person has set, for the library as for folders. The owner,
+  2026-12-24: "The whole point of that feature is that you have control over how it works and only send it
+  where you want." The first version left it out, from a caution of mine that nobody had asked for. It uses
+  Middle, so no original is downloaded for it. The prompt has the same facts as for a file: name, date, camera and
+  place, the last as a name in place of coordinates.
+- Automatic descriptions stay off for the library, whatever the folder setting says, until there's a switch
+  for it. That needs a mockup first.
 - Closing the library or quitting frees everything held in memory.
 
 ## The prototype (2026-12-22)
@@ -631,3 +635,12 @@ from these tests, not from the code.
   - **No internet at all is `Connection::Offline`**. It changes nothing by itself; coming back from it gives what failed new tries.
   - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.
     Giz's idea for later: let the 1 s line follow how long recent downloads really took.
+- 2026-12-24, night (Rowan): **Describe and Ask work in the library** (#295), on photos and videos.
+  - `app_core_impl/library_describe.rs`. The worker starts at once and waits on a channel for the picture:
+    `LibraryFetch::picture_wanted` asks for Middle with a place of its own, `hand_over` sends it (or the original,
+    when that comes first), and dropping the sender means there won't be one.
+  - A video that's playing or paused: `CoreEffect::GrabVideoFrame`, answered by `library_frame_ready`. The Mac takes the
+    frame from the player's own asset with `AVAssetImageGenerator`. A Live Photo's film goes the same way. A video
+    nobody has played is described by its picture, only from what's on the Mac: Photos could download the film for a
+    better one. **The same way would do for copying a library video's frame**, which still says that it can't.
+  - Descriptions are kept by photo when an album is put up again by itself. Refresh clears them, as in folders.

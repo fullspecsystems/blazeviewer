@@ -39,7 +39,10 @@ with any pre-release suffix carried only by the tag.
   Photos you've already edited in Photos are left alone, so you don't lose those edits.
 - Photos that arrive while the library is open, such as from your iPhone, show up by themselves. After
   you edit one in Photos, choose View > Refresh.
-- Not in the library yet: search, shared albums, copying or exporting videos, and AI descriptions.
+- Describe (D) and Ask work in the library too, on photos and videos, with the same settings as for
+  folders. Neither downloads the original from iCloud. Descriptions there are only made when you ask:
+  Auto-describe doesn't apply in the library.
+- Not in the library yet: search, shared albums, and copying or exporting videos.
 - **Select photos, then move, copy or delete them together.** Press V to select the photo you see,
   or point at its thumbnail and click the circle. Shift-click a circle to select everything in
   between. A round check marks what's selected.

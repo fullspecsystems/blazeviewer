@@ -30,6 +30,17 @@ the published manual. Use the Git history of this file for earlier releases.
   gray before macOS 26 and in a background window.
 - Screenshots affected: Settings ▸ General, and any of the toolbar with a slideshow running.
 
+**Unreleased · Rowan · Describe and Ask in the Photos library (Mac only)**
+
+- **D** and **Ask About Image** work on the library's photos and videos, with the settings in Settings ▸ AI. With Apple's
+  on-device model nothing leaves the Mac. With a model server, that server gets a smaller copy of the picture.
+- A video is described as it looks on screen, so pause it at the frame you mean. One you haven't played is described by its still
+  picture. A Live Photo that's playing works like a video.
+- A photo that's only in iCloud needs an internet connection, but its original isn't downloaded for this. If the picture doesn't come,
+  the panel says "Couldn't load this photo. Check your internet connection and try again."
+- **Auto-describe doesn't apply in the library.** Press D for each photo or video.
+- No screenshots affected.
+
 **Unreleased · Rowan · The Apple Photos library (Mac only)**
 
 The largest news of the next release. It needs a guide of its own, and a place on the home page.

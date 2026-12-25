@@ -3251,6 +3251,18 @@
           179
         ],
         "subtasks": []
+      },
+      {
+        "id": 295,
+        "title": "Describe and Ask in the Photos library, on photos and videos",
+        "description": "D and Ask work in the Apple Photos library with the same settings as for folders, without downloading originals for it.",
+        "details": "JD, 2026-12-24: \"I never decided to leave that out on purpose. We should implement that. The whole point of that feature is that you have control over how it works and only send it where you want.\" And, about videos: \"Presumably this should be able to work on video the same way that it does elsewhere in Blaze?\" For 0.10. Photos use Photos' screen-sized picture, videos the frame on screen from Apple's player. Notes: the Handoff in photos-library-plan.md.\n\nStill open: a setting for automatic descriptions in the library (off until then, whatever the folder setting says; mockup first), and copying a library video's frame the same way.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [
+          88
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
