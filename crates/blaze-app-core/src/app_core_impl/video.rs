@@ -112,6 +112,7 @@ impl AppCore {
                 muted,
                 start_secs,
             });
+            self.start_at_speed();
         }
     }
 
@@ -783,7 +784,10 @@ impl AppCore {
                 .unwrap_or(3840 * 2160 * 4);
             self.video_seq += 1;
             let id = crate::video::VideoSessionId(self.video_seq);
-            let (session, io) = crate::video_session::VideoSession::new(id, frame_bytes);
+            let (mut session, io) = crate::video_session::VideoSession::new(id, frame_bytes);
+            if !clip.is_live_photo() {
+                session.set_speed(self.speeds.kept, self.now);
+            }
             let generation = crate::video::SeekGeneration::FIRST;
             // Planar GPU color path (task #91 Phase 2): the producer emits NV12/P010
             // for eligible clips when the renderer supports it and the escape hatch
@@ -1047,6 +1051,7 @@ impl AppCore {
             muted,
             start_secs,
         });
+        self.start_at_speed();
         self.anim_hint_shown_for = Some(item); // engaged — retire the hint
         self.draw();
     }
@@ -1081,6 +1086,7 @@ impl AppCore {
                 start_secs: if proxy.motion { 0.0 } else { start_secs },
             });
             self.video = Some(ActiveVideoBackend::Native(proxy));
+            self.start_at_speed();
         } else if let Some(path) = self.source.media_path(item).map(Path::to_path_buf) {
             self.video = Some(ActiveVideoBackend::Native(
                 crate::video_native::NativeVideoProxy::new(item, id, muted),
@@ -1091,6 +1097,7 @@ impl AppCore {
                 muted,
                 start_secs,
             });
+            self.start_at_speed();
         } else {
             // Archive entry: no file URL. Read the container bytes OFF the event loop (a
             // large ZIP inflates; 7z copies from resident RAM), then — once they arrive
@@ -1694,6 +1701,7 @@ impl AppCore {
                 session_id,
                 muted,
             });
+            self.start_at_speed();
         }
         // The resume seek pauses audio once for its run (after StartVideoAudio so
         // the player exists; it opens paused anyway). Its landing commits the ONE

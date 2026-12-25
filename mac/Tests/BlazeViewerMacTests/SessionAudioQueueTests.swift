@@ -49,6 +49,17 @@ final class SessionAudioQueueTests: XCTestCase {
 }
 
 final class SessionAudioTimelineTests: XCTestCase {
+    /// At twice the speed a second that's heard is two seconds of the film (task #201).
+    func testTheSpeedCountsInTheFilmsTime() {
+        var clock = SessionAudioTimeline(anchor: 20, speed: 2)
+        XCTAssertFalse(clock.append(frames: 1000, rendered: 0, rate: 1000))
+        XCTAssertEqual(clock.position(rendered: 500, rate: 1000, latency: 0.1), 20.8, accuracy: 1e-9)
+        XCTAssertEqual(clock.position(rendered: 9000, rate: 1000, latency: 0), 22, accuracy: 1e-9)
+        XCTAssertTrue(clock.append(frames: 500, rendered: 1200, rate: 1000), "it ran dry")
+        XCTAssertEqual(clock.anchor, 22, accuracy: 1e-9)
+        XCTAssertEqual(clock.position(rendered: 250, rate: 1000, latency: 0), 22.5, accuracy: 1e-9)
+    }
+
     func testDeviceSilenceIsNotMovieTime() {
         var clock = SessionAudioTimeline(anchor: 20)
         XCTAssertTrue(clock.needsBuffer)

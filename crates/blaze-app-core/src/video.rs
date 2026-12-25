@@ -13,8 +13,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub use blaze_decode::video::{
-    video_content_type, SeekGeneration, VideoColorInfo, VideoFrame, VideoInput, VideoProducerEvent,
-    VideoProducerMsg, VideoSessionId,
+    video_content_type, Pace, SeekGeneration, VideoColorInfo, VideoFrame, VideoInput,
+    VideoProducerEvent, VideoProducerMsg, VideoSessionId,
 };
 pub use blaze_decode::TrackLocator;
 use blaze_source::ItemSource;

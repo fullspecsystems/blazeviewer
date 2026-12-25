@@ -52,6 +52,7 @@ mod open;
 mod panels;
 mod pdf;
 mod pdf_text;
+mod playback_speed;
 mod prefs;
 mod quick_sort;
 mod quit;
@@ -438,6 +439,7 @@ impl AppCore {
             sample_buffer_opt_in: false,
             dovi_warned: std::collections::HashSet::new(),
             video_diag_last: None,
+            speeds: Default::default(),
             video_seek_last: None,
             pending_delete_retry: None,
             quick_sort_queue: None,
@@ -773,6 +775,9 @@ impl AppCore {
             Action::FramePrev => self.frame_step(-1),
             Action::ChapterPrev => self.step_chapter(false),
             Action::ChapterNext => self.step_chapter(true),
+            Action::SpeedSlower => self.step_playback_speed(false),
+            Action::SpeedFaster => self.step_playback_speed(true),
+            Action::SpeedNormal => self.set_playback_speed(1.0),
             // Mute / unmute the Live Photo audio (NS0 5.6, inverted): the mute *state* + its
             // toast are core; only the ObjC audio player is the shell's (Stop/StartLiveAudio
             // effects). The native menu's mute check re-asserts on the next per-tick

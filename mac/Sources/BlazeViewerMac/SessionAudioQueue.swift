@@ -29,15 +29,18 @@ struct SessionAudioQueue {
 /// Limit the media clock to actual PCM, and start a fresh node timeline on the next refill.
 struct SessionAudioTimeline {
     private(set) var anchor: Double
+    /// Seconds of the film for each second that's heard.
+    let speed: Double
     private var supplied: Int64 = 0
     var needsBuffer: Bool { supplied == 0 }
 
-    init(anchor: Double) {
+    init(anchor: Double, speed: Double = 1) {
         self.anchor = anchor
+        self.speed = speed
     }
 
     func position(rendered: Int64, rate: Double, latency: Double) -> Double {
-        anchor + min(Double(supplied) / rate, max(0, Double(rendered) / rate - latency))
+        anchor + speed * min(Double(supplied) / rate, max(0, Double(rendered) / rate - latency))
     }
 
     /// Whether everything supplied so far has left the speakers.
@@ -50,7 +53,7 @@ struct SessionAudioTimeline {
     mutating func append(frames: Int, rendered: Int64, rate: Double) -> Bool {
         let exhausted = rendered > supplied
         if exhausted {
-            anchor += Double(supplied) / rate
+            anchor += speed * Double(supplied) / rate
             supplied = 0
         }
         supplied += Int64(frames)

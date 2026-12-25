@@ -86,7 +86,7 @@ mod imp {
     use std::time::{Duration, Instant};
 
     use blaze_app_core::video::AudioClockState;
-    use blaze_decode::SoundDecoder;
+    use blaze_decode::{Paced, SoundDecoder};
 
     use crate::pulse::Sink;
 
@@ -119,6 +119,10 @@ mod imp {
         /// How long the movie has played, whatever the sound is doing.
         played: Mutex<Stopwatch>,
         gain: AtomicU32,
+        /// The playback speed (task #201).
+        speed: AtomicU32,
+        /// A new speed was asked for, and the feeder hasn't got to it yet.
+        changing: AtomicBool,
         /// The decoder drained and the last of the sound has played.
         ended: AtomicBool,
         failed: AtomicBool,
@@ -181,6 +185,7 @@ mod imp {
         Pause,
         Resume,
         Seek(Duration),
+        Speed(f32),
         /// Switch to FFmpeg audio stream `stream` (task #99), completing `seq`.
         SetTrack {
             stream: usize,
@@ -199,6 +204,8 @@ mod imp {
                 paused: AtomicBool::new(true),
                 played: Mutex::default(),
                 gain: AtomicU32::new(gain.to_bits()),
+                speed: AtomicU32::new(1f32.to_bits()),
+                changing: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
                 absent: AtomicBool::new(false),
@@ -348,6 +355,11 @@ mod imp {
         pub fn seek(&self, position: Duration) {
             let _ = self.ctl.send(Ctl::Seek(position));
         }
+        /// Play faster or slower, from what is heard when the feeder gets to it.
+        pub fn set_speed(&self, speed: f32) {
+            self.shared.changing.store(true, Ordering::Release);
+            let _ = self.ctl.send(Ctl::Speed(speed));
+        }
 
         /// Switch to **FFmpeg audio stream** `ff` (task #99) — the
         /// `TrackLocator::FfStream` currency, straight from
@@ -407,13 +419,14 @@ mod imp {
                 AudioClockState::Playing
             };
             let (mut position, measured) = *s.heard.lock().unwrap();
-            let state = if state == AudioClockState::Playing && measured.elapsed() > STALLED {
+            let stuck = measured.elapsed() > STALLED || s.changing.load(Ordering::Acquire);
+            let state = if state == AudioClockState::Playing && stuck {
                 AudioClockState::Buffering
             } else {
                 state
             };
             if state == AudioClockState::Playing {
-                position += measured.elapsed().min(Duration::from_millis(50));
+                position += s.in_the_film(measured.elapsed().min(Duration::from_millis(50)));
             }
             Some(AudioClockSample {
                 session_id: self.session_id,
@@ -450,6 +463,9 @@ mod imp {
     ) {
         // The place in the movie where the sink began counting.
         let mut anchor = start.unwrap_or_else(|| decoder.position());
+        let mut paced = Paced::new(decoder.rate(), decoder.channels(), anchor);
+        // Where the sound is, at the playback speed.
+        let heard = |anchor: Duration, sink: &Sink| anchor + shared.in_the_film(sink.heard());
         loop {
             // 1. Control (block while paused/ended — no busy spin).
             let blocking = shared.paused.load(Ordering::Relaxed)
@@ -465,7 +481,7 @@ mod imp {
                 Err(TryRecvError::Disconnected) | Ok(Ctl::Stop) => return,
                 Ok(Ctl::Pause) => {
                     sink.pause();
-                    shared.measured(anchor + sink.heard());
+                    shared.measured(heard(anchor, &sink));
                     continue;
                 }
                 Ok(Ctl::Resume) => {
@@ -484,6 +500,35 @@ mod imp {
                     shared.failed.store(landed.is_none(), Ordering::Relaxed);
                     if let Some(landing) = landed {
                         anchor = shared.landed(landing);
+                        paced.restart(decoder.rate(), decoder.channels(), anchor);
+                    }
+                    continue;
+                }
+                Ok(Ctl::Speed(speed)) => {
+                    let place = heard(anchor, &sink);
+                    let kept = paced.set_speed(speed, place);
+                    shared.speed.store(speed.to_bits(), Ordering::Relaxed);
+                    shared.changing.store(false, Ordering::Release);
+                    if shared.ended.load(Ordering::Relaxed) {
+                        // It has all been heard.
+                        anchor = place;
+                        sink.restart();
+                        continue;
+                    }
+                    sink.restart();
+                    if let Some(at) = kept {
+                        anchor = at;
+                        shared.measured(at);
+                        continue;
+                    }
+                    let landed = match decoder.seek(place) {
+                        Ok(_) => land(place, &mut decoder, &mut sink, &shared),
+                        Err(_) => None,
+                    };
+                    shared.failed.store(landed.is_none(), Ordering::Relaxed);
+                    if let Some(landing) = landed {
+                        anchor = shared.landed(landing);
+                        paced.restart(decoder.rate(), decoder.channels(), anchor);
                     }
                     continue;
                 }
@@ -504,7 +549,7 @@ mod imp {
                     let from = if shared.ended.load(Ordering::Relaxed) {
                         at
                     } else {
-                        anchor + sink.heard()
+                        heard(anchor, &sink)
                     };
                     let played = || shared.played.lock().unwrap().total();
                     let asked = played();
@@ -515,7 +560,7 @@ mod imp {
                         // Its first sound has to come out too. The picture went on while it
                         // opened, unless it was paused, so it joins further on.
                         .and_then(|(mut d, mut s)| {
-                            let picture = || from + (played() - asked);
+                            let picture = || from + shared.in_the_film(played() - asked);
                             let mut tries = 0;
                             // Getting there takes time too, on a slow share.
                             loop {
@@ -534,6 +579,7 @@ mod imp {
                     if let Some((d, s, landing)) = next {
                         (decoder, sink) = (d, s);
                         anchor = shared.landed(landing);
+                        paced.restart(decoder.rate(), decoder.channels(), anchor);
                         shared.failed.store(false, Ordering::Relaxed);
                         shared
                             .active_track
@@ -548,14 +594,14 @@ mod imp {
             }
 
             // 2. One chunk of audio.
-            let (started, place) = (Instant::now(), anchor + sink.heard());
-            match decoder.read(CHUNK_FRAMES) {
+            let (started, place) = (Instant::now(), heard(anchor, &sink));
+            match paced.read(CHUNK_FRAMES, |frames| decoder.read(frames)) {
                 Ok(chunk) if chunk.is_empty() => {
                     shared
                         .ended_early
                         .store(decoder.ended_early(), Ordering::Relaxed);
                     sink.finish();
-                    shared.measured(anchor + sink.heard());
+                    shared.measured(heard(anchor, &sink));
                     shared.ended.store(true, Ordering::Relaxed);
                 }
                 Ok(chunk) => {
@@ -564,8 +610,9 @@ mod imp {
                     }
                     // The disk or the sound server took too long, and the picture went on
                     // meanwhile: join it where it is now. Getting there can be slow as well.
-                    let behind = |at: Duration| (place + started.elapsed()).saturating_sub(at);
-                    let mut at = anchor + sink.heard();
+                    let picture = || place + shared.in_the_film(started.elapsed());
+                    let behind = |at: Duration| picture().saturating_sub(at);
+                    let mut at = heard(anchor, &sink);
                     let mut tries = 0;
                     // A song has no picture to join: it plays on from where it is.
                     while input.is_some()
@@ -575,7 +622,7 @@ mod imp {
                         && !shared.paused.load(Ordering::Relaxed)
                     {
                         tries += 1;
-                        at = place + started.elapsed();
+                        at = picture();
                         sink.restart();
                         let landed = match decoder.seek(at) {
                             Ok(_) => land(at, &mut decoder, &mut sink, &shared),
@@ -586,8 +633,9 @@ mod imp {
                             break;
                         };
                         anchor = shared.landed(landing);
+                        paced.restart(decoder.rate(), decoder.channels(), anchor);
                     }
-                    shared.measured(anchor + sink.heard());
+                    shared.measured(heard(anchor, &sink));
                 }
                 Err(e) => {
                     eprintln!("video audio decode failed: {e}");
@@ -638,6 +686,15 @@ mod imp {
 
         fn measured(&self, heard: Duration) {
             *self.heard.lock().unwrap() = (heard, Instant::now());
+        }
+
+        /// How far the film goes in `time` of listening.
+        fn in_the_film(&self, time: Duration) -> Duration {
+            let speed = f32::from_bits(self.speed.load(Ordering::Relaxed));
+            if speed == 1.0 {
+                return time;
+            }
+            time.mul_f32(speed)
         }
 
         fn muted(&self) -> bool {
@@ -740,6 +797,11 @@ mod imp {
         /// near-target sample as the ack, so no completion event is needed here.
         pub fn seek(&self, position: std::time::Duration) {
             self.0.seek(position);
+        }
+
+        /// Play faster or slower from here on (task #201).
+        pub fn set_speed(&self, speed: f32) {
+            self.0.set_speed(speed);
         }
 
         /// One audio clock sample: the engine's state + position right now. The

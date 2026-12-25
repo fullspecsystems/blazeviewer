@@ -1,6 +1,7 @@
 //! The middle row of the movie bar. Its slots never depend on the probe's
 //! arrival time. Time labels and chapter marks belong to the full row below.
 use super::*;
+use blaze_app_core::playback_speed::{label as speed_label, SPEEDS};
 
 pub(super) const CONTROL_HEIGHT: f32 = 26.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -8,6 +9,7 @@ pub enum PickerKind {
     Titles,
     Audio,
     Subtitles,
+    Speed,
 }
 
 #[derive(Clone)]
@@ -31,17 +33,32 @@ impl MoviePicker {
                 .collect(),
             PickerKind::Audio => core.audio_picker_rows(),
             PickerKind::Subtitles => core.subtitle_picker_rows(),
+            PickerKind::Speed => speed_rows(core.playback_speed()),
         };
         Self {
             session: core.video_controls_session_id(),
             deck: core.disc_menu_id(),
             kind,
             extras: (kind == PickerKind::Titles).then(|| core.disc_extras_start()),
-            known: kind == PickerKind::Titles || core.subtitle_tracks_known(),
+            known: matches!(kind, PickerKind::Titles | PickerKind::Speed)
+                || core.subtitle_tracks_known(),
             rows: rows.into(),
         }
     }
 }
+
+/// The speeds on offer, with the one that's playing.
+pub fn speed_rows(now: f32) -> Vec<blaze_app_core::tracks::PickerRow> {
+    let row = |s: &f32| blaze_app_core::tracks::PickerRow {
+        label: speed_label(*s),
+        active: *s == now,
+    };
+    SPEEDS.iter().map(row).collect()
+}
+
+/// The speed's number, and what it takes with an arrow on both sides.
+const SPEED: f32 = 40.;
+const SPEED_WITH_ARROWS: f32 = SPEED + 48.;
 
 /// Match the SwiftUI slots in VideoControls.swift, in logical points.
 pub(super) struct PlaybackLayout {
@@ -61,6 +78,15 @@ impl PlaybackLayout {
             item_offset,
             chapter_offset,
             volume_width: (side - 28.).clamp(0., 84.),
+        }
+    }
+
+    /// Where the speed ends, from the right: next to the buttons for a film's tracks.
+    fn speed_offset(&self, titles: bool, song: bool) -> f32 {
+        match (song, titles && self.side >= 78.) {
+            (true, _) => 0.,
+            (_, true) => 78.,
+            _ => 52.,
         }
     }
 }
@@ -226,6 +252,72 @@ pub(super) fn controls(
                 picker_clicked = true;
             }
         }
+        let offset = layout.speed_offset(pr.titles, pr.song);
+        let room = layout.side - offset - 4.;
+        if room >= SPEED {
+            let arrows = room >= SPEED_WITH_ARROWS;
+            let end = row.right() - offset - if arrows { 24. } else { 0. };
+            let number = egui::Rect::from_min_max(
+                egui::pos2(end - SPEED, y - CONTROL_HEIGHT / 2.),
+                egui::pos2(end, y + CONTROL_HEIGHT / 2.),
+            );
+            if arrows {
+                for (x, icon, label, action) in [
+                    (
+                        number.left() - 12.,
+                        Icon::Slower,
+                        "Play slower",
+                        Action::SpeedSlower,
+                    ),
+                    (
+                        number.right() + 12.,
+                        Icon::Faster,
+                        "Play faster",
+                        Action::SpeedFaster,
+                    ),
+                ] {
+                    if button(ui, p, egui::pos2(x, y), icon, 13., label, true).clicked() {
+                        actions.push(PanelAction::DispatchAction(action));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            let id = ui.id().with("playback_speed");
+            let response = ui.interact(number, id, egui::Sense::click());
+            let tone = if pr.speed == 1. {
+                icon_tone(response.hovered(), p)
+            } else {
+                p.accent
+            };
+            let font = FontId::proportional(13.);
+            ui.painter().text(
+                number.center(),
+                Align2::CENTER_CENTER,
+                speed_label(pr.speed),
+                font,
+                tone,
+            );
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            // The first click opens the list at once. It doesn't wait for a second.
+            if response.double_clicked() {
+                actions.push(PanelAction::MoviePicker(None));
+                actions.push(PanelAction::DispatchAction(Action::SpeedNormal));
+                picker_clicked = true;
+            } else if response.clicked() {
+                let kind = PickerKind::Speed;
+                let close = pr.picker.as_ref().is_some_and(|t| t.kind == kind);
+                actions.push(PanelAction::MoviePicker(
+                    (!close).then_some((pr.session, kind)),
+                ));
+                picker_clicked = true;
+            }
+            if picker_clicked {
+                ui.ctx().request_repaint();
+            }
+            response.on_hover_text("Playback speed (double-click for 1×)");
+        }
         // Register both hit regions even on the click frame.
         if picker_clicked {
             return true;
@@ -264,6 +356,7 @@ pub fn picker_popup(
                 PickerKind::Audio => "Audio track",
                 PickerKind::Subtitles => "Subtitles",
                 PickerKind::Titles => "Titles",
+                PickerKind::Speed => "Speed (double-click for 1×)",
             });
             if tracks.rows.is_empty() {
                 ui.label(if tracks.known {
@@ -272,8 +365,14 @@ pub fn picker_popup(
                     "Reading tracks…"
                 });
             }
+            // A disc can have dozens of tracks. All the speeds should show.
+            let most = if tracks.kind == PickerKind::Speed {
+                400.
+            } else {
+                320.
+            };
             egui::ScrollArea::vertical()
-                .max_height((height - 68.).clamp(24., 320.))
+                .max_height((height - 68.).clamp(24., most))
                 .show(ui, |ui| {
                     for (row, t) in tracks.rows.iter().enumerate() {
                         if tracks.extras == Some(row) {

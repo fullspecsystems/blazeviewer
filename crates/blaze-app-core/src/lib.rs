@@ -156,6 +156,7 @@ pub mod undo;
 pub mod chapter_art;
 pub mod cue_sheet;
 pub mod module_notes;
+pub mod playback_speed;
 pub mod scad_watch;
 pub mod song_file;
 pub mod spectrogram;
@@ -178,7 +179,7 @@ pub use app_core::{
 /// The FFmpeg video-audio decoder (task #84 §7), re-exported so the macOS FFI
 /// crate can feed its AVAudioEngine sink without a direct blaze-decode edge.
 #[cfg(feature = "ffvideo")]
-pub use blaze_decode::{AudioError, AudioInput, FfAudioDecoder, SoundDecoder};
+pub use blaze_decode::{AudioError, AudioInput, FfAudioDecoder, Paced, SoundDecoder};
 /// The demux-only compressed packet source (video-overhaul Phase 3), re-exported
 /// so the macOS FFI crate can feed the AVSampleBufferDisplayLayer presenter
 /// without a direct blaze-decode edge.

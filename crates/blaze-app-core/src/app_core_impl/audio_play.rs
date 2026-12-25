@@ -47,14 +47,16 @@ pub struct ActiveAudio {
     pub(super) notes: crate::module_notes::Notes,
     /// Whether it was said that it ended early.
     told_early: bool,
+    /// Not a podcast or an audiobook, so it has a speed of its own (task #201).
+    pub(super) is_song: bool,
 }
 
 impl ActiveAudio {
     /// How often to look at the clock: for every half point of the waveform, but not all the time.
-    fn step(&self) -> Duration {
+    fn step(&self, speed: f32) -> Duration {
         let (least, most) = (Duration::from_millis(16), Duration::from_millis(250));
         let length = self.session.duration();
-        length.map_or(most, |d| (d / 1280).clamp(least, most))
+        length.map_or(most, |d| (d / 1280).div_f32(speed).clamp(least, most))
     }
 
     /// What the bar shows.
@@ -138,6 +140,7 @@ impl AppCore {
 
     fn start_audio_at(&mut self, item: usize, at: Duration) {
         self.stop_playback();
+        self.speeds.song = 1.0;
         let on_disk = self.source.path(item).is_some();
         let input = on_disk.then(|| SongFile::new(self.source.as_ref(), item).input().ok());
         let unpacking = (!on_disk).then(|| {
@@ -161,6 +164,7 @@ impl AppCore {
             holds_waveform: false,
             notes: self.open_module_notes(item),
             told_early: false,
+            is_song: self.is_song(item),
         });
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done
         self.poster_probe = Some(item); // its chapters
@@ -183,6 +187,7 @@ impl AppCore {
     fn flush_audio(&mut self) {
         let muted = self.effective_mute();
         let gain = if muted { 0.0 } else { self.movie_gain() };
+        let speed = self.playback_speed();
         let Some(a) = self.audio_play.as_mut() else {
             return;
         };
@@ -190,6 +195,7 @@ impl AppCore {
             return; // the commands wait, too
         };
         for c in a.session.take_commands() {
+            let opens = matches!(c, Command::Open { .. });
             self.effects.push(match c {
                 Command::Open { at, .. } => contract::CoreEffect::StartAudio {
                     session_id: a.session.id(),
@@ -203,6 +209,10 @@ impl AppCore {
                 Command::Seek { to, .. } => contract::CoreEffect::SeekVideoAudio { position: to },
                 Command::Close => contract::CoreEffect::StopVideoAudio,
             });
+            if opens && speed != 1.0 {
+                self.effects
+                    .push(contract::CoreEffect::SetPlaybackSpeed(speed));
+            }
         }
     }
 
@@ -425,7 +435,7 @@ impl AppCore {
         let a = self.audio_play.as_ref()?;
         match a.session.state() {
             State::Opening | State::Seeking => Some(now + Duration::from_millis(20)),
-            s if s.is_live() => Some(now + a.step()),
+            s if s.is_live() => Some(now + a.step(self.playback_speed())),
             _ => None,
         }
     }
@@ -538,11 +548,11 @@ impl AppCore {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
 
-    fn song_core() -> (AppCore, crate::audio::Forced) {
+    pub(crate) fn song_core() -> (AppCore, crate::audio::Forced) {
         let on = crate::audio::force(true);
         let mut core = test_core();
         let dir = std::env::temp_dir().join(format!("blaze-audio-play-{}", std::process::id()));
@@ -572,7 +582,11 @@ mod tests {
         }
     }
 
-    fn sample(id: VideoSessionId, state: AudioClockState, secs: f64) -> AudioClockSample {
+    pub(crate) fn sample(
+        id: VideoSessionId,
+        state: AudioClockState,
+        secs: f64,
+    ) -> AudioClockSample {
         AudioClockSample {
             session_id: id,
             state,
@@ -586,7 +600,7 @@ mod tests {
         fx.iter().any(f)
     }
 
-    fn effects(core: &mut AppCore) -> Vec<contract::CoreEffect> {
+    pub(crate) fn effects(core: &mut AppCore) -> Vec<contract::CoreEffect> {
         std::mem::take(&mut core.effects)
     }
 

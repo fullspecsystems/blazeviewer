@@ -41,7 +41,7 @@ use std::time::Duration;
 use blaze_app_core::video::{AudioClockSample, AudioClockState, VideoInput, VideoSessionId};
 #[cfg(feature = "ffprobe")]
 use blaze_decode::FfAudioDecoder;
-use blaze_decode::MfAudioDecoder;
+use blaze_decode::{MfAudioDecoder, Paced};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::{
@@ -129,6 +129,8 @@ struct Shared {
     /// only ever has one switch in flight.
     switch_done: AtomicU64,
     switch_ok: AtomicBool,
+    /// A new speed was asked for, and the engine hasn't got to it yet (task #201).
+    changing: AtomicBool,
     /// A track's length from its open, in nanoseconds; 0 = unknown (task #179).
     duration_nanos: AtomicU64,
     /// A track stopped before its end because the rest can't be shown (an Ogg over the page
@@ -156,6 +158,7 @@ enum Cmd {
     Pause,
     SetGain(f32),
     Seek(Duration),
+    SetSpeed(f32),
     /// Switch to the audio stream `ff` (FFmpeg index) / `mf` (MF reader stream) —
     /// whichever currency the row carries; `-1` = not located in that currency
     /// (task #99). Completion of `seq` lands in `Shared::switch_done`/`switch_ok`.
@@ -238,6 +241,7 @@ impl WasapiAudio {
             active_mf: AtomicI64::new(-1),
             switch_done: AtomicU64::new(0),
             switch_ok: AtomicBool::new(false),
+            changing: AtomicBool::new(false),
             duration_nanos: AtomicU64::new(0),
             ended_early: AtomicBool::new(false),
         });
@@ -279,6 +283,10 @@ impl WasapiAudio {
     }
     pub fn seek(&self, position: Duration) {
         let _ = self.cmd_tx.send(Cmd::Seek(position));
+    }
+    pub fn set_speed(&self, speed: f32) {
+        self.shared.changing.store(true, Ordering::Release);
+        let _ = self.cmd_tx.send(Cmd::SetSpeed(speed));
     }
 
     /// Ask the engine to switch to the audio stream a picker row named — `ff` and
@@ -332,6 +340,9 @@ impl WasapiAudio {
     /// The current clock sample (lock-free reads). The core drops stale session ids.
     pub fn sample(&self) -> Option<AudioClockSample> {
         let state = match self.shared.state.load(Ordering::Acquire) {
+            ST_PLAYING if self.shared.changing.load(Ordering::Acquire) => {
+                AudioClockState::Buffering
+            }
             ST_PLAYING => AudioClockState::Playing,
             ST_PAUSED => AudioClockState::Paused,
             ST_FAILED => AudioClockState::Failed,
@@ -368,8 +379,14 @@ enum AudioDecoder {
 
 /// Frames per FFmpeg pull (~50 ms @ 48 kHz) — the same chunking the Linux feeder
 /// uses; MF picks its own sample sizes.
-#[cfg(feature = "ffprobe")]
-const FF_CHUNK_FRAMES: usize = 2400;
+const CHUNK_FRAMES: usize = 2400;
+
+/// Why a decoder gave no sound, when it isn't at the end.
+enum NoSound {
+    /// A gap (MF only).
+    Yet,
+    Failed(String),
+}
 
 impl AudioDecoder {
     fn rate(&self) -> u32 {
@@ -397,13 +414,13 @@ impl AudioDecoder {
         match self {
             AudioDecoder::Mf(d) => d.next_chunk().map_err(|e| e.to_string()),
             #[cfg(feature = "ffprobe")]
-            AudioDecoder::Ff(d) => match d.read(FF_CHUNK_FRAMES) {
+            AudioDecoder::Ff(d) => match d.read(CHUNK_FRAMES) {
                 Ok(chunk) if chunk.is_empty() => Ok(None), // FFmpeg's EOS shape
                 Ok(chunk) => Ok(Some(chunk)),
                 Err(e) => Err(e.to_string()),
             },
             #[cfg(feature = "ffprobe")]
-            AudioDecoder::Song(d) => match d.read(FF_CHUNK_FRAMES) {
+            AudioDecoder::Song(d) => match d.read(CHUNK_FRAMES) {
                 Ok(chunk) if chunk.is_empty() => Ok(None),
                 Ok(chunk) => Ok(Some(chunk)),
                 Err(e) => Err(e.to_string()),
@@ -811,6 +828,7 @@ fn run_engine(
 
         let mut engine = Engine {
             mix: decoder.mix(&sink, night_mode),
+            paced: Paced::new(decoder.rate(), decoder.channels(), Duration::ZERO),
             decoder,
             pending: Vec::new(),
             pending_pos: 0,
@@ -923,6 +941,28 @@ fn run_engine(
                                 )
                             });
                         }
+                    }
+                    Ok(Cmd::SetSpeed(speed)) => {
+                        // From what is heard now, not after what already waits.
+                        let heard = engine.playhead(&sink);
+                        let over = shared.state.load(Ordering::Acquire) == ST_ENDED;
+                        let was_playing = playing;
+                        if playing {
+                            let _ = sink.client.Stop();
+                            playing = false;
+                        }
+                        let _ = sink.client.Reset();
+                        engine.set_speed(speed, heard)?;
+                        if !over {
+                            engine.fill(&sink, gain)?;
+                        }
+                        shared.set_position(engine.base_position);
+                        if was_playing {
+                            sink.client.Start().map_err(w)?;
+                            playing = true;
+                        }
+                        shared.changing.store(false, Ordering::Release);
+                        atrace(|| format!("speed {speed} from {heard:?}"));
                     }
                     // The audio track switch (task #99). The open can block for
                     // SECONDS on a network share (avformat open + stream info), so
@@ -1131,6 +1171,8 @@ unsafe fn commit_switch(
 struct Engine {
     mix: blaze_decode::movie_audio::MovieMix,
     decoder: AudioDecoder,
+    /// The decoder's sound at the playback speed (task #201).
+    paced: Paced,
     /// Interleaved frames after channel mapping, before gain, from `pending_pos`.
     pending: Vec<f32>,
     pending_pos: usize,
@@ -1177,25 +1219,33 @@ impl Engine {
                 if self.eos {
                     break;
                 }
-                match self.decoder.next_chunk() {
-                    Ok(Some(chunk)) if !chunk.is_empty() => {
+                let decoder = &mut self.decoder;
+                let chunk = self
+                    .paced
+                    .read(CHUNK_FRAMES, |_| match decoder.next_chunk() {
+                        Ok(Some(chunk)) if chunk.is_empty() => Err(NoSound::Yet),
+                        Ok(chunk) => Ok(chunk.unwrap_or_default()),
+                        Err(e) => Err(NoSound::Failed(e)),
+                    });
+                match chunk {
+                    Ok(chunk) if !chunk.is_empty() => {
                         // Compact and append (drop the consumed prefix).
                         self.pending.drain(..self.pending_pos);
                         self.pending_pos = 0;
                         self.mix.append(&chunk, &mut self.pending);
                     }
-                    Ok(Some(_)) => {
+                    Err(NoSound::Yet) => {
                         // A gap tick (no data yet) — bounded retry, else silence.
                         empty_pulls += 1;
                         if empty_pulls > 8 {
                             break;
                         }
                     }
-                    Ok(None) => {
+                    Ok(_) => {
                         self.eos = true;
                         break;
                     }
-                    Err(e) => {
+                    Err(NoSound::Failed(e)) => {
                         if self.track {
                             atrace(|| format!("track decoder error: {e}"));
                             self.failure = Some(e);
@@ -1240,6 +1290,23 @@ impl Engine {
     /// Reposition the decoder + reset the clock base for a seek.
     fn reseek(&mut self, pos: Duration) -> Result<(), String> {
         self.decoder.seek(pos)?;
+        self.paced
+            .restart(self.decoder.rate(), self.decoder.channels(), pos);
+        self.count_from(pos);
+        Ok(())
+    }
+
+    /// Play faster or slower from `heard` on. The endpoint's buffer was dropped.
+    fn set_speed(&mut self, speed: f32, heard: Duration) -> Result<(), String> {
+        match self.paced.set_speed(speed, heard) {
+            Some(at) => self.count_from(at),
+            None => self.reseek(heard)?,
+        }
+        Ok(())
+    }
+
+    /// What comes next is the sound at `pos`.
+    fn count_from(&mut self, pos: Duration) {
         self.mix.reset();
         self.pending.clear();
         self.pending_pos = 0;
@@ -1248,7 +1315,6 @@ impl Engine {
         self.real_frames = 0;
         self.failure = None;
         self.eos = false;
-        Ok(())
     }
 
     /// Replace the decoder with one already positioned at `at` (a track switch,
@@ -1257,6 +1323,7 @@ impl Engine {
     /// normal case, not an edge.
     fn swap_decoder(&mut self, next: AudioDecoder, at: Duration, sink: &Sink) {
         self.mix = next.mix(sink, self.mix.night_mode());
+        self.paced.restart(next.rate(), next.channels(), at);
         self.decoder = next;
         self.pending.clear();
         self.pending_pos = 0;
@@ -1274,8 +1341,8 @@ impl Engine {
             // A track's clock stops at its last sample; the zeros after it aren't the track.
             rendered = rendered.min(self.real_frames);
         }
-        self.base_position
-            + Duration::from_secs_f64(rendered as f64 / sink.fmt.sample_rate.max(1) as f64)
+        let heard = rendered as f64 / sink.fmt.sample_rate.max(1) as f64;
+        self.base_position + Duration::from_secs_f64(heard * f64::from(self.paced.speed()))
     }
 
     /// Publish the media position, and for a track the end once its last sample is heard.

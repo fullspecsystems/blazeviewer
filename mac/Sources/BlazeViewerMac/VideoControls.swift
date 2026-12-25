@@ -11,6 +11,13 @@ struct PlaybackLayout {
     // Three 22pt buttons, two 4pt gaps and breathing room next to Next.
     var fitsTitles: Bool { side >= 78 }
 
+    /// What the buttons for a film's tracks take, and the speed next to them.
+    func tracks(titles: Bool, song: Bool) -> CGFloat {
+        song ? 0 : titles && fitsTitles ? 78 : 52
+    }
+    func fitsSpeed(beside tracks: CGFloat) -> Bool { side >= tracks + SpeedControl.number + 4 }
+    func fitsArrows(beside tracks: CGFloat) -> Bool { side >= tracks + SpeedControl.withArrows + 4 }
+
     init(width: CGFloat) {
         chapterOffset = width < 300 ? 26 : 30
         itemOffset = chapterOffset * 2
@@ -65,6 +72,10 @@ struct VideoPlaybackRow: View {
                         .help("Volume \(model.movieLevel)%")
                     }
                     Spacer(minLength: 0)
+                    let tracks = layout.tracks(titles: model.hasTitlePicker, song: model.songPlaying)
+                    if layout.fitsSpeed(beside: tracks) {
+                        SpeedControl(model: model, arrows: layout.fitsArrows(beside: tracks))
+                    }
                     // A song has no tracks to choose from.
                     if !model.songPlaying {
                         if layout.fitsTitles && model.hasTitlePicker {

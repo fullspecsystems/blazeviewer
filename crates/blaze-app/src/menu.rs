@@ -97,6 +97,10 @@ pub mod ids {
     pub const FRAME_NEXT: &str = "frame_next";
     pub const CHAPTER_PREV: &str = "chapter_prev";
     pub const CHAPTER_NEXT: &str = "chapter_next";
+    pub const SPEED_SLOWER: &str = "speed_slower";
+    pub const SPEED_FASTER: &str = "speed_faster";
+    /// Playback > Speed: `"speed:4"` is the fifth speed on offer (task #201).
+    pub const SPEED_PREFIX: &str = "speed:";
     pub const FRAME_PREV: &str = "frame_prev";
     pub const MUTE_LIVE_AUDIO: &str = "mute_live_audio";
     pub const TOGGLE_SUBTITLES: &str = "toggle_subtitles";
@@ -155,6 +159,58 @@ pub fn title_row(id: &str) -> Option<(u64, usize)> {
 /// the indices are naturally canonical.
 pub fn audio_track_row(id: &str) -> Option<usize> {
     id.strip_prefix(ids::AUDIO_TRACK_PREFIX)?.parse().ok()
+}
+
+/// Playback > Speed (task #201): slower, faster and the list.
+pub struct SpeedMenu {
+    pub menu: Submenu,
+    steps: [MenuItem; 2],
+    rows: Vec<CheckMenuItem>,
+}
+
+impl SpeedMenu {
+    fn new(keymap: &Keymap) -> SpeedMenu {
+        let step =
+            |id, label, action| MenuItem::with_id(id, labeled(keymap, label, action), false, None);
+        let steps = [
+            step(ids::SPEED_SLOWER, "Slower", Action::SpeedSlower),
+            step(ids::SPEED_FASTER, "Faster", Action::SpeedFaster),
+        ];
+        let row = |(i, speed): (usize, &f32)| {
+            let label = blaze_app_core::playback_speed::label(*speed);
+            CheckMenuItem::with_id(
+                format!("{}{i}", ids::SPEED_PREFIX),
+                label,
+                false,
+                false,
+                None,
+            )
+        };
+        let speeds = blaze_app_core::playback_speed::SPEEDS.iter().enumerate();
+        let rows: Vec<_> = speeds.map(row).collect();
+        let menu = Submenu::new("Speed", true);
+        let _ = menu.append_items(&[&steps[0], &steps[1], &PredefinedMenuItem::separator()]);
+        for row in &rows {
+            let _ = menu.append(row);
+        }
+        SpeedMenu { menu, steps, rows }
+    }
+
+    /// Tick the speed of what's playing, or `None` when nothing does.
+    pub fn show(&self, speed: Option<f32>) {
+        for step in &self.steps {
+            step.set_enabled(speed.is_some());
+        }
+        for (row, one) in self.rows.iter().zip(blaze_app_core::playback_speed::SPEEDS) {
+            row.set_enabled(speed.is_some());
+            row.set_checked(speed == Some(one));
+        }
+    }
+}
+
+/// The place in the list of speeds that a menu id names.
+pub fn speed_row(id: &str) -> Option<usize> {
+    id.strip_prefix(ids::SPEED_PREFIX)?.parse().ok()
 }
 
 /// One row of the Playback ▸ Subtitle Track flyout, as a shell-neutral model.
@@ -344,6 +400,8 @@ pub enum MenuAction {
     FramePrev,
     ChapterPrev,
     ChapterNext,
+    SpeedSlower,
+    SpeedFaster,
     #[cfg(all(unix, not(target_os = "macos")))]
     DiscTitles,
     MuteLiveAudio,
@@ -430,6 +488,8 @@ impl MenuAction {
             MenuAction::FramePrev => Action::FramePrev,
             MenuAction::ChapterPrev => Action::ChapterPrev,
             MenuAction::ChapterNext => Action::ChapterNext,
+            MenuAction::SpeedSlower => Action::SpeedSlower,
+            MenuAction::SpeedFaster => Action::SpeedFaster,
             MenuAction::MuteLiveAudio => Action::MuteLiveAudio,
             MenuAction::ToggleSubtitles => Action::ToggleSubtitles,
             MenuAction::SubtitleCycle => Action::SubtitleCycle,
@@ -507,6 +567,8 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         FRAME_PREV => MenuAction::FramePrev,
         CHAPTER_PREV => MenuAction::ChapterPrev,
         CHAPTER_NEXT => MenuAction::ChapterNext,
+        SPEED_SLOWER => MenuAction::SpeedSlower,
+        SPEED_FASTER => MenuAction::SpeedFaster,
         MUTE_LIVE_AUDIO => MenuAction::MuteLiveAudio,
         TOGGLE_SUBTITLES => MenuAction::ToggleSubtitles,
         SUBTITLE_CYCLE => MenuAction::SubtitleCycle,
@@ -720,6 +782,7 @@ pub struct BuiltMenu {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-per-file contract
     /// (and the same ⚠ never-disable-the-holder rule) as `subtitle_tracks`.
     pub audio_tracks: Submenu,
+    pub speeds: SpeedMenu,
     pub chapters: Submenu,
     pub titles: Submenu,
     pub checks: ViewChecks,
@@ -1199,11 +1262,13 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let titles = Submenu::new("Titles", false);
     let chapters = Submenu::new("Chapters", true);
     let audio_tracks = Submenu::new("Audio Track", true);
+    let speeds = SpeedMenu::new(keymap);
     let playback = Submenu::new("&Playback", true);
     let _ = playback.append_items(&[
         &play_pause,
         &titles,
         &chapters,
+        &speeds.menu,
         &item(
             ids::FRAME_NEXT,
             &labeled(keymap, "Next Frame", Action::FrameNext),
@@ -1263,6 +1328,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         quick_sort,
         selection,
         audio_tracks,
+        speeds,
         chapters,
         titles,
         context_hints: ContextHints { next, play_pause },
@@ -1660,6 +1726,16 @@ pub fn menu_bar_spec(
                     MenuAction::ChapterNext,
                     &l("Next Chapter", Action::ChapterNext),
                     chapter_steps[1],
+                ),
+                item(
+                    MenuAction::SpeedSlower,
+                    &l("Slower", Action::SpeedSlower),
+                    true,
+                ),
+                item(
+                    MenuAction::SpeedFaster,
+                    &l("Faster", Action::SpeedFaster),
+                    true,
                 ),
                 item(
                     MenuAction::FrameNext,

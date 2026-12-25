@@ -716,6 +716,16 @@ impl VideoProducerBackend for Reader {
         self.initial = InitialState::NeedRead;
     }
 
+    fn hurry(&mut self, on: bool) {
+        // An enhancement layer's pictures belong to its own frames: all or none.
+        let skip = on && self.layer.is_none();
+        self.decoder.skip_frame(if skip {
+            ff::Discard::NonReference
+        } else {
+            ff::Discard::Default
+        });
+    }
+
     fn is_parked(&self) -> bool {
         self.parked
     }

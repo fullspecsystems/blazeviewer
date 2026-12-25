@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::video::{
-    AudioClockSample, AudioClockState, SeekGeneration, VideoProducerEvent, VideoProducerMsg,
+    AudioClockSample, AudioClockState, Pace, SeekGeneration, VideoProducerEvent, VideoProducerMsg,
     VideoQueueBudget, VideoSessionId, VideoSessionState,
 };
 use blaze_decode::VideoFrame;
@@ -60,6 +60,9 @@ const MAX_AUDIO_CORRECTION: Duration = Duration::from_millis(50);
 const AUDIO_HARD_REANCHOR: Duration = Duration::from_millis(500);
 /// After a seek, sound this near the target has landed.
 const AUDIO_SEEK_ACK: Duration = Duration::from_secs(1);
+/// How long the picture waits for the sound to start at a new speed (task #201). Headphones that have
+/// to wake up take longer, and then it goes on without.
+const SPEED_WAIT: Duration = Duration::from_millis(250);
 
 /// Fallback inter-frame gap for a back-step before playback has taught us the real
 /// one (30 fps). Presented-frame PTS deltas replace it as soon as they're observed.
@@ -125,6 +128,8 @@ struct SessionClock {
     position: Duration,
     /// `Some(at)` while running: position was `self.position` at instant `at`.
     anchor: Option<Instant>,
+    /// Media time per wall time: the playback speed (task #201).
+    rate: f32,
 }
 
 impl SessionClock {
@@ -132,14 +137,28 @@ impl SessionClock {
         SessionClock {
             position: Duration::ZERO,
             anchor: None,
+            rate: 1.0,
         }
     }
 
     fn position(&self, now: Instant) -> Duration {
-        match self.anchor {
-            Some(at) => self.position + now.saturating_duration_since(at),
-            None => self.position,
-        }
+        let Some(at) = self.anchor else {
+            return self.position;
+        };
+        let wall = now.saturating_duration_since(at);
+        let media = if self.rate == 1.0 {
+            wall
+        } else {
+            wall.mul_f64(self.rate.into())
+        };
+        self.position + media
+    }
+
+    /// Go faster or slower from here on.
+    fn set_rate(&mut self, rate: f32, now: Instant) {
+        self.position = self.position(now);
+        self.anchor = self.anchor.map(|_| now);
+        self.rate = rate;
     }
 
     /// Freeze at the current position (pause / rebuffer entry).
@@ -364,6 +383,8 @@ pub struct VideoSession {
     has_audio: Option<bool>,
     /// The latest shell audio-clock sample and when it arrived here.
     audio_last: Option<(AudioClockSample, Instant)>,
+    /// Since when the clock stands still for a new speed (task #201).
+    waits_for_sound: Option<Instant>,
     /// Frame PTS and signed pacing adjustment at the instant of audio_last.
     /// Comparing that audio sample with a *later* frame would invent up to 250 ms of drift.
     sync_pair: Option<(Duration, f64)>,
@@ -448,6 +469,7 @@ impl VideoSession {
             started: false,
             has_audio: None,
             audio_last: None,
+            waits_for_sound: None,
             sync_pair: None,
             audio_failed: false,
             silent: false,
@@ -573,6 +595,26 @@ impl VideoSession {
         }
     }
 
+    /// Play faster or slower from here on (task #201). The sound's player is told by the shell. It
+    /// needs a moment to start again from what was heard, and the picture waits for it: it would have
+    /// to jump back otherwise.
+    pub fn set_speed(&mut self, speed: f32, now: Instant) {
+        self.clock.set_rate(speed, now);
+        self.tell_pace(now);
+        let heard = self
+            .audio_last
+            .is_some_and(|(s, _)| s.state == AudioClockState::Playing);
+        if self.state == VideoSessionState::Playing && heard && self.audio_seek_ack.is_none() {
+            self.clock.freeze(now);
+            self.waits_for_sound = Some(now);
+        }
+    }
+
+    /// The picture waits for the sound to start again. The shell looks at its clock more often then.
+    pub fn waits_for_sound(&self) -> bool {
+        self.waits_for_sound.is_some()
+    }
+
     /// Media position right now (frozen while paused/buffering/ended).
     pub fn position(&self, now: Instant) -> Duration {
         self.clock.position(now)
@@ -689,6 +731,12 @@ impl VideoSession {
                     // Future frames, paused-seek landings, frame-step results,
                     // and the EOS parked frame are never dropped (the first is
                     // never due; the rest never pass through this arm).
+                    if let Some(since) = self.waits_for_sound {
+                        if now.saturating_duration_since(since) >= SPEED_WAIT {
+                            self.waits_for_sound = None;
+                            self.clock.run_from(self.clock.position, now);
+                        }
+                    }
                     let pos = self.clock.position(now);
                     let mut newest_due: Option<VideoFrame> = None;
                     while self.queue.front().is_some_and(|f| f.pts <= pos) {
@@ -747,7 +795,7 @@ impl VideoSession {
         if let Some(landed) = update.seek_landed {
             self.audio_seek_ack = Some((landed, AUDIO_SEEK_ACK));
         }
-        self.grant_credits();
+        self.grant_credits(now);
         update
     }
 
@@ -850,6 +898,7 @@ impl VideoSession {
             );
         }
         self.sync_pair = None;
+        self.waits_for_sound = None;
         self.desired_seek = Some(target);
         self.audio_seek_ack = Some((target, AUDIO_SEEK_ACK));
         // Freeze the clock AT the target: the HUD shows where we're going while
@@ -866,7 +915,7 @@ impl VideoSession {
         }
         // Fresh credits follow the SeekTo immediately so the landing frame (which
         // consumes one) never waits a tick.
-        self.grant_credits();
+        self.grant_credits(now);
         Some(target)
     }
 
@@ -899,6 +948,15 @@ impl VideoSession {
             if !matches!(self.state, Paused | Ended) {
                 return FrameStep::None;
             }
+            if self.clock.rate > 1.0 {
+                // The queue has gaps then. The next frame is the first one a little further on.
+                let gap = self.frame_interval.unwrap_or(DEFAULT_FRAME_INTERVAL) / 3;
+                let from = self.current_pts.unwrap_or(self.clock.position);
+                return match self.seek_to(from + gap, now, Some(false)) {
+                    Some(target) => FrameStep::Seeking(target),
+                    None => FrameStep::None,
+                };
+            }
             let Some(frame) = self.queue.pop_front() else {
                 // Ended (nothing past the last frame) or the producer hasn't
                 // caught up yet — a held key simply retries next repeat.
@@ -909,7 +967,7 @@ impl VideoSession {
             self.current_pts = Some(frame.pts);
             self.clock.position = frame.pts;
             self.clock.anchor = None;
-            self.grant_credits();
+            self.grant_credits(now);
             FrameStep::Present(frame)
         } else {
             let base = self.desired_position(now);
@@ -927,6 +985,9 @@ impl VideoSession {
     /// Learn the inter-frame gap from a consecutive presented-PTS delta. Guarded:
     /// a backward jump (a seek landing) or a long hold/discontinuity teaches nothing.
     fn note_interval(&mut self, pts: Duration) {
+        if self.clock.rate > 1.0 {
+            return; // frames were left out
+        }
         if let Some(prev) = self.current_pts {
             if let Some(d) = pts.checked_sub(prev) {
                 if d > Duration::ZERO && d <= MAX_FRAME_INTERVAL {
@@ -940,8 +1001,12 @@ impl VideoSession {
     /// accrues starvation (plan 1B) — the window restarts fresh after resume.
     pub fn pause(&mut self, now: Instant) {
         if self.state == VideoSessionState::Playing {
+            self.waits_for_sound = None;
             self.starved_since = None;
             self.clock.freeze(now);
+            if self.clock.rate > 1.0 {
+                self.tell_pace(now); // nothing gets late now
+            }
             self.trace_sync("pause", now);
             self.sync_pair = None;
             self.state = VideoSessionState::Paused;
@@ -1093,6 +1158,9 @@ impl VideoSession {
         }
         let mut discontinuity = false;
         if self.state == VideoSessionState::Playing && sample.state == AudioClockState::Playing {
+            if self.waits_for_sound.take().is_some() {
+                self.clock.run_from(self.clock.position, now);
+            }
             let target = sample.position;
             let current = self.clock.position(now);
             let ahead = target > current;
@@ -1299,10 +1367,19 @@ impl VideoSession {
     /// Grant one credit per admissible future frame. Credits count against the
     /// budget at the expected frame size, so `queued + in-flight` respects the
     /// byte/frame invariant at all times.
-    fn grant_credits(&mut self) {
+    fn tell_pace(&self, now: Instant) {
+        let _ = self.to_producer.send(VideoProducerMsg::Pace(Pace {
+            speed: self.clock.rate,
+            position: self.clock.position(now),
+            running: self.clock.anchor.is_some(),
+        }));
+    }
+
+    fn grant_credits(&mut self, now: Instant) {
         if self.eos || self.state.is_terminal() {
             return;
         }
+        let mut paced = self.clock.rate <= 1.0;
         loop {
             let effective_bytes = self.queued_bytes + self.credits_out as u64 * self.frame_bytes;
             let effective_frames = self.queue.len() + self.credits_out;
@@ -1311,6 +1388,10 @@ impl VideoSession {
                 .admits(effective_bytes, effective_frames, self.frame_bytes)
             {
                 return;
+            }
+            // Above normal speed the producer leaves frames out, by where the film is now.
+            if !std::mem::replace(&mut paced, true) {
+                self.tell_pace(now);
             }
             if self.to_producer.send(VideoProducerMsg::Credit).is_err() {
                 return; // producer gone; the disconnect path reports it
@@ -2095,6 +2176,85 @@ mod tests {
         assert!(s.poll(t0).present.is_none());
     }
 
+    /// Task #201: at another speed the clock runs at that speed, from where it is.
+    #[test]
+    fn the_clock_runs_at_the_playback_speed() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        opened_audio(&io, 60_000, false);
+        for i in 0..4 {
+            io.events
+                .send(VideoProducerEvent::Frame(frame(i * 1000)))
+                .unwrap();
+        }
+        s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        s.set_speed(2.0, t0 + ms(400));
+        assert_eq!(s.position(t0 + ms(400)), ms(400), "no jump");
+        assert_eq!(s.position(t0 + ms(700)), ms(1000));
+        let shown = s.poll(t0 + ms(700)).present.map(|f| f.pts);
+        assert_eq!(shown, Some(ms(1000)), "the picture follows");
+        // Kept through a pause.
+        s.pause(t0 + ms(800));
+        s.resume(t0 + ms(5000));
+        assert_eq!(s.position(t0 + ms(5000)), ms(1200));
+        s.set_speed(0.5, t0 + ms(5100));
+        assert_eq!(s.position(t0 + ms(5300)), ms(1500));
+        // Changed while paused, it starts at the new one.
+        s.pause(t0 + ms(5300));
+        s.set_speed(1.0, t0 + ms(6000));
+        assert_eq!(s.position(t0 + ms(9000)), ms(1500));
+        s.resume(t0 + ms(9000));
+        assert_eq!(s.position(t0 + ms(9100)), ms(1600));
+    }
+
+    /// Task #201: the sound starts again at the new speed, and the picture waits for it, but not long.
+    #[test]
+    fn a_new_speed_waits_for_the_sound() {
+        let ms = Duration::from_millis;
+        let play = || {
+            let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+            let t0 = Instant::now();
+            opened_audio(&io, 60_000, true);
+            for i in 0..4 {
+                io.events
+                    .send(VideoProducerEvent::Frame(frame(i * 1000)))
+                    .unwrap();
+            }
+            s.on_audio_clock(audio_sample(0, AudioClockState::Paused), t0);
+            s.poll(t0);
+            s.on_audio_clock(audio_sample(0, AudioClockState::Playing), t0);
+            assert_eq!(s.state(), VideoSessionState::Playing);
+            s.set_speed(4.0, t0 + ms(400));
+            assert!(s.waits_for_sound());
+            (s, io, t0)
+        };
+        let (mut s, _io, t0) = play();
+        s.on_audio_clock(audio_sample(400, AudioClockState::Buffering), t0 + ms(420));
+        s.poll(t0 + ms(450));
+        assert_eq!(s.position(t0 + ms(450)), ms(400), "it waits");
+        s.on_audio_clock(audio_sample(400, AudioClockState::Playing), t0 + ms(450));
+        assert!(!s.waits_for_sound());
+        assert_eq!(s.position(t0 + ms(550)), ms(800), "and goes on together");
+
+        let (mut s, _io, t0) = play();
+        s.poll(t0 + ms(649));
+        assert_eq!(s.position(t0 + ms(649)), ms(400));
+        s.poll(t0 + ms(650));
+        assert_eq!(s.position(t0 + ms(750)), ms(800), "without the sound");
+
+        // A pause or a seek in between ends it.
+        let (mut s, _io, t0) = play();
+        s.pause(t0 + ms(410));
+        assert!(!s.waits_for_sound());
+        s.resume(t0 + ms(900));
+        assert_eq!(s.position(t0 + ms(1000)), ms(800));
+        let (mut s, _io, t0) = play();
+        s.seek_to(ms(9000), t0 + ms(410), None);
+        assert!(!s.waits_for_sound());
+    }
+
     /// Phase 5: preroll waits for audio readiness when the stream has a track —
     /// and degrades to silent playback after the bounded timeout.
     #[test]
@@ -2469,6 +2629,7 @@ mod tests {
                     fresh += 1;
                 }
                 VideoProducerMsg::Stop => panic!("no stop"),
+                VideoProducerMsg::Pace(p) => panic!("{p:?} at normal speed"),
             }
         }
         assert!(saw_seek);
@@ -2910,6 +3071,61 @@ mod tests {
             pct(0.95),
             path.display(),
         );
+    }
+
+    /// How well a real film plays above normal speed (task #201), without sound or a window:
+    /// `PB_VIDEO_PERF_CLIP=<path> cargo test -p blaze-app-core --release --features ffvideo
+    ///  opt_in_fast_playback -- --nocapture`
+    #[cfg(all(unix, feature = "ffvideo"))]
+    #[test]
+    fn opt_in_fast_playback() {
+        let Ok(clip) = std::env::var("PB_VIDEO_PERF_CLIP") else {
+            return;
+        };
+        for speed in [1.0f32, 2.0, 3.0, 4.0] {
+            let (mut s, io) = VideoSession::new(SID, 3840 * 2160 * 3);
+            s.on_audio_clock(audio_sample(0, AudioClockState::Failed), Instant::now());
+            let input = blaze_decode::VideoInput::Path(clip.clone().into());
+            std::thread::spawn(move || {
+                let mut options = blaze_decode::VideoProducerOptions::default();
+                (options.planar, options.supports_p010) = (true, true);
+                blaze_decode::run_ff_video_producer(
+                    &input,
+                    None,
+                    SID,
+                    SeekGeneration::FIRST,
+                    io.events,
+                    io.msgs,
+                    io.cancel,
+                    options,
+                );
+            });
+            s.set_speed(speed, Instant::now());
+            let (mut late, mut gaps, mut last) = (Vec::new(), Vec::new(), None::<Instant>);
+            let mut start = None;
+            while start.is_none_or(|t: Instant| t.elapsed() < Duration::from_secs(6)) {
+                let now = Instant::now();
+                if let Some(f) = s.poll(now).present {
+                    start.get_or_insert(now);
+                    let behind = s.position(now).saturating_sub(f.pts).as_secs_f64();
+                    late.push(behind * 1000. / f64::from(speed));
+                    gaps.extend(last.replace(now).map(|t| (now - t).as_secs_f64() * 1000.));
+                }
+                assert_ne!(s.state(), VideoSessionState::Failed, "{:?}", s.error);
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            s.stop();
+            late.sort_by(f64::total_cmp);
+            gaps.sort_by(f64::total_cmp);
+            let at = |v: &[f64], p: f64| v[((v.len() - 1) as f64 * p) as usize];
+            eprintln!(
+                "{speed}x: {:.0} pictures a second, gaps p50 {:.0} p95 {:.0} max {:.0} ms, late p50 {:.0} p95 {:.0} max {:.0} ms, waited {} times",
+                late.len() as f64 / 6.,
+                at(&gaps, 0.5), at(&gaps, 0.95), at(&gaps, 1.),
+                at(&late, 0.5), at(&late, 0.95), at(&late, 1.),
+                s.rebuffers(),
+            );
+        }
     }
 
     /// Duration independence as a structural property: stream 10 000 frames

@@ -1907,6 +1907,13 @@ impl AppCoreHandle {
         self.core.now = Instant::now();
         self.core.set_movie_level(level);
     }
+    fn playback_speed(&self) -> f32 {
+        self.core.playback_speed()
+    }
+    fn set_playback_speed(&mut self, speed: f32) {
+        self.core.now = Instant::now();
+        self.core.set_playback_speed(speed);
+    }
 
     fn video_controls_session_id(&self) -> u64 {
         let song = self.core.audio_bar().map(|a| a.session.0);
@@ -5157,6 +5164,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
         C::ResumeVideoAudio => E::ResumeVideoAudio,
         C::SeekVideoAudio { position } => E::SeekVideoAudio(position.as_secs_f64()),
         C::SetVideoAudioMuted(muted) => E::SetVideoAudioMuted(muted),
+        C::SetPlaybackSpeed(speed) => E::SetPlaybackSpeed(speed),
         _ => E::Other,
     }
 }
@@ -5188,6 +5196,8 @@ const MAX_TRANSIENT_STRIKES: u32 = 6;
 #[cfg(feature = "ffvideo")]
 struct SessionAudioDecoder {
     inner: blaze_app_core::SoundDecoder,
+    /// Its sound at the playback speed (task #201).
+    paced: blaze_app_core::Paced,
     /// The container this was opened from, kept so a **track switch** (#99) can re-open
     /// without going back to `AUDIO_STASH` — that slot is consumed on success and the next
     /// video overwrites it, so it is not a session-lifetime store. Cheap either way: a
@@ -5268,7 +5278,9 @@ fn open_stashed_session_audio(session_id: u64) -> usize {
                 {
                     *guard = None; // consumed on success
                 }
+                let at = std::time::Duration::ZERO;
                 Box::into_raw(Box::new(SessionAudioDecoder {
+                    paced: blaze_app_core::Paced::new(inner.rate(), inner.channels(), at),
                     inner,
                     input,
                     failed: false,
@@ -5341,6 +5353,8 @@ fn session_audio_set_track(ptr: usize, track: usize) -> bool {
         {
             Ok(inner) => {
                 d.inner = inner; // the old decoder drops here
+                let at = std::time::Duration::ZERO;
+                d.paced.restart(d.inner.rate(), d.inner.channels(), at);
                 d.failed = false;
                 d.transient_strikes = 0;
                 true
@@ -5436,7 +5450,7 @@ fn session_audio_read(ptr: usize, max_frames: u32) -> Vec<f32> {
         if d.failed {
             return Vec::new();
         }
-        match d.inner.read(max_frames as usize) {
+        match d.paced.read(max_frames as usize, |n| d.inner.read(n)) {
             Ok(chunk) => {
                 d.transient_strikes = 0; // the read landed — the stall (if any) is over
                 chunk
@@ -5483,7 +5497,7 @@ fn session_audio_state(ptr: usize) -> u8 {
         let d = unsafe { &*(ptr as *const SessionAudioDecoder) };
         if d.failed {
             2
-        } else if d.inner.at_eof() {
+        } else if d.inner.at_eof() && !d.paced.holds_some() {
             1 + 3 * u8::from(d.inner.ended_early())
         } else if d.transient_strikes > 0 {
             3 // a transient stall is in progress — rebuffer, don't treat as EOF
@@ -5519,6 +5533,7 @@ fn session_audio_seek(ptr: usize, secs: f64) -> f64 {
         {
             Ok(anchor) => {
                 d.transient_strikes = 0;
+                d.paced.restart(d.inner.rate(), d.inner.channels(), anchor);
                 anchor.as_secs_f64()
             }
             // A watchdog-aborted seek is transient (slow network) — don't latch
@@ -5539,6 +5554,39 @@ fn session_audio_seek(ptr: usize, secs: f64) -> f64 {
     {
         let _ = (ptr, secs);
         secs
+    }
+}
+
+/// The speeds on offer, slowest first (task #201).
+fn playback_speeds() -> Vec<f32> {
+    blaze_app_core::playback_speed::SPEEDS.to_vec()
+}
+
+fn playback_speed_label(speed: f32) -> String {
+    blaze_app_core::playback_speed::label(speed)
+}
+
+/// Play at `speed` from `heard` on, in seconds: what comes out of the speakers now, not what was read
+/// last (task #201). Returns where the next read starts, as a seek does. Same pointer contract as
+/// [`session_audio_read`].
+fn session_audio_set_speed(ptr: usize, speed: f32, heard: f64) -> f64 {
+    #[cfg(feature = "ffvideo")]
+    {
+        if ptr == 0 {
+            return heard;
+        }
+        // SAFETY: see `session_audio_rate`; the feeder queue serializes read/seek.
+        let d = unsafe { &mut *(ptr as *mut SessionAudioDecoder) };
+        let place = std::time::Duration::from_secs_f64(heard.max(0.0));
+        if let Some(at) = d.paced.set_speed(speed, place) {
+            return at.as_secs_f64();
+        }
+        session_audio_seek(ptr, heard)
+    }
+    #[cfg(not(feature = "ffvideo"))]
+    {
+        let _ = (ptr, speed);
+        heard
     }
 }
 
@@ -6170,6 +6218,8 @@ mod ffi {
         ResumeVideoAudio,
         SeekVideoAudio(f64),
         SetVideoAudioMuted(bool),
+        // Whatever plays, from here on (task #201).
+        SetPlaybackSpeed(f32),
         // true = enter the borderless fullscreen speed mode; false = restore windowed.
         SetWindowMode(bool),
         // Leave the window's own (Spaces) full screen.
@@ -6628,6 +6678,10 @@ mod ffi {
         fn movie_level(&self) -> u8;
         fn movie_gain(&self) -> f32;
         fn set_movie_level(&mut self, level: u8);
+        fn playback_speed(&self) -> f32;
+        fn set_playback_speed(&mut self, speed: f32);
+        fn playback_speeds() -> Vec<f32>;
+        fn playback_speed_label(speed: f32) -> String;
         fn video_controls_session_id(&self) -> u64;
         fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
@@ -6659,6 +6713,7 @@ mod ffi {
         fn session_audio_read(ptr: usize, max_frames: u32) -> Vec<f32>;
         fn session_audio_state(ptr: usize) -> u8;
         fn session_audio_seek(ptr: usize, secs: f64) -> f64;
+        fn session_audio_set_speed(ptr: usize, speed: f32, heard: f64) -> f64;
         fn session_audio_free(ptr: usize);
         // Sample-buffer video demux (video-overhaul Phase 3): the host opens the
         // FFmpeg demuxer via open_stashed_demux(session_id) (input stashed Rust-side by

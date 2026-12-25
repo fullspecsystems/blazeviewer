@@ -207,6 +207,8 @@ impl Gallery {
                 Icon::MovieNext,
                 Icon::ChapterPrevious,
                 Icon::ChapterNext,
+                Icon::Slower,
+                Icon::Faster,
                 Icon::Volume,
                 Icon::Muted,
                 Icon::AudioTracks,

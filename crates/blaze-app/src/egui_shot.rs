@@ -940,6 +940,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             progress: Some(panels_ui::InfoProgress {
                 session: 1,
                 level: 65,
+                speed: 1.5,
                 multiple: true,
                 titles: false,
                 subtitles: true,

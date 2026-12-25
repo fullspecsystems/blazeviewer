@@ -131,6 +131,14 @@ impl KeyChord {
 
     #[cfg(target_os = "macos")]
     fn mac_symbol_styled(&self, editor: bool) -> String {
+        // What the key types says more than "Shift and a comma".
+        if self.shift && !(self.ctrl || self.alt || self.logo) {
+            match self.code {
+                BlazeKey::Comma => return "<".into(),
+                BlazeKey::Period => return ">".into(),
+                _ => {}
+            }
+        }
         let mut mods = String::new();
         if self.ctrl {
             mods.push('\u{2303}'); // ⌃ Control
@@ -354,6 +362,9 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::FramePrev,
             Action::ChapterPrev,
             Action::ChapterNext,
+            Action::SpeedSlower,
+            Action::SpeedFaster,
+            Action::SpeedNormal,
             Action::MuteLiveAudio,
             Action::ToggleSubtitles,
             Action::SubtitleCycle,
@@ -923,6 +934,10 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::FramePrev, ","),
         one(Action::ChapterPrev, previous_chapter),
         one(Action::ChapterNext, next_chapter),
+        // `<` and `>`, as on YouTube, on the keys that step a frame.
+        one(Action::SpeedSlower, "Shift+,"),
+        one(Action::SpeedFaster, "Shift+."),
+        (Action::SpeedNormal, vec![]),
         one(Action::MuteLiveAudio, "M"),
         // Captions/subtitles on a video (task #90). `C` is free — Copy is Ctrl+C.
         one(Action::ToggleSubtitles, "C"),

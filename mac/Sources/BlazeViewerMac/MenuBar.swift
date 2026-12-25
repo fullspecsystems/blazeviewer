@@ -37,6 +37,7 @@ final class MenuBar: NSObject {
     private var subtitlesMenu: NSMenu?
     private var audioMenu: NSMenu?
     private var chaptersMenu: NSMenu?
+    private var speedMenu: NSMenu?
     private var titlesMenu: NSMenu?
     /// The File ▸ Quick Sort flyout (task #136) — same `menuNeedsUpdate` pull as the two
     /// above, and for the same reason: the slot list is a property of *settings*, while
@@ -420,6 +421,17 @@ final class MenuBar: NSObject {
         return holder
     }
 
+    /// Playback ▸ Speed (task #201), filled when it opens, like the tracks.
+    private func speedFlyout() -> NSMenuItem {
+        let menu = NSMenu(title: "Speed")
+        menu.autoenablesItems = false
+        menu.delegate = self
+        speedMenu = menu
+        let holder = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
+        holder.submenu = menu
+        return holder
+    }
+
     /// The File ▸ Quick Sort flyout (task #136) — one row per configured slot, pulled at
     /// open (see `quickSortMenu`).
     private func quickSortFlyout() -> NSMenuItem {
@@ -792,6 +804,7 @@ final class MenuBar: NSObject {
                 holder.submenu = menu
                 return holder
             }(),
+            speedFlyout(),
             item("frame_next", "Next Frame"),
             item("frame_prev", "Previous Frame"),
             sep(),
@@ -888,6 +901,10 @@ extension MenuBar: NSMenuDelegate {
             audioNeedsUpdate(menu, model)
             return
         }
+        if menu === speedMenu {
+            speedNeedsUpdate(menu, model)
+            return
+        }
         if menu === sortSelectedMenu {
             menu.removeAllItems()
             let rows = model.quickSortMenuRows()
@@ -970,6 +987,32 @@ extension MenuBar: NSMenuDelegate {
     @objc private func pickChapter(_ sender: NSMenuItem) {
         guard let session = sender.representedObject as? UInt64 else { return }
         model?.selectChapter(session: session, row: sender.tag)
+    }
+
+    @objc private func pickSpeed(_ sender: NSMenuItem) {
+        guard let speed = sender.representedObject as? Float else { return }
+        model?.setPlaybackSpeed(speed)
+    }
+
+    private func speedNeedsUpdate(_ menu: NSMenu, _ model: CoreModel) {
+        menu.removeAllItems()
+        let shown = model.playingSpeed
+        for (id, title) in [("speed_slower", "Slower"), ("speed_faster", "Faster")] {
+            let row = item(id, title, enabled: shown != nil)
+            let hint = model.menuHintDisplay(id: id, spaceTogglesVideo: spaceTogglesVideo)
+            if !hint.isEmpty { row.badge = NSMenuItemBadge(string: hint) }
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        for speed in playback_speeds() {
+            let row = NSMenuItem(
+                title: SpeedControl.label(speed), action: #selector(pickSpeed(_:)), keyEquivalent: "")
+            row.target = self
+            row.representedObject = speed
+            row.state = speed == shown ? .on : .off
+            row.isEnabled = shown != nil
+            menu.addItem(row)
+        }
     }
 
     private func chaptersNeedsUpdate(_ menu: NSMenu, _ model: CoreModel) {

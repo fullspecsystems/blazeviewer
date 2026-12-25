@@ -6,6 +6,23 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Playback speed (all platforms)**
+
+- Films, podcasts and songs play at 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3 or 4 times their speed, and voices keep their pitch.
+- **In the playback bar**, right of the transport: the speed between two arrows. The number is in the accent color when it isn't 1×.
+  A click on it opens the list, whose heading is "Speed (double-click for 1×)", and that's how to get back. In a narrow window the
+  arrows go first, then the number. The keys and the menu still work then.
+- **Keys:** **<** and **>** (Shift with the comma and the period), the keys that step a frame without Shift. They can be changed
+  in Settings ▸ Shortcuts, where "Play at normal speed" can have one, too.
+- **Playback ▸ Speed** on the Mac and Windows has Slower, Faster and the list. On Linux the menu has Slower and Faster.
+- **The next file:** the speed stays for films, podcasts and audiobooks until it's changed or Blaze quits, and it's never saved.
+  A song always starts at 1×. Blaze knows a podcast or an audiobook by its genre, or by the name .m4b. Live Photos always play at 1×.
+- Above 1× the picture leaves out frames that nobody would see. A film that's too much for the computer shows fewer pictures and
+  stays with the sound.
+- The time in the bar is the film's own, so an hour stays an hour.
+- Guides: Video, Audio, Shortcuts. **Every picture that shows the playback bar changes**, so wait for the audio pictures and take them
+  together.
+
 **Unreleased · Rowan · Settings ▸ Video is now Settings ▸ Playback (all platforms)**
 
 - The tab has a new name and keeps its film icon and its place. Everything that was in it is still there.
@@ -797,8 +814,7 @@ entry below marked Unreleased, down to the 0.9.0 ones, shipped in it.
   the muted speaker restores the previous level. Mute persists across launches.
   Movie volume lasts until quit and leaves system volume alone.
 - On the right, the waveform opens Audio Track and the caption icon opens
-  Subtitles. Playback speed is only in the design mockup. Leave it out of
-  screenshots and the manual.
+  Subtitles.
 
 - On Mac and Windows, stop on a movie file for half a second and Blaze
   reads its chapters in the background. Choose Playback → Chapters to

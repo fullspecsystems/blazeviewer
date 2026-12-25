@@ -167,6 +167,8 @@ final class NativeVideoPlayer {
         self.item = item
         self.startSecs = startSecs
         player = warm ?? AVPlayer(playerItem: item)
+        // For another playback speed. It's better for voices than the other one (task #201).
+        item.audioTimePitchAlgorithm = .timeDomain
         player.volume = model.movieGain
         player.isMuted = muted
         // Hold the last frame at EOS (parity: end-of-stream parks; `P` replays).
@@ -615,6 +617,12 @@ final class NativeVideoPlayer {
     }
 
     func setGain(_ gain: Float) { player.volume = gain }
+
+    /// The playback speed (task #201), kept through pauses.
+    func setSpeed(_ speed: Float) {
+        player.defaultRate = speed
+        if player.rate != 0 { player.rate = speed }
+    }
 
     #if BLAZE_MOVIE_LAB
     var outputGain: Float { player.volume }

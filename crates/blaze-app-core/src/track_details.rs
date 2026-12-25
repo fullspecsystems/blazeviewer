@@ -24,6 +24,8 @@ pub struct Track {
     /// When there's a picture in place of the cover, by its start. Most belong to a chapter, but a
     /// podcast can have several in one.
     pub pictured: Arc<[Range<Duration>]>,
+    /// A podcast or an audiobook, by its genre.
+    pub spoken: bool,
     /// Which reading this is, for the chapter menu.
     pub generation: u64,
 }
@@ -67,6 +69,9 @@ impl Track {
             rows: rows(tags, Some(shown), &chapters),
             chapters: chapters.into(),
             pictured: pictured(tags),
+            spoken: tags
+                .joined(Field::Genre)
+                .is_some_and(|g| crate::playback_speed::spoken_genre(&g)),
             facts,
             generation,
         }

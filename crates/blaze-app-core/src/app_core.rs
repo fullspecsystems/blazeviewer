@@ -1058,6 +1058,8 @@ pub struct AppCore {
     /// route's analog of the sample-buffer `sb-play diag`). Dev-only telemetry;
     /// never read when `PB_TRACE` is off.
     pub video_diag_last: Option<(crate::video::VideoSessionId, Instant, u64)>,
+    /// How fast films and songs play (task #201).
+    pub speeds: crate::playback_speed::Speeds,
     /// macOS archive-video handoff: the in-RAM container bytes for the session the core
     /// just emitted `PlayVideoBytes` for, stashed for the shell to pull once
     /// (`take_pending_video_bytes`) and serve to `AVPlayer` via a resource loader. RAM-only,

@@ -816,6 +816,10 @@ struct App {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-rows shape as
     /// `subtitle_tracks_menu`, same reasons.
     audio_tracks_menu: Option<muda::Submenu>,
+    /// Playback > Speed (task #201): its rows, and what they show (`None` inside: nothing plays).
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    speed_menu: Option<menu::SpeedMenu>,
+    speed_menu_shows: Option<Option<f32>>,
     audio_menu_sig: Option<AudioMenuSig>,
     titles_menu: Option<muda::Submenu>,
     title_menu_state: Option<(u64, Option<usize>)>,
@@ -1296,6 +1300,7 @@ impl App {
             sample_buffer_opt_in: false,
             dovi_warned: std::collections::HashSet::new(),
             video_diag_last: None,
+            speeds: Default::default(),
             // macOS-only archive-video handoff state (inert on the winit shell — see the
             // channel note above): pending bytes for the shell to pull, poster-request
             // bookkeeping, and the off-thread read channels. (`content_top_inset` is set with
@@ -1427,6 +1432,8 @@ impl App {
             subtitle_tracks_menu: None,
             subtitle_menu_sig: None,
             audio_tracks_menu: None,
+            speed_menu: None,
+            speed_menu_shows: None,
             audio_menu_sig: None,
             titles_menu: None,
             title_menu_state: None,
@@ -2560,6 +2567,7 @@ impl App {
                         panels_ui::PickerKind::Titles => self.core.play_disc_title(deck, row),
                         panels_ui::PickerKind::Audio => self.select_audio_track(row),
                         panels_ui::PickerKind::Subtitles => self.core.select_subtitle_row(row),
+                        panels_ui::PickerKind::Speed => self.choose_speed(row),
                     }
                 }
             }
@@ -2879,6 +2887,8 @@ impl App {
             self.subtitle_tracks_menu = Some(built.subtitle_tracks);
             self.quick_sort_menu = Some(built.quick_sort);
             self.audio_tracks_menu = Some(built.audio_tracks);
+            self.speed_menu = Some(built.speeds);
+            self.speed_menu_shows = None;
             self.titles_menu = Some(built.titles);
             self.title_menu_state = None;
             self.chapters_menu = Some(built.chapters);
@@ -3083,6 +3093,26 @@ impl App {
             let entry = muda::CheckMenuItem::with_id(id, label, true, sig.current == Some(i), None);
             let _ = menu.append(&entry);
             state.rows.push(entry);
+        }
+    }
+
+    fn choose_speed(&mut self, row: usize) {
+        if let Some(speed) = blaze_app_core::playback_speed::SPEEDS.get(row) {
+            self.core.set_playback_speed(*speed);
+        }
+    }
+
+    /// Show the speed of what's playing in Playback > Speed.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    fn refresh_speed_menu(&mut self) {
+        let plays = self.core.video_controls_session_id() != 0 || self.core.audio_bar().is_some();
+        let shows = plays.then(|| self.core.playback_speed());
+        let Some(menu) = &self.speed_menu else {
+            return;
+        };
+        if self.speed_menu_shows != Some(shows) {
+            self.speed_menu_shows = Some(shows);
+            menu.show(shows);
         }
     }
 
@@ -4420,6 +4450,11 @@ impl App {
                             a.seek(position);
                         }
                     }
+                    contract::CoreEffect::SetPlaybackSpeed(speed) => {
+                        if let Some(a) = &self.video_audio {
+                            a.set_speed(speed);
+                        }
+                    }
                     // macOS-native video (task 79.9): on macOS the whole media pipeline is the
                     // SwiftUI host's `AVPlayer`, so these commands are emitted ONLY when the core
                     // holds a `Native` video backend — which this winit shell never constructs (it
@@ -5748,6 +5783,9 @@ impl ApplicationHandler for App {
                 if let Some(entry) = self.chapter_menu.rows.get(index) {
                     entry.set_checked(self.core.current_chapter() == Some(index));
                 }
+            } else if let Some(row) = menu::speed_row(ev.id.as_ref()) {
+                self.choose_speed(row);
+                self.speed_menu_shows = None; // muda moved the tick by itself
             } else if let Some(row) = menu::audio_track_row(ev.id.as_ref()) {
                 // A Playback ▸ Audio Track row — same shape, but the tick does NOT move
                 // here: the shell attempts the switch and the engine confirms it (#99);
@@ -5779,6 +5817,7 @@ impl ApplicationHandler for App {
         self.refresh_quick_sort_menu();
         #[cfg(any(windows, target_os = "macos"))]
         self.refresh_audio_track_menu();
+        self.refresh_speed_menu();
         self.refresh_title_menu();
         self.refresh_chapter_menu();
         // 0b. Apply any files dropped on the window this burst (coalesced — winit
@@ -5829,7 +5868,9 @@ impl ApplicationHandler for App {
         if let Some(va) = &self.video_audio {
             // Fast while opening (preroll waits on "audio ready") and while a track
             // switch is in flight (its confirmation — tick + toast — rides this poll).
-            let cadence = if self.video_audio_ready && self.pending_audio_switch.is_none() {
+            // And while the picture waits for the sound to start at a new speed (task #201).
+            let calm = self.video_audio_ready && !self.core.picture_waits_for_sound();
+            let cadence = if calm && self.pending_audio_switch.is_none() {
                 Duration::from_millis(250)
             } else {
                 Duration::from_millis(4)

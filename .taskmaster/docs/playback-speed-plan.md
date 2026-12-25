@@ -24,8 +24,8 @@ which it damages. Bungee is the runner-up for music.
 
 ## What the owner heard
 
-Seven versions of each clip, at the same loudness and lined up, switched while playing, with
-headphones. The names were hidden at first. The letters were shuffled once, so a letter stood for the
+Seven versions of each clip, at the same loudness and lined up, switched while playing.
+The names were hidden at first. The letters were shuffled once, so a letter stood for the
 same method in every clip and at every speed: a favourite could be recognized from one to the next.
 G was made after the first round and its name was known. 0.5, 3 and 4 times haven't been listened to.
 
@@ -102,6 +102,26 @@ which song was used are in `.taskmaster/local/speed-trial/` on the owner's Mac.
 - Above 1× the picture skips frames that would never be seen, and more when decoding can't keep up. The
   sound stays on time.
 
+**Maybe later:** Signalsmith as a choice for music. Not planned: shortening the silences in podcasts, as
+Overcast's Smart Speed does (the owner likes it there, but it's too niche for Blaze).
+
 ## Handoff
 
-**2026-12-25 (Rowan):** building. The engine is a Rust port in `blaze-decode/src/speed.rs`.
+**2026-12-25 (Rowan):** built on all three systems.
+
+- **Sound:** `blaze-decode/src/speed.rs` is the port of Sonic, checked against the C program on five clips at seven
+  speeds. `paced.rs` sits between a decoder and the speakers and remembers five seconds, so that a new speed starts
+  from what is heard, not after what waits in the queue. `SessionAudioPlayer` (through the bridge), `wasapi_audio.rs` and
+  `video_audio.rs` use it. AVPlayer gets its own rate with `.timeDomain`.
+- **Picture:** `SessionClock` runs at the speed. When it changes, the picture waits for the sound to start again, 250 ms
+  at most. `video_producer_loop.rs` leaves frames out: 60 a second from 2x up, late ones, then frames no other needs
+  (FFmpeg), then it jumps to a later keyframe. Measured on an M-series Mac Studio with a 4K HEVC 10-bit film at 60 frames
+  a second (`opt_in_fast_playback`): 60 pictures a second at 1x to 4x, 6 ms late at most. Without leaving any out, 4x in
+  software was 640 ms late at the median.
+- **Checked:** the Mac's bar, keys, MP4 and MKV on macOS 15 (4.0 s of film in 2 s at 2x, 8.1 at 4x), the clicks and the
+  double-click on macOS 15 and 27, and on Linux with a mouse and recorded sound (a 440 Hz tone stays 440.0 Hz at 1.5x and
+  4x, without gaps).
+- **Owed:** Windows on a real PC (films with FFmpeg's and Media Foundation's sound, a song, the bar, Playback > Speed), 0.5,
+  3 and 4 times by ear, a 4K film at 4x on a slower computer, headphones that go to sleep.
+- **Not done:** the opt-in sample buffer route on the Mac (`PB_SAMPLE_BUFFER=1`) ignores the speed. Tracker modules go
+  through Sonic like any song, though libopenmpt could play them faster without it.

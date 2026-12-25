@@ -337,6 +337,8 @@ impl ChapterBar {
 pub struct InfoProgress {
     pub session: u64,
     pub level: u8,
+    /// The playback speed (task #201).
+    pub speed: f32,
     pub multiple: bool,
     pub titles: bool,
     pub subtitles: bool,
@@ -552,6 +554,7 @@ impl PanelFrame {
                 progress: core.video_progress_row().map(|r| InfoProgress {
                     session: bar_session(core),
                     level: core.movie_level(),
+                    speed: core.playback_speed(),
                     multiple: core.source.len() > 1,
                     titles: core.disc_menu_id() != 0,
                     subtitles: core.subtitles_on(),
@@ -6218,6 +6221,7 @@ mod tests {
         line.progress = Some(InfoProgress {
             session: 1,
             level: 100,
+            speed: 1.,
             multiple: true,
             titles: false,
             subtitles: false,
@@ -6321,6 +6325,7 @@ mod tests {
             let progress = InfoProgress {
                 session: 7,
                 level: 100,
+                speed: 1.,
                 multiple: false,
                 titles: false,
                 subtitles: true,
@@ -6373,6 +6378,7 @@ mod tests {
             let progress = InfoProgress {
                 session: 7,
                 level: 100,
+                speed: 1.,
                 multiple: false,
                 titles: false,
                 subtitles: false,
@@ -6416,6 +6422,7 @@ mod tests {
         line.progress = Some(InfoProgress {
             session: 7,
             level: 70,
+            speed: 1.,
             multiple: true,
             titles: false,
             subtitles: true,
@@ -6476,6 +6483,7 @@ mod tests {
             line.progress = Some(InfoProgress {
                 session: 7,
                 level: 70,
+                speed: 1.,
                 multiple: true,
                 titles: true,
                 subtitles: true,
@@ -6554,6 +6562,88 @@ mod tests {
         }
     }
 
+    /// Task #201: arrows step, the number opens the list, and a double-click goes back to 1x.
+    #[test]
+    fn the_speed_has_arrows_a_list_and_a_way_back() {
+        for (width, song, arrows) in [
+            (900., false, true),
+            (900., true, true),
+            (420., false, false),
+        ] {
+            let ctx = egui::Context::default();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 500.));
+            let mut line = info("film.mkv", InfoLineAlign::Center);
+            line.progress = Some(InfoProgress {
+                session: 7,
+                level: 70,
+                speed: 1.5,
+                multiple: true,
+                titles: false,
+                subtitles: false,
+                picker: None,
+                song,
+                chapters: None,
+                elapsed: "0:42".into(),
+                total: Some("9:01".into()),
+                fraction: 0.1,
+                show_pause: false,
+                playing: false,
+                held: None,
+            });
+            run_info(&ctx, screen, &line);
+            run_info(&ctx, screen, &line);
+            let bar = info_rect(&ctx);
+            let mut time = 10.;
+            let mut click = |x: f32, times: usize| {
+                let pos = egui::pos2(x, bar.center().y);
+                let mut actions = vec![];
+                time += 5.;
+                for pressed in [true, false].repeat(times) {
+                    time += 0.03;
+                    let raw = egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(time),
+                        events: vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                        ..Default::default()
+                    };
+                    let _ = ctx.run(raw, |ctx| {
+                        info_line(ctx, &Palette::new(true), 255, &line, &mut actions)
+                    });
+                }
+                actions
+            };
+            let end = bar.right() - INFO_PAD - if song { 0. } else { 52. };
+            let number = end - 20. - if arrows { 24. } else { 0. };
+            let opens = |a: &PanelAction| {
+                matches!(a, PanelAction::MoviePicker(Some((7, PickerKind::Speed))))
+            };
+            assert!(click(number, 1).iter().any(opens), "width {width}");
+            let twice = click(number, 2);
+            let normal =
+                |a: &PanelAction| matches!(a, PanelAction::DispatchAction(Action::SpeedNormal));
+            assert!(opens(&twice[0]), "at once");
+            assert!(normal(twice.last().unwrap()));
+            for (x, action) in [
+                (number - 32., Action::SpeedSlower),
+                (number + 32., Action::SpeedFaster),
+            ] {
+                let stepped = click(x, 1);
+                let stepped = stepped
+                    .iter()
+                    .any(|a| matches!(a, PanelAction::DispatchAction(a) if *a == action));
+                assert_eq!(stepped, arrows, "{action:?} at {width}");
+            }
+        }
+    }
+
     #[test]
     fn playback_bar_holds_only_the_transient_line_under_the_pointer() {
         let ctx = egui::Context::default();
@@ -6562,6 +6652,7 @@ mod tests {
         line.progress = Some(InfoProgress {
             session: 1,
             level: 100,
+            speed: 1.,
             multiple: true,
             titles: false,
             subtitles: false,

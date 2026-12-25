@@ -269,6 +269,7 @@ final class CoreModel {
     @ObservationIgnored private(set) var videoPlaying = false
     private(set) var movieShowsPause = false
     private(set) var movieLevel: UInt8 = 100
+    private(set) var playbackSpeed: Float = 1
     private(set) var hasOtherItems = false
     private(set) var hasTitlePicker = false
     private(set) var browseTitlesLabel = ""
@@ -316,6 +317,17 @@ final class CoreModel {
         kick()
         drainEffects()
     }
+
+    /// How fast what's playing plays, for the menu.
+    var playingSpeed: Float? { videoShowing ? core.playback_speed() : nil }
+
+    func setPlaybackSpeed(_ speed: Float) {
+        core.set_playback_speed(speed)
+        playbackSpeed = core.playback_speed()
+        kick()
+        drainEffects()
+    }
+
     private(set) var chapters: [MovieChapter] = []
     // Freeze the timeline's endpoints for a drag. Hovering pins the bar
     // against fading but must not hide buttons when a late probe finishes.
@@ -3074,6 +3086,8 @@ final class CoreModel {
             if movieTracksKnown != known { movieTracksKnown = known }
             let level = core.movie_level()
             if movieLevel != level { movieLevel = level }
+            let speed = core.playback_speed()
+            if playbackSpeed != speed { playbackSpeed = speed }
             let titles = core.disc_menu_id() != 0
             if hasTitlePicker != titles { hasTitlePicker = titles }
             let others = core.thumb_count() > 1
@@ -3623,6 +3637,9 @@ final class CoreModel {
             sessionAudio?.seek(toSeconds: seconds)
         case .SetVideoAudioMuted(let muted):
             sessionAudio?.setMuted(muted)
+        case .SetPlaybackSpeed(let speed):
+            sessionAudio?.setSpeed(speed)
+            nativeVideo?.setSpeed(speed)
         case .PlayVideo(let path, let sessionId, let muted, let startSecs):
             playNativeVideo(
                 path: path.toString(), sessionId: sessionId, muted: muted, startSecs: startSecs)

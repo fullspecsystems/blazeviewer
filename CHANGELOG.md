@@ -26,6 +26,10 @@ with any pre-release suffix carried only by the tag.
 - Tracker modules from the Amiga, demos and old games play too: MOD, XM, IT, S3M and others. Their notes go by
   while you listen, with a bar for how loud each channel is. Details shows the author's message and the names
   of the samples, where many of them left greetings.
+- **Play films, podcasts and songs faster or slower**, from half to four times the speed, without voices
+  getting higher or lower. Press < and >, use the arrows in the playback bar, or click the number between them
+  to pick a speed. A double-click on it goes back to 1×. The speed stays for the next film or podcast until you
+  change it or quit. Songs start at normal speed.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Hide archives while browsing, on the Mac too.** View > Show > Archives takes ZIP, 7z and other
   archives out of the folders you browse, or brings them back. Opening an archive yourself always

@@ -102,6 +102,18 @@ final class OwnedAudioDecoder: @unchecked Sendable {
         }
     }
 
+    /// Play at `speed` from `heard` on; `then` gets the exact place, as after a seek.
+    func setSpeed(_ speed: Float, from heard: Double, then: @escaping @Sendable (Double) -> Void) {
+        queue.async { [weak self] in
+            guard let self, self.ptr != 0 else {
+                DispatchQueue.main.async { then(heard) }
+                return
+            }
+            let anchor = session_audio_set_speed(self.ptr, speed, heard)
+            DispatchQueue.main.async { then(anchor) }
+        }
+    }
+
     /// Start an engine that rested. That can take a while, above all with Bluetooth headphones.
     func start(_ graph: SessionAudioGraph, then: @escaping @MainActor @Sendable () -> Void) {
         queue.async {
@@ -192,6 +204,8 @@ final class SessionAudioPlayer {
     private var channels: UInt32 = 0
 
     private var timeline = SessionAudioTimeline(anchor: 0)
+    /// The playback speed (task #201).
+    private var speed: Float = 1
     private var lookahead = SessionAudioQueue()
     /// The decoder is drained; when the last buffer completes the clock reports Ended.
     private var sourceDrained = false
@@ -299,6 +313,8 @@ final class SessionAudioPlayer {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.reprimeAudio(reason: "wake") }
         }
+        if speed != 1 { decoder.setSpeed(speed, from: 0) { _ in } }  // before the first read
+        restartTimeline(at: 0)
         // A seek issued during the open gap wins over a plain fill.
         if let target = pendingSeek {
             pendingSeek = nil
@@ -431,7 +447,10 @@ final class SessionAudioPlayer {
             failed = true
             return
         }
-        if !paused && (first || restart) { startNode() }
+        if !paused && (first || restart) {
+            startNode()
+            nextClockReport = 0  // a picture may be waiting for this
+        }
         topUp()
     }
 
@@ -523,19 +542,42 @@ final class SessionAudioPlayer {
     }
 
     private func applySeek(_ target: Double) {
+        jump(to: target) { [decoder] in decoder.seek(target, then: $0) }
+    }
+
+    /// Drop what waits and go on from `place`, as near as `decoder` can get there.
+    private func jump(to place: Double, by move: (@escaping @Sendable (Double) -> Void) -> Void) {
         lookahead.flush()
-        timeline = SessionAudioTimeline(anchor: target)
+        restartTimeline(at: place)
         stopNode()
         sourceDrained = false
         rebuffering = false
         let gen = seekGen
-        decoder.seek(target) { [weak self] anchor in
+        move { [weak self] anchor in
             MainActor.assumeIsolated {
                 guard let self, gen == self.seekGen, !self.failed else { return }
-                self.timeline = SessionAudioTimeline(anchor: anchor)
+                self.restartTimeline(at: anchor)
                 self.topUp()
             }
         }
+    }
+
+    private func restartTimeline(at anchor: Double) {
+        timeline = SessionAudioTimeline(anchor: anchor, speed: Double(speed))
+    }
+
+    /// Play faster or slower from what is heard right now, not after what already waits.
+    func setSpeed(_ speed: Float) {
+        guard speed != self.speed, !failed else { return }
+        let heard = sample().positionSecs
+        self.speed = speed
+        guard opened else { return }  // finishOpen says so
+        guard !switching else {
+            // The seek at the end of the switch starts the clock again.
+            decoder.setSpeed(speed, from: heard) { _ in }
+            return
+        }
+        jump(to: heard) { [decoder] in decoder.setSpeed(speed, from: heard, then: $0) }
     }
 
     // MARK: - Audio-track switching (task #99 / macos-video-smoothness §2)
@@ -581,7 +623,7 @@ final class SessionAudioPlayer {
         lookahead.flush() // superseded reads/seeks die before touching the graph
         let gen = seekGen
         stopNode() // flush the old track's lookahead — it must not play over the switch
-        timeline = SessionAudioTimeline(anchor: playhead)
+        restartTimeline(at: playhead)
         sourceDrained = false
         rebuffering = false
         decoder.setTrack(ffStream) { [weak self] ok, rate, channels, stream in
@@ -712,7 +754,8 @@ final class SessionAudioPlayer {
     func pollClock(at now: TimeInterval) -> (state: UInt8, positionSecs: Double, latencySecs: Double?)? {
         guard opened || failed, now >= nextClockReport else { return nil }
         // A short song's place on the waveform would jump otherwise.
-        nextClockReport = now + (length > 0 ? min(max(length / 1280, 1 / 60), 0.25) : 0.25)
+        let step = length / 1280 / Double(speed)
+        nextClockReport = now + (length > 0 ? min(max(step, 1 / 60), 0.25) : 0.25)
         topUp()
         let sample = sample()
         if sample.state == 4 { restSoon() }

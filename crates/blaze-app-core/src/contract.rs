@@ -700,6 +700,9 @@ pub enum CoreEffect {
     SeekVideoAudio { position: std::time::Duration },
     /// Start/resume the video audio (session entered `Playing` — resume together).
     ResumeVideoAudio,
+    /// Play faster or slower from here on, whatever plays: a film, its sound or a song (task #201).
+    /// Comes after the effect that starts a player, which starts at 1.
+    SetPlaybackSpeed(f32),
     /// Mute/unmute the video audio in place (the mute toggle while a video plays).
     SetVideoAudioMuted(bool),
     // ── macOS native video (task 79.9) ───────────────────────────────────────

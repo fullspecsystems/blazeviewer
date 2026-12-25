@@ -26,7 +26,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use crate::video::{
-    SeekGeneration, VideoFrame, VideoProducerEvent, VideoProducerMsg, VideoSessionId,
+    Pace, SeekGeneration, VideoFrame, VideoProducerEvent, VideoProducerMsg, VideoSessionId,
 };
 
 /// The reader-sourced facts a backend reports at open, turned into
@@ -110,6 +110,10 @@ pub(crate) trait VideoProducerBackend {
         (target, None)
     }
 
+    /// Decode as little as possible, for a film that plays so fast that the decoder falls behind:
+    /// frames no other frame needs can be left out.
+    fn hurry(&mut self, _on: bool) {}
+
     /// Discard any primed/initial frame not yet delivered. A seek before the first
     /// credit supersedes it — it must never flash after the seek lands. The loop
     /// calls this when a pending seek is taken, on **both** the forward and keyframe
@@ -187,6 +191,7 @@ fn drain_commands(
     msgs: &Receiver<VideoProducerMsg>,
     credits: &mut usize,
     pending: &mut Option<VideoProducerMsg>,
+    fast: &mut Fast,
     wait: bool,
 ) -> bool {
     loop {
@@ -205,11 +210,127 @@ fn drain_commands(
         match msg {
             VideoProducerMsg::Stop => return false,
             VideoProducerMsg::Credit => *credits += 1,
+            VideoProducerMsg::Pace(pace) => fast.pace(pace),
             seek @ VideoProducerMsg::SeekTo { .. } => {
                 *pending = Some(seek);
                 *credits = 0;
             }
         }
+    }
+}
+
+/// Pictures a second for a film at twice the speed or more. Screens show 60 or more, and converting
+/// a frame often costs more than decoding it.
+const FAST_RATE: f64 = 60.;
+/// A film that can't keep up still shows a picture this often.
+const LATE_PICTURE: Duration = Duration::from_millis(100);
+/// This many late frames in a row, and the decoder has to hurry.
+const LATE_FRAMES: u32 = 8;
+/// This far behind, in time of watching, it's quicker to jump to a later keyframe.
+const TOO_LATE: Duration = Duration::from_millis(750);
+
+/// Which frames to leave out above normal speed (task #201).
+struct Fast {
+    pace: Option<(Pace, Instant)>,
+    /// The next frame worth showing.
+    next: Option<i64>,
+    shown: Instant,
+    late: u32,
+    /// The decoder has to, and does until the speed changes: it would only fall behind again.
+    hurries: bool,
+    jump: Jump,
+}
+
+/// Jumping ahead in a film that has fallen too far behind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Jump {
+    /// It can, but not all the time.
+    After(Instant),
+    /// It just did, from this frame.
+    From(i64),
+    /// It came down no further on: there's no keyframe to go to.
+    Never,
+}
+
+/// What to do with a decoded frame.
+#[derive(Debug, PartialEq)]
+enum Fate {
+    Show,
+    Skip,
+    /// Go on at a keyframe near this place in the film.
+    Jump(Duration),
+}
+
+impl Fast {
+    fn new() -> Fast {
+        Fast {
+            pace: None,
+            next: None,
+            shown: Instant::now(),
+            late: 0,
+            hurries: false,
+            jump: Jump::After(Instant::now()),
+        }
+    }
+
+    fn pace(&mut self, pace: Pace) {
+        if self.pace.is_some_and(|(p, _)| p.speed != pace.speed) || pace.speed <= 1. {
+            *self = Fast::new();
+        }
+        self.pace = (pace.speed > 1.).then(|| (pace, Instant::now()));
+    }
+
+    /// The film goes on somewhere else.
+    fn restart(&mut self) {
+        let (pace, hurries) = (self.pace, self.hurries);
+        *self = Fast::new();
+        (self.pace, self.hurries) = (pace, hurries);
+    }
+
+    /// `units` turns a place in the film into the timestamps of its frames.
+    fn fate(&mut self, ts: i64, now: Instant, units: impl Fn(Duration) -> i64) -> Fate {
+        let Some((pace, at)) = self.pace else {
+            return Fate::Show;
+        };
+        if let Jump::From(from) = self.jump {
+            self.jump = if ts > from {
+                Jump::After(now + 2 * TOO_LATE)
+            } else {
+                Jump::Never
+            };
+        }
+        let speed = f64::from(pace.speed);
+        let since = if pace.running {
+            now.saturating_duration_since(at)
+        } else {
+            Duration::ZERO
+        };
+        let place = pace.position + since.mul_f64(speed);
+        if ts < units(place) {
+            self.late += 1;
+            self.hurries |= self.late >= LATE_FRAMES;
+            let far = ts < units(place.saturating_sub(TOO_LATE.mul_f64(speed)));
+            if far && matches!(self.jump, Jump::After(when) if now >= when) {
+                self.jump = Jump::From(ts);
+                // It's a little later by the time it gets there.
+                return Fate::Jump(place + (TOO_LATE / 2).mul_f64(speed));
+            }
+            if now.saturating_duration_since(self.shown) < LATE_PICTURE {
+                return Fate::Skip;
+            }
+        } else {
+            self.late = 0;
+            if self.next.is_some_and(|next| ts < next) {
+                return Fate::Skip;
+            }
+        }
+        self.shown = now;
+        if speed >= 2. {
+            let gap = units(Duration::from_secs_f64(speed / FAST_RATE)) - units(Duration::ZERO);
+            // On a steady grid, unless something was left out.
+            self.next = Some((self.next.unwrap_or(ts) + gap).max(ts + 1));
+        }
+        Fate::Show
     }
 }
 
@@ -242,10 +363,14 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
     let mut gen = generation;
     let mut credits: usize = 0;
     let mut pending = None;
+    let mut fast = Fast::new();
+    let mut hurried = false;
+    // The first frame may be waiting in the backend already, and only `read_frame` gives that.
+    let mut started = false;
 
     'outer: loop {
         // 1. Absorb messages; block only when there is nothing to do.
-        if !drain_commands(&msgs, &mut credits, &mut pending, true) {
+        if !drain_commands(&msgs, &mut credits, &mut pending, &mut fast, true) {
             break;
         }
 
@@ -261,6 +386,8 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
             gen = g;
             // A seek supersedes any negotiation-primed first frame — never flash it.
             backend.invalidate_primed();
+            fast.restart();
+            started = true;
             let seek_t0 = Instant::now();
             let target_units = backend.target_units(target);
             // Containers round frame times: Media Foundation floors MP4 times to 100 ns,
@@ -297,7 +424,7 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
                 // Drain the credit burst. Reading one per frame could hide
                 // a newer seek behind up to a full queue of old credits.
                 let wait = runup == 0 && preview_from.is_some();
-                if !drain_commands(&msgs, &mut credits, &mut pending, wait) {
+                if !drain_commands(&msgs, &mut credits, &mut pending, &mut fast, wait) {
                     break 'outer;
                 }
                 if pending.is_some() {
@@ -309,7 +436,7 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
                         || matches!(&decoded, Ok(Some((ts,_))) if *ts > target_units)
                     {
                         drop(decoded);
-                        if !drain_commands(&msgs, &mut credits, &mut pending, false) {
+                        if !drain_commands(&msgs, &mut credits, &mut pending, &mut fast, false) {
                             break 'outer;
                         }
                         if pending.is_some() {
@@ -375,7 +502,7 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
                 // The landing frame consumes a credit like any other (the session
                 // granted fresh ones right behind the SeekTo). Block for one if needed
                 // — Stop/SeekTo still interrupt.
-                if !drain_commands(&msgs, &mut credits, &mut pending, true) {
+                if !drain_commands(&msgs, &mut credits, &mut pending, &mut fast, true) {
                     break 'outer;
                 }
                 if pending.is_some() {
@@ -404,7 +531,34 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
                 credits = 0;
                 continue;
             }
-            match backend.read_frame() {
+            if fast.hurries != hurried {
+                hurried = fast.hurries;
+                backend.hurry(hurried);
+            }
+            let read = if started && fast.pace.is_some() {
+                match backend.decode_raw() {
+                    Ok(Some((ts, raw))) => {
+                        match fast.fate(ts, Instant::now(), |d| backend.target_units(d)) {
+                            Fate::Show => backend.convert(raw).map(|pixels| Some((ts, pixels))),
+                            Fate::Skip => continue,
+                            Fate::Jump(to) => {
+                                let to = backend.target_units(to);
+                                if let Err(e) = backend.seek(to) {
+                                    fail(e);
+                                    break 'outer;
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    Ok(None) => Ok(None),
+                    Err(e) => Err(e),
+                }
+            } else {
+                backend.read_frame()
+            };
+            started = true;
+            match read {
                 Ok(Some((ts, pixels))) => {
                     backend.anchor_origin_seq(ts);
                     let frame = backend.make_frame(session_id, gen, ts, pixels);
@@ -824,6 +978,120 @@ mod tests {
     fn credit() -> VideoProducerMsg {
         VideoProducerMsg::Credit
     }
+
+    /// Runs a film whose frames are `every` ms apart, which takes `decode` ms for each. Returns the
+    /// frames that were shown, with when they came, and how often it jumped.
+    fn play_fast(speed: f32, every: i64, decode: u64, key: i64) -> (Vec<(i64, u64)>, usize, bool) {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let units = |d: Duration| d.as_millis() as i64;
+        let mut fast = Fast::new();
+        let pace = Pace {
+            speed,
+            position: Duration::ZERO,
+            running: true,
+        };
+        fast.pace(pace);
+        fast.pace.as_mut().unwrap().1 = start;
+        (fast.shown, fast.jump) = (start, Jump::After(start));
+        let (mut shown, mut jumps, mut now, mut ts) = (Vec::new(), 0, 0, 0);
+        while now < 5000 {
+            now += decode;
+            match fast.fate(ts, start + ms(now), units) {
+                Fate::Show => shown.push((ts, now)),
+                Fate::Skip => {}
+                Fate::Jump(to) => {
+                    jumps += 1;
+                    ts = units(to) / key * key;
+                    continue;
+                }
+            }
+            ts += every;
+        }
+        (shown, jumps, fast.hurries)
+    }
+
+    #[test]
+    fn a_fast_film_shows_sixty_pictures_a_second_at_most() {
+        // 60 frames a second at four times the speed, decoded in time (but not far ahead: a
+        // millisecond each is a thousand a second). One in four is worth showing.
+        let (shown, jumps, hurries) = play_fast(4., 17, 1, 1000);
+        let gaps: Vec<_> = shown.windows(2).map(|w| w[1].0 - w[0].0).collect();
+        assert!(gaps.iter().all(|g| (51..=85).contains(g)), "{gaps:?}");
+        assert_eq!((jumps, hurries), (0, false));
+        // 24 a second at twice the speed: all of them.
+        let (shown, ..) = play_fast(2., 42, 1, 1000);
+        assert!(shown.windows(2).all(|w| w[1].0 - w[0].0 == 42));
+        // And at 1.5 none is left out, however many there are.
+        let (shown, ..) = play_fast(1.5, 8, 1, 1000);
+        assert!(shown.windows(2).all(|w| w[1].0 - w[0].0 == 8));
+    }
+
+    #[test]
+    fn a_film_that_cant_keep_up_stays_near_the_sound() {
+        // Four seconds of film each second, and it can decode only two. A keyframe each second.
+        let (shown, jumps, hurries) = play_fast(4., 20, 10, 1000);
+        assert!(hurries && jumps > 0);
+        for w in shown.windows(2) {
+            assert!(w[1].0 > w[0].0, "never back");
+            assert!(w[1].1 - w[0].1 <= 210, "a picture now and then: {w:?}");
+        }
+        let behind = shown.iter().map(|(ts, now)| *now as i64 * 4 - ts).max();
+        assert!(behind.unwrap() < 5000, "{behind:?}");
+        // With no keyframe to jump to it tries once, and goes on as well as it can.
+        let (shown, jumps, _) = play_fast(4., 20, 10, 1_000_000);
+        assert_eq!(jumps, 1);
+        assert!(shown.len() > 30, "{}", shown.len());
+    }
+
+    #[test]
+    fn a_paused_film_loses_nothing() {
+        let units = |d: Duration| d.as_millis() as i64;
+        let mut fast = Fast::new();
+        fast.pace(Pace {
+            speed: 1.5,
+            position: Duration::from_secs(10),
+            running: false,
+        });
+        let later = Instant::now() + Duration::from_secs(60);
+        for ts in (10_000..10_500).step_by(20) {
+            assert_eq!(fast.fate(ts, later, units), Fate::Show);
+        }
+    }
+
+    /// Through the loop itself: a frame left out is decoded, not converted, and costs no credit.
+    #[test]
+    fn frames_left_out_are_not_converted() {
+        let every_10: Vec<i64> = (0..60).map(|i| i * 10).collect();
+        let h = spawn(MockBackendSpec::clip(&every_10).primed(0));
+        h.expect_opened();
+        h.send(VideoProducerMsg::Pace(Pace {
+            speed: 4.,
+            position: Duration::ZERO,
+            running: false,
+        }));
+        for _ in 0..4 {
+            h.send(credit());
+        }
+        let shown: Vec<_> = (0..4).map(|_| h.recv_frame().pts.as_millis()).collect();
+        assert_eq!(shown, [0, 0, 70, 140], "the waiting frame first");
+        let log = h.log.lock().unwrap().clone();
+        let count = |f: fn(&Call) -> bool| log.iter().filter(|c| f(c)).count();
+        assert_eq!(count(|c| matches!(c, Call::Convert(_))), 3);
+        assert_eq!(count(|c| matches!(c, Call::DecodeRaw)), 15);
+        drop(log);
+        // Back at normal speed every frame counts.
+        h.send(VideoProducerMsg::Pace(Pace {
+            speed: 1.,
+            position: Duration::ZERO,
+            running: false,
+        }));
+        h.send(credit());
+        h.send(credit());
+        assert_eq!(h.recv_frame().pts.as_millis(), 150);
+        assert_eq!(h.recv_frame().pts.as_millis(), 160);
+    }
+
     #[test]
     fn scrub_preview_spends_one_credit_and_still_lands_precisely() {
         let h = spawn_with_delay(

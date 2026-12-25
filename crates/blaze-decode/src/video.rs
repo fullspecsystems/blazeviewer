@@ -457,7 +457,7 @@ pub enum VideoProducerEvent {
 /// blocking point is `recv()` on this channel, so a `Stop` gets through even when
 /// zero credits are outstanding. A credit is permission to decode + send exactly
 /// one frame; the session grants them only while the byte/frame budget admits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VideoProducerMsg {
     /// Decode and send one frame (or `EndOfStream` if the stream is done).
     Credit,
@@ -475,8 +475,20 @@ pub enum VideoProducerMsg {
         /// Zero for normal seeks. The final landing is always precise.
         preview_window: Duration,
     },
+    /// How fast the film plays, and where it is (task #201). Above normal speed the producer leaves
+    /// out the frames nobody would see.
+    Pace(Pace),
     /// Tear down now. Channel disconnection means the same thing.
     Stop,
+}
+
+/// See [`VideoProducerMsg::Pace`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    pub speed: f32,
+    pub position: Duration,
+    /// The clock runs. While it doesn't, no frame is late.
+    pub running: bool,
 }
 
 // ---------------------------------------------------------------------------
