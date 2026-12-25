@@ -22,7 +22,8 @@ See the [shared guide](../../AGENTS.md) for UI conventions. Check `src/lib.rs` a
   `CARD_WRAP_WIDTH`), `toggle` / `toggle_with_label`, `page_title` / `section_label` (type ramp:
   page title 30 / section 17 — both semibold via the bundled Segoe UI Semibold face / card
   title 14.5 / description 12.5), `primary_button` / `secondary_button` / `danger_button` /
-  `key_field` (the Shortcuts editor's chord, or a dimmed Set/Add, all `KEY_FIELD_W` wide),
+  `key_field` (the Shortcuts editor's chord or a dimmed Set/Add, all one width: the font's widest
+  `KEY_FIELD_FITS` chord, at least `KEY_FIELD_W`),
   `text_field`, `slider` / `slider_stepped` (stable-width value box + solid-accent fill — no
   jitter), `tab_bar` (the Settings tabs), `progress_bar` (the
   Loading/Scanning views), `icon_sized`, and `breadcrumb::breadcrumb` (the Thumbnails path bar,

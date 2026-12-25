@@ -148,9 +148,19 @@ pub const CONTROL_H: f32 = 32.0;
 pub const PAGE_MARGIN: f32 = 28.0;
 /// Standard dialog action-button width.
 pub const BUTTON_W: f32 = 96.0;
-/// Width of a Shortcuts editor [`key_field`]: fits the longer default chords (`Shift+Space`,
-/// `Shift+Right`, `Backspace`, `Shift+Delete`) so their column stays straight.
+/// The narrowest a Shortcuts editor [`key_field`] gets. With Segoe UI it is also the width: the
+/// [`KEY_FIELD_FITS`] chords fit, so their column stays straight.
 pub const KEY_FIELD_W: f32 = 104.0;
+/// The longer default chords a [`key_field`] must hold without growing. Another platform's font
+/// can be wider (DejaVu Sans on Linux), so the field is measured against these, not fixed.
+pub const KEY_FIELD_FITS: [&str; 6] = [
+    "Shift+Space",
+    "Shift+Right",
+    "Backspace",
+    "Shift+Delete",
+    "Ctrl+Shift+A",
+    "Ctrl+Shift+C",
+];
 /// Gap between [`tab_bar`] labels. Deliberately roomy (a full [`SPACE_6`]) so a pivot
 /// reads as section navigation rather than a packed button group.
 pub const TAB_GAP: f32 = SPACE_6;
@@ -860,7 +870,7 @@ pub fn icon_button(
     resp
 }
 
-/// One **key field** of the Shortcuts editor: a [`secondary_button`] [`KEY_FIELD_W`] wide
+/// One **key field** of the Shortcuts editor: a [`secondary_button`] [`key_field_width`] wide
 /// showing a bound chord, or, with `placeholder`, a dimmed "Set" / "Add" that reads as
 /// "nothing here yet". Every field shares the width so the column lines up; a chord longer
 /// than that grows its own field rather than being cut off.
@@ -870,7 +880,26 @@ pub fn key_field(ui: &mut egui::Ui, p: &Palette, text: &str, placeholder: bool) 
     } else {
         egui::RichText::new(text)
     };
-    ui.add(egui::Button::new(text).min_size(egui::vec2(KEY_FIELD_W, CONTROL_H)))
+    let w = key_field_width(ui);
+    ui.add(egui::Button::new(text).min_size(egui::vec2(w, CONTROL_H)))
+}
+
+/// How wide every [`key_field`] is in this font: wide enough for each of [`KEY_FIELD_FITS`]
+/// with the button's padding, and never under [`KEY_FIELD_W`] (which Segoe UI never exceeds).
+pub fn key_field_width(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let pad = 2.0 * ui.spacing().button_padding.x;
+    let widest = ui.fonts(|f| {
+        KEY_FIELD_FITS
+            .iter()
+            .map(|t| {
+                f.layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max)
+    });
+    (widest + pad).ceil().max(KEY_FIELD_W)
 }
 
 /// A **destructive** action button (e.g. Delete) — the themed [`danger`](Palette::danger)
@@ -1228,33 +1257,35 @@ mod tests {
 
     /// The longer default chords fit a key field, so the Shortcuts editor's column of fields
     /// lines up (the owner saw Shift+Space widen its field and push the row's Add button left).
+    /// Measured in whatever font this platform installs; Windows keeps its 104 px.
     #[test]
     fn the_longer_default_chords_fit_a_key_field() {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
         apply_style(&ctx, true);
+        let widths = key_field_widths(&ctx);
+        let (_, shared) = widths[0];
+        assert!(shared >= KEY_FIELD_W);
+        for (label, w) in widths {
+            assert_eq!(w, shared, "{label} is {w} wide, the others {shared}");
+        }
+        #[cfg(windows)]
+        assert_eq!(shared, KEY_FIELD_W, "Segoe UI keeps the field at 104 px");
+    }
+
+    /// Each of the longer chords, and a short one and a placeholder, drawn as key fields.
+    fn key_field_widths(ctx: &egui::Context) -> Vec<(&'static str, f32)> {
         let p = Palette::new(true);
-        let labels = [
-            "Shift+Space",
-            "Shift+Right",
-            "Backspace",
-            "Shift+Delete",
-            "Ctrl+Shift+A",
-            "Num -",
-            "Add",
-        ];
         let mut widths = Vec::new();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                for label in labels {
+                for label in KEY_FIELD_FITS.into_iter().chain(["Num -", "Add"]) {
                     let r = key_field(ui, &p, label, label == "Add");
                     widths.push((label, r.rect.width()));
                 }
             });
         });
-        for (label, w) in widths {
-            assert_eq!(w, KEY_FIELD_W, "{label} is {w} wide");
-        }
+        widths
     }
 
     #[test]
