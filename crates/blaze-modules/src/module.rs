@@ -2,12 +2,12 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::null_mut;
 use std::time::Duration;
 
-use crate::ffi;
+use crate::{ffi, Facts};
 
 /// What a module is performed at: the rate most devices run at, so nothing converts it again.
 pub const RATE: u32 = 48_000;
 /// Larger ones exist, but not among those people keep: a file claims memory as it's opened.
-const LARGEST: usize = 64 << 20;
+pub const LARGEST: usize = 64 << 20;
 
 /// libopenmpt can't read it, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,33 +20,6 @@ impl std::fmt::Display for NotAModule {
 }
 
 impl std::error::Error for NotAModule {}
-
-/// What the file says about itself. Empty when it doesn't.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Facts {
-    pub title: String,
-    pub artist: String,
-    /// "Impulse Tracker", and "it".
-    pub format: String,
-    pub short_format: String,
-    /// The program that seems to have saved it.
-    pub tracker: String,
-    /// ISO 8601.
-    pub date: String,
-    /// The author's, where the format has a place for one.
-    pub message: String,
-    /// With empty ones between them, since many authors wrote their greetings here, a line in each.
-    pub instruments: Vec<String>,
-    pub samples: Vec<String>,
-    pub channels: usize,
-    pub patterns: usize,
-    /// How many patterns are played one after the other.
-    pub orders: usize,
-    pub songs: usize,
-    pub duration: Duration,
-    /// Beats a minute at the beginning, as far as can be told.
-    pub tempo: f64,
-}
 
 /// Where in the song something is: which of its orders, and the row in that one's pattern.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -317,45 +290,7 @@ fn seconds(n: f64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A ProTracker module: one pattern, one square-wave sample that plays a note in every 16th row of
-    /// the first channel, and greetings where the other samples' names go.
-    fn greetings() -> Vec<u8> {
-        let mut file = Vec::new();
-        let text = |of: &str, len: usize| {
-            let mut bytes = of.as_bytes().to_vec();
-            bytes.resize(len, 0);
-            bytes
-        };
-        file.extend(text("city lights", 20));
-        let names = [
-            "square wave",
-            "",
-            "greetings to",
-            "  everybody",
-            "at the party",
-        ];
-        for i in 0..31 {
-            file.extend(text(names.get(i).unwrap_or(&""), 22));
-            // The length in words, no fine tuning, full volume, and a loop over all of it.
-            let words: u16 = if i == 0 { 16 } else { 0 };
-            file.extend(words.to_be_bytes());
-            file.extend([0, if i == 0 { 64 } else { 0 }, 0, 0]);
-            file.extend(words.max(1).to_be_bytes());
-        }
-        file.extend([1, 127]);
-        file.extend([0; 128]);
-        file.extend(b"M.K.");
-        for row in 0..64 {
-            for channel in 0..4 {
-                // Period 214 is C-3 on an Amiga, and the sample's number is in two halves.
-                let note = channel == 0 && row % 16 == 0;
-                file.extend(if note { [0, 214, 0x10, 0] } else { [0; 4] });
-            }
-        }
-        file.extend((0..32).map(|i| if i < 16 { 100_u8 } else { 156 }));
-        file
-    }
+    use crate::greetings;
 
     #[test]
     fn what_its_author_left_in_it() {
@@ -442,7 +377,7 @@ mod tests {
     }
 
     /// libopenmpt's own, from trackers of four kinds: `cargo test -p blaze-modules --features openmpt
-    /// -- --ignored theirs --nocapture`, and with `BLAZE_MODULES=<folder>` other files.
+    /// -- --ignored theirs --nocapture`, and with `BLAZE_MODULE_FOLDER=<folder>` other files.
     #[test]
     #[ignore = "prints what's in modules"]
     fn theirs() {
@@ -450,7 +385,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../third_party/libopenmpt/test"
         );
-        let folder = std::env::var("BLAZE_MODULES").unwrap_or(theirs.into());
+        let folder = std::env::var("BLAZE_MODULE_FOLDER").unwrap_or(theirs.into());
         for file in std::fs::read_dir(folder).unwrap().flatten() {
             let name = file.file_name().to_string_lossy().into_owned();
             if !crate::is_module_name(&name) {

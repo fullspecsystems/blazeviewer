@@ -9,7 +9,36 @@ mod ffi;
 #[cfg(feature = "openmpt")]
 mod module;
 #[cfg(feature = "openmpt")]
-pub use module::{is_module, version, Cell, Facts, Module, NotAModule, Place, RATE};
+pub use module::{is_module, version, Cell, Module, NotAModule, Place, LARGEST, RATE};
+
+use std::time::Duration;
+
+/// What the file says about itself. Empty when it doesn't.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Facts {
+    pub title: String,
+    pub artist: String,
+    /// "Impulse Tracker", and "it".
+    pub format: String,
+    pub short_format: String,
+    /// The program that seems to have saved it.
+    pub tracker: String,
+    /// ISO 8601.
+    pub date: String,
+    /// The author's, where the format has a place for one.
+    pub message: String,
+    /// With empty ones between them, since many authors wrote their greetings here, a line in each.
+    pub instruments: Vec<String>,
+    pub samples: Vec<String>,
+    pub channels: usize,
+    pub patterns: usize,
+    /// How many patterns are played one after the other.
+    pub orders: usize,
+    pub songs: usize,
+    pub duration: Duration,
+    /// Beats a minute at the beginning, as far as can be told.
+    pub tempo: f64,
+}
 
 /// The usual names. libopenmpt reads more kinds, but nobody would look for them by name.
 pub const EXTENSIONS: &[&str] = &[
@@ -22,10 +51,53 @@ pub const EXTENSIONS: &[&str] = &[
 pub fn is_module_name(name: &str) -> bool {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let is = |part: &str| EXTENSIONS.iter().any(|e| part.eq_ignore_ascii_case(e));
+    if name.eq_ignore_ascii_case("go.mod") {
+        return false; // what a program in Go is made of
+    }
     let ends = name.rsplit_once('.').is_some_and(|(_, last)| is(last));
     ends || name
         .split_once('.')
         .is_some_and(|(first, _)| first.eq_ignore_ascii_case("mod"))
+}
+
+/// A ProTracker module: one pattern, one square-wave sample that plays a note in every 16th row of
+/// the first channel, and greetings where the other samples' names go. For tests, here and in Blaze.
+#[doc(hidden)]
+pub fn greetings() -> Vec<u8> {
+    let mut file = Vec::new();
+    let text = |of: &str, len: usize| {
+        let mut bytes = of.as_bytes().to_vec();
+        bytes.resize(len, 0);
+        bytes
+    };
+    file.extend(text("city lights", 20));
+    let names = [
+        "square wave",
+        "",
+        "greetings to",
+        "  everybody",
+        "at the party",
+    ];
+    for i in 0..31 {
+        file.extend(text(names.get(i).unwrap_or(&""), 22));
+        // The length in words, no fine tuning, full volume, and a loop over all of it.
+        let words: u16 = if i == 0 { 16 } else { 0 };
+        file.extend(words.to_be_bytes());
+        file.extend([0, if i == 0 { 64 } else { 0 }, 0, 0]);
+        file.extend(words.max(1).to_be_bytes());
+    }
+    file.extend([1, 127]);
+    file.extend([0; 128]);
+    file.extend(b"M.K.");
+    for row in 0..64 {
+        for channel in 0..4 {
+            // Period 214 is C-3 on an Amiga, and the sample's number is in two halves.
+            let note = channel == 0 && row % 16 == 0;
+            file.extend(if note { [0, 214, 0x10, 0] } else { [0; 4] });
+        }
+    }
+    file.extend((0..32).map(|i| if i < 16 { 100_u8 } else { 156 }));
+    file
 }
 
 #[cfg(test)]
@@ -48,6 +120,7 @@ mod tests {
             "it",
             "a.mp3",
             "modern.txt",
+            "src/go.mod",
             "xm.zip",
             "dir.xm/readme",
         ] {

@@ -145,6 +145,11 @@ if [[ "$FFVIDEO" == "1" ]]; then
 		echo "    (brew install ffmpeg to enable it, or pass --no-ffvideo to silence this.)" >&2
 	else
 		FEATURE_ARGS="--features export-codecs,avif-asm,ffvideo"
+		# Tracker modules (task #294) aren't in any release yet: `BLAZE_MODULES=1 build-swift-host.sh`.
+		if [[ "${BLAZE_MODULES:-0}" == "1" ]]; then
+			"$REPO_ROOT/scripts/fetch-libopenmpt.sh"
+			FEATURE_ARGS="$FEATURE_ARGS,openmpt"
+		fi
 		FF_LINK_ARGS="-Xlinker -L$FF_LIBDIR -Xlinker -lavcodec -Xlinker -lavformat -Xlinker -lavfilter -Xlinker -lavutil -Xlinker -lswscale -Xlinker -lswresample"
 		echo "==> ffvideo: linking FFmpeg from $FF_LIBDIR ($FF_SOURCE)"
 	fi

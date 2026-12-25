@@ -61,6 +61,7 @@ blaze-mesh = { path = "crates/blaze-mesh" }
 blaze-source = { path = "crates/blaze-source" }
 blaze-dvd = { path = "crates/blaze-dvd" }
 blaze-tags = { path = "crates/blaze-tags" }
+blaze-modules = { path = "crates/blaze-modules" }
 blaze-render = { path = "crates/blaze-render" }
 blaze-fonts = { path = "crates/blaze-fonts" }
 blaze-photos = { path = "crates/blaze-photos" }

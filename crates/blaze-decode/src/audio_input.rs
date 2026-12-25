@@ -63,6 +63,22 @@ impl AudioInput {
         name.to_string_lossy().into_owned()
     }
 
+    /// All of it, up to `most` bytes, for what performs a tracker module.
+    #[cfg(feature = "openmpt")]
+    pub(crate) fn whole(&self, most: u64) -> std::io::Result<Arc<Vec<u8>>> {
+        match &self.from {
+            From::Memory(bytes, _) => Ok(bytes.clone()),
+            From::Disk(path) => {
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                std::fs::File::open(path)?
+                    .take(most + 1)
+                    .read_to_end(&mut bytes)?;
+                Ok(Arc::new(bytes))
+            }
+        }
+    }
+
     /// Where it is, for the restricted reader alone.
     #[cfg(feature = "ffprobe")]
     pub(crate) fn from(&self) -> (&From, Option<(u64, u64)>) {
@@ -90,4 +106,6 @@ pub struct AudioFacts {
     pub estimated: bool,
     /// What the container says, in its own order. Blaze reads those in ID3 tags itself.
     pub chapters: Vec<crate::chapters::Chapter>,
+    /// A tracker module's own (task #294).
+    pub module: Option<Arc<blaze_modules::Facts>>,
 }

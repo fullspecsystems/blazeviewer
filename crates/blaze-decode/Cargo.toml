@@ -12,6 +12,7 @@ description = "Image-decode abstraction for Blaze Viewer: decode-to-fit + previe
 blaze-dvd.workspace = true
 # What an audio file says about itself, and what FFmpeg may see of it (task #179). No deps.
 blaze-tags.workspace = true
+blaze-modules.workspace = true
 # PDF dates in the local time zone. Already in the workspace lockfile.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zune-jpeg = "0.4"
@@ -98,6 +99,8 @@ ffprobe = ["ffmpeg", "ffmpeg-next/filter", "dep:sys-locale"]
 # video on Linux (which has no OS backend), MKV/WebM/VP8/VP9/AV1 fallback on macOS.
 # Off by default (ADR-015). Windows takes only `ffprobe`.
 ffvideo = ["ffmpeg", "ffprobe", "dep:pkg-config"]
+# Tracker modules (task #294). Compiles libopenmpt: run scripts/fetch-libopenmpt.sh first.
+openmpt = ["ffprobe", "blaze-modules/openmpt"]
 # Animated AVIF (avis) playback on Windows via a vcpkg static dav1d (task #76). OFF by
 # default: links a native C lib (ADR-015). build.rs sets the `av1_dav1d` cfg the backend
 # gates on and compiles the C accessor shim (csrc/dav1d_shim.c) against the pinned vcpkg

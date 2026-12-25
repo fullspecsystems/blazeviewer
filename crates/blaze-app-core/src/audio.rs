@@ -62,6 +62,8 @@ pub enum AudioContainer {
     Amr,
     /// .gsm
     Gsm,
+    /// .mod .xm .it .s3m and others: a tracker module (task #294)
+    Module,
 }
 
 /// The extensions that are only ever audio. The Open dialogs offer these too ([`extensions`]).
@@ -121,7 +123,17 @@ const EXTENSIONS: &[(&str, AudioContainer)] = {
 /// What an Open dialog offers: nothing while audio is off.
 pub fn extensions() -> impl Iterator<Item = &'static str> {
     let on = enabled();
-    EXTENSIONS.iter().map(|&(ext, _)| ext).filter(move |_| on)
+    let all = EXTENSIONS.iter().map(|&(ext, _)| ext);
+    all.chain(modules()).filter(move |_| on)
+}
+
+/// Those of tracker modules, in a build that plays them.
+fn modules() -> impl Iterator<Item = &'static str> {
+    let on = cfg!(feature = "openmpt");
+    blaze_modules::EXTENSIONS
+        .iter()
+        .copied()
+        .filter(move |_| on)
 }
 
 impl AudioContainer {
@@ -134,6 +146,9 @@ impl AudioContainer {
             .iter()
             .find(known)
             .map(|&(_, container)| container)
+            .or(modules()
+                .any(|e| e.eq_ignore_ascii_case(ext))
+                .then_some(AudioContainer::Module))
     }
 
     /// Display name for the panel and error copy.
@@ -164,6 +179,7 @@ impl AudioContainer {
             TrueHd => "TrueHD",
             Amr => "AMR",
             Gsm => "GSM",
+            Module => "Module",
         }
     }
 }
@@ -190,6 +206,17 @@ pub fn container(ext: &str) -> Option<AudioContainer> {
         AudioContainer::from_extension(ext)
     } else {
         None
+    }
+}
+
+/// The same for a whole name. On the Amiga a module's kind came first: `mod.axel f`.
+pub fn container_of(name: &str) -> Option<AudioContainer> {
+    let known = name.rsplit_once('.').and_then(|(_, ext)| container(ext));
+    let module = cfg!(feature = "openmpt") && blaze_modules::is_module_name(name);
+    match known {
+        Some(AudioContainer::Module) => module.then_some(AudioContainer::Module),
+        None if module && enabled() => Some(AudioContainer::Module),
+        known => known,
     }
 }
 

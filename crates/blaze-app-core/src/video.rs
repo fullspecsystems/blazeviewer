@@ -211,7 +211,11 @@ pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
     if let Some(c) = VideoContainer::from_extension(ext) {
         return Some(LibraryItemKind::Video(c));
     }
-    if let Some(c) = crate::audio::container(ext) {
+    if let Some(c) = path
+        .file_name()?
+        .to_str()
+        .and_then(crate::audio::container_of)
+    {
         return Some(LibraryItemKind::Audio(c));
     }
     // Archives are doors (task #104). Classified off the **whole path**, not the
@@ -267,11 +271,7 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
         }
         return LibraryItemKind::Video(c);
     }
-    if let Some(c) = source
-        .name(item)
-        .rsplit_once('.')
-        .and_then(|(_, ext)| crate::audio::container(ext))
-    {
+    if let Some(c) = crate::audio::container_of(source.name(item)) {
         return LibraryItemKind::Audio(c);
     }
     // Doors are **path**-gated (task #104): only an archive sitting on disk is

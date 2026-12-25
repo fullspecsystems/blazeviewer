@@ -328,7 +328,7 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration, spectrogram: boo
     }
     let began = Instant::now();
     let song = file.input().ok();
-    let song = song.and_then(|i| blaze_decode::FfAudioDecoder::open_audio(&i, 2).ok());
+    let song = song.and_then(|i| blaze_decode::SoundDecoder::open_audio(&i, 2).ok());
     let Some(mut song) = song else {
         return;
     };

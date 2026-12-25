@@ -34,6 +34,8 @@ livephoto = ["blaze-app-core/livephoto", "blaze-decode/livephoto", "dep:libloadi
 # demuxers-only vcpkg build (scripts/setup-libheif.ps1).
 ffprobe = ["blaze-app-core/ffprobe", "blaze-decode/ffprobe"]
 ffvideo = ["blaze-app-core/ffvideo", "blaze-decode/ffvideo", "ffprobe", "dep:libloading"]
+# Tracker modules (task #294). In no ship set yet.
+openmpt = ["blaze-app-core/openmpt"]
 # Export's C/C++ codecs (task #89 rung 4): WebP (libwebp, cc) and JPEG XL (libjxl, cmake). In
 # the Windows ship set (build-windows.ps1); off by default so the Mac → Windows cross-check and a
 # bare build need no native toolchain. PNG, JPEG, TIFF and AVIF need nothing extra.

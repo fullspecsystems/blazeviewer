@@ -249,7 +249,7 @@ pub use ff_live::{
 #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
 pub use ffmpeg::audio_decoder::{AudioError, FfAudioDecoder};
 #[cfg(feature = "ffprobe")]
-pub use ffmpeg::audio_facts::audio_facts;
+mod song;
 #[cfg(feature = "ffprobe")]
 pub use ffmpeg::fft::Spectrum;
 #[cfg(feature = "ffprobe")]
@@ -261,6 +261,8 @@ pub use ffmpeg::identify::{
 pub use ffmpeg::restricted::{
     open_restricted, open_restricted_streams, Opened, Purpose as RestrictedPurpose, RestrictedError,
 };
+#[cfg(feature = "ffprobe")]
+pub use song::{audio_facts, SoundDecoder};
 // The catalog-only probe comes with `ffprobe` — Windows takes it *without* the decode
 // path, because MF cannot enumerate subtitle tracks (task #100). It is the only FFmpeg
 // entry point that needs no decoder, which is what makes the demuxers-only build viable.

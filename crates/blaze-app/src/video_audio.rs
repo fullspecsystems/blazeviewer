@@ -83,7 +83,7 @@ mod imp {
     use std::time::{Duration, Instant};
 
     use blaze_app_core::video::AudioClockState;
-    use blaze_decode::FfAudioDecoder;
+    use blaze_decode::SoundDecoder;
 
     use crate::pulse::Sink;
 
@@ -220,7 +220,7 @@ mod imp {
                 let shared = shared.clone();
                 let input = input.clone();
                 move || {
-                    let mut decoder = match FfAudioDecoder::open_audio(&input, u16::MAX) {
+                    let mut decoder = match SoundDecoder::open_audio(&input, u16::MAX) {
                         Ok(d) if d.rate() > 0 && d.channels() > 0 => d,
                         Ok(_) | Err(_) => {
                             eprintln!("track: can't open {}", input.display_name());
@@ -292,7 +292,7 @@ mod imp {
                 let shared = shared.clone();
                 let input = input.clone();
                 move || {
-                    let opened = FfAudioDecoder::open_movie(&input, u16::MAX, selected, night_mode)
+                    let opened = SoundDecoder::open_movie(&input, u16::MAX, selected, night_mode)
                         .ok()
                         .filter(|d| d.rate() > 0 && d.channels() > 0)
                         .and_then(|d| open_sink(&d).map(|sink| (d, sink)));
@@ -430,7 +430,7 @@ mod imp {
     /// (task #179), which has one stream and no picture to catch up with. `start` is where
     /// counting starts, when the opener has already seeked there.
     fn feeder_loop(
-        mut decoder: FfAudioDecoder,
+        mut decoder: SoundDecoder,
         mut sink: Sink,
         input: Option<VideoInput>,
         start: Option<Duration>,
@@ -498,7 +498,7 @@ mod imp {
                     let played = || shared.played.lock().unwrap().total();
                     let asked = played();
                     let night = decoder.night_mode();
-                    let next = FfAudioDecoder::open_movie(input, u16::MAX, Some(stream), night)
+                    let next = SoundDecoder::open_movie(input, u16::MAX, Some(stream), night)
                         .ok()
                         .and_then(|d| open_sink(&d).map(|sink| (d, sink)))
                         // Its first sound has to come out too. The picture went on while it
@@ -583,7 +583,7 @@ mod imp {
         }
     }
 
-    fn open_sink(decoder: &FfAudioDecoder) -> Option<Sink> {
+    fn open_sink(decoder: &SoundDecoder) -> Option<Sink> {
         Sink::open(decoder.rate(), decoder.channels(), decoder.layout_mask())
     }
 
@@ -598,7 +598,7 @@ mod imp {
     /// for. Nobody hears of it until [`Shared::landed`].
     fn land(
         target: Duration,
-        decoder: &mut FfAudioDecoder,
+        decoder: &mut SoundDecoder,
         sink: &mut Sink,
         shared: &Shared,
     ) -> Option<Landing> {

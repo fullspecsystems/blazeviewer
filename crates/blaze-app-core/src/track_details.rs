@@ -113,7 +113,7 @@ pub fn facts(_: SongFile<'_>, _: &str, _: Option<&AtomicBool>) -> Option<AudioFa
 
 /// The card for a song without a cover, as in the approved mockup. `size` is the file's.
 pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard {
-    let text = |field| tags.joined(field).map(|v| one_line(&v));
+    let text = |field| said(tags, Some(facts), field).map(|v| one_line(&v));
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
     let mut rows: Vec<(&'static str, String)> = Vec::new();
@@ -122,8 +122,12 @@ pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard 
     rows.extend(text(Field::Date).map(|v| ("Date", v)));
     let bare = rows.is_empty();
     let mut format = vec![facts.format.clone()];
-    format.extend(rate(facts));
-    format.extend(channels(facts).map(|c| c.to_lowercase()));
+    if let Some(module) = &facts.module {
+        format = vec![module.format.clone(), voices(module)];
+    } else {
+        format.extend(rate(facts));
+        format.extend(channels(facts).map(|c| c.to_lowercase()));
+    }
     rows.push(("Format", format.join(", ")));
     rows.extend(length(facts).map(|d| ("Duration", d)));
     if bare {
@@ -139,6 +143,26 @@ pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard 
         title: text(Field::Title).unwrap_or_else(|| one_line(stem)),
         artist: text(Field::Artist).unwrap_or_default(),
         rows,
+    }
+}
+
+/// What a tag says, or a tracker module about itself.
+fn said(tags: &Tags, facts: Option<&AudioFacts>, field: Field) -> Option<String> {
+    let module = facts.and_then(|f| f.module.as_ref());
+    let own = module.map(|m| match field {
+        Field::Title => m.title.clone(),
+        Field::Artist => m.artist.clone(),
+        Field::Date => m.date.split('T').next().unwrap_or_default().to_string(),
+        _ => String::new(),
+    });
+    tags.joined(field).or(own.filter(|v| !v.trim().is_empty()))
+}
+
+/// A tracker's channels each play one note at a time, and have nothing to do with speakers.
+fn voices(module: &blaze_modules::Facts) -> String {
+    match module.channels {
+        1 => "1 channel".into(),
+        n => format!("{n} channels"),
     }
 }
 
@@ -191,8 +215,9 @@ pub fn length(facts: &AudioFacts) -> Option<String> {
 
 pub fn rows(tags: &Tags, facts: Option<&AudioFacts>, chapters: &[Chapter]) -> Vec<DetailRow> {
     let mut out = Vec::new();
-    section(&mut out, "Track", track(tags));
+    section(&mut out, "Track", track(tags, facts));
     section(&mut out, "Audio", audio(tags, facts));
+    module(&mut out, facts);
     section(&mut out, "Pictures", pictures(tags));
     section(&mut out, "Chapters", chapter_rows(chapters));
     section(&mut out, "Tags", {
@@ -225,7 +250,34 @@ fn section<L: Into<String>>(out: &mut Vec<DetailRow>, title: &str, pairs: Vec<(L
     }));
 }
 
-fn track(tags: &Tags) -> Vec<(&'static str, String)> {
+/// What the author of a tracker module left in it. The names of its samples and instruments are as
+/// often a letter to the world as they're names, so every line of them is shown as it is.
+fn module(out: &mut Vec<DetailRow>, facts: Option<&AudioFacts>) {
+    let Some(module) = facts.and_then(|f| f.module.as_ref()) else {
+        return;
+    };
+    let mut body = |title: &str, text: String| {
+        if !text.trim().is_empty() {
+            out.push(heading(title));
+            out.push(DetailRow::Body { text });
+        }
+    };
+    body("Message", module.message.clone());
+    let list = |names: &[String]| {
+        let line = |(i, name): (usize, &String)| format!("{:02}  {name}", i + 1);
+        let lines = names.iter().enumerate().map(line);
+        let lines: Vec<String> = lines.map(|l| l.trim_end().to_string()).collect();
+        if names.iter().all(|n| n.trim().is_empty()) {
+            String::new()
+        } else {
+            lines.join("\n")
+        }
+    };
+    body("Instruments", list(&module.instruments));
+    body("Samples", list(&module.samples));
+}
+
+fn track(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<(&'static str, String)> {
     let all = [
         ("Title", Field::Title),
         ("Artist", Field::Artist),
@@ -240,7 +292,7 @@ fn track(tags: &Tags) -> Vec<(&'static str, String)> {
     ];
     let same = tags.joined(Field::AlbumArtist) == tags.joined(Field::Artist);
     let all = all.into_iter().filter_map(|(label, field)| {
-        let value = tags.joined(field)?;
+        let value = said(tags, facts, field)?;
         Some(match field {
             Field::AlbumArtist if same => return None,
             Field::Track | Field::Disc => (label, of(value)),
@@ -252,7 +304,14 @@ fn track(tags: &Tags) -> Vec<(&'static str, String)> {
 
 fn audio(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    if let Some(f) = facts {
+    if let Some((f, m)) = facts.and_then(|f| Some((f, f.module.as_ref()?))) {
+        out.push(("Format", m.format.clone()));
+        let tracker = Some(&m.tracker).filter(|t| !t.is_empty());
+        out.extend(tracker.map(|t| ("Tracker", t.clone())));
+        out.push(("Channels", m.channels.to_string()));
+        out.push(("Patterns", m.patterns.to_string()));
+        out.extend(length(f).map(|d| ("Duration", d)));
+    } else if let Some(f) = facts {
         out.push(("Format", f.format.clone()));
         out.extend(rate(f).map(|r| ("Sample Rate", r)));
         out.extend(channels(f).map(|c| ("Channels", c)));
@@ -477,5 +536,78 @@ mod tests {
                 "Duration: about 1:02:03",
             ]
         );
+    }
+}
+
+#[cfg(all(test, feature = "openmpt"))]
+mod module_tests {
+    use crate::audio::{container_of, AudioContainer};
+    use crate::panels::DetailRow;
+
+    #[test]
+    fn a_module_is_a_song() {
+        let _on = crate::audio::force(true);
+        for name in ["a.xm", "A.MOD", "mod.axel f", "zip/dir/tune.it"] {
+            assert_eq!(container_of(name), Some(AudioContainer::Module), "{name}");
+        }
+        assert_eq!(container_of("go.mod"), None);
+        assert_eq!(container_of("a.mp3"), Some(AudioContainer::Mpeg));
+        let _off = crate::audio::force(false);
+        assert_eq!(container_of("mod.axel f"), None);
+    }
+
+    /// From the folder to the greetings in Details, and its sound.
+    #[test]
+    fn a_modules_details_and_sound() {
+        let _on = crate::audio::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mod.city lights");
+        std::fs::write(&file, blaze_modules::greetings()).unwrap();
+        let source = blaze_source::FsSource::new(vec![file]);
+        let details = crate::media_details::probe_job(&source, 0, 1);
+        let track = details.track.unwrap();
+        let line = |r: &DetailRow| match r {
+            DetailRow::Span { text, .. } => format!("# {text}"),
+            DetailRow::Pair { label, value } => format!("{label}: {value}"),
+            DetailRow::Body { text } => text.clone(),
+            other => panic!("{other:?}"),
+        };
+        let lines: Vec<String> = track.rows.iter().map(line).collect();
+        let names = "01  square wave\n02\n03  greetings to\n04    everybody\n05  at the party";
+        assert_eq!(
+            lines,
+            [
+                "# Track",
+                "Title: city lights",
+                "# Audio",
+                "Format: ProTracker MOD (M.K.)",
+                "Tracker: Generic ProTracker or compatible",
+                "Channels: 4",
+                "Patterns: 1",
+                "Duration: 0:08",
+                "# Samples",
+                names
+            ]
+        );
+        let song = crate::song_file::SongFile::new(&source, 0);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let shown = crate::track_picture::on_screen(song, "Module", None, &cancel).unwrap();
+        let card = shown.song.unwrap();
+        assert_eq!(
+            (card.title.as_str(), card.format.as_str()),
+            ("city lights", "MOD")
+        );
+        assert_eq!(
+            card.rows[0],
+            ("Format", "ProTracker MOD (M.K.), 4 channels".into())
+        );
+
+        let mut song = crate::SoundDecoder::open_audio(&song.input().unwrap(), 2).unwrap();
+        song.seek(std::time::Duration::from_millis(7000)).unwrap();
+        let mut frames = 0;
+        while !song.at_eof() {
+            frames += song.read(4800).unwrap().len() / 2;
+        }
+        assert!((28_000..40_000).contains(&frames), "{frames}");
     }
 }

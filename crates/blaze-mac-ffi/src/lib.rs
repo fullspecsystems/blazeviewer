@@ -5125,7 +5125,7 @@ const MAX_TRANSIENT_STRIKES: u32 = 6;
 /// retries rather than dying, up to [`MAX_TRANSIENT_STRIKES`] (plan 1G).
 #[cfg(feature = "ffvideo")]
 struct SessionAudioDecoder {
-    inner: blaze_app_core::FfAudioDecoder,
+    inner: blaze_app_core::SoundDecoder,
     /// The container this was opened from, kept so a **track switch** (#99) can re-open
     /// without going back to `AUDIO_STASH` — that slot is consumed on success and the next
     /// video overwrites it, so it is not a session-lifetime store. Cheap either way: a
@@ -5192,7 +5192,7 @@ fn open_stashed_session_audio(session_id: u64) -> usize {
         // Capped at stereo: AVAudioEngine's graph rejects wider standard formats
         // (the MKV-5.1 abort) — 5.1/7.1 folds down in the decoder. `track: None` =
         // the R10 policy picks; `session_audio_set_track` overrides it later (#99).
-        use blaze_app_core::FfAudioDecoder as Decoder;
+        use blaze_app_core::SoundDecoder as Decoder;
         let opened = match &input {
             AudioFrom::Film(input) => Decoder::open_movie(input, 2, selected, night_mode),
             AudioFrom::Song(input) => Decoder::open_audio(input, 2).map_err(|e| e.to_string()),
@@ -5275,12 +5275,8 @@ fn session_audio_set_track(ptr: usize, track: usize) -> bool {
         let AudioFrom::Film(input) = &d.input else {
             return false; // a song's other tracks aren't offered
         };
-        match blaze_app_core::FfAudioDecoder::open_movie(
-            input,
-            2,
-            Some(track),
-            d.inner.night_mode(),
-        ) {
+        match blaze_app_core::SoundDecoder::open_movie(input, 2, Some(track), d.inner.night_mode())
+        {
             Ok(inner) => {
                 d.inner = inner; // the old decoder drops here
                 d.failed = false;

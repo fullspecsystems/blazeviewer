@@ -37,10 +37,12 @@ it's a song like any other: the player, the bar, the waveform, the spectrogram, 
 
 1. `blaze-modules`: open, play, seek, facts, patterns. **Done**, behind the feature `openmpt`, which no
    build of Blaze turns on.
-2. A song decoder that's either FFmpeg's or this one, for the three players, the waveform and Details.
-3. Details: message, instruments, samples, tracker, channels, patterns. The card, too.
-4. Names: `.mod` and the others, and the Amiga's `mod.name` (`is_module_name`). A camcorder's `.mod` is
-   MPEG-2 video, so the content decides (`is_module`).
+2. A song decoder that's either FFmpeg's or this one (`blaze_decode::SoundDecoder`), for the players, the
+   waveform and Details. **Done** for the Mac and Linux. Windows still opens songs with `FfAudioDecoder`.
+3. Details: message, instruments, samples, tracker, channels, patterns. The card, too. **Done**
+   (`track_details.rs`).
+4. Names: `.mod` and the others, and the Amiga's `mod.name` (`is_module_name`). **Done.** `go.mod` isn't
+   one. Still open: a camcorder's `.mod` is MPEG-2 video, so the content has to decide (`is_module`).
 5. The pattern view.
 6. Fuzzing our side of it. libopenmpt is fuzzed by its authors.
 7. Windows and Linux builds, `THIRD-PARTY-NOTICES.md`, the website, the changelog.
@@ -53,3 +55,10 @@ it's a song like any other: the player, the bar, the waveform, the spectrogram, 
 small ProTracker module of their own. `-- --ignored theirs --nocapture` prints what's in libopenmpt's
 test modules, or in those of a folder (`BLAZE_MODULES`). Not compiled on Windows or Linux yet: MSVC gets
 `/std:c++20` from `cc` and links `rpcrt4`, untested.
+
+### Rowan · 2026-12-25 · steps 2 to 4 (Mac)
+
+`BLAZE_MODULES=1 scripts/build-swift-host.sh --release --bundle-ffmpeg` builds an app that plays them;
+`--features blaze-app/openmpt` does for winit. With audio on (`BLAZE_AUDIO=1`), seen on the macOS 15 test
+Mac: a ProTracker tune of our own plays, with the waveform, seeking, the card and its greetings in
+Details, and libopenmpt's test files in MOD and MPTM show theirs. Nobody has listened to it yet.
