@@ -3018,6 +3018,7 @@ final class CoreModel {
         // scheduling top-up safety net (completion callbacks are the primary driver).
         if let sa = sessionAudio, let sample = sa.pollClock(at: CACurrentMediaTime()) {
             if sa.length > 0 { core.song_length(sa.sessionId, sa.length) }
+            if sa.endedEarly, sample.state == 4 { core.song_ended_early(sa.sessionId) }
             core.video_audio_clock(sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1)
         }
         // The core keeps the entire info line visible through playback-bar

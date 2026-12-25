@@ -212,6 +212,8 @@ final class SessionAudioPlayer {
     private let isSong: Bool
     /// A song's, in seconds, once it's open. 0 when it doesn't say.
     private(set) var length: Double = 0
+    /// It came to its end with something left that can't be played.
+    private(set) var endedEarly = false
     /// How far the node had come when it was last asked. It doesn't say while it's paused, nor once
     /// the engine has stopped because the output device changed.
     private var lastRendered: Int64?
@@ -383,7 +385,8 @@ final class SessionAudioPlayer {
                 rebuffering = true
                 topUp()
             } else {
-                sourceDrained = true  // clean EOF (state 1)
+                sourceDrained = true  // clean EOF (state 1), or as far as it can be played (4)
+                endedEarly = state == 4
             }
             return
         }

@@ -41,6 +41,8 @@ pub struct ActiveAudio {
     /// Where the bar's knob is while it's dragged. The track plays on until it's let go: a new start
     /// for every move would only make noise.
     knob: Option<Duration>,
+    /// Whether it was said that it ended early.
+    told_early: bool,
 }
 
 impl ActiveAudio {
@@ -152,6 +154,7 @@ impl AppCore {
             session,
             epoch: self.now,
             knob: None,
+            told_early: false,
         });
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done
         self.poster_probe = Some(item); // its chapters
@@ -345,6 +348,16 @@ impl AppCore {
                 a.session.set_duration(duration);
                 self.update_video_progress();
             }
+        }
+    }
+
+    /// The engine has come to the track's end, but there was more that can't be played: an Ogg file
+    /// made to fill the memory. Engines may repeat themselves.
+    pub fn audio_track_ended_early(&mut self, session_id: u64) {
+        let here = self.audio_play.as_mut();
+        if let Some(a) = here.filter(|a| a.session.id().0 == session_id && !a.told_early) {
+            a.told_early = true;
+            self.show_toast("The rest of this track can't be played");
         }
     }
 
@@ -805,6 +818,22 @@ mod tests {
         core.video_scrub_fraction(0.125, false, false);
         core.end_video_scrub();
         assert_eq!(seeks(&mut core), [12.5]);
+    }
+
+    #[test]
+    fn a_track_that_ends_early_says_so_once() {
+        let (mut core, _on) = song_core();
+        core.native_toast = true;
+        core.toggle_play_pause();
+        let id = core.audio_bar().unwrap().session.0;
+        let said = |core: &mut AppCore, id| {
+            let before = core.toast_seq;
+            core.audio_track_ended_early(id);
+            core.toast_seq > before
+        };
+        assert!(!said(&mut core, id + 1), "that's another track");
+        assert!(said(&mut core, id));
+        assert!(!said(&mut core, id));
     }
 
     /// Its card says what Details says. That's nothing to read or describe.

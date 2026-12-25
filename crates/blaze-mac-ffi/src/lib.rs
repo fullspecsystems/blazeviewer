@@ -3047,6 +3047,11 @@ impl AppCoreHandle {
         self.core.audio_track_duration(session, length);
     }
 
+    /// A song has ended, but not because that was all of it.
+    fn song_ended_early(&mut self, session: u64) {
+        self.core.audio_track_ended_early(session);
+    }
+
     /// Where its chapters begin, from 0 to 1.
     fn waveform_marks(&self) -> Vec<f32> {
         self.core.waveform_marks()
@@ -5407,7 +5412,8 @@ fn session_audio_read(ptr: usize, max_frames: u32) -> Vec<f32> {
 
 /// The decoder's stream state: `0` Ok (more to read), `1` Eof (clean end), `2`
 /// Failed (a latched decode/seek error, R12 — distinct from EOF), `3` Rebuffering (a
-/// transient stall — empty now, but keep retrying, not EOF; plan 1G). A null pointer
+/// transient stall — empty now, but keep retrying, not EOF; plan 1G), `4` Eof with something
+/// left that can't be played. A null pointer
 /// reads as Failed, never as a clean EOF. Same pointer contract as
 /// [`session_audio_rate`].
 fn session_audio_state(ptr: usize) -> u8 {
@@ -5421,7 +5427,7 @@ fn session_audio_state(ptr: usize) -> u8 {
         if d.failed {
             2
         } else if d.inner.at_eof() {
-            1
+            1 + 3 * u8::from(d.inner.ended_early())
         } else if d.transient_strikes > 0 {
             3 // a transient stall is in progress — rebuffer, don't treat as EOF
         } else {
@@ -6902,6 +6908,7 @@ mod ffi {
         fn audio_extensions(&self) -> String;
         fn song_card(&self) -> Vec<String>;
         fn song_length(&mut self, session: u64, seconds: f64);
+        fn song_ended_early(&mut self, session: u64);
         fn song_showing(&self) -> bool;
         fn song_card_height(&self) -> f32;
         fn song_card_bottom(&self) -> f32;
