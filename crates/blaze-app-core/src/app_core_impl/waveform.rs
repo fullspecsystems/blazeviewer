@@ -1,0 +1,143 @@
+//! **A song's waveform on screen** — the `AppCore` half of [`crate::waveform`] (task #179).
+
+use super::*;
+use crate::waveform::{place, STEP};
+
+/// How long a song is on screen before it's read for its waveform.
+const SETTLED: Duration = Duration::from_millis(120);
+/// From one bar to the next, in points. Half of it is the bar.
+const PITCH: f32 = 4.0;
+
+/// Where a shell draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaveformFrame {
+    /// In points: the size, and how far its bottom is above the window's. It's in the middle.
+    pub width: f32,
+    pub height: f32,
+    pub bottom: f32,
+    /// The cover reaches under it, so it needs a panel to be seen.
+    pub over_cover: bool,
+}
+
+impl AppCore {
+    /// Read the song on screen once the deck is still, and stop when it's gone.
+    pub(super) fn tick_waveform(&mut self, now: Instant, blazing: bool) -> Option<Instant> {
+        let here = self.displayed_item.filter(|&i| self.item_is_audio(i));
+        if here.is_none() && !self.waveform.is_working() && self.waveform_drawn.is_none() {
+            return None;
+        }
+        let song = here.map(|i| (self.content_gen, i));
+        self.waveform.leave(song);
+        // A zoom or another window size moves it.
+        let news = self.waveform.collect();
+        let frame = self.waveform_frame();
+        if news || frame != self.waveform_drawn {
+            self.waveform_drawn = frame;
+            self.emit_panels_changed();
+        }
+        if let (Some(item), Some(song)) = (here, song) {
+            let still = !blazing && self.held_nav().is_none() && self.target_caught_up();
+            if still && !self.waveform.is_done(song) {
+                let since = self.last_present.unwrap_or(now) + SETTLED;
+                if now < since {
+                    return Some(since);
+                }
+                if let Some(path) = self.source.path(item).map(Path::to_path_buf) {
+                    self.waveform.begin(song, path);
+                }
+            }
+        }
+        self.waveform.is_working().then(|| now + STEP)
+    }
+
+    /// Where the waveform goes, when there is one.
+    pub fn waveform_frame(&self) -> Option<WaveformFrame> {
+        self.waveform
+            .wave((self.content_gen, self.displayed_item?))?;
+        let scale = self.viewport.scale_factor.max(0.1);
+        let (iw, ih, sw, sh) = self.screen_and_image()?;
+        let sh = sh.saturating_sub(self.content_top_inset);
+        let h = sh as f32 / scale;
+        let [_, y, width, height] = place(sw as f32 / scale, h)?;
+        let cover = self.view.placement(iw, ih, sw, sh);
+        Some(WaveformFrame {
+            width,
+            height,
+            bottom: h - y - height,
+            over_cover: (cover.y + cover.h) / scale > y - 1.0,
+        })
+    }
+
+    /// Its bars from left to right: heights from 0 to 1, or -1 where the song hasn't been read yet.
+    pub fn waveform_bars(&self) -> Vec<f32> {
+        let song = self.displayed_item.map(|i| (self.content_gen, i));
+        let wave = song.and_then(|song| self.waveform.wave(song));
+        let Some((wave, frame)) = wave.zip(self.waveform_frame()) else {
+            return Vec::new();
+        };
+        let bars = wave.form.bars((frame.width / PITCH) as usize, wave.total);
+        crate::waveform::heights(&bars)
+    }
+}
+
+#[cfg(all(test, feature = "ffprobe"))]
+mod tests {
+    use super::*;
+    use crate::app_core_impl::test_support::test_core;
+
+    /// It comes by itself once a song is on screen, and goes with it.
+    #[test]
+    fn a_song_gets_its_waveform() {
+        let _on = crate::audio::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.wav");
+        crate::waveform::tests::wav(&song, 80_000, |i| (i / 100 % 2) as f32 * 0.5);
+        let mut core = test_core();
+        let photo = dir.path().join("photo.jpg");
+        core.source = Arc::new(blaze_source::FsSource::new(vec![song, photo]));
+        core.fit = Some(FitBox {
+            max_width: 2560,
+            max_height: 1640,
+        });
+        core.viewport.scale_factor = 2.0;
+        core.content_top_inset = 100;
+        core.nav_tip.image = Some((1024, 1024));
+        core.target_item = Some(0);
+        core.mark_resolved(0);
+        core.displayed_item = Some(0);
+        core.view_for(0);
+        core.last_present = Some(core.now);
+        let now = core.now;
+        assert_eq!(core.tick_waveform(now, false), Some(now + SETTLED));
+        assert!(!core.waveform.is_working(), "not while it's going by");
+        assert_eq!(core.tick_waveform(now + SETTLED, true), None, "blazing");
+        for _ in 0..500 {
+            core.tick_waveform(now + SETTLED, false);
+            if core.waveform.is_done((core.content_gen, 0)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (frame, bars) = (core.waveform_frame().unwrap(), core.waveform_bars());
+        assert_eq!((bars.len(), frame.width, frame.height), (160, 640.0, 64.0));
+        assert!(bars.iter().all(|b| (0.8..=1.0).contains(b)), "{bars:?}");
+        let low = (frame.bottom - 202.0).abs() < 1.5;
+        assert!(low && !frame.over_cover, "{frame:?}");
+
+        // The shell hears of every change, once.
+        let told = |core: &mut AppCore| {
+            core.effects.clear();
+            core.tick_waveform(now + SETTLED, false);
+            core.effects.len()
+        };
+        core.view.zoom = 2.0;
+        assert!(core.waveform_frame().unwrap().over_cover);
+        assert_eq!((told(&mut core), told(&mut core)), (1, 0));
+        core.displayed_item = Some(1);
+        assert_eq!(
+            (core.waveform_frame(), core.waveform_bars().len()),
+            (None, 0)
+        );
+        assert_eq!((told(&mut core), told(&mut core)), (1, 0));
+    }
+}

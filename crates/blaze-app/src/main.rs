@@ -1272,6 +1272,8 @@ impl App {
             anim_frame_shown_at: None,
             anim_decode: None,
             live_model: Default::default(),
+            waveform: Default::default(),
+            waveform_drawn: None,
             vector_detail: Default::default(),
             scad_watch: Default::default(),
             library: None,

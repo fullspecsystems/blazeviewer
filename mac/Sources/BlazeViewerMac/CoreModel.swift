@@ -242,6 +242,8 @@ final class CoreModel {
     private(set) var infoLineIsAnimated = false
     private(set) var infoLineIsVideo = false
     private(set) var infoLineIsAudio = false
+    /// Under the cover of a song, once it has been read.
+    private(set) var waveform: Waveform?
     private(set) var infoLineAlign = 2
 
     /// The info-line **playback row** (task 79.9 phase 5): a play/pause button + a
@@ -2937,6 +2939,13 @@ final class CoreModel {
         }
         // Export mode's preview covers a paused native video, which sits above Metal.
         canvasView?.setVideoCovered(previewCoversPage)
+        let waveFrame = core.waveform_frame()
+        let wave = waveFrame.valid ? Waveform(
+            bars: Array(core.waveform_bars()),
+            size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
+            bottom: CGFloat(waveFrame.bottom), overCover: waveFrame.over_cover
+        ) : nil
+        if wave != waveform { waveform = wave }
         // The native one-line info readout.
         let infoVis = core.info_line_visible()
         if infoVis {

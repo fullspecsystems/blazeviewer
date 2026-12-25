@@ -3,6 +3,16 @@
 //!
 //! How long the song is needn't be known: every bin covers the same time, and when there are too
 //! many, each two become one.
+//!
+//! [`Maker`] reads one song at a time on a thread of its own, and [`crate::app_core_impl`]'s half
+//! says which. All in RAM.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// Enough for a bar per pixel in a wide window.
 const BINS: usize = 4096;
@@ -109,12 +119,227 @@ impl Waveform {
     }
 }
 
+/// Reading goes on for this long by itself. Then what's there stays.
+#[cfg(feature = "ffprobe")]
+const LONGEST: Duration = Duration::from_secs(10);
+/// How often a waveform that's being made shows more of itself.
+pub const STEP: Duration = Duration::from_millis(50);
+/// The waveforms of so many songs are kept.
+const KEPT: usize = 32;
+
+/// As much of a song's waveform as there is.
+#[derive(Clone, Debug)]
+pub struct Wave {
+    pub form: Waveform,
+    /// Frames in the whole song, as far as is known.
+    pub total: u64,
+}
+
+/// Which song: the deck it's in, and its place there.
+pub type Song = (u64, usize);
+
+#[derive(Default)]
+struct Shared {
+    stop: Arc<AtomicBool>,
+    /// The latest, until it's collected.
+    news: Mutex<Option<Wave>>,
+}
+
+struct Job {
+    song: Song,
+    shared: Arc<Shared>,
+    thread: JoinHandle<()>,
+}
+
+/// Makes one waveform at a time, and keeps the last ones.
+#[derive(Default)]
+pub struct Maker {
+    job: Option<Job>,
+    /// Told to stop. The next one starts once it has.
+    leaving: Option<JoinHandle<()>>,
+    /// Newest last. `None` for a song that has none.
+    made: VecDeque<(Song, Option<Wave>)>,
+}
+
+impl Maker {
+    pub fn wave(&self, song: Song) -> Option<&Wave> {
+        let (_, wave) = self.made.iter().rev().find(|(s, _)| *s == song)?;
+        wave.as_ref()
+    }
+
+    /// Whether there's nothing more to do for `song`.
+    pub fn is_done(&self, song: Song) -> bool {
+        self.job.as_ref().is_none_or(|j| j.song != song) && self.made.iter().any(|m| m.0 == song)
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.job.is_some() || self.leaving.is_some()
+    }
+
+    /// Stop what's being made, unless it's for `song`.
+    pub fn leave(&mut self, song: Option<Song>) {
+        if let Some(job) = self.job.take_if(|j| Some(j.song) != song) {
+            job.shared.stop.store(true, Ordering::Relaxed);
+            // Half a waveform isn't worth keeping: coming back starts over.
+            self.made.retain(|m| m.0 != job.song);
+            self.leaving = Some(job.thread);
+        }
+    }
+
+    /// Begin, if nothing else is still running.
+    pub fn begin(&mut self, song: Song, path: PathBuf) {
+        if self.leaving.as_ref().is_some_and(|t| !t.is_finished()) || self.job.is_some() {
+            return;
+        }
+        self.leaving = None;
+        let shared = Arc::new(Shared::default());
+        let theirs = shared.clone();
+        let thread = std::thread::spawn(move || {
+            crate::export_worker::lower_thread_priority();
+            read(&path, &theirs);
+        });
+        self.job = Some(Job {
+            song,
+            shared,
+            thread,
+        });
+    }
+
+    /// Collect what's new. True when there is something to draw.
+    pub fn collect(&mut self) -> bool {
+        self.leaving.take_if(|t| t.is_finished());
+        let Some(job) = &self.job else {
+            return false;
+        };
+        let (song, ended) = (job.song, job.thread.is_finished());
+        let news = job
+            .shared
+            .news
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if news.is_none() && !ended {
+            return false;
+        }
+        if ended {
+            self.job = None;
+        }
+        let changed = news.is_some();
+        let old = self.made.iter().position(|m| m.0 == song);
+        let old = old.and_then(|i| self.made.remove(i)).and_then(|m| m.1);
+        self.made.push_back((song, news.or(old)));
+        while self.made.len() > KEPT {
+            self.made.pop_front();
+        }
+        changed
+    }
+}
+
+impl Drop for Maker {
+    fn drop(&mut self) {
+        self.leave(None);
+    }
+}
+
+#[cfg(not(feature = "ffprobe"))]
+fn read(_: &Path, _: &Shared) {}
+
+#[cfg(feature = "ffprobe")]
+fn read(path: &Path, shared: &Shared) {
+    use std::time::Instant;
+    let began = Instant::now();
+    // Reading a whole song over the network takes too long, and it's somebody's battery.
+    if !is_local(path) {
+        return;
+    }
+    let input = blaze_decode::audio_input::AudioInput::file(path);
+    let Ok(mut song) = blaze_decode::FfAudioDecoder::open_audio(&input, 2) else {
+        return;
+    };
+    song.arm_cancel(shared.stop.clone());
+    let length = song.facts().and_then(|f| f.duration).unwrap_or_default();
+    let mut wave = Wave {
+        form: Waveform::new(song.channels()),
+        total: (length.as_secs_f64() * f64::from(song.rate())) as u64,
+    };
+    let mut shown = began;
+    let show = |wave: &Wave| {
+        *shared.news.lock().unwrap_or_else(|e| e.into_inner()) = Some(wave.clone());
+    };
+    while !shared.stop.load(Ordering::Relaxed) {
+        match song.read(8192) {
+            Ok(samples) if samples.is_empty() => {
+                // Now the length is known for sure.
+                wave.total = wave.form.frames();
+                break;
+            }
+            Ok(samples) => wave.form.add(&samples),
+            Err(_) => break,
+        }
+        let now = Instant::now();
+        if now - shown >= STEP {
+            shown = now;
+            show(&wave);
+            if now - began >= LONGEST {
+                break;
+            }
+        }
+    }
+    if wave.form.frames() > 0 {
+        show(&wave);
+    }
+}
+
+/// Whether a file is on a disk of this computer. Asks the system, so only on a worker.
+#[cfg(feature = "ffprobe")]
+fn is_local(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: `path` ends in a zero, and `info` is read only when the call has filled it.
+        let info = unsafe {
+            if libc::statfs(path.as_ptr(), info.as_mut_ptr()) != 0 {
+                return false;
+            }
+            info.assume_init()
+        };
+        #[cfg(target_os = "macos")]
+        return info.f_flags & libc::MNT_LOCAL as u32 != 0;
+        // NFS, SMB, CIFS, SMB 2 and FUSE, which sshfs and the desktops' own mounts use.
+        #[cfg(not(target_os = "macos"))]
+        return ![0x6969, 0x517B, 0xFF53_4D42, 0xFE53_4D42, 0x6573_5546]
+            .contains(&(info.f_type as u32));
+    }
+    // A mapped drive turns into the share it stands for.
+    #[cfg(windows)]
+    return std::fs::canonicalize(path)
+        .is_ok_and(|p| !p.to_string_lossy().starts_with(r"\\?\UNC\"));
+}
+
 impl Bar {
     /// How high it's drawn, from 0 to 1. The level alone leaves all but the loudest music flat, and
     /// the peaks alone make a solid block of it.
     pub fn height(self) -> f32 {
         (1.5 * self.level.powf(0.6)).min(1.0)
     }
+}
+
+/// How high to draw each bar, or -1 where the song hasn't been read yet. A quiet song uses the height
+/// too, but near silence still looks like it.
+pub fn heights(bars: &[Option<Bar>]) -> Vec<f32> {
+    const MOST: f32 = 3.0;
+    let highest = bars
+        .iter()
+        .flatten()
+        .map(|b| b.height())
+        .fold(0.0, f32::max);
+    let gain = (1.0 / highest).min(MOST);
+    let height = |b: &Option<Bar>| b.map_or(-1.0, |b| b.height() * gain);
+    bars.iter().map(height).collect()
 }
 
 /// Where the waveform goes in the window's content, in points: x, y, width and height. Its place
@@ -156,7 +381,7 @@ fn measure(samples: &[f32]) -> Bin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// `frames` of a square wave as loud as `level` says for each frame.
@@ -244,6 +469,110 @@ mod tests {
         assert_eq!((bar(0.0), bar(1.0)), (0.0, 1.0));
         let heights: Vec<f32> = (0..50).map(|i| bar(i as f32 / 100.0)).collect();
         assert!(heights.windows(2).all(|w| w[0] < w[1]));
+        let drawn = |levels: &[f32]| {
+            let bars = levels.iter().map(|&level| Some(Bar { peak: 1.0, level }));
+            super::heights(&bars.chain([None]).collect::<Vec<_>>())
+        };
+        let quiet = drawn(&[0.05, 0.1]);
+        assert!(
+            quiet[0] > 0.6 && quiet[1] == 1.0 && quiet[2] == -1.0,
+            "{quiet:?}"
+        );
+        assert!(drawn(&[0.001])[0] < 0.1);
+        assert_eq!(drawn(&[0.0]), [0.0, -1.0]);
+    }
+
+    /// 16-bit mono at 8 kHz, as loud as `level` says for each sample.
+    #[cfg(feature = "ffprobe")]
+    pub(crate) fn wav(path: &Path, samples: u32, level: impl Fn(u32) -> f32) {
+        let data = samples * 2;
+        let mut all = b"RIFF".to_vec();
+        all.extend((data + 36).to_le_bytes());
+        all.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1F\0\0\x80\x3E\0\0\x02\0\x10\0data");
+        all.extend(data.to_le_bytes());
+        all.extend((0..samples).flat_map(|i| ((level(i) * 32_000.0) as i16).to_le_bytes()));
+        std::fs::write(path, all).unwrap();
+    }
+
+    #[test]
+    #[cfg(feature = "ffprobe")]
+    fn one_song_after_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+        wav(&a, 80_000, |i| if i < 40_000 { 0.0 } else { 0.8 });
+        std::fs::write(&b, b"no song").unwrap();
+        let mut maker = Maker::default();
+        let finish = |maker: &mut Maker, song| {
+            for _ in 0..500 {
+                maker.collect();
+                if maker.is_done(song) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("it never ended");
+        };
+        maker.begin((1, 0), a.clone());
+        assert!(maker.is_working() && !maker.is_done((1, 0)));
+        finish(&mut maker, (1, 0));
+        let wave = maker.wave((1, 0)).unwrap();
+        assert_eq!((wave.total, wave.form.frames()), (80_000, 80_000));
+        let bars: Vec<f32> = wave
+            .form
+            .bars(4, wave.total)
+            .iter()
+            .map(|b| b.unwrap().level)
+            .collect();
+        assert!(bars[0] < 0.01 && bars[3] > 0.7, "{bars:?}");
+        assert!(maker.wave((2, 0)).is_none(), "another deck");
+        // One that can't be read is done as well, and never tried again.
+        maker.begin((1, 1), b);
+        finish(&mut maker, (1, 1));
+        assert!(maker.wave((1, 1)).is_none());
+        // Left before it was finished, it starts over.
+        maker.begin((1, 2), a.clone());
+        maker.leave(Some((1, 0)));
+        assert!(!maker.is_done((1, 2)));
+        for _ in 0..500 {
+            maker.begin((1, 2), a.clone());
+            maker.collect();
+            if maker.is_done((1, 2)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(maker.wave((1, 2)).is_some() && maker.wave((1, 0)).is_some());
+    }
+
+    /// `BLAZE_AUDIO_CORPUS=<folder> cargo test -p blaze-app-core --features ffprobe -- --ignored
+    /// how_long_a_file_takes --nocapture`
+    #[test]
+    #[ignore = "needs the audio corpus"]
+    #[cfg(feature = "ffprobe")]
+    fn how_long_a_file_takes() {
+        let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
+        for name in ["long", "lossless", "lossy"] {
+            for file in std::fs::read_dir(Path::new(&root).join(name)).unwrap() {
+                let path = file.unwrap().path();
+                let mut maker = Maker::default();
+                let start = std::time::Instant::now();
+                maker.begin((0, 0), path.clone());
+                let mut first = None;
+                while !maker.is_done((0, 0)) {
+                    if maker.collect() {
+                        first.get_or_insert(start.elapsed());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let made = maker.wave((0, 0));
+                let part = made.map(|w| w.form.frames() as f64 / w.total.max(1) as f64);
+                let name = path.file_name().unwrap().to_string_lossy();
+                println!(
+                    "{name}: first {first:.0?}, all {:.0?}, {part:.2?}",
+                    start.elapsed()
+                );
+            }
+        }
     }
 
     #[test]

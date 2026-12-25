@@ -523,15 +523,26 @@ ReplayGain), *Chapters* (with times), *Lyrics*, *Pictures* (types found), *File*
 **Cost.** On a local disk, decoding is the cost (§7.1): about 2 s an hour for MP3, FLAC or AAC on
 Gremlin, 52 s an hour for APE Insane.
 
-**Built so far** (Rowan, 2026-12-25): `blaze-app-core/src/waveform.rs`, without a worker yet.
-`Waveform::add` takes samples as they're decoded and keeps at most 4,096 bins (64 KB) of peak and
-level. Each two become one when they run out, so the song's length needn't be known, and there is
-nothing to rebin when it turns out different. That replaces the 2,048 columns per channel below: the
-approved mockup shows one shape for all channels. An hour of samples takes 0.25 s in a dev build, on
-top of decoding. `bars` gives the bars for any width, `Bar::height` how high each is drawn, and
-`place` where it all goes (as in the mockup, by the window alone).
-**The shells draw it** (SwiftUI and egui) from those heights, as they draw the info line: the accent
-colour, both themes and the panel over the artwork are theirs already, and it needs no GPU layer.
+**Built** (Rowan, 2026-12-25; on screen in the Mac app, egui's drawing is Ember's):
+- `blaze-app-core/src/waveform.rs`: `Waveform` keeps at most 4,096 bins (64 KB) of peak and level.
+  Each two become one when they run out, so the song's length needn't be known, and there is nothing
+  to rebin when it turns out different. That replaces the 2,048 columns per channel below: the
+  approved mockup shows one shape for all channels.
+- `Maker`: one song at a time on a low-priority thread, the last 32 kept, local disks only
+  (`is_local`). It stops after **10 s of real time**, simpler than thread CPU time and never more,
+  and keeps what it has.
+- `app_core_impl/waveform.rs`: starts 120 ms after a song is on screen with nothing held, and stops
+  when it's gone. `waveform_frame()` says where it goes (`place`, by the window alone) and whether the
+  cover reaches under it, `waveform_bars()` how high each bar is. `PanelsChanged` tells the shell.
+- **The shells draw it** (SwiftUI `WaveformView`, egui) as they draw the info line: the colours, both
+  themes and the panel over the cover are theirs already, and it needs no GPU layer.
+
+Measured on Rowan's Mac (dev build, with other work running): first bars after 50 ms, a 30-second
+file in 20 to 60 ms (APE Insane 1 s), an hour of MP3 2 s, of FLAC 3 s, three hours of AAC 2 s. In 10 s
+it gets through 7 of 10 hours of Opus, and 4 minutes of an hour of APE Insane.
+**Still to do:** "Finish" for those, a click for files on a share, filling in while a song plays, the
+played part in the accent colour, chapter ticks, and the waveform inside the card for a song
+without a cover (mockup 3).
 
 **Rules.**
 - Its own low-priority worker, never the display decode workers (`decode_pool.rs:24`), with

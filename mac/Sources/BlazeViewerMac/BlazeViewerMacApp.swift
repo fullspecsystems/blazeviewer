@@ -523,6 +523,12 @@ struct ContentView: View {
                     }
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let waveform = model.waveform {
+                    WaveformView(waveform: waveform, panelOpacity: model.panelOpacity)
+                        .allowsHitTesting(false)
+                }
+            }
             // The native one-line info readout (`i`), in the bottom corner the Settings
             // alignment picks (right by default). Non-interactive; the toast rides above it.
             .overlay(alignment: infoLineAlignment(model.infoLineAlign)) {

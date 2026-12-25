@@ -3006,6 +3006,22 @@ impl AppCoreHandle {
         self.core.info_line_is_audio()
     }
 
+    /// Where the waveform of the song on screen goes (task #179).
+    fn waveform_frame(&self) -> ffi::WaveformFrameFfi {
+        let frame = self.core.waveform_frame();
+        ffi::WaveformFrameFfi {
+            valid: frame.is_some(),
+            width: frame.map_or(0.0, |f| f.width),
+            height: frame.map_or(0.0, |f| f.height),
+            bottom: frame.map_or(0.0, |f| f.bottom),
+            over_cover: frame.is_some_and(|f| f.over_cover),
+        }
+    }
+
+    fn waveform_bars(&self) -> Vec<f32> {
+        self.core.waveform_bars()
+    }
+
     /// The audio files that the Open dialog offers, with spaces between. Empty while audio is off.
     fn audio_extensions(&self) -> String {
         let all: Vec<_> = blaze_app_core::audio::extensions().collect();
@@ -6236,6 +6252,16 @@ mod ffi {
     // The native menu's check/enabled state — the mirror of contract::MenuState (scale:
     // 0 fit / 1 fill / 2 original; info: 0 hidden / 1 basic / 2 full-exif).
     #[swift_bridge(swift_repr = "struct")]
+    struct WaveformFrameFfi {
+        valid: bool,
+        // In points: its size, and how far its bottom is above the window's.
+        width: f32,
+        height: f32,
+        bottom: f32,
+        over_cover: bool,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
     struct MenuStateFfi {
         scale: u8,
         info_basic: bool,
@@ -6763,6 +6789,9 @@ mod ffi {
         fn info_line_is_video(&self) -> bool;
         fn info_line_is_audio(&self) -> bool;
         fn audio_extensions(&self) -> String;
+        fn waveform_frame(&self) -> WaveformFrameFfi;
+        // Heights from 0 to 1, or -1 where the song hasn't been read yet.
+        fn waveform_bars(&self) -> Vec<f32>;
         fn set_video_controls_held(&mut self, held: bool);
         fn take_pending_video_bytes(&mut self) -> Vec<u8>;
         fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8>;

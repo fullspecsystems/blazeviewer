@@ -66,6 +66,8 @@ mod undo;
 mod vector_detail;
 mod video;
 mod view;
+mod waveform;
+pub use waveform::WaveformFrame;
 
 #[cfg(test)]
 mod test_support;
@@ -411,6 +413,8 @@ impl AppCore {
             anim_frame_shown_at: None,
             anim_decode: None,
             live_model: Default::default(),
+            waveform: Default::default(),
+            waveform_drawn: None,
             vector_detail: Default::default(),
             scad_watch: Default::default(),
             library: None,
@@ -2214,7 +2218,9 @@ impl AppCore {
         } else {
             None
         };
+        let waveform_wake = self.tick_waveform(now, blazing);
         let wake = [
+            waveform_wake,
             poster_wake,
             text_wake,
             base_wake,

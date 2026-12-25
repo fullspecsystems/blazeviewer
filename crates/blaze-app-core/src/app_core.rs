@@ -999,6 +999,10 @@ pub struct AppCore {
     /// The live 3D model view (task #153): the parsed-and-uploaded model on screen, its camera,
     /// and whether it's showing in place of the still. RAM/VRAM only; dropped on navigation.
     pub live_model: crate::live_model::LiveModel,
+    /// The waveform of the song on screen, and of the last ones (task #179).
+    pub waveform: crate::waveform::Maker,
+    /// Where the shell last heard that it is.
+    pub waveform_drawn: Option<crate::app_core_impl::WaveformFrame>,
     /// Sharp zoom for vector pictures (task #169.5): the worker redrawing a zoomed SVG/DXF's
     /// visible part, the settle clock, and the redraw on screen. RAM/VRAM only.
     pub vector_detail: crate::vector_detail::DetailState,
