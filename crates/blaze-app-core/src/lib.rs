@@ -56,6 +56,7 @@ pub mod archive;
 // touching the password path.
 pub mod archive_open;
 pub mod audio;
+pub mod audio_session;
 pub mod background;
 pub mod batch;
 pub mod bursts;
