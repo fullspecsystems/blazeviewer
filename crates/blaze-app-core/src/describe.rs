@@ -23,6 +23,7 @@ use std::sync::{
     mpsc::Receiver,
     Arc,
 };
+use std::time::Duration;
 
 use base64::Engine as _;
 use blaze_render::Rotation;
@@ -313,23 +314,47 @@ pub enum Arrived {
     File(blaze_source::library::HeldFile),
 }
 
-/// [`describe_job`] for a library's photo: wait for its picture, then describe that. The library
-/// gives up by dropping the other end, and `why_not` says what that means.
+/// A picture that's on its way from a photo library, or a frame from its player.
+pub struct Arrival {
+    /// The other end is dropped when there won't be one.
+    pub picture: Receiver<Arrived>,
+    /// What that means.
+    pub why_not: &'static str,
+    /// How long to wait, when nobody else gives up in time.
+    pub patience: Option<Duration>,
+}
+
+impl Arrival {
+    fn wait(&self, cancel: &AtomicBool) -> Result<Arrived, DescribeError> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let since = std::time::Instant::now();
+        loop {
+            match self.picture.recv_timeout(Duration::from_millis(100)) {
+                Ok(arrived) => return Ok(arrived),
+                Err(RecvTimeoutError::Timeout)
+                    if !cancel.load(Ordering::Relaxed)
+                        && self.patience.is_none_or(|p| since.elapsed() < p) => {}
+                Err(_) => return Err(DescribeError::Backend(self.why_not.into())),
+            }
+        }
+    }
+}
+
+/// [`describe_job`] for a library's photo: wait for its picture, then describe that.
 pub fn describe_arrival(
-    (picture, why_not): &(Receiver<Arrived>, &str),
+    arrival: &Arrival,
     rot: Rotation,
     prompt: &str,
     describer: &dyn Describer,
     cancel: &AtomicBool,
 ) -> Result<String, DescribeError> {
-    match picture.recv() {
-        Ok(Arrived::Picture(img)) => describe_picture(&img, rot, prompt, describer, cancel),
-        Ok(Arrived::File(file)) => {
+    match arrival.wait(cancel)? {
+        Arrived::Picture(img) => describe_picture(&img, rot, prompt, describer, cancel),
+        Arrived::File(file) => {
             let deck = blaze_source::library::LibrarySource::just(file);
             let still = crate::frame_capture::FrameSource::Still;
             describe_job(&deck, 0, &still, rot, prompt, describer, cancel)
         }
-        Err(_) => Err(DescribeError::Backend((*why_not).into())),
     }
 }
 

@@ -328,6 +328,8 @@ pub struct LibraryView {
     pub(crate) choosing: Option<crate::library_change::Choosing>,
     /// Someone is asked for the name of an album: this one, or a new one's.
     pub(crate) naming: Option<Option<Arc<str>>>,
+    /// The photo that was on screen when someone began to write a question about it.
+    pub(crate) asked_about: Option<Arc<str>>,
     /// The panel scrolls to this album as soon as it's in the list.
     pub(crate) reveal: Option<CollectionId>,
     /// The Live Photo whose film was asked for, because someone turned it.
@@ -403,6 +405,7 @@ impl LibraryView {
             leaving: HashSet::new(),
             choosing: None,
             naming: None,
+            asked_about: None,
             reveal: None,
             turning: None,
             turned: Vec::new(),

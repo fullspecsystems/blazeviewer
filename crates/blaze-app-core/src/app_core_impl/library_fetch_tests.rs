@@ -407,6 +407,17 @@ impl Rig {
         }
     }
 
+    pub(crate) fn connect(&self, connection: Connection) {
+        *self.fake.connection.lock().unwrap() = connection;
+    }
+
+    /// How far each of these requests was allowed to go.
+    pub(crate) fn reaches(&self, want: Want) -> Vec<Reach> {
+        let all = self.fake.started.lock().unwrap();
+        let these = all.iter().filter(|s| s.want == want);
+        these.map(|s| s.reach).collect()
+    }
+
     /// Whether the photos' files are on this computer.
     pub(crate) fn on_mac(&self, on: bool) {
         self.fake.on_mac.store(on, Ordering::Relaxed);

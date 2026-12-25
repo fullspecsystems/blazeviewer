@@ -2,7 +2,7 @@ use super::*;
 use crate::app_core_impl::library_fetch::tests::{rig, Does, Rig, LAPTOP};
 use crate::app_core_impl::library_view::tests::{opened, opening_quickly, Rig as Library};
 use crate::describe::{DescribeError, HostDescriber, PreparedImage, NO_PICTURE};
-use crate::library_fetch::{Downloads, Event};
+use crate::library_fetch::{Downloads, Event, Reach};
 use std::sync::Mutex;
 
 /// Apple's model, more or less: says how large each picture was, and keeps the prompts.
@@ -380,4 +380,109 @@ fn refresh_starts_over() {
     assert!(r.core.descriptions.is_empty() && r.core.describe_scan.is_none());
     assert!(r.core.library.as_ref().unwrap().picture_wanted.is_none());
     assert_eq!(r.core.describe_panel().body, DescribeBody::Idle);
+}
+
+/// Nobody answers, and nobody drops the other end either.
+#[test]
+fn a_worker_doesnt_wait_forever() {
+    use crate::describe::{describe_arrival, Arrival, NO_FRAME};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (_to, picture) = std::sync::mpsc::channel();
+    let mut arrival = Arrival {
+        picture,
+        why_not: NO_FRAME,
+        patience: Some(Duration::from_millis(150)),
+    };
+    let model = Model::default();
+    let host: Arc<dyn HostDescriber> = Arc::new(model);
+    let model = crate::describe::OnHost {
+        host,
+        max_tokens: 0,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let turn = Rotation::default();
+    let why = describe_arrival(&arrival, turn, "", &model, &cancel).unwrap_err();
+    assert_eq!(why.user_message(), NO_FRAME);
+    // Without a limit, it stops when it's called off.
+    arrival.patience = None;
+    let later = Arc::clone(&cancel);
+    let called_off = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        later.store(true, Ordering::Relaxed);
+    });
+    describe_arrival(&arrival, turn, "", &model, &cancel).unwrap_err();
+    called_off.join().unwrap();
+}
+
+/// The photo someone writes a question about is deleted on their phone in the meantime, and the next one
+/// is on screen.
+#[test]
+fn a_question_never_goes_to_another_photo() {
+    let (mut r, model) = library();
+    r.jump("d");
+    r.pass(300);
+    r.core.dispatch_action(Action::AskImage);
+    r.fake.lose("d");
+    r.pass(300);
+    assert_ne!(r.at().1.as_deref(), Some("d"));
+    r.core.ask_describe("Who is this?".into());
+    r.pass(20);
+    assert!(r.core.describe_scan.is_none());
+    let said = r.core.toast_native.as_ref().map(|t| t.message.clone());
+    let gone = "The photo you asked about isn't here anymore";
+    assert_eq!(said.as_deref(), Some(gone));
+    // The next question is about what's on screen.
+    r.core.dispatch_action(Action::AskImage);
+    r.core.ask_describe("And this?".into());
+    assert!(r.core.describe_scan.is_some());
+    assert!(model.prompts.lock().unwrap().is_empty());
+}
+
+/// Another album comes up, and the last picture is still on screen.
+#[test]
+fn nothing_is_asked_about_a_photo_thats_not_up_yet() {
+    let (mut r, _model) = library();
+    r.core.presented_epoch = None;
+    r.core.current = None;
+    r.core.effects.clear();
+    r.core.describe_image();
+    r.core.dispatch_action(Action::AskImage);
+    assert!(r.core.describe_scan.is_none());
+    let dialog = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::ShowDialog(_));
+    assert!(!r.core.effects.iter().any(dialog));
+}
+
+/// In Low Data Mode browsing only looks on this Mac. Whoever asks may use the internet, also when such a
+/// look is under way.
+#[test]
+fn asking_may_use_the_internet_in_low_data_mode() {
+    let mut r = rig(50, Does::Answers, Does::Never, Does::Never, LAPTOP);
+    with_model(&mut r.core);
+    r.connect(crate::library_fetch::Connection::LowData);
+    r.pass(3000);
+    assert_eq!(r.reaches(Want::Middle), [Reach::Here]);
+    r.core.describe_image();
+    r.pass(20);
+    assert_eq!(r.reaches(Want::Middle), [Reach::Here, Reach::Away]);
+}
+
+/// Someone copies the description of a video's frame and goes on, into an album with other photos.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_frame_finds_its_description_after_the_album_has_changed() {
+    let (mut r, _model, _) = stopped_at("c");
+    r.core.copy_description();
+    let request = grabbed(&mut r)[0].0;
+    let deck = r.core.content_gen;
+    r.fake.lose("a");
+    r.pass(50);
+    r.forward();
+    r.pass(50);
+    assert_ne!(r.core.content_gen, deck, "it was put up again");
+    let frame = picture(1024, 576).pixels;
+    r.core.library_frame_ready(request, 1024, 576, frame);
+    finish(&mut r);
+    let texts = r.core.descriptions.values();
+    let texts: Vec<_> = texts.collect();
+    assert_eq!(texts, [&Ok("1024 x 576".to_string())]);
 }

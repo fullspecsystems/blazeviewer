@@ -84,6 +84,10 @@ impl AppCore {
             self.show_toast("Nothing to ask about");
             return;
         }
+        if !self.library_photo_is_up() {
+            return;
+        }
+        self.remember_asked_about();
         self.effects.push(contract::CoreEffect::ShowDialog(
             contract::DialogKind::AskImage,
         ));
@@ -94,7 +98,7 @@ impl AppCore {
     /// shows the answer in the same panel.
     pub fn ask_describe(&mut self, question: String) {
         let q = question.trim().to_string();
-        if q.is_empty() {
+        if q.is_empty() || self.asked_about_is_gone() {
             return;
         }
         if let Some(item) = self.displayed_item {
@@ -127,6 +131,9 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
+        if !self.library_photo_is_up() {
+            return;
+        }
         let key = self.frame_key(item);
         let cached_key = self
             .frame_capture

@@ -2462,9 +2462,10 @@ mod tests {
             Some("Refresh\tCtrl+F5")
         );
         built.key_hints.refresh(&keymap);
-        // The words stay as they are.
+        // The words stay as they are. (muda gives the hint back with them on Linux.)
+        let text = find_text(&built.menu.items(), ids::GO_TO_FIRST);
         assert_eq!(
-            find_text(&built.menu.items(), ids::GO_TO_FIRST).as_deref(),
+            text.as_deref().and_then(|t| t.split('\t').next()),
             Some("First Photo")
         );
         // Hints of their own, and the context items, are left alone.

@@ -644,3 +644,9 @@ from these tests, not from the code.
     nobody has played is described by its picture, only from what's on the Mac: Photos could download the film for a
     better one. **The same way would do for copying a library video's frame**, which still says that it can't.
   - Descriptions are kept by photo when an album is put up again by itself. Refresh clears them, as in folders.
+  - A Codex review, 7 findings, 6 fixed: a question whose photo leaves while it's being written, D while an album is
+    coming up, a frame that never comes (15 s), a frame lost to a new list, the exact frame of a playing video, and Low Data
+    Mode. Not changed: a photo edited in Photos and not refreshed here is described as edited, as Copy copies it.
+  - Tried with PhotoKit on macOS 15.8 and a stand-in model server: a photo, a turned one, a Live Photo, a video before
+    playing, paused, playing and at its end. Apple's own model described the pictures from there, on macOS 27.2. **Not
+    tried: a photo that's only in iCloud.**

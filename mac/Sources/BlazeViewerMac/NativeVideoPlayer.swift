@@ -126,15 +126,18 @@ final class NativeVideoPlayer {
         fileprivate let asset: AVAsset
         fileprivate let composition: AVVideoComposition?
         fileprivate let loader: ArchiveVideoLoader?
+        /// While it plays: right now. The core knows that only from the last report.
+        fileprivate let now: CMTime?
     }
 
     var frameSource: FrameSource {
         FrameSource(
-            asset: item.asset, composition: item.videoComposition, loader: resourceLoader)
+            asset: item.asset, composition: item.videoComposition, loader: resourceLoader,
+            now: player.rate != 0 ? player.currentTime() : nil)
     }
 
-    /// The frame at `time`, upright and in standard range. The one before when there's none, such as
-    /// past the end.
+    /// The frame at `time`, or right now if it plays, upright and in standard range. The one before when
+    /// there's none, such as past the end.
     nonisolated static func frame(
         of source: FrameSource, at time: CMTime, maxEdge: Int
     ) async -> CGImage? {
@@ -145,7 +148,7 @@ final class NativeVideoPlayer {
             frames.videoComposition = source.composition
             frames.requestedTimeToleranceBefore = CMTime(seconds: before, preferredTimescale: 600)
             frames.requestedTimeToleranceAfter = .zero
-            if let image = try? await frames.image(at: time).image { return image }
+            if let image = try? await frames.image(at: source.now ?? time).image { return image }
         }
         return nil
     }

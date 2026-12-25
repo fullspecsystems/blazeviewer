@@ -11,27 +11,70 @@
 //! there's one for libraries. They'd go through someone's whole photo library as they browse.
 
 use super::*;
-use crate::describe::{Arrived, DescribeScan};
+use crate::describe::{Arrival, Arrived, DescribeScan};
 use crate::frame_capture::{FrameKey, FrameSource};
 use crate::library_fetch::{PictureWanted, Want};
 use crate::prompt::DescribeContext;
 use blaze_source::library::LibraryItem;
 use std::collections::HashMap;
+use std::sync::mpsc::Sender;
+
+/// How long the player gets for a frame. One that's still loading from iCloud may never have it.
+const FRAME_PATIENCE: Duration = Duration::from_secs(15);
 
 /// Numbers for the frames asked for, in every album.
 static NEXT_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// What the one under way waits for: its picture, or a frame.
+type Wanted = (Option<PictureWanted>, Option<(u64, Sender<Arrived>)>);
 
 /// Descriptions of an album's photos, while the album is put up again.
 #[derive(Default)]
 pub(super) struct Kept {
     done: Vec<(LibraryItem, Result<String, String>, Option<FrameKey>)>,
-    under_way: Option<(LibraryItem, DescribeScan, Option<PictureWanted>)>,
+    under_way: Option<(LibraryItem, DescribeScan, Wanted)>,
 }
 
 impl AppCore {
     /// Whether an open Describe tab describes by itself.
     pub(super) fn describes_by_itself(&self) -> bool {
         self.settings.describe_auto && !self.source.remote()
+    }
+
+    /// Whether what a library calls the photo on screen is really on screen. While an album is coming
+    /// up, that's still the last picture, and a photo may not even have a name yet. Nobody means that
+    /// one. (Always, outside a library.)
+    pub(super) fn library_photo_is_up(&self) -> bool {
+        let named = |i| self.source.stable_id(i).is_some();
+        !self.source.remote()
+            || (!self.next_not_shown_yet() && self.displayed_item.is_some_and(named))
+    }
+
+    fn library_photo_on_screen(&self) -> Option<Arc<str>> {
+        let known = self.source.library_item(self.displayed_item?)?;
+        Some(known.id.clone())
+    }
+
+    /// Someone begins to write a question.
+    pub(super) fn remember_asked_about(&mut self) {
+        let photo = self.library_photo_on_screen();
+        if let Some(view) = self.library_view.as_mut() {
+            view.asked_about = photo;
+        }
+    }
+
+    /// And has finished it. If the photo has left in the meantime, another one is on screen, which was
+    /// never meant.
+    pub(super) fn asked_about_is_gone(&mut self) -> bool {
+        let view = self.library_view.as_mut();
+        let Some(asked) = view.and_then(|v| v.asked_about.take()) else {
+            return false;
+        };
+        let gone = self.library_photo_on_screen() != Some(asked);
+        if gone {
+            self.show_toast("The photo you asked about isn't here anymore");
+        }
+        gone
     }
 
     /// Ask for the picture of `item` to describe, if this is a library. The worker reads it from the
@@ -41,7 +84,7 @@ impl AppCore {
         item: usize,
         frame: &FrameSource,
         cancel: &Arc<std::sync::atomic::AtomicBool>,
-    ) -> Option<(std::sync::mpsc::Receiver<Arrived>, &'static str)> {
+    ) -> Option<Arrival> {
         let film = matches!(frame, FrameSource::Video { .. });
         if !self.source.remote() || !(film || frame.is_still()) {
             return None;
@@ -59,18 +102,30 @@ impl AppCore {
                     max_edge: crate::describe::MAX_EDGE,
                 });
             }
-            return Some((picture, crate::describe::NO_FRAME));
+            return Some(Arrival {
+                picture,
+                why_not: crate::describe::NO_FRAME,
+                patience: Some(FRAME_PATIENCE),
+            });
         }
         if let Some(lib) = self.library.as_mut() {
-            // Someone asked, so earlier failures don't count.
+            // Someone asked, so earlier failures don't count, and neither does a look that was only
+            // allowed on this Mac.
             lib.worked(item, Want::Middle);
+            if !lib.online() {
+                lib.cancel_unless(|r| (r.item, r.want) != (item, Want::Middle));
+            }
             lib.picture_wanted = Some(PictureWanted {
                 item,
                 to,
                 cancel: Arc::clone(cancel),
             });
         }
-        Some((picture, crate::describe::NO_PICTURE))
+        Some(Arrival {
+            picture,
+            why_not: crate::describe::NO_PICTURE,
+            patience: None, // the fetcher gives up on what's stuck
+        })
     }
 
     /// The shell has the frame it was asked for ([`GrabVideoFrame`]), as RGBA, or no pixels when it
@@ -120,7 +175,9 @@ impl AppCore {
             .collect();
         let gen = self.describe_gen;
         let scan = self.describe_scan.take().filter(|s| s.gen == gen);
-        let wanted = self.library.as_mut().and_then(|l| l.picture_wanted.take());
+        let wanted = self.library.as_mut();
+        let wanted = wanted.map(|l| (l.picture_wanted.take(), l.frame_wanted.take()));
+        let wanted = wanted.unwrap_or_default();
         let under_way = scan.and_then(|s| Some((photo(s.item)?, s, wanted)));
         Kept { done, under_way }
     }
@@ -154,11 +211,12 @@ impl AppCore {
             self.descriptions.insert(i, text);
             self.frame_capture.described.insert(i, frame);
         }
-        if let (Some(i), Some((_, mut scan, wanted))) = (at, kept.under_way) {
+        if let (Some(i), Some((_, mut scan, (picture, frame)))) = (at, kept.under_way) {
             (scan.item, scan.gen) = (i, self.describe_gen);
             self.describe_scan = Some(scan);
             if let Some(lib) = self.library.as_mut() {
-                lib.picture_wanted = wanted.map(|w| PictureWanted { item: i, ..w });
+                lib.picture_wanted = picture.map(|w| PictureWanted { item: i, ..w });
+                lib.frame_wanted = frame;
             }
         }
     }
