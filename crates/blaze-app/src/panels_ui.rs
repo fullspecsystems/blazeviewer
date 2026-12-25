@@ -298,6 +298,8 @@ pub struct InfoLine {
     pub codec: String,
     pub is_live: bool,
     pub is_animated: bool,
+    /// A song or a recording (task #179): the waveform mark (many aren't music).
+    pub is_audio: bool,
     pub align: blaze_app_core::settings::InfoLineAlign,
     pub progress: Option<InfoProgress>,
     /// Fade factor (0..=1): the shell ramps it over ~100 ms on appearance and
@@ -472,6 +474,10 @@ pub struct PanelFrame {
     /// The archive **door card** (task #105), when a door is presented. A door's frame is a
     /// 1×1 transparent sentinel, so this is the entire on-screen presence of an archive.
     pub door: Option<blaze_app_core::app_core::DoorCard>,
+    /// A song's waveform (task #179): content, like the door card, drawn below every panel.
+    pub waveform: Option<WaveformPanel>,
+    /// A song without a cover (task #179): its card, where the cover would be.
+    pub song: Option<SongPanel>,
     pub dark: bool,
     /// The panel surface alpha (0–255), from Settings ▸ Appearance ▸ *Info panel opacity*
     /// (`info_opacity` — the old HUD opacity). The winit shell has no separate `panel_opacity`
@@ -537,6 +543,7 @@ impl PanelFrame {
                 codec,
                 is_live,
                 is_animated,
+                is_audio: core.info_line_is_audio(),
                 align: core.settings.info_line_align,
                 progress: core.video_progress_row().map(|r| InfoProgress {
                     session: core.video_controls_session_id(),
@@ -586,6 +593,21 @@ impl PanelFrame {
             selected: core.selected_here(),
             selected_count: Count::snapshot(core),
             door: core.door_card(),
+            waveform: core.waveform_frame().map(|f| WaveformPanel {
+                width: f.width,
+                height: f.height,
+                bottom: f.bottom,
+                over_cover: f.over_cover,
+                bars: core.waveform_bars(),
+            }),
+            song: core.song_card().map(|card| {
+                let (height, bottom) = core.song_card_room();
+                SongPanel {
+                    card: card.clone(),
+                    height,
+                    bottom,
+                }
+            }),
             dark: core.hud_dark,
             panel_alpha: opacity_to_alpha(core.settings.info_opacity),
             // Shell-owned (menu-bar visibility lives in the shell); set in render_overlay_frame.
@@ -681,6 +703,13 @@ pub fn build(
     );
     if let Some(card) = &frame.door {
         door_card(ctx, &p, alpha, content, card, actions);
+    }
+    // A song's card and waveform are its content too (task #179).
+    if let Some(song) = &frame.song {
+        song_card(ctx, &p, alpha, content, song);
+    }
+    if let Some(wave) = &frame.waveform {
+        waveform(ctx, &p, alpha, content, wave);
     }
     if let Some(card) = &frame.failure {
         failure_card(ctx, &p, alpha, content, card, actions);
@@ -1287,7 +1316,7 @@ fn info_pill_size(ctx: &egui::Context, info: &InfoLine) -> (f32, f32) {
         })
     };
     let text = measure(&info.main, INFO_TEXT_SIZE);
-    let has_icon = info.is_live || info.is_animated;
+    let has_icon = info.is_live || info.is_animated || info.is_audio;
     let has_codec = !info.codec.is_empty();
     let gap = 8.0;
     let mut w = INFO_PAD + text.x;
@@ -1371,7 +1400,7 @@ fn info_line(
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(16));
             }
-            let has_icon = info.is_live || info.is_animated;
+            let has_icon = info.is_live || info.is_animated || info.is_audio;
             let icon_sz = INFO_TEXT_SIZE + 1.0;
             let gap = 8.0;
             let (badge_bg, badge_fg) = badge_colors(p);
@@ -1450,7 +1479,9 @@ fn info_line(
             let line = paint_vtext(ui, x, cy, &text_g);
             x += text_w + gap;
             if has_icon {
-                let icon = if info.is_live {
+                let icon = if info.is_audio {
+                    Icon::Waveform
+                } else if info.is_live {
                     Icon::LivePhoto
                 } else {
                     Icon::Film
@@ -2240,6 +2271,220 @@ fn door_card(
                         }
                     });
                 });
+        },
+    );
+}
+
+/// Where a song's waveform goes and how high each bar is (task #179), from the core.
+#[derive(Clone, PartialEq)]
+pub struct WaveformPanel {
+    /// In points: the size, and how far its bottom is above the window's. It's centred.
+    pub width: f32,
+    pub height: f32,
+    pub bottom: f32,
+    /// The cover reaches under it, so it sits on a panel to be seen.
+    pub over_cover: bool,
+    /// 0 to 1, or -1 where the song hasn't been read yet (a dot).
+    pub bars: Vec<f32>,
+}
+
+/// A song without a cover (task #179): what the core says about it, and its room.
+#[derive(Clone, PartialEq)]
+pub struct SongPanel {
+    pub card: blaze_decode::SongCard,
+    /// The cover's room in points: its height, and how far it is above the window's bottom.
+    pub height: f32,
+    pub bottom: f32,
+}
+
+/// A song's waveform (task #179), between its cover and the info line; the same drawing as
+/// the Mac's `WaveformView`: rounded bars half a pitch wide, a dot where nothing is read yet.
+fn waveform(
+    ctx: &egui::Context,
+    p: &Palette,
+    base_alpha: u8,
+    content: egui::Rect,
+    w: &WaveformPanel,
+) {
+    const PAD: egui::Vec2 = egui::vec2(18.0, 14.0);
+    if w.bars.is_empty() || w.width <= 0.0 || w.height <= 0.0 {
+        return;
+    }
+    let size = egui::vec2(w.width, w.height);
+    let min = egui::pos2(
+        content.center().x - w.width / 2.0,
+        content.bottom() - w.bottom - w.height,
+    );
+    let paint = |ui: &egui::Ui, rect: egui::Rect| {
+        let pitch = rect.width() / w.bars.len() as f32;
+        let bar_w = pitch / 2.0;
+        for (i, &level) in w.bars.iter().enumerate() {
+            let h = if level < 0.0 {
+                3.0
+            } else {
+                (level * rect.height()).max(bar_w)
+            };
+            let x = rect.left() + (i as f32 + 0.25) * pitch;
+            let y = rect.top() + (rect.height() - h) / 2.0;
+            let a = if level < 0.0 { 0.15 } else { 0.55 };
+            let c = p.text;
+            let tint = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8);
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(bar_w, h)),
+                bar_w / 2.0,
+                tint,
+            );
+        }
+    };
+    if w.over_cover {
+        let offset = (min - PAD) - ctx.screen_rect().left_top();
+        sdf_panel(
+            ctx,
+            p,
+            base_alpha,
+            "blaze_waveform",
+            Align2::LEFT_TOP,
+            offset,
+            w.height + 2.0 * PAD.y,
+            PANEL_RADIUS,
+            egui::Margin::symmetric(PAD.x, PAD.y),
+            1.0,
+            |ui| {
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                paint(ui, rect);
+            },
+        );
+    } else {
+        egui::Area::new(egui::Id::new("blaze_waveform"))
+            .order(egui::Order::Background)
+            .fixed_pos(min)
+            .interactable(false)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                paint(ui, rect);
+            });
+    }
+}
+
+/// The card for a song without a cover (task #179), in the panels' style, where the cover would
+/// be; the Mac's `SongCardView`. The rows go first when the room is low.
+fn song_card(
+    ctx: &egui::Context,
+    p: &Palette,
+    base_alpha: u8,
+    content: egui::Rect,
+    song: &SongPanel,
+) {
+    const WIDTH: f32 = 440.0;
+    const PAD: f32 = 20.0;
+    const ICON: f32 = 68.0;
+    const LABEL_W: f32 = 84.0;
+    let card = &song.card;
+    let width = WIDTH.min(content.width() - 2.0 * EDGE).max(200.0);
+    let title_font = FontId::new(20.0, FontFamily::Name(blaze_ui::SEMIBOLD.into()));
+    let artist_font = FontId::new(15.0, FontFamily::Proportional);
+    let row_font = FontId::new(13.0, FontFamily::Proportional);
+    let row_h = ctx.fonts(|f| f.row_height(&row_font));
+    let head_h = ICON + 2.0 * PAD;
+    let rows_h = if card.rows.is_empty() {
+        0.0
+    } else {
+        1.0 + 2.0 * PAD + card.rows.len() as f32 * (row_h + 6.0) - 6.0
+    };
+    let with_rows = head_h + rows_h <= song.height;
+    let card_h = head_h + if with_rows { rows_h } else { 0.0 };
+    let room_bottom = content.bottom() - song.bottom;
+    let room_top = room_bottom - song.height;
+    let top = (room_top + (song.height - card_h) / 2.0).max(content.top() + EDGE);
+    let top_left = egui::pos2(content.center().x - width / 2.0, top);
+    let offset = top_left - ctx.screen_rect().left_top();
+    sdf_panel(
+        ctx,
+        p,
+        base_alpha,
+        "blaze_song_card",
+        Align2::LEFT_TOP,
+        offset,
+        song.height.max(head_h),
+        PANEL_RADIUS,
+        egui::Margin::ZERO,
+        1.0,
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // The icon tile, then the title and artist beside it.
+            let (head, _) = ui.allocate_exact_size(egui::vec2(width, head_h), egui::Sense::hover());
+            let tile = egui::Rect::from_min_size(
+                head.left_top() + egui::vec2(PAD, PAD),
+                egui::vec2(ICON, ICON),
+            );
+            ui.painter()
+                .rect_filled(tile, PANEL_RADIUS - 6.0, p.control);
+            let glyph = egui::Rect::from_center_size(
+                tile.center() - egui::vec2(0.0, 9.0),
+                egui::vec2(26.0, 26.0),
+            );
+            blaze_ui::icon::paint_tinted(ui, glyph, blaze_ui::icon::Icon::Waveform, p.accent);
+            let fmt = galley(
+                ui,
+                &card.format,
+                FontId::new(12.0, FontFamily::Name(blaze_ui::SEMIBOLD.into())),
+                p.text,
+                ICON - 8.0,
+            );
+            ui.painter().galley(
+                egui::pos2(
+                    tile.center().x - fmt.size().x / 2.0,
+                    tile.bottom() - 8.0 - fmt.size().y,
+                ),
+                fmt,
+                p.text,
+            );
+            let text_x = tile.right() + 18.0;
+            let text_w = (head.right() - PAD - text_x).max(40.0);
+            let title = galley(ui, &card.title, title_font.clone(), p.text, text_w);
+            let artist = (!card.artist.is_empty()).then(|| {
+                galley(
+                    ui,
+                    &card.artist,
+                    artist_font.clone(),
+                    p.text_secondary,
+                    text_w,
+                )
+            });
+            let block_h = title.size().y + artist.as_ref().map_or(0.0, |a| 3.0 + a.size().y);
+            let mut y = tile.center().y - block_h / 2.0;
+            let title_h = title.size().y;
+            ui.painter().galley(egui::pos2(text_x, y), title, p.text);
+            y += title_h + 3.0;
+            if let Some(a) = artist {
+                ui.painter()
+                    .galley(egui::pos2(text_x, y), a, p.text_secondary);
+            }
+            if with_rows && !card.rows.is_empty() {
+                groove(ui, p);
+                let (body, _) =
+                    ui.allocate_exact_size(egui::vec2(width, rows_h - 1.0), egui::Sense::hover());
+                let mut y = body.top() + PAD;
+                for (label, value) in &card.rows {
+                    let l = galley(ui, label, row_font.clone(), p.text_secondary, LABEL_W);
+                    let v = galley(
+                        ui,
+                        value,
+                        row_font.clone(),
+                        p.text,
+                        width - 2.0 * PAD - LABEL_W - 12.0,
+                    );
+                    ui.painter()
+                        .galley(egui::pos2(body.left() + PAD, y), l, p.text_secondary);
+                    ui.painter().galley(
+                        egui::pos2(body.left() + PAD + LABEL_W + 12.0, y),
+                        v,
+                        p.text,
+                    );
+                    y += row_h + 6.0;
+                }
+            }
         },
     );
 }
@@ -5125,6 +5370,7 @@ fn thumb_cell(
         let icon = match badge {
             1 => Icon::Play,
             2 => Icon::LivePhoto,
+            4 => Icon::Waveform,
             _ => Icon::Film,
         };
         let r = 10.0;
@@ -5233,10 +5479,13 @@ fn thumb_display_name(core: &AppCore, i: usize) -> String {
     core.thumbnail_name(i)
 }
 
-/// Item-type badge: 0 none, 1 video, 2 Live Photo, 3 animated (mirrors the macOS FFI
+/// Item-type badge: 0 none, 1 video, 2 Live Photo, 3 animated, 4 audio (mirrors the macOS FFI
 /// `thumb_badge`). Live/animated appear once their lazily-filled caches know; video is always
 /// known from the item kind.
 fn thumb_badge_kind(core: &AppCore, i: usize) -> u8 {
+    if core.item_is_audio(i) {
+        return 4; // a song or a recording (task #179)
+    }
     if matches!(
         blaze_app_core::video::item_kind(core.source.as_ref(), i),
         blaze_app_core::LibraryItemKind::Video(_)
@@ -5482,6 +5731,7 @@ mod tests {
             codec: String::new(),
             is_live: false,
             is_animated: false,
+            is_audio: false,
             fade: 1.0,
             align,
             progress: None,

@@ -66,6 +66,8 @@ pub mod ids {
     pub const RECURSIVE: &str = "recursive";
     /// Matches `Action::ShowArchives.id()` (task #104).
     pub const SHOW_ARCHIVES: &str = "show_archives";
+    /// Matches `Action::ShowAudio.id()` (task #179).
+    pub const SHOW_AUDIO: &str = "show_audio";
     pub const REFRESH: &str = "refresh";
     pub const SLIDESHOW: &str = "slideshow";
     pub const SLIDESHOW_FASTER: &str = "slideshow_faster";
@@ -313,6 +315,7 @@ pub enum MenuAction {
     Fullscreen,
     Recursive,
     ShowArchives,
+    ShowAudio,
     Refresh,
     Slideshow,
     SlideshowFaster,
@@ -395,6 +398,7 @@ impl MenuAction {
             MenuAction::Fullscreen => Action::Fullscreen,
             MenuAction::Recursive => Action::Recursive,
             MenuAction::ShowArchives => Action::ShowArchives,
+            MenuAction::ShowAudio => Action::ShowAudio,
             MenuAction::Refresh => Action::Refresh,
             MenuAction::Slideshow => Action::SlideshowToggle,
             MenuAction::SlideshowFaster => Action::SlideshowFaster,
@@ -474,6 +478,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         FULLSCREEN => MenuAction::Fullscreen,
         RECURSIVE => MenuAction::Recursive,
         SHOW_ARCHIVES => MenuAction::ShowArchives,
+        SHOW_AUDIO => MenuAction::ShowAudio,
         REFRESH => MenuAction::Refresh,
         SLIDESHOW => MenuAction::Slideshow,
         SLIDESHOW_FASTER => MenuAction::SlideshowFaster,
@@ -637,8 +642,10 @@ pub struct ViewChecks {
     pub fill: CheckMenuItem,
     pub original: CheckMenuItem,
     pub recursive: CheckMenuItem,
-    /// View ▸ Show Archives (task #104): checked while archives show as folder doors.
+    /// View ▸ Show ▸ Archives (task #104): checked while archives show as folder doors.
     pub show_archives: CheckMenuItem,
+    /// View ▸ Show ▸ Audio Files (task #179), only while audio is switched on.
+    pub show_audio: Option<CheckMenuItem>,
     pub fullscreen: CheckMenuItem,
     pub slideshow: CheckMenuItem,
     /// View ▸ Show Toolbar (#61): checked while the docked windowed toolbar is on.
@@ -1041,7 +1048,16 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let original = check_item(ids::ORIGINAL, "Original 1:1\t0");
     let recursive = check_item(ids::RECURSIVE, "Recursive (This Folder)\tCtrl+R");
     // Show archives as browsable folder doors (task #104) — unbound by default, so no hint.
-    let show_archives = check_item(ids::SHOW_ARCHIVES, "Show Archives");
+    let show_archives = check_item(ids::SHOW_ARCHIVES, "Archives");
+    // View ▸ Show: what browsing lists besides pictures and videos. Audio Files only while
+    // audio is switched on (task #179).
+    let show_audio =
+        blaze_app_core::audio::enabled().then(|| check_item(ids::SHOW_AUDIO, "Audio Files"));
+    let show = Submenu::new("Show", true);
+    let _ = show.append(&show_archives);
+    if let Some(a) = &show_audio {
+        let _ = show.append(a);
+    }
     // Derive the hint from the keymap (F is the primary now, cross-platform), not a hardcoded
     // F11 — so the menu, the help overlay, and the toolbar's exit toast all advertise one key.
     let fullscreen = check_item(
@@ -1074,7 +1090,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &sep(),
         &fullscreen,
         &recursive,
-        &show_archives,
+        &show,
         &item(ids::REFRESH, &labeled(keymap, "Refresh", Action::Refresh)),
         &slideshow,
         &step_down,
@@ -1256,6 +1272,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             original,
             recursive,
             show_archives,
+            show_audio,
             fullscreen,
             slideshow,
             toolbar,
@@ -1343,7 +1360,7 @@ pub fn menu_bar_spec(
     // in the current context: over a live video Next and Play/Pause swap (task #142).
     let l = |base, action| labeled_in(keymap, base, action, s.space_toggles_video);
 
-    vec![
+    let mut groups = vec![
         MenuGroup {
             title: "File",
             items: vec![
@@ -1491,11 +1508,19 @@ pub fn menu_bar_spec(
                     true,
                     s.recursive,
                 ),
+                // Windows has these in a View ▸ Show submenu; this menu has no submenus, so they
+                // keep their full names here.
                 check(
                     MenuAction::ShowArchives,
                     "Show Archives",
                     true,
                     s.show_archives,
+                ),
+                check(
+                    MenuAction::ShowAudio,
+                    "Show Audio Files",
+                    true,
+                    s.show_audio,
                 ),
                 item(MenuAction::Refresh, &l("Refresh", Action::Refresh), true),
                 check(MenuAction::Slideshow, "Slideshow\tS", true, s.slideshow),
@@ -1690,7 +1715,22 @@ pub fn menu_bar_spec(
                 ),
             ],
         },
-    ]
+    ];
+    // Audio Files only while audio is switched on (task #179).
+    if !blaze_app_core::audio::enabled() {
+        for g in &mut groups {
+            g.items.retain(|r| {
+                !matches!(
+                    r,
+                    MenuRow::Item {
+                        action: MenuAction::ShowAudio,
+                        ..
+                    }
+                )
+            });
+        }
+    }
+    groups
 }
 
 /// Keyboard/pointer state for the egui menu bar (Linux). The bar and its dropdown are

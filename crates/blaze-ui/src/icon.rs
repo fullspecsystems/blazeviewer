@@ -92,6 +92,8 @@ pub enum Icon {
     Volume,
     Muted,
     AudioTracks,
+    /// An audio file (task #179): five bars, drawn for Blaze (the Font Awesome one is Pro).
+    Waveform,
     /// Spin a 3D model on its turntable (the play hint on a model, task #153): a cube over a
     /// curved arrow. The macOS pill uses SF `rotate.3d`; each shell draws from its own set.
     Spin,
@@ -193,6 +195,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Volume => glyph!("volume"),
         Icon::Muted => glyph!("volume-slash"),
         Icon::AudioTracks => glyph!("waveform-lines"),
+        Icon::Waveform => glyph!("waveform"),
         Icon::Spin => glyph!("cube-turntable"),
         Icon::ChevronLeft => glyph!("chevron-left"),
         Icon::ChevronRight => glyph!("chevron-right"),
@@ -473,6 +476,7 @@ mod tests {
             Icon::Volume,
             Icon::Muted,
             Icon::AudioTracks,
+            Icon::Waveform,
             Icon::Spin,
             Icon::ChevronLeft,
             Icon::ChevronRight,

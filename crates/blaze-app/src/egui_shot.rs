@@ -447,6 +447,8 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         selected: false,
         selected_count: None,
         play_hint: None,
+        waveform: None,
+        song: None,
         door: None,
         dark,
         panel_alpha: 242,
@@ -661,6 +663,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             selected: false,
             selected_count: None,
             play_hint: None,
+            waveform: None,
+            song: None,
             door: None,
             dark,
             panel_alpha: 242,
@@ -897,6 +901,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             selected: false,
             selected_count: None,
             play_hint: None,
+            waveform: None,
+            song: None,
             door: Some(blaze_app_core::app_core::DoorCard {
                 name: if mode == "long" {
                     "a-really-quite-unreasonably-long-archive-name-from-2019.tar.zst".into()
@@ -925,6 +931,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             codec: "HEIC → JPEG".into(),
             is_live: true,
             is_animated: false,
+            is_audio: false,
             align: blaze_app_core::settings::InfoLineAlign::Right,
             // Preview the video playback row (task #79) in the design shot.
             progress: Some(panels_ui::InfoProgress {
@@ -964,6 +971,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             alpha: 1.0,
         }),
         // The shot has no door mode yet (plan 105 phase 5 adds them).
+        waveform: None,
+        song: None,
         door: None,
         dark,
         panel_alpha: 242, // ≈95% — the shot previews the panels near-opaque

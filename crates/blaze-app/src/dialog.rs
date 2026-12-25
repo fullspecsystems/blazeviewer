@@ -129,6 +129,7 @@ struct SettingsDraft {
     scroll_action: usize, // 0 = Pan, 1 = Zoom (what a plain scroll does)
     recursive: bool,
     show_archives: bool, // list archives as folder doors while browsing (task #104)
+    show_audio: bool,    // list audio files while browsing (task #179)
     scale_mode: usize,   // 0 = Fit, 1 = Fill, 2 = Original
     appearance: usize,   // 0 = System, 1 = Light, 2 = Dark (#46)
     accent_source: usize, // 0 = System, 1 = Custom, 2 = Blaze Orange (accent color)
@@ -223,6 +224,7 @@ impl SettingsDraft {
             passing_date: s.passing_date,
             recursive: s.recursive,
             show_archives: s.show_archives,
+            show_audio: s.show_audio,
             scale_mode: match s.scale_mode {
                 settings::ScaleModePref::Fit => 0,
                 settings::ScaleModePref::Fill => 1,
@@ -309,6 +311,7 @@ impl SettingsDraft {
         };
         s.recursive = self.recursive;
         s.show_archives = self.show_archives;
+        s.show_audio = self.show_audio;
         s.scale_mode = match self.scale_mode {
             1 => settings::ScaleModePref::Fill,
             2 => settings::ScaleModePref::Original,
@@ -3054,6 +3057,19 @@ fn general_tab(
                 pbui::toggle_with_label(ui, p, &mut d.show_archives);
             },
         );
+        // Only while audio is switched on (task #179).
+        if blaze_app_core::audio::enabled() {
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                "Show audio files",
+                Some("List audio files while browsing, to play with P. The View menu toggles it too."),
+                |ui| {
+                    pbui::toggle_with_label(ui, p, &mut d.show_audio);
+                },
+            );
+        }
     });
     ui.add_space(pbui::SECTION_GAP);
 

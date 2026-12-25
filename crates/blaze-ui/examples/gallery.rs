@@ -210,6 +210,7 @@ impl Gallery {
                 Icon::Volume,
                 Icon::Muted,
                 Icon::AudioTracks,
+                Icon::Waveform,
                 Icon::Spin,
                 Icon::Captions,
                 Icon::Archive,

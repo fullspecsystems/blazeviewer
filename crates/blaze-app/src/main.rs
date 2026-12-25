@@ -1809,6 +1809,9 @@ impl App {
             || self.date_fade.fading_out()
             // A PDF text selection is tinted in the overlay, so it stays up with no chrome.
             || self.last_highlight_sig.is_some()
+            // A song's waveform and card are its content (task #179).
+            || self.core.song_card().is_some()
+            || self.core.waveform_frame().is_some()
     }
 
     /// Whether the info line currently carries the interactive video playback bar
@@ -3283,6 +3286,9 @@ impl App {
             c.slideshow.set_checked(state.slideshow);
             c.toolbar.set_checked(state.show_toolbar);
             c.show_archives.set_checked(state.show_archives);
+            if let Some(a) = &c.show_audio {
+                a.set_checked(state.show_audio);
+            }
             c.mute_live_audio.set_checked(state.mute_live_audio);
             c.subtitles.set_checked(state.subtitles);
             c.info.set_checked(state.info_basic);
@@ -3754,7 +3760,10 @@ impl App {
         }
         // Apply + persist a live Settings edit (the auto-save path — window stays open).
         if let Some((settings, keymap)) = live_edit {
-            let prev_show_archives = self.core.settings.show_archives;
+            let prev_shown = (
+                self.core.settings.show_archives,
+                self.core.settings.show_audio,
+            );
             self.route_dialog_outcome(DialogOutcome::SettingsEdited { settings, keymap });
             // The edit may have toggled the toolbar (task #61): re-reserve/free the photo's top
             // inset and re-render so the strip appears/disappears immediately (no restart).
@@ -3762,7 +3771,12 @@ impl App {
             // A Show Archives change (task #104) re-scans the current folder so the doors
             // appear/disappear at once — Settings behaves like the View ▸ Show Archives toggle,
             // not like Recursive (whose Settings entry is only a default for future opens).
-            if self.core.settings.show_archives != prev_show_archives {
+            // Show Audio Files likewise (task #179).
+            let shown = (
+                self.core.settings.show_archives,
+                self.core.settings.show_audio,
+            );
+            if shown != prev_shown {
                 self.core.rescan_current_folder();
             }
         }
@@ -4286,6 +4300,8 @@ impl App {
                         ]);
                         // RAR5 + comic books (#103): .cbr = RAR, .cbz = ZIP.
                         exts.extend_from_slice(&["rar", "cbr", "cbz"]);
+                        // Audio files, while audio is switched on (task #179).
+                        exts.extend(blaze_app_core::audio::extensions());
                         let input = save_dialog::pick_files(&start_dir, &exts)
                             .filter(|ps| !ps.is_empty())
                             .map(classify_inputs);
