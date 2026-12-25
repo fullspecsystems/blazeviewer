@@ -299,6 +299,7 @@ final class MenuBar: NSObject {
         check("toggle_panels", s.panels_hidden)
         items["toggle_panels"]?.isEnabled = s.hide_panels_enabled
         check("recursive", s.recursive)
+        check("show_archives", s.show_archives)
         check("show_audio", s.show_audio)
         items["show_audio"]?.isHidden = !s.has_audio
         check("fullscreen", s.fullscreen)
@@ -384,7 +385,7 @@ final class MenuBar: NSObject {
         if title == "Playback" || title == "Edit" { menu.delegate = self }
         menu.autoenablesItems = false // SetMenuState owns the enabled flags
         children.forEach(menu.addItem)
-        let holder = NSMenuItem()
+        let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         holder.submenu = menu
         return holder
     }
@@ -674,7 +675,11 @@ final class MenuBar: NSObject {
                 return fs
             }(),
             item("recursive", "Recursive (This Folder)"),
-            item("show_audio", "Show Audio Files"),
+            // What a folder shows besides photos and videos. More kinds are to come (#290).
+            submenu("Show", [
+                item("show_archives", "Archives"),
+                item("show_audio", "Audio Files"),
+            ]),
             item("refresh", "Refresh"),
             item("slideshow", "Slideshow"),
             item("slideshow_faster", "Slideshow Faster"),

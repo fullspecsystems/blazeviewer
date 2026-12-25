@@ -898,6 +898,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         core.target_item = Some(0);
         core.mark_resolved(0);

@@ -6,6 +6,12 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · View ▸ Show (Mac now, Windows and Linux with Ember's next change)**
+
+- A new submenu, **View ▸ Show**, says what a folder shows besides photos and videos. For now that's
+  **Archives**. The Mac had no such switch before. On Windows and Linux it was View ▸ Show Archives.
+- Guides: Archives, Folders, and the menu names in Shortcuts. No screenshot shows the open View menu.
+
 **Unreleased · Ember · Wider key fields in Settings ▸ Shortcuts (Windows, Linux)**
 
 - The key fields are a little wider, so the column of keys and Add buttons lines up. Previous and Next Chapter

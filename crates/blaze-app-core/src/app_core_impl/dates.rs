@@ -592,6 +592,7 @@ mod tests {
             model: None,
             recovered: None,
             taken,
+            song: None,
         };
         let dates = [
             None,

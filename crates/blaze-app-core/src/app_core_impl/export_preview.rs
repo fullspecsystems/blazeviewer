@@ -612,6 +612,7 @@ mod tests {
                 model: None,
                 recovered: None,
                 taken: None,
+                song: None,
             },
         );
     }

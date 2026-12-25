@@ -470,6 +470,7 @@ fn assemble_poster(
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     })
 }
 

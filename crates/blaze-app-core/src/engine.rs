@@ -549,6 +549,7 @@ pub fn meta_for(
         model: img.model.clone(),
         recovered: img.recovered.clone(),
         taken: img.taken,
+        song: img.song.clone(),
     }
 }
 
@@ -784,22 +785,24 @@ pub fn decode_item_for(
     purpose: crate::decode_pool::Purpose,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
-    let audio = matches!(
-        crate::video::item_kind(source, item),
-        crate::video::LibraryItemKind::Audio(_)
-    );
-    let fit = match fit {
-        Some(f) if audio && purpose == crate::decode_pool::Purpose::Display => {
-            let (max_width, max_height) = song_box(f.max_width, f.max_height);
-            Some(FitBox {
-                max_width,
-                max_height,
-            })
+    use crate::video::LibraryItemKind::Audio;
+    let on_screen = purpose == crate::decode_pool::Purpose::Display;
+    let kind = crate::video::item_kind(source, item);
+    let mut img = match (kind, source.path(item).filter(|_| on_screen)) {
+        (Audio(container), Some(path)) => {
+            let fit = fit.map(|f| {
+                let (max_width, max_height) = song_box(f.max_width, f.max_height);
+                FitBox {
+                    max_width,
+                    max_height,
+                }
+            });
+            let name = source.name(item);
+            crate::track_picture::on_screen(path, name, container.name(), fit, cancel)?
         }
-        fit => fit,
+        _ => decode_for_purpose(source, item, fit, allow_preview, purpose, cancel)?,
     };
-    let mut img = decode_for_purpose(source, item, fit, allow_preview, purpose, cancel)?;
-    if purpose == crate::decode_pool::Purpose::Display && img.taken.is_none() {
+    if on_screen && img.taken.is_none() {
         img.taken = file_date(source, item);
     }
     Ok(img)
@@ -1167,6 +1170,7 @@ pub(crate) fn flat_placeholder(codec: &'static str) -> DecodedImage {
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     }
 }
 
@@ -1332,12 +1336,17 @@ fn crop_to_content(img: &DecodedImage) -> Option<DecodedImage> {
 /// show the archive's **size** instead (`PhotoMeta::size`). Print `1 × 1` anywhere and
 /// this is a bug, not a tile to resize.
 pub fn archive_placeholder(kind: blaze_source::ArchiveKind) -> DecodedImage {
+    clear_pixel(kind.name())
+}
+
+/// Nothing to see, for what a shell draws instead: a door, or a song without a cover.
+pub(crate) fn clear_pixel(codec: &'static str) -> DecodedImage {
     DecodedImage {
         width: 1,
         height: 1,
         orig_width: 1,
         orig_height: 1,
-        codec: kind.name(),
+        codec,
         format: PixelFormat::Rgba8,
         pixels: vec![0, 0, 0, 0],
         is_preview: false,
@@ -1348,6 +1357,7 @@ pub fn archive_placeholder(kind: blaze_source::ArchiveKind) -> DecodedImage {
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     }
 }
 
@@ -2400,10 +2410,16 @@ mod tests {
             let img = decode_item_for(&src, 0, fit, false, purpose, &cancel).unwrap();
             (img.width, img.height)
         };
-        assert_eq!(size(fit(1600, 1000), Purpose::Display), (520, 520));
-        assert_eq!(size(fit(400, 1000), Purpose::Display), (360, 360));
         assert_eq!(size(fit(200, 200), Purpose::Thumb), (200, 200));
-        assert_eq!(size(None, Purpose::Display), (1024, 1024));
+        // This one has none, so the window shows a card in its place.
+        let img = decode_item_for(&src, 0, fit(1600, 1000), false, Purpose::Display, &cancel);
+        let img = img.unwrap();
+        assert_eq!(
+            (img.width, img.height, &img.pixels[..]),
+            (1, 1, &[0; 4][..])
+        );
+        let song = img.song.unwrap();
+        assert_eq!((&*song.title, &*song.format), ("song", "MP3"));
     }
 
     /// A photo library says why it shows nothing, whoever asks, and is never read (task #256).

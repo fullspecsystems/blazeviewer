@@ -1015,6 +1015,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         core.info_line = true;
 
@@ -1081,6 +1082,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         assert_eq!(core.recovered_notice(), "");
 
@@ -1096,6 +1098,7 @@ mod tests {
             model: None,
             recovered: Some("Extra bytes between headers".to_string()),
             taken: None,
+            song: None,
         });
         assert_eq!(core.recovered_notice(), "Extra bytes between headers");
 
@@ -1121,6 +1124,7 @@ mod tests {
             model: None,
             recovered: Some("Extra bytes between headers".to_string()),
             taken: None,
+            song: None,
         });
 
         // A recovered file gets a "Recovered" row naming the reason, right in Details.
@@ -1162,6 +1166,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         core.info_line = true;
         assert!(core.info_line_visible());
@@ -1491,6 +1496,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         let parts = core.info_line_parts(&door);
         assert!(parts.contains(&"271 MB".to_string()), "{parts:?}");
@@ -1510,6 +1516,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         let parts = core.info_line_parts(&photo);
         assert!(parts.contains(&"4032×3024".to_string()), "{parts:?}");

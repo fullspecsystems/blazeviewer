@@ -217,13 +217,23 @@ The mockups (§1.2) decide the details:
   With the spectrogram chosen (a saved preference, **waveform by default**: Settings ▸ Video, renamed Playback (§1.1.10), "Audio picture: Waveform, Spectrogram, Cover only", mirrored as View ▸ Audio Picture) it takes the
   waveform's place. Keys as §1.1.1. The window never goes dark.
 - **Thumbnails strip.** Covers or cards, with an audio badge.
-- **Fit, Crop to fill and Original size (8, 9, 0), and zoom.** JD raised it on 2026-12-25. **Proposed,
-  not decided:** they scale the artwork only, and the waveform and info line keep their size and
-  place. Fit: artwork above, waveform below, nothing overlaps (built: `Room::SONG` in
-  `blaze-render/src/view.rs`). Crop to fill, Original size and zooming in: where the artwork reaches
-  under the waveform, the waveform gets a dark, see-through panel. Without artwork the waveform is
-  the picture: 640 points for Fit and Original size, the window's width for Crop to fill. The mode
-  stays shared with photos and videos. Mockups of the panel and the wide waveform before building.
+- **Fit, Crop to fill and Original size (8, 9, 0), and zoom: JD, 2026-12-25: they only scale the
+  artwork.** The waveform and info line keep their size and place. Fit: artwork above, waveform
+  below, nothing overlaps (`Room::SONG` in `blaze-render/src/view.rs`). Where the artwork reaches
+  under the waveform, it gets the panels' background. The mode stays shared with photos and videos.
+  **Zooming into the waveform is out of scope:** too close to an audio editor.
+- **Without a cover** (JD, 2026-12-25, mockup approved): the song's details on a card that looks like
+  the Details and Thumbnails panels, and nothing that pretends to be an album cover. Its icon is a
+  little waveform, not a note, since many files aren't music, with the format's name under it. No
+  logos: Xiph's are trademarks without clear terms, and most formats have none. The waveform is below
+  the card, as for every song. 8, 9, 0 and zoom do nothing to it, since there is no artwork.
+  Built for the Mac: the decode worker reads what it says (`track_details::card`) along with the
+  picture, which is then a clear pixel like an archive's (`DecodedImage::song`), so it's there at once
+  and while moving. `core.song_card()`, `song_card_room()`; `SongCardView.swift`. Thumbnails keep a
+  drawn picture with the title. The same waveform icon marks songs in the info line and the strip
+  (`blaze-hud/icons/waveform.svg` where there is no system symbol).
+- **What a folder shows** is a submenu, **View ▸ Show** (JD, 2026-12-25), not a setting: people may
+  switch it often. Archives and Audio Files now, other kinds with #290.
 
 ## 4. Classification
 
@@ -541,8 +551,11 @@ Measured on Rowan's Mac (dev build, with other work running): first bars after 5
 file in 20 to 60 ms (APE Insane 1 s), an hour of MP3 2 s, of FLAC 3 s, three hours of AAC 2 s. In 10 s
 it gets through 7 of 10 hours of Opus, and 4 minutes of an hour of APE Insane.
 **Still to do:** "Finish" for those, a click for files on a share, filling in while a song plays, the
-played part in the accent colour, chapter ticks, and the waveform inside the card for a song
-without a cover (mockup 3).
+played part in the accent colour and chapter ticks.
+
+**The spectrogram's look** (JD asked on 2026-12-25; pictures sent, not decided): alone it works well,
+with the waveform on top the bars hide its middle. Rowan suggests one or the other as planned, and
+perhaps "Both", stacked, waveform above.
 
 **Rules.**
 - Its own low-priority worker, never the display decode workers (`decode_pool.rs:24`), with

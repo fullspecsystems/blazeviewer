@@ -378,6 +378,19 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
+            // A song's waveform and card are its content, so every panel goes over them.
+            .overlay(alignment: .bottom) {
+                if let waveform = model.waveform {
+                    WaveformView(waveform: waveform, panelOpacity: model.panelOpacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let card = model.songCard {
+                    SongCardView(card: card, opacity: model.panelOpacity)
+                        .allowsHitTesting(false)
+                }
+            }
             // The decode-failure placeholder (task #127) — content chrome for a file that
             // can't be shown, drawn like the door card (above the empty canvas, below every
             // real panel). Hidden while Help owns the center, so the two never overlap.
@@ -521,12 +534,6 @@ struct ContentView: View {
                             .padding(.top, edge)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if let waveform = model.waveform {
-                    WaveformView(waveform: waveform, panelOpacity: model.panelOpacity)
-                        .allowsHitTesting(false)
                 }
             }
             // The native one-line info readout (`i`), in the bottom corner the Settings

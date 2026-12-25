@@ -64,8 +64,25 @@ impl AppCore {
             width,
             height,
             bottom: h - y - height,
-            over_cover: (cover.y + cover.h) / scale > y - 1.0,
+            over_cover: self.song_card().is_none() && (cover.y + cover.h) / scale > y - 1.0,
         })
+    }
+
+    /// The card in place of a cover, for a song that has none. While it moves by, too: it came with
+    /// what stands in for the picture.
+    pub fn song_card(&self) -> Option<&blaze_decode::SongCard> {
+        let shown = self.presented_epoch == Some(self.epoch);
+        self.current.as_ref()?.song.as_deref().filter(|_| shown)
+    }
+
+    /// Where the card may go, in points: the height, and how far it is above the window's bottom.
+    pub fn song_card_room(&self) -> (f32, f32) {
+        let room = blaze_render::Room::SONG;
+        let scale = self.viewport.scale_factor.max(0.1);
+        let height = self.fit.map_or(0, |f| f.max_height);
+        let height = height.saturating_sub(self.content_top_inset) as f32 / scale;
+        let bottom = 0.5 + room.lift - room.height / 2.0;
+        (height * room.height, height * bottom)
     }
 
     /// Its bars from left to right: heights from 0 to 1, or -1 where the song hasn't been read yet.

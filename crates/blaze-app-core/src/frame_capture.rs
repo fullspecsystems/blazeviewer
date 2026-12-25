@@ -504,6 +504,7 @@ pub fn rgba8_image(
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     }
 }
 

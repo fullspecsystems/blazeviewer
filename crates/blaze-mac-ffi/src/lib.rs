@@ -1993,6 +1993,7 @@ impl AppCoreHandle {
             panels_hidden: s.panels_hidden,
             hide_panels_enabled: s.hide_panels_enabled,
             recursive: s.recursive,
+            show_archives: s.show_archives,
             show_audio: s.show_audio,
             has_audio: blaze_app_core::audio::enabled(),
             fullscreen: s.fullscreen,
@@ -3004,6 +3005,27 @@ impl AppCoreHandle {
 
     fn info_line_is_audio(&self) -> bool {
         self.core.info_line_is_audio()
+    }
+
+    /// The card for a song without a cover (task #179): the icon's text, the title, the artist, and
+    /// then a label and a value for each row. Empty when there is none.
+    fn song_card(&self) -> Vec<String> {
+        let Some(card) = self.core.song_card() else {
+            return Vec::new();
+        };
+        let head = [&card.format, &card.title, &card.artist].map(String::clone);
+        let rows = card.rows.iter();
+        let rows = rows.flat_map(|(label, value)| [label.to_string(), value.clone()]);
+        head.into_iter().chain(rows).collect()
+    }
+
+    /// Where it may go, in points: the height, and how far that is above the window's bottom.
+    fn song_card_height(&self) -> f32 {
+        self.core.song_card_room().0
+    }
+
+    fn song_card_bottom(&self) -> f32 {
+        self.core.song_card_room().1
     }
 
     /// Where the waveform of the song on screen goes (task #179).
@@ -6269,6 +6291,7 @@ mod ffi {
         panels_hidden: bool,
         hide_panels_enabled: bool,
         recursive: bool,
+        show_archives: bool,
         show_audio: bool,
         // Whether there are audio files at all (task #179): they're still being built.
         has_audio: bool,
@@ -6789,6 +6812,9 @@ mod ffi {
         fn info_line_is_video(&self) -> bool;
         fn info_line_is_audio(&self) -> bool;
         fn audio_extensions(&self) -> String;
+        fn song_card(&self) -> Vec<String>;
+        fn song_card_height(&self) -> f32;
+        fn song_card_bottom(&self) -> f32;
         fn waveform_frame(&self) -> WaveformFrameFfi;
         // Heights from 0 to 1, or -1 where the song hasn't been read yet.
         fn waveform_bars(&self) -> Vec<f32>;

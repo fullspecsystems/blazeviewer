@@ -131,6 +131,7 @@ impl AppCore {
                         model: None,
                         recovered: None,
                         taken: None,
+                        song: None,
                     };
                     let rep_kind = self.display_kind();
                     self.pending_uploads
@@ -519,6 +520,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.thumbs_capture(Outcome::synthetic(
             2,
@@ -560,6 +562,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         }
     }
 

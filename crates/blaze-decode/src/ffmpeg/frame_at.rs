@@ -165,6 +165,7 @@ fn frame_at_inner(
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     })
 }
 

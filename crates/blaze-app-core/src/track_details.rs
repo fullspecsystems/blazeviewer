@@ -1,7 +1,10 @@
 //! What the Details panel says about an audio file (task #179), as in the approved mockup.
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use blaze_decode::audio_input::AudioFacts;
+use blaze_decode::SongCard;
 use blaze_tags::{Field, Tags};
 
 use crate::panels::DetailRow;
@@ -13,6 +16,87 @@ pub struct Track {
     pub rows: Vec<DetailRow>,
     /// `None` when the decoder couldn't open it.
     pub facts: Option<AudioFacts>,
+}
+
+/// What the decoder says about a file, in `container`. `None` if it can't be opened.
+#[cfg(feature = "ffprobe")]
+pub fn facts(path: &Path, container: &str, cancel: Option<&AtomicBool>) -> Option<AudioFacts> {
+    let input = blaze_decode::audio_input::AudioInput::file(path);
+    let mut facts = blaze_decode::audio_facts(&input, cancel).ok()?;
+    if facts.format == "PCM" {
+        facts.format = container.into(); // "WAV" or "AIFF" says more
+    }
+    Some(facts)
+}
+
+#[cfg(not(feature = "ffprobe"))]
+pub fn facts(_: &Path, _: &str, _: Option<&AtomicBool>) -> Option<AudioFacts> {
+    None
+}
+
+/// The card for a song without a cover, as in the approved mockup. `size` is the file's.
+pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard {
+    let text = |field| tags.joined(field).map(|v| one_line(&v));
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let mut rows: Vec<(&'static str, String)> = Vec::new();
+    rows.extend(text(Field::Album).map(|v| ("Album", v)));
+    rows.extend(text(Field::Track).map(|v| ("Track", of(v))));
+    rows.extend(text(Field::Date).map(|v| ("Date", v)));
+    let bare = rows.is_empty();
+    let mut format = vec![facts.format.clone()];
+    format.extend(rate(facts));
+    format.extend(channels(facts).map(|c| c.to_lowercase()));
+    rows.push(("Format", format.join(", ")));
+    rows.extend(length(facts).map(|d| ("Duration", d)));
+    if bare {
+        rows.push(("Size", crate::meta::human_bytes(size)));
+    }
+    rows.push(("File", one_line(file)));
+    SongCard {
+        format: match facts.format.as_str() {
+            "Monkey's Audio" => "APE".into(),
+            "Musepack" => "MPC".into(),
+            other => other.split(' ').next().unwrap_or_default().into(),
+        },
+        title: text(Field::Title).unwrap_or_else(|| one_line(stem)),
+        artist: text(Field::Artist).unwrap_or_default(),
+        rows,
+    }
+}
+
+/// Tags can hold anything, and as much of it as they like.
+fn one_line(text: &str) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .collect();
+    let words: Vec<&str> = words.into_iter().filter(|w| !w.is_empty()).collect();
+    words.join(" ").chars().take(300).collect()
+}
+
+/// "3/12" is the third of twelve.
+fn of(v: String) -> String {
+    match v.split_once('/') {
+        Some((n, all)) if !all.is_empty() => format!("{n} of {all}"),
+        _ => v,
+    }
+}
+
+fn rate(f: &AudioFacts) -> Option<String> {
+    let kilohertz = f64::from(f.rate) / 1000.0;
+    let bits = f.bits.map(|b| format!(", {b}-bit")).unwrap_or_default();
+    (f.rate > 0).then(|| format!("{kilohertz} kHz{bits}"))
+}
+
+fn channels(f: &AudioFacts) -> Option<String> {
+    Some(match f.channels {
+        0 => return None,
+        1 => "Mono".into(),
+        2 => "Stereo".into(),
+        6 => "5.1".into(),
+        8 => "7.1".into(),
+        n => format!("{n} channels"),
+    })
 }
 
 /// "4:12", or "about 4:12" when the file doesn't say.
@@ -59,11 +143,6 @@ fn section<L: Into<String>>(out: &mut Vec<DetailRow>, title: &str, pairs: Vec<(L
 }
 
 fn track(tags: &Tags) -> Vec<(&'static str, String)> {
-    // "3/12"
-    let of = |v: String| match v.split_once('/') {
-        Some((n, all)) if !all.is_empty() => format!("{n} of {all}"),
-        _ => v,
-    };
     let all = [
         ("Title", Field::Title),
         ("Artist", Field::Artist),
@@ -92,22 +171,8 @@ fn audio(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<(&'static str, String)>
     let mut out = Vec::new();
     if let Some(f) = facts {
         out.push(("Format", f.format.clone()));
-        if f.rate > 0 {
-            let kilohertz = f64::from(f.rate) / 1000.0;
-            let bits = f.bits.map(|b| format!(", {b}-bit")).unwrap_or_default();
-            out.push(("Sample Rate", format!("{kilohertz} kHz{bits}")));
-        }
-        let channels = match f.channels {
-            0 => String::new(),
-            1 => "Mono".into(),
-            2 => "Stereo".into(),
-            6 => "5.1".into(),
-            8 => "7.1".into(),
-            n => format!("{n} channels"),
-        };
-        if !channels.is_empty() {
-            out.push(("Channels", channels));
-        }
+        out.extend(rate(f).map(|r| ("Sample Rate", r)));
+        out.extend(channels(f).map(|c| ("Channels", c)));
         if let Some(b) = f.bitrate.filter(|b| *b > 0) {
             let b = blaze_hud::hud::format_thousands((b + 500) / 1000);
             let variable = if f.variable { ", variable" } else { "" };
@@ -252,6 +317,56 @@ mod tests {
                 "# Lyrics",
                 "Street lamps blur into a line",
             ]
+        );
+    }
+
+    #[test]
+    fn the_card_of_a_song() {
+        let file = id3(&[
+            ("TIT2", &b"\0City\nLights"[..]),
+            ("TPE1", b"\0Blaze Test Band"),
+            ("TALB", b"\0Night Drive"),
+            ("TRCK", b"\x003/12"),
+        ]);
+        let mut facts = AudioFacts {
+            format: "FLAC".into(),
+            rate: 96_000,
+            bits: Some(24),
+            channels: 2,
+            duration: Some(Duration::from_secs(252)),
+            ..Default::default()
+        };
+        let tags = blaze_tags::tags(&mut &file[..]);
+        let said = |c: &SongCard| {
+            let rows = c.rows.iter().map(|(k, v)| format!("{k}: {v}"));
+            rows.collect::<Vec<_>>().join("; ")
+        };
+        let one = card(&tags, "music/03 City Lights.flac", 47_100_000, &facts);
+        assert_eq!(
+            (&*one.title, &*one.artist),
+            ("City Lights", "Blaze Test Band")
+        );
+        assert_eq!(
+            (&*one.format, &*said(&one)),
+            (
+                "FLAC",
+                "Album: Night Drive; Track: 3 of 12; Format: FLAC, 96 kHz, 24-bit, stereo; \
+                 Duration: 4:12; File: 03 City Lights.flac"
+            )
+        );
+        // Nothing but a name.
+        facts = AudioFacts {
+            format: "Musepack".into(),
+            ..Default::default()
+        };
+        let one = card(&Tags::default(), "Voice memo.mpc", 1_300_000, &facts);
+        assert_eq!(
+            (&*one.title, &*one.artist, &*one.format),
+            ("Voice memo", "", "MPC")
+        );
+        assert_eq!(
+            said(&one),
+            "Format: Musepack; Size: 1 MB; File: Voice memo.mpc"
         );
     }
 

@@ -143,6 +143,7 @@ pub(crate) fn finalize_oriented(
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     })
 }
 
@@ -210,6 +211,7 @@ pub(crate) fn pack_hdr_scrgb(
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     })
 }
 

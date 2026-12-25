@@ -7,6 +7,12 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Added
+
+- **Hide archives while browsing, on the Mac too.** View > Show > Archives takes ZIP, 7z and other
+  archives out of the folders you browse, or brings them back. Opening an archive yourself always
+  works.
+
 ## [0.10.0] - 2026-12-24
 
 ### Highlights

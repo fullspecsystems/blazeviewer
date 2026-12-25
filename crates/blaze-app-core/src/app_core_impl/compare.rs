@@ -354,6 +354,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         let mut core = compare_core(3);
         core.meta_cache.insert(0, meta(100, 80));
@@ -398,6 +399,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         let mut core = compare_core(3);
         core.meta_cache.insert(0, meta(100, 80));

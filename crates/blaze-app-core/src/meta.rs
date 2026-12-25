@@ -40,6 +40,8 @@ pub struct PhotoMeta {
     pub recovered: Option<String>,
     /// [`blaze_decode::DecodedImage::taken`], for the dates going by (task #274).
     pub taken: Option<i64>,
+    /// What to show for a song without a cover.
+    pub song: Option<std::sync::Arc<blaze_decode::SongCard>>,
 }
 
 pub(crate) fn model_number(value: f64) -> String {

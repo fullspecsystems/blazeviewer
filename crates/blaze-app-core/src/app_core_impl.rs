@@ -3180,6 +3180,7 @@ impl AppCore {
                                 model: None,
                                 recovered: None,
                                 taken: None,
+                                song: None,
                             }
                         });
                         match tile {
@@ -5839,6 +5840,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         // Fill a regenerable cache past the high-water mark, and a user-edit map alongside it.
         for i in 0..6000 {
@@ -5928,6 +5930,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.meta_cache.insert(0, preview.clone());
         core.current = Some(preview);
@@ -6016,6 +6019,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         core.displayed_item = Some(0);
         core.dispatch_action(Action::Info); // line on
@@ -6776,6 +6780,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         core.invalidate_geometry();
         assert_eq!(
@@ -6832,6 +6837,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         }
     }
 
@@ -7151,6 +7157,7 @@ mod tests {
                 model: None,
                 recovered: None,
                 taken: None,
+                song: None,
             }
         };
         let mut p0 = poster_payload(0, (800, 450));
@@ -9245,6 +9252,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.pending_uploads.push(
             Outcome::synthetic(
@@ -9308,6 +9316,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9642,6 +9651,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9717,6 +9727,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9768,6 +9779,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,

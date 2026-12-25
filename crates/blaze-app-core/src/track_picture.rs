@@ -7,13 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use blaze_decode::audio_input::AudioFacts;
 use blaze_decode::{decode_cover, DecodeError, DecodedImage, FitBox};
 use blaze_hud::hud::Hud;
-use blaze_tags::{Field, ReadAt, Refused};
+use blaze_tags::{Field, ReadAt, Refused, Tags};
 
 use crate::metered::{Budget, MeteredFile, Stop};
+use crate::track_details;
 
 /// Encoded. The largest covers sold are about 20 MB.
 const MAX_COVER: u64 = 32 * 1024 * 1024;
@@ -39,11 +41,51 @@ pub fn of_file(
         return Ok(DecodedImage { codec, ..image });
     };
     let one = still(&mut file, Some(path), name, codec, fit);
-    match one.stopped {
-        Some(Refused::Source(e)) if Stop::of(&e) == Some(Stop::Cancelled) => {
-            Err(DecodeError::Corrupt("cover read cancelled".into()))
+    was_cancelled(&one.stopped)?;
+    Ok(one.image)
+}
+
+/// The same for the window. Without a cover it's a clear pixel, with what the shell's card says.
+pub fn on_screen(
+    path: &Path,
+    name: &str,
+    codec: &'static str,
+    fit: Option<FitBox>,
+    cancel: &AtomicBool,
+) -> Result<DecodedImage, DecodeError> {
+    let (mut tags, mut size) = (Tags::default(), 0);
+    if let Ok(mut file) = MeteredFile::open(path, Budget::COVER_AND_TAGS, Some(cancel)) {
+        size = file.len();
+        let (cover, found, stopped) = cover_of(&mut file, Some(path), fit);
+        was_cancelled(&stopped)?;
+        if let Some(cover) = cover {
+            return Ok(DecodedImage { codec, ..cover });
         }
-        _ => Ok(one.image),
+        tags = found;
+    }
+    let facts = track_details::facts(path, codec, Some(cancel));
+    if cancel.load(Ordering::Relaxed) {
+        return Err(cancelled());
+    }
+    let facts = facts.unwrap_or_else(|| AudioFacts {
+        format: codec.into(),
+        ..Default::default()
+    });
+    let song = track_details::card(&tags, name, size, &facts);
+    Ok(DecodedImage {
+        song: Some(song.into()),
+        ..crate::engine::clear_pixel(codec)
+    })
+}
+
+fn cancelled() -> DecodeError {
+    DecodeError::Corrupt("cover read cancelled".into())
+}
+
+fn was_cancelled(stopped: &Option<Refused>) -> Result<(), DecodeError> {
+    match stopped {
+        Some(Refused::Source(e)) if Stop::of(e) == Some(Stop::Cancelled) => Err(cancelled()),
+        _ => Ok(()),
     }
 }
 
@@ -56,6 +98,21 @@ pub fn still(
     codec: &'static str,
     fit: Option<FitBox>,
 ) -> Still {
+    let (cover, tags, stopped) = cover_of(src, path, fit);
+    let title = || tags.get(Field::Title).next().unwrap_or(stem(name));
+    let image = cover.unwrap_or_else(|| card(title(), fit));
+    Still {
+        image: DecodedImage { codec, ..image },
+        stopped,
+    }
+}
+
+/// Its cover, or its folder's, and its tags.
+fn cover_of(
+    src: &mut dyn ReadAt,
+    path: Option<&Path>,
+    fit: Option<FitBox>,
+) -> (Option<DecodedImage>, Tags, Option<Refused>) {
     let mut tags = blaze_tags::tags(src);
     let mut stopped = tags.stopped.take();
     let mut image = None;
@@ -66,13 +123,8 @@ pub fn still(
             Err(_) => {}
         }
     }
-    let image = image
-        .or_else(|| beside(path?.parent()?, fit))
-        .unwrap_or_else(|| card(tags.get(Field::Title).next().unwrap_or(stem(name)), fit));
-    Still {
-        image: DecodedImage { codec, ..image },
-        stopped,
-    }
+    let image = image.or_else(|| beside(path?.parent()?, fit));
+    (image, tags, stopped)
 }
 
 fn stem(name: &str) -> &str {
@@ -80,8 +132,7 @@ fn stem(name: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
 
-/// The card, from nothing but a title. It costs no reading, so it can stand in while someone's on
-/// the way to somewhere else.
+/// A picture of nothing but the title, for a thumbnail.
 pub fn card(title: &str, fit: Option<FitBox>) -> DecodedImage {
     static HUD: Mutex<Option<Option<Hud>>> = Mutex::new(None);
     let side = fit
@@ -115,6 +166,7 @@ pub fn card(title: &str, fit: Option<FitBox>) -> DecodedImage {
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     }
 }
 

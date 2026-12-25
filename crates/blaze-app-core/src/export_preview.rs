@@ -949,6 +949,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         let red = [255u8, 0, 0, 255];
         let blue = [0u8, 0, 255, 255];

@@ -460,6 +460,18 @@ impl PixelFormat {
     }
 }
 
+/// What a card says about a song (task #179).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SongCard {
+    /// Short enough for an icon: "FLAC", "MPC".
+    pub format: String,
+    pub title: String,
+    /// Empty if the file doesn't say.
+    pub artist: String,
+    /// "Album" and "Night Drive".
+    pub rows: Vec<(&'static str, String)>,
+}
+
 /// A decoded image in CPU memory, ready to upload to a GPU texture.
 #[derive(Debug, Clone)]
 pub struct DecodedImage {
@@ -503,6 +515,9 @@ pub struct DecodedImage {
     /// When the photo was taken, on the camera's clock (see [`date_taken`]). Or, for a file that
     /// doesn't say, when it was last changed, on this computer's.
     pub taken: Option<i64>,
+    /// A song without a cover (task #179). There's no picture then, only a clear pixel, and the
+    /// shell draws this instead.
+    pub song: Option<std::sync::Arc<SongCard>>,
 }
 
 impl DecodedImage {
@@ -697,6 +712,7 @@ impl ImageDecoder for SolidColorDecoder {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         })
     }
 

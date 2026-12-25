@@ -242,6 +242,8 @@ final class CoreModel {
     private(set) var infoLineIsAnimated = false
     private(set) var infoLineIsVideo = false
     private(set) var infoLineIsAudio = false
+    /// In place of a cover, for a song that has none.
+    private(set) var songCard: SongCard?
     /// Under the cover of a song, once it has been read.
     private(set) var waveform: Waveform?
     private(set) var infoLineAlign = 2
@@ -2939,6 +2941,11 @@ final class CoreModel {
         }
         // Export mode's preview covers a paused native video, which sits above Metal.
         canvasView?.setVideoCovered(previewCoversPage)
+        let card = SongCard(
+            core.song_card().map { $0.as_str().toString() },
+            height: CGFloat(core.song_card_height()), bottom: CGFloat(core.song_card_bottom())
+        )
+        if card != songCard { songCard = card }
         let waveFrame = core.waveform_frame()
         let wave = waveFrame.valid ? Waveform(
             bars: Array(core.waveform_bars()),

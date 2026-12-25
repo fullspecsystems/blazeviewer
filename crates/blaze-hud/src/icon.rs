@@ -66,8 +66,9 @@ pub mod assets {
     pub const CARET_UP: &str = include_str!("../icons/caret-up.svg");
     /// Down caret — the folder tree's clickable "n more below" paging marker.
     pub const CARET_DOWN: &str = include_str!("../icons/caret-down.svg");
-    /// A note: the card of a track that has no cover (task #179).
-    pub const MUSIC: &str = include_str!("../icons/music.svg");
+    /// A little waveform, drawn for Blaze: the picture of an audio file without a cover. Not a note,
+    /// since many of them aren't music (task #179).
+    pub const WAVEFORM: &str = include_str!("../icons/waveform.svg");
     // Status icons for the dialogs (lock/warning/trash) now live in the `blaze-ui` icon
     // system (white-rasterized + tinted), not here — this set is only the HUD toasts.
 }

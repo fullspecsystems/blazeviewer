@@ -224,6 +224,7 @@ impl AppCore {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         let rep_kind = self.display_kind();
         self.pending_uploads
@@ -3514,6 +3515,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         assert!(core.video_osd.is_none(), "no flash before the toggle");
         core.video_play_pause(0); // Playing → pause command
@@ -3968,6 +3970,7 @@ mod tests {
                 model: None,
                 recovered: None,
                 taken: None,
+                song: None,
             },
         );
         // The very next presented frame adopts it — chrome comes alive mid-play.
@@ -4008,6 +4011,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         core.toggle_play_pause(); // the real routing → Session backend
         assert!(
@@ -4150,6 +4154,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         assert!(core.info_line_visible(), "precondition: the line is on");
 
@@ -4210,6 +4215,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
 
         let sid = VideoSessionId(1);
@@ -4315,6 +4321,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         let (session, io) = VideoSession::new(VideoSessionId(1), 16);
         core.video = Some(ActiveVideoBackend::Session(ActiveVideo::new(session, 0)));

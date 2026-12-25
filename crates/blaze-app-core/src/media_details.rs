@@ -66,18 +66,7 @@ fn track(path: &std::path::Path, container: &str) -> crate::track_details::Track
     use crate::metered::{Budget, MeteredFile};
     let file = MeteredFile::open(path, Budget::DETAILS, None);
     let tags = file.map(|mut f| blaze_tags::tags(&mut f));
-    #[cfg(feature = "ffprobe")]
-    let facts = {
-        let input = blaze_decode::audio_input::AudioInput::file(path);
-        let mut facts = blaze_decode::audio_facts(&input, None).ok();
-        // "WAV" or "AIFF" says more.
-        for f in facts.iter_mut().filter(|f| f.format == "PCM") {
-            f.format = container.into();
-        }
-        facts
-    };
-    #[cfg(not(feature = "ffprobe"))]
-    let facts = None;
+    let facts = crate::track_details::facts(path, container, None);
     let shown = facts
         .clone()
         .unwrap_or_else(|| blaze_decode::audio_input::AudioFacts {

@@ -228,6 +228,7 @@ impl AppCore {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         }))
     }
 
@@ -281,6 +282,7 @@ mod readout_tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         });
         assert_eq!(
             c.info_line_content().unwrap(),

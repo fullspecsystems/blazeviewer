@@ -317,6 +317,7 @@ pub unsafe fn picture_from_cgimage(
         model: None,
         recovered: None,
         taken: None,
+        song: None,
     })
 }
 

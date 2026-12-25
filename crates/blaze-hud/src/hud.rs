@@ -889,7 +889,7 @@ impl Hud {
         Some((canvas.into_rgba(), pw, ph))
     }
 
-    /// The picture of a track that has no cover (task #179): a square card with a note and the
+    /// The picture of a track that has no cover (task #179): a square card with a waveform and the
     /// title, in the same colours in both themes, since it stands in for a cover. A long title
     /// gets three lines.
     pub fn render_card(&self, title: &str, side: u32) -> Option<(Vec<u8>, u32, u32)> {
@@ -910,13 +910,13 @@ impl Hud {
             let rest = lines.split_off(2).join(" ");
             lines.push(self.fit_text(&rest, px, Weight::Semibold, width, Keep::Start));
         }
-        let (note, gap) = (of(88.0).round() as u32, of(22.0));
+        let (mark, gap) = (of(88.0).round() as u32, of(22.0));
         let line_h = self.line_height(px)? as f32;
-        let height = note as f32 + gap + line_h * lines.len() as f32;
+        let height = mark as f32 + gap + line_h * lines.len() as f32;
         let mut y = (side as f32 - height) / 2.0;
-        let (rgba, w, h) = crate::icon::rasterize(crate::icon::assets::MUSIC, note, NOTE)?;
+        let (rgba, w, h) = crate::icon::rasterize(crate::icon::assets::WAVEFORM, mark, MARK)?;
         canvas.blit_rgba(&rgba, w, h, ((side - w) / 2) as i32, y as i32);
-        y += note as f32 + gap + self.ascent(px)?;
+        y += mark as f32 + gap + self.ascent(px)?;
         for text in &lines {
             let (glyphs, wide) = self.layout(text, px, Weight::Semibold);
             let x = (side as f32 - wide) / 2.0;
@@ -1747,7 +1747,7 @@ impl Hud {
 }
 
 /// Blaze's orange, for the note on a track's card.
-const NOTE: [u8; 3] = [0xFF, 0x49, 0x15];
+const MARK: [u8; 3] = [0xFF, 0x49, 0x15];
 
 /// A straight-alpha RGBA8 software canvas for compositing the panel.
 struct Canvas {

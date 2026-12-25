@@ -355,6 +355,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -422,6 +423,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
