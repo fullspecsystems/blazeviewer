@@ -44,6 +44,8 @@ pub struct DescribeScan {
     pub frame: crate::frame_capture::FrameKey,
     /// The question, if it's not the ordinary description.
     pub question: Option<String>,
+    /// The backend that was chosen then.
+    pub(crate) backend: crate::settings::DescribeBackend,
     /// Copy the description to the clipboard when it lands (the Copy command ran while the
     /// describe was still in flight) — the `image_text::TextScan::copy_when_done` shape.
     pub copy_when_done: bool,
@@ -52,10 +54,11 @@ pub struct DescribeScan {
 }
 
 /// A description someone has asked for, of the photo on screen, while the host's own model isn't there yet
-/// (task #296). It starts by itself once the model is. Moving on, closing the panel or choosing another
-/// backend calls it off.
+/// (task #296). It starts by itself once the model is. Moving on, also within a video, closing the panel
+/// or choosing another backend calls it off.
 pub struct WaitingForModel {
     pub item: usize,
+    pub(crate) frame: crate::frame_capture::FrameKey,
     pub question: Option<String>,
     /// What the panel says.
     pub text: String,

@@ -208,6 +208,7 @@ impl AppCore {
             item,
             frame: key,
             question,
+            backend: self.settings.describe_backend,
             copy_when_done: false,
             cancel,
             rx,
@@ -225,8 +226,8 @@ impl AppCore {
             };
             match s.rx.try_recv() {
                 Ok(result) => {
-                    let question = s.question.take();
-                    Some((s.gen, s.item, s.frame, s.copy_when_done, question, result))
+                    let asked = (s.question.take(), s.backend);
+                    Some((s.gen, s.item, s.frame, s.copy_when_done, asked, result))
                 }
                 // Nothing is on screen for a moment while a library's album is put up again.
                 Err(TryRecvError::Empty)
@@ -240,13 +241,22 @@ impl AppCore {
             }
         };
         self.describe_scan = None;
-        let Some((gen, item, frame, copy, question, result)) = outcome else {
+        let Some((gen, item, frame, copy, (question, backend), result)) = outcome else {
             return;
         };
         if gen != self.describe_gen {
             return; // deck rebuilt while describing — stale indices
         }
         if let (Err(crate::describe::DescribeError::NothingSetUp(why)), false) = (&result, copy) {
+            if backend != self.settings.describe_backend {
+                return; // it was about a server that nobody wants any more
+            }
+            // The attempt took a while, and the model may have come in the meantime.
+            let here = self.displayed_item == Some(item) && self.frame_key(item) == frame;
+            if here && self.host_model_is_ready() {
+                self.ensure_describe_scan(question);
+                return;
+            }
             if self.wait_for_model(item, question, why) {
                 return;
             }
@@ -400,6 +410,11 @@ impl AppCore {
         self.describe_wait.as_ref().filter(|w| w.item == item)
     }
 
+    fn host_model_is_ready(&self) -> bool {
+        let host = self.host_describer.as_ref();
+        host.is_some_and(|h| h.availability().is_ok())
+    }
+
     /// Why the host's model can't describe now, in the words for the backend that's chosen.
     fn why_no_model(&self) -> String {
         match self.describer_from_settings(&Default::default()) {
@@ -415,7 +430,8 @@ impl AppCore {
         let host = self.host_describer.as_ref();
         let host = host.filter(|_| backend != crate::settings::DescribeBackend::LocalEndpoint);
         let coming = host.and_then(|h| h.coming());
-        let here = self.displayed_item == Some(item);
+        // What moves will be another picture by then.
+        let here = self.displayed_item == Some(item) && !self.frame_is_moving(item);
         let Some(by_itself) = coming.filter(|_| here) else {
             return false;
         };
@@ -425,6 +441,7 @@ impl AppCore {
         };
         self.describe_wait = Some(crate::describe::WaitingForModel {
             item,
+            frame: self.frame_key(item),
             question,
             text: format!("{why} {then}"),
             by_itself,
@@ -443,20 +460,29 @@ impl AppCore {
         let Some(wait) = self.describe_wait.as_ref() else {
             return;
         };
-        // A library's album that's put up again has nothing on screen for a moment.
-        let here = self.displayed_item.or(self.target_item) == Some(wait.item);
+        // Someone on the way to another photo still has this one on screen.
+        let leaving = self.target_item.is_some_and(|t| t != wait.item);
+        let gone = self.displayed_item.is_some_and(|d| d != wait.item);
         let open = self.panels.inspector == Some(InspectorTab::Describe);
-        if !here || !open || wait.backend != self.settings.describe_backend {
+        let same = wait.backend == self.settings.describe_backend;
+        // A library's album that's put up again has nothing on screen for a moment.
+        let up = self.displayed_item.is_some() && self.library_photo_is_up();
+        let moved = up && self.frame_key(wait.item) != wait.frame;
+        if leaving || gone || moved || !open || !same {
             self.describe_wait = None;
             return;
         }
-        if self.now < wait.look || self.displayed_item.is_none() {
+        if self.now < wait.look {
+            return;
+        }
+        if !up {
+            let soon = self.now + Duration::from_millis(250);
+            self.describe_wait.as_mut().unwrap().look = soon;
             return;
         }
         let (item, question) = (wait.item, wait.question.clone());
         self.describe_wait = None;
-        let ready = self.host_describer.as_ref();
-        if ready.is_some_and(|h| h.availability().is_ok()) {
+        if self.host_model_is_ready() {
             self.ensure_describe_scan(question);
         } else {
             let why = self.why_no_model();
@@ -572,6 +598,7 @@ mod tests {
             item,
             frame: Default::default(),
             question: None,
+            backend: core.settings.describe_backend,
             copy_when_done: false,
             rx,
         });
@@ -973,6 +1000,80 @@ mod tests {
         feed_describe(&mut core, 0, Err(DescribeError::Unreachable));
         core.poll_describe_scan();
         assert!(waits(&core).is_none() && core.descriptions[&0].is_err());
+    }
+
+    /// That attempt takes a few seconds, and a lot can happen meanwhile.
+    #[test]
+    fn what_changed_during_the_attempt_counts() {
+        let nothing = || Err(DescribeError::NothingSetUp("Nobody there.".into()));
+        // The model has come.
+        let (mut core, host) = asked_too_early(DescribeBackend::Auto);
+        core.describe_wait = None;
+        feed_describe(&mut core, 0, nothing());
+        core.describe_scan.as_mut().unwrap().question = Some("Who?".into());
+        host.is(Ok(()), None);
+        core.poll_describe_scan();
+        let scan = core
+            .describe_scan
+            .as_ref()
+            .expect("it asks the model at once");
+        assert_eq!(scan.question.as_deref(), Some("Who?"));
+        // Another backend was chosen.
+        let (mut core, _host) = asked_too_early(DescribeBackend::Auto);
+        core.describe_wait = None;
+        feed_describe(&mut core, 0, nothing());
+        core.settings.describe_backend = DescribeBackend::AppleOnDevice;
+        core.poll_describe_scan();
+        assert!(core.describe_wait.is_none() && core.describe_scan.is_none());
+        assert!(core.descriptions.is_empty());
+    }
+
+    /// B is still loading, so A is on screen, and nobody is interested in A any more.
+    #[test]
+    fn whoever_is_on_the_way_to_another_photo_doesnt_wait() {
+        let (mut core, host) = asked_too_early(DescribeBackend::AppleOnDevice);
+        core.target_item = Some(1);
+        host.is(Ok(()), None);
+        later(&mut core);
+        assert!(core.describe_wait.is_none() && core.describe_scan.is_none());
+    }
+
+    /// A question about a paused frame is never asked about another one, and one about a video that's
+    /// playing isn't kept at all.
+    #[test]
+    fn a_video_that_goes_on_calls_the_wait_off() {
+        use crate::video::VideoSessionState as S;
+        let at = |core: &mut AppCore, state: S, secs: u64| {
+            let id = crate::video::VideoSessionId(7);
+            let mut p = crate::video_native::NativeVideoProxy::new(0, id, true);
+            p.on_state_changed(id, state);
+            p.set_position(Duration::from_secs(secs));
+            core.video = Some(crate::video_native::ActiveVideoBackend::Native(p));
+        };
+        let ask = |core: &mut AppCore| {
+            core.describe_wait = None;
+            core.descriptions.clear();
+            core.ask_describe("What happens here?".into());
+        };
+        let (mut core, host) = asked_too_early(DescribeBackend::AppleOnDevice);
+        at(&mut core, S::Paused, 3);
+        ask(&mut core);
+        later(&mut core);
+        assert!(waits(&core).is_some(), "it stays while the video does");
+        at(&mut core, S::Paused, 9);
+        host.is(Ok(()), None);
+        later(&mut core);
+        assert!(core.describe_wait.is_none() && core.describe_scan.is_none());
+
+        host.is(Err("Not ready."), Some(true));
+        at(&mut core, S::Playing, 3);
+        ask(&mut core);
+        assert!(core.describe_wait.is_none());
+        let body = core.describe_panel().body;
+        assert_eq!(
+            body,
+            crate::panels::DescribeBody::Error("Not ready.".into())
+        );
     }
 
     /// Copying says why not, and doesn't wait where nobody sees it.

@@ -498,6 +498,7 @@ fn waiting_for_the_model_survives_a_new_list() {
     r.core.describe_wait = Some(WaitingForModel {
         item: was,
         question: None,
+        frame: Default::default(),
         text: "Not ready.".into(),
         by_itself: true,
         backend: r.core.settings.describe_backend,
@@ -508,4 +509,15 @@ fn waiting_for_the_model_survives_a_new_list() {
     let item = r.core.displayed_item.unwrap();
     assert_ne!(item, was);
     assert!(r.core.waits_for_model(item).is_some());
+    // The model comes while the album's new picture is still on its way.
+    let _model = with_model(&mut r.core);
+    let up = (r.core.presented_epoch.take(), r.core.current.take());
+    r.core.describe_wait.as_mut().unwrap().look = r.core.now;
+    r.core.tick_model_wait();
+    let look = r.core.waits_for_model(item).expect("not forgotten").look;
+    assert!(look > r.core.now, "and not asked for in every frame");
+    (r.core.presented_epoch, r.core.current) = up;
+    r.core.now = look;
+    r.core.tick_model_wait();
+    assert_eq!(r.core.describe_scan.as_ref().map(|s| s.item), Some(item));
 }
