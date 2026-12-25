@@ -292,6 +292,7 @@ impl AppCore {
             descriptions: std::collections::HashMap::new(),
             spoken: None,
             describe_scan: None,
+            describe_wait: None,
             describe_gen: 0,
             host_describer: None,
             pool,
@@ -1659,6 +1660,8 @@ impl AppCore {
         // 1d. Pick up a finished off-thread AI describe (task #44): cache it and refresh
         // the description panel's busy state.
         self.poll_describe_scan();
+        // ...or start the one that waits for the host's model.
+        self.tick_model_wait();
         // ...and speak it, if "Speak descriptions" is on (task #159; level-triggered).
         self.update_speech();
         // 1d'. A video/animation frame captured for Copy Image (task #81).
@@ -2224,6 +2227,7 @@ impl AppCore {
             live_facts_wake,
             osd_wake,
             watchdog_wake,
+            self.describe_wait.as_ref().map(|w| w.look),
             self.library_wake(now),
             self.library_news_wake(),
             self.library_change_wake(),

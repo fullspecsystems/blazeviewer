@@ -191,6 +191,9 @@ pub enum DescribeBody {
     /// The description (or the Ask answer) — the model's raw text, which may be
     /// Markdown. The native presenter renders it as Markdown; the HUD shows it as-is.
     Ready(String),
+    /// Waiting for the host's own model, with what the panel says and whether the model comes by itself
+    /// (then something may turn). The description starts once it's there.
+    Waiting(String, bool),
     /// The backend failed (misconfigured endpoint, refusal, transport error).
     /// Pressing `D` again retries — a cached error is cleared on the explicit key.
     Error(String),
@@ -223,9 +226,9 @@ impl DescribePanel {
                 lines.push(("Press D to describe this image.".to_string(), false))
             }
             DescribeBody::Busy => lines.push(("Describing…".to_string(), false)),
-            DescribeBody::Ready(text) | DescribeBody::Error(text) => {
-                lines.push((text.clone(), false))
-            }
+            DescribeBody::Ready(text)
+            | DescribeBody::Error(text)
+            | DescribeBody::Waiting(text, _) => lines.push((text.clone(), false)),
         }
         lines
     }

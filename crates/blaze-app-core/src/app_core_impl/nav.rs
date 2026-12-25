@@ -54,6 +54,7 @@ impl AppCore {
         self.details_gen += 1;
         self.descriptions.clear();
         self.describe_scan = None;
+        self.describe_wait = None;
         self.describe_gen += 1;
         self.live_motion_cache.clear();
         self.failed.clear();
@@ -219,6 +220,7 @@ impl AppCore {
         self.details_gen += 1;
         self.descriptions.clear();
         self.describe_scan = None;
+        self.describe_wait = None;
         self.describe_gen += 1;
         self.live_motion_cache.clear();
         self.failed.clear();

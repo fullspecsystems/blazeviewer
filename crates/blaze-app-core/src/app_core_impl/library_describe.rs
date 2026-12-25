@@ -11,7 +11,7 @@
 //! there's one for libraries. They'd go through someone's whole photo library as they browse.
 
 use super::*;
-use crate::describe::{Arrival, Arrived, DescribeScan};
+use crate::describe::{Arrival, Arrived, DescribeScan, WaitingForModel};
 use crate::frame_capture::{FrameKey, FrameSource};
 use crate::library_fetch::{PictureWanted, Want};
 use crate::prompt::DescribeContext;
@@ -33,6 +33,7 @@ type Wanted = (Option<PictureWanted>, Option<(u64, Sender<Arrived>)>);
 pub(super) struct Kept {
     done: Vec<(LibraryItem, Result<String, String>, Option<FrameKey>)>,
     under_way: Option<(LibraryItem, DescribeScan, Wanted)>,
+    waits: Option<(LibraryItem, WaitingForModel)>,
 }
 
 impl AppCore {
@@ -181,14 +182,21 @@ impl AppCore {
         let wanted = wanted.map(|l| (l.picture_wanted.take(), l.frame_wanted.take()));
         let wanted = wanted.unwrap_or_default();
         let under_way = scan.and_then(|s| Some((photo(s.item)?, s, wanted)));
-        Kept { done, under_way }
+        let waits = self.describe_wait.take();
+        let waits = waits.and_then(|w| Some((photo(w.item)?, w)));
+        Kept {
+            done,
+            under_way,
+            waits,
+        }
     }
 
     /// And put them back, each with its own photo. One that has changed needs another description.
     pub(super) fn put_back_descriptions(&mut self, kept: Kept) {
         let source = Arc::clone(&self.source);
         let ids = kept.done.iter().map(|d| &*d.0.id);
-        let ids: HashSet<_> = ids.chain(kept.under_way.iter().map(|u| &*u.0.id)).collect();
+        let ids = ids.chain(kept.under_way.iter().map(|u| &*u.0.id));
+        let ids: HashSet<_> = ids.chain(kept.waits.iter().map(|w| &*w.0.id)).collect();
         if ids.is_empty() {
             return;
         }
@@ -209,6 +217,10 @@ impl AppCore {
             done.extend(place(photo).map(|i| (i, text.clone(), frame.unwrap_or_default())));
         }
         let at = kept.under_way.as_ref().and_then(|u| place(&u.0));
+        let waits = kept.waits.as_ref().and_then(|w| place(&w.0));
+        self.describe_wait = waits
+            .zip(kept.waits)
+            .map(|(item, (_, w))| WaitingForModel { item, ..w });
         for (i, text, frame) in done {
             self.descriptions.insert(i, text);
             self.frame_capture.described.insert(i, frame);

@@ -39,6 +39,11 @@ the published manual. Use the Git history of this file for earlier releases.
   - A Mac language that the model doesn't know is named.
   - Otherwise macOS may still be downloading it, and System Settings ▸ Siri shows if something's missing.
 - **System Settings ▸ Siri** in these messages is a link to that page, in Settings and in the panel.
+- **D or a question before the model is ready isn't lost.** The panel adds "Your description starts by itself once the model is ready."
+  (or "Your answer comes by itself…"), with a spinner while nothing but the download is missing. Going to another photo, closing the
+  panel or choosing another backend calls it off. Nothing else gets described by itself.
+- The line in Settings ▸ AI has the same spinner and changes by itself.
+- Windows and Linux: the Ask window says **Ctrl+Enter to ask**. It said ⌘Enter, though Ctrl+Enter always worked.
 - Worth a line in the guide on setting up a vision model: **Siri and the Mac need the same language, region included**. English (Canada)
   and English (United States) don't match. Apple's requirements: support.apple.com/121115.
 - No screenshots affected.

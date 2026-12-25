@@ -537,6 +537,10 @@ impl AppCoreHandle {
                     DescribeBody::Busy => rows.push((3, "Describing…".into(), String::new())),
                     DescribeBody::Ready(text) => rows.push((2, text, String::new())),
                     DescribeBody::Error(msg) => rows.push((3, msg, String::new())),
+                    // 6 = a status line with something turning beside it.
+                    DescribeBody::Waiting(text, by_itself) => {
+                        rows.push((if by_itself { 6 } else { 3 }, text, String::new()))
+                    }
                 }
             }
             // Details (and the closed fallback, never read while closed).

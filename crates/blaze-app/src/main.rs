@@ -1133,6 +1133,7 @@ impl App {
             text_gen: 0,
             descriptions: HashMap::new(),
             describe_scan: None,
+            describe_wait: None,
             spoken: None,
             describe_gen: 0,
             // Windows/Linux have no OS-provided on-device model; describe uses the endpoint.
@@ -4519,6 +4520,7 @@ impl App {
         // in-flight describe (privacy #2: nothing viewing-derived survives teardown).
         self.core.descriptions.clear();
         self.core.describe_scan = None;
+        self.core.describe_wait = None;
         self.core.live_motion_cache.clear();
         self.core.rotations.clear();
         self.core.video_resume.clear();

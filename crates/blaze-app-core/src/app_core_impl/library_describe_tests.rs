@@ -486,3 +486,26 @@ fn a_frame_finds_its_description_after_the_album_has_changed() {
     let texts: Vec<_> = texts.collect();
     assert_eq!(texts, [&Ok("1024 x 576".to_string())]);
 }
+
+/// A new photo comes while a description waits for Apple's model.
+#[test]
+fn waiting_for_the_model_survives_a_new_list() {
+    let mut r = opening_quickly(3);
+    r.forward();
+    r.pass(300);
+    let was = r.core.displayed_item.unwrap();
+    r.core.panels.inspector = Some(InspectorTab::Describe);
+    r.core.describe_wait = Some(WaitingForModel {
+        item: was,
+        question: None,
+        text: "Not ready.".into(),
+        by_itself: true,
+        backend: r.core.settings.describe_backend,
+        look: r.core.now + Duration::from_secs(3600),
+    });
+    r.rest_comes_with_another();
+    r.pass(300);
+    let item = r.core.displayed_item.unwrap();
+    assert_ne!(item, was);
+    assert!(r.core.waits_for_model(item).is_some());
+}

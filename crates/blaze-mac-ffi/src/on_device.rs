@@ -46,6 +46,14 @@ impl HostDescriber for AppleOnDevice {
         })
     }
 
+    fn coming(&self) -> Option<bool> {
+        let cls = shim()?;
+        // SAFETY: `+[BlazeOnDeviceDescriber modelComing]` takes no arguments and returns
+        // `NSInteger` (Swift `Int`).
+        let how: isize = unsafe { msg_send![cls, modelComing] };
+        (how > 0).then_some(how > 1)
+    }
+
     fn describe(
         &self,
         image: &PreparedImage,

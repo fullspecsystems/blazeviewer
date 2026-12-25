@@ -4064,7 +4064,7 @@ fn describe_body(
             // panel (the Details-tab lesson).
             crate::md::render(ui, p, text, content_w);
         }
-        DescribeBody::Error(text) => {
+        DescribeBody::Error(text) | DescribeBody::Waiting(text, _) => {
             ui.add(
                 egui::Label::new(RichText::new(text).color(panel_secondary(p)))
                     .wrap()

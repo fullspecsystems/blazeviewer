@@ -8,8 +8,8 @@ import ImageIO
 ///
 /// Foundation Models is Swift-only, so this `@objc` shim is what the Rust describe worker
 /// calls, **by class name through the Objective-C runtime** (the way the core's OCR calls
-/// Vision). ⚠ Keep the class name and both selectors in step with
-/// `crates/blaze-mac-ffi/src/on_device.rs`: `unavailableReason` and
+/// Vision). ⚠ Keep the class name and the selectors in step with
+/// `crates/blaze-mac-ffi/src/on_device.rs`: `unavailableReason`, `modelComing` and
 /// `describeJPEG:prompt:maxTokens:error:`.
 ///
 /// The core hands over the same prepared image the LM Studio path gets (the frame on screen,
@@ -39,13 +39,31 @@ final class OnDeviceDescriber: NSObject {
             return "Turn on Apple Intelligence in \(OnDeviceReadiness.page) to use Apple's on-device "
                 + "model."
         case .unavailable(.modelNotReady):
-            var why = OnDeviceReadiness.now()
-            if let language = why.macLanguage {
-                why.languageIsSupported = model.supportsLocale(Locale(identifier: language))
-            }
-            return why.message
+            return readiness(model).message
         case .unavailable:
             return "Apple's on-device model isn't available right now."
+        }
+    }
+
+    @available(macOS 27, *)
+    private static func readiness(_ model: SystemLanguageModel) -> OnDeviceReadiness {
+        var why = OnDeviceReadiness.now()
+        if let language = why.macLanguage {
+            why.languageIsSupported = model.supportsLocale(Locale(identifier: language))
+        }
+        return why
+    }
+
+    /// `OnDeviceReadiness.Coming` for a model that isn't available: 0 = no, 1 = once a setting is
+    /// changed, 2 = by itself.
+    @objc static func modelComing() -> Int {
+        guard #available(macOS 27, *) else { return 0 }
+        let model = SystemLanguageModel.default
+        switch model.availability {
+        case .unavailable(.appleIntelligenceNotEnabled):
+            return OnDeviceReadiness.Coming.afterASetting.rawValue
+        case .unavailable(.modelNotReady): return readiness(model).coming.rawValue
+        default: return OnDeviceReadiness.Coming.no.rawValue
         }
     }
 

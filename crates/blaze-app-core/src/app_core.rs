@@ -539,6 +539,8 @@ pub struct AppCore {
     /// The in-flight off-thread describe job, or `None`. Polled by the tick
     /// (`poll_describe_scan`); superseded by replacing it (the old receiver drops).
     pub describe_scan: Option<crate::describe::DescribeScan>,
+    /// A description that waits for the host's own model, or `None` ([`Self::host_describer`]).
+    pub describe_wait: Option<crate::describe::WaitingForModel>,
     /// What "Speak descriptions" last asked the shell to say (task #159): the item and the
     /// panel text it was speaking, or `None` once stopped. `update_speech` compares the
     /// Describe tab against this each tick, so each text is spoken once per visit.

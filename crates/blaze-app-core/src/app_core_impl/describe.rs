@@ -59,7 +59,8 @@ impl AppCore {
             return scan.frame != key;
         }
         match self.descriptions.get(&item) {
-            None => true, // the idle "Press D" invitation
+            // The idle "Press D" invitation. (One that waits for the model is as good as running.)
+            None => self.waits_for_model(item).is_none(),
             // Keyed like `ensure_describe_scan`'s cache check (absent = the still).
             Some(_) => {
                 self.frame_capture
@@ -107,6 +108,7 @@ impl AppCore {
             if self.describe_scan.as_ref().is_some_and(|s| s.item == item) {
                 self.describe_scan = None;
             }
+            self.describe_wait = None;
         }
         // Showing an answer never *closes* the panel — open, not toggle.
         self.panels.open_inspector(InspectorTab::Describe);
@@ -131,7 +133,7 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
-        if !self.library_photo_is_up() {
+        if !self.library_photo_is_up() || self.waits_for_model(item).is_some() {
             return;
         }
         let key = self.frame_key(item);
@@ -159,11 +161,15 @@ impl AppCore {
                 if perf_on() {
                     eprintln!("[perf] describe: asked, and there's no model to ask");
                 }
+                if self.wait_for_model(item, prompt_override.clone(), &why) {
+                    return;
+                }
                 self.descriptions.insert(item, Err(why));
                 self.frame_capture.described.insert(item, key);
                 return;
             }
         };
+        let question = prompt_override.clone();
         let prompt = prompt_override.unwrap_or_else(|| self.default_describe_prompt(item));
         let frame = self.frame_target(item);
         let gen = self.describe_gen;
@@ -201,6 +207,7 @@ impl AppCore {
             gen,
             item,
             frame: key,
+            question,
             copy_when_done: false,
             cancel,
             rx,
@@ -213,11 +220,14 @@ impl AppCore {
     pub fn poll_describe_scan(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let outcome = {
-            let Some(s) = self.describe_scan.as_ref() else {
+            let Some(s) = self.describe_scan.as_mut() else {
                 return;
             };
             match s.rx.try_recv() {
-                Ok(result) => Some((s.gen, s.item, s.frame, s.copy_when_done, result)),
+                Ok(result) => {
+                    let question = s.question.take();
+                    Some((s.gen, s.item, s.frame, s.copy_when_done, question, result))
+                }
                 // Nothing is on screen for a moment while a library's album is put up again.
                 Err(TryRecvError::Empty)
                     if !s.copy_when_done
@@ -230,11 +240,16 @@ impl AppCore {
             }
         };
         self.describe_scan = None;
-        let Some((gen, item, frame, copy, result)) = outcome else {
+        let Some((gen, item, frame, copy, question, result)) = outcome else {
             return;
         };
         if gen != self.describe_gen {
             return; // deck rebuilt while describing — stale indices
+        }
+        if let (Err(crate::describe::DescribeError::NothingSetUp(why)), false) = (&result, copy) {
+            if self.wait_for_model(item, question, why) {
+                return;
+            }
         }
         // Store the description, or the backend error as a one-line user message.
         self.descriptions
@@ -278,9 +293,10 @@ impl AppCore {
             && self.slot_content() == Some(SlotContent::Describe)
         {
             self.displayed_item.and_then(|item| {
-                self.descriptions
-                    .get(&item)
-                    .map(|r| (item, r.as_ref().unwrap_or_else(|e| e)))
+                let said = self.descriptions.get(&item);
+                let said = said.map(|r| r.as_ref().unwrap_or_else(|e| e));
+                let said = said.or_else(|| self.waits_for_model(item).map(|w| &w.text));
+                said.map(|text| (item, text))
             })
         } else {
             None
@@ -379,6 +395,82 @@ impl AppCore {
         }
     }
 
+    /// The description of `item` that waits for the host's model.
+    pub(super) fn waits_for_model(&self, item: usize) -> Option<&crate::describe::WaitingForModel> {
+        self.describe_wait.as_ref().filter(|w| w.item == item)
+    }
+
+    /// Why the host's model can't describe now, in the words for the backend that's chosen.
+    fn why_no_model(&self) -> String {
+        match self.describer_from_settings(&Default::default()) {
+            Err(why) => why,
+            Ok(server) => server.setup_hint().unwrap_or_default().to_string(),
+        }
+    }
+
+    /// Someone wants `item` described, and there's no model for it: `why`. If the host's own can still
+    /// come, the description waits for that. Returns false when there's nothing to wait for.
+    fn wait_for_model(&mut self, item: usize, question: Option<String>, why: &str) -> bool {
+        let backend = self.settings.describe_backend;
+        let host = self.host_describer.as_ref();
+        let host = host.filter(|_| backend != crate::settings::DescribeBackend::LocalEndpoint);
+        let coming = host.and_then(|h| h.coming());
+        let here = self.displayed_item == Some(item);
+        let Some(by_itself) = coming.filter(|_| here) else {
+            return false;
+        };
+        let then = match question {
+            Some(_) => "Your answer comes by itself once the model is ready.",
+            None => "Your description starts by itself once the model is ready.",
+        };
+        self.describe_wait = Some(crate::describe::WaitingForModel {
+            item,
+            question,
+            text: format!("{why} {then}"),
+            by_itself,
+            backend,
+            look: self.now + crate::describe::MODEL_LOOK,
+        });
+        if self.slot_content() == Some(SlotContent::Describe) {
+            self.show_overlay();
+        }
+        true
+    }
+
+    /// Start a description that waits for the host's model once that's there, and keep what the panel says
+    /// about it up to date.
+    pub(super) fn tick_model_wait(&mut self) {
+        let Some(wait) = self.describe_wait.as_ref() else {
+            return;
+        };
+        // A library's album that's put up again has nothing on screen for a moment.
+        let here = self.displayed_item.or(self.target_item) == Some(wait.item);
+        let open = self.panels.inspector == Some(InspectorTab::Describe);
+        if !here || !open || wait.backend != self.settings.describe_backend {
+            self.describe_wait = None;
+            return;
+        }
+        if self.now < wait.look || self.displayed_item.is_none() {
+            return;
+        }
+        let (item, question) = (wait.item, wait.question.clone());
+        self.describe_wait = None;
+        let ready = self.host_describer.as_ref();
+        if ready.is_some_and(|h| h.availability().is_ok()) {
+            self.ensure_describe_scan(question);
+        } else {
+            let why = self.why_no_model();
+            if !self.wait_for_model(item, question, &why) {
+                let key = self.frame_key(item);
+                self.descriptions.insert(item, Err(why));
+                self.frame_capture.described.insert(item, key);
+            }
+        }
+        if self.slot_content() == Some(SlotContent::Describe) {
+            self.show_overlay();
+        }
+    }
+
     /// Whether the AI settings are still the ones Blaze comes with.
     fn nothing_set_up(&self) -> bool {
         let (now, ours) = (&self.settings, crate::settings::Settings::default());
@@ -453,6 +545,9 @@ impl AppCore {
                 if let Some(Err(msg)) = self.descriptions.get(&item) {
                     let msg = msg.clone();
                     self.show_toast(&msg);
+                } else if self.waits_for_model(item).is_some() {
+                    let msg = self.why_no_model();
+                    self.show_toast(&msg);
                 }
             }
         }
@@ -476,6 +571,7 @@ mod tests {
             cancel: Default::default(),
             item,
             frame: Default::default(),
+            question: None,
             copy_when_done: false,
             rx,
         });
@@ -702,6 +798,194 @@ mod tests {
                 "{url} {model} {backend:?}"
             );
         }
+    }
+
+    // --- waiting for the host's model (task #296) ---
+
+    /// Apple's model on a Mac that doesn't have it yet.
+    struct Late {
+        now: std::sync::Mutex<(Result<(), String>, Option<bool>)>,
+        prompts: std::sync::Mutex<Vec<String>>,
+        looks: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Late {
+        fn is(&self, state: Result<(), &str>, coming: Option<bool>) {
+            *self.now.lock().unwrap() = (state.map_err(str::to_string), coming);
+        }
+    }
+
+    impl crate::describe::HostDescriber for Late {
+        fn availability(&self) -> Result<(), String> {
+            self.looks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.now.lock().unwrap().0.clone()
+        }
+        fn coming(&self) -> Option<bool> {
+            self.now.lock().unwrap().1
+        }
+        fn describe(
+            &self,
+            _image: &crate::describe::PreparedImage,
+            prompt: &str,
+            _: u32,
+        ) -> Result<String, crate::describe::DescribeError> {
+            self.prompts.lock().unwrap().push(prompt.into());
+            Ok("on-device".to_string())
+        }
+    }
+
+    /// A photo on screen, D pressed, and Apple's model still on its way.
+    fn asked_too_early(backend: DescribeBackend) -> (AppCore, Arc<Late>) {
+        let mut core = test_core();
+        core.source = crate::app_core_impl::test_support::five_photos();
+        core.displayed_item = Some(0);
+        core.native_toast = true;
+        let host = Arc::new(Late {
+            now: std::sync::Mutex::new((Err("Not ready.".into()), Some(true))),
+            prompts: Default::default(),
+            looks: Default::default(),
+        });
+        core.host_describer = Some(host.clone());
+        core.settings.describe_backend = backend;
+        core.settings.describe_endpoint = String::new();
+        core.describe_image();
+        assert!(core.describe_scan.is_none());
+        (core, host)
+    }
+
+    fn waits(core: &AppCore) -> Option<(String, bool)> {
+        match core.describe_panel().body {
+            crate::panels::DescribeBody::Waiting(text, by_itself) => Some((text, by_itself)),
+            _ => None,
+        }
+    }
+
+    fn later(core: &mut AppCore) {
+        core.now += crate::describe::MODEL_LOOK;
+        core.tick_model_wait();
+    }
+
+    #[test]
+    fn a_description_waits_for_the_model_and_starts_by_itself() {
+        for backend in [DescribeBackend::AppleOnDevice, DescribeBackend::Auto] {
+            let (mut core, host) = asked_too_early(backend);
+            let (text, by_itself) = waits(&core).expect("not an error");
+            assert!(text.starts_with("Not ready."), "{text}");
+            assert!(text.ends_with("Your description starts by itself once the model is ready."));
+            assert!(by_itself);
+            // Something is in the way, and then not any more.
+            host.is(Err("Siri speaks another language."), Some(false));
+            later(&mut core);
+            let (text, by_itself) = waits(&core).unwrap();
+            assert!(text.starts_with("Siri speaks"), "{text}");
+            assert!(!by_itself);
+            host.is(Ok(()), None);
+            later(&mut core);
+            let scan = core.describe_scan.as_ref().expect("it starts");
+            assert_eq!((scan.item, scan.copy_when_done), (0, false));
+            assert!(core.describe_wait.is_none());
+        }
+    }
+
+    #[test]
+    fn a_question_isnt_forgotten() {
+        let (mut core, host) = asked_too_early(DescribeBackend::AppleOnDevice);
+        core.ask_describe("What bird is this?".into());
+        let (text, _) = waits(&core).unwrap();
+        assert!(text.ends_with("Your answer comes by itself once the model is ready."));
+        host.is(Ok(()), None);
+        later(&mut core);
+        let scan = core.describe_scan.as_ref().unwrap();
+        assert_eq!(scan.question.as_deref(), Some("What bird is this?"));
+    }
+
+    /// Nothing is described that nobody is waiting for.
+    #[test]
+    fn moving_on_closing_the_panel_and_another_backend_call_it_off() {
+        let leave: [fn(&mut AppCore); 4] = [
+            |core| core.displayed_item = Some(1),
+            |core| core.describe_image(), // D closes the tab
+            |core| core.panels.inspector = Some(InspectorTab::Details),
+            |core| core.settings.describe_backend = DescribeBackend::LocalEndpoint,
+        ];
+        for (n, leave) in leave.into_iter().enumerate() {
+            let (mut core, host) = asked_too_early(DescribeBackend::AppleOnDevice);
+            leave(&mut core);
+            core.tick_model_wait();
+            assert!(core.describe_wait.is_none(), "{n}");
+            // Back again, it's not remembered.
+            core.displayed_item = Some(0);
+            core.panels.inspector = Some(InspectorTab::Describe);
+            host.is(Ok(()), None);
+            later(&mut core);
+            assert!(core.describe_scan.is_none(), "{n}");
+        }
+    }
+
+    #[test]
+    fn the_model_is_asked_after_now_and_then() {
+        use std::sync::atomic::Ordering;
+        let (mut core, host) = asked_too_early(DescribeBackend::AppleOnDevice);
+        let before = host.looks.load(Ordering::Relaxed);
+        let look = core.describe_wait.as_ref().unwrap().look;
+        assert_eq!(look, core.now + crate::describe::MODEL_LOOK);
+        for _ in 0..100 {
+            core.now += Duration::from_millis(8);
+            core.ensure_describe_scan(None); // as an automatic description would
+            core.tick_model_wait();
+        }
+        assert_eq!(host.looks.load(Ordering::Relaxed), before);
+        later(&mut core);
+        assert!(host.looks.load(Ordering::Relaxed) > before);
+        assert!(waits(&core).is_some());
+    }
+
+    /// Someone turns Apple Intelligence off for good, or this Mac can't.
+    #[test]
+    fn without_hope_its_an_error() {
+        let (mut core, host) = asked_too_early(DescribeBackend::AppleOnDevice);
+        host.is(Err("This Mac can't."), None);
+        later(&mut core);
+        assert!(core.describe_wait.is_none());
+        let body = core.describe_panel().body;
+        let wrong = crate::panels::DescribeBody::Error("This Mac can't.".into());
+        assert_eq!(body, wrong);
+    }
+
+    /// Automatic, with LM Studio's usual address and nobody there: only that attempt tells.
+    #[test]
+    fn it_waits_as_well_after_nobody_answers_at_the_usual_address() {
+        let (mut core, _host) = asked_too_early(DescribeBackend::Auto);
+        core.describe_wait = None;
+        let why = "Not ready. You can also connect your own.".to_string();
+        feed_describe(&mut core, 0, Err(DescribeError::NothingSetUp(why.clone())));
+        core.describe_scan.as_mut().unwrap().question = Some("Who?".into());
+        core.poll_describe_scan();
+        let (text, _) = waits(&core).unwrap();
+        assert!(
+            text.starts_with(&why) && text.contains("Your answer"),
+            "{text}"
+        );
+        assert!(core.descriptions.is_empty());
+        // Someone's own server that's off is an error, whatever Apple's model does.
+        core.describe_wait = None;
+        feed_describe(&mut core, 0, Err(DescribeError::Unreachable));
+        core.poll_describe_scan();
+        assert!(waits(&core).is_none() && core.descriptions[&0].is_err());
+    }
+
+    /// Copying says why not, and doesn't wait where nobody sees it.
+    #[test]
+    fn copying_a_description_says_that_the_model_isnt_ready() {
+        let (mut core, _host) = asked_too_early(DescribeBackend::AppleOnDevice);
+        core.describe_image(); // closes the tab
+        core.tick_model_wait();
+        core.copy_description();
+        let said = core.toast_native.as_ref().map(|t| t.message.clone());
+        assert_eq!(said.as_deref(), Some("Not ready."));
+        core.tick_model_wait();
+        assert!(core.describe_wait.is_none());
     }
 
     #[test]

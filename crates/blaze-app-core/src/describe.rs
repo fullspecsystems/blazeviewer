@@ -42,12 +42,32 @@ pub struct DescribeScan {
     pub item: usize,
     /// The frame being described (task #81).
     pub frame: crate::frame_capture::FrameKey,
+    /// The question, if it's not the ordinary description.
+    pub question: Option<String>,
     /// Copy the description to the clipboard when it lands (the Copy command ran while the
     /// describe was still in flight) — the `image_text::TextScan::copy_when_done` shape.
     pub copy_when_done: bool,
     pub rx: Receiver<Result<String, DescribeError>>,
     pub(crate) cancel: Arc<AtomicBool>,
 }
+
+/// A description someone has asked for, of the photo on screen, while the host's own model isn't there yet
+/// (task #296). It starts by itself once the model is. Moving on, closing the panel or choosing another
+/// backend calls it off.
+pub struct WaitingForModel {
+    pub item: usize,
+    pub question: Option<String>,
+    /// What the panel says.
+    pub text: String,
+    /// The model is on its way, and nobody has to do anything.
+    pub by_itself: bool,
+    pub(crate) backend: crate::settings::DescribeBackend,
+    /// When to ask about the model again.
+    pub(crate) look: std::time::Instant,
+}
+
+/// How often. An answer takes about 0.2 ms.
+pub(crate) const MODEL_LOOK: Duration = Duration::from_secs(3);
 
 impl Drop for DescribeScan {
     fn drop(&mut self) {
@@ -108,6 +128,8 @@ pub enum DescribeError {
     Prep(String),
     /// Any other backend/transport error.
     Backend(String),
+    /// Nothing answers at the address Blaze comes with, and what descriptions need instead.
+    NothingSetUp(String),
 }
 
 impl DescribeError {
@@ -157,7 +179,7 @@ impl DescribeError {
                  the endpoint URL points at an OpenAI-compatible API (usually ending in /v1)."
             ),
             DescribeError::Prep(why) => format!("Couldn't prepare the image ({why})."),
-            DescribeError::Backend(why) => why.clone(),
+            DescribeError::Backend(why) | DescribeError::NothingSetUp(why) => why.clone(),
         }
     }
 }
@@ -212,6 +234,12 @@ pub trait HostDescriber: Send + Sync {
     /// (this Mac isn't eligible, Apple Intelligence is off, the model is still downloading).
     /// Cheap — called on the event loop when a describe starts.
     fn availability(&self) -> Result<(), String>;
+    /// Whether a model that isn't available may still come while Blaze is running, and then whether
+    /// it does so by itself (`Some(true)`, a download) or somebody has to change a setting first.
+    /// Cheap as well: asked every few seconds while a description waits for the model.
+    fn coming(&self) -> Option<bool> {
+        None
+    }
     /// Describe `image` per `prompt`, answering in at most `max_tokens` (the length preset).
     fn describe(
         &self,
@@ -253,7 +281,7 @@ impl Describer for Untouched {
 
     fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError> {
         self.server.describe(image, prompt).map_err(|e| match e {
-            DescribeError::Unreachable => DescribeError::Backend(self.setup.clone()),
+            DescribeError::Unreachable => DescribeError::NothingSetUp(self.setup.clone()),
             e => e,
         })
     }

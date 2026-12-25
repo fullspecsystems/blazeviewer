@@ -299,6 +299,16 @@ struct InspectorPanelView: View {
                 .font(.callout)
                 .foregroundStyle(Color.panelSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        case 6:
+            // A status line for something that's going on and ends by itself (Apple's model, on its way).
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                ProgressView().controlSize(.small)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                Text(OnDeviceReadiness.linked(row.a))
+                    .font(.callout)
+                    .foregroundStyle(Color.panelSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         case 5:
             // An italic muted note (task #137): a label and an italic explanation of why a
             // value is what it is ("assembled by X"), styled so it can't read as the value.

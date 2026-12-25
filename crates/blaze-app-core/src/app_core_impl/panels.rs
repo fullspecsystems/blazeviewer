@@ -451,7 +451,10 @@ impl AppCore {
                 None if self.describe_scan.as_ref().is_some_and(|s| s.item == item) => {
                     DescribeBody::Busy
                 }
-                None => DescribeBody::Idle,
+                None => match self.waits_for_model(item) {
+                    Some(w) => DescribeBody::Waiting(w.text.clone(), w.by_itself),
+                    None => DescribeBody::Idle,
+                },
             },
         };
         DescribePanel { body }

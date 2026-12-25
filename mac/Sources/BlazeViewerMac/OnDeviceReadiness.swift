@@ -12,6 +12,16 @@ struct OnDeviceReadiness {
     /// Whether Apple's model knows the Mac's language.
     var languageIsSupported = true
 
+    enum Coming: Int { case no, afterASetting, byItself }
+
+    /// Whether the model can still come while Blaze is running. The Mac's own language only changes with
+    /// a new login.
+    var coming: Coming {
+        if !languageIsSupported { return .no }
+        guard let siri = siriLanguage, let mac = macLanguage else { return .byItself }
+        return Self.differ(siri, mac) ? .afterASetting : .byItself
+    }
+
     /// US English.
     var message: String {
         if !languageIsSupported, let mac = macLanguage {

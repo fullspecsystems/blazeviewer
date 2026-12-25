@@ -19,8 +19,6 @@ struct SettingsView: View {
     /// The pending debounced apply (trailing-edge, 250 ms) — see `scheduleApply`.
     @State private var applyTask: Task<Void, Never>?
     /// AI tab: the Test-connection probe state (runs off the main thread).
-    /// How often Blaze has become the active app since Settings was opened.
-    @State private var timesActive = 0
     @State private var connTesting = false
     @State private var connResult: ConnResult?
     /// Models the last probe listed (vision-capable first) — fills the Model picker.
@@ -438,12 +436,6 @@ struct SettingsView: View {
     /// length, and the auto-describe / speak toggles, plus a Test-connection probe. Mirrors
     /// the egui shell's AI tab. Off + local by default (privacy #2 / ADR-018).
     private var aiPane: some View {
-        aiForm.onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-        ) { _ in timesActive += 1 }
-    }
-
-    private var aiForm: some View {
         Form {
             Section("Image Descriptions") {
                 Picker("Backend", selection: $draft.describeBackend) {
@@ -452,15 +444,23 @@ struct SettingsView: View {
                     Text("Local endpoint").tag(2)
                 }
                 .pickerStyle(.segmented)
-                // Which model Auto / Apple will actually use, and why not when it can't —
-                // asked fresh on each render (a cheap property read), so turning Apple
-                // Intelligence on shows up without reopening Settings: whoever comes back from
-                // System Settings has just made this app the active one.
-                if let status = onDeviceStatusLine {
-                    Text(OnDeviceReadiness.linked(status))
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .id(timesActive)
+                // Which model Auto / Apple will actually use, and why not when it can't. Asked every few
+                // seconds (a cheap read), so the line changes by itself when the model is ready, or
+                // when someone comes back from changing Siri's language.
+                if onDeviceStatusLine != nil {
+                    TimelineView(.periodic(from: .now, by: 3)) { _ in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if OnDeviceDescriber.modelComing()
+                                == OnDeviceReadiness.Coming.byItself.rawValue
+                            {
+                                ProgressView().controlSize(.small)
+                                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                            }
+                            Text(OnDeviceReadiness.linked(onDeviceStatusLine ?? ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
                 if draft.describeBackend != 1 {
                     // Rounded border so it doesn't read as a borderless label next to the

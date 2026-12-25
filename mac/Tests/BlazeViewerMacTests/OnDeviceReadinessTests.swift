@@ -34,6 +34,21 @@ final class OnDeviceReadinessTests: XCTestCase {
         XCTAssertTrue(OnDeviceReadiness.differ("zh-HK", "zh-Hans-CN"))
     }
 
+    /// A spinner only for what ends without anybody doing something.
+    func testWhetherItStillComes() {
+        let coming = { (siri: String?, mac: String?) in
+            OnDeviceReadiness(siriLanguage: siri, macLanguage: mac).coming
+        }
+        XCTAssertEqual(coming("en-US", "en-CA"), .afterASetting)
+        XCTAssertEqual(coming("en-CA", "en-CA"), .byItself)
+        XCTAssertEqual(coming(nil, nil), .byItself)
+        let polish = OnDeviceReadiness(macLanguage: "pl-PL", languageIsSupported: false)
+        XCTAssertEqual(polish.coming, .no)
+        // The numbers that the Rust side goes by (on_device.rs).
+        XCTAssertEqual(
+            [OnDeviceReadiness.Coming.no, .afterASetting, .byItself].map(\.rawValue), [0, 1, 2])
+    }
+
     func testThePageInSystemSettingsIsALink() throws {
         let messages = [
             OnDeviceReadiness(siriLanguage: "en-US", macLanguage: "en-CA").message,

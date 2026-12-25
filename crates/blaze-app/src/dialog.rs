@@ -2003,7 +2003,7 @@ fn ask_dialog(ctx: &egui::Context, input: &mut String, take_focus: bool) -> Opti
             }
             ui.add_space(8.0);
             ui.label(
-                egui::RichText::new("⌘Enter to ask")
+                egui::RichText::new("Ctrl+Enter to ask")
                     .size(12.0)
                     .color(p.text_secondary),
             );
