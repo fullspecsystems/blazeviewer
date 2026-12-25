@@ -3,7 +3,7 @@
 //! FFmpeg allocates a tag's claimed size before it reads it. So the parts that can be large are shown
 //! to it as something it skips. Nothing moves: a hidden part keeps its place and its length, so every
 //! position in the file stays right. Checked against FFmpeg 8.1's demuxers.
-use crate::{ape, asf, id3, matroska, mp4, riff, vorbis, Cur, ReadAt, Refused, Res};
+use crate::{ape, asf, id3, matroska, mp4, riff, vorbis, wide, Cur, ReadAt, Refused, Res};
 
 /// What the content is, whatever the name says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,10 @@ pub enum Format {
     Aiff,
     Matroska,
     Asf,
+    /// DSD in Sony's file, and in Philips'.
+    Dsf,
+    Dff,
+    Caf,
     /// Such as AVI.
     OtherRiff,
 }
@@ -54,9 +58,9 @@ impl View {
 }
 
 /// Texts and tables over this are hidden too. FFmpeg needs none of them to play.
-const LARGE: u64 = 1024 * 1024;
+pub(crate) const LARGE: u64 = 1024 * 1024;
 /// An index with more entries than this belongs to a week of music.
-const MAX_INDEX: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_INDEX: u64 = 64 * 1024 * 1024;
 
 /// Look at a file's structure, without its audio, and say what to hide.
 ///
@@ -95,6 +99,9 @@ pub fn view(src: &mut dyn ReadAt) -> Result<View, Refused> {
         Format::Wav | Format::Aiff => chunks(cur, start, &mut v)?,
         Format::Matroska => matroska(cur, start, &mut v)?,
         Format::Asf => asf(cur, start, &mut v)?,
+        Format::Dsf => wide::hide_in_dsf(cur, start, &mut v)?,
+        Format::Dff => wide::hide_in_dff(cur, start, &mut v)?,
+        Format::Caf => wide::hide_in_caf(cur, start, &mut v)?,
         Format::Ogg | Format::OtherRiff => {}
     }
     v.patches.sort_by_key(|p| p.at);
@@ -120,6 +127,9 @@ pub fn format_at(cur: &mut Cur, at: u64) -> Res<Format> {
         }
         [b'F', b'O', b'R', b'M', _, _, _, _, b'A', b'I', b'F', b'F' | b'C', ..] => Format::Aiff,
         _ if head == asf::HEADER => Format::Asf,
+        [b'D', b'S', b'D', b' ', 28, 0, 0, 0, 0, 0, 0, 0, ..] => Format::Dsf,
+        [b'F', b'R', b'M', b'8', _, _, _, _, _, _, _, _, b'D', b'S', b'D', b' '] => Format::Dff,
+        [b'c', b'a', b'f', b'f', 0, 1, ..] => Format::Caf,
         [_, _, _, _, kind @ ..] => match &kind[..4] {
             b"ftyp" | b"moov" | b"mdat" | b"free" | b"skip" | b"wide" | b"pnot" => Format::Mp4,
             _ => Format::Raw,
@@ -128,7 +138,7 @@ pub fn format_at(cur: &mut Cur, at: u64) -> Res<Format> {
 }
 
 impl View {
-    fn patch(&mut self, at: u64, bytes: Vec<u8>) {
+    pub(crate) fn patch(&mut self, at: u64, bytes: Vec<u8>) {
         self.patches.push(Patch { at, bytes });
     }
 }

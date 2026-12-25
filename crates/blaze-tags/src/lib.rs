@@ -19,6 +19,7 @@ mod riff;
 mod text;
 mod view;
 mod vorbis;
+mod wide;
 
 pub use view::{view, Format, View};
 
@@ -235,7 +236,7 @@ impl Tags {
 }
 
 /// Read the tags of a file, whatever its name says: MP3, AAC, FLAC, Ogg, MP4, WAV, AIFF, Matroska,
-/// Windows Media and those with an APE tag. A file without any gives empty ones.
+/// Windows Media, CAF, DSD and those with an APE tag. A file without any gives empty ones.
 pub fn tags(src: &mut dyn ReadAt) -> Tags {
     let mut cur = Cur::new(src);
     let mut out = Tags::default();
@@ -283,6 +284,9 @@ fn the_rest(cur: &mut Cur, start: u64, id3: &mut Tags, out: &mut Tags) -> Res<()
         }
         Format::Matroska => matroska::read(cur, start, out),
         Format::Asf => asf::read(cur, start, out),
+        Format::Dsf => wide::read_dsf(cur, start, out),
+        Format::Dff => wide::read_dff(cur, start, out),
+        Format::Caf => wide::read_caf(cur, start, out),
         Format::OtherRiff => Ok(()),
     }
 }

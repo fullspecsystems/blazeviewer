@@ -997,6 +997,11 @@ the output isn't.
   tracks become chapters. From `Album.cue` or `Album.flac.cue` beside `Album.flac`, another `.cue` in the
   folder that names the file, or a `CUESHEET` tag. The name in it may still be the WAV's. A list with
   titles beats a FLAC's own block, which has none. Opening a `.cue` itself is for later, with playlists.
+- **Every file of the corpus with the FFmpeg we ship on the Mac** (8.1.4): `corpus_expectations`
+  (`blaze-decode/src/ffmpeg/audio_corpus_tests.rs`) compares samples, rate, channels and, for `broken/`,
+  the outcome with the manifest. 170 of 175 are as expected. The others are listed in the test with the
+  reason: MP3 in AVI, G.722, Codec 2, RealAudio and the chained Ogg. DSF, DFF and CAF are new: their
+  tags are read, and hidden from FFmpeg (`blaze-tags/src/wide.rs`).
 - **Not yet:** chapter pictures in an MP4's video track.
 - The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 

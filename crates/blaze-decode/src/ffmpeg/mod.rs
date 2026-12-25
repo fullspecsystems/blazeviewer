@@ -67,6 +67,8 @@ pub mod probe;
 pub mod read_stats;
 pub mod readahead;
 // The restricted input for audio items (task #179, audio plan §5.4).
+#[cfg(all(test, feature = "ffprobe"))]
+mod audio_corpus_tests;
 #[cfg(feature = "ffprobe")]
 pub mod audio_facts;
 #[cfg(feature = "ffprobe")]

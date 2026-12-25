@@ -801,6 +801,110 @@ fn an_mp4_box_smaller_than_its_wide_header() {
     assert!(tags(&mut &file[..]).stopped.is_some());
 }
 
+/// A tag at the end of one, in a chunk of the other. FFmpeg finds neither.
+#[test]
+fn dsd() {
+    let frame = |id: &[u8; 4], body: &[u8]| {
+        [&id[..], &(body.len() as u32).to_be_bytes(), &[0, 0], body].concat()
+    };
+    let art = [&b"\0image/png\0\x03\0"[..], PNG].concat();
+    let tag = id3(
+        3,
+        0,
+        &[frame(b"TIT2", b"\0City Lights"), frame(b"APIC", &art)],
+    );
+    let title = |file: &[u8]| tags(&mut &file[..]).joined(Field::Title);
+
+    let head = [&b"DSD "[..], &28u64.to_le_bytes()].concat();
+    let mut dsf = [&head[..], &[0; 16], &[0; 64], &[0x55; 400]].concat();
+    let at = dsf.len() as u64;
+    dsf[20..28].copy_from_slice(&at.to_le_bytes());
+    dsf.extend(&tag);
+    assert_eq!(title(&dsf).unwrap(), "City Lights");
+    let t = tags(&mut &dsf[..]);
+    assert_eq!(t.cover().unwrap().load(&mut &dsf[..], 1000).unwrap(), PNG);
+    let seen = shown(&dsf).unwrap();
+    assert_eq!(seen[20..28], [0; 8]);
+    assert_eq!((&seen[..20], &seen[28..]), (&dsf[..20], &dsf[28..]));
+    // One that points nowhere is a file without a tag.
+    dsf[20..28].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(title(&dsf).is_none() && shown(&dsf).is_ok());
+
+    let chunk = |id: &[u8; 4], body: &[u8]| {
+        let pad = vec![0; body.len() & 1];
+        [&id[..], &(body.len() as u64).to_be_bytes(), body, &pad].concat()
+    };
+    let named = |name: &str| [&(name.len() as u32).to_be_bytes()[..], name.as_bytes()].concat();
+    let dff = |chunks: &[Vec<u8>]| {
+        let body = [&b"DSD "[..], &chunks.concat()].concat();
+        [&b"FRM8"[..], &(body.len() as u64).to_be_bytes(), &body].concat()
+    };
+    let prop = chunk(
+        b"PROP",
+        &[&b"SND "[..], &chunk(b"FS  ", &[0, 0x2B, 0x11, 0])].concat(),
+    );
+    let own = chunk(
+        b"DIIN",
+        &[
+            chunk(b"DIAR", &named("Blaze Test Band")),
+            chunk(b"DITI", &named("Its own")),
+        ]
+        .concat(),
+    );
+    let sound = chunk(b"DSD ", &[0x55; 101]);
+    let file = dff(&[
+        prop.clone(),
+        own.clone(),
+        sound.clone(),
+        chunk(b"ID3 ", &tag),
+    ]);
+    let t = tags(&mut &file[..]);
+    assert_eq!(
+        t.joined(Field::Title).unwrap(),
+        "City Lights",
+        "the tag has more to say"
+    );
+    assert_eq!(t.joined(Field::Artist).unwrap(), "Blaze Test Band");
+    let seen = shown(&file).unwrap();
+    let changed: Vec<usize> = (0..file.len()).filter(|&i| seen[i] != file[i]).collect();
+    let id = file.windows(4).position(|w| w == b"ID3 ").unwrap();
+    assert!(changed.iter().all(|i| (id..id + 4).contains(i)) && !changed.is_empty());
+    let file = dff(&[prop, own, sound]);
+    assert_eq!(title(&file).unwrap(), "Its own");
+    for end in 0..file.len() {
+        tags(&mut &file[..end]);
+        let _ = shown(&file[..end]);
+    }
+}
+
+#[test]
+fn caf() {
+    let chunk = |id: &[u8; 4], len: i64, body: &[u8]| [&id[..], &len.to_be_bytes(), body].concat();
+    let whole = |id: &[u8; 4], body: &[u8]| chunk(id, body.len() as i64, body);
+    let info = b"\0\0\0\x02title\0City Lights\0track number\x003\0";
+    let head = [
+        &b"caff\0\x01\0\0"[..],
+        &whole(b"desc", &[0; 32]),
+        &whole(b"info", info),
+    ]
+    .concat();
+    // The sound may have no size.
+    let file = [&head[..], &chunk(b"data", -1, &audio())].concat();
+    let t = tags(&mut &file[..]);
+    assert_eq!(t.joined(Field::Title).unwrap(), "City Lights");
+    assert_eq!(t.joined(Field::Track).unwrap(), "3");
+    assert_eq!(shown(&file).unwrap(), file, "nothing to hide");
+    let large = whole(b"kuki", &vec![0; 2_000_000]);
+    let file = [&head[..], &large, &chunk(b"data", -1, &audio())].concat();
+    assert!(matches!(shown(&file), Err(Refused::TooLarge(_))));
+    let lie = chunk(b"kuki", 1 << 30, &[0; 50]);
+    let file = [&head[..], &lie, &chunk(b"data", -1, &audio())].concat();
+    assert!(matches!(shown(&file), Err(Refused::Malformed(_))));
+    let art = whole(b"uuid", &vec![7; 2_000_000]);
+    let file = [&head[..], &art, &chunk(b"data", -1, &audio())].concat();
+    assert_eq!(shown(&file).unwrap()[head.len()..][..4], *b"free");
+}
+
 /// The reader's own reason comes back as it was, so a cancelled job isn't a damaged file.
 #[test]
 fn a_failing_reader_isnt_a_bad_file() {
@@ -983,7 +1087,8 @@ fn corpus() {
         let ext = name.rsplit('.').next().unwrap();
         let known = [
             "mp3", "mp2", "m4a", "m4b", "mp4", "aac", "flac", "ogg", "opus", "oga", "wav", "aiff",
-            "ape", "wv", "mpc", "tak", "tta", "mka", "wma", "avi", "mkv", "webm", "mov",
+            "ape", "wv", "mpc", "tak", "tta", "mka", "wma", "avi", "mkv", "webm", "mov", "dsf",
+            "dff", "caf",
         ];
         if !known.contains(&ext) {
             continue;

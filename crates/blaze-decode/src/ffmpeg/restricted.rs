@@ -97,6 +97,9 @@ const ALLOWED: &[(&str, blaze_tags::Format)] = {
         ("mov", Mp4),
         ("matroska", Matroska),
         ("asf", Asf),
+        ("dsf", Dsf),
+        ("iff", Dff),
+        ("caf", Caf),
     ]
 };
 

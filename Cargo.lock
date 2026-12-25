@@ -952,6 +952,7 @@ dependencies = [
  "proptest",
  "rawloader",
  "resvg",
+ "serde_json",
  "sys-locale",
  "unicode-bidi",
  "unicode-segmentation",
