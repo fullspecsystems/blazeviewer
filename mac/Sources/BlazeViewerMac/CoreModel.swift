@@ -3023,7 +3023,8 @@ final class CoreModel {
         #if !BLAZE_MOVIE_LAB
         mediaPlayback.update(
             session: hasVideo ? core.media_session_id() : 0,
-            playing: sessionVideo ? videoPlaying : (hasVideo && core.video_session_playing())
+            playing: sessionVideo ? videoPlaying : (hasVideo && core.video_session_playing()),
+            song: hasVideo && core.song_showing()
         )
         #endif
         displayAwake.set(core.wants_display_awake())

@@ -36,6 +36,9 @@ impl AppCore {
             self.emit_panels_changed();
         }
         if let (Some(item), Some(song)) = (here, song) {
+            if self.audio_here().is_some() {
+                self.waveform.played(song);
+            }
             let still = !blazing && self.held_nav().is_none() && self.target_caught_up();
             if still && !self.waveform.is_done(song) {
                 let since = self.last_present.unwrap_or(now) + SETTLED;

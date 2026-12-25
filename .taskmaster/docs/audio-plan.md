@@ -550,8 +550,11 @@ Gremlin, 52 s an hour for APE Insane.
 Measured on Rowan's Mac (dev build, with other work running): first bars after 50 ms, a 30-second
 file in 20 to 60 ms (APE Insane 1 s), an hour of MP3 2 s, of FLAC 3 s, three hours of AAC 2 s. In 10 s
 it gets through 7 of 10 hours of Opus, and 4 minutes of an hour of APE Insane.
-**Still to do:** "Finish" for those, a click for files on a share, filling in while a song plays, the
-played part in the accent colour and chapter ticks.
+
+**Playing a song is the word to read all of it** (Rowan, 2026-12-25), so there's no "Finish" button and
+no click for files on a share. One that stopped after its 10 s goes on where it was (the thread is
+parked, `Shared::wait`). One on a share starts then, at 20 times playing speed at most, so that it
+doesn't take the network from the player.
 
 **The spectrogram's look** (JD, 2026-12-25, after seeing pictures): one or the other, waveform or
 spectrogram, never both. On top of each other the bars hide the middle of the spectrogram, and
@@ -981,7 +984,9 @@ the output isn't.
 - **A chapter's own picture** takes the cover's place while its chapter plays (`chapter_art.rs`). It
   goes to the renderer like a frame of an animation, and `may_present_still` keeps the cover from
   coming back over it. 8, 9, 0 and zoom work on it. ID3 only so far.
-- **Not yet:** media keys (phase 8), chapter pictures in an MP4's video track, songs in archives.
+- **Media keys** act on a song as on a video (`media_session_id`), and the system is told only that audio
+  plays. The Mac shows its Now Playing sign. The key itself couldn't be sent to the test Mac.
+- **Not yet:** chapter pictures in an MP4's video track, songs in archives.
 - The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 
 ### Rowan · 2026-12-25 · songs show up in the app (Mac and shared code)

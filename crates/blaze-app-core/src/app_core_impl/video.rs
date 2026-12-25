@@ -344,6 +344,9 @@ impl AppCore {
     /// controls should release a finished clip. Keep the ID stable through seeks so
     /// the shell can reject a delayed command after navigating to a different video.
     pub fn media_session_id(&self) -> u64 {
+        if self.audio_engaged() {
+            return self.audio_bar().map_or(0, |song| song.session.0);
+        }
         self.displayed_movie()
             .filter(|v| v.state() != crate::video::VideoSessionState::Ended)
             .map_or(0, |v| v.controls_id().0)

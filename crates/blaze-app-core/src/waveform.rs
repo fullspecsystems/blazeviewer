@@ -119,9 +119,11 @@ impl Waveform {
     }
 }
 
-/// Reading goes on for this long by itself. Then what's there stays.
-#[cfg(feature = "ffprobe")]
+/// Reading goes on for this long by itself, and then waits until the song is played.
 const LONGEST: Duration = Duration::from_secs(10);
+/// From a network, so many times as fast as it plays. The player reads the same file.
+#[cfg(feature = "ffprobe")]
+const FROM_AFAR: f64 = 20.0;
 /// How often a waveform that's being made shows more of itself.
 pub const STEP: Duration = Duration::from_millis(50);
 /// The waveforms of so many songs are kept.
@@ -141,8 +143,25 @@ pub type Song = (u64, usize);
 #[derive(Default)]
 struct Shared {
     stop: Arc<AtomicBool>,
+    /// The song is being played, so all of it may be read.
+    played: AtomicBool,
+    waiting: AtomicBool,
     /// The latest, until it's collected.
     news: Mutex<Option<Wave>>,
+}
+
+#[cfg(feature = "ffprobe")]
+impl Shared {
+    /// Wait until the song is played. False when it's gone instead.
+    fn wait(&self) -> bool {
+        self.waiting.store(true, Ordering::SeqCst);
+        let over = |flag: &AtomicBool| flag.load(Ordering::SeqCst);
+        while !over(&self.played) && !over(&self.stop) {
+            std::thread::park();
+        }
+        self.waiting.store(false, Ordering::SeqCst);
+        !over(&self.stop)
+    }
 }
 
 struct Job {
@@ -152,13 +171,24 @@ struct Job {
 }
 
 /// Makes one waveform at a time, and keeps the last ones.
-#[derive(Default)]
 pub struct Maker {
+    longest: Duration,
     job: Option<Job>,
     /// Told to stop. The next one starts once it has.
     leaving: Option<JoinHandle<()>>,
     /// Newest last. `None` for a song that has none.
     made: VecDeque<(Song, Option<Wave>)>,
+}
+
+impl Default for Maker {
+    fn default() -> Self {
+        Maker {
+            longest: LONGEST,
+            job: None,
+            leaving: None,
+            made: VecDeque::new(),
+        }
+    }
 }
 
 impl Maker {
@@ -172,14 +202,28 @@ impl Maker {
         self.job.as_ref().is_none_or(|j| j.song != song) && self.made.iter().any(|m| m.0 == song)
     }
 
+    /// Whether there's more to come by itself.
     pub fn is_working(&self) -> bool {
-        self.job.is_some() || self.leaving.is_some()
+        let waits = |j: &Job| j.shared.waiting.load(Ordering::SeqCst);
+        self.job.as_ref().is_some_and(|j| !waits(j)) || self.leaving.is_some()
+    }
+
+    /// The song is being played: read all of it, however long it is and wherever.
+    pub fn played(&self, song: Song) {
+        let Some(job) = self.job.as_ref().filter(|j| j.song == song) else {
+            return;
+        };
+        if !job.shared.played.swap(true, Ordering::SeqCst) {
+            job.shared.waiting.store(false, Ordering::SeqCst);
+            job.thread.thread().unpark();
+        }
     }
 
     /// Stop what's being made, unless it's for `song`.
     pub fn leave(&mut self, song: Option<Song>) {
         if let Some(job) = self.job.take_if(|j| Some(j.song) != song) {
-            job.shared.stop.store(true, Ordering::Relaxed);
+            job.shared.stop.store(true, Ordering::SeqCst);
+            job.thread.thread().unpark();
             // Half a waveform isn't worth keeping: coming back starts over.
             self.made.retain(|m| m.0 != job.song);
             self.leaving = Some(job.thread);
@@ -193,10 +237,10 @@ impl Maker {
         }
         self.leaving = None;
         let shared = Arc::new(Shared::default());
-        let theirs = shared.clone();
+        let (theirs, longest) = (shared.clone(), self.longest);
         let thread = std::thread::spawn(move || {
             crate::export_worker::lower_thread_priority();
-            read(&path, &theirs);
+            read(&path, &theirs, longest);
         });
         self.job = Some(Job {
             song,
@@ -242,16 +286,17 @@ impl Drop for Maker {
 }
 
 #[cfg(not(feature = "ffprobe"))]
-fn read(_: &Path, _: &Shared) {}
+fn read(_: &Path, _: &Shared, _: Duration) {}
 
 #[cfg(feature = "ffprobe")]
-fn read(path: &Path, shared: &Shared) {
+fn read(path: &Path, shared: &Shared, longest: Duration) {
     use std::time::Instant;
-    let began = Instant::now();
-    // Reading a whole song over the network takes too long, and it's somebody's battery.
-    if !is_local(path) {
+    // Reading a whole song over the network takes long, and it's somebody's battery. Not for a look.
+    let local = is_local(path);
+    if !local && !shared.wait() {
         return;
     }
+    let began = Instant::now();
     let input = blaze_decode::audio_input::AudioInput::file(path);
     let Ok(mut song) = blaze_decode::FfAudioDecoder::open_audio(&input, 2) else {
         return;
@@ -280,9 +325,17 @@ fn read(path: &Path, shared: &Shared) {
         if now - shown >= STEP {
             shown = now;
             show(&wave);
-            if now - began >= LONGEST {
+        }
+        if now - began >= longest && !shared.played.load(Ordering::SeqCst) {
+            show(&wave);
+            if !shared.wait() {
                 break;
             }
+        }
+        if !local {
+            let read = wave.form.frames() as f64 / f64::from(song.rate().max(1));
+            let due = began + Duration::from_secs_f64(read / FROM_AFAR);
+            std::thread::sleep(due.saturating_duration_since(now));
         }
     }
     if wave.form.frames() > 0 {
@@ -492,6 +545,46 @@ pub(crate) mod tests {
         all.extend(data.to_le_bytes());
         all.extend((0..samples).flat_map(|i| ((level(i) * 32_000.0) as i16).to_le_bytes()));
         std::fs::write(path, all).unwrap();
+    }
+
+    /// A long one waits once it has had its time, and playing it is the word to go on.
+    #[test]
+    #[cfg(feature = "ffprobe")]
+    fn the_rest_is_read_when_its_played() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        wav(&path, 200_000, |_| 0.5);
+        let mut maker = Maker::default();
+        maker.longest = Duration::ZERO;
+        let until = |maker: &mut Maker, over: &dyn Fn(&Maker) -> bool| {
+            for _ in 0..1000 {
+                maker.collect();
+                if over(maker) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("it never came");
+        };
+        let song = (1, 0);
+        let frames = |m: &Maker| m.wave(song).map_or(0, |w| w.form.frames());
+        maker.begin(song, path.clone());
+        until(&mut maker, &|m| !m.is_working() && frames(m) > 0);
+        let some = frames(&maker);
+        assert!(some < 200_000 && !maker.is_done(song), "{some}");
+        maker.played((1, 7)); // another one
+        assert!(!maker.is_working());
+        maker.played(song);
+        assert!(maker.is_working());
+        until(&mut maker, &|m| m.is_done(song));
+        assert_eq!(frames(&maker), 200_000);
+
+        // And one that waits can be left.
+        maker.begin((1, 1), path);
+        until(&mut maker, &|m| !m.is_working());
+        maker.leave(None);
+        until(&mut maker, &|m| !m.is_working());
+        assert!(maker.wave((1, 1)).is_none());
     }
 
     #[test]

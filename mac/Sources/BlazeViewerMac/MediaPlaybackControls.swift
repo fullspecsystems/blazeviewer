@@ -40,7 +40,7 @@ final class MediaPlaybackControls {
         self.deliver = deliver
     }
 
-    func update(session: UInt64, playing: Bool) {
+    func update(session: UInt64, playing: Bool, song: Bool = false) {
         let previous = state.session
         guard state.update(session: session, playing: playing) else { return }
 
@@ -58,7 +58,8 @@ final class MediaPlaybackControls {
             bind(commands.playCommand, .play)
             bind(commands.pauseCommand, .pause)
             // Only the type goes to Now Playing. No filename, URL, artwork or timeline.
-            info.nowPlayingInfo = [MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue]
+            let type: MPNowPlayingInfoMediaType = song ? .audio : .video
+            info.nowPlayingInfo = [MPNowPlayingInfoPropertyMediaType: type.rawValue]
         }
         info.playbackState = state.playing ? .playing : .paused
     }

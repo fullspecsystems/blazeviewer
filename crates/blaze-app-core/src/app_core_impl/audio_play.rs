@@ -725,6 +725,7 @@ mod tests {
         assert_eq!(start(&fx), Some(secs(30)));
         let id = core.audio_bar().unwrap().session;
         assert_eq!(core.chapter_menu_id(), id.0);
+        assert_eq!(core.media_session_id(), id.0, "the media keys act on it");
         core.video_audio_clock(sample(id, AudioClockState::Playing, 30.0));
         assert_eq!(core.current_chapter(), Some(1));
         assert_eq!(core.session_chapters().unwrap().1, secs(100));
@@ -739,6 +740,9 @@ mod tests {
             effects(&mut core).is_empty(),
             "a menu from before it played"
         );
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 60.0));
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 100.0));
+        assert_eq!(core.media_session_id(), 0, "it's over");
     }
 
     #[test]
