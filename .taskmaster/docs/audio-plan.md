@@ -835,9 +835,11 @@ design) and must not stop after a fixed number of chunks, as `diag_ff_audio_deco
 
 Encoders FFmpeg lacks came from their authors: Monkey's Audio 13.73 (console encoder and Shorten,
 unpacked from the installer), Musepack SV8 and SV7, TAK 2.3.3; WavPack 5.9, FLAC 1.5, opus-tools,
-GPAC, SoX and 7-Zip through scoop. Still to make on a Mac: HE-AAC v1/v2 and xHE-AAC (`afconvert`), gapless
-AAC parts from Apple's encoder (which writes `iTunSMPB`), an enhanced podcast with chapter pictures
-in an MP4 chapter track, ALAC in CAF from Apple's encoder.
+GPAC, SoX and 7-Zip through scoop. Made on the Mac on 2026-12-25, and kept with Rowan until they're in the
+corpus: HE-AAC v1 and v2 (`afconvert`), gapless AAC parts from Apple's encoder with `iTunSMPB` (FFmpeg
+decodes each to exactly the samples it was made from), a podcast with chapter pictures in a video track
+that's linked to the sound as its chapter list, 16- and 24-bit ALAC in CAF. **xHE-AAC is still missing:**
+macOS 27 can't encode it.
 
 ## 13. Phases
 
