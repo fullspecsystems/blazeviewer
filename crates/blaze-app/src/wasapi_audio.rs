@@ -81,6 +81,8 @@ const ST_PAUSED: u8 = 2;
 const ST_FAILED: u8 = 3;
 /// A track (task #179) whose last sample has been heard.
 const ST_ENDED: u8 = 4;
+/// A track with nothing to play it on: no output device (task #179). The file may be fine.
+const ST_ABSENT: u8 = 5;
 
 /// What the engine plays: a film's audio, or a track on the restricted input (task #179).
 #[derive(Clone)]
@@ -325,6 +327,7 @@ impl WasapiAudio {
             ST_PAUSED => AudioClockState::Paused,
             ST_FAILED => AudioClockState::Failed,
             ST_ENDED => AudioClockState::Ended,
+            ST_ABSENT => AudioClockState::Absent,
             _ => AudioClockState::Opening,
         };
         Some(AudioClockSample {
@@ -729,9 +732,16 @@ fn run_engine(
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                 .map_err(ws("CoCreateInstance"))?;
-        let device = enumerator
-            .GetDefaultAudioEndpoint(eRender, eConsole)
-            .map_err(ws("GetDefaultAudioEndpoint"))?;
+        let device = match enumerator.GetDefaultAudioEndpoint(eRender, eConsole) {
+            Ok(d) => d,
+            // A track says "no audio output", not "can't play this file" (task #179).
+            Err(e) if input.is_track() => {
+                atrace(|| format!("no audio output: {e}"));
+                shared.set_state(ST_ABSENT);
+                return Ok(());
+            }
+            Err(e) => return Err(ws("GetDefaultAudioEndpoint")(e)),
+        };
         let mf_rate = mix_rate(&device)?;
 
         // 2. Open the poster pick directly. A different part can lack it.
