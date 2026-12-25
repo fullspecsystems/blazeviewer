@@ -150,7 +150,9 @@ pub fn header_route(input: &crate::video::VideoInput) -> bool {
 }
 
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
-fn header_dovi_in(ctx: &ffmpeg_next::format::context::Input) -> Option<crate::DoviSummary> {
+pub(super) fn header_dovi_in(
+    ctx: &ffmpeg_next::format::context::Input,
+) -> Option<crate::DoviSummary> {
     use ffmpeg_next::{codec::Id, media::Type};
     let hevc = |s: &ffmpeg_next::format::stream::Stream| {
         let par = s.parameters();

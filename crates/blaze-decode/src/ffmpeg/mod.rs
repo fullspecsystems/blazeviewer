@@ -70,6 +70,8 @@ pub mod readahead;
 #[cfg(feature = "ffprobe")]
 pub mod audio_facts;
 #[cfg(feature = "ffprobe")]
+pub mod identify;
+#[cfg(feature = "ffprobe")]
 pub mod ogg_guard;
 #[cfg(feature = "ffprobe")]
 pub mod restricted;

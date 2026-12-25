@@ -251,6 +251,8 @@ pub use ffmpeg::audio_decoder::{AudioError, FfAudioDecoder};
 #[cfg(feature = "ffprobe")]
 pub use ffmpeg::audio_facts::audio_facts;
 #[cfg(feature = "ffprobe")]
+pub use ffmpeg::identify::{identify as ff_identify, Identified, Identity};
+#[cfg(feature = "ffprobe")]
 pub use ffmpeg::restricted::{
     open_restricted, open_restricted_streams, Opened, Purpose as RestrictedPurpose, RestrictedError,
 };
