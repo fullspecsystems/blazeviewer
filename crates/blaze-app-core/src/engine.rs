@@ -769,6 +769,13 @@ fn walk_item(
 /// header-parse only, no full decode) before falling through to the normal
 /// routing; a `Display` request never does (its previews come from the
 /// format backends' own `allow_preview` paths at display size).
+/// The box a song's cover is shown in, so that it's decoded for that and not for the window.
+pub(crate) fn song_box(w: u32, h: u32) -> (u32, u32) {
+    let of = |n: u32, share: f32| (n as f32 * share).ceil() as u32;
+    let room = blaze_render::Room::SONG;
+    (of(w, room.width).max(1), of(h, room.height).max(1))
+}
+
 pub fn decode_item_for(
     source: &dyn ItemSource,
     item: usize,
@@ -777,6 +784,20 @@ pub fn decode_item_for(
     purpose: crate::decode_pool::Purpose,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
+    let audio = matches!(
+        crate::video::item_kind(source, item),
+        crate::video::LibraryItemKind::Audio(_)
+    );
+    let fit = match fit {
+        Some(f) if audio && purpose == crate::decode_pool::Purpose::Display => {
+            let (max_width, max_height) = song_box(f.max_width, f.max_height);
+            Some(FitBox {
+                max_width,
+                max_height,
+            })
+        }
+        fit => fit,
+    };
     let mut img = decode_for_purpose(source, item, fit, allow_preview, purpose, cancel)?;
     if purpose == crate::decode_pool::Purpose::Display && img.taken.is_none() {
         img.taken = file_date(source, item);
@@ -2360,6 +2381,29 @@ mod tests {
                 assert!(img.is_well_formed(), "{file} via {entry}");
             }
         }
+    }
+
+    /// A song's cover is decoded for the room it gets in the window. A thumbnail fills its tile.
+    #[test]
+    fn a_cover_is_as_large_as_its_shown() {
+        use crate::decode_pool::Purpose;
+        let _on = crate::audio::force(true);
+        let cancel = AtomicBool::new(false);
+        let src = ExplodingSource(PathBuf::from("/music/song.mp3"));
+        let fit = |max_width, max_height| {
+            Some(FitBox {
+                max_width,
+                max_height,
+            })
+        };
+        let size = |fit, purpose| {
+            let img = decode_item_for(&src, 0, fit, false, purpose, &cancel).unwrap();
+            (img.width, img.height)
+        };
+        assert_eq!(size(fit(1600, 1000), Purpose::Display), (520, 520));
+        assert_eq!(size(fit(400, 1000), Purpose::Display), (360, 360));
+        assert_eq!(size(fit(200, 200), Purpose::Thumb), (200, 200));
+        assert_eq!(size(None, Purpose::Display), (1024, 1024));
     }
 
     /// A photo library says why it shows nothing, whoever asks, and is never read (task #256).

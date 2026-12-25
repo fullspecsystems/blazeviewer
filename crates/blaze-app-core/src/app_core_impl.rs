@@ -2759,6 +2759,9 @@ impl AppCore {
         ) {
             std::mem::swap(&mut fw, &mut fh);
         }
+        if self.item_is_audio(item) {
+            return crate::engine::song_box(fw, fh);
+        }
         (fw, fh)
     }
 

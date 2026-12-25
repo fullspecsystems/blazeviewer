@@ -80,6 +80,25 @@ impl Rotation {
 pub const MIN_ZOOM: f32 = 0.05;
 pub const MAX_ZOOM: f32 = 32.0;
 
+/// The area a picture is fitted into, if that isn't the whole window (task #179).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Room {
+    /// Shares of the window's width and height.
+    pub width: f32,
+    pub height: f32,
+    /// How far its middle is above the window's, as a share of the height.
+    pub lift: f32,
+}
+
+impl Room {
+    /// A song's cover leaves room for the waveform and the info line, as in the approved mockup.
+    pub const SONG: Room = Room {
+        width: 0.9,
+        height: 0.52,
+        lift: 0.134,
+    };
+}
+
 /// A per-photo transform: base scaling mode + rotation + zoom + pan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewTransform {
@@ -94,6 +113,8 @@ pub struct ViewTransform {
     /// then goes by this size instead of the texture's, so a sharper one swaps in without moving,
     /// and 100% means 100% of the photo. `None` = the texture is the picture.
     pub logical: Option<(u32, u32)>,
+    /// Fit goes by this instead of the whole window.
+    pub room: Option<Room>,
 }
 
 impl Default for ViewTransform {
@@ -104,6 +125,7 @@ impl Default for ViewTransform {
             zoom: 1.0,
             pan: [0.0, 0.0],
             logical: None,
+            room: None,
         }
     }
 }
@@ -132,11 +154,22 @@ impl ViewTransform {
 
     /// The base (zoom = 1) scale for the current mode.
     fn base_scale(&self, rw: f32, rh: f32, sw: f32, sh: f32) -> f32 {
+        let (w, h) = self.room.map_or((1.0, 1.0), |r| (r.width, r.height));
         match self.mode {
-            ScaleMode::Fit => (sw / rw).min(sh / rh),
+            ScaleMode::Fit => (sw * w / rw).min(sh * h / rh),
             ScaleMode::Fill => (sw / rw).max(sh / rh),
             ScaleMode::Original => 1.0,
         }
+    }
+
+    /// How far above the window's middle the picture's is, when it's `h` high. As it's zoomed in, it
+    /// takes the room it had left, until it's in the middle and as high as the window.
+    fn lift(&self, h: f32, screen_h: f32) -> f32 {
+        let Some(room) = self.room.filter(|r| r.height < 1.0) else {
+            return 0.0;
+        };
+        let left = (screen_h - h) / (screen_h * (1.0 - room.height));
+        room.lift * screen_h * left.clamp(0.0, 1.0)
     }
 
     fn displayed_size(&self, img_w: u32, img_h: u32, screen_w: u32, screen_h: u32) -> (f32, f32) {
@@ -219,7 +252,7 @@ impl ViewTransform {
         let new_y = anchor[1] - v * dh;
         self.pan = [
             new_x + dw / 2.0 - screen_w as f32 / 2.0,
-            new_y + dh / 2.0 - screen_h as f32 / 2.0,
+            new_y + dh / 2.0 - screen_h as f32 / 2.0 + self.lift(dh, screen_h as f32),
         ];
         let mp = self.max_pan(img_w, img_h, screen_w, screen_h);
         self.pan[0] = self.pan[0].clamp(-mp[0], mp[0]);
@@ -290,7 +323,7 @@ impl ViewTransform {
         let (dw, dh) = self.displayed_size(img_w, img_h, screen_w, screen_h);
         let mp = self.max_pan(img_w, img_h, screen_w, screen_h);
         let cx = sw / 2.0 + self.pan[0].clamp(-mp[0], mp[0]);
-        let cy = sh / 2.0 + self.pan[1].clamp(-mp[1], mp[1]);
+        let cy = sh / 2.0 + self.pan[1].clamp(-mp[1], mp[1]) - self.lift(dh, sh);
         Placement {
             x: cx - dw / 2.0,
             y: cy - dh / 2.0,
@@ -304,6 +337,38 @@ impl ViewTransform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mockup's cover: 400 points of 770, with its middle 282 points down. Zooming in takes
+    /// the room below it without a jump, and never leaves a gap.
+    #[test]
+    fn a_songs_cover_leaves_room_below() {
+        let mut v = ViewTransform {
+            room: Some(Room::SONG),
+            ..Default::default()
+        };
+        let p = v.placement(3000, 3000, 1280, 770);
+        assert!((p.h - 400.0).abs() < 1.0 && (p.w - p.h).abs() < 0.01);
+        assert!((p.y + p.h / 2.0 - 282.0).abs() < 1.0);
+        assert!((p.x + p.w / 2.0 - 640.0).abs() < 0.01);
+        let wide = v.placement(3000, 100, 1280, 770);
+        assert!((wide.w - 1152.0).abs() < 0.1, "{}", wide.w);
+        let mut last = p;
+        while last.h < 1500.0 {
+            v.zoom *= 1.02;
+            let next = v.placement(3000, 3000, 1280, 770);
+            assert!(next.h > last.h && next.y < last.y + 0.01);
+            assert!(
+                next.y + next.h > last.y + last.h,
+                "the bottom never moves up"
+            );
+            assert!(next.h < 770.0 || next.y <= 0.0 && next.y + next.h >= 770.0);
+            last = next;
+        }
+        v.mode = ScaleMode::Original;
+        v.zoom = 1.0;
+        let real = v.placement(3000, 3000, 1280, 770);
+        assert_eq!((real.w, real.y), (3000.0, (770.0 - 3000.0) / 2.0));
+    }
 
     /// A photo library hands over a small picture first and the real one later. Nothing may move
     /// when they swap, in any mode, turned or not, and 100% means the photo's own size.

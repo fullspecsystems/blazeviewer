@@ -25,7 +25,7 @@ pub use gpu::{
 };
 pub use mesh::{MeshFrame, MeshVertex};
 pub use upload::{StagingUpload, UploadStrategy};
-pub use view::{Placement, Rotation, ViewTransform, MAX_ZOOM, MIN_ZOOM};
+pub use view::{Placement, Room, Rotation, ViewTransform, MAX_ZOOM, MIN_ZOOM};
 pub use yuv::{PlanarFormat, PlanarTransfer, YuvMatrix, YuvParams};
 
 // The `Renderer` trait names wgpu types in its signatures (`device()`, `queue()`,
