@@ -1142,6 +1142,18 @@
             "title": "Quick Look on the console (0.7.0)",
             "description": "Go through target/ql-corpus (scripts/ql-corpus.sh makes it; README.md lists what to expect) with Space, column view's preview pane, Gallery view, and once with Spotlight (Cmd-Space, a corpus file name). Look hardest at the WebM and WMV pages, which no session has seen on screen. Then remove the dev copy so it can't compete with 0.7.0's extension: scripts/quicklook-dev-install.sh --remove.",
             "status": "pending"
+          },
+          {
+            "id": 15,
+            "title": "0.10.0: at the Windows PC",
+            "description": "A slideshow with videos: one plays to its end, Space goes on, P pauses, also during a seek or while loading. Click the count of selected photos. A fresh install with the public Setup.exe, which nobody has run. The guides' Windows pictures: Shortcuts, General, the blank window, and one of selected photos.",
+            "status": "pending"
+          },
+          {
+            "id": 16,
+            "title": "0.10.0: in your own Photos library",
+            "description": "Rotate and save a Live Photo that's only in iCloud, on a photo that isn't shared. Delete a photo and recover it in Photos. A new photo from an iPhone arrives while Blaze is open.",
+            "status": "pending"
           }
         ]
       },
@@ -2108,12 +2120,12 @@
         "id": 217,
         "title": "Setting: play videos and Live Photos in slideshows",
         "description": "Optional slideshow behaviour: when the slideshow lands on a Live Photo, play its whole motion clip, then advance after it reverts to the still, instead of showing only the still. || BUILT 2026-12-24 together with #80, as the owner decided: one switch under Slideshow interval, off by default. Rules and their tests in slide_motion.rs, the AppCore half in app_core_impl/slide_motion.rs. A Live Photo plays, then gets the slide time; a video plays to its end and the next slide follows; animated pictures, Loop and Bounce get the slide time and at least one pass, one minute at most. A slide that isn't moving for 6 s gives way without a message. An hour after the last input nothing new comes from iCloud (PlayLibraryVideo.may_download). Tried on macOS 15.8 with files. In a photo library the next slide's film is asked for while this one is up (PrepareLibraryVideo, FilmAhead), and a second time when nothing comes of the first. STILL TO DO: the owner's evening with the family, and a look on Windows.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           216
         ],
-        "details": "Owner idea 2026-12-21 (JD), added to the backlog as a follow-up to #216 (Live Photo motion through the video player). Off by default; a setting such as \"Play Live Photos in slideshows\" (US English, sentence case), in Settings and both shells. Design notes: with #216 an engaged Live Photo session already suspends slideshow advance until revert (plan section 4.2, the slideshow row), so the slideshow starts the motion on landing, waits for the revert, then counts its normal dwell (or advances at revert; decide with the owner). Use #216's prepared session (plan 4.3) so the motion starts without a decode wait; sound follows the existing mute setting; respect hold-to-blaze and readiness gating like any slide; a failed motion falls back to the still's normal dwell, silently. Plan: .taskmaster/docs/live-photo-video-route-plan.md (section 'Later'). || 2026-12-21 (owner): decided. The motion plays first, then the slide time counts from the return to the still, so the motion adds to the slide time. One on/off setting, no timing option: a very fast slideshow (0.2 s) turns it off. The toggle goes in General > Navigation under Slideshow interval (Mac: the same Navigation section), since Settings has no Live Photo section and this is slideshow behaviour. Sound follows the mute setting; the next slide's motion is prepared during the current slide; a clip that can't play gets the normal slide time with no toast.",
+        "details": "Owner idea 2026-12-21 (JD), added to the backlog as a follow-up to #216 (Live Photo motion through the video player). Off by default; a setting such as \"Play Live Photos in slideshows\" (US English, sentence case), in Settings and both shells. Design notes: with #216 an engaged Live Photo session already suspends slideshow advance until revert (plan section 4.2, the slideshow row), so the slideshow starts the motion on landing, waits for the revert, then counts its normal dwell (or advances at revert; decide with the owner). Use #216's prepared session (plan 4.3) so the motion starts without a decode wait; sound follows the existing mute setting; respect hold-to-blaze and readiness gating like any slide; a failed motion falls back to the still's normal dwell, silently. Plan: .taskmaster/docs/live-photo-video-route-plan.md (section 'Later'). || 2026-12-21 (owner): decided. The motion plays first, then the slide time counts from the return to the still, so the motion adds to the slide time. One on/off setting, no timing option: a very fast slideshow (0.2 s) turns it off. The toggle goes in General > Navigation under Slideshow interval (Mac: the same Navigation section), since Settings has no Live Photo section and this is slideshow behaviour. Sound follows the mute setting; the next slide's motion is prepared during the current slide; a clip that can't play gets the normal slide time with no toast. Shipped in 0.10.0 (2026-12-24, bb914ff0).",
         "testStrategy": "Core unit tests on the slideshow tick: lands on a Live Photo, motion plays, advance waits for revert; still-only photos unchanged; failure falls back to dwell; setting off = today's behaviour. On-screen check on Windows with a folder of mixed stills and Live Photos.",
         "subtasks": [],
         "updatedAt": "2026-12-21T18:28:13.000Z"
@@ -2345,7 +2357,7 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "details": "The scripts are in .taskmaster/local/release-0.9.0 on the release Mac: win-feed.py (checks hashes and the delta's base, and trims the manifest to files that are on the server), publish-win.sh (hidden staging folder, verify, manifest last) and two Linux update tests. Move them into scripts/ without the hardcoded version and paths. Also fix scripts/test-sparkle-update.sh, which quits any running Blaze and needs clicks: the silent update can be tested on the clean macOS VM. update-site-version.sh should drop older versions whose files return 404. 0.9.1 reused all of it with the version numbers changed, plus mac-old.sh for the Mac update test: see .taskmaster/local/release-0.9.1.",
+        "details": "The scripts are in .taskmaster/local/release-0.9.0 on the release Mac: win-feed.py (checks hashes and the delta's base, and trims the manifest to files that are on the server), publish-win.sh (hidden staging folder, verify, manifest last) and two Linux update tests. Move them into scripts/ without the hardcoded version and paths. Also fix scripts/test-sparkle-update.sh, which quits any running Blaze and needs clicks: the silent update can be tested on the clean macOS VM. update-site-version.sh should drop older versions whose files return 404. 0.9.1 reused all of it with the version numbers changed, plus mac-old.sh for the Mac update test: see .taskmaster/local/release-0.9.1. 0.10.0 reused them again (.taskmaster/local/release-0.10.0), made from the previous folder with sed. All four platforms went out from the release Mac in one command.",
         "testStrategy": "Rehearse with a scratch feed folder.",
         "subtasks": [],
         "updatedAt": "2026-12-22T01:45:00.000Z"
@@ -2690,10 +2702,11 @@
         "id": 261,
         "title": "A Live Photo flashes black when it starts to play",
         "description": "The owner, 2026-12-23, in the Photos library: P on a Live Photo shows a black flash before the motion. Not noticed before, and perhaps only in the library. From the code, untested: the library's motion plays in an AVPlayerLayer inside an opaque container (MetalCanvas.attachVideoLayer), while a Live Photo in a folder plays through Blaze's own session, which keeps the still up until the first frame. To check: a Live Photo in a folder, one in the library, and an ordinary video in the library. The still should stay until a frame is really on screen, both when it starts and when it turns back into the photo. || FIXED 2026-12-23, waiting for the owner's look: Core Animation faded the video in over 0.25 s (seen on the test Mac as a CATransition), while its black backing was there at once. MetalCanvas.revealVideoLayer now shows both in one step, without the fade. It was every video in AVPlayer or the sample-buffer layer, not only Live Photos in the library. A Live Photo in a folder plays through Blaze's own session and never had it.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 262,
@@ -2753,10 +2766,11 @@
         "id": 268,
         "title": "The date while blazing through a photo library",
         "description": "The owner's idea, 2026-12-23, still open: while someone moves very fast, show the date of the photos going by, in place of the info line (or above it) and with its alignment. Year, month and day keep fixed positions and the digits a fixed width, so the year and month stay legible at any speed. Today the info line stays up while blazing, but its text changes width and it's centered, so it jitters. More for a photo library than for a folder of downloads. Rowan's suggestion: in place of the info line, only while a key is held (or a slideshow is very fast), gone about a second after letting go, so nothing is added to the screen at rest; year and month large, the day quieter, no time of day; on by default in lists sorted by date, with one switch in Settings, and not tied to I. The owner has a moving mockup of two versions and chooses. It must cost nothing on the blaze path: measure frames with and without it. || CHOSEN 2026-12-23: ISO 8601 (\"2019-08-24 14:05\") on one line, so that year, month and day stay in place (a three-letter month would do too, they said, and several lines would be cluttered). While a key is held, a slideshow rushes by, or four photos in a second come from tapping; gone a second later. In the info line's place, in Photos libraries sorted by date, with a switch in Settings (Show dates while moving fast). || Measured on the test Mac (60 Hz, 2,000 photos, key held 5 s at full speed): 318 and 340 frames with the dates, 313 and 315 without, and the same processor time. Not yet at 120 Hz on a real display. || Its looks are for a later version: #273. On a real library at 60 Hz (Giz, 2026-12-23, release build of 5f0f2c04, seven holds, some 2,500 photos): 60.0 photos a second at full speed and no gap over 25 ms. Looking up where a photo was taken, the first time for each: p50 10 µs, p95 25, p99 73, max 351. LEFT here: a look on a 120 Hz screen, which neither Mac nor test Mac has had so far (by those numbers the lookup is no problem there), and with the info line on the right. || THE OWNER, 2026-12-24: \"When I'm paging through photos, I find the little date display that pops up kind of annoying\", so only when \"going extremely fast like showing more than 7 photos a second or something like that\". Now it takes more than 7 a second, going by the photos shown and not by the key, for about half a second. It stays down to 5 a second. The numbers are at the top of `Passing` in dates.rs, for all three systems.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 269,
@@ -2798,23 +2812,25 @@
         "id": 273,
         "title": "The date while blazing: a nicer look, and a format of one's own",
         "description": "For a later version (the owner, 2026-12-23). They like the ISO format of the dates that go by (#268), but a lot of people might find it rather ugly. How they might do it: the time of day in a smaller font on the next line, and a date format people can specify themselves (\"the super nerd option\"). Whatever it becomes, year, month and day keep their places while the digits change, so a format with full month names or without leading zeros needs a fixed width for each part. To decide then: whether the same format goes for the dates under the thumbnails. A mockup first. || BUILT the same day after all, as the owner decided on a list in place of the switch: Off, System format (the default, with the system's order, marks and 12 or 24 hours), 2019-08-24, Aug 24, 2019 and 24 Aug 2019. The time is in a smaller font underneath in all of them. Every part has a fixed width (a test measures all months, days and hours in the real font). 08/24/2019 and 24/08/2019 only come from the system, because nobody can tell which is which otherwise. No format to type in: the system's own can be changed in System Settings, and Blaze follows it. Measured on the test Mac: the same photos per second as without, and 0.2 s more processor time in a five-second hold. LEFT: the owner's look at it. The dates under the thumbnails stay 2019-08-24 14:05. || The setting moved to Navigation, under Hold delay (the owner's idea, 2026-12-23), because it belongs to blazing.",
-        "status": "review",
+        "status": "done",
         "priority": "low",
         "dependencies": [
           268
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 274,
         "title": "The dates going by in ordinary folders too",
         "description": "The owner's idea, 2026-12-23: the date while moving fast (#268, #273) might be nice in folders as well, with the file's modification date in many cases, because not every file says when it was taken. What there is to go on: a folder's list has no dates today, but a photo's whole file is read to prepare it, so its EXIF date can be picked up then for next to nothing, and it doesn't have to wait for Sort By (#243), which needs every date before it can sort. The file's date is one more question to the disk per file, on a worker, and slower on a network drive. Rowan's suggestions: the date taken where there is one; otherwise the modification date, but labelled as such on the small line (\"Modified 14:05\"), because a download or an edit makes it say today; no zone conversion for EXIF, which is the camera's own clock (#270). Open: whether it shows in name order, where dates can jump about, or only when the dates run in order. On Windows and Linux it needs its own pill in egui. When it works in folders, the line under the setting goes. || DECIDED by the owner the same day: EXIF first, then the modification date, and build it now. \"Modified\" isn't written beside it: they weren't sure it's needed, it's soon obvious, and it would come and go between photos. BUILT on the Mac 2026-12-23: the date travels with the decoded picture (`DecodedImage::taken`, `date_taken.rs`), read from bytes that are read anyway (half of real JPEG and HEIC files within 11 to 42 µs). The file's date is asked for on the worker, never on the main thread. A photo without any date (in an archive, say) leaves the place empty instead of making it flicker. It shows in every folder, in name order too, to see how that feels. BUILT for Windows and Linux 2026-12-23 (Ember): the pill in egui (`panels_ui/date_pill.rs`), the setting under Hold delay, and the patterns read in `blaze-app-core/src/passing_date.rs`, which reads Windows' short date and time as well as the Mac's. Linux's system format is 2019-08-24 with 24 hours. Holding a key costs no frames with the dates on (measured on Gremlin, see the commit). LEFT: Canon CR3 dates, film dates from the container, and a look at the Windows pill on a real screen. || Windows and Linux have it since e6a1622c (Ember). THE OWNER IS THINKING ABOUT IT (2026-12-23): in a downloads folder the dates are okay, but not all that relevant, so are they useful there? Don't change it until they decide. One option: only the date a photo was taken, never the file's.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           273
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 275,
@@ -2851,7 +2867,7 @@
         "id": 278,
         "title": "Photos library: what the review of December 23 found",
         "description": "Three independent reviews before the first release (Codex, gpt-6.3-astra): changing the library (C), showing it (V), and what a release lacks (R). Each is checked against the code first, and gets a test where one is possible. R4 is the same as V7. The bugs of C and V have tests that fail without the fix, apart from what only PhotoKit does (C7, V3's last look at the disk, V10).",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           88,
@@ -3074,7 +3090,8 @@
             "description": "",
             "status": "done"
           }
-        ]
+        ],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 279,
@@ -3091,76 +3108,83 @@
         "id": 280,
         "title": "Apple Photos: say that a photo is a burst (Mac)",
         "description": "The owner, 2026-12-24: \"I think we just show one image for those, and not like, all 30 from the burst, right?\" Right, and nothing in Blaze says so. Deleting that one deletes the whole burst (measured, see the plan), and only macOS's question gives the number. IDEAS: \"Burst of 30\" in Details and a small mark on the thumbnail, and \"Deleted a burst of 30\" afterwards. PhotoKit: representsBurst, burstIdentifier, and includeAllBurstAssets for the number. The owner sees a mockup first. Looking through a burst's photos and keeping the best would be a feature of its own. DECIDED 2026-12-24: the owner chose B, the mark with the number, and noted that Apple has pushed bursts into the background, so it stays small. BUILT the same day: the number on the thumbnail, \"Burst of 30\" in Details, and the number in the message after deleting. Tried on the test Mac with a made-up burst of five. Not tried: real bursts from an iPhone, and one in which someone has picked favorites. Looking through a burst is #289.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           88
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 281,
         "title": "Apple Photos: animated images play (Mac)",
         "description": "The owner, 2026-12-24: \"animated images (other than live photos) like gifs don't play in Blaze from a Photos Library\", and P does nothing. The cause: what the file says about it came after the small preview had filled in the photo's facts, and was dropped. Fixed: PHAsset's playbackStyle makes it LibraryKind::Animated, so the hint and P know at once. A file on this Mac is fetched when someone rests on the photo, one in iCloud when they press P. || Tried by the owner on their own library, 2026-12-24: it works, also with one that was only in iCloud. But Photos calls every GIF animated, also one with a single frame, and Blaze said \"Can't play this animation\". Now the file has the last word (LibraryFetch.moves): one frame is a still, without a hint, and its rotation can be saved. The hint waits up to half a second for a file that's on this Mac. The same for an APNG or WebP with one frame, anywhere.",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           88
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 282,
         "title": "Copy an animated image whole, not one frame",
         "description": "The owner, 2026-12-24: \"if we copy an animated gif we probably want to copy all of it, not just one frame. I think if we didn't want that, we should export it.\" IDEA: the file's own data on the pasteboard, with today's still beside it for apps that can't take a GIF. TO DECIDE: WebP, APNG and HEIF too, and whether the camera data in those has to go first (Copy leaves it out today, and there's a question about it). TO TRY: which one Messages, Mail, Notes, browsers, and on Windows Outlook and Teams pick. In a Photos library the original has to be here first (Errand::Copy does that already). ALSO CHECK that Export saves the frame on screen of a paused animation. Videos and Live Photos stay as they are. || BUILT FOR THE MAC 2026-12-24, in folders, archives and the Photos library: GIF and animated PNG, still or playing, first on the pasteboard and with the frame on screen after it (blaze-decode's animation_share.rs, frame_capture.rs). Tried on macOS 15.8 with a text view, which Mail, Notes and TextEdit use, and with a web page: both take the whole animation. With the picture first, a web page gets a still. Comments and camera data are left out, so there's no question afterwards. Turned: only the frame, as before, because the file can't say it's turned. WebP: neither took one, so it copies the frame. Export does save the frame on screen. LEFT: Windows, where the registered format \"GIF\" and a virtual file (FileContents) are the candidates, to be tried in Word, Outlook, Teams and a browser. No file on disk for it. And on the Mac a look in Messages, Slack and Chrome. || EMBER (Windows x64) 2026-12-24: taking the Windows side: trying the \"GIF\" clipboard format and a virtual file in Word, Outlook, Teams and a browser, then setting CAN_COPY_ANIMATION for Windows. Files: blaze-app clipboard code, frame_capture.rs's flag. || BUILT FOR WINDOWS 2026-12-24 (Ember): a GIF goes as the registered \"GIF\" format after the picture (CF_DIBV5). Tried on Gremlin, Word by COM and Edge with a throwaway profile: Word pastes all 24 frames, from a folder, playing or paused, and from a zip; Edge pastes the still as before. Turned: the frame. JPEG: as before. An animated PNG copies the frame on Windows (no format other apps know). Chromium takes neither \"GIF\" nor a virtual file. It does take the whole GIF from HTML with the GIF inline, and from CF_HDROP as a file, so Teams and the new Outlook would need one of those. Not done: HTML could change what HTML-first apps paste, and CF_HDROP needs a file with its camera data. Word also took the GIF from HTML. Teams and Outlook not tried (accounts). Rowan, 2026-12-24: LEFT only looks by a person: Teams and the new Outlook (owner-manual-checks 33), and Messages, Slack and Chrome on the Mac.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 283,
         "title": "Say that photos are selected, and lead to them",
         "description": "The owner, 2026-12-24: \"add an affordance making it easy to get to the selected images\", in folders too. With the Thumbnails panel closed nothing says so once someone is on a photo that isn't selected. THE OWNER'S DIRECTION: a small \"12 selected\" near the place of the checkmark, only while the Selected view isn't open. A click opens Thumbnails there. Something to clear the selection, and as it could be taken for closing the message, probably with a question first. It adds to the clutter, so it has to be small, and a mockup comes first. IDEAS to weigh: ask only from five on, as when quitting, or let Undo bring a cleared selection back; only the number while moving fast. || DECIDED 2026-12-24 with a mockup: variant A, a check and the number. Under the pointer it says \"12 selected\" and has an X. The X deselects at once, without a question, and Undo brings the selection back (the owner: \"a nice touch\"). || BUILT 2026-12-24 for all three (`selection_count_here`, SelectionCount in SelectionViews.swift, `count` in panels_ui/selection.rs). The X is on the left, unlike in the mockup: the pill sits in the right corner and grows to the left, so there it would have turned up right under the pointer. Deselect All is an entry for Undo now, also from the menu and the key. On the Mac the message has Undo to click, elsewhere it names the key. It's gone with Tab, in a slideshow and while photos race by. Tried on the test Mac. Left: a look on Windows. CHANGED 2026-12-24 on the owner's word: the big check has the corner and never moves, and the count stands to its left, or in the corner by itself (\"it's the big, bulky item and it should be anchored in the corner and not shift around\"). The count's own check has no color, because a blue one made the photo on screen look selected. While photos race by, the count is gone instead of invisible, since nothing depends on its place any more. CHANGED AGAIN 2026-12-24: one sign for both, chosen by the owner from a mockup, because the big check felt in the way. The count's own check takes the accent color (16 points) when the photo on screen is selected, and nothing moves. With the count away (Tab, a slideshow, the Selected view) a check of 22 points stands alone. The count stays while photos race by now, or the check would jump. TO JUDGE in the app: whether the small one is noticeable enough. AND AGAIN, the owner's idea, 2026-12-24: the circle in the count is a button for the photo on screen, empty or checked, with the circle before the number (\"it looks better to put the checkmark first, and open the x to the left of it\"). Under the pointer nothing moves: the X comes up to the left, and a label underneath says what a click does, after 0.15 seconds. After the last photo is taken out there, the count stays with a 0 until the pointer leaves. The number has room for two digits, so the circle moves only at 100 and 1,000.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           259
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 284,
         "title": "Apple Photos: Loop and Bounce repeat (Mac)",
         "description": "The owner, 2026-12-24: a photo that's set to Loop in Photos \"just plays like a normal live photo in Blaze\", and it should loop. Photos has made a finished film of it (fullSizePairedVideo, also with the way back for a Bounce, without sound), and Blaze plays that one already, once. PHAsset.playbackStyle says VideoLooping. So: repeat it without a gap until P, or until someone moves on. In a folder nothing in the exported files says Loop. Plain videos with that style: ask first. || BUILT 2026-12-24 (RepeatedFilm in LibraryFilm.swift): the film end to end for an hour, as one composition, so nothing else about the player changes. No frame is missing at the joins (33 ms, as everywhere), where AVPlayerLooper took 65 to 70. P stops and goes on, moving on ends it, and the display may sleep, as with a GIF. Tried on the test Mac with a pretend library. Left: a real one, on the MacBook Air. || The owner, 2026-12-24, on their own library: \"the loop live photo does actually loop now!\" Left: whether the join is smooth and P stops it there too. And of a Bounce: \"does seem to work as well\". PHAsset.playbackVariation (macOS 10.15) names them: 1 Loop, 2 Bounce, 3 Long Exposure. Details could say so. Only read in the header (Giz).",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           88
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 285,
         "title": "Apple Photos: New Album beside the Albums heading (Mac)",
         "description": "The owner, 2026-12-24, with a screenshot of Photos' sidebar: a + at the right end of the Albums heading, with the dialog for the name that's there already. An empty album, whatever is on screen or selected (Giz's suggestion), and the photo on screen stays. Only where the library can be changed. With a tooltip, a label for VoiceOver and a command in the menu bar. Undo removes the album. BUILT 2026-12-24 and tried with Apple's library on the test Mac: an empty album, the photo on screen and the selection stay, the list opens and scrolls to it. File > New Album… too. Undoing it brings macOS's question about deleting an album. For the owner to try.",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           258
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 286,
         "title": "A right-click menu in the side panel, with Rename for albums (Mac)",
         "description": "Approved by the owner, 2026-12-24 (\"that list looks right\"). An album someone made: Rename…, Quick Sort Key (1 to 7, with a check at the current one), New Album…. A folder on disk: Show in Finder, Copy Path, Quick Sort Key (1 to 7). All Photos, Favorites and media types have none of the album items, and no empty menu. LEFT OUT for now: Delete Album (people may think it deletes the photos, and Undo would have to rebuild it), and renaming or deleting folders on disk. Rename uses the New Album dialog with the old name in it, and Undo brings that back. TO CHECK: PhotoKit has a permission of its own for renaming; no empty names; two albums may share one. Also a command in the menu bar for the open album. Windows and Linux: the folder part could follow in egui. BUILT 2026-12-24 for the Mac, tried on the test Mac with Apple's library and with folders. A key that has another folder or album says so, and choosing the checked one takes it away. File > Rename Album… for the open album. LEFT: the folder part for Windows and Linux in egui. || EMBER (Windows x64) 2026-12-24: taking the folder part for Windows, and Linux if it comes along: a right-click menu on a folder row in the Folders panel (Show in Explorer, Copy Path, Quick Sort Key 1 to 7). Files: blaze-app panels_ui / menu.rs / main.rs, and a small core helper if needed. || BUILT FOR WINDOWS 2026-12-24 (Ember): the folder menu on a folder row, the whole row, none on an archive or the up row; native, like the photo's. Tried on Gremlin by posted messages. Also fixed: an & in a folder's name in the Quick Sort menus, and a click on a panel right after a native menu closes (winit sends no move to the same spot). LEFT: Linux (no native popup in that shell), and a look with a real mouse at 100/150%.",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           285
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 287,
@@ -3177,23 +3201,25 @@
         "id": 288,
         "title": "Apple Photos: the first Save Rotation of a photo takes a few seconds (Mac)",
         "description": "The owner, 2026-12-24: \"It's slow the first time you save a particular photo, but you can save it again later much more quickly.\" Not on every one. Probably the original coming from iCloud first, not proven. TO DO: times for the wait for Photos' editing input, drawing and saving under PB_TRACE, a first and a second save on the test Mac, and then the owner's own. Resting on a photo brings its original anyway, so a save soon after arriving would be the slow one. 2026-12-24: PB_PERF=1 prints the wait for the original, drawing and Photos' own time. On the test Mac, with everything on the disk, a 24-megapixel Live Photo takes 0.6 to 0.85 s, the first time like the next. So it's most likely iCloud. NEXT: the owner's numbers. If it is, bring what Photos needs as soon as someone rotates. LATER THAT DAY: the owner finds it consistently fast now. Seven saves in the owner's library took 41 to 217 ms, all with the original on the Mac already. No slow one was timed, so the slow ones of the morning aren't explained; a download from iCloud stays the likeliest reason. PB_PERF=1 also prints how long looking the photo up takes, and the whole time from the command to the message. LEFT: the lines of a slow save, if one turns up. Nobody needs to look for one. LIKELY FOUND 2026-12-24: resting on a Live Photo brings its picture and not its film, so saving had to wait for that (Giz's and the owner's idea). The film now comes with the first turn, and \"Saving rotation…\" stays until it's done. AND A BUG: while a save was on its way, a second one of the same photo was refused without a word, because the menu item was greyed out. It waits in line now. The owner: \"the second time I try to rotate it, it refuses to save it again.\" TO CHECK on Gizmo with a Live Photo that's only in iCloud. Giz, 2026-12-24, on the owner's MacBook Air with 7303255d: four saves of Live Photos took 171 to 1,027 ms, and saving twice works. Drawing was the largest part (0 to 667 ms), the original took 75 to 93 ms. A Live Photo that's only in iCloud is still untried.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           258
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 289,
         "title": "Apple Photos: look through the photos of a burst (Mac)",
         "description": "The owner, 2026-12-24: \"We can probably work on viewing them all later if that's even possible. But it's not something I would prioritize.\" It's possible: PhotoKit gives all photos of a burst by its name (`fetchAssetsWithBurstIdentifier` with `includeAllBurstAssets`). Open: how someone gets in and out (a burst as a place of its own, like an album?), and whether to choose the best one there. DECIDED later that day by the owner: P and Enter open a burst and people scroll through it. BUILT: the same picture stays on screen, P or Enclosing Folder leads back, and inside every photo can be marked, added, rotated, exported or deleted by itself. Tried with Apple's library on the test Mac. LEFT: real bursts on Gizmo, first only by looking. Choosing another photo to stand for the burst isn't possible: PhotoKit only lets apps read that. LATER 2026-12-24: most of the owner's bursts have photos picked by hand (Giz). Photos treats those differently: deleting a picked one only unpicks it the first time, and deleting the burst keeps the picked ones. Blaze now looks what really went and says so. DECIDED 2026-12-24 by the owner: it stays as it is, \"we just treat it like entering a folder or a zip\". Only the photo with the number opens the burst, not the picked ones beside it, and there's no second strip.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           280
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 290,
@@ -3210,23 +3236,25 @@
         "id": 291,
         "title": "Photos library: oldest first, opening at the newest, and a word at the ends",
         "description": "The owner, 2026-12-24, after someone who tried it found it odd that Space goes back through the collection: \"maybe we should just make it go forwards and make backspace go back. However, I think we need some affordance to show that you wrapped around.\" Then \"yes to both, tell Rowan to build it\", to the one mark for selected photos (#283) and to this order. BUILT: All Photos, Favorites and the media types go from oldest to newest and open at the newest. Next and Previous go round at the ends at once and a message says so afterwards (`ends.rs`), in a list by date with the key for the way back. It stopped there first at the beginning, and the owner didn't want that: \"don't prevent the key from doing its job\". After a photo is deleted in the library, the next one is in the direction someone was going. The list has its full length from the start (`Opening`), so nothing moves when the rest comes, and the counter is right at once. Tried on the test Mac (15.8). LEFT: the owner's look on the MacBook Air, opening times there before and after (Giz), and a look at the folder message on Windows.",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           88
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 292,
         "title": "Slideshow button: show how far the slide is",
         "description": "The owner, 2026-12-24: \"some kind of progress indicator on slideshows might be nice\", in the toolbar button only. From three mock-ups they chose the blue filling up from the left, \"without some horrible custom thing you're fighting the OS to maintain forever\"; a thin bar inside the button's lower edge is the fallback, also for one macOS version alone. The two blues close together: \"it shouldn't look switched off when it's on\". For a video it shows how far the video is. Paused, it stands still. Not below 2 s a slide. No layout shift, and no redraws while the toolbar is hidden. Giz tried it on macOS 27.2.1: two more NSButtons of the same kind over the real one, the upper one with a rectangular mask, so all drawing stays with macOS. Check 15.8, light mode and Increase Contrast. || BUILT 2026-12-24 on all systems, with the filling button everywhere. Mac: SlideshowButton.swift, the copies take the size the toolbar gives the real button (.large on 15.8, seen there in light and dark; .extraLarge on 26 and later as Giz found). Windows and Linux: a darker accent color for the rest, in steps of 2 px, seen in pictures from Linux. The core says how far a slide is only when that changes other than by the time that passes (slide_progress, CoreEffect::SlideProgress). THE OWNER on macOS 27.2.1, 2026-12-24: \"The slideshow progress bar is fantastic. I'm really happy with that - perfect.\" Nothing in full screen, by the owner's word (\"let's call that a feature for now\"): don't build one there. STILL TO LOOK AT: a Windows screen.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           217
         ],
-        "subtasks": []
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
       },
       {
         "id": 293,
@@ -3256,8 +3284,8 @@
         "id": 295,
         "title": "Describe and Ask in the Photos library, on photos and videos",
         "description": "D and Ask work in the Apple Photos library with the same settings as for folders, without downloading originals for it.",
-        "details": "JD, 2026-12-24: \"I never decided to leave that out on purpose. We should implement that. The whole point of that feature is that you have control over how it works and only send it where you want.\" And, about videos: \"Presumably this should be able to work on video the same way that it does elsewhere in Blaze?\" For 0.10. Photos use Photos' screen-sized picture, videos the frame on screen from Apple's player. Notes: the Handoff in photos-library-plan.md.\n\nStill open: a setting for automatic descriptions in the library (off until then, whatever the folder setting says; mockup first), and copying a library video's frame the same way.",
-        "status": "review",
+        "details": "JD, 2026-12-24: \"I never decided to leave that out on purpose. We should implement that. The whole point of that feature is that you have control over how it works and only send it where you want.\" And, about videos: \"Presumably this should be able to work on video the same way that it does elsewhere in Blaze?\" For 0.10. Photos use Photos' screen-sized picture, videos the frame on screen from Apple's player. Notes: the Handoff in photos-library-plan.md.\n\nStill open: a setting for automatic descriptions in the library (off until then, whatever the folder setting says; mockup first), and copying a library video's frame the same way. Shipped in 0.10.0 (2026-12-24, bb914ff0).",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           88
@@ -3268,8 +3296,8 @@
         "id": 296,
         "title": "Show that Apple's on-device model is still downloading, and go on when it's ready (Mac)",
         "description": "While macOS downloads Apple's model, Settings > AI and the Describe panel show a spinner and a way to the progress in System Settings, and a description that was asked for starts by itself once the model is ready.",
-        "details": "JD, 2026-12-24, on a fresh Mac: \"We should try to show some kind of progress indicator for that, if that's possible. In the description pane as well...\"\n\nThere's no percentage for apps: FoundationModels (SDK of Xcode 27.3) has only SystemLanguageModel.availability, with .unavailable(.modelNotReady), and Apple's sample says that this can have other reasons than a download. So a spinner, not a bar. The class is Observable, so nobody has to poll. By users' reports, System Settings > Apple Intelligence & Siri shows a percentage; the deep link to that pane is still to be checked.\n\nSettings: spinner, \"macOS is still downloading Apple's on-device model.\", button Show Progress…. The line changes by itself. Describe: after D or Ask, a waiting state in place of the error, which starts the description when the model is ready and the same photo is still on screen. Moving on calls it off. Auto keeps falling back to the model server when one is set up. Mockup shown to JD on 2026-12-24; not built until JD says yes.\n\nJD, the same evening: the model was never going to come, because Siri was set to English (United States) and the Mac to English (Canada). \"It would behoove us to get some useful diagnostic information here and actually indicate that the system is eligible or not.\" The words are done for 0.10 (OnDeviceReadiness.swift). Consequence for the rest: a spinner only when no reason is known. With one, show the reason and a button to System Settings > Siri (com.apple.Siri-Settings.extension), and no spinner. The mockup still has to be changed for that.\n\nBuilt the same night for 0.10, after JD's yes (\"Otherwise it just looks permanently broken.\"): AppCore::describe_wait and tick_model_wait (every 3 s; asking takes about 0.2 ms), HostDescriber::coming, DescribeBody::Waiting, OnDeviceReadiness.coming. A link in the text took the place of a button. Tried on macOS 27.3.1 with a stand-in for Apple's model, which can't run in a virtual Mac: the reason, the download, the answer and the link in the panel. The spinner in Settings hasn't been seen there: Swift calls the describer directly, past the stand-in.",
-        "status": "review",
+        "details": "JD, 2026-12-24, on a fresh Mac: \"We should try to show some kind of progress indicator for that, if that's possible. In the description pane as well...\"\n\nThere's no percentage for apps: FoundationModels (SDK of Xcode 27.3) has only SystemLanguageModel.availability, with .unavailable(.modelNotReady), and Apple's sample says that this can have other reasons than a download. So a spinner, not a bar. The class is Observable, so nobody has to poll. By users' reports, System Settings > Apple Intelligence & Siri shows a percentage; the deep link to that pane is still to be checked.\n\nSettings: spinner, \"macOS is still downloading Apple's on-device model.\", button Show Progress…. The line changes by itself. Describe: after D or Ask, a waiting state in place of the error, which starts the description when the model is ready and the same photo is still on screen. Moving on calls it off. Auto keeps falling back to the model server when one is set up. Mockup shown to JD on 2026-12-24; not built until JD says yes.\n\nJD, the same evening: the model was never going to come, because Siri was set to English (United States) and the Mac to English (Canada). \"It would behoove us to get some useful diagnostic information here and actually indicate that the system is eligible or not.\" The words are done for 0.10 (OnDeviceReadiness.swift). Consequence for the rest: a spinner only when no reason is known. With one, show the reason and a button to System Settings > Siri (com.apple.Siri-Settings.extension), and no spinner. The mockup still has to be changed for that.\n\nBuilt the same night for 0.10, after JD's yes (\"Otherwise it just looks permanently broken.\"): AppCore::describe_wait and tick_model_wait (every 3 s; asking takes about 0.2 ms), HostDescriber::coming, DescribeBody::Waiting, OnDeviceReadiness.coming. A link in the text took the place of a button. Tried on macOS 27.3.1 with a stand-in for Apple's model, which can't run in a virtual Mac: the reason, the download, the answer and the link in the panel. The spinner in Settings hasn't been seen there: Swift calls the describer directly, past the stand-in. Shipped in 0.10.0 (2026-12-24, bb914ff0).",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []

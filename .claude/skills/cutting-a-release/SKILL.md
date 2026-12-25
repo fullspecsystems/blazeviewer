@@ -204,6 +204,15 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
   full package has to be there before the manifest.
 - **Guides and pictures go in the same publish.** Tell the docs team when the release commit is
   made. They need the signed build for pictures and can finish while the packages build.
+- **What took the time on 0.10.0 (2026-12-24, about an hour from the go to live).** The ARM64 suites
+  compile for 20 minutes and more in the VM, so start them on the candidate before the release
+  commit, and don't repeat them when only the version and the changelog changed. The x64 machine
+  needs the owner's confirmation in its own session, and so does the site push: ask for both along
+  with the go. If the share with the x64 files isn't mounted on the release Mac, the ARM64 VM can
+  copy them over.
+- **A fresh Mac download needs a person's way of opening it.** `open` from `prlctl exec` is refused
+  for a quarantined app, and Spotlight with injected keys works. On macOS 27 the question about the
+  photo library takes only the mouse, so try the library with the signed build on the macOS 15 VM.
 - **Check the native libraries for security fixes** as well as Cargo.lock: libheif, libde265,
   dav1d and FFmpeg don't show up in a RustSec or OSV check of the lock file.
 

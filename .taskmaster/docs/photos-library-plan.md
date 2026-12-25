@@ -650,3 +650,9 @@ from these tests, not from the code.
   - Tried with PhotoKit on macOS 15.8 and a stand-in model server: a photo, a turned one, a Live Photo, a video before
     playing, paused, playing and at its end. Apple's own model described the pictures from there, on macOS 27.2. **Not
     tried: a photo that's only in iCloud.**
+- 2026-12-24, night (Rowan): **the library shipped in 0.10.0** (tag `v0.10.0`, bb914ff0), with Describe
+  and Ask. The notarized build was tried on macOS 15.8 with the real Photos: opening, a video described,
+  selecting. On macOS 27.3.1 a fresh download opens, and the public 0.9.1 updates itself. Not tried by
+  anyone: saving a rotation of a Live Photo that's only in iCloud, and recovering a deleted photo (#168).
+  Next: search, shared albums, copying and exporting videos, a setting for automatic descriptions
+  (mockup first), and the clock where a photo was taken (#270).
