@@ -31,10 +31,10 @@ The largest news of the next release. It needs a guide of its own.
 - Guides: a new one for audio, plus Video (the settings tab), Shortcuts, Folders (View ▸ Show), Quick Sort, Archives and the list
   of formats. Screenshots affected: Settings ▸ Video, and the open View ▸ Show submenu.
 
-**Unreleased · Rowan · View ▸ Show (Mac now, Windows and Linux with Ember's next change)**
+**Unreleased · Rowan and Ember · View ▸ Show (all platforms)**
 
-- A new submenu, **View ▸ Show**, says what a folder shows besides photos and videos. For now that's
-  **Archives**. The Mac had no such switch before. On Windows and Linux it was View ▸ Show Archives.
+- A new submenu, **View ▸ Show**, says what a folder shows besides photos and videos: **Archives** and **Audio Files**. The Mac had
+  no switch for archives before. On Windows and Linux it was View ▸ Show Archives.
 - Guides: Archives, Folders, and the menu names in Shortcuts. No screenshot shows the open View menu.
 
 **Unreleased · Ember · Wider key fields in Settings ▸ Shortcuts (Windows, Linux)**
