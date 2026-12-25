@@ -140,6 +140,8 @@ pub struct Wave {
     pub form: Waveform,
     /// Frames in the whole song, as far as is known.
     pub total: u64,
+    /// Of them in a second.
+    pub rate: u32,
     /// The song's length, once all of it has been read. What a file says about itself can be a guess.
     pub length: Option<Duration>,
     /// Only when it's wanted: it's half as much work again.
@@ -339,6 +341,7 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration, spectrogram: boo
     let mut wave = Wave {
         form: Waveform::new(song.channels()),
         total: (length.as_secs_f64() * f64::from(song.rate())) as u64,
+        rate: song.rate(),
         length: None,
         spectrogram: None,
     };

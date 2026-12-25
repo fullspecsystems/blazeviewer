@@ -10,6 +10,9 @@ const SETTLED: Duration = Duration::from_millis(120);
 /// From one bar to the next, in points. Half of it is the bar.
 const PITCH: f32 = 4.0;
 
+/// How far above and below it a click still counts, in points: as far as the line for the place reaches.
+const REACH: f32 = 8.0;
+
 /// Where a shell draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaveformFrame {
@@ -100,6 +103,66 @@ impl AppCore {
             bottom: h - y - height,
             over_cover: self.song_card().is_none() && (cover.y + cover.h) / scale > y - 1.0,
         })
+    }
+
+    /// How far along the waveform the pointer is, from 0 to 1. `None` if it isn't on it. While it's
+    /// held, it may be anywhere.
+    fn waveform_under_pointer(&self) -> Option<f32> {
+        let held = self.waveform_is_held();
+        let ([x, y], frame) = self.last_cursor.zip(self.waveform_frame())?;
+        let scale = self.viewport.scale_factor.max(0.1);
+        let (w, h) = (self.viewport.width as f32, self.viewport.height as f32);
+        let along = (x - w / 2.0) / scale / frame.width + 0.5;
+        let above = (h - y) / scale - frame.bottom;
+        let on = (0.0..=1.0).contains(&along) && (-REACH..=frame.height + REACH).contains(&above);
+        (on || held).then_some(along.clamp(0.0, 1.0))
+    }
+
+    /// Whether the pointer is dragging along the waveform.
+    pub fn waveform_is_held(&self) -> bool {
+        self.audio_play.as_ref().is_some_and(|a| a.holds_waveform)
+    }
+
+    /// Whether a click would go somewhere in the song.
+    pub(super) fn waveform_cursor(&self) -> bool {
+        !self.dragging && self.waveform_under_pointer().is_some()
+    }
+
+    /// A press on the waveform goes to that place, and starts the song there if it isn't playing yet.
+    pub(super) fn waveform_press(&mut self) -> bool {
+        let Some((at, item)) = self.waveform_under_pointer().zip(self.displayed_item) else {
+            return false;
+        };
+        if self.audio_bar().is_none() {
+            let wave = self.waveform.wave((self.content_gen, item));
+            let read = |w: &crate::waveform::Wave| w.total as f64 / f64::from(w.rate.max(1));
+            let read = wave.map(|w| Duration::from_secs_f64(read(w)));
+            let length = self.song_length().or(read).unwrap_or_default();
+            self.audio_go_to(item, length.mul_f32(at));
+        } else {
+            self.audio_seek_fraction(at, false);
+        }
+        if let Some(a) = self.audio_play.as_mut() {
+            a.holds_waveform = true;
+        }
+        true
+    }
+
+    /// The pointer moved. Whether that moved the place in the song.
+    pub(super) fn waveform_drag(&mut self) -> bool {
+        let held = self.waveform_is_held();
+        let at = self.waveform_under_pointer().filter(|_| held);
+        at.is_some_and(|at| self.audio_seek_fraction(at, true))
+    }
+
+    /// The button came up. Whether it had been holding the waveform.
+    pub(super) fn waveform_release(&mut self) -> bool {
+        let held = self.audio_play.as_mut();
+        let held = held.is_some_and(|a| std::mem::take(&mut a.holds_waveform));
+        if held {
+            self.audio_drop_knob();
+        }
+        held
     }
 
     /// The card in place of a cover, for a song that has none. While it moves by, too: it came with
@@ -280,5 +343,55 @@ mod tests {
         let close = Some(Duration::from_millis(10_020));
         core.audio_track_duration(id, close);
         assert_eq!(core.audio_bar().unwrap().length, close);
+    }
+    /// A press goes there, a drag follows the pointer, and before the song plays it starts there.
+    #[test]
+    fn a_click_on_the_waveform_goes_there() {
+        let (_on, _dir, mut core) = song();
+        let now = core.now + SETTLED;
+        read(&mut core, now, false);
+        let frame = core.waveform_frame().unwrap();
+        let (w, h) = (core.viewport.width as f32, core.viewport.height as f32);
+        let to = |core: &mut AppCore, along: f32, up: f32| {
+            let x = w / 2.0 + (along - 0.5) * frame.width * 2.0;
+            let y = h - (frame.bottom + up) * 2.0;
+            core.handle(contract::CoreEvent::PointerMoved { x, y });
+        };
+        let secs = |core: &AppCore| core.audio_bar().map(|b| b.position.as_secs_f32());
+        // Beside it a press pans, as everywhere.
+        to(&mut core, 0.5, frame.height + 30.0);
+        assert!(!core.waveform_cursor());
+        core.set_dragging(true);
+        assert!(core.dragging && core.audio_bar().is_none());
+        core.set_dragging(false);
+
+        to(&mut core, 0.25, 10.0);
+        assert!(core.waveform_cursor());
+        core.set_dragging(true);
+        assert!(!core.dragging);
+        let start = core.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::StartAudio { start, .. } => Some(start.as_secs_f32()),
+            _ => None,
+        });
+        assert!((start.unwrap() - 2.5).abs() < 0.01, "{start:?}");
+        core.set_dragging(false);
+
+        let id = core.audio_bar().unwrap().session.0;
+        core.audio_track_duration(id, Some(Duration::from_secs(10)));
+        to(&mut core, 0.5, 10.0);
+        assert!(
+            (secs(&core).unwrap() - 2.5).abs() < 0.1,
+            "only a press does that"
+        );
+        core.set_dragging(true);
+        assert!((secs(&core).unwrap() - 5.0).abs() < 0.01);
+        // It follows the pointer, wherever that is.
+        to(&mut core, 0.8, 300.0);
+        assert!((secs(&core).unwrap() - 8.0).abs() < 0.01);
+        to(&mut core, 1.7, 0.0);
+        core.set_dragging(false);
+        assert!((secs(&core).unwrap() - 10.0).abs() < 0.01);
+        to(&mut core, 0.1, 10.0);
+        assert!((secs(&core).unwrap() - 10.0).abs() < 0.01, "it was let go");
     }
 }

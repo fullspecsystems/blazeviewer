@@ -2436,17 +2436,16 @@ fn waveform(
     };
     if w.over_cover {
         let offset = (min - PAD) - ctx.screen_rect().left_top();
-        sdf_panel(
+        sdf_window(
             ctx,
             p,
             base_alpha,
             "blaze_waveform",
-            Align2::LEFT_TOP,
-            offset,
-            w.height + 2.0 * PAD.y,
+            (Align2::LEFT_TOP, offset, w.height + 2.0 * PAD.y),
             PANEL_RADIUS,
             egui::Margin::symmetric(PAD.x, PAD.y),
             1.0,
+            false,
             |ui| {
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 paint(ui, rect);
@@ -2496,17 +2495,16 @@ fn song_card(
     let top = (room_top + (song.height - card_h) / 2.0).max(content.top() + EDGE);
     let top_left = egui::pos2(content.center().x - width / 2.0, top);
     let offset = top_left - ctx.screen_rect().left_top();
-    sdf_panel(
+    sdf_window(
         ctx,
         p,
         base_alpha,
         "blaze_song_card",
-        Align2::LEFT_TOP,
-        offset,
-        song.height.max(head_h),
+        (Align2::LEFT_TOP, offset, song.height.max(head_h)),
         PANEL_RADIUS,
         egui::Margin::ZERO,
         1.0,
+        false,
         |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -2895,11 +2893,33 @@ fn sdf_panel(
     fade: f32,
     content: impl FnOnce(&mut egui::Ui),
 ) {
+    let place = (anchor, offset, max_h);
+    sdf_window(
+        ctx, p, alpha, id, place, radius, margin, fade, true, content,
+    );
+}
+
+/// [`sdf_panel`], or with `takes_pointer` off, something that looks like one but is part of the picture:
+/// a song's card, or its waveform over a large cover. Clicks and the wheel go through to the canvas.
+#[allow(clippy::too_many_arguments)]
+fn sdf_window(
+    ctx: &egui::Context,
+    p: &Palette,
+    alpha: u8,
+    id: &str,
+    (anchor, offset, max_h): (Align2, egui::Vec2, f32),
+    radius: f32,
+    margin: egui::Margin,
+    fade: f32,
+    takes_pointer: bool,
+    content: impl FnOnce(&mut egui::Ui),
+) {
     let shown = egui::Window::new(id)
         .title_bar(false)
         .resizable(false)
         .collapsible(false)
         .movable(false)
+        .interactable(takes_pointer)
         .anchor(anchor, offset)
         .max_height(max_h)
         .frame(egui::Frame::none().inner_margin(margin))
@@ -5979,6 +5999,53 @@ mod tests {
         core.failed_reason
             .insert(0, blaze_app_core::engine::fail_reason(&error.into()));
         core
+    }
+
+    /// A song's card and waveform are part of the picture: a click goes to the canvas, which seeks.
+    #[test]
+    fn clicks_go_through_a_songs_card_and_waveform() {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        let p = Palette::new(true);
+        let content = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let wave = WaveformPanel {
+            width: 640.0,
+            height: 64.0,
+            bottom: 200.0,
+            over_cover: true,
+            bars: vec![0.5; 160],
+            spectrogram: None,
+            marks: vec![],
+            played: None,
+        };
+        let song = SongPanel {
+            card: blaze_decode::SongCard {
+                format: "MP3".into(),
+                title: "Song".into(),
+                artist: "Artist".into(),
+                rows: vec![("Format", "MP3".into())],
+            },
+            height: 400.0,
+            bottom: 300.0,
+        };
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(content),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                waveform(ctx, &p, 230, content, &wave);
+                song_card(ctx, &p, 230, content, &song);
+            });
+        }
+        for id in ["blaze_waveform", "blaze_song_card"] {
+            let place = ctx.memory(|m| m.area_rect(egui::Id::new(id))).expect(id);
+            assert!(place.width() > 300.0, "{id} is drawn: {place:?}");
+            // What's left is egui's own background, which the overlay never counts.
+            let there = ctx.layer_id_at(place.center());
+            let through = there.is_none_or(|l| l.order == egui::Order::Background);
+            assert!(through, "{id}: {there:?}");
+        }
     }
 
     /// Lay `frame` out with `events`: whether it asked for the `P` action, and where its card is.

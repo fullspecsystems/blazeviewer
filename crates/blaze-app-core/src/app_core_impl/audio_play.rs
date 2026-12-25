@@ -41,6 +41,8 @@ pub struct ActiveAudio {
     /// Where the bar's knob is while it's dragged. The track plays on until it's let go: a new start
     /// for every move would only make noise.
     knob: Option<Duration>,
+    /// It's dragged on the waveform, not on the bar.
+    pub(super) holds_waveform: bool,
     /// Whether it was said that it ended early.
     told_early: bool,
 }
@@ -154,6 +156,7 @@ impl AppCore {
             session,
             epoch: self.now,
             knob: None,
+            holds_waveform: false,
             told_early: false,
         });
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done

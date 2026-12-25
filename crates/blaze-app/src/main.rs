@@ -5015,7 +5015,8 @@ impl ApplicationHandler for App {
                 ..
             } = &event
             {
-                if self.core.dragging || self.core.pdf_text.selecting {
+                let holds = self.core.pdf_text.selecting || self.core.waveform_is_held();
+                if self.core.dragging || holds {
                     self.core.set_dragging(false);
                 }
             }

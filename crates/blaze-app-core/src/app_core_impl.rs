@@ -993,6 +993,7 @@ impl AppCore {
                 self.dragging = false;
                 // A text selection's drag too: its button-up may never come.
                 self.pdf_text_release();
+                self.waveform_release();
                 // A glide is a gesture still in flight; losing focus ends it like a drag.
                 self.cancel_pan_inertia();
                 self.cancel_zoom_inertia();
@@ -1013,6 +1014,7 @@ impl AppCore {
                     }
                 }
                 self.last_cursor = Some(p);
+                self.waveform_drag();
                 self.pdf_text_pointer_moved(x, y);
                 self.update_tree_hover();
                 self.refresh_cursor();

@@ -1352,3 +1352,9 @@ measurements, §12's missing fixtures.
 - **Fuzzed again** with the MP4 pictures in the seeds, 114 million files over 27 minutes: nothing found.
 - **The Mac player goes on after the output changes** (`reprimeAudio`), code it has from films. Nobody has
   tried it with a song: plug headphones in while one plays.
+- **A click on the waveform goes there**, and dragging follows the pointer. Before the song plays, it starts
+  there. All of it is in the core (`waveform_press` and what follows it, called by `set_dragging`), where the
+  canvas's button already arrives, so the shells have nothing to do for it. The spectrogram works the same way.
+  Tried with a mouse in the Linux desktop container. On the Mac and on Windows only the tests ran.
+- On Windows and Linux a song's card, and the waveform over a large cover, no longer keep clicks and the
+  wheel from the canvas (`sdf_window`).

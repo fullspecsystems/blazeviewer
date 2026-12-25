@@ -96,6 +96,7 @@ impl AppCore {
             || self.displayed_item.is_none()
             || self.dragging
             || self.pdf_text.selecting
+            || self.waveform_is_held()
             || self.dialog_open
             || self.help_panel_visible()
             || self.export_mode_active()
@@ -127,7 +128,7 @@ impl AppCore {
             .is_some_and(|[x, y]| self.folder_tree_hit(x, y).is_some());
         let kind = if self.dragging {
             contract::CursorKind::Grabbing
-        } else if over_button {
+        } else if over_button || self.waveform_cursor() {
             contract::CursorKind::Pointer
         } else if self.cursor_hidden {
             contract::CursorKind::Hidden
@@ -589,6 +590,11 @@ impl AppCore {
     pub fn set_dragging_at(&mut self, pressed: bool, now: Instant) {
         // A press on a PDF page's text selects it instead of panning (#182).
         if pressed && self.pdf_text_press() {
+            self.refresh_cursor();
+            return;
+        }
+        // One on a song's waveform goes there (#179).
+        if (pressed && self.waveform_press()) || (!pressed && self.waveform_release()) {
             self.refresh_cursor();
             return;
         }
