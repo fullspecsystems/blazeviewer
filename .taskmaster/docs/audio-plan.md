@@ -951,6 +951,18 @@ moment as much memory as a photo of its size. The card's title is drawn in any s
 Mac, where Blaze's own text drawing had no other fonts so far. Checked by eye on 73 corpus files
 (`pictures_to_look_at`). The engine doesn't call it yet: that comes with the item kind.
 
+**Details** for a track are `track_details::rows(&Tags, Option<&AudioFacts>)`, in the mockup's order. The
+decoder's facts have to be filled in from the restricted input.
+
+**The Mac's output** (`SessionAudioPlayer`) can already preroll and start separately. With `isSong`, it reports
+Ended once the last sample has been heard, which it works out from the node's clock and the output's
+latency rather than from `dataPlayedBack`: buffers are refilled when the device takes them, and one
+buffer can only report one of the two. Unlike §13.1, its reprime after a device change stays on, and
+reports Buffering meanwhile: otherwise a song would stop with an error whenever someone connects
+headphones. A paused node, or one whose engine has stopped, gives no position, so the player keeps the
+last one. That also fixes films, whose sound went back to the last seek after a device change (not yet
+tried with a real device change).
+
 ### Ember · 2026-12-24 · revision 10d: TAK in, all four border codecs counted in (Windows x64)
 
 JD decided TAK: in, "if support is basically free", with no engineering of its own on any platform

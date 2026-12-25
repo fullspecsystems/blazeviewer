@@ -150,6 +150,8 @@ pub mod tracks;
 pub mod undo;
 // Sharp zoom for vector pictures (task #169.5).
 pub mod scad_watch;
+/// What Details says about an audio file (task #179).
+pub mod track_details;
 /// What an audio file shows as its picture (task #179).
 pub mod track_picture;
 pub mod vector_detail;
