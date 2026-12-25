@@ -102,6 +102,14 @@ final class OwnedAudioDecoder: @unchecked Sendable {
         }
     }
 
+    /// Start an engine that rested. That can take a while, above all with Bluetooth headphones.
+    func start(_ graph: SessionAudioGraph, then: @escaping @MainActor @Sendable () -> Void) {
+        queue.async {
+            _ = BlazeCatchException { try? graph.engine.start() }
+            DispatchQueue.main.async { then() }
+        }
+    }
+
     deinit {
         // Free exactly once, on the feeder queue (libav requires external
         // synchronization; the pointer must never be touched off `queue`). By the
@@ -227,6 +235,12 @@ final class SessionAudioPlayer {
     /// position `sample()` reports while `switching` (after `node.stop()` the
     /// player time collapses, so the live reading would lie).
     private var switchPlayhead: Double = 0
+    /// An engine that runs keeps the Mac awake, even with nothing to play. So it rests soon after a pause
+    /// and after the end.
+    private var rest: Task<Void, Never>?
+    private var resting = false
+    private var waking = false
+    static let restAfter = Duration.seconds(3)
     /// Observers that reprime the engine after it stops out from under us (plan 1G):
     /// an output-device / format change (`AVAudioEngineConfigurationChange` — the
     /// engine stops and MUST be restarted) and a sleep/wake. Removed on stop/deinit.
@@ -267,6 +281,9 @@ final class SessionAudioPlayer {
         channels = graph.format.channelCount
         graph.node.volume = muted ? 0 : gain
         activeAudioStream = stream >= 0 ? stream : nil // seed the picker's tick (#99)
+        if isSong, ProcessInfo.processInfo.environment["PB_AUDIO_TRACE"] == "1" {
+            Self.traceSound(of: graph)
+        }
         // Reprime when the engine stops out from under us (plan 1G): AVFoundation
         // stops the engine on an output-device / format change, and audio hardware
         // re-inits across sleep/wake. Both restart + re-anchor via `repriming`.
@@ -289,6 +306,29 @@ final class SessionAudioPlayer {
         topUp()  // The first successful read starts playback if requested.
     }
 
+    /// Say how loud each second is that reaches the output's mixer. The volume comes after that, so it
+    /// says so for a muted song, too.
+    private static func traceSound(of graph: SessionAudioGraph) {
+        let rate = graph.format.sampleRate
+        var (sum, frames, second) = (0.0, 0, 0)
+        graph.node.installTap(onBus: 0, bufferSize: 4096, format: nil) { @Sendable buffer, _ in
+            guard let channels = buffer.floatChannelData else { return }
+            for i in 0..<Int(buffer.frameLength) {
+                for c in 0..<Int(buffer.format.channelCount) {
+                    sum += Double(channels[c][i] * channels[c][i]) / Double(buffer.format.channelCount)
+                }
+            }
+            frames += Int(buffer.frameLength)
+            if frames >= Int(rate) {
+                second += 1
+                let level = 10 * log10(max(sum / Double(frames), 1e-12))
+                FileHandle.standardError.write(
+                    Data(String(format: "[blaze-audio mac] %.0f Hz, second %d: %.1f dB\n", rate, second, level).utf8))
+                (sum, frames) = (0, 0)
+            }
+        }
+    }
+
     /// Recover after the engine stopped out from under us — a device/format change
     /// (AVFoundation stops the engine and flushes scheduled buffers) or a sleep/wake
     /// (plan 1G). Restart the engine if needed, then re-prime from the current played
@@ -296,7 +336,7 @@ final class SessionAudioPlayer {
     /// jump forward by the flushed lookahead). No-op if already running and idle.
     private func reprimeAudio(reason: String) {
         guard let engine = graph?.engine, !failed else { return }
-        if !engine.isRunning {
+        if !engine.isRunning, !resting {
             let err = BlazeCatchException { [engine] in try? engine.start() }
             if err != nil || !engine.isRunning {
                 blazeTrace("session audio \(sessionId): engine restart failed after \(reason)")
@@ -402,8 +442,40 @@ final class SessionAudioPlayer {
 
     private func startNode() {
         // play() on an empty node starts counting silence before the decoder returns.
-        guard !timeline.needsBuffer, !switching, let node = graph?.node, !node.isPlaying else { return }
-        if BlazeCatchException({ [node] in node.play() }) != nil { failed = true }
+        guard !timeline.needsBuffer, !switching, let graph, !graph.node.isPlaying else { return }
+        rest?.cancel()
+        rest = nil
+        guard !resting else { return wake(graph) }
+        if BlazeCatchException({ graph.node.play() }) != nil { failed = true }
+    }
+
+    private func restSoon() {
+        guard rest == nil, !resting, opened else { return }
+        rest = Task { [weak self] in
+            try? await Task.sleep(for: Self.restAfter)
+            guard !Task.isCancelled, let self else { return }
+            self.rest = nil
+            guard let engine = self.graph?.engine, engine.isRunning, !self.failed, !self.switching,
+                self.paused || self.sample().state == 4
+            else { return }
+            _ = self.renderedFrames()  // It doesn't say once the engine rests.
+            self.resting = true
+            engine.pause()
+        }
+    }
+
+    private func wake(_ graph: SessionAudioGraph) {
+        guard !waking else { return }
+        waking = true
+        decoder.start(graph) { [weak self] in
+            guard let self, !self.failed else { return }
+            (self.waking, self.resting) = (false, false)
+            guard graph.engine.isRunning else {
+                (self.failed, self.noOutput) = (true, true)
+                return
+            }
+            if self.paused { self.restSoon() } else { self.startNode() }
+        }
     }
 
     /// Session paused / rebuffering — freeze (keeps position; the clock freezes
@@ -412,6 +484,7 @@ final class SessionAudioPlayer {
         paused = true
         _ = renderedFrames()
         graph?.node.pause()
+        restSoon()
     }
 
     /// Stop the node, which also sets its time back to zero.
@@ -638,7 +711,9 @@ final class SessionAudioPlayer {
         // A short song's place on the waveform would jump otherwise.
         nextClockReport = now + (length > 0 ? min(max(length / 1280, 1 / 60), 0.25) : 0.25)
         topUp()
-        return sample()
+        let sample = sample()
+        if sample.state == 4 { restSoon() }
+        return sample
     }
 
     /// One clock sample: (state, played position, measured output latency in seconds). The position is the
@@ -660,7 +735,7 @@ final class SessionAudioPlayer {
         // A transient stall (slow network read): report Buffering at the frozen
         // position so the core doesn't treat the stalled clock as authoritative
         // (plan 1G) — it re-anchors when a chunk lands and playback resumes.
-        if !sourceDrained && (rebuffering || (!paused && timeline.needsBuffer)) {
+        if waking || !sourceDrained && (rebuffering || (!paused && timeline.needsBuffer)) {
             return (3, position, outputLatency)
         }
         // Ended only on a CLEAN drain (Eof): a Failed read latched `failed` above,
@@ -677,6 +752,7 @@ final class SessionAudioPlayer {
     /// read finishes. Never blocks the main actor.
     func stop() {
         failed = true  // gates any straggler completion / decoder / reprime callback
+        rest?.cancel()
         removeReprimeObservers()
         stopNode()
         graph?.engine.stop()

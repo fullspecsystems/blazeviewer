@@ -141,6 +141,23 @@ final class SessionAudioDeviceTests: XCTestCase {
         print("Paused at \(paused), \(resumed) 60 ms after going on")
         XCTAssertGreaterThanOrEqual(resumed, paused)
         XCTAssertLessThan(resumed, paused + 9_600)
+        // The engine rests during a long pause, and the node goes on from there, too.
+        try await Task.sleep(nanoseconds: 60_000_000)
+        try schedule(try rendered())
+        node.pause()
+        engine.pause()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertNil(node.lastRenderTime.flatMap { node.playerTime(forNodeTime: $0) })
+        let start = ContinuousClock.now
+        try engine.start()
+        print("The engine started in \(ContinuousClock.now - start)")
+        node.play()
+        try await Task.sleep(nanoseconds: 60_000_000)
+        let rested = try rendered()
+        print("Rested at \(resumed) or later, \(rested) 60 ms after going on")
+        XCTAssertGreaterThanOrEqual(rested, resumed)
+        XCTAssertLessThan(rested, resumed + 14_400)
         // The engine stops like this when the output device changes.
         engine.stop()
         XCTAssertNil(node.lastRenderTime.flatMap { node.playerTime(forNodeTime: $0) })
