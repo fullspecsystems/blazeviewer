@@ -1089,7 +1089,7 @@ impl AppCoreHandle {
         self.core.item_archive_kind(i).is_some()
     }
 
-    /// Item-type badge: 0 none, 1 video, 2 Live Photo, 3 animated. Live/animated
+    /// Item-type badge: 0 none, 1 video, 2 Live Photo, 3 animated, 4 audio. Live/animated
     /// appear once their (lazily filled) caches know; video is always known.
     ///
     /// A door gets none: the folder artwork it draws already says what it is, which is
@@ -1100,6 +1100,9 @@ impl AppCoreHandle {
             blaze_app_core::LibraryItemKind::Video(_)
         ) {
             return 1;
+        }
+        if self.core.item_is_audio(i) {
+            return 4;
         }
         if matches!(self.core.live_motion_cache.get(&i), Some(Some(_))) {
             return 2;
@@ -1990,6 +1993,8 @@ impl AppCoreHandle {
             panels_hidden: s.panels_hidden,
             hide_panels_enabled: s.hide_panels_enabled,
             recursive: s.recursive,
+            show_audio: s.show_audio,
+            has_audio: blaze_app_core::audio::enabled(),
             fullscreen: s.fullscreen,
             slideshow: s.slideshow,
             mute_live_audio: s.mute_live_audio,
@@ -2997,6 +3002,10 @@ impl AppCoreHandle {
         self.core.info_line_is_video()
     }
 
+    fn info_line_is_audio(&self) -> bool {
+        self.core.info_line_is_audio()
+    }
+
     /// The display link can be asleep during a long hover on a paused movie.
     fn set_video_controls_held(&mut self, held: bool) {
         self.core.now = Instant::now();
@@ -3886,6 +3895,7 @@ impl AppCoreHandle {
         // override it here the way the winit shell does (`current_menu_state`).
         let next = contract::MenuState {
             show_archives: self.core.settings.show_archives,
+            show_audio: self.core.settings.show_audio,
             go_to_page_enabled: self.core.pdf_page_count() > 1 || self.core.can_go_to_date(),
             // Live video owns the Next keys (task #94): shows Playback ▸ Skip to Next Item
             // and swaps the Next / Play/Pause shortcut badges (task #142).
@@ -6227,6 +6237,9 @@ mod ffi {
         panels_hidden: bool,
         hide_panels_enabled: bool,
         recursive: bool,
+        show_audio: bool,
+        // Whether there are audio files at all (task #179): they're still being built.
+        has_audio: bool,
         fullscreen: bool,
         slideshow: bool,
         mute_live_audio: bool,
@@ -6742,6 +6755,7 @@ mod ffi {
         fn info_line_is_live(&self) -> bool;
         fn info_line_is_animated(&self) -> bool;
         fn info_line_is_video(&self) -> bool;
+        fn info_line_is_audio(&self) -> bool;
         fn set_video_controls_held(&mut self, held: bool);
         fn take_pending_video_bytes(&mut self) -> Vec<u8>;
         fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8>;

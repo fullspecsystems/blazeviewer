@@ -859,6 +859,7 @@ impl AppCore {
             // code (removed by the Mac session) — no double-run, since the core already did the work.
             Action::Recursive => self.toggle_recursive(),
             Action::ShowArchives => self.toggle_show_archives(),
+            Action::ShowAudio => self.toggle_show_audio(),
             Action::Refresh => self.refresh_cmd(),
             // Stop Scanning (NS0 5.6 / #131 A.2, inverted): the core owns the whole policy —
             // cancel-keeps-partial, resume normal prefetch, restore the welcome hint on an empty

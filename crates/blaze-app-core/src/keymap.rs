@@ -873,6 +873,7 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::Recursive, "Ctrl+R"),
         // Show/hide archives as folder doors (task #104) — View-menu only, no default key.
         (Action::ShowArchives, vec![]),
+        (Action::ShowAudio, vec![]),
         // F5 is what Windows and Linux use. On a Mac that takes the fn key, and ⌘R is left alone: it
         // turns the picture in Preview and Photos.
         (

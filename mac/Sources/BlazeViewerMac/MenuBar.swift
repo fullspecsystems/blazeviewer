@@ -166,7 +166,7 @@ final class MenuBar: NSObject {
     ]
     /// Commands that make no sense in a photo library, or don't work there yet.
     static let notInLibrary: Set<String> = [
-        "recursive", "show_archives", "copy_path", "describe", "ask_image", "copy_description",
+        "recursive", "show_archives", "show_audio", "copy_path", "describe", "ask_image", "copy_description",
     ]
     private var inLibrary = false
     private static let noOrder: UInt8 = 2
@@ -299,6 +299,8 @@ final class MenuBar: NSObject {
         check("toggle_panels", s.panels_hidden)
         items["toggle_panels"]?.isEnabled = s.hide_panels_enabled
         check("recursive", s.recursive)
+        check("show_audio", s.show_audio)
+        items["show_audio"]?.isHidden = !s.has_audio
         check("fullscreen", s.fullscreen)
         check("slideshow", s.slideshow)
         check("export_mode", s.export_mode)
@@ -672,6 +674,7 @@ final class MenuBar: NSObject {
                 return fs
             }(),
             item("recursive", "Recursive (This Folder)"),
+            item("show_audio", "Show Audio Files"),
             item("refresh", "Refresh"),
             item("slideshow", "Slideshow"),
             item("slideshow_faster", "Slideshow Faster"),

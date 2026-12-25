@@ -245,6 +245,8 @@ pub struct Settings {
     /// A preference, not a viewing trace (privacy #2): it records that you'd rather not
     /// see archives, never which folder or which archive.
     pub show_archives: bool,
+    /// Show audio files among the photos and videos of a folder (View ▸ Show Audio Files).
+    pub show_audio: bool,
     /// Hold-to-blaze: starting advance rate in photos/sec — the ramp's floor (#19).
     pub start_speed: f32,
     /// Hold-to-blaze: seconds to ramp from `start_speed` up to the ceiling (#19).
@@ -464,6 +466,7 @@ impl Default for Settings {
             passing_date: PassingDate::System,
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
+            show_audio: true,
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze
             // shows off its acceleration by default rather than starting at full tilt.
             start_speed: 2.0,    // photos/sec the ramp starts from (#19)
@@ -567,6 +570,14 @@ fn lock_base() -> std::sync::MutexGuard<'static, Option<toml::Table>> {
 }
 
 impl Settings {
+    /// What a folder shows besides photos and videos.
+    pub fn shown(&self) -> crate::scan::Shown {
+        crate::scan::Shown {
+            archives: self.show_archives,
+            audio: self.show_audio,
+        }
+    }
+
     /// Clamp every field into a sane range (defends against a hand-edited or garbage
     /// file). Non-finite floats reset to their default. Idempotent.
     pub fn clamp(&mut self) {

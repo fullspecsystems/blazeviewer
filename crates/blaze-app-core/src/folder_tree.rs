@@ -685,7 +685,7 @@ pub(crate) fn spawn_sibling(
     anchor: PathBuf,
     step: i32,
     recursive: bool,
-    show_archives: bool,
+    shown: crate::scan::Shown,
     archives_only: bool,
 ) -> TreeIo {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -697,7 +697,7 @@ pub(crate) fn spawn_sibling(
             &anchor,
             step,
             recursive,
-            show_archives,
+            shown,
             archives_only,
             &seen,
             SIBLING_HOP_CAP,
@@ -729,14 +729,14 @@ fn sibling_target(
     anchor: &Path,
     step: i32,
     recursive: bool,
-    show_archives: bool,
+    shown: crate::scan::Shown,
     archives_only: bool,
     cancel: &std::sync::atomic::AtomicBool,
     cap: usize,
     deadline: Instant,
 ) -> Option<DiskTarget> {
     let parent = anchor.parent().filter(|p| !p.as_os_str().is_empty())?;
-    let children = dir_children(parent, show_archives);
+    let children = dir_children(parent, shown.archives);
     // Match by file name (as the old subdirs walk did) — robust to path-normalization quirks,
     // and an archive's name (`foo.zip`) can't collide with a folder's (`foo`).
     let anchor_name = anchor.file_name()?;
@@ -756,7 +756,7 @@ fn sibling_target(
             DiskTarget::Archive(p) => return Some(DiskTarget::Archive(p.clone())),
             // A folder counts only if it has photos, and only when folders are wanted.
             DiskTarget::Directory(p) if !archives_only => {
-                match crate::scan::dir_has_image(p, recursive, show_archives, cancel, deadline) {
+                match crate::scan::dir_has_image(p, recursive, shown, cancel, deadline) {
                     crate::scan::Probe::Found => return Some(DiskTarget::Directory(p.clone())),
                     crate::scan::Probe::Empty => {} // skip it — keep stepping
                     crate::scan::Probe::Aborted => return None,
@@ -1099,7 +1099,16 @@ mod tests {
         let live = AtomicBool::new(false);
         let far = Instant::now() + Duration::from_secs(60);
         let sib = |from: &str, step, cancel: &AtomicBool, cap| {
-            sibling_target(&base.join(from), step, true, true, false, cancel, cap, far)
+            sibling_target(
+                &base.join(from),
+                step,
+                true,
+                crate::scan::Shown::ALL,
+                false,
+                cancel,
+                cap,
+                far,
+            )
         };
         let dir = |name: &str| Some(DiskTarget::Directory(base.join(name)));
         // beta is photo-less → skipped in both directions.
@@ -1117,7 +1126,16 @@ mod tests {
         // Task #230: with "Open new folders recursively" off, alpha's photo is out of reach of
         // the flat open, so the search skips alpha too.
         let flat = |from: &str, step| {
-            sibling_target(&base.join(from), step, false, true, false, &live, 64, far)
+            sibling_target(
+                &base.join(from),
+                step,
+                false,
+                crate::scan::Shown::ALL,
+                false,
+                &live,
+                64,
+                far,
+            )
         };
         assert_eq!(
             flat("gamma", -1),
@@ -1131,7 +1149,7 @@ mod tests {
                 &base.join("alpha"),
                 1,
                 true,
-                true,
+                crate::scan::Shown::ALL,
                 false,
                 &live,
                 64,
@@ -1194,7 +1212,16 @@ mod tests {
         let arch = |n: &str| Some(DiskTarget::Archive(base.join(n)));
         // archives_only: a.zip → b.7z → c.zip → (row end); reverse too. d_folder is skipped.
         let only = |from: &str, dir| {
-            sibling_target(&base.join(from), dir, true, true, true, &live, 64, far)
+            sibling_target(
+                &base.join(from),
+                dir,
+                true,
+                crate::scan::Shown::ALL,
+                true,
+                &live,
+                64,
+                far,
+            )
         };
         assert_eq!(only("a.zip", 1), arch("b.7z"));
         assert_eq!(only("b.7z", 1), arch("c.zip"));
@@ -1207,7 +1234,7 @@ mod tests {
                 &base.join("d_folder"),
                 -1,
                 true,
-                true,
+                crate::scan::Shown::ALL,
                 false,
                 &live,
                 64,
@@ -1218,7 +1245,16 @@ mod tests {
 
         // Archives hidden: an archive anchor isn't in dir_children → no sibling.
         assert_eq!(
-            sibling_target(&base.join("a.zip"), 1, true, false, true, &live, 64, far),
+            sibling_target(
+                &base.join("a.zip"),
+                1,
+                true,
+                crate::scan::NO_ARCHIVES,
+                true,
+                &live,
+                64,
+                far
+            ),
             None
         );
         let _ = std::fs::remove_dir_all(&base);

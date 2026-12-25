@@ -22,6 +22,7 @@ struct InfoLineView: View {
     /// The animated-image mark (owner pick, 2026-07-12 — promoted from the
     /// Thumbnails strip's badge, which reuses this constant).
     static let animationMark = "square.stack.3d.forward.dottedline"
+    static let audioMark = "music.note"
 
     var body: some View {
         if playbackRow {
@@ -80,6 +81,11 @@ struct InfoLineView: View {
                 Image(systemName: "film")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            } else if model.infoLineIsAudio {
+                Image(systemName: Self.audioMark)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Audio")
             } else if model.infoLineIsAnimated {
                 Image(systemName: Self.animationMark)
                     .font(.callout)

@@ -185,6 +185,8 @@ pub enum Action {
     /// default (View ▸ Show Archives), unbound — like a scan preference, it re-scans the
     /// current folder to add/remove the doors. Never affects opening an archive directly.
     ShowArchives,
+    /// Show a folder's songs and recordings among its photos and videos, or leave them out.
+    ShowAudio,
     /// Look again: read the folder, or the photo library's album, from scratch and stay at the photo.
     Refresh,
     /// Stop an in-flight folder scan, keeping whatever has streamed in so far. Only
@@ -306,6 +308,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::Fullscreen,
     Action::Recursive,
     Action::ShowArchives,
+    Action::ShowAudio,
     Action::Refresh,
     Action::CancelScan,
     Action::SlideshowToggle,
@@ -480,6 +483,7 @@ impl Action {
             Action::Fullscreen => "fullscreen",
             Action::Recursive => "recursive",
             Action::ShowArchives => "show_archives",
+            Action::ShowAudio => "show_audio",
             Action::Refresh => "refresh",
             Action::CancelScan => "cancel_scan",
             Action::SlideshowToggle => "slideshow",
@@ -617,6 +621,7 @@ impl Action {
             Action::Fullscreen => "Quick Full Screen",
             Action::Recursive => "Recursive (current folder)",
             Action::ShowArchives => "Show archives",
+            Action::ShowAudio => "Show audio files",
             Action::Refresh => "Refresh",
             Action::CancelScan => "Stop scanning",
             Action::SlideshowToggle => "Slideshow",

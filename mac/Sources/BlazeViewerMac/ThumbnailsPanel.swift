@@ -450,6 +450,7 @@ struct ThumbCell: View {
         switch kind {
         case 1: return "play.fill"
         case 2: return "livephoto"
+        case 4: return InfoLineView.audioMark
         default: return InfoLineView.animationMark
         }
     }

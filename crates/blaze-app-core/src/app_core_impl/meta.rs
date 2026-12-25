@@ -23,6 +23,9 @@ impl AppCore {
         if let Some(codec) = self.library_format() {
             return (Some((meta.w, meta.h)), codec);
         }
+        if self.displayed_item.is_some_and(|i| self.item_is_audio(i)) {
+            return (None, meta.codec.into()); // the size is the cover's
+        }
         if meta.codec != crate::engine::DISC_ARTWORK {
             return (Some((meta.w, meta.h)), meta.codec.into());
         }

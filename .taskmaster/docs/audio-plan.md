@@ -217,6 +217,13 @@ The mockups (§1.2) decide the details:
   With the spectrogram chosen (a saved preference, **waveform by default**: Settings ▸ Video, renamed Playback (§1.1.10), "Audio picture: Waveform, Spectrogram, Cover only", mirrored as View ▸ Audio Picture) it takes the
   waveform's place. Keys as §1.1.1. The window never goes dark.
 - **Thumbnails strip.** Covers or cards, with an audio badge.
+- **Fit, Crop to fill and Original size (8, 9, 0), and zoom.** JD raised it on 2026-12-25. **Proposed,
+  not decided:** they scale the artwork only, and the waveform and info line keep their size and
+  place. Fit: artwork above, waveform below, nothing overlaps (built: `Room::SONG` in
+  `blaze-render/src/view.rs`). Crop to fill, Original size and zooming in: where the artwork reaches
+  under the waveform, the waveform gets a dark, see-through panel. Without artwork the waveform is
+  the picture: 640 points for Fit and Original size, the window's width for Crop to fill. The mode
+  stays shared with photos and videos. Mockups of the panel and the wide waveform before building.
 
 ## 4. Classification
 

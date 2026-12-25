@@ -157,23 +157,66 @@ pub fn is_supported_library_file(p: &Path) -> bool {
     crate::video::classify_library_file(p).is_some()
 }
 
-/// The scanner's admission test with the **Show Archives** preference applied
-/// (`settings.show_archives`, task #104): images and videos always pass; an archive
-/// "door" passes only when the user keeps archives visible. This is the one gate the
-/// deck builders + the folder-skip probe consult, so hiding archives is uniform — the
-/// playlist, `⌘←/→` folder navigation, and the tree all agree. `admits_library_file(p,
-/// true)` is exactly [`is_supported_library_file`] (archives always shown).
+/// What a folder shows besides its photos and videos: View ▸ Show Archives (task #104) and
+/// Show Audio Files (#179).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub archives: bool,
+    pub audio: bool,
+}
+
+impl Shown {
+    pub const ALL: Shown = Shown {
+        archives: true,
+        audio: true,
+    };
+
+    fn with_audio(self) -> Shown {
+        Shown {
+            audio: true,
+            ..self
+        }
+    }
+
+    /// Whoever opens a song wants to hear it, and the ones beside it.
+    fn opened_at(self, cursor: &open::Cursor) -> Shown {
+        match cursor {
+            open::Cursor::At(p) if is_audio(p) => self.with_audio(),
+            _ => self,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) const NO_ARCHIVES: Shown = Shown {
+    archives: false,
+    audio: true,
+};
+
+fn is_audio(p: &Path) -> bool {
+    matches!(
+        crate::video::classify_library_file(p),
+        Some(crate::video::LibraryItemKind::Audio(_))
+    )
+}
+
+/// The scanner's admission test: images and videos always pass, an archive "door" or a song only
+/// when it's [`Shown`]. This is the one gate the
+/// deck builders + the folder-skip probe consult, so hiding them is uniform — the
+/// playlist, `⌘←/→` folder navigation, and the tree all agree. With [`Shown::ALL`] it's
+/// exactly [`is_supported_library_file`].
 ///
 /// macOS writes a `._IMG_1.CR3` beside `IMG_1.CR3` on cards and shares that can't hold its extra
 /// data. It has the photo's extension but no photo in it.
-pub fn admits_library_file(p: &Path, show_archives: bool) -> bool {
+pub fn admits_library_file(p: &Path, shown: Shown) -> bool {
     let name = p.file_name().unwrap_or_default().as_encoded_bytes();
     if name.starts_with(b"._") {
         return false;
     }
     match crate::video::classify_library_file(p) {
         None => false,
-        Some(crate::video::LibraryItemKind::Archive(_)) => show_archives,
+        Some(crate::video::LibraryItemKind::Archive(_)) => shown.archives,
+        Some(crate::video::LibraryItemKind::Audio(_)) => shown.audio,
         Some(_) => true,
     }
 }
@@ -448,7 +491,7 @@ pub fn opens_as_folder(path: &Path) -> bool {
 pub fn dir_has_image(
     dir: &Path,
     recursive: bool,
-    show_archives: bool,
+    shown: Shown,
     cancel: &AtomicBool,
     deadline: Instant,
 ) -> Probe {
@@ -483,7 +526,7 @@ pub fn dir_has_image(
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
         // on a deck that would show nothing.
-        if entry.is_item() && admits_library_file(entry.path(), show_archives) {
+        if entry.is_item() && admits_library_file(entry.path(), shown) {
             return Probe::Found;
         }
     }
@@ -515,7 +558,7 @@ pub fn dir_has_image(
 pub fn collect_images(
     dir: &Path,
     recursive: bool,
-    show_archives: bool,
+    shown: Shown,
     progress: Option<&ScanProgress>,
     out: &mut Vec<PathBuf>,
 ) {
@@ -529,7 +572,7 @@ pub fn collect_images(
             if let Some(p) = progress {
                 p.set_current(rel_display(entry.path(), dir));
             }
-        } else if entry.is_item() && admits_library_file(entry.path(), show_archives) {
+        } else if entry.is_item() && admits_library_file(entry.path(), shown) {
             if let Some(p) = progress {
                 p.incr_found();
             }
@@ -544,14 +587,20 @@ pub fn collect_images(
 /// explicit list), and whether the scan was recursive.
 pub fn resolve_source(
     source: &Source,
-    show_archives: bool,
+    shown: Shown,
     progress: Option<&ScanProgress>,
 ) -> (Vec<PathBuf>, PathBuf, Option<PathBuf>, bool) {
     match source {
         Source::Scan { roots, recursive } => {
             let mut paths = Vec::new();
             for r in roots {
-                collect_images(r, *recursive, show_archives, progress, &mut paths);
+                collect_images(r, *recursive, shown, progress, &mut paths);
+            }
+            if paths.is_empty() && !shown.audio {
+                // Nothing but songs, so they aren't in the way of anything.
+                for r in roots {
+                    collect_images(r, *recursive, shown.with_audio(), progress, &mut paths);
+                }
             }
             paths.sort_by(|a, b| path_cmp(a, b));
             let root = roots.first().cloned().unwrap_or_else(|| PathBuf::from("."));
@@ -560,7 +609,7 @@ pub fn resolve_source(
         Source::Explicit(files) => {
             let paths: Vec<PathBuf> = files
                 .iter()
-                .filter(|p| admits_library_file(p.as_path(), show_archives))
+                .filter(|p| admits_library_file(p, shown.with_audio()))
                 .cloned()
                 .collect();
             let root = files
@@ -585,10 +634,11 @@ pub fn resolve_source(
 pub fn resolve_scan(
     source: &Source,
     cursor: &open::Cursor,
-    show_archives: bool,
+    shown: Shown,
     progress: Option<&ScanProgress>,
 ) -> Resolved {
-    let (paths, root, scan_root, recursive) = resolve_source(source, show_archives, progress);
+    let shown = shown.opened_at(cursor);
+    let (paths, root, scan_root, recursive) = resolve_source(source, shown, progress);
     // Hide Live-Photo companion .movs — except an explicitly-opened one (Cursor::At),
     // which must appear even if a same-stem still sits beside it.
     let exempt = match cursor {
@@ -686,7 +736,7 @@ impl ScanProgress {
 pub fn stream_scan(
     roots: Vec<PathBuf>,
     recursive: bool,
-    show_archives: bool,
+    shown: Shown,
     cursor: open::Cursor,
     root: PathBuf,
     scan_root: Option<PathBuf>,
@@ -694,7 +744,10 @@ pub fn stream_scan(
     progress: ScanProgress,
     tx: std::sync::mpsc::Sender<(u64, ScanUpdate)>,
 ) {
+    let shown = shown.opened_at(&cursor);
     let mut paths: Vec<PathBuf> = Vec::new();
+    // Songs that are hidden, unless it turns out that there's nothing else.
+    let mut songs: Vec<PathBuf> = Vec::new();
     let mut last_emit = Instant::now();
     let mut sent_len = 0usize;
     // For a single-file open (`Cursor::At`) we must not bootstrap until the opened file is
@@ -837,7 +890,7 @@ pub fn stream_scan(
                         last_emit = Instant::now();
                     }
                 }
-            } else if entry.is_item() && admits_library_file(entry.path(), show_archives) {
+            } else if entry.is_item() && admits_library_file(entry.path(), shown) {
                 // Leave an explicitly requested stream accessible.
                 if (assets
                     || r.file_name()
@@ -875,6 +928,11 @@ pub fn stream_scan(
                     sent_len = found;
                     last_emit = Instant::now();
                 }
+            } else if paths.is_empty()
+                && entry.is_item()
+                && admits_library_file(entry.path(), shown.with_audio())
+            {
+                songs.push(entry.into_path());
             }
         }
     }
@@ -883,6 +941,12 @@ pub fn stream_scan(
     for p in filter.finish() {
         progress.incr_found();
         paths.push(p);
+    }
+    if paths.is_empty() && features.is_empty() {
+        for _ in &songs {
+            progress.incr_found();
+        }
+        paths = songs;
     }
     // Final batch: the un-emitted remainder, or the only batch for a fast folder.
     if paths.len() + features.len() > sent_len {
@@ -1154,11 +1218,9 @@ pub fn load_seven_z(
 /// Scans and explicit lists become an [`FsSource`]; an archive opens a
 /// [`ZipSource`] (entries read into RAM on demand, never extracted to disk). On a
 /// hard archive failure it logs and falls back to an empty source.
-pub fn resolve_playlist(source: &Source, cursor: &open::Cursor, show_archives: bool) -> Resolved {
+pub fn resolve_playlist(source: &Source, cursor: &open::Cursor, shown: Shown) -> Resolved {
     match source {
-        Source::Scan { .. } | Source::Explicit(_) => {
-            resolve_scan(source, cursor, show_archives, None)
-        }
+        Source::Scan { .. } | Source::Explicit(_) => resolve_scan(source, cursor, shown, None),
         // The launch / picker / drop paths open archives via the async-aware
         // `App::begin_archive_open` (which surfaces failures through the egui
         // dialog), so this arm is only a safety net: log and show empty on failure.
@@ -1370,7 +1432,7 @@ pub(crate) mod archive_video_tests {
             stream_scan(
                 vec![root.clone()],
                 recursive,
-                true,
+                Shown::ALL,
                 open::Cursor::First,
                 root.clone(),
                 Some(root.clone()),
@@ -1394,14 +1456,14 @@ pub(crate) mod archive_video_tests {
                 roots: vec![root.clone()],
                 recursive,
             };
-            assert_eq!(resolve_source(&source, true, None).0, want);
+            assert_eq!(resolve_source(&source, Shown::ALL, None).0, want);
         }
         // Next Folder stops at a folder with only a library in it: its card is something to show.
         for f in ["a.jpg", "z.jpg", "Trip/b.jpg"] {
             std::fs::remove_file(root.join(f)).unwrap();
         }
         let soon = Instant::now() + Duration::from_secs(20);
-        let found = dir_has_image(&root, true, true, &AtomicBool::new(false), soon);
+        let found = dir_has_image(&root, true, Shown::ALL, &AtomicBool::new(false), soon);
         assert_eq!(found, Probe::Found);
         // The folder list has it neither as a folder nor as an archive.
         assert_eq!(crate::folder_tree::subdirs(&root), ["Trip"]);
@@ -1415,12 +1477,15 @@ pub(crate) mod archive_video_tests {
     fn mac_side_files_are_not_photos() {
         for name in ["._IMG_1.CR3", "._a.jpg", "._film.mov", "._album.zip"] {
             assert!(
-                !admits_library_file(&Path::new("/card").join(name), true),
+                !admits_library_file(&Path::new("/card").join(name), Shown::ALL),
                 "{name}"
             );
         }
-        assert!(admits_library_file(Path::new("/card/.hidden.jpg"), true));
-        assert!(admits_library_file(Path::new("/._card/a.jpg"), true));
+        assert!(admits_library_file(
+            Path::new("/card/.hidden.jpg"),
+            Shown::ALL
+        ));
+        assert!(admits_library_file(Path::new("/._card/a.jpg"), Shown::ALL));
     }
 
     #[test]
@@ -1433,30 +1498,106 @@ pub(crate) mod archive_video_tests {
 
         // Images/videos: admitted regardless of the flag.
         for p in [jpg, mp4] {
-            assert!(admits_library_file(p, true), "{p:?} shown");
+            assert!(admits_library_file(p, Shown::ALL), "{p:?} shown");
             assert!(
-                admits_library_file(p, false),
+                admits_library_file(p, NO_ARCHIVES),
                 "{p:?} shown even with archives off"
             );
         }
         // Archives: admitted only when show_archives is on.
         for p in [zip, tgz] {
             assert!(
-                admits_library_file(p, true),
+                admits_library_file(p, Shown::ALL),
                 "{p:?} is a door when archives shown"
             );
             assert!(
-                !admits_library_file(p, false),
+                !admits_library_file(p, NO_ARCHIVES),
                 "{p:?} hidden when archives off"
             );
         }
         // Junk: never admitted.
-        assert!(!admits_library_file(txt, true));
-        assert!(!admits_library_file(txt, false));
+        assert!(!admits_library_file(txt, Shown::ALL));
+        assert!(!admits_library_file(txt, NO_ARCHIVES));
         // `admits(_, true)` == the archive-always base predicate.
         for p in [jpg, mp4, zip, tgz, txt] {
-            assert_eq!(admits_library_file(p, true), is_supported_library_file(p));
+            assert_eq!(
+                admits_library_file(p, Shown::ALL),
+                is_supported_library_file(p)
+            );
         }
+    }
+
+    /// Songs can be hidden (View ▸ Show Audio Files), but not when they're all there is, nor the
+    /// ones that somebody opens.
+    #[test]
+    fn hidden_songs() {
+        let _on = crate::audio::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in [
+            "a.jpg",
+            "b.mp3",
+            "c.flac",
+            "._d.mp3",
+            "Album/e.mp3",
+            "Album/f.mp3",
+        ] {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        let hidden = Shown {
+            archives: true,
+            audio: false,
+        };
+        let album = root.join("Album");
+        let at = |name: &str| open::Cursor::At(root.join(name));
+        let cases = [
+            (root, open::Cursor::First, Shown::ALL, "a.jpg b.mp3 c.flac"),
+            (root, open::Cursor::First, hidden, "a.jpg"),
+            (root, at("a.jpg"), hidden, "a.jpg"),
+            (root, at("c.flac"), hidden, "a.jpg b.mp3 c.flac"),
+            (&album, open::Cursor::First, hidden, "e.mp3 f.mp3"),
+        ];
+        let names = |r: &Resolved| {
+            let name = |i| r.source.path(i).unwrap().file_name().unwrap().to_str();
+            let names: Vec<_> = (0..r.source.len()).filter_map(name).collect();
+            names.join(" ")
+        };
+        for (root, cursor, shown, want) in cases {
+            let source = Source::Scan {
+                roots: vec![root.to_owned()],
+                recursive: false,
+            };
+            assert_eq!(names(&resolve_scan(&source, &cursor, shown, None)), want);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let progress = ScanProgress::new();
+            stream_scan(
+                vec![root.to_owned()],
+                false,
+                shown,
+                cursor,
+                root.to_owned(),
+                None,
+                1,
+                progress.clone(),
+                tx,
+            );
+            let last = rx.into_iter().filter_map(|(_, u)| match u {
+                ScanUpdate::Batch(r) => Some(names(&r)),
+                _ => None,
+            });
+            assert_eq!(last.last().as_deref(), Some(want));
+            assert_eq!(progress.found(), want.split(' ').count());
+        }
+        let picked = Source::Explicit(vec![root.join("a.jpg"), root.join("b.mp3")]);
+        let picked = resolve_scan(&picked, &open::Cursor::First, hidden, None);
+        assert_eq!(names(&picked), "a.jpg b.mp3");
+        let (no, soon) = (
+            AtomicBool::new(false),
+            Instant::now() + Duration::from_secs(9),
+        );
+        let next_folder = |shown| dir_has_image(&album, true, shown, &no, soon) == Probe::Found;
+        assert!(next_folder(Shown::ALL) && !next_folder(hidden));
     }
 
     /// The deck builder drops archive doors when Show Archives is off: a folder with a
@@ -1471,7 +1612,7 @@ pub(crate) mod archive_video_tests {
         }
 
         let mut shown = Vec::new();
-        collect_images(&dir, false, true, None, &mut shown);
+        collect_images(&dir, false, Shown::ALL, None, &mut shown);
         shown.sort();
         assert_eq!(
             shown,
@@ -1484,7 +1625,7 @@ pub(crate) mod archive_video_tests {
         );
 
         let mut hidden = Vec::new();
-        collect_images(&dir, false, false, None, &mut hidden);
+        collect_images(&dir, false, NO_ARCHIVES, None, &mut hidden);
         hidden.sort();
         assert_eq!(
             hidden,
@@ -1757,7 +1898,7 @@ mod stream_video_tests {
             stream_scan(
                 vec![dir.clone()],
                 recursive,
-                true,
+                Shown::ALL,
                 open::Cursor::First,
                 dir.clone(),
                 Some(dir.clone()),
@@ -1838,7 +1979,7 @@ mod stream_video_tests {
             stream_scan(
                 vec![root.to_owned()],
                 recursive,
-                true,
+                Shown::ALL,
                 cursor,
                 root.to_owned(),
                 Some(root.to_owned()),
@@ -1901,7 +2042,13 @@ mod stream_video_tests {
         }
         let found = |dir: &Path, recursive| {
             let deadline = Instant::now() + Duration::from_secs(5);
-            dir_has_image(dir, recursive, true, &AtomicBool::new(false), deadline) == Probe::Found
+            dir_has_image(
+                dir,
+                recursive,
+                Shown::ALL,
+                &AtomicBool::new(false),
+                deadline,
+            ) == Probe::Found
         };
         // Discs, with a folder of photos between them. What's on screen while the rest loads
         // keeps its place: each batch only adds to the one before.
@@ -1914,7 +2061,7 @@ mod stream_video_tests {
         stream_scan(
             vec![tmp.path().to_owned()],
             true,
-            true,
+            Shown::ALL,
             open::Cursor::First,
             tmp.path().to_owned(),
             Some(tmp.path().to_owned()),
@@ -2018,7 +2165,7 @@ mod stream_video_tests {
             stream_scan(
                 vec![dir.to_owned()],
                 recursive,
-                true,
+                Shown::ALL,
                 cursor,
                 dir.to_owned(),
                 Some(dir.to_owned()),
@@ -2197,7 +2344,7 @@ mod stream_video_tests {
         stream_scan(
             vec![dir.clone()],
             true,
-            true, // show_archives
+            Shown::ALL,
             open::Cursor::First,
             dir.clone(),
             Some(dir.clone()),
@@ -2250,7 +2397,7 @@ mod stream_video_tests {
                 recursive: true,
             },
             &open::Cursor::First,
-            true, // show_archives
+            Shown::ALL,
             None,
         );
         let sync_paths: Vec<PathBuf> = (0..sync.source.len())
@@ -2276,7 +2423,7 @@ mod stream_video_tests {
         stream_scan(
             vec![dir.clone()],
             false,
-            true, // show_archives
+            Shown::ALL,
             open::Cursor::At(target.clone()),
             dir.clone(),
             Some(dir.clone()),

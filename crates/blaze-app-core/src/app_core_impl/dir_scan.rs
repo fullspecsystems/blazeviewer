@@ -58,9 +58,8 @@ impl AppCore {
         let name = crate::dir_scan::scan_display_name(&roots);
         let root = roots.first().cloned().unwrap_or_else(|| PathBuf::from("."));
         let scan_root = roots.first().cloned();
-        // The live Show Archives preference (task #104), read at spawn time: with it off the
-        // walk drops archive "doors" so the deck never lists them.
-        let show_archives = self.settings.show_archives;
+        // Whether archives and songs are shown, read at spawn time.
+        let shown = self.settings.shown();
         let progress = crate::scan::ScanProgress::new();
         let worker_progress = progress.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -72,7 +71,7 @@ impl AppCore {
             crate::scan::stream_scan(
                 roots,
                 recursive,
-                show_archives,
+                shown,
                 cursor,
                 root,
                 scan_root,
@@ -108,10 +107,13 @@ impl AppCore {
     /// thread-free (they assert the effect was pushed). A no-op with no scan root (an
     /// archive/explicit deck has nothing to re-walk). (#131 A.1)
     fn emit_rescan(&mut self, recursive: bool) {
+        self.emit_rescan_at(recursive, self.current_photo_cursor());
+    }
+
+    fn emit_rescan_at(&mut self, recursive: bool, cursor: blaze_core::open::Cursor) {
         let Some(root) = self.scan_root.clone() else {
             return;
         };
-        let cursor = self.current_photo_cursor();
         self.effects.push(contract::CoreEffect::BeginDirScan {
             source: blaze_core::open::Source::Scan {
                 roots: vec![root],
@@ -184,6 +186,35 @@ impl AppCore {
         } else {
             "Show archives: off"
         });
+    }
+
+    /// Toggle View ▸ Show Audio Files (#179), like archives. Hidden while a song is on screen, the
+    /// nearest photo or video takes its place. In a folder of nothing but songs they stay.
+    pub fn toggle_show_audio(&mut self) {
+        let on = !self.settings.show_audio;
+        self.settings.show_audio = on;
+        if self.persist_prefs {
+            self.settings.save();
+        }
+        let mut message = match on {
+            true => "Show audio files: on",
+            false => "Show audio files: off",
+        };
+        let mut cursor = self.current_photo_cursor();
+        if let Some(here) = self
+            .displayed_item
+            .filter(|&i| !on && self.item_is_audio(i))
+        {
+            let other = (here + 1..self.source.len())
+                .chain((0..here).rev())
+                .find(|&i| !self.item_is_audio(i));
+            match other.and_then(|i| self.source.path(i)) {
+                Some(path) => cursor = blaze_core::open::Cursor::At(path.to_path_buf()),
+                None => message = "Show audio files: off. This folder has nothing else.",
+            }
+        }
+        self.emit_rescan_at(self.recursive, cursor);
+        self.show_toast(message);
     }
 
     /// A live view of the walk in flight, for whatever scan chrome a shell draws. `None` when
@@ -538,6 +569,41 @@ mod tests {
             core.toast_native.as_ref().map(|t| t.message.as_str()),
             Some(expect)
         );
+    }
+
+    /// Songs that go away take the one on screen with them, so the nearest photo is next.
+    #[test]
+    fn hiding_songs_goes_to_the_nearest_photo() {
+        use blaze_core::open::Cursor;
+        let _on = crate::audio::force(true);
+        let run = |names: &[&str], here: usize| {
+            let mut core = test_core();
+            core.native_toast = true;
+            core.scan_root = Some("/m".into());
+            let paths = names.iter().map(|n| Path::new("/m").join(n)).collect();
+            core.source = Arc::new(blaze_source::FsSource::new(paths));
+            core.displayed_item = Some(here);
+            core.handle(contract::CoreEvent::MenuAction(
+                crate::action::Action::ShowAudio,
+            ));
+            assert!(!core.settings.show_audio);
+            let to = core.effects.iter().find_map(|e| match e {
+                contract::CoreEffect::BeginDirScan { cursor, .. } => Some(match cursor {
+                    Cursor::At(p) => p.file_name().unwrap().to_string_lossy().into_owned(),
+                    Cursor::First => "the first".into(),
+                }),
+                _ => None,
+            });
+            (to.unwrap(), core.toast_native.unwrap().message)
+        };
+        let deck = ["1.jpg", "2.mp3", "3.mp3", "4.jpg"];
+        let off = "Show audio files: off".to_string();
+        assert_eq!(run(&deck, 1), ("4.jpg".into(), off.clone()));
+        assert_eq!(run(&deck[..3], 2), ("1.jpg".into(), off.clone()));
+        assert_eq!(run(&deck, 0), ("1.jpg".into(), off));
+        let (to, said) = run(&["2.mp3", "3.mp3"], 1);
+        assert_eq!(to, "3.mp3");
+        assert!(said.ends_with("This folder has nothing else."), "{said}");
     }
 
     /// #131 A.2 — `Action::CancelScan` is inverted off `ShellFlowAction`: the core runs

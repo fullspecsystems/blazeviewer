@@ -48,7 +48,7 @@ impl AppCore {
                 });
             }
             src @ Source::Explicit(_) => {
-                let r = crate::scan::resolve_playlist(&src, &cursor, self.settings.show_archives);
+                let r = crate::scan::resolve_playlist(&src, &cursor, self.settings.shown());
                 if r.source.is_empty() {
                     eprintln!("{}: no supported images in that selection", crate::APP_NAME);
                     return;
@@ -247,8 +247,8 @@ impl AppCore {
                     self.root.clone(),
                     dir,
                     self.settings.recursive, // unused: archives only
-                    true,                    // show_archives
-                    true,                    // archives_only — flick archive → archive
+                    crate::scan::Shown::ALL,
+                    true, // archives_only — flick archive → archive
                 ));
             } else {
                 self.show_toast("No more folders with images");
@@ -286,7 +286,7 @@ impl AppCore {
             anchor,
             dir,
             self.settings.recursive, // probe as deep as the sibling's open will scan
-            self.settings.show_archives,
+            self.settings.shown(),
             false, // archives_only=false — a folder deck steps to folder-or-archive siblings
         ));
     }

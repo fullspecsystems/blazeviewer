@@ -241,6 +241,7 @@ final class CoreModel {
     private(set) var infoLineIsLive = false
     private(set) var infoLineIsAnimated = false
     private(set) var infoLineIsVideo = false
+    private(set) var infoLineIsAudio = false
     private(set) var infoLineAlign = 2
 
     /// The info-line **playback row** (task 79.9 phase 5): a play/pause button + a
@@ -2944,6 +2945,7 @@ final class CoreModel {
             infoLineIsLive = core.info_line_is_live()
             infoLineIsAnimated = core.info_line_is_animated()
             infoLineIsVideo = core.info_line_is_video()
+            infoLineIsAudio = core.info_line_is_audio()
             infoLineAlign = Int(core.info_line_align())
         }
         let passing = core.date_passing().toString()

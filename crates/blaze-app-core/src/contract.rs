@@ -195,6 +195,8 @@ pub struct MenuState {
     /// Toolbar: a preference the user sets whenever they like, not derived from what's on
     /// screen. Defaulted off by the pure choke point; each shell overrides from settings.
     pub show_archives: bool,
+    /// View ▸ Show Audio Files, the same way.
+    pub show_audio: bool,
     /// Image ▸ Mute Live Photo Audio — checked when Live Photo audio is muted (#38).
     pub mute_live_audio: bool,
     /// View ▸ Subtitles — checked when captions are on (task #90). Always *enabled*,

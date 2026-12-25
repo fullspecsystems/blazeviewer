@@ -3224,7 +3224,7 @@
       {
         "id": 290,
         "title": "Format categories: turn whole kinds of files on or off, and hide the files beside music",
-        "description": "JD, 2026-12-24, while answering the audio plan (#179): Blaze started as a photo viewer; someone may not want videos, audio or (later) text files showing. Perhaps settings (General > Navigation, or File Associations) to enable categories of formats. And when looking through music, people may not want file_id.diz or .nfo files, or the cover artwork, showing in the deck. Pinned for later: at first Blaze is meant to 'view almost anything you'll care about, out of the box'. Show Audio Files (#179) is the first such switch.",
+        "description": "JD, 2026-12-24, while answering the audio plan (#179): Blaze started as a photo viewer; someone may not want videos, audio or (later) text files showing. Perhaps settings (General > Navigation, or File Associations) to enable categories of formats. And when looking through music, people may not want file_id.diz or .nfo files, or the cover artwork, showing in the deck. Pinned for later: at first Blaze is meant to 'view almost anything you'll care about, out of the box'. Show Audio Files (#179) is the first such switch. JD again, 2026-12-25: such toggles will probably be needed for other categories too. Rowan's proposal, not decided: one submenu, View > Show, with a check mark per kind, instead of one View menu entry each. `scan::Shown` (blaze-app-core) decides what a folder shows, and takes another kind as one more field. A hidden file still shows when somebody opens it, or when its folder has nothing else.",
         "status": "deferred",
         "priority": "low",
         "dependencies": [

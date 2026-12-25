@@ -59,6 +59,7 @@ impl AppCore {
             // Show Archives (task #104) is likewise a setting, not derived view state: default
             // it off here and let each shell override it from `settings.show_archives`.
             show_archives: false,
+            show_audio: false,
             mute_live_audio,
             subtitles,
             // Compare (task #43): both raw states cross so the derivation lives HERE,

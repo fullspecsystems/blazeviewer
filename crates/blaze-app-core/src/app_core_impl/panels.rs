@@ -775,6 +775,11 @@ impl AppCore {
         self.current.is_some() && self.displayed_item.is_some_and(|i| self.item_is_video(i))
     }
 
+    /// Whether it's a song or a recording, which has a music mark there.
+    pub fn info_line_is_audio(&self) -> bool {
+        self.current.is_some() && self.displayed_item.is_some_and(|i| self.item_is_audio(i))
+    }
+
     /// The current photo's codec label (e.g. `JPEG`) for the info readout's pill — empty when
     /// the codec field is toggled off (so the shell omits the badge).
     pub fn info_line_codec(&self) -> String {

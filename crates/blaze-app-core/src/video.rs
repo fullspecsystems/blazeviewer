@@ -608,14 +608,20 @@ mod tests {
         {
             let _off = crate::audio::force(false);
             assert_eq!(classify_library_file(&song), None, "not listed at all");
-            assert!(!crate::scan::admits_library_file(&song, true));
+            assert!(!crate::scan::admits_library_file(
+                &song,
+                crate::scan::Shown::ALL
+            ));
         }
         let _on = crate::audio::force(true);
         assert_eq!(
             classify_library_file(&song),
             Some(LibraryItemKind::Audio(crate::audio::AudioContainer::Flac))
         );
-        assert!(crate::scan::admits_library_file(&song, true));
+        assert!(crate::scan::admits_library_file(
+            &song,
+            crate::scan::Shown::ALL
+        ));
         // Ambiguous containers stay videos until identified (plan §4).
         assert_eq!(
             classify_library_file(&PathBuf::from(r"C:\music\song.m4v")),

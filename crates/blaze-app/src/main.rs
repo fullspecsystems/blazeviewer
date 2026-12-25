@@ -3250,6 +3250,7 @@ impl App {
         // Show Archives (task #104) is a setting too, so the View ▸ Show Archives checkmark
         // tracks it through the same per-tick MenuState diff.
         state.show_archives = self.core.settings.show_archives;
+        state.show_audio = self.core.settings.show_audio;
         state.go_to_page_enabled = self.core.pdf_page_count() > 1;
         // A live video owns Space (task #94), so the menu's Next / Play/Pause hints swap
         // (task #142). Riding `MenuState` puts the flip through the same per-tick diff.
@@ -6096,7 +6097,7 @@ fn egui_cursor_to_winit(c: egui::CursorIcon) -> CursorIcon {
 #[cfg(test)]
 fn scan_images(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    scan::collect_images(dir, recursive, true, None, &mut paths);
+    scan::collect_images(dir, recursive, scan::Shown::ALL, None, &mut paths);
     paths.sort();
     paths
 }
@@ -6570,7 +6571,7 @@ fn main() {
     let resolved = if deferred {
         Resolved::empty()
     } else {
-        scan::resolve_playlist(&plan.source, &plan.cursor, startup_settings.show_archives)
+        scan::resolve_playlist(&plan.source, &plan.cursor, startup_settings.shown())
     };
 
     match &plan.source {
@@ -6790,7 +6791,8 @@ mod tests {
             PathBuf::from("/p/notes.txt"),
             PathBuf::from("/p/b.png"),
         ]);
-        let (paths, root, scan_root, recursive) = scan::resolve_source(&src, true, None);
+        let (paths, root, scan_root, recursive) =
+            scan::resolve_source(&src, scan::Shown::ALL, None);
         assert_eq!(
             paths,
             vec![PathBuf::from("/p/a.jpg"), PathBuf::from("/p/b.png")]
@@ -6931,7 +6933,7 @@ mod tests {
         let progress = ScanProgress::new();
         progress.request_cancel();
         let mut out = Vec::new();
-        scan::collect_images(&dir, true, true, Some(&progress), &mut out);
+        scan::collect_images(&dir, true, scan::Shown::ALL, Some(&progress), &mut out);
         assert!(out.is_empty(), "a pre-cancelled scan collects nothing");
 
         let _ = fs::remove_dir_all(&dir);
@@ -6950,7 +6952,7 @@ mod tests {
 
         let progress = ScanProgress::new();
         let mut out = Vec::new();
-        scan::collect_images(&dir, true, true, Some(&progress), &mut out);
+        scan::collect_images(&dir, true, scan::Shown::ALL, Some(&progress), &mut out);
 
         assert_eq!(out.len(), 3, "three supported images (the .txt is skipped)");
         assert_eq!(
@@ -7299,7 +7301,7 @@ mod tests {
         let resolved = scan::resolve_playlist(
             &Source::Archive(zip_path.clone()),
             &open::Cursor::First,
-            true,
+            scan::Shown::ALL,
         );
         assert_eq!(
             resolved.source.len(),
@@ -7406,7 +7408,7 @@ mod tests {
         let resolved = scan::resolve_playlist(
             &Source::Archive(tar_path.clone()),
             &open::Cursor::First,
-            true,
+            scan::Shown::ALL,
         );
         assert_eq!(resolved.source.len(), 3, "tar should yield three images");
         let fit = FitBox {
