@@ -553,9 +553,10 @@ it gets through 7 of 10 hours of Opus, and 4 minutes of an hour of APE Insane.
 **Still to do:** "Finish" for those, a click for files on a share, filling in while a song plays, the
 played part in the accent colour and chapter ticks.
 
-**The spectrogram's look** (JD asked on 2026-12-25; pictures sent, not decided): alone it works well,
-with the waveform on top the bars hide its middle. Rowan suggests one or the other as planned, and
-perhaps "Both", stacked, waveform above.
+**The spectrogram's look** (JD, 2026-12-25, after seeing pictures): one or the other, waveform or
+spectrogram, never both. On top of each other the bars hide the middle of the spectrogram, and
+someone who wants a spectrogram doesn't care about the waveform. Colouring the waveform by frequency,
+as DJ programs do, is an idea for later (#301).
 
 **Rules.**
 - Its own low-priority worker, never the display decode workers (`decode_pool.rs:24`), with
@@ -957,6 +958,24 @@ for anything shared with films, and the numbers in its Handoff entry.
 Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
+
+### Rowan · 2026-12-25 · songs play on the Mac
+
+Seen on the macOS 15 test Mac, muted: P plays, pauses and replays, the arrows seek, Space goes on once
+a song is over, the bar has the volume, Previous, Play and Next, and the waveform shows the played
+part in the accent colour. Nobody has listened to it yet: the samples are checked by the corpus tests,
+the output isn't.
+- **`StartAudio`** goes the way `StartVideoAudio` goes (`AUDIO_STASH`, now `AudioFrom::Film` or
+  `Song`), into `SessionAudioPlayer(isSong: true)`. The length comes with the open.
+- **The bar is the video player's.** `core.audio_bar()` is what it shows; `has_playback_bar()` replaces
+  `video_showing()` wherever the bar, the volume and M are meant. A song's bar has no track buttons, and
+  Playback ▸ Audio and Subtitles say "No Video".
+- **Dragging the knob** moves only the knob (`ActiveAudio::knob`). The song plays on and goes there when
+  it's let go. A click goes there at once.
+- **`AudioClockState::Absent`** means that the file is fine and there's nothing to hear it on: "No audio
+  output found". Found by taking the test Mac's sound device away.
+- **Not yet:** media keys (phase 8), chapters and their pictures, songs in archives.
+- The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 
 ### Rowan · 2026-12-25 · songs show up in the app (Mac and shared code)
 

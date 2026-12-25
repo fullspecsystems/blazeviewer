@@ -932,7 +932,7 @@ extension MenuBar: NSMenuDelegate {
         // Three distinct answers, and they must not be collapsed: no video at all, a video
         // whose tracks we haven't read yet, and a video we've read and which genuinely has
         // none. Saying "Reading tracks…" over a photograph would be nonsense.
-        guard model.videoShowing else {
+        guard model.movieShowing else {
             menu.addItem(note("No Video"))
             return
         }
@@ -1008,7 +1008,7 @@ extension MenuBar: NSMenuDelegate {
     /// container's default, which the tick will be sitting on.
     private func audioNeedsUpdate(_ menu: NSMenu, _ model: CoreModel) {
         menu.removeAllItems()
-        guard model.videoShowing else {
+        guard model.movieShowing else {
             menu.addItem(note("No Video"))
             return
         }

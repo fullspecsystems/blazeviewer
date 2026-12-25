@@ -29,18 +29,19 @@ final class OwnedAudioDecoder: @unchecked Sendable {
     /// Build the output graph on the same feeder as the decoder. Even with
     /// warm input, attaching the mixer and starting the device can take 30–40 ms.
     /// Hand both the running graph and the actual stream index to the main actor.
-    func open(sessionId: UInt64, then: @escaping @MainActor @Sendable (SessionAudioGraph?, Int) -> Void) {
+    func open(sessionId: UInt64, then: @escaping @MainActor @Sendable (SessionAudioGraph?, Int, Double) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             let p = open_stashed_session_audio(sessionId)
             self.ptr = p
             guard p != 0 else {
-                DispatchQueue.main.async { then(nil, -1) }
+                DispatchQueue.main.async { then(nil, -1, 0) }
                 return
             }
             let stream = Int(session_audio_stream_index(p))
             let graph = SessionAudioGraph(rate: session_audio_rate(p), channels: session_audio_channels(p))
-            DispatchQueue.main.async { then(graph, stream) }
+            let length = session_audio_length(p)
+            DispatchQueue.main.async { then(graph, stream, length) }
         }
     }
 
@@ -192,6 +193,8 @@ final class SessionAudioPlayer {
     private var rebuffering = false
     private var paused = true
     private var failed = false
+    /// It failed because this Mac has nothing to hear it on. The file is fine.
+    private var noOutput = false
     /// The decoder opened and the engine is running — until then the clock is Opening.
     private var opened: Bool { graph != nil }
     private var muted: Bool
@@ -199,6 +202,8 @@ final class SessionAudioPlayer {
     /// An audio file, not a film's sound (task #179). There's no picture to say when it's over, so it
     /// ends when its last sample has been heard.
     private let isSong: Bool
+    /// A song's, in seconds, once it's open. 0 when it doesn't say.
+    private(set) var length: Double = 0
     /// How far the node had come when it was last asked. It doesn't say while it's paused, nor once
     /// the engine has stopped because the output device changed.
     private var lastRendered: Int64?
@@ -241,7 +246,8 @@ final class SessionAudioPlayer {
         self.isSong = isSong
         self.sessionId = sessionId
         self.muted = muted
-        decoder.open(sessionId: sessionId) { [weak self] graph, stream in
+        decoder.open(sessionId: sessionId) { [weak self] graph, stream, length in
+            self?.length = length
             self?.finishOpen(graph: graph, stream: stream)
         }
     }
@@ -252,6 +258,7 @@ final class SessionAudioPlayer {
         guard !failed else { return }
         guard let graph, graph.engine.isRunning else {
             failed = true
+            noOutput = stream >= 0
             return
         }
         self.graph = graph
@@ -294,6 +301,7 @@ final class SessionAudioPlayer {
             if err != nil || !engine.isRunning {
                 blazeTrace("session audio \(sessionId): engine restart failed after \(reason)")
                 failed = true
+                noOutput = true
                 return
             }
         }
@@ -635,9 +643,10 @@ final class SessionAudioPlayer {
     /// One clock sample: (state, played position, measured output latency in seconds). The position is the
     /// rendered sample time since the last anchor minus the output's presentation
     /// latency — the plan's "position actually played", not PCM bytes written.
-    /// States: 0 Opening, 1 Playing, 2 Paused, 3 Buffering, 4 Ended, 5 Failed.
+    /// States: 0 Opening, 1 Playing, 2 Paused, 3 Buffering, 4 Ended, 5 Failed, and for a song 6: there's
+    /// no audio output. A film just plays on without sound.
     func sample() -> (state: UInt8, positionSecs: Double, latencySecs: Double?) {
-        if failed { return (5, timeline.anchor, nil) }  // Failed
+        if failed { return (isSong && noOutput ? 6 : 5, timeline.anchor, nil) }  // Failed
         guard let engine = graph?.engine else { return (0, 0, nil) }  // Opening — the async open is still in flight
         // A track switch in flight: Buffering at the captured playhead (the node is
         // stopped, so the live player time would read 0). The core applies no clock

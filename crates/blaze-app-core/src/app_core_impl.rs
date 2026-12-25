@@ -2125,7 +2125,7 @@ impl AppCore {
         // 4f'. The flashed video-seek OSD (the info line standing in for the old
         // position toast) lapses at its deadline — the shell re-pulls and drops it.
         let osd_wake = match self.video_osd {
-            Some(VideoOsd::Held) if self.video_showing() && !self.panels.hidden => None,
+            Some(VideoOsd::Held) if self.has_playback_bar() && !self.panels.hidden => None,
             Some(VideoOsd::Until(at)) if now < at => Some(at),
             Some(_) => {
                 self.video_osd = None;

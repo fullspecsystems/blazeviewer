@@ -1794,7 +1794,7 @@ impl AppCoreHandle {
     /// (the FFmpeg route) — the host keys controls visibility + scrubber routing
     /// on this alongside its own `nativeVideo` checks.
     fn video_session_active(&self) -> bool {
-        self.core.video_session_active()
+        self.core.video_session_active() || self.core.audio_bar().is_some()
     }
 
     /// A Live Photo uses the session without taking movie controls or media keys.
@@ -1909,7 +1909,8 @@ impl AppCoreHandle {
     }
 
     fn video_controls_session_id(&self) -> u64 {
-        self.core.video_controls_session_id()
+        let song = self.core.audio_bar().map(|a| a.session.0);
+        song.unwrap_or_else(|| self.core.video_controls_session_id())
     }
 
     fn media_session_id(&self) -> u64 {
@@ -1920,7 +1921,8 @@ impl AppCoreHandle {
     /// whether it's actively playing — the SwiftUI scrubber's raw inputs, read
     /// each pump while a session is active (~display rate; cheap).
     fn video_session_elapsed_secs(&self) -> f64 {
-        self.core.video_session_elapsed_secs()
+        let song = self.core.audio_bar().map(|a| a.position.as_secs_f64());
+        song.unwrap_or_else(|| self.core.video_session_elapsed_secs())
     }
     /// The place in the file that's playing, on its own clock (a disc's feature can be several).
     fn video_clip_secs(&self) -> f64 {
@@ -1928,10 +1930,15 @@ impl AppCoreHandle {
         place.as_secs_f64()
     }
     fn video_session_duration_secs(&self) -> f64 {
-        self.core.video_session_duration_secs()
+        let song = self.core.audio_bar().map(|a| a.length.unwrap_or_default());
+        song.map_or_else(
+            || self.core.video_session_duration_secs(),
+            |l| l.as_secs_f64(),
+        )
     }
     fn video_shows_pause(&self) -> bool {
-        self.core.video_shows_pause()
+        let song = self.core.audio_bar().map(|a| a.shows_pause);
+        song.unwrap_or_else(|| self.core.video_shows_pause())
     }
     fn video_session_playing(&self) -> bool {
         self.core.video_playing()
@@ -3026,6 +3033,18 @@ impl AppCoreHandle {
 
     fn song_card_bottom(&self) -> f32 {
         self.core.song_card_room().1
+    }
+
+    /// The playback bar is a song's, which has no tracks to choose from.
+    fn song_showing(&self) -> bool {
+        self.core.audio_bar().is_some()
+    }
+
+    /// How long the song of a session is, once its decoder says.
+    fn song_length(&mut self, session: u64, seconds: f64) {
+        let length = std::time::Duration::try_from_secs_f64(seconds).ok();
+        let length = length.filter(|l| !l.is_zero());
+        self.core.audio_track_duration(session, length);
     }
 
     /// Where the waveform of the song on screen goes (task #179).
@@ -4201,11 +4220,24 @@ impl AppCoreHandle {
                     };
                     stash_audio_input(
                         session_id.0,
-                        input,
+                        AudioFrom::Film(input),
                         selected,
                         self.core.settings.movie_night_mode,
                     );
                     return Some(ffi::CoreEffectFfi::StartVideoAudio(session_id.0, muted));
+                }
+                // A song (task #179), the same way. The host has the volume already.
+                #[cfg(feature = "ffvideo")]
+                C::StartAudio {
+                    session_id,
+                    input,
+                    muted,
+                    gain: _,
+                    start,
+                } => {
+                    stash_audio_input(session_id.0, AudioFrom::Song(input), None, false);
+                    let start = start.as_secs_f64();
+                    return Some(ffi::CoreEffectFfi::StartAudio(session_id.0, muted, start));
                 }
                 // Sample-buffer video (video-overhaul Phase 3): stash the container
                 // input; the host pulls it OFF the main actor via
@@ -4225,7 +4257,7 @@ impl AppCoreHandle {
                     // the video's synchronizer (one clock — Phase 3 §3B/§3C).
                     stash_audio_input(
                         session_id.0,
-                        input.clone(),
+                        AudioFrom::Film(input.clone()),
                         None,
                         self.core.settings.movie_night_mode,
                     );
@@ -5075,7 +5107,7 @@ struct SessionAudioDecoder {
     /// without going back to `AUDIO_STASH` — that slot is consumed on success and the next
     /// video overwrites it, so it is not a session-lifetime store. Cheap either way: a
     /// `PathBuf`, or an `Arc` clone of bytes the video producer is already holding.
-    input: blaze_app_core::video::VideoInput,
+    input: AudioFrom,
     failed: bool,
     transient_strikes: u32,
 }
@@ -5084,10 +5116,19 @@ struct SessionAudioDecoder {
 /// Written on the main actor (in `next_effect`), read on the host's feeder queue
 /// (in `open_stashed_session_audio`) — the `Mutex` bridges the two. `VideoInput`
 /// is `Send` (a path, or an `Arc<Vec<u8>>` for archive bytes).
+/// What the sound comes from: a film, or a song (task #179), which only opens on the restricted
+/// input.
+#[cfg(feature = "ffvideo")]
+#[derive(Clone)]
+enum AudioFrom {
+    Film(blaze_app_core::video::VideoInput),
+    Song(blaze_app_core::AudioInput),
+}
+
 #[cfg(feature = "ffvideo")]
 struct AudioOpen {
     session_id: u64,
-    input: blaze_app_core::video::VideoInput,
+    input: AudioFrom,
     selected: Option<usize>,
     night_mode: bool,
 }
@@ -5097,12 +5138,7 @@ static AUDIO_STASH: std::sync::Mutex<Option<AudioOpen>> = std::sync::Mutex::new(
 /// Stash the container input for `session_id`, replacing any prior slot (a new
 /// session supersedes an old, never-opened one).
 #[cfg(feature = "ffvideo")]
-fn stash_audio_input(
-    session_id: u64,
-    input: blaze_app_core::video::VideoInput,
-    selected: Option<usize>,
-    night_mode: bool,
-) {
+fn stash_audio_input(session_id: u64, input: AudioFrom, selected: Option<usize>, night_mode: bool) {
     *AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner()) = Some(AudioOpen {
         session_id,
         input,
@@ -5133,7 +5169,12 @@ fn open_stashed_session_audio(session_id: u64) -> usize {
         // Capped at stereo: AVAudioEngine's graph rejects wider standard formats
         // (the MKV-5.1 abort) — 5.1/7.1 folds down in the decoder. `track: None` =
         // the R10 policy picks; `session_audio_set_track` overrides it later (#99).
-        match blaze_app_core::FfAudioDecoder::open_movie(&input, 2, selected, night_mode) {
+        use blaze_app_core::FfAudioDecoder as Decoder;
+        let opened = match &input {
+            AudioFrom::Film(input) => Decoder::open_movie(input, 2, selected, night_mode),
+            AudioFrom::Song(input) => Decoder::open_audio(input, 2).map_err(|e| e.to_string()),
+        };
+        match opened {
             Ok(inner) => {
                 let mut guard = AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner());
                 if guard
@@ -5208,8 +5249,11 @@ fn session_audio_set_track(ptr: usize, track: usize) -> bool {
         // SAFETY: as above — the host serializes every pointer call on its feeder queue,
         // so there is no concurrent read while this replaces the decoder.
         let d = unsafe { &mut *(ptr as *mut SessionAudioDecoder) };
+        let AudioFrom::Film(input) = &d.input else {
+            return false; // a song's other tracks aren't offered
+        };
         match blaze_app_core::FfAudioDecoder::open_movie(
-            &d.input,
+            input,
             2,
             Some(track),
             d.inner.night_mode(),
@@ -5251,6 +5295,26 @@ fn session_audio_rate(ptr: usize) -> u32 {
     {
         let _ = ptr;
         0
+    }
+}
+
+/// How long the song of the owned decoder is, in seconds. `0` for a film or when it doesn't say.
+/// Same pointer contract as [`session_audio_rate`].
+fn session_audio_length(ptr: usize) -> f64 {
+    #[cfg(feature = "ffvideo")]
+    {
+        if ptr == 0 {
+            return 0.0;
+        }
+        // SAFETY: see `session_audio_rate`.
+        let d = unsafe { &*(ptr as *const SessionAudioDecoder) };
+        let length = d.inner.facts().and_then(|f| f.duration);
+        length.unwrap_or_default().as_secs_f64()
+    }
+    #[cfg(not(feature = "ffvideo"))]
+    {
+        let _ = ptr;
+        0.0
     }
 }
 
@@ -6017,6 +6081,8 @@ mod ffi {
         // ~4x/s via video_audio_clock(). Opens PAUSED; ResumeVideoAudio starts it with
         // the video preroll.
         StartVideoAudio(u64, bool),
+        // (session, muted, where to start in seconds)
+        StartAudio(u64, bool, f64),
         StopVideoAudio,
         PauseVideoAudio,
         ResumeVideoAudio,
@@ -6482,6 +6548,7 @@ mod ffi {
         // Only the clock sample still rides the core handle (main-actor, cheap).
         fn open_stashed_session_audio(session_id: u64) -> usize;
         fn session_audio_rate(ptr: usize) -> u32;
+        fn session_audio_length(ptr: usize) -> f64;
         fn session_audio_channels(ptr: usize) -> u32;
         // Audio track selection (task #99). set_track re-opens IN PLACE, so the pointer
         // stays valid; false = the switch failed and the old track is still playing (a
@@ -6813,6 +6880,8 @@ mod ffi {
         fn info_line_is_audio(&self) -> bool;
         fn audio_extensions(&self) -> String;
         fn song_card(&self) -> Vec<String>;
+        fn song_length(&mut self, session: u64, seconds: f64);
+        fn song_showing(&self) -> bool;
         fn song_card_height(&self) -> f32;
         fn song_card_bottom(&self) -> f32;
         fn waveform_frame(&self) -> WaveformFrameFfi;
@@ -8495,7 +8564,7 @@ mod tests {
                 data: Arc::new(vec![0x77u8; 4096]),
                 name: "junk.mp4".into(),
             };
-            stash_audio_input(101, junk, None, false);
+            stash_audio_input(101, AudioFrom::Film(junk), None, false);
             assert_eq!(open_stashed_session_audio(101), 0, "junk fails to open");
             assert!(stash_present(101), "stash survives a failed open");
             // A mismatched session id never opens someone else's stash.
@@ -8514,7 +8583,7 @@ mod tests {
                 ),
                 name: "clip.mkv".into(),
             };
-            stash_audio_input(404, input, Some(2), true);
+            stash_audio_input(404, AudioFrom::Film(input), Some(2), true);
             assert_eq!(open_stashed_session_audio(405), 0);
             let ptr = open_stashed_session_audio(404);
             assert_ne!(ptr, 0);
@@ -8533,7 +8602,7 @@ mod tests {
         #[test]
         fn open_success_consumes_stash_and_streams_to_eof() {
             let _g = AUDIO_TEST_LOCK.lock().unwrap();
-            stash_audio_input(202, valid_input(), None, false);
+            stash_audio_input(202, AudioFrom::Film(valid_input()), None, false);
             let ptr = open_stashed_session_audio(202);
             assert_ne!(ptr, 0, "the fixture opens");
             assert!(!stash_present(202), "consumed on success");
@@ -8549,6 +8618,43 @@ mod tests {
             assert_eq!(session_audio_state(ptr), 1, "clean EOF, not Failed");
 
             session_audio_free(ptr); // exactly once
+        }
+
+        /// A song goes the same way, on its own input, and says how long it is.
+        #[test]
+        fn a_song_opens_says_its_length_and_ends() {
+            let _g = AUDIO_TEST_LOCK.lock().unwrap();
+            let path = std::env::temp_dir().join(format!("blaze-song-{}.wav", std::process::id()));
+            let (rate, frames) = (8_000u32, 4_000u32); // half a second, mono, 16 bits
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36 + frames * 2).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+            wav.extend(rate.to_le_bytes());
+            wav.extend((rate * 2).to_le_bytes());
+            wav.extend(b"\x02\0\x10\0data");
+            wav.extend((frames * 2).to_le_bytes());
+            wav.extend(vec![0; frames as usize * 2]);
+            std::fs::write(&path, wav).unwrap();
+
+            let song = blaze_app_core::AudioInput::file(&path);
+            stash_audio_input(505, AudioFrom::Song(song), None, false);
+            let ptr = open_stashed_session_audio(505);
+            assert_ne!(ptr, 0);
+            assert!((session_audio_length(ptr) - 0.5).abs() < 0.01);
+            assert!(!session_audio_set_track(ptr, 0), "it has no other tracks");
+            let mut heard = 0;
+            loop {
+                let n = session_audio_read(ptr, 1_000).len();
+                if n == 0 {
+                    break;
+                }
+                heard += n;
+            }
+            assert_eq!(heard, 4_000 * session_audio_channels(ptr) as usize);
+            assert_eq!(session_audio_state(ptr), 1, "the end, not a failure");
+            session_audio_free(ptr);
+            assert_eq!(session_audio_length(0), 0.0);
+            std::fs::remove_file(path).ok();
         }
 
         /// R12: a decoder error is a DISTINCT state, never a clean EOF. A null
@@ -8569,7 +8675,7 @@ mod tests {
         #[test]
         fn owned_decoder_seeks_and_continues() {
             let _g = AUDIO_TEST_LOCK.lock().unwrap();
-            stash_audio_input(303, valid_input(), None, false);
+            stash_audio_input(303, AudioFrom::Film(valid_input()), None, false);
             let ptr = open_stashed_session_audio(303);
             assert_ne!(ptr, 0);
             let _ = session_audio_read(ptr, 4800); // establish origin

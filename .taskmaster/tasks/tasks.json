@@ -3339,6 +3339,19 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 301,
+        "title": "A waveform coloured by frequency, as an option",
+        "description": "Colour each bar of a song's waveform by how much bass, middle and treble it has, as Virtual DJ and Serato do.",
+        "details": "JD, 2026-12-25: \"I used to use Virtual DJ and Serato Scratch Live, and they would usually generate a waveform that kind of colored parts of the waveform based on the dominant frequencies ... I don't know if there's a pattern like this that's generally useful for audio outside of a DJ context.\" Rowan's view: Blaze shows the whole file in 160 bars, so a bar of a four-minute song is about 1.5 s and beats can't be seen. Sections can: a quiet intro, where the bass comes in, speech or music. An option, not the default. It needs three band energies per bin from the same pass (cheap filters, no FFT), and the played part shown by dimming the rest, since the accent colour is taken. Pictures were made with two palettes: red, green and blue, and a calmer orange, sand and pale blue. Mockup and JD's choice first.",
+        "testStrategy": "A low, a middle and a high tone each get their own colour; the pass takes at most 10% longer; both themes; the played part stays easy to see; colour-blind check of the palette.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [
+          179
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

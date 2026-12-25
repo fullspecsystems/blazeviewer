@@ -709,7 +709,11 @@ impl AppCore {
                                 parts.push(format!("{w}×{h}"));
                             }
                             let song = self.track_facts();
-                            parts.extend(song.and_then(crate::track_details::length));
+                            let known = song.and_then(crate::track_details::length);
+                            // The player may know it before Details has looked.
+                            let playing = || self.audio_bar()?.length;
+                            let playing = || playing().map(crate::video::format_video_duration);
+                            parts.extend(known.or_else(playing));
                         }
                     },
                 }

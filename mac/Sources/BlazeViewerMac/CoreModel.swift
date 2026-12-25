@@ -254,6 +254,8 @@ final class CoreModel {
     /// video's AVPlayer periodic time observer, or — for a session-backed (FFmpeg,
     /// task #84 §8) video — the pump polling the core's session clock.
     private(set) var videoControlsVisible = false
+    /// The controls are for a song.
+    private(set) var songPlaying = false
     private(set) var videoElapsed = "0:00"
     private(set) var videoTotal = ""
     private(set) var videoFraction = 0.0
@@ -2948,7 +2950,7 @@ final class CoreModel {
         if card != songCard { songCard = card }
         let waveFrame = core.waveform_frame()
         let wave = waveFrame.valid ? Waveform(
-            bars: Array(core.waveform_bars()),
+            bars: Array(core.waveform_bars()), played: songPlayed(),
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
             bottom: CGFloat(waveFrame.bottom), overCover: waveFrame.over_cover
         ) : nil
@@ -3007,6 +3009,7 @@ final class CoreModel {
         // the core — the session's master clock while audio plays — plus a
         // scheduling top-up safety net (completion callbacks are the primary driver).
         if let sa = sessionAudio, let sample = sa.pollClock(at: CACurrentMediaTime()) {
+            if sa.length > 0 { core.song_length(sa.sessionId, sa.length) }
             core.video_audio_clock(sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1)
         }
         // The core keeps the entire info line visible through playback-bar
@@ -3031,6 +3034,8 @@ final class CoreModel {
         // state (a computed property calling into the core would never re-render) — the same
         // shape as `videoPlaying` above.
         if controls {
+            let song = core.song_showing()
+            if songPlaying != song { songPlaying = song }
             let known = core.subtitle_tracks_known()
             if movieTracksKnown != known { movieTracksKnown = known }
             let level = core.movie_level()
@@ -3564,6 +3569,12 @@ final class CoreModel {
         case .StartVideoAudio(let sessionId, let muted):
             sessionAudio?.stop()
             sessionAudio = SessionAudioPlayer(sessionId: sessionId, muted: muted, gain: movieGain)
+        case .StartAudio(let sessionId, let muted, let start):
+            sessionAudio?.stop()
+            let song = SessionAudioPlayer(
+                sessionId: sessionId, muted: muted, gain: movieGain, isSong: true)
+            if start > 0 { song.seek(toSeconds: start) }
+            sessionAudio = song
         case .StopVideoAudio:
             sessionAudio?.stop()
             sessionAudio = nil
@@ -4659,6 +4670,12 @@ final class CoreModel {
         if playing != videoPlaying { videoPlaying = playing }
     }
 
+    /// How much of the song on screen has been played, from 0 to 1.
+    private func songPlayed() -> Double {
+        let length = core.song_showing() ? core.video_session_duration_secs() : 0
+        return length > 0 ? min(core.video_session_elapsed_secs() / length, 1) : 0
+    }
+
     func scrubVideo(_ step: MovieScrub.Step) {
         switch step {
         case .press(let fraction): seekVideoFraction(fraction, held: true)
@@ -4766,6 +4783,8 @@ final class CoreModel {
     /// Only a movie owns the playback controls. The ID survives hiding the
     /// info line and reaching Replay. A Live Photo keeps the photo interface.
     var videoShowing: Bool { core.video_controls_session_id() != 0 }
+    /// The same without songs, which have the controls but no tracks.
+    var movieShowing: Bool { videoShowing && !core.song_showing() }
 
     // MARK: - The audio track picker (task #99)
 

@@ -60,18 +60,21 @@ struct VideoPlaybackRow: View {
                         .labelsHidden()
                         .controlSize(.small)
                         .frame(width: layout.volumeWidth)
-                        .accessibilityLabel("Movie volume")
+                        .accessibilityLabel(model.songPlaying ? "Volume" : "Movie volume")
                         .accessibilityValue("\(model.movieLevel)%")
                         .help("Volume \(model.movieLevel)%")
                     }
                     Spacer(minLength: 0)
-                    if layout.fitsTitles && model.hasTitlePicker {
-                        TrackPickerButton(model: model, kind: .titles)
+                    // A song has no tracks to choose from.
+                    if !model.songPlaying {
+                        if layout.fitsTitles && model.hasTitlePicker {
+                            TrackPickerButton(model: model, kind: .titles)
+                        }
+                        if layout.side >= 48 {
+                            TrackPickerButton(model: model, kind: .audio)
+                        }
+                        TrackPickerButton(model: model, kind: .subtitles)
                     }
-                    if layout.side >= 48 {
-                        TrackPickerButton(model: model, kind: .audio)
-                    }
-                    TrackPickerButton(model: model, kind: .subtitles)
                 }
                 control(model.movieShowsPause ? "pause.fill" : "play.fill",
                         model.movieShowsPause ? "Pause" : "Play", "play_pause", size: 18)

@@ -5,10 +5,20 @@ import SwiftUI
 
 struct Waveform: Equatable {
     var bars: [Float]
+    /// How many of them have been played. Whole ones, so it isn't drawn again for less.
+    var playedBars: Int
     var size: CGSize
     /// How far it is above the bottom of the window.
     var bottom: CGFloat
     var overCover: Bool
+
+    init(bars: [Float], played: Double, size: CGSize, bottom: CGFloat, overCover: Bool) {
+        self.bars = bars
+        playedBars = Int((played * Double(bars.count)).rounded())
+        self.size = size
+        self.bottom = bottom
+        self.overCover = overCover
+    }
 }
 
 struct WaveformView: View {
@@ -27,9 +37,11 @@ struct WaveformView: View {
                     x: (CGFloat(i) + 0.25) * pitch, y: (size.height - height) / 2,
                     width: width, height: height
                 )
+                let color = i < waveform.playedBars ? Color.accentColor : .primary
+                let strength = level < 0 ? 0.15 : i < waveform.playedBars ? 1 : 0.55
                 context.fill(
                     Path(roundedRect: bar, cornerRadius: width / 2),
-                    with: .color(.primary.opacity(level < 0 ? 0.15 : 0.55))
+                    with: .color(color.opacity(strength))
                 )
             }
         }

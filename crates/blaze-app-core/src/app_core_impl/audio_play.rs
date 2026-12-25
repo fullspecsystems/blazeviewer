@@ -33,6 +33,29 @@ pub struct ActiveAudio {
     pub session: AudioSession,
     /// The session's clock epoch: `now` is passed to it as the time since this.
     epoch: Instant,
+    /// Where the bar's knob is while it's dragged. The track plays on until it's let go: a new start
+    /// for every move would only make noise.
+    knob: Option<Duration>,
+}
+
+impl ActiveAudio {
+    /// What the bar shows.
+    fn position(&self) -> Duration {
+        let position = self.knob.unwrap_or(self.session.position());
+        self.session
+            .duration()
+            .map_or(position, |d| position.min(d))
+    }
+}
+
+/// See [`AppCore::audio_bar`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AudioBar {
+    pub session: VideoSessionId,
+    pub position: Duration,
+    pub length: Option<Duration>,
+    /// Pressing the button pauses.
+    pub shows_pause: bool,
 }
 
 impl AppCore {
@@ -66,7 +89,10 @@ impl AppCore {
         match a.session.state() {
             State::Ended | State::Failed(_) => a.session.replay(now),
             State::Stopped => return self.start_audio(item),
-            _ => a.session.toggle(now),
+            _ => {
+                a.session.toggle(now);
+                self.arm_video_line_flash(); // as for a video
+            }
         }
         self.flush_audio();
         self.draw();
@@ -85,6 +111,7 @@ impl AppCore {
             input: blaze_decode::AudioInput::file(path),
             session,
             epoch: self.now,
+            knob: None,
         });
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done
         self.flush_audio();
@@ -198,13 +225,20 @@ impl AppCore {
                 s.report(id, Report::DecoderFinished, now);
                 s.report(id, Report::Drained, now);
             }
-            AudioClockState::Failed | AudioClockState::Absent => s.report(
-                id,
-                Report::Error {
-                    reason: "Can't play this file".into(),
-                },
-                now,
-            ),
+            // `Absent`: the file is fine, but there's nothing to hear it on.
+            state @ (AudioClockState::Failed | AudioClockState::Absent) => {
+                let reason = match state {
+                    AudioClockState::Absent => "No audio output found",
+                    _ => "Can't play this file",
+                };
+                s.report(
+                    id,
+                    Report::Error {
+                        reason: reason.into(),
+                    },
+                    now,
+                )
+            }
         }
         let after = s.state().clone();
         self.flush_audio();
@@ -314,8 +348,8 @@ impl AppCore {
         true
     }
 
-    /// A click or drag on the bar: `frac` of the track's length.
-    pub(super) fn audio_seek_fraction(&mut self, frac: f32) -> bool {
+    /// A click or drag on the bar: `frac` of the track's length. `moving` only moves the knob.
+    pub(super) fn audio_seek_fraction(&mut self, frac: f32, moving: bool) -> bool {
         let Some(now) = self.audio_now() else {
             return false;
         };
@@ -326,10 +360,38 @@ impl AppCore {
             .audio_play
             .as_mut()
             .expect("audio_here said there is one");
-        a.session.seek(d.mul_f32(frac.clamp(0.0, 1.0)), now);
-        self.flush_audio();
+        let to = d.mul_f32(frac.clamp(0.0, 1.0));
+        a.knob = moving.then_some(to);
+        if !moving {
+            a.session.seek(to, now);
+            self.flush_audio();
+        }
         self.update_video_progress();
         true
+    }
+
+    /// The knob was let go where it is.
+    pub(super) fn audio_drop_knob(&mut self) {
+        let now = self.audio_now().unwrap_or_default();
+        let knob = self.audio_play.as_mut().and_then(|a| a.knob.take());
+        if let (Some(to), Some(a)) = (knob, self.audio_play.as_mut()) {
+            a.session.seek(to, now);
+            self.flush_audio();
+            self.update_video_progress();
+        }
+    }
+
+    /// What a shell's own playback bar shows for the track on screen, once it has been played.
+    pub fn audio_bar(&self) -> Option<AudioBar> {
+        let a = self.audio_here()?;
+        let s = &a.session;
+        let length = s.duration();
+        (!matches!(s.state(), State::Failed(_))).then(|| AudioBar {
+            session: s.id(),
+            position: a.position(),
+            length,
+            shows_pause: s.state().is_live() && s.intent() == Intent::Play,
+        })
     }
 
     /// The info line's playback row for the displayed track.
@@ -339,7 +401,7 @@ impl AppCore {
             return None;
         }
         let duration = a.session.duration();
-        let pos = duration.map_or(a.session.position(), |d| a.session.position().min(d));
+        let pos = a.position();
         let (total, fraction) = match duration {
             Some(d) if !d.is_zero() => (
                 Some(crate::video::format_video_duration(d)),
@@ -473,7 +535,7 @@ mod tests {
             &State::Playing
         );
         // The bar takes a click.
-        assert!(core.audio_seek_fraction(0.5));
+        assert!(core.audio_seek_fraction(0.5, false));
         assert!(has(
             &effects(&mut core),
             |e| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if *position == Duration::from_secs(30))
@@ -515,16 +577,105 @@ mod tests {
         assert_eq!(core.audio_wake(now), None);
     }
 
+    /// The bar, the volume and M do for a song what they do for a video.
+    #[test]
+    fn the_playback_bar_is_there_for_a_song() {
+        let (mut core, _on) = song_core();
+        core.native_info = true;
+        core.info_line = false;
+        core.current = Some(crate::meta::PhotoMeta {
+            rel: "song.flac".into(),
+            w: 1,
+            h: 1,
+            size: None,
+            codec: "FLAC",
+            animated: None,
+            pages: None,
+            model: None,
+            recovered: None,
+            taken: None,
+            song: None,
+        });
+        core.viewport.height = 1000;
+        core.video_hover_reveal(900.0);
+        assert!(core.video_osd.is_none(), "nothing plays, so there's no bar");
+
+        core.audio_play_pause(0);
+        let bar = core.audio_bar().unwrap();
+        assert!(bar.shows_pause && bar.length.is_none());
+        core.video_hover_reveal(900.0);
+        assert!(core.video_osd.is_some(), "the pointer brings it up");
+        core.video_osd = None;
+        core.audio_play_pause(0);
+        assert!(core.video_osd.is_some(), "and so does a pause");
+        assert!(!core.audio_bar().unwrap().shows_pause);
+        let id = core.audio_bar().unwrap().session;
+        core.audio_track_duration(id.0, Some(Duration::from_secs(252)));
+        let line = core.info_line_main().unwrap();
+        assert!(line.contains("4:12"), "{line}");
+
+        effects(&mut core);
+        core.launch.mute = Some(false);
+        core.set_movie_level(35);
+        assert_eq!(core.movie_level(), 35);
+        core.launch.mute = Some(true);
+        core.apply_video_mute();
+        let fx = effects(&mut core);
+        let muted = |e: &_| matches!(e, contract::CoreEffect::SetVideoAudioMuted(true));
+        assert!(has(&fx, muted), "{fx:?}");
+    }
+
+    #[test]
+    fn a_song_plays_on_while_the_knob_is_dragged() {
+        let (mut core, _on) = song_core();
+        core.audio_play_pause(0);
+        let id = core.audio_bar().unwrap().session;
+        core.audio_track_duration(id.0, Some(Duration::from_secs(100)));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 0.0));
+        effects(&mut core);
+        let seeks = |core: &mut AppCore| -> Vec<f64> {
+            let to = |e| match e {
+                contract::CoreEffect::SeekVideoAudio { position } => Some(position.as_secs_f64()),
+                _ => None,
+            };
+            effects(core).into_iter().filter_map(to).collect()
+        };
+        let shown = |core: &AppCore| core.audio_bar().unwrap().position.as_secs();
+
+        core.video_scrub_fraction(0.25, false, true);
+        assert_eq!(seeks(&mut core), [25.0], "a press goes there at once");
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 25.0));
+        for part in [0.375, 0.5, 0.75] {
+            core.video_scrub_fraction(part, true, true);
+            core.video_audio_clock(sample(id, AudioClockState::Playing, 25.5));
+            assert_eq!(shown(&core), (part * 100.0) as u64, "the knob goes along");
+        }
+        assert!(seeks(&mut core).is_empty());
+        core.end_video_scrub();
+        assert_eq!(seeks(&mut core), [75.0]);
+        core.end_video_scrub();
+        core.set_video_controls_held(false);
+        assert!(seeks(&mut core).is_empty(), "once");
+        // The other way a drag ends: with one last place.
+        core.video_scrub_fraction(0.5, true, true);
+        core.video_scrub_fraction(0.125, false, false);
+        core.end_video_scrub();
+        assert_eq!(seeks(&mut core), [12.5]);
+    }
+
     #[test]
     fn a_failed_open_says_so() {
         let (mut core, _on) = song_core();
         core.toggle_play_pause();
         let id = core.audio_play.as_ref().unwrap().session.id();
+        let state = |core: &AppCore| core.audio_play.as_ref().unwrap().session.state().clone();
         core.video_audio_clock(sample(id, AudioClockState::Failed, 0.0));
-        assert!(matches!(
-            core.audio_play.as_ref().unwrap().session.state(),
-            State::Failed(_)
-        ));
+        assert_eq!(state(&core), State::Failed("Can't play this file".into()));
         assert!(core.video_progress_row().is_none());
+        // P tries again. A PC without speakers isn't the file's fault.
+        core.toggle_play_pause();
+        assert_eq!(state(&core), State::Opening);
+        core.video_audio_clock(sample(id, AudioClockState::Absent, 0.0));
+        assert_eq!(state(&core), State::Failed("No audio output found".into()));
     }
 }

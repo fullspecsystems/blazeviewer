@@ -1215,7 +1215,7 @@ impl AppCore {
     /// decodes (a press and a release stay precise). `held`: the button is still
     /// down, so audio waits for the full settle instead of resuming between seeks.
     pub fn video_scrub_fraction(&mut self, frac: f32, preview: bool, held: bool) {
-        if self.audio_seek_fraction(frac) {
+        if self.audio_seek_fraction(frac, preview) {
             return;
         }
         let Some(v) = self.session_ref() else {
@@ -1231,6 +1231,7 @@ impl AppCore {
     /// Finish at the latest pointer target. Only restart the decode if
     /// the last movement was waiting for an earlier preview.
     pub fn end_video_scrub(&mut self) {
+        self.audio_drop_knob();
         let now = self.now;
         if let Some(v) = self.session_mut() {
             v.session.finish_scrub(now);
@@ -1842,7 +1843,7 @@ impl AppCore {
     }
 
     pub fn set_movie_level(&mut self, level: u8) {
-        if !self.video_showing() {
+        if !self.has_playback_bar() {
             return;
         }
         if level > 0 {
@@ -1879,9 +1880,13 @@ impl AppCore {
                     .push(contract::CoreEffect::SetVideoAudioMuted(muted));
             }
         }
+        if self.audio_play.is_some() {
+            self.effects
+                .push(contract::CoreEffect::SetVideoAudioMuted(muted));
+        }
         // The movie bar's speaker and slider show this state. A paused bar is retained,
         // so without a repaint `M` left them stale until the pointer moved.
-        if self.native_info && self.video_showing() && self.info_line_visible() {
+        if self.native_info && self.has_playback_bar() && self.info_line_visible() {
             self.emit_panels_changed();
         }
     }
@@ -1918,7 +1923,7 @@ impl AppCore {
     pub fn video_hover_reveal(&mut self, y: f32) {
         if !self.info_line
             && y >= self.viewport.height as f32 * (1.0 - VIDEO_HOVER_ZONE)
-            && self.video_showing()
+            && self.has_playback_bar()
         {
             self.arm_video_line_flash();
         }
@@ -1928,8 +1933,11 @@ impl AppCore {
     /// Releasing the last interaction gives it the usual grace period, even
     /// when no canvas mouse moves arrived during the entire interaction.
     pub fn set_video_controls_held(&mut self, held: bool) {
+        if !held {
+            self.audio_drop_knob();
+        }
         match (self.video_osd, held) {
-            (Some(VideoOsd::Until(_)), true) if self.video_showing() && !self.panels.hidden => {
+            (Some(VideoOsd::Until(_)), true) if self.has_playback_bar() && !self.panels.hidden => {
                 self.video_osd = Some(VideoOsd::Held);
             }
             (Some(VideoOsd::Held), false) => {
@@ -2155,6 +2163,11 @@ impl AppCore {
     /// watching a video" wants this, not that.
     pub fn video_showing(&self) -> bool {
         self.displayed_movie().is_some()
+    }
+
+    /// Whether the playback bar has something to control: a video, or a song (task #179).
+    pub(super) fn has_playback_bar(&self) -> bool {
+        self.video_showing() || self.audio_bar().is_some()
     }
 
     /// The displayed item's session when it plays a **video**: what movie chrome keys on
