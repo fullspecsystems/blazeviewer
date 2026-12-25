@@ -3238,6 +3238,19 @@
           179
         ],
         "subtasks": []
+      },
+      {
+        "id": 294,
+        "title": "Tracker modules (MOD, XM, IT, S3M) through libopenmpt, with a pattern view",
+        "description": "Play tracker modules like any other audio file, with the song's message and instrument names in Details and, in place of the waveform, a pattern view of the notes going by.",
+        "details": "JD, 2026-12-24: \"Ohhh, I have a softspot in my heart for tracker modules ... I'm totally down to add support for these\", and: \"this is more of a passion project component than 'Yeah, this is the reason people will pay money for it'\". Reference: Rachel's Cyber Tracker (github.com/rachelbotley/cyber-tracker, a React app on libopenmpt compiled to WebAssembly through chiptune3), for its pattern view and channel visualizer; its code is not reused. Engine: libopenmpt (BSD-3-Clause, C API), linked dynamically like FFmpeg, through a thin Rust wrapper of our own in blaze-decode. Not a Rust port: libopenmpt's value is its faithful replay of each tracker's quirks. libopenmpt's API gives what FFmpeg's libopenmpt demuxer would not: pattern data (order, pattern, row, channel cells) for the pattern view, and the song message, instrument and sample names, where module authors left greetings, for Details. Size, measured 2026-12-24 on Gremlin from vcpkg libopenmpt 0.8.7 (x64-windows): openmpt.dll 1,753,600 bytes (815,776 gzipped); with the DLLs it needs as vcpkg builds it (mpg123, ogg, vorbis, vorbisfile, zlib) about 2.94 MB raw and 1.23 MB gzipped. mpg123 and libvorbis are only for compressed samples (MO3, Ogg samples in IT/XM); a build of our own with libopenmpt's bundled minimp3 and stb_vorbis would come near openmpt.dll alone (not yet measured). For comparison, ATRAC (872 KB) was left out of #179 for its size, so whether it is built in or an optional add-on is JD's call. Chiptunes (SID, NSF, SPC, through libgme or similar) and MIDI stay out unless asked for. Depends on #179's audio item kind, playback and Details.",
+        "testStrategy": "A corpus of freely licensed modules in each format, including one with compressed samples; play, seek, end; Details shows title, message and instrument names; the pattern view keeps up while playing; browsing past modules reads nothing (the same movement gate as audio); a malformed module is refused cleanly (fuzz the open path).",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [
+          179
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

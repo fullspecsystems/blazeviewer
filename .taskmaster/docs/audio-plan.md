@@ -757,7 +757,8 @@ That is FFmpeg's view; phase 3's harness checks Blaze's.
 | QDM2, Nellymoser, MACE | 115 KB | old QuickTime, Flash | — | — | out |
 | QCELP, EVRC, G.723.1, G.729, iLBC | 181 KB | phone codecs | — | some may be live | out |
 | TwinVQ/Metasound, On2 AVC | 620 KB | nearly nobody | — | — | out |
-| OptimFROG, LA, MIDI, tracker modules | — | — | no LGPL decoder (MIDI and modules need a synth or libopenmpt) | — | out |
+| OptimFROG, LA, MIDI | — | — | no LGPL decoder (MIDI needs a synth and a SoundFont) | — | out |
+| Tracker modules (MOD, XM, IT, S3M) | about 0.8–1.2 MB gzipped (libopenmpt) | a loyal niche | libopenmpt, BSD | — | later: task #294 (JD wants them) |
 
 **Licences and patents** (a sourced research brief, 2026-12-24; input for JD's review, not legal
 advice, and the review itself is §1.1.8's gate):
