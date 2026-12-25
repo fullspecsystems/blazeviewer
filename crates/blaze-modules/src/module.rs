@@ -9,6 +9,9 @@ pub const RATE: u32 = 48_000;
 /// Larger ones exist, but not among those people keep: a file claims memory as it's opened.
 pub const LARGEST: usize = 64 << 20;
 
+/// Playing this much takes some hundredths of a second.
+const LONGEST_RUN_UP: Duration = Duration::from_secs(60);
+
 /// libopenmpt can't read it, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotAModule(pub String);
@@ -141,13 +144,18 @@ impl Module {
         self.ended
     }
 
-    /// Go to a time. libopenmpt goes to the beginning of a row near it, so the rest is played unheard.
-    pub fn seek(&mut self, to: Duration) {
+    /// Go to a time, and say where that is. libopenmpt goes to the beginning of a row near it, so the
+    /// rest is played unheard. Rows take a tenth of a second, but in a damaged file one can last days:
+    /// then it's the row's beginning.
+    pub fn seek(&mut self, to: Duration) -> Duration {
+        self.seek_within(to, LONGEST_RUN_UP)
+    }
+
+    fn seek_within(&mut self, to: Duration, run_up: Duration) -> Duration {
         self.ended = to >= self.duration();
         if self.ended {
-            return;
+            return to;
         }
-        // Rows take a tenth of a second, and in a very slow song some seconds.
         let mut at = Duration::MAX;
         for early in [0, 250, 3000, u64::MAX] {
             let start = to
@@ -159,12 +167,17 @@ impl Module {
                 break;
             }
         }
-        let mut left = (to.saturating_sub(at).as_secs_f64() * f64::from(RATE)).round() as usize;
+        let rest = to.saturating_sub(at);
+        if rest > run_up {
+            return at;
+        }
+        let mut left = (rest.as_secs_f64() * f64::from(RATE)).round() as usize;
         while left > 0 && !self.ended {
             let some = left.min(RATE as usize / 4);
             self.read(some);
             left -= some;
         }
+        to
     }
 
     pub fn position(&self) -> Duration {
@@ -338,7 +351,7 @@ mod tests {
         assert!(places.iter().any(|p| p.row > 60));
         assert!(module.read(100).is_empty());
 
-        module.seek(Duration::from_secs(4));
+        assert_eq!(module.seek(Duration::from_secs(4)), Duration::from_secs(4));
         let at = module.position().as_secs_f64();
         assert!((at - 4.0).abs() < 0.001, "{at}");
         assert!(!module.ended() && module.read(100).len() == 200);
@@ -414,5 +427,97 @@ mod tests {
             let times = played / began.elapsed().as_secs_f64();
             println!("  opened in {opened:?}, {played:.1} s at {times:.0} times the speed\n");
         }
+    }
+    /// The longest first row ProTracker can write, 38 seconds: tempo 32, speed 31, delayed 15 times.
+    #[test]
+    fn a_row_that_lasts() {
+        let mut file = greetings();
+        let notes = 20 + 31 * 30 + 134;
+        let effects = [[0x0F, 0x20], [0x0F, 0x1F], [0x0E, 0xEF]];
+        for (channel, effect) in effects.iter().enumerate() {
+            file[notes + channel * 4 + 2..][..2].copy_from_slice(effect);
+        }
+        let mut module = Module::open(&file).unwrap();
+        let to = Duration::from_secs(30);
+        assert_eq!(module.seek(to), to);
+        assert!(module.position().abs_diff(to) < Duration::from_millis(1));
+        // Further into a row than it may play unheard, it stays at the beginning.
+        assert_eq!(module.seek_within(to, to / 2), Duration::ZERO);
+        assert_eq!(
+            (module.position(), module.read(480).len()),
+            (Duration::ZERO, 960)
+        );
+    }
+
+    /// Damaged ones, for a minute: nothing may crash or take long.
+    /// `cargo test --release -p blaze-modules --features openmpt -- --ignored damaged --nocapture`
+    #[test]
+    #[ignore = "takes a minute"]
+    fn damaged() {
+        let theirs = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../third_party/libopenmpt/test"
+        );
+        let files = std::fs::read_dir(theirs).unwrap().flatten();
+        let files = files.filter(|f| crate::is_module_name(&f.file_name().to_string_lossy()));
+        let mut files: Vec<Vec<u8>> = files.map(|f| std::fs::read(f.path()).unwrap()).collect();
+        files.push(greetings());
+        let one = |worker: u64| {
+            let mut seed = worker * 7919 + 1;
+            let mut random = |below: usize| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 11) as usize % below.max(1)
+            };
+            let (mut tried, mut opened, mut slowest) = (0, 0, Duration::ZERO);
+            let began = std::time::Instant::now();
+            while began.elapsed() < Duration::from_secs(50) {
+                let mut file = files[random(files.len())].clone();
+                for _ in 0..=random(12) {
+                    // Most of what matters is near the beginning.
+                    let near = if random(3) > 0 {
+                        file.len().min(1200)
+                    } else {
+                        file.len()
+                    };
+                    let at = random(near);
+                    file[at] = [0, 1, 0x7F, 0x80, 0xFF, random(256) as u8][random(6)];
+                }
+                if random(8) == 0 {
+                    file.truncate(random(file.len()));
+                }
+                let start = std::time::Instant::now();
+                if let Ok(mut module) = Module::open(&file) {
+                    opened += 1;
+                    let facts = module.facts();
+                    module.read(4800);
+                    module.seek(facts.duration / 2);
+                    module.read(4800);
+                    for order in 0..facts.orders.min(4) {
+                        if let Some((pattern, rows)) = module.pattern(order) {
+                            module.row(pattern, rows - 1, 13);
+                        }
+                    }
+                }
+                tried += 1;
+                if start.elapsed() > slowest {
+                    slowest = start.elapsed();
+                    if slowest > Duration::from_secs(1) {
+                        let to = std::env::temp_dir().join(format!("slow-{worker}-{tried}.mod"));
+                        std::fs::write(&to, &file).unwrap();
+                        println!("{slowest:?}: {}", to.display());
+                    }
+                }
+            }
+            (tried, opened, slowest)
+        };
+        std::thread::scope(|s| {
+            let one = &one;
+            let workers: Vec<_> = (0..4).map(|w| s.spawn(move || one(w))).collect();
+            for (tried, opened, slowest) in workers.into_iter().map(|w| w.join().unwrap()) {
+                println!("{tried} files, {opened} opened, the slowest took {slowest:?}");
+            }
+        });
     }
 }

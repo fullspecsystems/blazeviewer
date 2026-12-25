@@ -164,8 +164,7 @@ mod module {
         }
 
         pub fn seek(&mut self, to: Duration) -> Result<Duration, AudioError> {
-            self.module.seek(to);
-            Ok(to)
+            Ok(self.module.seek(to))
         }
 
         pub fn position(&self) -> Duration {

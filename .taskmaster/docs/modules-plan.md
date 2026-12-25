@@ -44,7 +44,9 @@ it's a song like any other: the player, the bar, the waveform, the spectrogram, 
 4. Names: `.mod` and the others, and the Amiga's `mod.name` (`is_module_name`). **Done.** `go.mod` isn't
    one. Still open: a camcorder's `.mod` is MPEG-2 video, so the content has to decide (`is_module`).
 5. The pattern view.
-6. Fuzzing our side of it. libopenmpt is fuzzed by its authors.
+6. Fuzzing our side of it. libopenmpt is fuzzed by its authors. **Done** in small: 312,000 damaged files
+   (`-- --ignored damaged`, release profile). No crash, but a seek inside a row that lasts for days took two
+   minutes, since the player goes on from the row's beginning. It now gives up after a minute of sound.
 7. Windows and Linux builds, `THIRD-PARTY-NOTICES.md`, the website, the changelog.
 
 ## Handoff
@@ -62,3 +64,9 @@ test modules, or in those of a folder (`BLAZE_MODULES`). Not compiled on Windows
 `--features blaze-app/openmpt` does for winit. With audio on (`BLAZE_AUDIO=1`), seen on the macOS 15 test
 Mac: a ProTracker tune of our own plays, with the waveform, seeking, the card and its greetings in
 Details, and libopenmpt's test files in MOD and MPTM show theirs. Nobody has listened to it yet.
+
+A camcorder's `.mod` still counts as a module, and then can't be opened. Blaze doesn't list those films
+without this feature either.
+
+**The pattern view** waits for JD's choice between two mockups (sent 2026-12-25, boards 8 and 9 of the audio
+mockups).
