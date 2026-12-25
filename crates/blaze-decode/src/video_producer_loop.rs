@@ -222,11 +222,11 @@ fn drain_commands(
 /// Pictures a second for a film at twice the speed or more. Screens show 60 or more, and converting
 /// a frame often costs more than decoding it.
 const FAST_RATE: f64 = 60.;
-/// All in time of watching. This much behind, nobody notices, and a decoder that just keeps up can stay
-/// there for the whole film.
-const SLIGHTLY_LATE: Duration = Duration::from_millis(100);
+/// All in time of watching. People don't notice a picture this much behind its sound, and a decoder that
+/// just keeps up can stay there for the whole film.
+const SLIGHTLY_LATE: Duration = Duration::from_millis(45);
 /// In between, half the pictures give it time to catch up.
-const LATE: Duration = Duration::from_millis(250);
+const LATE: Duration = Duration::from_millis(125);
 /// A film that can't keep up still shows a picture this often.
 const LATE_PICTURE: Duration = Duration::from_millis(100);
 /// This many late frames in a row, and the decoder has to hurry.
@@ -1029,13 +1029,18 @@ mod tests {
     #[test]
     fn a_decoder_that_just_keeps_up_still_shows_a_smooth_picture() {
         // 240 frames a second take 4167 microseconds each.
-        for (decode, convert) in [(3900, 0), (3900, 1000), (4100, 500), (4160, 2000)] {
+        for (decode, convert, least, most) in [
+            (3900, 0, 60., 10),
+            (3900, 1000, 55., 10),
+            (4100, 500, 45., 50),
+            (4160, 2000, 15., 200),
+        ] {
             let (shown, jumps, _) = play(4., [16_667, decode, convert, 2_000_000]);
             let rate = shown.len() as f64 / 5.;
             let behind = shown.iter().map(|(ts, now)| now * 4 - ts).max().unwrap() / 4000;
             println!("decode {decode} convert {convert}: {rate} pictures a second, {behind} ms behind, {jumps} jumps");
-            assert!(rate > 24., "{rate} pictures a second");
-            assert!(behind < 300, "{behind} ms behind");
+            assert!(rate > least, "{rate} pictures a second");
+            assert!(behind < most, "{behind} ms behind");
             assert_eq!(jumps, 0);
         }
     }

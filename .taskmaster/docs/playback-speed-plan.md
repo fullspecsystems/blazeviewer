@@ -149,9 +149,10 @@ synthetic clips that show their own time in the picture.
 - **Owed:** 150% scaling (Gremlin is at 125% and its scaling is the owner's), listening at 0.5, 3 and 4 times, the
   HEVC lag at 4x.
 
-**2026-12-25 (Rowan), about that lag:** a decoder that just manages the speed stays a little behind for the whole film, and
-every late frame counted as hopeless, so it showed only 10 pictures a second then. Now 100 ms (of real time) behind is
-fine, up to 250 ms it shows half as many pictures, and only after that ten a second. In the simulation
-(`a_decoder_that_just_keeps_up_still_shows_a_smooth_picture`) that's 59 pictures a second instead of 31, and 28 instead of
-10 in the hardest case. **Owed:** the same on Gremlin. `opt_in_fast_playback` runs on Windows with `ffprobe` now and prints
-pictures a second and how late they are.
+**2026-12-25 (Rowan and Ember), about that lag:** a decoder that just manages the speed stays a little behind for the whole
+film. At first every late frame was left out until 100 ms had passed. On Gremlin (4K HEVC Main 10 with B-frames, D3D11VA,
+`opt_in_fast_playback`, which prints pictures a second and how late they are) that gave 51 to 58 pictures a second at 2x to
+4x, 30 to 48 ms late (p95), with gaps of up to 72 ms. Allowing 100 ms, and half the pictures up to 250 ms, made the gaps
+even (39 ms at most), but the picture trailed by 133 ms (p95) and up to 155 ms in the app at 4x. **Now 45 ms is fine, and up to
+125 ms half the pictures are shown.** In the simulation (`a_decoder_that_just_keeps_up_still_shows_a_smooth_picture`) that
+keeps a decoder at its limit within 45 ms, at about 48 pictures a second with even gaps. **Owed:** the same run on Gremlin.
