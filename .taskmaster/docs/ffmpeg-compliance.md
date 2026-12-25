@@ -91,6 +91,15 @@ changes the script applies to that tree's `ports\ffmpeg` on every run:
   `scripts/setup-libheif.ps1`. HEVC is patent-encumbered like H.264; the
   posture note in `THIRD-PARTY-NOTICES.md` applies, as it already did to
   libde265 and the macOS/Linux FFmpeg.
+- **Audio files, tier B (task #179, owner decision 2026-12-25).** FFmpeg's own decoders and
+  demuxers for Monkey's Audio, WavPack, TTA, Musepack SV7/SV8, DSD (DSF, DFF), TAK, Shorten,
+  Speex and GSM; the AIFF, CAF, W64, AU, VOC and AMR containers; raw E-AC-3, DTS, DTS-HD,
+  TrueHD, MLP and LOAS streams; and the PCM and ADPCM variants those carry. All LGPL, none
+  needing `--enable-gpl`, `--enable-nonfree` or `--enable-version3`; macOS and Linux already
+  ship them. Measured on x64 MSVC: avcodec 3.22 → 3.40 MB, avformat 577 → 631 KB, about
+  +132 KB compressed. The list is the task #179 block in `scripts/setup-libheif.ps1`, and
+  only the restricted input (`blaze-decode/src/ffmpeg/restricted.rs`) opens these demuxers.
+  Patent notes: the audio plan's section 10.
 
 Shipped beside the exe: the import closure of `blazeviewer.exe`, which `release-windows.ps1`
 computes with dumpbin rather than a fixed list. Measured on x64 at 8.1.3 (2026-11-13):

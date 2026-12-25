@@ -226,9 +226,33 @@ $ffPatched = $ffContent.Replace('--disable-filters --disable-programs', '--disab
     Replace('--enable-parser=h264', '--enable-parser=dvdsub,h264').
     Replace('mpeg1video,mpeg2video,subrip', 'mpeg1video,mpeg2video,hevc,subrip').
     Replace('--disable-d3d11va', '--enable-d3d11va --enable-hwaccel=hevc_d3d11va,hevc_d3d11va2')
+# Audio files (task #179, phase 3): tier B of the audio plan's section 10, decoders and demuxers
+# FFmpeg has of its own (Monkey's Audio, WavPack, TTA, Musepack, DSD, AIFF/CAF/W64/AU/VOC,
+# raw DTS/E-AC-3/TrueHD/MLP/AMR, TAK, Shorten, Speex, GSM and the PCM/ADPCM variants those
+# containers carry). Owner decision 2026-12-25, measured on x64 MSVC: avcodec 3.22 -> 3.40 MB,
+# avformat 577 -> 631 KB, about +132 KB compressed. All LGPL; macOS and Linux already have
+# them. Only the restricted input (blaze-decode ffmpeg/restricted.rs) opens these demuxers.
+$ffTierB = @'
+# --- Blaze Viewer task #179: audio files (tier B) ----------------------
+string(APPEND OPTIONS " --enable-decoder=ape,wavpack,tta,mpc7,mpc8,tak,shorten,speex,gsm,gsm_ms"
+       " --enable-decoder=dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar"
+       " --enable-decoder=pcm_s8,pcm_u16le,pcm_u16be,pcm_s32be,pcm_f32be,pcm_f64be,pcm_u24le"
+       " --enable-decoder=pcm_u24be,pcm_u32le,pcm_u32be,pcm_s16le_planar"
+       " --enable-decoder=adpcm_ima_wav,adpcm_g722,adpcm_g726,adpcm_g726le,adpcm_yamaha,adpcm_swf"
+       " --enable-demuxer=aiff,ape,wv,tta,mpc,mpc8,tak,shorten,gsm,dsf,iff,w64,caf,au,voc,amr"
+       " --enable-demuxer=eac3,dts,dtshd,truehd,mlp,loas"
+       " --enable-parser=mlp,amr,tak,gsm")
+'@
+$ffTrimEnd = '# ---------------------------------------------------------------------------'
+if ($ffPatched -notmatch 'task #179: audio files') {
+    if ($ffPatched -notmatch [regex]::Escape($ffTrimEnd)) {
+        throw "Could not find the end of the task #100 trim block in $ffPortfile; add the tier B audio options by hand."
+    }
+    $ffPatched = ([regex][regex]::Escape($ffTrimEnd)).Replace($ffPatched, "$ffTierB`r`n$ffTrimEnd", 1)
+}
 if ($ffRebuild -or $ffPatched -ne $ffContent) {
     Set-Content -Path $ffPortfile -Value $ffPatched -NoNewline
-    Write-Host "Patched FFmpeg portfile for DVD, Dolby Vision and deinterlacing." -ForegroundColor Green
+    Write-Host "Patched FFmpeg portfile for DVD, Dolby Vision, deinterlacing and audio files." -ForegroundColor Green
     $ffRebuild = $true
 }
 
@@ -269,7 +293,7 @@ if ($ffInstalled -ne $ffPin.Version) {
     throw "ffmpeg:$Triplet installed as '$ffInstalled' but ffmpeg-windows.psd1 pins $($ffPin.Version). Run: $VcpkgRoot\vcpkg.exe remove ffmpeg:$Triplet, then re-run this script."
 }
 if ($checkDvd -and -not (Test-BlazeDvdCodecs $ffBin)) {
-    throw "FFmpeg for $Triplet lacks the required DVD or Dolby Vision codecs or the BWDIF filter. Check the portfile trim."
+    throw "FFmpeg for $Triplet lacks the required DVD, Dolby Vision or audio file codecs or the BWDIF filter. Check the portfile trim."
 }
 Write-Host "FFmpeg $ffInstalled installed for $Triplet." -ForegroundColor Green
 # A guard against the trim trap above. Size the DLL when there is one: on the DLL triplets we

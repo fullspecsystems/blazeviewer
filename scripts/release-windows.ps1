@@ -153,7 +153,7 @@ if ($ffGot -ne $ffPin.Version) {
 }
 . "$PSScriptRoot\ffmpeg-dvd.ps1"
 if (-not (Test-BlazeDvdCodecs "$env:VCPKG_ROOT\installed\$Triplet\bin")) {
-    throw "FFmpeg is missing DVD, Dolby Vision or deinterlacing support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
+    throw "FFmpeg is missing DVD, Dolby Vision, deinterlacing or audio file support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
 }
 # The same for libheif, libde265 and dav1d (task #227): their pins carry security fixes, so a
 # box that skipped setup after the bump must not package the old ones.

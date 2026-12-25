@@ -88,7 +88,7 @@ if (-not ($NoNative -or $NoHeif)) {
         }
         . "$PSScriptRoot\ffmpeg-dvd.ps1"
         if (-not (Test-BlazeDvdCodecs $ffBin)) {
-            throw "FFmpeg is missing DVD, Dolby Vision or deinterlacing support. Re-run scripts/setup-libheif.ps1 -Triplet $arch-windows."
+            throw "FFmpeg is missing DVD, Dolby Vision, deinterlacing or audio file support. Re-run scripts/setup-libheif.ps1 -Triplet $arch-windows."
         }
         $features += "ffprobe"
         $withFfmpeg = $true
@@ -142,7 +142,7 @@ if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
 $Exe = Join-Path $target "$profileName\blazeviewer.exe"
 if ($withFfmpeg -and -not (Test-BlazeDvdCodecs (Split-Path $Exe))) {
-    throw "The DLLs beside $Exe are missing DVD support. Close any running Blaze Viewer or tests and rebuild. Check for stale FFmpeg DLLs in the output folder."
+    throw "The DLLs beside $Exe are missing DVD or audio file support. Close any running Blaze Viewer or tests and rebuild. Check for stale FFmpeg DLLs in the output folder."
 }
 Write-Host "==> Built $Exe" -ForegroundColor Green
 if (-not $withFfmpeg -and -not ($NoNative -or $NoHeif)) {
