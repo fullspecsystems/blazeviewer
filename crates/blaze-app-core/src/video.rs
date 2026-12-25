@@ -162,6 +162,21 @@ impl VideoContainer {
         }
     }
 
+    /// Whether a file in this container may hold only sound (audio plan §4): those are
+    /// identified on the restricted input before any video work. AVI, MPEG and AVCHD are
+    /// left as videos: the restricted input doesn't open them.
+    pub fn ambiguous(self) -> bool {
+        match self {
+            VideoContainer::Mp4
+            | VideoContainer::Mov
+            | VideoContainer::Mkv
+            | VideoContainer::Webm
+            | VideoContainer::Wmv
+            | VideoContainer::ThreeGp => true,
+            VideoContainer::Avi | VideoContainer::Mpeg | VideoContainer::Avchd => false,
+        }
+    }
+
     /// Display name for HUD/panel/error copy.
     pub fn name(self) -> &'static str {
         match self {
@@ -245,6 +260,10 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
         .map(|(_, ext)| ext)
         .and_then(VideoContainer::from_extension)
     {
+        // Identified as sound only (audio plan §4): a song from now on, for every consumer.
+        if let Some(a) = identified_audio(source, item, c) {
+            return LibraryItemKind::Audio(a);
+        }
         return LibraryItemKind::Video(c);
     }
     if let Some(c) = source
@@ -268,6 +287,33 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
         return LibraryItemKind::PhotoLibrary;
     }
     LibraryItemKind::Image
+}
+
+/// The song an ambiguous container on disk has proven to be, from the identification already
+/// made (`engine::proven_audio`): O(1), no I/O. `None` while audio is off, before
+/// identification, and for anything that isn't sound only.
+fn identified_audio(
+    source: &dyn ItemSource,
+    item: usize,
+    c: VideoContainer,
+) -> Option<crate::audio::AudioContainer> {
+    #[cfg(feature = "ffprobe")]
+    {
+        if !c.ambiguous() || !crate::audio::enabled() {
+            return None;
+        }
+        let id = blaze_decode::ff_identified(source.path(item)?)?;
+        (id.identity == blaze_decode::Identity::AudioOnly).then_some(match c {
+            VideoContainer::Mkv | VideoContainer::Webm => crate::audio::AudioContainer::Matroska,
+            VideoContainer::Wmv => crate::audio::AudioContainer::Wma,
+            _ => crate::audio::AudioContainer::Mp4,
+        })
+    }
+    #[cfg(not(feature = "ffprobe"))]
+    {
+        let _ = (source, item, c);
+        None
+    }
 }
 
 /// Whether `path` is a Live-Photo *companion candidate* — a `.mov`/`.qt` video, the only

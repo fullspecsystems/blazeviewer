@@ -683,6 +683,23 @@ fn walk_item(
     replay: Option<(i64, i64)>,
     cancel: &AtomicBool,
 ) -> Result<blaze_decode::PosterSelection, DecodeError> {
+    // A sound-only container is a song (audio plan §4): its picture stands in for the poster,
+    // as disc artwork does, and nothing walks its frames.
+    if proven_audio(source, item, cancel) && now_audio(source, item) {
+        let img = decode_item_cancellable(source, item, fit, false, cancel)?;
+        return Ok(blaze_decode::PosterSelection {
+            choice: blaze_decode::PosterChoice {
+                origin_hns: 0,
+                relative_hns: 0,
+                native_w: img.orig_width,
+                native_h: img.orig_height,
+                content_hdr: false,
+            },
+            thumb_img: blaze_decode::derive_thumbnail(img.clone(), crate::thumbs::THUMB_EDGE),
+            fit_img: Some(img),
+            native: None,
+        });
+    }
     // Same fitted/thumbnail pair as a scored walk. A recut always comes
     // back here before the timestamp replay path, even after a resize.
     let artwork = disc_artwork(source, item, fit, cancel);
@@ -885,6 +902,44 @@ fn decode_for_purpose(
     decode_item_cancellable(source, item, fit, allow_preview, cancel)
 }
 
+/// Audio plan §4, the first step of whichever job opens an ambiguous container on disk first
+/// (its poster walk, Details or playback): identify it on the restricted input. `true` once it
+/// has proven to hold only sound; from then on [`crate::video::item_kind`] calls it a song and
+/// the caller should start over on the audio path. Shared: one identification per file.
+/// Nothing happens while audio is off, so videos take exactly today's paths.
+pub(crate) fn proven_audio(source: &dyn ItemSource, item: usize, cancel: &AtomicBool) -> bool {
+    #[cfg(feature = "ffprobe")]
+    {
+        if !crate::audio::enabled() || source.feature(item).is_some() {
+            return false;
+        }
+        let Some(path) = source.path(item) else {
+            return false;
+        };
+        let ambiguous = matches!(
+            crate::video::item_kind(source, item),
+            crate::video::LibraryItemKind::Video(c) if c.ambiguous()
+        );
+        ambiguous
+            && blaze_decode::ff_identify_once(path, Some(cancel)).identity
+                == blaze_decode::Identity::AudioOnly
+    }
+    #[cfg(not(feature = "ffprobe"))]
+    {
+        let _ = (source, item, cancel);
+        false
+    }
+}
+
+/// Whether `item` is a song now: the check before starting over on the audio path, so a
+/// disagreement between the identification and [`crate::video::item_kind`] can never loop.
+fn now_audio(source: &dyn ItemSource, item: usize) -> bool {
+    matches!(
+        crate::video::item_kind(source, item),
+        crate::video::LibraryItemKind::Audio(_)
+    )
+}
+
 /// [`decode_item`] with a mid-job cancel flag — what the decode pool runs, so a
 /// superseded video **poster probe** (task #79 phase 2: an open reader walking
 /// frames) stops between samples instead of finishing a walk nobody wants. Image
@@ -913,6 +968,10 @@ pub fn decode_item_cancellable(
                 let mut img = video_placeholder(container);
                 img.is_preview = true;
                 return Ok(img);
+            }
+            // A sound-only container is a song: its picture, not a poster walk (audio plan §4).
+            if proven_audio(source, item, cancel) && now_audio(source, item) {
+                return decode_item_cancellable(source, item, fit, allow_preview, cancel);
             }
             if let Some(img) = disc_artwork(source, item, fit, cancel) {
                 return Ok(img);
@@ -2424,6 +2483,60 @@ mod tests {
         );
         let song = img.song.unwrap();
         assert_eq!((&*song.title, &*song.format), ("song", "MP3"));
+    }
+
+    /// An ambiguous container that holds only sound is identified the first time anything
+    /// opens it and is a song from then on (audio plan §4); a real video stays a video; and
+    /// with audio off nothing is identified at all.
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn a_sound_only_mp4_becomes_a_song_and_a_video_stays_a_video() {
+        use crate::video::{item_kind, LibraryItemKind, VideoContainer};
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../blaze-decode/tests/fixtures/video");
+        let dir = std::env::temp_dir().join(format!("blaze-ident-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (song, film, off) = (
+            dir.join("song.mp4"),
+            dir.join("film.mp4"),
+            dir.join("off.mp4"),
+        );
+        std::fs::copy(fixtures.join("sound_only.mp4"), &song).unwrap();
+        std::fs::copy(fixtures.join("black_then_color.mp4"), &film).unwrap();
+        std::fs::copy(fixtures.join("sound_only.mp4"), &off).unwrap();
+        {
+            let _off = crate::audio::force(false);
+            let src = blaze_source::FsSource::new(vec![off.clone()]);
+            let _ = decode_item(&src, 0, None, false);
+            assert_eq!(
+                item_kind(&src, 0),
+                LibraryItemKind::Video(VideoContainer::Mp4)
+            );
+            assert_eq!(
+                blaze_decode::ff_identified(&off),
+                None,
+                "nothing read while audio is off"
+            );
+        }
+        let _on = crate::audio::force(true);
+        let src = blaze_source::FsSource::new(vec![song.clone(), film.clone()]);
+        assert_eq!(
+            item_kind(&src, 0),
+            LibraryItemKind::Video(VideoContainer::Mp4),
+            "until identified"
+        );
+        let cancel = AtomicBool::new(false);
+        // The first job to open it is the poster walk here.
+        let _ = select_item(&src, 0, None, true, None, &cancel);
+        assert_eq!(
+            item_kind(&src, 0),
+            LibraryItemKind::Audio(crate::audio::AudioContainer::Mp4)
+        );
+        let _ = select_item(&src, 1, None, true, None, &cancel);
+        assert_eq!(
+            item_kind(&src, 1),
+            LibraryItemKind::Video(VideoContainer::Mp4)
+        );
     }
 
     /// A photo library says why it shows nothing, whoever asks, and is never read (task #256).

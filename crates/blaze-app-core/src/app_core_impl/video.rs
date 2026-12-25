@@ -378,7 +378,13 @@ impl AppCore {
     /// the "start fresh" default still opens playback through `start_video_session`.
     pub fn video_play_pause(&mut self, item: usize) {
         use crate::video::VideoSessionState::*;
-        if self.item_is_audio(item) {
+        // An ambiguous container is identified before it plays (audio plan §4): one that holds
+        // only sound plays as a song. On disk this is one header read, well under a
+        // millisecond; 1 s at most.
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        if self.item_is_audio(item)
+            || crate::engine::proven_audio(self.source.as_ref(), item, &cancel)
+        {
             return self.audio_play_pause(item);
         }
         let existing = self.video.as_ref().map(|v| (v.item(), v.state()));

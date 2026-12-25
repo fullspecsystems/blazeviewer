@@ -57,6 +57,40 @@ impl Identified {
     }
 }
 
+/// Answers so far, by path: RAM only, never written anywhere (the privacy rule for derived
+/// facts). A file changed under the same name keeps its first answer until the process ends,
+/// which at worst shows a re-encoded file as what it was.
+static KNOWN: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Identified>>,
+> = std::sync::LazyLock::new(Default::default);
+/// More than any folder holds; past it the answers start over rather than grow.
+const KNOWN_MAX: usize = 1 << 16;
+
+/// The answer for `path` if it has been identified: what every consumer asks first, O(1),
+/// no I/O, safe on the event loop.
+pub fn identified(path: &Path) -> Option<Identified> {
+    KNOWN.lock().ok()?.get(path).copied()
+}
+
+/// [`identify`], once per path: the answer is kept and shared by every later consumer. A
+/// cancelled identification proves nothing and isn't kept, so the next consumer tries again.
+pub fn identify_once(path: &Path, cancel: Option<&AtomicBool>) -> Identified {
+    if let Some(known) = identified(path) {
+        return known;
+    }
+    let id = identify(path, cancel);
+    let cancelled = cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    if !cancelled {
+        if let Ok(mut known) = KNOWN.lock() {
+            if known.len() >= KNOWN_MAX {
+                known.clear();
+            }
+            known.insert(path.to_path_buf(), id);
+        }
+    }
+    id
+}
+
 /// Identify the file at `path` (an item on disk) from its header, on the restricted input.
 pub fn identify(path: &Path, cancel: Option<&AtomicBool>) -> Identified {
     let Ok(mut opened) = open_restricted(&AudioInput::file(path), IDENTIFY, cancel) else {
@@ -124,6 +158,38 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_only_mp4_is_audio() {
+        assert_eq!(
+            identify(&fixture("sound_only.mp4"), None).identity,
+            Identity::AudioOnly
+        );
+    }
+
+    /// The Windows HEVC route is the same whether or not identification read the header first.
+    #[cfg(windows)]
+    #[test]
+    fn identification_leaves_the_hevc_route_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("blaze-route-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "black_then_color.mp4",
+            "black_then_color.mkv",
+            "dovi_p5.mp4",
+            "hdr_pq.mkv",
+            "hdr_pq.mp4",
+            "color_vp9.webm",
+            "rotated90.mp4",
+        ] {
+            let p = dir.join(f);
+            std::fs::copy(fixture(f), &p).unwrap();
+            let input = crate::video::VideoInput::Path(p.clone());
+            let before = super::super::dovi::header_route(&input);
+            assert_eq!(identify_once(&p, None).identity, Identity::RealVideo, "{f}");
+            assert_eq!(super::super::dovi::header_route(&input), before, "{f}");
+        }
+    }
+
+    #[test]
     fn hevc_and_dolby_vision_come_from_the_same_open() {
         let id = identify(&fixture("dovi_p5.mp4"), None);
         assert_eq!(id.identity, Identity::RealVideo);
@@ -144,6 +210,29 @@ mod tests {
         }
         let missing = identify(&fixture("no-such-file.mp4"), None);
         assert_eq!(missing.identity, Identity::Inconclusive);
+    }
+
+    /// The first answer is kept and given to everyone after; a cancelled one isn't kept.
+    #[test]
+    fn an_answer_is_kept_once_it_is_real() {
+        let dir = std::env::temp_dir().join(format!("blaze-identify-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("copy.mp4");
+        std::fs::copy(fixture("black_then_color.mp4"), &p).unwrap();
+        let cancel = AtomicBool::new(true);
+        assert_eq!(
+            identify_once(&p, Some(&cancel)).identity,
+            Identity::Inconclusive
+        );
+        assert_eq!(identified(&p), None, "a cancelled answer isn't kept");
+        assert_eq!(identify_once(&p, None).identity, Identity::RealVideo);
+        assert_eq!(
+            identified(&p).map(|i| i.identity),
+            Some(Identity::RealVideo)
+        );
+        // Kept: the file can go and the answer stays (RAM only).
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(identify_once(&p, None).identity, Identity::RealVideo);
     }
 
     /// A cancelled job proves nothing.

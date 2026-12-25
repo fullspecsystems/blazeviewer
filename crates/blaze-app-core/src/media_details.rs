@@ -129,6 +129,9 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         .or_else(|| source.size_hint(item))
         .unwrap_or(0);
 
+    // An ambiguous container is identified before any reader opens it (audio plan §4); one
+    // that holds only sound gets a song's Details below.
+    crate::engine::proven_audio(source, item, &std::sync::atomic::AtomicBool::new(false));
     if let crate::video::LibraryItemKind::Audio(container) = crate::video::item_kind(source, item) {
         let mut details = ItemDetails::ready(size, Vec::new());
         let song = crate::song_file::SongFile::new(source, item);

@@ -140,6 +140,15 @@ pub fn header_route(input: &crate::video::VideoInput) -> bool {
     if route == HevcRoute::MediaFoundation || matches!(input, crate::video::VideoInput::Dvd(_)) {
         return false;
     }
+    // An identified file (task #179, audio plan §4) has had its header read already, on the
+    // restricted input; the same facts decide the route without a second open.
+    if let crate::video::VideoInput::Path(path) = input {
+        if let Some(id) = super::identify::identified(path)
+            .filter(|id| id.identity == super::identify::Identity::RealVideo)
+        {
+            return route.takes(id.hevc, id.dovi);
+        }
+    }
     let Ok(mut opened) = super::io::FfInput::open_header(input, None) else {
         return false;
     };

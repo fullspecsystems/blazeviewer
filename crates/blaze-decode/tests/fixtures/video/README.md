@@ -278,3 +278,14 @@ ffmpeg -f lavfi -i "color=black:s=64x64:r=24:d=1" -vf "geq=lum='16+8*N':cb=128:c
   -frames:v 24 -c:v libx264 -preset veryslow -bf 2 -g 24 -keyint_min 24 -sc_threshold 0 \
   -pix_fmt yuv420p -an frame_index_24.mp4
 ```
+
+## sound_only.mp4
+
+Half a second of a 440 Hz tone, AAC in MP4, with no video stream: an ambiguous container
+that holds only sound (task #179, audio plan §4). Identification calls it audio, and the
+app plays it as a song. 3 KB.
+
+```sh
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.5" -c:a aac -b:a 32k \
+  -map_metadata -1 -fflags +bitexact -movflags +faststart sound_only.mp4
+```
