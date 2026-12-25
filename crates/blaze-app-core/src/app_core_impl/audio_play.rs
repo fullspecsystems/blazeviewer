@@ -8,7 +8,10 @@
 //! here. A track never touches the video session, the decode pool or the animation machinery.
 
 use super::*;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
 use crate::audio_session::{AudioSession, Command, Intent, Report, State};
+use crate::song_file::SongFile;
 use crate::video::{AudioClockSample, AudioClockState, VideoSessionId};
 
 /// How close a clock sample must be to a seek's target to count as its landing.
@@ -29,7 +32,9 @@ fn trace(msg: impl FnOnce() -> String) {
 #[derive(Debug)]
 pub struct ActiveAudio {
     pub item: usize,
-    input: blaze_decode::AudioInput,
+    /// `None` while it's unpacked from its archive.
+    input: Option<blaze_decode::AudioInput>,
+    unpacking: Option<Receiver<Option<blaze_decode::AudioInput>>>,
     pub session: AudioSession,
     /// The session's clock epoch: `now` is passed to it as the time since this.
     epoch: Instant,
@@ -81,7 +86,7 @@ impl AppCore {
 
     /// `P` or Space on an audio item: play or pause it, replay it after its end, retry it after a
     /// failure, or start it.
-    pub(super) fn audio_play_pause(&mut self, item: usize) {
+    pub(crate) fn audio_play_pause(&mut self, item: usize) {
         let Some(now) = self.audio_now() else {
             return self.start_audio(item);
         };
@@ -127,15 +132,23 @@ impl AppCore {
 
     fn start_audio_at(&mut self, item: usize, at: Duration) {
         self.stop_playback();
-        let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
-            return; // slice 1: tracks on disk only
-        };
+        let on_disk = self.source.path(item).is_some();
+        let input = on_disk.then(|| SongFile::new(self.source.as_ref(), item).input().ok());
+        let unpacking = (!on_disk).then(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let source = self.source.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(SongFile::new(source.as_ref(), item).input().ok());
+            });
+            rx
+        });
         self.video_seq += 1;
         let id = VideoSessionId(self.video_seq);
         let session = AudioSession::open(id, at, Intent::Play, Duration::ZERO);
         self.audio_play = Some(ActiveAudio {
             item,
-            input: blaze_decode::AudioInput::file(path),
+            input: input.flatten(),
+            unpacking,
             session,
             epoch: self.now,
             knob: None,
@@ -164,11 +177,14 @@ impl AppCore {
         let Some(a) = self.audio_play.as_mut() else {
             return;
         };
+        let Some(input) = a.input.clone() else {
+            return; // the commands wait, too
+        };
         for c in a.session.take_commands() {
             self.effects.push(match c {
                 Command::Open { at, .. } => contract::CoreEffect::StartAudio {
                     session_id: a.session.id(),
-                    input: a.input.clone(),
+                    input: input.clone(),
                     muted,
                     gain,
                     start: at,
@@ -296,8 +312,28 @@ impl AppCore {
         }
     }
 
+    /// The entry of an archive is in memory now.
+    fn audio_unpacked(&mut self, now: Duration) {
+        let Some(a) = self.audio_play.as_mut() else {
+            return;
+        };
+        let Some(input) = a.unpacking.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(input) => Some(input),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        }) else {
+            return;
+        };
+        (a.unpacking, a.input) = (None, input);
+        if a.input.is_none() {
+            let reason = "Can't read this file from the archive".to_string();
+            let id = a.session.id();
+            a.session.report(id, Report::Error { reason }, now);
+        }
+    }
+
     /// Per tick: stop a track whose item is no longer on screen, and run the session's timers.
-    pub(super) fn poll_audio(&mut self) {
+    pub(crate) fn poll_audio(&mut self) {
         let Some(now) = self.audio_now() else {
             return;
         };
@@ -309,16 +345,17 @@ impl AppCore {
             trace(|| format!("left the track for {:?}", self.target_item));
             return self.stop_audio();
         }
+        let before = self.audio_play.as_ref().map(|a| a.session.state().clone());
+        self.audio_unpacked(now);
         let a = self
             .audio_play
             .as_mut()
             .expect("audio_now said there is one");
-        let before = a.session.state().clone();
         a.session.tick(now);
-        let after = a.session.state().clone();
+        let after = Some(a.session.state().clone());
         self.flush_audio();
         if before != after {
-            if let State::Failed(why) = &after {
+            if let Some(State::Failed(why)) = &after {
                 self.show_toast(why);
             }
             self.update_video_progress();

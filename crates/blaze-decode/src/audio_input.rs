@@ -3,32 +3,50 @@
 //! see hidden, and no way for FFmpeg to open anything else. There is no path accessor, so
 //! nobody can hand the file to a reader by name.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-/// A track to play: a file on disk in slice 1 (archive entries come with phase 5).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AudioInput {
-    path: PathBuf,
+/// A track to play: a file on disk, or an archive's entry in memory.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AudioInput(From);
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum From {
+    Disk(PathBuf),
+    Memory(Arc<Vec<u8>>, String),
+}
+
+impl std::fmt::Debug for AudioInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AudioInput({})", self.display_name())
+    }
 }
 
 impl AudioInput {
     /// A track on disk.
     pub fn file(path: impl Into<PathBuf>) -> AudioInput {
-        AudioInput { path: path.into() }
+        AudioInput(From::Disk(path.into()))
+    }
+
+    /// A track in an archive, unpacked. `name` is the entry's.
+    pub fn memory(bytes: Arc<Vec<u8>>, name: &str) -> AudioInput {
+        AudioInput(From::Memory(bytes, name.into()))
     }
 
     /// The file name, for messages and as the format hint.
     pub fn display_name(&self) -> String {
-        self.path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        let path = match &self.0 {
+            From::Disk(path) => path.as_path(),
+            From::Memory(_, name) => Path::new(name),
+        };
+        let name = path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
     }
 
-    /// The file, for the restricted reader alone.
+    /// Where it is, for the restricted reader alone.
     #[cfg(feature = "ffprobe")]
-    pub(crate) fn path(&self) -> &std::path::Path {
-        &self.path
+    pub(crate) fn from(&self) -> &From {
+        &self.0
     }
 }
 

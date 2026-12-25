@@ -8,11 +8,15 @@
 //! says which. All in RAM.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+use blaze_source::ItemSource;
+
+use crate::song_file::SongFile;
 
 /// Enough for a bar per pixel in a wide window.
 const BINS: usize = 4096;
@@ -231,7 +235,7 @@ impl Maker {
     }
 
     /// Begin, if nothing else is still running.
-    pub fn begin(&mut self, song: Song, path: PathBuf) {
+    pub fn begin(&mut self, song: Song, source: Arc<dyn ItemSource>, item: usize) {
         if self.leaving.as_ref().is_some_and(|t| !t.is_finished()) || self.job.is_some() {
             return;
         }
@@ -240,7 +244,7 @@ impl Maker {
         let (theirs, longest) = (shared.clone(), self.longest);
         let thread = std::thread::spawn(move || {
             crate::export_worker::lower_thread_priority();
-            read(&path, &theirs, longest);
+            read(SongFile::new(source.as_ref(), item), &theirs, longest);
         });
         self.job = Some(Job {
             song,
@@ -286,19 +290,20 @@ impl Drop for Maker {
 }
 
 #[cfg(not(feature = "ffprobe"))]
-fn read(_: &Path, _: &Shared, _: Duration) {}
+fn read(_: SongFile<'_>, _: &Shared, _: Duration) {}
 
 #[cfg(feature = "ffprobe")]
-fn read(path: &Path, shared: &Shared, longest: Duration) {
+fn read(file: SongFile<'_>, shared: &Shared, longest: Duration) {
     use std::time::Instant;
     // Reading a whole song over the network takes long, and it's somebody's battery. Not for a look.
-    let local = is_local(path);
+    let local = file.is_local();
     if !local && !shared.wait() {
         return;
     }
     let began = Instant::now();
-    let input = blaze_decode::audio_input::AudioInput::file(path);
-    let Ok(mut song) = blaze_decode::FfAudioDecoder::open_audio(&input, 2) else {
+    let song = file.input().ok();
+    let song = song.and_then(|i| blaze_decode::FfAudioDecoder::open_audio(&i, 2).ok());
+    let Some(mut song) = song else {
         return;
     };
     song.arm_cancel(shared.stop.clone());
@@ -344,8 +349,7 @@ fn read(path: &Path, shared: &Shared, longest: Duration) {
 }
 
 /// Whether a file is on a disk of this computer. Asks the system, so only on a worker.
-#[cfg(feature = "ffprobe")]
-fn is_local(path: &Path) -> bool {
+pub(crate) fn is_local(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -436,6 +440,11 @@ fn measure(samples: &[f32]) -> Bin {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[cfg(feature = "ffprobe")]
+    fn disk(path: &Path) -> Arc<dyn ItemSource> {
+        Arc::new(blaze_source::FsSource::new(vec![path.to_path_buf()]))
+    }
 
     /// `frames` of a square wave as loud as `level` says for each frame.
     fn stereo(frames: u64, level: impl Fn(u64) -> f32) -> Vec<f32> {
@@ -568,7 +577,7 @@ pub(crate) mod tests {
         };
         let song = (1, 0);
         let frames = |m: &Maker| m.wave(song).map_or(0, |w| w.form.frames());
-        maker.begin(song, path.clone());
+        maker.begin(song, disk(&path), 0);
         until(&mut maker, &|m| !m.is_working() && frames(m) > 0);
         let some = frames(&maker);
         assert!(some < 200_000 && !maker.is_done(song), "{some}");
@@ -580,7 +589,7 @@ pub(crate) mod tests {
         assert_eq!(frames(&maker), 200_000);
 
         // And one that waits can be left.
-        maker.begin((1, 1), path);
+        maker.begin((1, 1), disk(&path), 0);
         until(&mut maker, &|m| !m.is_working());
         maker.leave(None);
         until(&mut maker, &|m| !m.is_working());
@@ -605,7 +614,7 @@ pub(crate) mod tests {
             }
             panic!("it never ended");
         };
-        maker.begin((1, 0), a.clone());
+        maker.begin((1, 0), disk(&a), 0);
         assert!(maker.is_working() && !maker.is_done((1, 0)));
         finish(&mut maker, (1, 0));
         let wave = maker.wave((1, 0)).unwrap();
@@ -619,15 +628,15 @@ pub(crate) mod tests {
         assert!(bars[0] < 0.01 && bars[3] > 0.7, "{bars:?}");
         assert!(maker.wave((2, 0)).is_none(), "another deck");
         // One that can't be read is done as well, and never tried again.
-        maker.begin((1, 1), b);
+        maker.begin((1, 1), disk(&b), 0);
         finish(&mut maker, (1, 1));
         assert!(maker.wave((1, 1)).is_none());
         // Left before it was finished, it starts over.
-        maker.begin((1, 2), a.clone());
+        maker.begin((1, 2), disk(&a), 0);
         maker.leave(Some((1, 0)));
         assert!(!maker.is_done((1, 2)));
         for _ in 0..500 {
-            maker.begin((1, 2), a.clone());
+            maker.begin((1, 2), disk(&a), 0);
             maker.collect();
             if maker.is_done((1, 2)) {
                 break;
@@ -649,7 +658,7 @@ pub(crate) mod tests {
                 let path = file.unwrap().path();
                 let mut maker = Maker::default();
                 let start = std::time::Instant::now();
-                maker.begin((0, 0), path.clone());
+                maker.begin((0, 0), disk(&path), 0);
                 let mut first = None;
                 while !maker.is_done((0, 0)) {
                     if maker.collect() {

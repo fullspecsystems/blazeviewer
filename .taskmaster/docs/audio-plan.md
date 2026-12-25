@@ -986,7 +986,13 @@ the output isn't.
   coming back over it. 8, 9, 0 and zoom work on it. ID3 only so far.
 - **Media keys** act on a song as on a video (`media_session_id`), and the system is told only that audio
   plays. The Mac shows its Now Playing sign. The key itself couldn't be sent to the test Mac.
-- **Not yet:** chapter pictures in an MP4's video track, songs in archives.
+- **Songs in archives** (`song_file.rs`): `SongFile` is a song in a file or in an archive. For tags and
+  covers an entry is unpacked from its start, 256 KB at first and at most 8 MB, so a tile never costs
+  the whole song (`MeteredEntry`). Details and the waveform unpack one that's on screen when the archive
+  is on a disk of this computer, and over a network only playing does. The player gets it from memory
+  (`AudioInput::memory`), and in a ZIP everybody shares one copy (`ZipSource::shared_bytes`). Simpler
+  than §5.2: no reading from the middle of stored entries.
+- **Not yet:** chapter pictures in an MP4's video track.
 - The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 
 ### Rowan · 2026-12-25 · songs show up in the app (Mac and shared code)

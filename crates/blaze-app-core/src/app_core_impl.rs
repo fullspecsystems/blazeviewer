@@ -71,6 +71,8 @@ mod view;
 mod waveform;
 pub use waveform::WaveformFrame;
 
+#[cfg(all(test, feature = "ffprobe"))]
+mod song_archive_tests;
 #[cfg(test)]
 mod test_support;
 

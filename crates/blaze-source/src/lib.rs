@@ -731,6 +731,8 @@ pub struct ZipSource {
     password: Option<Vec<u8>>,
     entries: Vec<ZipEntry>,
     pool: Mutex<Vec<ZipArchive<BufReader<File>>>>,
+    /// The entry that was shared last, for as long as somebody uses it.
+    shared: Mutex<Option<(usize, std::sync::Weak<Vec<u8>>)>>,
     /// Session passwords for locked PDFs among the entries, attached when the deck installs.
     passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
 }
@@ -799,6 +801,7 @@ impl ZipSource {
             entries,
             // Reuse the handle we already built for the central-directory scan.
             pool: Mutex::new(vec![archive]),
+            shared: Default::default(),
             passwords: Default::default(),
         })
     }
@@ -896,6 +899,18 @@ impl ItemSource for ZipSource {
         }
         self.checkin(archive);
         Ok(buf)
+    }
+
+    /// Whoever comes while it's being unpacked waits for the same copy.
+    fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
+        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let there = shared.as_ref().filter(|(j, _)| *j == i);
+        if let Some(bytes) = there.and_then(|(_, bytes)| bytes.upgrade()) {
+            return Ok(bytes);
+        }
+        let bytes = Arc::new(self.bytes(i)?);
+        *shared = Some((i, Arc::downgrade(&bytes)));
+        Ok(bytes)
     }
 
     /// A bounded prefix of the entry (#106.5): `take(max)` on the decompressing reader

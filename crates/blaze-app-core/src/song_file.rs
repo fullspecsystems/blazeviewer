@@ -1,0 +1,64 @@
+//! Where a song's bytes are (task #179): in a file of its own, or in an archive.
+//!
+//! An entry of an archive can only be read from its start. For its tags and cover that's done as far
+//! as they need, and only the decoder gets all of it, in memory and never on disk.
+
+use std::io;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use blaze_decode::AudioInput;
+use blaze_source::ItemSource;
+use blaze_tags::ReadAt;
+
+use crate::metered::{Budget, MeteredEntry, MeteredFile};
+
+#[derive(Clone, Copy)]
+pub struct SongFile<'a> {
+    source: &'a dyn ItemSource,
+    item: usize,
+}
+
+impl<'a> SongFile<'a> {
+    pub fn new(source: &'a dyn ItemSource, item: usize) -> Self {
+        SongFile { source, item }
+    }
+
+    /// `None` in an archive.
+    pub fn path(&self) -> Option<&'a Path> {
+        self.source.path(self.item)
+    }
+
+    pub fn name(&self) -> &'a str {
+        self.source.name(self.item)
+    }
+
+    /// To look for tags and pictures.
+    pub fn open(
+        &self,
+        budget: Budget,
+        cancel: Option<&'a AtomicBool>,
+    ) -> io::Result<Box<dyn ReadAt + 'a>> {
+        Ok(match self.path() {
+            Some(path) => Box::new(MeteredFile::open(path, budget, cancel)?),
+            None => Box::new(MeteredEntry::open(self.source, self.item, budget, cancel)),
+        })
+    }
+
+    /// For the decoder. This unpacks an entry, so only on a worker.
+    pub fn input(&self) -> io::Result<AudioInput> {
+        match self.path() {
+            Some(path) => Ok(AudioInput::file(path)),
+            None => Ok(AudioInput::memory(
+                self.source.shared_bytes(self.item)?,
+                self.name(),
+            )),
+        }
+    }
+
+    /// Whether it's on a disk of this computer. Asks the system, so only on a worker.
+    pub fn is_local(&self) -> bool {
+        let file = self.path().or(self.source.container());
+        file.is_some_and(crate::waveform::is_local)
+    }
+}

@@ -62,11 +62,17 @@ pub enum ProbeState {
 }
 
 /// A song's tags, and what the decoder says about its sound. What can't be read is left out.
-fn track(path: &std::path::Path, container: &str, generation: u64) -> crate::track_details::Track {
-    use crate::metered::{Budget, MeteredFile};
-    let file = MeteredFile::open(path, Budget::DETAILS, None);
-    let tags = file.map(|mut f| blaze_tags::tags(&mut f));
-    let facts = crate::track_details::facts(path, container, None);
+fn track(
+    song: crate::song_file::SongFile<'_>,
+    container: &str,
+    generation: u64,
+) -> crate::track_details::Track {
+    let file = song.open(crate::metered::Budget::DETAILS, None);
+    let tags = file.map(|mut f| blaze_tags::tags(f.as_mut()));
+    // An entry of an archive has to be unpacked for this, which isn't worth it over a network.
+    let near = song.path().is_some() || song.is_local();
+    let facts = near.then(|| crate::track_details::facts(song, container, None));
+    let facts = facts.flatten();
     let shown = facts
         .clone()
         .unwrap_or_else(|| blaze_decode::audio_input::AudioFacts {
@@ -123,9 +129,8 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
 
     if let crate::video::LibraryItemKind::Audio(container) = crate::video::item_kind(source, item) {
         let mut details = ItemDetails::ready(size, Vec::new());
-        details.track = source
-            .path(item)
-            .map(|p| track(p, container.name(), generation));
+        let song = crate::song_file::SongFile::new(source, item);
+        details.track = Some(track(song, container.name(), generation));
         return details;
     }
 

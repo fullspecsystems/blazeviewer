@@ -247,15 +247,12 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     {
         return LibraryItemKind::Video(c);
     }
-    // Audio is on disk only in slice 1 (archived audio is phase 5), so an entry never is.
-    if source.path(item).is_some() {
-        if let Some(c) = source
-            .name(item)
-            .rsplit_once('.')
-            .and_then(|(_, ext)| crate::audio::container(ext))
-        {
-            return LibraryItemKind::Audio(c);
-        }
+    if let Some(c) = source
+        .name(item)
+        .rsplit_once('.')
+        .and_then(|(_, ext)| crate::audio::container(ext))
+    {
+        return LibraryItemKind::Audio(c);
     }
     // Doors are **path**-gated (task #104): only an archive sitting on disk is
     // enterable, so an archive entry (`path` = `None`) can never be one. This is

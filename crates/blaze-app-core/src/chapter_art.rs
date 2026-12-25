@@ -1,11 +1,14 @@
 //! The picture of the chapter being played, in place of the song's cover (task #179). The
 //! orchestration is in `app_core_impl/chapter_art.rs`.
 
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use blaze_decode::{DecodedImage, FitBox};
+use blaze_source::ItemSource;
+
+use crate::song_file::SongFile;
 
 /// A picture, for a place on the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,13 +50,14 @@ impl ChapterArt {
     }
 
     /// Read it, unless that's being done, or it's no use.
-    pub fn ask(&mut self, place: Place, path: PathBuf) {
+    pub fn ask(&mut self, place: Place, source: Arc<dyn ItemSource>) {
         if self.coming.is_some() || self.up == Some(place) || self.bad == Some(place) {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let read = move || {
-            let image = crate::track_picture::of_chapter(&path, place.start, place.fit);
+            let song = SongFile::new(source.as_ref(), place.song.1);
+            let image = crate::track_picture::of_chapter(song, place.start, place.fit);
             let _ = tx.send(image);
         };
         let thread = std::thread::Builder::new().name("chapter picture".into());

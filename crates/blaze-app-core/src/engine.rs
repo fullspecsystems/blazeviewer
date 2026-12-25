@@ -540,9 +540,14 @@ pub fn meta_for(
         rel,
         w: img.orig_width,
         h: img.orig_height,
-        // Only an archive door has one (FsSource resolves it on the scan worker); a
-        // photo's size is never displayed, so nothing stats for it. Free here.
-        size: source.size_hint(item),
+        // Only for an archive door, whose size stands in for its pixels (FsSource resolves it on
+        // the scan worker). What's inside an archive has a size too, but its pixels say more.
+        size: matches!(
+            crate::video::item_kind(source, item),
+            crate::video::LibraryItemKind::Archive(_)
+        )
+        .then(|| source.size_hint(item))
+        .flatten(),
         codec: img.codec,
         animated: img.animated,
         pages: img.pages,
@@ -797,11 +802,10 @@ pub fn decode_item_for(
     use crate::video::LibraryItemKind::Audio;
     let on_screen = purpose == crate::decode_pool::Purpose::Display;
     let kind = crate::video::item_kind(source, item);
-    let mut img = match (kind, source.path(item).filter(|_| on_screen)) {
-        (Audio(container), Some(path)) => {
-            let fit = fit.map(song_fit);
-            let name = source.name(item);
-            crate::track_picture::on_screen(path, name, container.name(), fit, cancel)?
+    let mut img = match kind {
+        Audio(container) if on_screen => {
+            let song = crate::song_file::SongFile::new(source, item);
+            crate::track_picture::on_screen(song, container.name(), fit.map(song_fit), cancel)?
         }
         _ => decode_for_purpose(source, item, fit, allow_preview, purpose, cancel)?,
     };
@@ -1092,11 +1096,8 @@ pub fn decode_item_cancellable(
         // A track (audio plan §5.5): never read whole, never poster-walked. Its picture comes
         // from bounded reads of the cover and folder art, or it's a card with the title.
         crate::video::LibraryItemKind::Audio(container) => {
-            let (name, codec) = (source.name(item), container.name());
-            return match source.path(item) {
-                Some(path) => crate::track_picture::of_file(path, name, codec, fit, cancel),
-                None => Ok(flat_placeholder(codec)),
-            };
+            let song = crate::song_file::SongFile::new(source, item);
+            return crate::track_picture::of_file(song, container.name(), fit, cancel);
         }
         crate::video::LibraryItemKind::PhotoLibrary => {
             return Err(DecodeError::NothingToShow(PHOTO_LIBRARY_NOTE.into()))

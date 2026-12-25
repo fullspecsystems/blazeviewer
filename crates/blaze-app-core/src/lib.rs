@@ -155,6 +155,7 @@ pub mod undo;
 /// How loud a song is over its length (task #179).
 pub mod chapter_art;
 pub mod scad_watch;
+pub mod song_file;
 /// What Details says about an audio file (task #179).
 pub mod track_details;
 /// What an audio file shows as its picture (task #179).

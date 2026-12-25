@@ -13,6 +13,11 @@ with any pre-release suffix carried only by the tag.
   archives out of the folders you browse, or brings them back. Opening an archive yourself always
   works.
 
+### Fixed
+
+- **Photos in ZIP and other archives show their resolution** in the info line. It said how large the file is
+  instead.
+
 ## [0.10.0] - 2026-12-24
 
 ### Highlights

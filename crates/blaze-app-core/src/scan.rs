@@ -142,12 +142,14 @@ pub fn is_supported_image(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The **archive** entry predicate: a supported image extension, or a recognized
-/// video container. Archived videos are indexed like loose ones (they play from
-/// RAM through the `VideoInput::Bytes` seam — no longer path-only); recognition ≠
-/// playability, same as the filesystem scanner's rule.
+/// The **archive** entry predicate: a supported image extension, a recognized
+/// video container, or a song. Archived videos and songs are indexed like loose ones (they play
+/// from RAM through the `VideoInput::Bytes` and `AudioInput::memory` seams — no longer path-only);
+/// recognition ≠ playability, same as the filesystem scanner's rule.
 pub fn is_supported_archive_entry(ext: &str) -> bool {
-    is_supported_extension(ext) || crate::video::VideoContainer::from_extension(ext).is_some()
+    is_supported_extension(ext)
+        || crate::video::VideoContainer::from_extension(ext).is_some()
+        || crate::audio::container(ext).is_some()
 }
 
 /// Whether a path is a library item the **filesystem scanner** lists: a supported image

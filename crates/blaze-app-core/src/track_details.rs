@@ -1,5 +1,4 @@
 //! What the Details panel says about an audio file (task #179), as in the approved mockup.
-use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +9,7 @@ use blaze_decode::SongCard;
 use blaze_tags::{Field, Tags};
 
 use crate::panels::DetailRow;
+use crate::song_file::SongFile;
 use crate::video::format_video_duration;
 
 /// A song's entry in the Details cache.
@@ -61,9 +61,12 @@ fn marks(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<Chapter> {
 
 /// What the decoder says about a file, in `container`. `None` if it can't be opened.
 #[cfg(feature = "ffprobe")]
-pub fn facts(path: &Path, container: &str, cancel: Option<&AtomicBool>) -> Option<AudioFacts> {
-    let input = blaze_decode::audio_input::AudioInput::file(path);
-    let mut facts = blaze_decode::audio_facts(&input, cancel).ok()?;
+pub fn facts(
+    song: SongFile<'_>,
+    container: &str,
+    cancel: Option<&AtomicBool>,
+) -> Option<AudioFacts> {
+    let mut facts = blaze_decode::audio_facts(&song.input().ok()?, cancel).ok()?;
     if facts.format == "PCM" {
         facts.format = container.into(); // "WAV" or "AIFF" says more
     }
@@ -71,7 +74,7 @@ pub fn facts(path: &Path, container: &str, cancel: Option<&AtomicBool>) -> Optio
 }
 
 #[cfg(not(feature = "ffprobe"))]
-pub fn facts(_: &Path, _: &str, _: Option<&AtomicBool>) -> Option<AudioFacts> {
+pub fn facts(_: SongFile<'_>, _: &str, _: Option<&AtomicBool>) -> Option<AudioFacts> {
     None
 }
 

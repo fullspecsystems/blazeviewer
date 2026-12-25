@@ -21,7 +21,7 @@ pub struct WaveformFrame {
 
 impl AppCore {
     /// Read the song on screen once the deck is still, and stop when it's gone.
-    pub(super) fn tick_waveform(&mut self, now: Instant, blazing: bool) -> Option<Instant> {
+    pub(crate) fn tick_waveform(&mut self, now: Instant, blazing: bool) -> Option<Instant> {
         let here = self.displayed_item.filter(|&i| self.item_is_audio(i));
         if here.is_none() && !self.waveform.is_working() && self.waveform_drawn.is_none() {
             return None;
@@ -45,9 +45,7 @@ impl AppCore {
                 if now < since {
                     return Some(since);
                 }
-                if let Some(path) = self.source.path(item).map(Path::to_path_buf) {
-                    self.waveform.begin(song, path);
-                }
+                self.waveform.begin(song, self.source.clone(), item);
             }
         }
         self.waveform.is_working().then(|| now + STEP)

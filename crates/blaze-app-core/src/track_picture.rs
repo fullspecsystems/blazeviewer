@@ -15,7 +15,8 @@ use blaze_decode::{decode_cover, DecodeError, DecodedImage, FitBox};
 use blaze_hud::hud::Hud;
 use blaze_tags::{Field, ReadAt, Refused, Tags};
 
-use crate::metered::{Budget, MeteredFile, Stop};
+use crate::metered::{Budget, Stop};
+use crate::song_file::SongFile;
 use crate::track_details;
 
 /// Encoded. The largest covers sold are about 20 MB.
@@ -28,43 +29,44 @@ pub struct Still {
     pub stopped: Option<Refused>,
 }
 
-/// The picture of a file on disk, for a decode worker. It only fails when it was cancelled.
+/// The picture of a song, for a decode worker. It only fails when it was cancelled.
 pub fn of_file(
-    path: &Path,
-    name: &str,
+    song: SongFile<'_>,
     codec: &'static str,
     fit: Option<FitBox>,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
     // A file that can't be opened has a name all the same. Playing it says what's wrong.
-    let Ok(mut file) = MeteredFile::open(path, Budget::COVER_AND_TAGS, Some(cancel)) else {
-        let image = card(stem(name), fit);
+    let Ok(mut file) = song.open(Budget::COVER_AND_TAGS, Some(cancel)) else {
+        let image = card(stem(song.name()), fit);
         return Ok(DecodedImage { codec, ..image });
     };
-    let one = still(&mut file, Some(path), name, codec, fit);
+    let one = still(file.as_mut(), song.path(), song.name(), codec, fit);
     was_cancelled(&one.stopped)?;
     Ok(one.image)
 }
 
 /// The same for the window. Without a cover it's a clear pixel, with what the shell's card says.
 pub fn on_screen(
-    path: &Path,
-    name: &str,
+    song: SongFile<'_>,
     codec: &'static str,
     fit: Option<FitBox>,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
     let (mut tags, mut size) = (Tags::default(), 0);
-    if let Ok(mut file) = MeteredFile::open(path, Budget::COVER_AND_TAGS, Some(cancel)) {
+    if let Ok(mut file) = song.open(Budget::COVER_AND_TAGS, Some(cancel)) {
         size = file.len();
-        let (cover, found, stopped) = cover_of(&mut file, Some(path), fit);
+        let (cover, found, stopped) = cover_of(file.as_mut(), song.path(), fit);
         was_cancelled(&stopped)?;
         if let Some(cover) = cover {
             return Ok(DecodedImage { codec, ..cover });
         }
         tags = found;
     }
-    let facts = track_details::facts(path, codec, Some(cancel));
+    // Neighbours are read in advance, and none of them is worth unpacking an archive's entry.
+    let facts = song
+        .path()
+        .and_then(|_| track_details::facts(song, codec, Some(cancel)));
     if cancel.load(Ordering::Relaxed) {
         return Err(cancelled());
     }
@@ -72,7 +74,7 @@ pub fn on_screen(
         format: codec.into(),
         ..Default::default()
     });
-    let song = track_details::card(&tags, name, size, &facts);
+    let song = track_details::card(&tags, song.name(), size, &facts);
     Ok(DecodedImage {
         song: Some(song.into()),
         ..crate::engine::clear_pixel(codec)
@@ -80,15 +82,19 @@ pub fn on_screen(
 }
 
 /// The picture of the chapter that begins at `start`.
-pub fn of_chapter(path: &Path, start: Duration, fit: Option<FitBox>) -> Option<DecodedImage> {
-    let mut file = MeteredFile::open(path, Budget::COVER_AND_TAGS, None).ok()?;
-    let tags = blaze_tags::tags(&mut file);
+pub fn of_chapter(
+    song: SongFile<'_>,
+    start: Duration,
+    fit: Option<FitBox>,
+) -> Option<DecodedImage> {
+    let mut file = song.open(Budget::COVER_AND_TAGS, None).ok()?;
+    let tags = blaze_tags::tags(file.as_mut());
     let mut here = tags.chapters.iter();
     let picture = here.find_map(|c| {
         let picture = c.picture.as_ref();
         picture.filter(|_| Duration::from_millis(c.start_ms) == start)
     })?;
-    decode_cover(&picture.load(&mut file, MAX_COVER).ok()?, fit).ok()
+    decode_cover(&picture.load(file.as_mut(), MAX_COVER).ok()?, fit).ok()
 }
 
 fn cancelled() -> DecodeError {
@@ -351,7 +357,10 @@ mod tests {
         let path = folder.path().join("song.mp3");
         std::fs::write(&path, song("Title", Some(&png(90)))).unwrap();
         let cancel = AtomicBool::new(false);
-        let look = |path: &Path| of_file(path, "song.mp3", "MP3", FIT, &cancel);
+        let look = |path: &Path| {
+            let source = blaze_source::FsSource::new(vec![path.to_path_buf()]);
+            of_file(SongFile::new(&source, 0), "MP3", FIT, &cancel)
+        };
         assert_eq!(look(&path).unwrap().pixels[0], 90);
         assert_eq!(look(&folder.path().join("gone.mp3")).unwrap().width, 200);
         cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -446,7 +455,8 @@ mod tests {
                 }
                 let start = std::time::Instant::now();
                 let cancel = AtomicBool::new(false);
-                let one = of_file(&f.path(), &name, "x", fit, &cancel).unwrap();
+                let source = blaze_source::FsSource::new(vec![f.path()]);
+                let one = of_file(SongFile::new(&source, 0), "x", fit, &cancel).unwrap();
                 println!("{name}: {:?}", start.elapsed());
                 let folder = folder.file_name().unwrap().to_string_lossy();
                 save(&format!("{folder} {name}"), one);

@@ -166,6 +166,82 @@ impl blaze_tags::ReadAt for MeteredFile<'_> {
     }
 }
 
+/// The first part of an archive's entry is unpacked, and more when it's asked for.
+const ENTRY_START: u64 = 256 * 1024;
+/// Every tile of a folder of songs costs this much at most.
+const ENTRY_MOST: u64 = 8 * 1024 * 1024;
+
+/// An entry of an archive behind the same budget. It can only be unpacked from its start, so what's
+/// far into it costs all that comes before, and there are no seeks to count.
+pub struct MeteredEntry<'a> {
+    source: &'a dyn blaze_source::ItemSource,
+    item: usize,
+    len: u64,
+    most: u64,
+    until: Instant,
+    cancel: Option<&'a AtomicBool>,
+    have: Vec<u8>,
+}
+
+impl<'a> MeteredEntry<'a> {
+    pub fn open(
+        source: &'a dyn blaze_source::ItemSource,
+        item: usize,
+        budget: Budget,
+        cancel: Option<&'a AtomicBool>,
+    ) -> Self {
+        MeteredEntry {
+            source,
+            item,
+            len: source.size_hint(item).unwrap_or(u64::MAX),
+            most: budget.bytes.min(ENTRY_MOST),
+            until: Instant::now() + budget.deadline,
+            cancel,
+            have: Vec::new(),
+        }
+    }
+
+    fn check(&self) -> io::Result<()> {
+        let cancelled = self.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+        let stop = match cancelled {
+            true => Stop::Cancelled,
+            false if Instant::now() >= self.until => Stop::Deadline,
+            false => return Ok(()),
+        };
+        Err(stop.error())
+    }
+}
+
+impl blaze_tags::ReadAt for MeteredEntry<'_> {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.check()?;
+        let end = at.saturating_add(buf.len() as u64).min(self.len);
+        if at >= end {
+            return Ok(0);
+        }
+        let have = self.have.len() as u64;
+        if end > have {
+            if end > self.most {
+                return Err(Stop::Budget.error());
+            }
+            let to = end.max(have * 4).max(ENTRY_START).min(self.most);
+            self.have = self.source.bytes_prefix(self.item, to as usize)?;
+            self.check()?;
+            if (self.have.len() as u64) < to {
+                self.len = self.have.len() as u64; // that's all of it
+            }
+        }
+        let from = self.have.get(at as usize..).unwrap_or_default();
+        let n = from.len().min(buf.len());
+        buf[..n].copy_from_slice(&from[..n]);
+        Ok(n)
+    }
+}
+
 #[cfg(windows)]
 fn read_at(file: &File, buf: &mut [u8], at: u64) -> io::Result<usize> {
     std::os::windows::fs::FileExt::seek_read(file, buf, at)

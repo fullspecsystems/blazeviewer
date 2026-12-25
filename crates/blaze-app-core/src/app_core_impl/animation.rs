@@ -45,7 +45,7 @@ impl AppCore {
         let video = !motion && self.item_is_video(item);
         // Reuse the hint's classification. Never inflate a whole archive entry
         // just to look for chapters, or schedule extra work for a still.
-        if (video || self.item_is_audio(item)) && self.source.media_path(item).is_some() {
+        if video && self.source.media_path(item).is_some() || self.item_is_audio(item) {
             self.poster_probe = Some(item);
         }
         let burst = self.burst_size(item).is_some();

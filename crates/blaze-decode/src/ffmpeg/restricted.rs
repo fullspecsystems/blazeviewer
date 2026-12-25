@@ -16,7 +16,6 @@
 
 use std::ffi::CString;
 use std::ops::Range;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +24,7 @@ use ffmpeg_next::ffi;
 
 use super::io::{CustomIo, FfInput};
 use super::readahead::{self, ByteSource, Ring};
-use crate::audio_input::AudioInput;
+use crate::audio_input::{AudioInput, From};
 
 /// What the open is for, which decides how it reads (plan §5.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,16 +171,27 @@ impl Counter {
 
 /// The file on disk, counted, with an optional byte limit.
 struct FileBytes {
-    file: std::fs::File,
+    file: Bytes,
     len: u64,
     limit: u64,
     count: Arc<Counter>,
 }
 
+enum Bytes {
+    Disk(std::fs::File),
+    Memory(Arc<Vec<u8>>),
+}
+
 impl FileBytes {
-    fn open(path: &Path, limit: u64, count: Arc<Counter>) -> std::io::Result<FileBytes> {
-        let file = std::fs::File::open(path)?;
-        let len = file.metadata()?.len();
+    fn open(from: &From, limit: u64, count: Arc<Counter>) -> std::io::Result<FileBytes> {
+        let (file, len) = match from {
+            From::Disk(path) => {
+                let file = std::fs::File::open(path)?;
+                let len = file.metadata()?.len();
+                (Bytes::Disk(file), len)
+            }
+            From::Memory(bytes, _) => (Bytes::Memory(bytes.clone()), bytes.len() as u64),
+        };
         Ok(FileBytes {
             file,
             len,
@@ -205,7 +215,16 @@ impl ByteSource for FileBytes {
             ));
         }
         let want = (buf.len() as u64).min(left) as usize;
-        let n = positioned_read(&self.file, &mut buf[..want], at)?;
+        let n = match &self.file {
+            Bytes::Disk(file) => positioned_read(file, &mut buf[..want], at)?,
+            Bytes::Memory(all) => {
+                let from = usize::try_from(at).ok().and_then(|at| all.get(at..));
+                let from = from.unwrap_or_default();
+                let n = from.len().min(want);
+                buf[..n].copy_from_slice(&from[..n]);
+                n
+            }
+        };
         self.count.add(at, n);
         Ok(n)
     }
@@ -376,7 +395,7 @@ fn open_counted<'a>(
         Purpose::Playback => (u64::MAX, WALK_DEADLINE),
         Purpose::Probe { bytes, deadline } => (bytes, deadline),
     };
-    let mut file = FileBytes::open(input.path(), limit, count.clone())
+    let mut file = FileBytes::open(input.from(), limit, count.clone())
         .map_err(|e| RestrictedError::Unreadable(format!("{}: {e}", input.display_name())))?;
     // A playback walk has its own small byte budget; a probe's walk counts against the probe's.
     let walk_limit = limit.min(WALK_BYTES.saturating_add(count.bytes()));
@@ -661,7 +680,7 @@ mod tests {
         let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
         let mut files = Vec::new();
         for section in ["lossy", "lossless", "pcm", "tags", "broken", "obscure"] {
-            let Ok(dir) = std::fs::read_dir(Path::new(&root).join(section)) else {
+            let Ok(dir) = std::fs::read_dir(std::path::Path::new(&root).join(section)) else {
                 continue;
             };
             files.extend(dir.flatten().map(|e| e.path()).filter(|p| p.is_file()));

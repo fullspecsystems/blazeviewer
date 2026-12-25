@@ -48,9 +48,7 @@ impl AppCore {
         }
         match want {
             Some(place) => {
-                if let Some(path) = self.source.path(item).map(Path::to_path_buf) {
-                    self.chapter_art.ask(place, path);
-                }
+                self.chapter_art.ask(place, self.source.clone());
                 // It isn't in the ring, so a new window size leaves nothing to land.
                 if self.chapter_art.is_up(item) && self.presented_epoch != Some(self.epoch) {
                     self.mark_resolved(item);
