@@ -196,6 +196,12 @@ final class SessionAudioPlayer {
     private var opened: Bool { graph != nil }
     private var muted: Bool
     private var gain: Float
+    /// An audio file, not a film's sound (task #179). There's no picture to say when it's over, so it
+    /// ends when its last sample has been heard.
+    private let isSong: Bool
+    /// How far the node had come when it was last asked. It doesn't say while it's paused, nor once
+    /// the engine has stopped because the output device changed.
+    private var lastRendered: Int64?
     /// Bumped on every seek; a read/seek completion from an older generation is
     /// dropped (post-seek staleness — never schedule superseded audio).
     private var seekGen: UInt64 { lookahead.generation }
@@ -230,8 +236,9 @@ final class SessionAudioPlayer {
     /// The clock reports `Opening` until `finishOpen` lands; a no-audio / open /
     /// graph failure reports `Failed` and the session plays silently on its
     /// monotonic clock. (No longer a failable init — failure is async.)
-    init(sessionId: UInt64, muted: Bool, gain: Float = 1) {
+    init(sessionId: UInt64, muted: Bool, gain: Float = 1, isSong: Bool = false) {
         self.gain = gain
+        self.isSong = isSong
         self.sessionId = sessionId
         self.muted = muted
         decoder.open(sessionId: sessionId) { [weak self] graph, stream in
@@ -358,7 +365,7 @@ final class SessionAudioPlayer {
             // No queued PCM remains. Reset the node's time origin so the silence
             // during an underrun can't permanently pull video ahead of audio.
             blazeTrace("session audio underrun, resuming at \(timeline.anchor)s")
-            node.stop()
+            stopNode()
         }
         let scheduleError = BlazeCatchException { [node] in
             node.scheduleBuffer(buf) { [weak self] in
@@ -395,7 +402,14 @@ final class SessionAudioPlayer {
     /// with `playerTime`).
     func pause() {
         paused = true
+        _ = renderedFrames()
         graph?.node.pause()
+    }
+
+    /// Stop the node, which also sets its time back to zero.
+    private func stopNode() {
+        lastRendered = nil
+        graph?.node.stop()
     }
 
     func setGain(_ gain: Float) {
@@ -427,7 +441,7 @@ final class SessionAudioPlayer {
     private func applySeek(_ target: Double) {
         lookahead.flush()
         timeline = SessionAudioTimeline(anchor: target)
-        graph?.node.stop()
+        stopNode()
         sourceDrained = false
         rebuffering = false
         let gen = seekGen
@@ -482,7 +496,7 @@ final class SessionAudioPlayer {
         switchPlayhead = playhead
         lookahead.flush() // superseded reads/seeks die before touching the graph
         let gen = seekGen
-        graph?.node.stop() // flush the old track's lookahead — it must not play over the switch
+        stopNode() // flush the old track's lookahead — it must not play over the switch
         timeline = SessionAudioTimeline(anchor: playhead)
         sourceDrained = false
         rebuffering = false
@@ -601,7 +615,8 @@ final class SessionAudioPlayer {
 
     private func renderedFrames() -> Int64? {
         guard let node = graph?.node, let time = node.lastRenderTime, let player = node.playerTime(forNodeTime: time),
-              player.isSampleTimeValid else { return nil }
+              player.isSampleTimeValid else { return lastRendered }
+        lastRendered = player.sampleTime
         return player.sampleTime
     }
 
@@ -640,7 +655,9 @@ final class SessionAudioPlayer {
         }
         // Ended only on a CLEAN drain (Eof): a Failed read latched `failed` above,
         // so a corrupt tail reports Failed, never a silent Ended (R12).
-        if sourceDrained && lookahead.isEmpty { return (4, position, outputLatency) }  // Ended
+        let heard = !isSong || timeline.heardAll(
+            rendered: rendered ?? 0, rate: rate, latency: outputLatency ?? 0)
+        if sourceDrained && lookahead.isEmpty && heard { return (4, position, outputLatency) }  // Ended
         return (paused ? 2 : 1, position, outputLatency)  // Paused : Playing
     }
 
@@ -651,7 +668,7 @@ final class SessionAudioPlayer {
     func stop() {
         failed = true  // gates any straggler completion / decoder / reprime callback
         removeReprimeObservers()
-        graph?.node.stop()
+        stopNode()
         graph?.engine.stop()
         graph = nil
     }

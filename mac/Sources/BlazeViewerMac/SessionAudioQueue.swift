@@ -40,6 +40,12 @@ struct SessionAudioTimeline {
         anchor + min(Double(supplied) / rate, max(0, Double(rendered) / rate - latency))
     }
 
+    /// Whether everything supplied so far has left the speakers.
+    func heardAll(rendered: Int64, rate: Double, latency: Double) -> Bool {
+        Double(rendered) / rate - latency >= Double(supplied) / rate
+            || needsBuffer
+    }
+
     /// True if the caller must stop the exhausted node before scheduling this buffer.
     mutating func append(frames: Int, rendered: Int64, rate: Double) -> Bool {
         let exhausted = rendered > supplied

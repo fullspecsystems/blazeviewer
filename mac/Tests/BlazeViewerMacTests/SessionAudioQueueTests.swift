@@ -63,6 +63,17 @@ final class SessionAudioTimelineTests: XCTestCase {
         XCTAssertEqual(clock.position(rendered: 0, rate: 48_000, latency: 0.02), 20.5)
     }
 
+    /// A song has no picture that says when it's over, and wireless headphones play its last note
+    /// a good while after the device has taken it.
+    func testASongEndsWhenItsLastNoteWasHeard() {
+        var clock = SessionAudioTimeline(anchor: 0)
+        XCTAssertTrue(clock.heardAll(rendered: 0, rate: 48_000, latency: 0.2), "nothing to hear")
+        XCTAssertFalse(clock.append(frames: 12_000, rendered: 0, rate: 48_000))
+        XCTAssertFalse(clock.heardAll(rendered: 12_000, rate: 48_000, latency: 0.2))
+        XCTAssertFalse(clock.heardAll(rendered: 21_000, rate: 48_000, latency: 0.2))
+        XCTAssertTrue(clock.heardAll(rendered: 21_600, rate: 48_000, latency: 0.2))
+    }
+
     func testContiguousRefillsKeepTheOriginalAnchor() {
         var clock = SessionAudioTimeline(anchor: 30)
         for i in 0..<4000 {
@@ -119,5 +130,19 @@ final class SessionAudioDeviceTests: XCTestCase {
         print("Device time \(Double(starved) / rate)s, media before refill \(before)s, after \(after)s")
         XCTAssertGreaterThan(after, before)
         XCTAssertLessThan(after, 0.5)
+        // A paused node doesn't say where it is, and goes on from there afterwards.
+        let paused = try rendered()
+        node.pause()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(node.lastRenderTime.flatMap { node.playerTime(forNodeTime: $0) })
+        node.play()
+        try await Task.sleep(nanoseconds: 60_000_000)
+        let resumed = try rendered()
+        print("Paused at \(paused), \(resumed) 60 ms after going on")
+        XCTAssertGreaterThanOrEqual(resumed, paused)
+        XCTAssertLessThan(resumed, paused + 9_600)
+        // The engine stops like this when the output device changes.
+        engine.stop()
+        XCTAssertNil(node.lastRenderTime.flatMap { node.playerTime(forNodeTime: $0) })
     }
 }
