@@ -82,6 +82,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows, a shortcut changed in Settings shows in the menus at once, not after the next start.
 - On Windows, deleting `x.jpg` and then `x.jpg.jpg` from one folder in the same second, with file
   extensions shown, no longer lets Undo bring back the first file under the second's name. When the
   Recycle Bin can't tell them apart, there's no Undo for it rather than the wrong file.

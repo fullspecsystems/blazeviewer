@@ -351,7 +351,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
 /// The configurable key→action table. Holds both directions: chord→action for the
 /// input dispatch, and action→chords for the help overlay / editor. `Clone` so the
 /// Settings editor can edit a draft and commit it on Save (or discard on Cancel).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Keymap {
     by_chord: HashMap<KeyChord, Action>,
     by_action: HashMap<Action, Vec<KeyChord>>,

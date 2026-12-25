@@ -580,6 +580,7 @@ fn shortcut_hint(keymap: &Keymap, action: Action, space_toggles_video: bool) -> 
 /// so an un-shortcutted item just reads as its plain label. Used by the Windows native menu;
 /// the Linux egui menu builds its rows from the plain labels + the model, not this `\t` form.
 pub(crate) fn labeled(keymap: &Keymap, base: &str, action: Action) -> String {
+    LABELED.with(|l| l.borrow_mut().as_mut().map(|l| l.push(action)));
     labeled_in(keymap, base, action, false)
 }
 
@@ -718,6 +719,79 @@ pub struct BuiltMenu {
     /// Image ▸ Next and Playback ▸ Play/Pause, re-labelled when a video starts or stops
     /// owning Space (task #142).
     pub context_hints: ContextHints,
+    /// Every item labelled from the keymap, re-labelled when a key changes in Settings.
+    pub key_hints: KeyHints,
+}
+
+/// The native items whose shortcut hint is a keymap label. muda labels are set once at build, so
+/// without this a key changed in Settings worked at once but the menu showed the old one until
+/// the next start. Image ▸ Next and Playback ▸ Play/Pause are [`ContextHints`]' own, and an item
+/// with a hint of its own (`Exit\tEsc`) is left alone.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub struct KeyHints(Vec<(muda::MenuItemKind, Action)>);
+
+thread_local! {
+    /// While [`build_menu`] runs: the actions [`labeled`] gave a keymap label.
+    static LABELED: std::cell::RefCell<Option<Vec<Action>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+impl KeyHints {
+    /// The items in `items` for `labeled`'s actions, found by their ids.
+    fn collect(
+        items: &[muda::MenuItemKind],
+        labeled: &[Action],
+        found: &mut Vec<(muda::MenuItemKind, Action)>,
+    ) {
+        for it in items {
+            if let Some(sub) = it.as_submenu() {
+                Self::collect(&sub.items(), labeled, found);
+                continue;
+            }
+            let id = match (it.as_menuitem(), it.as_check_menuitem()) {
+                (Some(m), _) => m.id().as_ref().to_string(),
+                (_, Some(c)) => c.id().as_ref().to_string(),
+                _ => continue,
+            };
+            if id == ids::NEXT || id == ids::PLAY_PAUSE {
+                continue;
+            }
+            let action = action_for(&id)
+                .map(MenuAction::to_action)
+                .filter(|a| a.id() == id);
+            if let Some(action) = action.filter(|a| labeled.contains(a)) {
+                found.push((it.clone(), action));
+            }
+        }
+    }
+
+    /// What each item should read for `keymap`, by id, keeping the words it shows now (Select or
+    /// Deselect). muda's `text()` leaves out the hint.
+    fn labels(&self, keymap: &Keymap) -> Vec<(String, String)> {
+        let label = |id: &muda::MenuId, text: String, action: Action| {
+            let base = text.split('\t').next().unwrap_or_default().to_string();
+            (id.as_ref().to_string(), labeled(keymap, &base, action))
+        };
+        let each = self.0.iter().filter_map(|(it, action)| {
+            match (it.as_menuitem(), it.as_check_menuitem()) {
+                (Some(m), _) => Some(label(m.id(), m.text(), *action)),
+                (_, Some(c)) => Some(label(c.id(), c.text(), *action)),
+                _ => None,
+            }
+        });
+        each.collect()
+    }
+
+    /// Re-label them for `keymap`.
+    pub fn refresh(&self, keymap: &Keymap) {
+        for ((it, _), (_, text)) in self.0.iter().zip(self.labels(keymap)) {
+            if let Some(m) = it.as_menuitem() {
+                m.set_text(text);
+            } else if let Some(c) = it.as_check_menuitem() {
+                c.set_text(text);
+            }
+        }
+    }
 }
 
 /// Build the full menu bar. Best-effort: a failed `append` (rare) is logged and the
@@ -859,6 +933,7 @@ fn select_label(selected: bool) -> &'static str {
 
 #[cfg_attr(not(windows), allow(dead_code))] // used on Windows; Linux has no native menu
 pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
+    LABELED.with(|l| *l.borrow_mut() = Some(Vec::new()));
     let menu = Menu::new();
     let sep = || PredefinedMenuItem::separator();
 
@@ -1153,7 +1228,11 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             eprintln!("menu: failed to append submenu: {e}");
         }
     }
+    let labeled = LABELED.with(|l| l.borrow_mut().take()).unwrap_or_default();
+    let mut found = Vec::new();
+    KeyHints::collect(&menu.items(), &labeled, &mut found);
     BuiltMenu {
+        key_hints: KeyHints(found),
         menu,
         save_rotation,
         export,
@@ -1943,12 +2022,19 @@ pub fn folder_pick(id: &str) -> Option<FolderPick> {
 /// Path, then Quick Sort Key ▸ `1` to `7` with a check at the folder's own key.
 pub fn build_folder_menu(keys: &[blaze_app_core::quick_sort::FolderKey]) -> Menu {
     let menu = Menu::new();
-    let sub = Submenu::new("Quick Sort Key", !keys.is_empty());
+    // Like every Quick Sort menu: what's set, then Configure Slots…, the way to set one up.
+    let sub = Submenu::new("Quick Sort Key", true);
+    if keys.is_empty() {
+        let none = MenuItem::with_id("folder_quick_sort_none", "No Quick Sort Keys", false, None);
+        let _ = sub.append(&none);
+    }
     for key in keys {
         let id = format!("{FOLDER_KEY_PREFIX}{}", key.slot);
         let text = mnemonic_safe(&key.title);
         let _ = sub.append(&CheckMenuItem::with_id(id, text, true, key.on, None));
     }
+    let _ = sub.append(&PredefinedMenuItem::separator());
+    let _ = sub.append(&item(ids::QUICK_SORT_SETTINGS, "Configure Slots\u{2026}"));
     let _ = menu.append_items(&[
         &item(FOLDER_REVEAL, "Show in File Explorer"),
         &item(FOLDER_COPY_PATH, "Copy Path"),
@@ -1962,6 +2048,47 @@ pub fn build_folder_menu(keys: &[blaze_app_core::quick_sort::FolderKey]) -> Menu
 mod tests {
     use super::*;
     use crate::keymap::KeyChord;
+
+    /// A folder's Quick Sort Key flyout ends with Configure Slots…, like every other Quick Sort
+    /// menu, and with nothing set it says so rather than being greyed out.
+    #[test]
+    fn a_folders_quick_sort_key_menu_offers_configure_slots() {
+        let rows = |keys: &[blaze_app_core::quick_sort::FolderKey]| {
+            let menu = build_folder_menu(keys);
+            let items = menu.items();
+            let sub = items.iter().find_map(|i| i.as_submenu().cloned()).unwrap();
+            let rows: Vec<(String, bool)> = sub
+                .items()
+                .iter()
+                .filter_map(|i| match (i.as_menuitem(), i.as_check_menuitem()) {
+                    (Some(m), _) => Some((m.id().as_ref().to_string(), m.is_enabled())),
+                    (_, Some(c)) => Some((c.id().as_ref().to_string(), c.is_enabled())),
+                    _ => None,
+                })
+                .collect();
+            (sub.is_enabled(), rows)
+        };
+        let configure = (ids::QUICK_SORT_SETTINGS.to_string(), true);
+        assert_eq!(
+            rows(&[]),
+            (
+                true,
+                vec![("folder_quick_sort_none".into(), false), configure.clone()]
+            )
+        );
+        let key = blaze_app_core::quick_sort::FolderKey {
+            slot: 2,
+            title: "Keepers".into(),
+            on: false,
+        };
+        assert_eq!(
+            rows(&[key]),
+            (
+                true,
+                vec![(format!("{FOLDER_KEY_PREFIX}2"), true), configure]
+            )
+        );
+    }
 
     #[test]
     fn a_folder_menu_pick_is_never_a_menu_bar_action() {
@@ -2308,6 +2435,63 @@ mod tests {
         assert_eq!(enabled(&sub), [(slot.clone(), true), quick.clone()]);
         enable_sort_selected(&sub, false);
         assert_eq!(enabled(&sub), [(slot, false), quick]);
+    }
+
+    /// A key changed in Settings shows in the menu at once (muda labels are set once, at build).
+    #[test]
+    fn a_changed_shortcut_shows_in_the_menu_at_once() {
+        let mut keymap = Keymap::defaults();
+        let built = build_menu(&keymap);
+        let label = |keymap: &Keymap, id: &str| {
+            let labels = built.key_hints.labels(keymap);
+            labels.into_iter().find(|(i, _)| i == id).map(|(_, l)| l)
+        };
+        assert_eq!(
+            label(&keymap, ids::GO_TO_FIRST).as_deref(),
+            Some("First Photo\tHome")
+        );
+        assert_eq!(label(&keymap, ids::REFRESH).as_deref(), Some("Refresh\tF5"));
+        keymap.set_slot(Action::GoToFirst, 0, KeyChord::parse("Ctrl+Home").unwrap());
+        keymap.set_slot(Action::Refresh, 0, KeyChord::parse("Ctrl+F5").unwrap());
+        assert_eq!(
+            label(&keymap, ids::GO_TO_FIRST).as_deref(),
+            Some("First Photo\tCtrl+Home")
+        );
+        assert_eq!(
+            label(&keymap, ids::REFRESH).as_deref(),
+            Some("Refresh\tCtrl+F5")
+        );
+        built.key_hints.refresh(&keymap);
+        // The words stay as they are.
+        assert_eq!(
+            find_text(&built.menu.items(), ids::GO_TO_FIRST).as_deref(),
+            Some("First Photo")
+        );
+        // Hints of their own, and the context items, are left alone.
+        for id in [
+            ids::EXIT,
+            ids::SETTINGS,
+            ids::NEXT,
+            ids::PLAY_PAUSE,
+            ids::QUICK_SORT_SETTINGS,
+        ] {
+            assert_eq!(label(&keymap, id), None, "{id}");
+        }
+        assert!(built.key_hints.0.len() >= 20, "{}", built.key_hints.0.len());
+    }
+
+    fn find_text(items: &[muda::MenuItemKind], id: &str) -> Option<String> {
+        items.iter().find_map(|it| {
+            if let Some(sub) = it.as_submenu() {
+                return find_text(&sub.items(), id);
+            }
+            if let Some(m) = it.as_menuitem() {
+                return (m.id().as_ref() == id).then(|| m.text());
+            }
+            it.as_check_menuitem()
+                .filter(|c| c.id().as_ref() == id)
+                .map(|c| c.text())
+        })
     }
 
     #[test]

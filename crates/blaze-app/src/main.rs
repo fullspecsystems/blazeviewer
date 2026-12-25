@@ -578,6 +578,10 @@ struct App {
     /// Image ▸ Next + Playback ▸ Play/Pause, whose shortcut hints swap while a live video
     /// owns Space (task #142).
     context_hint_items: Option<menu::ContextHints>,
+    /// The items labelled from the keymap, and the keymap they were last labelled for: a key
+    /// changed in Settings shows in the menu at once.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    key_hints: Option<(menu::KeyHints, Keymap)>,
     /// Image ▸ Pin for Compare (task #43): enabled with a photo shown; checked while the
     /// displayed photo IS the pin.
     compare_pin_item: Option<muda::CheckMenuItem>,
@@ -1348,6 +1352,7 @@ impl App {
             undo_item: None,
             selection_items: None,
             context_hint_items: None,
+            key_hints: None,
             view_checks: None,
             menu_state: None,
             menu_attached: false,
@@ -2853,6 +2858,7 @@ impl App {
             self.undo_item = Some(built.undo);
             self.selection_items = Some(built.selection);
             self.context_hint_items = Some(built.context_hints);
+            self.key_hints = Some((built.key_hints, self.core.keymap.clone()));
             self.compare_pin_item = Some(built.compare_pin);
             self.compare_toggle_item = Some(built.compare_toggle);
             self.subtitle_tracks_menu = Some(built.subtitle_tracks);
@@ -3184,6 +3190,15 @@ impl App {
             // are built together in `ensure_menu`, so `view_checks` gates them all.
             if self.view_checks.is_none() {
                 return;
+            }
+            // A key changed in Settings: re-label, and re-assert the state below so the items
+            // that refresh their own labels (Select, Next, Play/Pause) take the new keys too.
+            if let Some((hints, labelled)) = self.key_hints.as_mut() {
+                if *labelled != self.core.keymap {
+                    hints.refresh(&self.core.keymap);
+                    *labelled = self.core.keymap.clone();
+                    self.menu_state = None;
+                }
             }
             let next = self.current_menu_state();
             if self.menu_state.as_ref() == Some(&next) {
