@@ -3273,6 +3273,16 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 297,
+        "title": "Windows: Describe, Ask and perhaps Copy fail on a video that has played to its end",
+        "description": "On Windows, D or Ask on a video's last frame says \"Couldn't prepare the image\" (Media Foundation, 0xC00D36E0) and nothing is described.",
+        "details": "Found by Ember on 2026-12-24 while checking #295. Older than that: 9c6bf5c1 has it too, and frame_capture.rs is the same. Repro: a 6 s H.264 clip, P, wait 10 s, D. It works before the end and after replaying. Likely the replay at the last frame's own time steps past the end of the stream. To check with it: Copy Image and Export on an ended video, a video whose last frame lasts longer than the others, and the FFmpeg route (HEVC, DVD). The Mac takes the last frame there (tried with a library video, where the player gives it).",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
