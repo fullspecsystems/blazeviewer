@@ -1,0 +1,15 @@
+[package]
+name = "blaze-modules"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[features]
+# Compile libopenmpt from third_party/libopenmpt (scripts/fetch-libopenmpt.sh). 1.4 MB, so whether
+# it ships is the owner's decision (task #294).
+openmpt = ["dep:cc"]
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"], optional = true }

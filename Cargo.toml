@@ -21,6 +21,7 @@ members = [
     "crates/blaze-source",
     "crates/blaze-dvd",
     "crates/blaze-tags",
+    "crates/blaze-modules",
     "crates/blaze-render",
     "crates/blaze-fonts",
     "crates/blaze-ui",
