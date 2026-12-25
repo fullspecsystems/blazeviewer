@@ -3565,6 +3565,18 @@ impl AppCore {
         }
     }
 
+    /// What `item` is decoded to fit: the window, or the part of it that a song's cover gets.
+    fn box_of(&self, item: usize, fit: FitBox) -> FitBox {
+        if !self.item_is_audio(item) {
+            return fit;
+        }
+        let (max_width, max_height) = crate::engine::song_box(fit.max_width, fit.max_height);
+        FitBox {
+            max_width,
+            max_height,
+        }
+    }
+
     /// Whether a landed **display-rep** decode is the DEFINITIVE full for the current fit — i.e. it
     /// should end the sharpen loop (`preview_resident` cleared). A real preview never is. A
     /// decode-to-fit "full" is definitive UNLESS it was decoded at a stale, smaller fit than the
@@ -3575,11 +3587,11 @@ impl AppCore {
     /// frame must stay sharpen-eligible so the real full re-decodes at the current fit. A native-size
     /// decode (source no larger than the output — a genuinely small photo, or a video/door
     /// placeholder) is always definitive, so those never loop.
-    fn decode_is_definitive_full(&self, img: &blaze_decode::DecodedImage) -> bool {
+    fn decode_is_definitive_full(&self, item: usize, img: &blaze_decode::DecodedImage) -> bool {
         if img.is_preview {
             return false;
         }
-        let Some(fit) = self.decode_fit() else {
+        let Some(fit) = self.decode_fit().map(|fit| self.box_of(item, fit)) else {
             return true; // Original / Fill: native, geometry-independent decode
         };
         // Downscaled below the current fit on BOTH edges (SLACK absorbs decode-to-fit rounding on
@@ -3686,6 +3698,7 @@ impl AppCore {
         //    the cheap way to know the true size; when it's unknown, allow the swap (worst case
         //    the two reps match and the rebind is a visual no-op).
         if let (Some(m), Some(fit)) = (self.meta_cache.get(&item), self.fit) {
+            let fit = self.box_of(item, fit);
             if m.w <= fit.max_width && m.h <= fit.max_height {
                 return blaze_core::RepKind::Fit;
             }
@@ -4939,7 +4952,7 @@ impl AppCore {
                 }
                 self.ring.set_slot_bytes(item, rep.kind(), item_bytes);
                 self.library_landed(item, rk);
-                if self.decode_is_definitive_full(img) {
+                if self.decode_is_definitive_full(item, img) {
                     self.preview_resident.remove(&item);
                     // The fresh full for a resize-held photo has landed — release the quality-monotonic
                     // hold so the sharp Fit presents below (upgrade path) and normal preview behaviour
@@ -5044,7 +5057,7 @@ impl AppCore {
                 // `preview_resident` and the cache metrics track the DISPLAY texture only; a
                 // parked Original (rk != dk) is held silently and must not touch either.
                 if rk == dk {
-                    if self.decode_is_definitive_full(img) {
+                    if self.decode_is_definitive_full(item, img) {
                         self.preview_resident.remove(&item);
                         // A fresh full for a resize-held photo landed directly (no preview step) —
                         // release the hold so it presents below.
@@ -5568,11 +5581,11 @@ mod tests {
         // rounds down to 852. A second decode cannot add the last pixel.
         for (w, h, ow, oh) in [(852, 480, 853, 480), (480, 852, 480, 853)] {
             let mut img = rgba_full(w, h, ow, oh);
-            assert!(core.decode_is_definitive_full(&img));
+            assert!(core.decode_is_definitive_full(0, &img));
             img.is_preview = true;
-            assert!(!core.decode_is_definitive_full(&img));
+            assert!(!core.decode_is_definitive_full(0, &img));
         }
-        assert!(!core.decode_is_definitive_full(&rgba_full(480, 270, 853, 480)));
+        assert!(!core.decode_is_definitive_full(0, &rgba_full(480, 270, 853, 480)));
     }
 
     /// A minimal `AppCore` for driving `handle` in tests — the public [`AppCore::headless`]
@@ -9634,6 +9647,22 @@ mod tests {
             Some(0),
             "so the real full is re-requested at the current fit"
         );
+    }
+
+    /// A song's cover is smaller than the window on purpose, and then nothing is still loading.
+    #[test]
+    fn a_songs_cover_is_finished_at_its_own_size() {
+        let _on = crate::audio::force(true);
+        let mut core = stuck_preview_core();
+        core.source = Arc::new(blaze_source::FsSource::new(vec!["/a.mp3".into()]));
+        core.fit = Some(FitBox {
+            max_width: 1600,
+            max_height: 1000,
+        });
+        assert!(core.decode_is_definitive_full(0, &rgba_full(520, 520, 3000, 3000)));
+        assert!(!core.decode_is_definitive_full(0, &rgba_full(200, 200, 3000, 3000)));
+        core.source = Arc::new(blaze_source::FsSource::new(vec!["/a.jpg".into()]));
+        assert!(!core.decode_is_definitive_full(0, &rgba_full(520, 520, 3000, 3000)));
     }
 
     /// Regression guard: a full that actually fills the current fit is FINAL — cleared from
