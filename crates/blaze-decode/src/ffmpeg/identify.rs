@@ -159,11 +159,14 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_only_mp4_is_audio() {
-        assert_eq!(
-            identify(&fixture("sound_only.mp4"), None).identity,
-            Identity::AudioOnly
-        );
+    fn a_sound_only_mp4_or_avi_is_audio() {
+        for f in ["sound_only.mp4", "sound_only.avi"] {
+            assert_eq!(
+                identify(&fixture(f), None).identity,
+                Identity::AudioOnly,
+                "{f}"
+            );
+        }
     }
 
     /// The Windows HEVC route is the same whether or not identification read the header first.

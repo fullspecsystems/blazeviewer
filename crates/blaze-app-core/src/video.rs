@@ -163,8 +163,8 @@ impl VideoContainer {
     }
 
     /// Whether a file in this container may hold only sound (audio plan §4): those are
-    /// identified on the restricted input before any video work. AVI, MPEG and AVCHD are
-    /// left as videos: the restricted input doesn't open them.
+    /// identified on the restricted input before any video work. MPEG and AVCHD are left as
+    /// videos: their streams show only as packets arrive, so a header can't prove sound only.
     pub fn ambiguous(self) -> bool {
         match self {
             VideoContainer::Mp4
@@ -172,8 +172,9 @@ impl VideoContainer {
             | VideoContainer::Mkv
             | VideoContainer::Webm
             | VideoContainer::Wmv
+            | VideoContainer::Avi
             | VideoContainer::ThreeGp => true,
-            VideoContainer::Avi | VideoContainer::Mpeg | VideoContainer::Avchd => false,
+            VideoContainer::Mpeg | VideoContainer::Avchd => false,
         }
     }
 
@@ -306,6 +307,8 @@ fn identified_audio(
         (id.identity == blaze_decode::Identity::AudioOnly).then_some(match c {
             VideoContainer::Mkv | VideoContainer::Webm => crate::audio::AudioContainer::Matroska,
             VideoContainer::Wmv => crate::audio::AudioContainer::Wma,
+            // An AVI holding only sound is a RIFF file, as a WAV is.
+            VideoContainer::Avi => crate::audio::AudioContainer::Wav,
             _ => crate::audio::AudioContainer::Mp4,
         })
     }

@@ -1002,6 +1002,15 @@ fn run_engine(
             // Top up the buffer whenever there is space (no-op while stopped/full).
             engine.fill(&sink, gain)?;
             engine.publish_clock(&sink, shared);
+            // A track that has been heard to its end (or broke off) stops the device rather than
+            // playing silence: a running stream keeps Windows awake (task #179). The core opens
+            // a fresh engine to play it again.
+            let done = matches!(shared.state.load(Ordering::Acquire), ST_ENDED | ST_FAILED);
+            if engine.track && playing && done {
+                let _ = sink.client.Stop();
+                playing = false;
+                atrace(|| "track over: device stopped".into());
+            }
         }
     }
 }

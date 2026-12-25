@@ -289,3 +289,13 @@ app plays it as a song. 3 KB.
 ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.5" -c:a aac -b:a 32k \
   -map_metadata -1 -fflags +bitexact -movflags +faststart sound_only.mp4
 ```
+
+## sound_only.avi
+
+A quarter of a second of a 440 Hz tone, 8 kHz PCM in AVI, with no video stream: the
+AVI case of `sound_only.mp4` (task #179). 10 KB.
+
+```sh
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=8000:duration=0.25" -c:a pcm_s16le \
+  -map_metadata -1 -fflags +bitexact sound_only.avi
+```
