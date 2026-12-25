@@ -605,6 +605,7 @@ impl PanelFrame {
                 over_cover: f.over_cover,
                 bars: core.waveform_bars(),
                 marks: core.waveform_marks(),
+                spectrogram: spectrogram(core),
                 // In half points, so it isn't drawn again for less.
                 played: core.audio_bar().and_then(|b| {
                     let length = b.length.filter(|l| !l.is_zero())?;
@@ -2306,10 +2307,38 @@ pub struct WaveformPanel {
     pub over_cover: bool,
     /// 0 to 1, or -1 where the song hasn't been read yet (a dot).
     pub bars: Vec<f32>,
+    /// Drawn instead of the bars, if that's what the person chose.
+    pub spectrogram: Option<Spectrogram>,
     /// Where chapters begin, from 0 to 1.
     pub marks: Vec<f32>,
     /// How far it has been played, in points from the left, while a session is open.
     pub played: Option<f32>,
+}
+
+/// The picture, under a number that says whether it's still the same one.
+#[derive(Clone)]
+pub struct Spectrogram(u64, std::sync::Arc<egui::ColorImage>);
+
+impl PartialEq for Spectrogram {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The overlay asks for every frame, so the last picture is kept.
+fn spectrogram(core: &AppCore) -> Option<Spectrogram> {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Spectrogram>> = const { std::cell::RefCell::new(None) };
+    }
+    let (key, draw) = core.spectrogram()?;
+    LAST.with_borrow_mut(|last| {
+        if last.as_ref().is_none_or(|s| s.0 != key) {
+            let p = draw();
+            let image = egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba);
+            *last = Some(Spectrogram(key, image.into()));
+        }
+        last.clone()
+    })
 }
 
 /// A song without a cover (task #179): what the core says about it, and its room.
@@ -2341,6 +2370,21 @@ fn waveform(
         content.center().x - w.width / 2.0,
         content.bottom() - w.bottom - w.height,
     );
+    let texture = w.spectrogram.as_ref().map(|s| {
+        // Read, load and insert each on their own, as in `art_texture`.
+        let id = egui::Id::new("blaze_spectrogram");
+        let old = ctx.data(|d| d.get_temp::<(u64, egui::TextureHandle)>(id));
+        let (_, handle) = old.filter(|(key, _)| *key == s.0).unwrap_or_else(|| {
+            let linear = egui::TextureOptions::LINEAR;
+            let new = (
+                s.0,
+                ctx.load_texture("blaze_spectrogram", s.1.clone(), linear),
+            );
+            ctx.data_mut(|d| d.insert_temp(id, new.clone()));
+            new
+        });
+        handle.id()
+    });
     let paint = |ui: &egui::Ui, rect: egui::Rect| {
         let pitch = rect.width() / w.bars.len() as f32;
         let bar_w = pitch / 2.0;
@@ -2357,7 +2401,12 @@ fn waveform(
             );
         };
         let played = w.played.unwrap_or(0.0);
-        for (i, &level) in w.bars.iter().enumerate() {
+        if let Some(texture) = texture {
+            let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter().image(texture, rect, whole, Color32::WHITE);
+        }
+        let bars: &[f32] = if texture.is_some() { &[] } else { &w.bars };
+        for (i, &level) in bars.iter().enumerate() {
             let x = (i as f32 + 0.25) * pitch;
             let h = if level < 0.0 {
                 3.0

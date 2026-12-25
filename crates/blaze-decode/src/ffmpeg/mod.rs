@@ -72,6 +72,8 @@ mod audio_corpus_tests;
 #[cfg(feature = "ffprobe")]
 pub mod audio_facts;
 #[cfg(feature = "ffprobe")]
+pub mod fft;
+#[cfg(feature = "ffprobe")]
 pub mod identify;
 #[cfg(feature = "ffprobe")]
 pub mod ogg_guard;

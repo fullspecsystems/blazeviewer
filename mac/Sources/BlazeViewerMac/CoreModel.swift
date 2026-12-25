@@ -246,6 +246,7 @@ final class CoreModel {
     private(set) var songCard: SongCard?
     /// Under the cover of a song, once it has been read.
     private(set) var waveform: Waveform?
+    @ObservationIgnored private var spectrogram: Spectrogram?
     private(set) var infoLineAlign = 2
 
     /// The info-line **playback row** (task 79.9 phase 5): a play/pause button + a
@@ -2949,8 +2950,14 @@ final class CoreModel {
         )
         if card != songCard { songCard = card }
         let waveFrame = core.waveform_frame()
+        let picture = core.spectrogram_key()
+        if picture != spectrogram?.key ?? 0 {
+            spectrogram = picture == 0 ? nil : Spectrogram(
+                key: picture, pixels: Array(core.spectrogram_pixels()),
+                rows: Int(core.spectrogram_rows()))
+        }
         let wave = waveFrame.valid ? Waveform(
-            bars: Array(core.waveform_bars()), marks: Array(core.waveform_marks()),
+            bars: Array(core.waveform_bars()), spectrogram: spectrogram, marks: Array(core.waveform_marks()),
             played: songPlayed(),
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
             bottom: CGFloat(waveFrame.bottom), overCover: waveFrame.over_cover
@@ -3387,6 +3394,9 @@ final class CoreModel {
         )
         kick() // the core tick flushes the debounced save once the user stops
     }
+
+    /// Off until everything for them is there (task #179).
+    var playsAudioFiles: Bool { !core.audio_extensions().toString().isEmpty }
 
     func canvasResized(pixelSize: CGSize, scale: CGFloat) {
         blazeTrace("canvasResized px=\(Int(pixelSize.width))x\(Int(pixelSize.height)) scale=\(scale)")

@@ -64,7 +64,8 @@ struct SettingsView: View {
                 .tag(SettingsTab.appearance)
             VideoPane(
                 model: model, deinterlace: $draft.deinterlace,
-                movieNightMode: $draft.movieNightMode, continuousEpisodes: $draft.continuousEpisodes)
+                movieNightMode: $draft.movieNightMode,
+                soundPicture: $draft.soundPicture, continuousEpisodes: $draft.continuousEpisodes)
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Video", symbol: "film") }
                 .tag(SettingsTab.video)
@@ -1008,6 +1009,7 @@ struct SettingsDraft: Equatable {
     var slideshowMotion = false
     var deinterlace = true
     var movieNightMode = false
+    var soundPicture = 0  // the core's SoundPicture
     var continuousEpisodes = false
     var cursorAutoHide = 1
     var pickerFixed = false
@@ -1073,6 +1075,7 @@ struct SettingsDraft: Equatable {
         slideshowInterval = form.slideshow_interval_secs
         deinterlace = form.deinterlace
         movieNightMode = form.movie_night_mode
+        soundPicture = Int(form.sound_picture)
         continuousEpisodes = form.continuous_episodes
         slideshowMotion = form.slideshow_motion
         cursorAutoHide = Int(form.cursor_auto_hide)
@@ -1149,6 +1152,7 @@ struct SettingsDraft: Equatable {
             slideshow_interval_secs: slideshowInterval,
             deinterlace: deinterlace,
             movie_night_mode: movieNightMode,
+            sound_picture: UInt8(soundPicture),
             continuous_episodes: continuousEpisodes,
             slideshow_motion: slideshowMotion,
             cursor_auto_hide: UInt8(cursorAutoHide),

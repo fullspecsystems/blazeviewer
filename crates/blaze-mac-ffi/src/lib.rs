@@ -3068,6 +3068,19 @@ impl AppCoreHandle {
         self.core.waveform_bars()
     }
 
+    fn spectrogram_key(&self) -> u64 {
+        self.core.spectrogram().map_or(0, |s| s.0)
+    }
+
+    fn spectrogram_pixels(&self) -> Vec<u8> {
+        let picture = self.core.spectrogram().map(|(_, draw)| draw());
+        picture.map(|p| p.rgba).unwrap_or_default()
+    }
+
+    fn spectrogram_rows(&self) -> usize {
+        blaze_app_core::spectrogram::BANDS
+    }
+
     /// The audio files that the Open dialog offers, with spaces between. Empty while audio is off.
     fn audio_extensions(&self) -> String {
         let all: Vec<_> = blaze_app_core::audio::extensions().collect();
@@ -3364,6 +3377,7 @@ impl AppCoreHandle {
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
+            sound_picture: s.sound_picture as u8,
             continuous_episodes: s.continuous_episodes,
             slideshow_motion: s.slideshow_motion,
             cursor_auto_hide: match s.cursor_auto_hide {
@@ -4670,7 +4684,7 @@ fn fold_settings_form(
 ) -> blaze_app_core::settings::Settings {
     use blaze_app_core::settings::{
         AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, Downloads, EscFullscreen,
-        InfoLineAlign, PassingDate, ScaleModePref, ScrollAction, StartupMode,
+        InfoLineAlign, PassingDate, ScaleModePref, ScrollAction, SoundPicture, StartupMode,
     };
     let mut s = base.clone();
     s.start_speed = form.start_speed;
@@ -4753,6 +4767,10 @@ fn fold_settings_form(
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
     s.movie_night_mode = form.movie_night_mode;
+    s.sound_picture = match form.sound_picture {
+        1 => SoundPicture::Spectrogram,
+        _ => SoundPicture::Waveform,
+    };
     s.continuous_episodes = form.continuous_episodes;
     s.slideshow_motion = form.slideshow_motion;
     s.cursor_auto_hide = match form.cursor_auto_hide {
@@ -6236,6 +6254,8 @@ mod ffi {
         slideshow_interval_secs: f64,
         deinterlace: bool,
         movie_night_mode: bool,
+        // 0 waveform / 1 spectrogram (task #179).
+        sound_picture: u8,
         continuous_episodes: bool,
         slideshow_motion: bool,
         cursor_auto_hide: u8,
@@ -6893,6 +6913,11 @@ mod ffi {
         fn waveform_marks(&self) -> Vec<f32>;
         // Heights from 0 to 1, or -1 where the song hasn't been read yet.
         fn waveform_bars(&self) -> Vec<f32>;
+        // Another number whenever the picture is another one, and 0 for a waveform.
+        fn spectrogram_key(&self) -> u64;
+        // Red, green, blue and alpha, `spectrogram_rows` of them from the top.
+        fn spectrogram_pixels(&self) -> Vec<u8>;
+        fn spectrogram_rows(&self) -> usize;
         fn set_video_controls_held(&mut self, held: bool);
         fn take_pending_video_bytes(&mut self) -> Vec<u8>;
         fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8>;
@@ -8295,6 +8320,10 @@ mod tests {
         let audio = h.settings_form();
         assert!(audio.movie_night_mode);
         assert!(fold_settings_form(&Default::default(), &audio, audio.refresh_hz).movie_night_mode);
+        h.core.settings.sound_picture = blaze_app_core::settings::SoundPicture::Spectrogram;
+        let form = h.settings_form();
+        let folded = fold_settings_form(&Default::default(), &form, form.refresh_hz);
+        assert_eq!(folded.sound_picture, h.core.settings.sound_picture);
         assert!(!h.settings_form().continuous_episodes);
         assert!(!h.settings_form().slideshow_motion);
         h.core.settings.slideshow_motion = true;

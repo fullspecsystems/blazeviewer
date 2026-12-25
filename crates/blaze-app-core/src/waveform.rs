@@ -17,6 +17,7 @@ use std::time::Duration;
 use blaze_source::ItemSource;
 
 use crate::song_file::SongFile;
+use crate::spectrogram::Spectrogram;
 
 /// Enough for a bar per pixel in a wide window.
 const BINS: usize = 4096;
@@ -139,6 +140,8 @@ pub struct Wave {
     pub form: Waveform,
     /// Frames in the whole song, as far as is known.
     pub total: u64,
+    /// Only when it's wanted: it's half as much work again.
+    pub spectrogram: Option<Spectrogram>,
 }
 
 /// Which song: the deck it's in, and its place there.
@@ -170,6 +173,7 @@ impl Shared {
 
 struct Job {
     song: Song,
+    spectrogram: bool,
     shared: Arc<Shared>,
     thread: JoinHandle<()>,
 }
@@ -182,6 +186,8 @@ pub struct Maker {
     leaving: Option<JoinHandle<()>>,
     /// Newest last. `None` for a song that has none.
     made: VecDeque<(Song, Option<Wave>)>,
+    /// One more with everything new.
+    news: u64,
 }
 
 impl Default for Maker {
@@ -191,6 +197,7 @@ impl Default for Maker {
             job: None,
             leaving: None,
             made: VecDeque::new(),
+            news: 0,
         }
     }
 }
@@ -202,8 +209,17 @@ impl Maker {
     }
 
     /// Whether there's nothing more to do for `song`.
-    pub fn is_done(&self, song: Song) -> bool {
-        self.job.as_ref().is_none_or(|j| j.song != song) && self.made.iter().any(|m| m.0 == song)
+    pub fn is_done(&self, song: Song, spectrogram: bool) -> bool {
+        let has = |(s, wave): &(Song, Option<Wave>)| {
+            let enough = |w: &Wave| !spectrogram || w.spectrogram.is_some();
+            *s == song && wave.as_ref().is_none_or(enough)
+        };
+        self.job.as_ref().is_none_or(|j| j.song != song) && self.made.iter().any(has)
+    }
+
+    /// Another number whenever there's something new to draw.
+    pub fn news(&self) -> u64 {
+        self.news
     }
 
     /// Whether there's more to come by itself.
@@ -223,9 +239,10 @@ impl Maker {
         }
     }
 
-    /// Stop what's being made, unless it's for `song`.
-    pub fn leave(&mut self, song: Option<Song>) {
-        if let Some(job) = self.job.take_if(|j| Some(j.song) != song) {
+    /// Stop what's being made, unless it's what's wanted for `song`.
+    pub fn leave(&mut self, song: Option<Song>, spectrogram: bool) {
+        let other = |j: &mut Job| Some(j.song) != song || spectrogram && !j.spectrogram;
+        if let Some(job) = self.job.take_if(other) {
             job.shared.stop.store(true, Ordering::SeqCst);
             job.thread.thread().unpark();
             // Half a waveform isn't worth keeping: coming back starts over.
@@ -235,7 +252,13 @@ impl Maker {
     }
 
     /// Begin, if nothing else is still running.
-    pub fn begin(&mut self, song: Song, source: Arc<dyn ItemSource>, item: usize) {
+    pub fn begin(
+        &mut self,
+        song: Song,
+        source: Arc<dyn ItemSource>,
+        item: usize,
+        spectrogram: bool,
+    ) {
         if self.leaving.as_ref().is_some_and(|t| !t.is_finished()) || self.job.is_some() {
             return;
         }
@@ -244,10 +267,12 @@ impl Maker {
         let (theirs, longest) = (shared.clone(), self.longest);
         let thread = std::thread::spawn(move || {
             crate::export_worker::lower_thread_priority();
-            read(SongFile::new(source.as_ref(), item), &theirs, longest);
+            let file = SongFile::new(source.as_ref(), item);
+            read(file, &theirs, longest, spectrogram);
         });
         self.job = Some(Job {
             song,
+            spectrogram,
             shared,
             thread,
         });
@@ -273,6 +298,7 @@ impl Maker {
             self.job = None;
         }
         let changed = news.is_some();
+        self.news += u64::from(changed);
         let old = self.made.iter().position(|m| m.0 == song);
         let old = old.and_then(|i| self.made.remove(i)).and_then(|m| m.1);
         self.made.push_back((song, news.or(old)));
@@ -285,15 +311,15 @@ impl Maker {
 
 impl Drop for Maker {
     fn drop(&mut self) {
-        self.leave(None);
+        self.leave(None, false);
     }
 }
 
 #[cfg(not(feature = "ffprobe"))]
-fn read(_: SongFile<'_>, _: &Shared, _: Duration) {}
+fn read(_: SongFile<'_>, _: &Shared, _: Duration, _: bool) {}
 
 #[cfg(feature = "ffprobe")]
-fn read(file: SongFile<'_>, shared: &Shared, longest: Duration) {
+fn read(file: SongFile<'_>, shared: &Shared, longest: Duration, spectrogram: bool) {
     use std::time::Instant;
     // Reading a whole song over the network takes long, and it's somebody's battery. Not for a look.
     let local = file.is_local();
@@ -311,7 +337,10 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration) {
     let mut wave = Wave {
         form: Waveform::new(song.channels()),
         total: (length.as_secs_f64() * f64::from(song.rate())) as u64,
+        spectrogram: None,
     };
+    let maker = || crate::spectrogram::Maker::new(song.rate(), song.channels());
+    let mut maker = spectrogram.then(maker).flatten();
     let mut shown = began;
     let show = |wave: &Wave| {
         *shared.news.lock().unwrap_or_else(|e| e.into_inner()) = Some(wave.clone());
@@ -321,17 +350,27 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration) {
             Ok(samples) if samples.is_empty() => {
                 // Now the length is known for sure.
                 wave.total = wave.form.frames();
+                if let Some(maker) = &mut maker {
+                    maker.finish();
+                }
                 break;
             }
-            Ok(samples) => wave.form.add(&samples),
+            Ok(samples) => {
+                wave.form.add(&samples);
+                if let Some(maker) = &mut maker {
+                    maker.add(&samples);
+                }
+            }
             Err(_) => break,
         }
         let now = Instant::now();
         if now - shown >= STEP {
             shown = now;
+            wave.spectrogram = maker.as_ref().map(|m| m.so_far());
             show(&wave);
         }
         if now - began >= longest && !shared.played.load(Ordering::SeqCst) {
+            wave.spectrogram = maker.as_ref().map(|m| m.so_far());
             show(&wave);
             if !shared.wait() {
                 break;
@@ -344,6 +383,7 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration) {
         }
     }
     if wave.form.frames() > 0 {
+        wave.spectrogram = maker.as_ref().map(|m| m.so_far());
         show(&wave);
     }
 }
@@ -401,14 +441,18 @@ pub fn heights(bars: &[Option<Bar>]) -> Vec<f32> {
 
 /// Where the waveform goes in the window's content, in points: x, y, width and height. Its place
 /// depends on the window only, not on the cover's shape or zoom. `None` in a window that's too small.
-pub fn place(width: f32, height: f32) -> Option<[f32; 4]> {
+/// `tall` is for a spectrogram, which has something to show in every row.
+pub fn place(width: f32, height: f32, tall: bool) -> Option<[f32; 4]> {
     /// The info line and the play hint, with their gaps.
     const BELOW: f32 = 126.0;
     const GAP: f32 = 22.0;
     let room = blaze_render::Room::SONG;
     let top = height * (0.5 - room.lift + room.height / 2.0);
     let space = height - BELOW - top;
-    let h = (space - 12.0).min(64.0);
+    let mut h = (space - 12.0).min(64.0);
+    if tall {
+        h = h.max((space - GAP - 12.0).min(128.0));
+    }
     let w = (width - 48.0).min(640.0);
     let gap = GAP.min((space - h) / 2.0);
     (h >= 16.0 && w >= 120.0).then(|| [(width - w) / 2.0, top + gap, w, h])
@@ -510,19 +554,21 @@ pub(crate) mod tests {
     /// As in the approved mockup, and never over the cover's room or the info line.
     #[test]
     fn its_place() {
-        let [x, y, w, h] = place(1280.0, 770.0).unwrap();
+        let taller = place(1280.0, 770.0, true).unwrap()[3];
+        assert!((65.0..=128.0).contains(&taller), "{taller}");
+        let [x, y, w, h] = place(1280.0, 770.0, false).unwrap();
         assert_eq!((x, w, h), (320.0, 640.0, 64.0));
         assert!((y - 504.0).abs() < 1.0, "{y}");
         for height in (200..2000).step_by(10) {
             let height = height as f32;
-            let Some([x, y, w, h]) = place(500.0, height) else {
+            let Some([x, y, w, h]) = place(500.0, height, false) else {
                 assert!(height < 420.0, "{height}");
                 continue;
             };
             assert_eq!((x, w), (24.0, 452.0));
             assert!(y >= height * 0.626 && y + h <= height - 126.0, "{height}");
         }
-        assert_eq!(place(100.0, 770.0), None);
+        assert_eq!(place(100.0, 770.0, false), None);
     }
 
     #[test]
@@ -577,21 +623,21 @@ pub(crate) mod tests {
         };
         let song = (1, 0);
         let frames = |m: &Maker| m.wave(song).map_or(0, |w| w.form.frames());
-        maker.begin(song, disk(&path), 0);
+        maker.begin(song, disk(&path), 0, false);
         until(&mut maker, &|m| !m.is_working() && frames(m) > 0);
         let some = frames(&maker);
-        assert!(some < 200_000 && !maker.is_done(song), "{some}");
+        assert!(some < 200_000 && !maker.is_done(song, false), "{some}");
         maker.played((1, 7)); // another one
         assert!(!maker.is_working());
         maker.played(song);
         assert!(maker.is_working());
-        until(&mut maker, &|m| m.is_done(song));
+        until(&mut maker, &|m| m.is_done(song, false));
         assert_eq!(frames(&maker), 200_000);
 
         // And one that waits can be left.
-        maker.begin((1, 1), disk(&path), 0);
+        maker.begin((1, 1), disk(&path), 0, false);
         until(&mut maker, &|m| !m.is_working());
-        maker.leave(None);
+        maker.leave(None, false);
         until(&mut maker, &|m| !m.is_working());
         assert!(maker.wave((1, 1)).is_none());
     }
@@ -607,15 +653,15 @@ pub(crate) mod tests {
         let finish = |maker: &mut Maker, song| {
             for _ in 0..500 {
                 maker.collect();
-                if maker.is_done(song) {
+                if maker.is_done(song, false) {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
             panic!("it never ended");
         };
-        maker.begin((1, 0), disk(&a), 0);
-        assert!(maker.is_working() && !maker.is_done((1, 0)));
+        maker.begin((1, 0), disk(&a), 0, false);
+        assert!(maker.is_working() && !maker.is_done((1, 0), false));
         finish(&mut maker, (1, 0));
         let wave = maker.wave((1, 0)).unwrap();
         assert_eq!((wave.total, wave.form.frames()), (80_000, 80_000));
@@ -628,17 +674,17 @@ pub(crate) mod tests {
         assert!(bars[0] < 0.01 && bars[3] > 0.7, "{bars:?}");
         assert!(maker.wave((2, 0)).is_none(), "another deck");
         // One that can't be read is done as well, and never tried again.
-        maker.begin((1, 1), disk(&b), 0);
+        maker.begin((1, 1), disk(&b), 0, false);
         finish(&mut maker, (1, 1));
         assert!(maker.wave((1, 1)).is_none());
         // Left before it was finished, it starts over.
-        maker.begin((1, 2), disk(&a), 0);
-        maker.leave(Some((1, 0)));
-        assert!(!maker.is_done((1, 2)));
+        maker.begin((1, 2), disk(&a), 0, false);
+        maker.leave(Some((1, 0)), false);
+        assert!(!maker.is_done((1, 2), false));
         for _ in 0..500 {
-            maker.begin((1, 2), disk(&a), 0);
+            maker.begin((1, 2), disk(&a), 0, false);
             maker.collect();
-            if maker.is_done((1, 2)) {
+            if maker.is_done((1, 2), false) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -658,9 +704,9 @@ pub(crate) mod tests {
                 let path = file.unwrap().path();
                 let mut maker = Maker::default();
                 let start = std::time::Instant::now();
-                maker.begin((0, 0), disk(&path), 0);
+                maker.begin((0, 0), disk(&path), 0, false);
                 let mut first = None;
-                while !maker.is_done((0, 0)) {
+                while !maker.is_done((0, 0), false) {
                     if maker.collect() {
                         first.get_or_insert(start.elapsed());
                     }

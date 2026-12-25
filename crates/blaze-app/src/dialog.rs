@@ -158,6 +158,7 @@ struct SettingsDraft {
     copy_photo: settings::CopyPhoto,
     deinterlace: bool,
     movie_night_mode: bool,
+    sound_picture: settings::SoundPicture,
     continuous_episodes: bool,
     cursor_auto_hide: settings::CursorAutoHide,
     slideshow_interval: f64, // seconds (default slideshow dwell)
@@ -269,6 +270,7 @@ impl SettingsDraft {
             slideshow_motion: s.slideshow_motion,
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
+            sound_picture: s.sound_picture,
             continuous_episodes: s.continuous_episodes,
             cursor_auto_hide: s.cursor_auto_hide,
             picker_fixed: s.picker_dir.is_some(),
@@ -356,6 +358,7 @@ impl SettingsDraft {
         s.slideshow_motion = self.slideshow_motion;
         s.deinterlace = self.deinterlace;
         s.movie_night_mode = self.movie_night_mode;
+        s.sound_picture = self.sound_picture;
         s.continuous_episodes = self.continuous_episodes;
         s.cursor_auto_hide = self.cursor_auto_hide;
         // Pin a folder only when "a specific folder" is selected *and* one was chosen;
@@ -3314,6 +3317,32 @@ fn video_tab(
                 Some("Boost quiet scenes and soften loud ones as the movie plays. Leave off for the original dynamics. Reopen the video to apply changes."),
                 |ui| {pbui::toggle(ui,p,&mut d.movie_night_mode);},
             );
+            #[cfg(feature = "ffprobe")]
+            if blaze_app_core::audio::enabled() {
+                pbui::card_row(
+                    ui,
+                    p,
+                    None,
+                    "Show audio as",
+                    Some("A waveform shows how loud it is over time. A spectrogram shows low and high tones, too."),
+                    |ui| {
+                        use settings::SoundPicture::{Spectrogram, Waveform};
+                        let label = |shown| match shown {
+                            Waveform => "Waveform",
+                            Spectrogram => "Spectrogram",
+                        };
+                        egui::ComboBox::from_id_salt("sound_picture")
+                            .width(150.0)
+                            .selected_text(label(d.sound_picture))
+                            .show_ui(ui, |ui| {
+                                pbui::apply_to_ui(ui, p.dark);
+                                for shown in [Waveform, Spectrogram] {
+                                    ui.selectable_value(&mut d.sound_picture, shown, label(shown));
+                                }
+                            });
+                    },
+                );
+            }
             #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
             pbui::card_row(
                 ui,

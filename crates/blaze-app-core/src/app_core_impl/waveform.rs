@@ -1,6 +1,8 @@
 //! **A song's waveform on screen** — the `AppCore` half of [`crate::waveform`] (task #179).
 
 use super::*;
+use crate::settings::SoundPicture;
+use crate::spectrogram::Picture;
 use crate::waveform::{place, STEP};
 
 /// How long a song is on screen before it's read for its waveform.
@@ -27,7 +29,8 @@ impl AppCore {
             return None;
         }
         let song = here.map(|i| (self.content_gen, i));
-        self.waveform.leave(song);
+        let spectrogram = self.settings.sound_picture == SoundPicture::Spectrogram;
+        self.waveform.leave(song, spectrogram);
         // A zoom or another window size moves it.
         let news = self.waveform.collect();
         let frame = self.waveform_frame();
@@ -40,12 +43,13 @@ impl AppCore {
                 self.waveform.played(song);
             }
             let still = !blazing && self.held_nav().is_none() && self.target_caught_up();
-            if still && !self.waveform.is_done(song) {
+            if still && !self.waveform.is_done(song, spectrogram) {
                 let since = self.last_present.unwrap_or(now) + SETTLED;
                 if now < since {
                     return Some(since);
                 }
-                self.waveform.begin(song, self.source.clone(), item);
+                self.waveform
+                    .begin(song, self.source.clone(), item, spectrogram);
             }
         }
         self.waveform.is_working().then(|| now + STEP)
@@ -59,7 +63,8 @@ impl AppCore {
         let (iw, ih, sw, sh) = self.screen_and_image()?;
         let sh = sh.saturating_sub(self.content_top_inset);
         let h = sh as f32 / scale;
-        let [_, y, width, height] = place(sw as f32 / scale, h)?;
+        let tall = self.settings.sound_picture == SoundPicture::Spectrogram;
+        let [_, y, width, height] = place(sw as f32 / scale, h, tall)?;
         let cover = self.view.placement(iw, ih, sw, sh);
         Some(WaveformFrame {
             width,
@@ -98,6 +103,18 @@ impl AppCore {
         starts
             .map(|s| s.div_duration_f32(length).min(1.0))
             .collect()
+    }
+
+    /// The spectrogram that goes there instead of bars, if that's what's wanted: a number that's
+    /// another one whenever the picture is, and how to draw it. Making it takes a moment.
+    pub fn spectrogram(&self) -> Option<(u64, impl FnOnce() -> Picture + '_)> {
+        let wanted = self.settings.sound_picture == SoundPicture::Spectrogram;
+        let song = (self.content_gen, self.displayed_item.filter(|_| wanted)?);
+        let wave = self.waveform.wave(song)?;
+        let spectrogram = wave.spectrogram.as_ref()?;
+        // Songs one after the other don't always bring news.
+        let key = self.waveform.news() << 24 | song.1 as u64 & 0xFF_FFFF;
+        Some((key, move || spectrogram.picture(wave.total)))
     }
 
     /// Its bars from left to right: heights from 0 to 1, or -1 where the song hasn't been read yet.
@@ -145,7 +162,7 @@ mod tests {
         assert_eq!(core.tick_waveform(now + SETTLED, true), None, "blazing");
         for _ in 0..500 {
             core.tick_waveform(now + SETTLED, false);
-            if core.waveform.is_done((core.content_gen, 0)) {
+            if core.waveform.is_done((core.content_gen, 0), false) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -155,6 +172,24 @@ mod tests {
         assert!(bars.iter().all(|b| (0.8..=1.0).contains(b)), "{bars:?}");
         let low = (frame.bottom - 202.0).abs() < 1.5;
         assert!(low && !frame.over_cover, "{frame:?}");
+
+        // The other one takes its place, once the song has been read for it.
+        assert!(core.spectrogram().is_none());
+        core.settings.sound_picture = SoundPicture::Spectrogram;
+        for _ in 0..500 {
+            core.tick_waveform(now + SETTLED, false);
+            if core.waveform.is_done((core.content_gen, 0), true) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (key, picture) = core.spectrogram().unwrap();
+        let picture = picture();
+        assert!(key > 0 && picture.width > 100, "{}", picture.width);
+        assert!(core.waveform_frame().unwrap().height > 64.0);
+        core.settings.sound_picture = SoundPicture::Waveform;
+        assert!(core.spectrogram().is_none() && core.waveform_bars() == bars);
+        core.tick_waveform(now + SETTLED, false);
 
         // The shell hears of every change, once.
         let told = |core: &mut AppCore| {

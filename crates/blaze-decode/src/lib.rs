@@ -251,6 +251,8 @@ pub use ffmpeg::audio_decoder::{AudioError, FfAudioDecoder};
 #[cfg(feature = "ffprobe")]
 pub use ffmpeg::audio_facts::audio_facts;
 #[cfg(feature = "ffprobe")]
+pub use ffmpeg::fft::Spectrum;
+#[cfg(feature = "ffprobe")]
 pub use ffmpeg::identify::{
     identified as ff_identified, identify as ff_identify, identify_once as ff_identify_once,
     Identified, Identity,

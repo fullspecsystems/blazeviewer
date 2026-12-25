@@ -128,7 +128,7 @@ fn songs_in_an_archive() {
         let now = core.now + Duration::from_secs(1);
         for _ in 0..500 {
             core.tick_waveform(now, false);
-            if core.waveform.is_done((core.content_gen, item)) {
+            if core.waveform.is_done((core.content_gen, item), false) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));

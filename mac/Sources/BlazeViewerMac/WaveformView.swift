@@ -5,6 +5,8 @@ import SwiftUI
 
 struct Waveform: Equatable {
     var bars: [Float]
+    /// Instead of the bars, if that's what the person chose.
+    var spectrogram: Spectrogram?
     /// Where chapters begin, from 0 to 1.
     var marks: [Float]
     /// How far it has been played, in points. Halves, so it isn't drawn again for less.
@@ -15,16 +17,40 @@ struct Waveform: Equatable {
     var overCover: Bool
 
     init(
-        bars: [Float], marks: [Float], played: Double?, size: CGSize, bottom: CGFloat,
-        overCover: Bool
+        bars: [Float], spectrogram: Spectrogram?, marks: [Float], played: Double?, size: CGSize,
+        bottom: CGFloat, overCover: Bool
     ) {
         self.bars = bars
+        self.spectrogram = spectrogram
         self.marks = marks
         self.played = played.map { (CGFloat($0) * size.width * 2).rounded() / 2 }
         self.size = size
         self.bottom = bottom
         self.overCover = overCover
     }
+}
+
+/// Which frequencies are in the song. The core makes the picture, with a number that's another one
+/// whenever the picture is.
+struct Spectrogram: Equatable {
+    let key: UInt64
+    let image: CGImage
+
+    init?(key: UInt64, pixels: [UInt8], rows: Int) {
+        let width = pixels.count / 4 / max(rows, 1)
+        guard width > 0, let data = CGDataProvider(data: Data(pixels) as CFData),
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let image = CGImage(
+                width: width, height: rows, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        self.key = key
+        self.image = image
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.key == b.key }
 }
 
 struct WaveformView: View {
@@ -47,7 +73,15 @@ struct WaveformView: View {
             }
             let pitch = size.width / CGFloat(max(waveform.bars.count, 1))
             let width = pitch / 2
-            for (i, level) in waveform.bars.enumerated() {
+            if let spectrogram = waveform.spectrogram {
+                let place = CGRect(
+                    x: left, y: middle - size.height / 2, width: size.width, height: size.height)
+                context.drawLayer { layer in
+                    layer.clip(to: Path(roundedRect: place, cornerRadius: 4))
+                    layer.draw(Image(decorative: spectrogram.image, scale: 1), in: place)
+                }
+            }
+            for (i, level) in waveform.bars.enumerated() where waveform.spectrogram == nil {
                 let x = (CGFloat(i) + 0.25) * pitch
                 let height = level < 0 ? 3 : max(CGFloat(level) * size.height, width)
                 let color: Color = x < (waveform.played ?? 0) ? .accentColor : .primary.opacity(0.55)

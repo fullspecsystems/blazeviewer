@@ -27,6 +27,7 @@ struct VideoPane: View {
     let model: CoreModel
     @Binding var deinterlace: Bool
     @Binding var movieNightMode: Bool
+    @Binding var soundPicture: Int
     @Binding var continuousEpisodes: Bool
     @State private var draft = SubtitleStyleDraft()
     @State private var loaded = false
@@ -52,6 +53,15 @@ struct VideoPane: View {
                 Toggle(isOn: $continuousEpisodes) {
                     Text("Play the next episode automatically")
                     Text("Continue through episodes on a DVD or Blu-ray. Stop before extras.")
+                }
+                if model.playsAudioFiles {
+                    Picker(selection: $soundPicture) {
+                        Text("Waveform").tag(0)
+                        Text("Spectrogram").tag(1)
+                    } label: {
+                        Text("Show audio as")
+                        Text("A waveform shows how loud it is over time. A spectrogram shows low and high tones, too.")
+                    }
                 }
             }
 

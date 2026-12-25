@@ -157,6 +157,7 @@ pub mod chapter_art;
 pub mod cue_sheet;
 pub mod scad_watch;
 pub mod song_file;
+pub mod spectrogram;
 /// What Details says about an audio file (task #179).
 pub mod track_details;
 /// What an audio file shows as its picture (task #179).

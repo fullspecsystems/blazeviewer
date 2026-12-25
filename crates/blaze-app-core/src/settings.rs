@@ -164,6 +164,15 @@ pub enum CopyPhoto {
     WithFile,
 }
 
+/// What's drawn for a song's sound (task #179): one or the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundPicture {
+    #[default]
+    Waveform,
+    Spectrogram,
+}
+
 /// Which backend generates AI image descriptions (task #44). `Auto` (the default)
 /// prefers Apple's on-device Foundation Models when the host reports it available
 /// (macOS 27+, Apple Intelligence on), else falls back to a configured local endpoint;
@@ -330,6 +339,7 @@ pub struct Settings {
     pub deinterlace: bool,
     /// Opt-in dynamic range compression for movie audio processed by Blaze.
     pub movie_night_mode: bool,
+    pub sound_picture: SoundPicture,
     /// Continue within a disc's episode group. Never advance into extras.
     pub continuous_episodes: bool,
     /// Idle pointer behavior in windowed and fullscreen viewing.
@@ -499,6 +509,7 @@ impl Default for Settings {
             slideshow_motion: false,
             deinterlace: true,
             movie_night_mode: false,
+            sound_picture: SoundPicture::Waveform,
             continuous_episodes: false,
             cursor_auto_hide: CursorAutoHide::default(),
             window: None,

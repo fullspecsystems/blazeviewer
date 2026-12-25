@@ -1055,6 +1055,12 @@ the output isn't.
   that two songs share. Collisions, failures and Undo are what photos and films have. **Delete** takes
   only the file on screen, as it does with a photo's `.xmp` or a film's subtitles. That's a change from
   §1.1.5: deleting files nobody was told about is worse than one left over.
+- **The spectrogram** (§7; `spectrogram.rs`): Settings ▸ Video ▸ Playback ▸ "Show audio as", only there
+  while audio is on. FFmpeg's FFT (`blaze-decode/src/ffmpeg/fft.rs`), 0.9 s for an hour of music. 128
+  rows from 50 Hz to 20 kHz, 2,048 columns at most, up to 128 points high instead of 64 where there's
+  room. It's made in the waveform's pass (`Maker`), and changing the setting reads the song again. The
+  picture and its colours come from the core (`AppCore::spectrogram`), with a number that changes when
+  it does. The shells only draw it. No "Cover only" and no menu yet: JD decided between two.
 - **Several songs in one Ogg file** (§8.3; `blaze-decode/src/ffmpeg/ogg_links.rs`): `AudioInput::part` makes
   a stretch of a file look like a file of its own. The first and last page say whether there's more than
   one song, and halving finds where each begins. They become chapters with their titles (and artists, when
