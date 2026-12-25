@@ -538,14 +538,14 @@ fn claim(picture: &str, companion_ext: &str) -> u8 {
 }
 
 /// Whether a name is a photo's, which can have a film of its own as a Live Photo. Uses the same
-/// classifier the deck types items with, and to that one a PDF and a 3D model are images as well.
+/// classifier the deck types items with, and to that one PDFs, drawings and 3D models are images as well.
 fn is_photo_name(name: &str) -> bool {
     use crate::video::{classify_library_file, LibraryItemKind};
     matches!(
         classify_library_file(Path::new(name)),
         Some(LibraryItemKind::Image)
     ) && !blaze_decode::pdf::is_pdf(name)
-        && !crate::live_model::is_model_name(name)
+        && !blaze_decode::is_drawn_to_fit(split_name(name).1.trim_start_matches('.'))
 }
 
 // ── The I/O ───────────────────────────────────────────────────────────────────────────────
@@ -1255,6 +1255,9 @@ fn undo_copy(
     if present.iter().any(|c| c.arrival_changed()) {
         return Err(UndoError::Changed);
     }
+    for copy in &present {
+        not_in_a_photo_library(&copy.to).map_err(UndoError::Failed)?;
+    }
     let mut kept = false;
     for copy in present {
         // Looked at again: the Trash can take a while with the one before it.
@@ -1298,6 +1301,9 @@ fn undo_move(
         let ours = files.iter().find(|f| f.to == at);
         ours.is_none_or(|f| f.to.exists() && f.arrival_changed())
     };
+    for path in [from, to] {
+        not_in_a_photo_library(path).map_err(UndoError::Failed)?;
+    }
     if from.try_exists().unwrap_or(false) {
         return Err(UndoError::Failed(format!(
             "{} already exists",
@@ -1598,7 +1604,9 @@ mod tests {
     /// Nor does anything else that isn't a photo: `trip.zip` and `trip.mov` are two items in the deck.
     #[test]
     fn only_a_photo_takes_a_film_along() {
-        for name in ["trip.zip", "trip.7z", "trip.pdf", "trip.stl", "trip.iso"] {
+        for name in [
+            "trip.zip", "trip.7z", "trip.pdf", "trip.STL", "trip.iso", "trip.dwg", "trip.svg",
+        ] {
             assert!(found(name, &[name, "trip.mov"]).is_empty(), "{name}");
         }
         for name in ["trip.CR3", "trip.png", "trip.avif"] {

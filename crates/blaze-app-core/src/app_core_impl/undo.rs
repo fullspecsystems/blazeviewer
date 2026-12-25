@@ -111,12 +111,14 @@ impl AppCore {
             } => match crate::delete::restore(handle) {
                 Ok(()) => {
                     if let Some(Err(e)) = movie.map(crate::delete::restore) {
-                        eprintln!("undo delete: a Live Photo's movie stayed in the bin: {e}");
+                        let why = crate::console::reason(&e);
+                        eprintln!("undo delete: a Live Photo's movie stayed in the bin: {why}");
                     }
                     self.photo_restored(index, &path, &name);
                 }
                 Err(e) => {
-                    eprintln!("undo delete failed: {}: {e}", crate::console::file(&path));
+                    let why = crate::console::reason(&e);
+                    eprintln!("undo delete failed: {}: {why}", crate::console::file(&path));
                     // A collision (a file already occupies the original path) is the usual
                     // failure; either way the file stays recoverable in the Recycle Bin, so the
                     // entry is spent (the handle was consumed) and we just report it.

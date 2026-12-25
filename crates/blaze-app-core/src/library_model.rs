@@ -233,11 +233,16 @@ impl LibraryModel {
                 there.title = title.clone();
                 did.album = Some(album.clone());
             }
-            Change::DropAlbum { album, photos } => {
+            Change::DropAlbum {
+                album,
+                title,
+                photos,
+            } => {
                 let Some(at) = self.albums.iter().position(|a| a.id == *album) else {
                     return Answer::Failed("no such album".into());
                 };
-                if self.albums[at].photos.iter().any(|id| !photos.contains(id)) {
+                let there = &self.albums[at];
+                if there.title != *title || there.photos.iter().any(|id| !photos.contains(id)) {
                     return Answer::NotAllowed;
                 }
                 self.albums.remove(at);

@@ -175,6 +175,9 @@ impl LibraryTree {
     }
 }
 
+/// An album without a name.
+pub const UNTITLED_ALBUM: &str = "Untitled Album";
+
 /// What a place is called. The library's own have no name of theirs, and an album's can be
 /// empty.
 pub fn title(c: &Collection) -> String {
@@ -185,7 +188,7 @@ pub fn title(c: &Collection) -> String {
         CollectionId::MediaTypes => "Media Types".into(),
         CollectionId::Media(kind) => kind.title().into(),
         CollectionId::Burst(_) => "Burst".into(),
-        CollectionId::Album(_) if c.title.trim().is_empty() => "Untitled Album".into(),
+        CollectionId::Album(_) if c.title.trim().is_empty() => UNTITLED_ALBUM.into(),
         CollectionId::Folder(_) if c.title.trim().is_empty() => "Untitled Folder".into(),
         _ => c.title.clone(),
     }

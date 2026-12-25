@@ -29,10 +29,9 @@ impl AppCore {
         let through = through && !self.selection.only;
         let none = self.selection.is_empty();
         let (range, on) = self.selection.click(item, through);
-        let source = self.source.clone();
+        let id = self.ids_to_select();
         let items = range.filter(|&i| i < len);
-        self.selection
-            .set(items.map(|i| (i, item_id(source.as_ref(), i))), on);
+        self.selection.set(items.map(|i| (i, id(i))), on);
         self.selection_changed();
         if none && !self.thumbs_visible() && !self.selection.pointed {
             // Nothing on screen says how to go on from here.
@@ -50,8 +49,8 @@ impl AppCore {
     pub fn select_all(&mut self) {
         // In the Selected view they are already, and nobody would see the others.
         if !(self.selection.only && self.thumbs_visible()) {
-            let source = self.source.clone();
-            let all = (0..source.len()).map(|i| (i, item_id(source.as_ref(), i)));
+            let id = self.ids_to_select();
+            let all = (0..self.source.len()).map(|i| (i, id(i)));
             self.selection.set(all, true);
             self.selection.all = self.deck_grows().then(Default::default);
             self.selection_changed();
@@ -363,14 +362,22 @@ impl AppCore {
         self.selection.leave(ids.into_iter());
     }
 
-    /// Photos have left the open library, or are back. Those that left don't count.
-    pub(super) fn selection_without(&mut self, gone: &std::collections::HashSet<usize>) {
+    /// What a selection knows the photos of the deck by. One that has left the library has nothing, for as
+    /// long as its place is still there.
+    fn ids_to_select(&self) -> impl Fn(usize) -> String {
         let source = self.source.clone();
-        let ids = (0..source.len()).map(|i| match gone.contains(&i) {
+        let view = self.library_view.as_ref();
+        let gone = view.map_or_else(Default::default, |v| v.gone.clone());
+        move |i| match gone.contains(&i) {
             true => String::new(),
             false => item_id(source.as_ref(), i),
-        });
-        self.selection.look_again(|| ids);
+        }
+    }
+
+    /// Photos have left the open library, or are back. Those that left don't count.
+    pub(super) fn selection_looks_again(&mut self) {
+        let (id, len) = (self.ids_to_select(), self.source.len());
+        self.selection.look_again(|| (0..len).map(id));
         self.selection_changed();
     }
 

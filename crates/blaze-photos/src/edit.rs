@@ -10,6 +10,7 @@
 use crate::kit::{album, also_in_bursts, burst, listed};
 use crate::workers::lock;
 use blaze_app_core::library_change::{places_back, Answer, Cant, Change, Changed, PhotoId, Reply};
+use blaze_app_core::library_tree::UNTITLED_ALBUM;
 use block2::RcBlock;
 use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
@@ -114,6 +115,14 @@ fn holds_others(album: &PHAssetCollection, known: &[PhotoId]) -> bool {
     listed(&all).iter().any(|p| !known.contains(&id_of(p)))
 }
 
+/// What an album is called in Blaze.
+fn name_of(album: &PHAssetCollection) -> String {
+    match crate::kit::title_of(album) {
+        blank if blank.trim().is_empty() => UNTITLED_ALBUM.into(),
+        title => title,
+    }
+}
+
 fn album_for(
     id: &str,
     operation: PHCollectionEditOperation,
@@ -187,14 +196,18 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
         Change::Rename { album, title, was } => {
             did.album = Some(album.clone());
             let there = album_for(album, Op::Rename)?;
-            if crate::kit::title_of(&there) != *was {
+            if name_of(&there) != *was {
                 return Err(Answer::Cant(Cant::Changed));
             }
             Step::Rename(there, title.clone())
         }
-        Change::DropAlbum { album, photos: ids } => {
+        Change::DropAlbum {
+            album,
+            title,
+            photos: ids,
+        } => {
             let album = album_for(album, Op::Delete)?;
-            if holds_others(&album, ids) {
+            if name_of(&album) != *title || holds_others(&album, ids) {
                 return Err(Answer::NotAllowed);
             }
             Step::Drop(album)

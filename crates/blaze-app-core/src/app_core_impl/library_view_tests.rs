@@ -923,6 +923,17 @@ fn a_thumbnail_of_a_photo_thats_gone_goes_too() {
     assert!(r.core.thumbs.cache.get(4).is_some(), "the others stay");
     let whose = r.fake.whose.lock().unwrap().concat();
     assert!(!whose.contains('d'), "and nobody asks for another");
+    // It's back for a moment, and so is its thumbnail.
+    r.fake.gone.lock().unwrap().clear();
+    r.fake.changes.fetch_add(1, Ordering::Relaxed);
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.core.thumbs.cache.get(3).is_none() {
+        r.pass(8);
+        std::thread::sleep(Duration::from_micros(200));
+        assert!(Instant::now() < end, "it never came back");
+    }
+    r.fake.lose("d");
+    r.pass(50);
     // Clicking the empty place shows the photo after it.
     r.core.thumb_jump(3);
     r.pass(50);
@@ -1062,6 +1073,11 @@ fn a_selected_photo_thats_gone_doesnt_count() {
     r.fake.lose("d");
     r.pass(8);
     assert_eq!(*r.core.selection.items(), [0]);
+    r.core.select_all();
+    assert_eq!(*r.core.selection.items(), [0, 1, 2, 4, 5]);
+    for item in [1, 2, 4, 5] {
+        r.core.click_selected(item, false);
+    }
     r.core.click_selected(0, false);
     assert!(!r.core.selection_state().files && r.core.selection.is_empty());
     // It's back before anyone has moved on, selected as before.

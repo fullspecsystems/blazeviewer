@@ -381,7 +381,11 @@ impl AppCore {
                 Ended => self.video_replay_current(),
                 Failed | Stopped => self.start_video_session(item),
                 Buffering | Seeking => self.video_turn_intent(),
-                Opening => {} // starting up: let it be
+                // Starting up: let it be. But for a film on a disc, that's on the way to another spot.
+                Opening if self.session_ref().is_some_and(|v| v.part.is_some()) => {
+                    self.video_turn_intent();
+                }
+                Opening => {}
             },
             // A different item's session (stale) or none: start fresh.
             _ => self.start_video_session(item),

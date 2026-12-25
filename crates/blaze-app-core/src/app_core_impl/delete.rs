@@ -205,8 +205,9 @@ impl AppCore {
                 // clears momentarily, so retry off the event loop instead of failing.
                 if self.item_is_video(item) {
                     eprintln!(
-                        "delete blocked (retrying while the reader retires): {}: {e}",
-                        crate::console::file(&path)
+                        "delete blocked (retrying while the reader retires): {}: {}",
+                        crate::console::file(&path),
+                        crate::console::reason(&e)
                     );
                     self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
                         at: self.now + DELETE_RETRY_INTERVAL,
@@ -225,13 +226,18 @@ impl AppCore {
                 // fails is a genuine error with nowhere left to escalate.
                 if !permanent {
                     eprintln!(
-                        "trash refused, offering permanent delete: {}: {e}",
-                        crate::console::file(&path)
+                        "trash refused, offering permanent delete: {}: {}",
+                        crate::console::file(&path),
+                        crate::console::reason(&e)
                     );
                     self.request_delete_confirm(); // #131 A.3
                     return;
                 }
-                eprintln!("delete failed: {}: {e}", crate::console::file(&path));
+                eprintln!(
+                    "delete failed: {}: {}",
+                    crate::console::file(&path),
+                    crate::console::reason(&e)
+                );
                 self.show_toast("Delete failed");
             }
         }
@@ -317,8 +323,9 @@ impl AppCore {
             Ok(_) => {}
             Err(e) if tries_left == 0 => {
                 eprintln!(
-                    "a Live Photo's movie stayed: {}: {e}",
-                    crate::console::file(&movie)
+                    "a Live Photo's movie stayed: {}: {}",
+                    crate::console::file(&movie),
+                    crate::console::reason(&e)
                 );
                 self.show_toast("The Live Photo's movie couldn't be deleted");
             }
@@ -373,7 +380,11 @@ impl AppCore {
             Err(e) => {
                 retry.tries_left = retry.tries_left.saturating_sub(1);
                 if retry.tries_left == 0 {
-                    eprintln!("delete failed: {}: {e}", crate::console::file(&retry.path));
+                    eprintln!(
+                        "delete failed: {}: {}",
+                        crate::console::file(&retry.path),
+                        crate::console::reason(&e)
+                    );
                     self.show_toast("Delete failed");
                 } else {
                     retry.at = self.now + DELETE_RETRY_INTERVAL;

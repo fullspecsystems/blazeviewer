@@ -381,9 +381,14 @@ impl AppCore {
             self.dialog_open = true;
             self.effects
                 .push(contract::CoreEffect::ShowDeleteConfirm { name, many });
+            let all = b.failed.len();
             b.failed.retain(|(_, why)| !why.starts_with(NO_TRASH));
             if b.failed.is_empty() {
-                return;
+                // The question speaks for those. What else there is to say is about the others.
+                b.total -= all;
+                if b.movies_left == 0 {
+                    return;
+                }
             }
         }
         match b.problem() {

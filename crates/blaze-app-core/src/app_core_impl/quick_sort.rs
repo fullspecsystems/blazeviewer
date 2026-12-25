@@ -132,8 +132,10 @@ impl AppCore {
                     ..
                 } => {
                     if let Err(e) = result {
+                        let why = format!("{e:?}");
+                        let why = crate::console::reason(&why);
                         eprintln!(
-                            "quick sort undo failed: {}: {e:?}",
+                            "quick sort undo failed: {}: {why}",
                             crate::console::file(&from)
                         );
                         self.file_failed(&match (e, mode) {

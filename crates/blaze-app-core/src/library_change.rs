@@ -68,9 +68,10 @@ pub enum Change {
         was: String,
     },
     /// Only to take back [`NewAlbum`](Self::NewAlbum): the album goes, its photos stay. Not when it
-    /// holds anything but `photos` by now, for someone has put that there.
+    /// holds anything but `photos` by now, or has another name, for someone has done that.
     DropAlbum {
         album: Arc<str>,
+        title: String,
         photos: Vec<PhotoId>,
     },
     Favorite {
@@ -235,8 +236,9 @@ impl Change {
                 to: from.clone(),
                 order: did.order.clone(),
             }),
-            Self::NewAlbum { .. } => Some(Self::DropAlbum {
+            Self::NewAlbum { title, .. } => Some(Self::DropAlbum {
                 album: did.album.clone()?,
+                title: title.clone(),
                 photos: ids(),
             }),
             Self::Rename { album, title, was } => Some(Self::Rename {
@@ -498,6 +500,7 @@ mod tests {
         };
         let gone = Change::DropAlbum {
             album: "t".into(),
+            title: "Trip".into(),
             photos: ids("a"),
         };
         assert_eq!(new.undone_by(&was), Some(gone));

@@ -417,7 +417,11 @@ fn a_live_photo_that_hangs_halfway_gives_way() {
     core.slides.here = Some(Slide::new(key, Kind::LivePhoto, core.now, core.now));
     core.slides.looked = Some(key);
     core.playback = Some(crate::animation::tests::hanging());
-    run(&mut core, 5500);
+    let run = |core: &mut AppCore, ms| {
+        run(core, ms);
+        core.anim_frame_shown_at = Some(core.now); // its last picture is shown again and again
+    };
+    (0..86).for_each(|_| run(&mut core, 64));
     assert_eq!(core.displayed_item, Some(0));
     let next = (0..60).any(|_| {
         run(&mut core, 16);
@@ -426,7 +430,6 @@ fn a_live_photo_that_hangs_halfway_gives_way() {
     assert!(next, "within a second");
 }
 
-/// A film out of an archive is read elsewhere, and nobody wakes the app when that's done.
 /// A GIF on the first slide of two.
 fn gif(playback: crate::animation::Playback) -> AppCore {
     let mut core = folder(&["a.gif", "b.jpg"]);
@@ -529,6 +532,7 @@ fn mute_counts_for_a_film_thats_still_being_read() {
     assert!(muted);
 }
 
+/// A film out of an archive is read elsewhere, and nobody wakes the app when that's done.
 #[test]
 fn the_app_stays_awake_for_a_film_out_of_an_archive() {
     let mut core = folder(&["a.mov", "b.mov"]);

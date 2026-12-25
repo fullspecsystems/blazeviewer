@@ -166,6 +166,11 @@ impl Playback {
         self.finished
     }
 
+    /// Whether the next frame isn't here yet. Then the current one is shown again and again.
+    pub(crate) fn waits_for_more(&self) -> bool {
+        !self.complete && self.index + 1 >= self.frame_count()
+    }
+
     /// Whether every frame has been shown.
     pub fn went_through(&self) -> bool {
         self.loops_done > 0 || self.finished
@@ -546,8 +551,6 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// Three frames of a film whose others never come.
-    #[cfg(target_os = "macos")]
     /// Each frame that long in milliseconds, shown `loops` times.
     #[cfg(target_os = "macos")]
     pub(crate) fn frames(delays: &[u64], loops: u32) -> Playback {
@@ -558,6 +561,8 @@ pub(crate) mod tests {
         Playback::new(all, true)
     }
 
+    /// Three frames of a film whose others never come.
+    #[cfg(target_os = "macos")]
     pub(crate) fn hanging() -> Playback {
         let mut film = anim(3, 33, 1);
         film.kind = AnimationKind::LivePhoto;

@@ -453,6 +453,16 @@ fn a_new_album_can_be_taken_back_until_someone_else_uses_it() {
     assert_eq!(r.holds(album("made 2")), "h");
     r.core.new_album("   ", false, false);
     assert_eq!(r.said(), "", "no name, no album");
+    // Or gives it another name.
+    r.core.new_album("Trip", false, false);
+    assert_eq!(r.said(), "New album: Trip");
+    r.elsewhere(|m| {
+        for a in m.albums.iter_mut().filter(|a| &*a.id == "made 3") {
+            a.title = "Norway".into();
+        }
+    });
+    r.core.undo();
+    assert_eq!(r.said(), "Trip has changed since, so it was left alone");
 }
 
 /// The question for a name answered.

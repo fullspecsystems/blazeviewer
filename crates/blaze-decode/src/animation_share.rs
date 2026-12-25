@@ -33,6 +33,9 @@ fn gif_profile(mut blocks: &[u8]) -> Option<Vec<u8>> {
     let mut whole = Vec::new();
     while let Some((&len, rest)) = blocks.split_first().filter(|(&len, _)| len > 0) {
         whole.extend_from_slice(rest.get(..len as usize)?);
+        if whole.len() as u64 > PROFILE_AT_MOST {
+            return None;
+        }
         blocks = &rest[len as usize..];
     }
     sanitize(&whole).ok()

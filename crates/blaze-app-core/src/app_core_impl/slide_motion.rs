@@ -229,8 +229,10 @@ impl AppCore {
             return match (pb.is_finished(), pb.is_playing()) {
                 (true, _) => Sees::Ended,
                 (_, true) => {
-                    // A picture that's meant to stay for long isn't stuck.
-                    let shown = self.anim_frame_shown_at.unwrap_or(self.now);
+                    // A picture that's meant to stay for long isn't stuck. One that's up because the next
+                    // hasn't been decoded may be.
+                    let shown = self.anim_frame_shown_at.filter(|_| !pb.waits_for_more());
+                    let shown = shown.unwrap_or(self.now);
                     let shown = self.now.saturating_duration_since(shown);
                     let still_due = shown.min(pb.current_delay()).as_millis() as u64;
                     Sees::Moving {

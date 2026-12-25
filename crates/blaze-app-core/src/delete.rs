@@ -334,8 +334,7 @@ pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
 #[cfg(target_os = "macos")]
 pub fn restore(handle: RestoreHandle) -> Result<(), String> {
     // The Trash lives on the deleted file's own volume, so this is a same-volume atomic rename.
-    crate::rename::rename_no_replace(&handle.trashed, &handle.original)
-        .map_err(|e| format!("{}: {e}", handle.original.display()))
+    crate::rename::rename_no_replace(&handle.trashed, &handle.original).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "macos")]

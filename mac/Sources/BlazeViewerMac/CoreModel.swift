@@ -319,7 +319,8 @@ final class CoreModel {
     @ObservationIgnored private let displayAwake = DisplayAwake()
     @ObservationIgnored private lazy var mediaPlayback = MediaPlaybackControls { [weak self] id, command in
         guard let self, command.shouldToggle(
-            session: id, current: core.media_session_id(), playing: core.video_session_playing()
+            // What the button says, for that's what the command is about: during a seek the clock stands.
+            session: id, current: core.media_session_id(), playing: core.video_shows_pause()
         ) else { return }
         toggleVideoPlay()
     }

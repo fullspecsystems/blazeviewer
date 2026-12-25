@@ -632,10 +632,14 @@ impl AppCore {
         let gone = view.gone.len();
         let source = &self.source;
         let still = |&i: &usize| source.stable_id(i).is_some_and(|id| left.contains(id));
+        let back: Vec<_> = view.gone.iter().copied().filter(|i| !still(i)).collect();
         view.gone.retain(still);
         if view.gone.len() < gone {
-            let still = view.gone.clone();
-            self.selection_without(&still);
+            self.selection_looks_again();
+            for item in back {
+                self.thumbs.failed.remove(&item); // its thumbnail may be made again
+            }
+            self.thumbs.forget_plan();
             self.request_prefetch();
             self.emit_panels_changed();
         }
@@ -658,7 +662,7 @@ impl AppCore {
         }
         let gone = view.gone.clone();
         if new.iter().any(|&i| self.selection.contains(i)) {
-            self.selection_without(&gone);
+            self.selection_looks_again();
         }
         let among = self.among_selected();
         let Some(view) = &self.library_view else {

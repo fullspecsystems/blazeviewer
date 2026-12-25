@@ -136,8 +136,9 @@ final class LibraryFilmTests: XCTestCase {
                 answer(.video(AVPlayerItem(url: URL(fileURLWithPath: "/nowhere.mov")), nil))
                 return nil
             }
-            guard case .here = here.handOver(mayDownload: now) else {
-                return XCTFail("one that's here is as good as ever")
+            switch here.handOver(mayDownload: now) {
+            case .here: XCTAssertTrue(now, "it may still be coming from iCloud")
+            default: XCTAssertFalse(now, "it's as good as ever")
             }
         }
     }

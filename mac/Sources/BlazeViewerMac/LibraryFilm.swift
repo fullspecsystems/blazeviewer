@@ -113,7 +113,12 @@ final class LibraryFilm {
     private var cancelRequest: (() -> Void)?
 
     private static let silence: Duration = .seconds(20)
-    private static let lookups = DispatchQueue(label: "blaze-film-lookup", qos: .userInitiated)
+    private static let lookups: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
 
     /// Whether anyone still waits, for the thread that looks it up.
     private final class Wanted: @unchecked Sendable {
@@ -135,10 +140,10 @@ final class LibraryFilm {
         let wanted = Wanted()
         self.wanted = wanted
         lookup = Task { [weak self] in
-            // Asking Photos' database can stall, so not on the main thread. One at a time: whoever goes from
-            // one video to the next meanwhile leaves nothing behind but this one.
+            // Asking Photos' database can stall, so not on the main thread. Only a few at a time: whoever
+            // goes from one video to the next meanwhile leaves no more than those behind.
             let found = await withCheckedContinuation { done in
-                Self.lookups.async {
+                Self.lookups.addOperation {
                     guard wanted.isStill else {
                         return done.resume(returning: Handed<(PHAsset?, PHAssetResource?)>(value: (nil, nil)))
                     }
@@ -338,8 +343,8 @@ final class FilmAhead {
         }
     }
 
-    /// It's wanted now, or never. `mayDownload` may be another answer than when it was asked for: then only
-    /// a film that's here is any good.
+    /// It's wanted now, or never. `mayDownload` may be another answer than when it was asked for. A video may
+    /// still be coming from iCloud, so with a no it's asked for again. A Live Photo's film is all here.
     func handOver(mayDownload: Bool) -> State {
         patience?.cancel()
         patience = nil
@@ -349,6 +354,7 @@ final class FilmAhead {
             request?.cancel()
             switch found {
             case nil, .nothing?: return .none
+            case .video? where !mayDownload: return .none
             default: break
             }
         }
