@@ -296,7 +296,8 @@ impl AppCore {
     }
 
     /// Someone copied something else: a copy that's still on its way must not replace it.
-    pub(super) fn drop_copies_under_way(&mut self) {
+    pub(super) fn forget_other_copies(&mut self) {
+        self.frame_capture.copy = None;
         if let Some(lib) = &mut self.library {
             lib.errands.clear();
         }

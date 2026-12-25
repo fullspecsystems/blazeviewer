@@ -59,6 +59,7 @@ pub mod background;
 pub mod batch;
 pub mod bursts;
 pub mod config;
+pub mod console;
 pub mod contract;
 pub mod cues;
 pub mod dates;

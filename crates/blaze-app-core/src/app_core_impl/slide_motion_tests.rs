@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::app_core_impl::library_view::tests::{opened, Rig};
+use crate::app_core_impl::test_support::FakeArchive;
 use crate::library_fetch::{Downloads, UNATTENDED};
 
 /// The slideshow, with a photo for four seconds.
@@ -426,6 +427,108 @@ fn a_live_photo_that_hangs_halfway_gives_way() {
 }
 
 /// A film out of an archive is read elsewhere, and nobody wakes the app when that's done.
+/// A GIF on the first slide of two.
+fn gif(playback: crate::animation::Playback) -> AppCore {
+    let mut core = folder(&["a.gif", "b.jpg"]);
+    let key = (core.content_gen, 0);
+    core.slides.here = Some(Slide::new(key, Kind::Repeats, core.now, core.now));
+    core.slides.looked = Some(key);
+    core.playback = Some(playback);
+    core.anim_frame_shown_at = Some(core.now);
+    core
+}
+
+/// One that takes its time isn't one that hangs.
+#[test]
+fn a_gif_with_a_very_slow_picture_is_shown_in_full() {
+    let mut core = gif(crate::animation::tests::frames(&[8000, 100, 1000], 0));
+    run(&mut core, 7900);
+    assert_eq!(core.displayed_item, Some(0));
+    assert!(core.playback.is_some(), "it still moves");
+    run(&mut core, 1300);
+    assert_eq!(core.playlist.current(), Some(1));
+}
+
+/// It has played once and stands still until its time is up. Nothing has to be looked at until then.
+#[test]
+fn a_gif_thats_over_lets_the_computer_rest() {
+    let mut core = gif(crate::animation::tests::frames(&[100, 100], 1));
+    core.slideshow.interval = Duration::from_secs(60);
+    run(&mut core, 1000);
+    assert_eq!(core.slide_sees(0), Sees::Ended);
+    let mut looks = 0;
+    let end = core.now + Duration::from_secs(50);
+    while core.now < end {
+        let SlideMotion::Yes(Some(wake)) = core.tick_slide_motion(false) else {
+            panic!("this slide is ours");
+        };
+        core.now = wake;
+        looks += 1;
+    }
+    assert!(looks < 40, "{looks} looks in 50 seconds");
+    assert_eq!(core.displayed_item, Some(0));
+}
+
+/// Someone has pressed P and gone away: the display may sleep.
+#[test]
+fn a_paused_gif_doesnt_keep_the_display_awake() {
+    let mut core = gif(crate::animation::tests::frames(&[500, 500], 0));
+    run(&mut core, 100);
+    assert!(core.wants_display_awake());
+    core.toggle_play_pause();
+    run(&mut core, 100);
+    assert_eq!(core.slide_sees(0), Sees::Paused);
+    assert!(!core.wants_display_awake());
+    core.toggle_play_pause();
+    run(&mut core, 100);
+    assert!(core.wants_display_awake());
+}
+
+/// A film in an archive on a slow drive: while one is still being read, the next ones go by as pictures.
+#[test]
+fn films_out_of_an_archive_are_read_one_at_a_time() {
+    let mut core = folder(&["a.mov", "b.mov"]);
+    core.source = Arc::new(FakeArchive {
+        names: vec!["a.mov".into(), "b.mov".into()],
+        container: "films.zip".into(),
+    });
+    let reading = crate::slide_motion::Reading::of(&core.slides);
+    run(&mut core, 100);
+    assert!(core.video.is_none());
+    drop(reading);
+    (core.slides.here, core.slides.looked) = (None, None); // the next slide
+    run(&mut core, 100);
+    assert!(core.video.is_some());
+}
+
+/// Someone presses M while a film is still coming out of its archive.
+#[test]
+fn mute_counts_for_a_film_thats_still_being_read() {
+    let mut core = folder(&["a.mov"]);
+    core.settings.mute_live_audio = false;
+    core.source = Arc::new(FakeArchive {
+        names: vec!["a.mov".into()],
+        container: "films.zip".into(),
+    });
+    core.start_video_session(0);
+    assert!(!core.effective_mute());
+    core.dispatch_action(Action::MuteLiveAudio);
+    let end = Instant::now() + Duration::from_secs(5);
+    let muted = loop {
+        core.drain_archive_video_read();
+        let plays = |e: &contract::CoreEffect| match e {
+            contract::CoreEffect::PlayVideoBytes { muted, .. } => Some(*muted),
+            _ => None,
+        };
+        if let Some(muted) = core.effects.iter().find_map(plays) {
+            break muted;
+        }
+        assert!(Instant::now() < end, "it never came");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(muted);
+}
+
 #[test]
 fn the_app_stays_awake_for_a_film_out_of_an_archive() {
     let mut core = folder(&["a.mov", "b.mov"]);

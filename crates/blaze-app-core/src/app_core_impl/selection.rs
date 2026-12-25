@@ -49,7 +49,7 @@ impl AppCore {
     /// All there is in the open folder, archive or album. What's still being read joins them.
     pub fn select_all(&mut self) {
         // In the Selected view they are already, and nobody would see the others.
-        if !self.selection.only {
+        if !(self.selection.only && self.thumbs_visible()) {
             let source = self.source.clone();
             let all = (0..source.len()).map(|i| (i, item_id(source.as_ref(), i)));
             self.selection.set(all, true);
@@ -361,6 +361,17 @@ impl AppCore {
             .map(|&i| item_id(self.source.as_ref(), i))
             .collect();
         self.selection.leave(ids.into_iter());
+    }
+
+    /// Photos have left the open library, or are back. Those that left don't count.
+    pub(super) fn selection_without(&mut self, gone: &std::collections::HashSet<usize>) {
+        let source = self.source.clone();
+        let ids = (0..source.len()).map(|i| match gone.contains(&i) {
+            true => String::new(),
+            false => item_id(source.as_ref(), i),
+        });
+        self.selection.look_again(|| ids);
+        self.selection_changed();
     }
 
     /// The folder is read to its end.

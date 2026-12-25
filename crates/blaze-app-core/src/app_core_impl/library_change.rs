@@ -428,7 +428,7 @@ impl AppCore {
         let saved = view.turned.iter().filter(|t| *t.photo == *id);
         let coming = self.library_changes.iter().filter(|a| a.undoing.is_none());
         let coming = coming.filter_map(|a| match &a.change {
-            Change::Turn { photo, turns } if **photo == *id => Some(*turns),
+            Change::Turn { photo, turns, .. } if **photo == *id => Some(*turns),
             _ => None,
         });
         let saved = saved.map(|t| t.turns).chain(coming);
@@ -489,7 +489,8 @@ impl AppCore {
             Rotation::R270 => 3,
         };
         self.show_toast(SAVING_ROTATION);
-        self.change_library(Change::Turn { photo, turns }, String::new(), true);
+        let from = None;
+        self.change_library(Change::Turn { photo, turns, from }, String::new(), true);
     }
 
     pub fn is_favorite(&self, item: usize) -> bool {
@@ -711,7 +712,7 @@ impl AppCore {
             None => change.said(&album, &did, photos),
         };
         self.show_toast_icon(&said, icon);
-        if let (true, Change::Turn { photo, turns }) = (undone, &change) {
+        if let (true, Change::Turn { photo, turns, .. }) = (undone, &change) {
             // Before anyone's eyes, and the new picture then looks the same.
             let there = |&i: &usize| self.source.stable_id(i) == Some(&**photo);
             if let Some(item) = (0..self.source.len()).find(there) {
@@ -751,7 +752,7 @@ impl AppCore {
         let Some(view) = &mut self.library_view else {
             return;
         };
-        if let Change::Turn { photo, turns } = change {
+        if let Change::Turn { photo, turns, .. } = change {
             // Its new pictures come with the album read again: at once when it's on screen, and
             // otherwise with the next step. Until then the old ones do, turned by us.
             view.turns += 1;

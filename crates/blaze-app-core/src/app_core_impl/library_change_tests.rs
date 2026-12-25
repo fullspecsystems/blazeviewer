@@ -567,6 +567,45 @@ fn an_album_gets_another_name_and_its_old_one_back() {
     assert_eq!(asks_for_a_name(&mut r), None);
 }
 
+/// Undo takes back what Blaze did, and nothing that someone has done since on another device.
+#[test]
+fn undo_leaves_alone_what_has_changed_since() {
+    let mut r = rig();
+    r.open(album("p"));
+    r.core.dispatch_action(Action::RenameAlbum);
+    named(&mut r, "Birds");
+    r.settle();
+    r.elsewhere(|m| {
+        for a in m.albums.iter_mut().filter(|a| &*a.id == "p") {
+            a.title = "Seabirds".into();
+        }
+    });
+    r.core.undo();
+    assert_eq!(
+        r.said(),
+        "That album has changed since, so it was left alone"
+    );
+    r.elsewhere(|m| assert!(m.albums.iter().any(|a| a.title == "Seabirds")));
+
+    let mut r = rig();
+    r.go("c");
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.read_again();
+    assert_eq!(r.turned("c"), (1, Rotation::R0));
+    // Revert to Original, in Photos.
+    r.elsewhere(|m| {
+        m.turned.remove("c");
+    });
+    r.core.undo();
+    assert_eq!(
+        r.said(),
+        "That photo has changed since, so it was left alone"
+    );
+    assert_eq!(r.turned("c").0, 0);
+    assert_eq!(r.undo_label(), "");
+}
+
 #[test]
 fn deleted_photos_leave_and_are_out_of_the_selection() {
     let mut r = rig();

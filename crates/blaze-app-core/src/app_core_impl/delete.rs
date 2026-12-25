@@ -44,7 +44,7 @@ impl AppCore {
     /// Whether `path` is a photo library or a file in one, which Blaze never changes (task #256).
     /// Its app keeps a database of those files, and would lose track of the photo. Says so.
     pub(super) fn keeps_photo_library(&mut self, path: &Path) -> bool {
-        let kept = blaze_source::photo_library_of(path).is_some();
+        let kept = crate::delete::in_a_photo_library(path);
         if kept {
             self.show_toast(crate::delete::IN_PHOTO_LIBRARY);
         }
@@ -206,7 +206,7 @@ impl AppCore {
                 if self.item_is_video(item) {
                     eprintln!(
                         "delete blocked (retrying while the reader retires): {}: {e}",
-                        path.display()
+                        crate::console::file(&path)
                     );
                     self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
                         at: self.now + DELETE_RETRY_INTERVAL,
@@ -226,12 +226,12 @@ impl AppCore {
                 if !permanent {
                     eprintln!(
                         "trash refused, offering permanent delete: {}: {e}",
-                        path.display()
+                        crate::console::file(&path)
                     );
                     self.request_delete_confirm(); // #131 A.3
                     return;
                 }
-                eprintln!("delete failed: {}: {e}", path.display());
+                eprintln!("delete failed: {}: {e}", crate::console::file(&path));
                 self.show_toast("Delete failed");
             }
         }
@@ -294,7 +294,10 @@ impl AppCore {
         tries_left: u32,
     ) {
         if FileStamp::changed(&movie, stamp) {
-            eprintln!("a Live Photo's movie has changed: {}", movie.display());
+            eprintln!(
+                "a Live Photo's movie has changed: {}",
+                crate::console::file(&movie)
+            );
             return;
         }
         match remove(&movie, permanent) {
@@ -313,7 +316,10 @@ impl AppCore {
             }
             Ok(_) => {}
             Err(e) if tries_left == 0 => {
-                eprintln!("a Live Photo's movie stayed: {}: {e}", movie.display());
+                eprintln!(
+                    "a Live Photo's movie stayed: {}: {e}",
+                    crate::console::file(&movie)
+                );
                 self.show_toast("The Live Photo's movie couldn't be deleted");
             }
             Err(_) => {
@@ -349,7 +355,7 @@ impl AppCore {
         if FileStamp::changed(&retry.path, retry.stamp) {
             eprintln!(
                 "delete given up, another file is there: {}",
-                retry.path.display()
+                crate::console::file(&retry.path)
             );
             self.show_toast("Delete failed");
             return;
@@ -367,7 +373,7 @@ impl AppCore {
             Err(e) => {
                 retry.tries_left = retry.tries_left.saturating_sub(1);
                 if retry.tries_left == 0 {
-                    eprintln!("delete failed: {}: {e}", retry.path.display());
+                    eprintln!("delete failed: {}: {e}", crate::console::file(&retry.path));
                     self.show_toast("Delete failed");
                 } else {
                     retry.at = self.now + DELETE_RETRY_INTERVAL;

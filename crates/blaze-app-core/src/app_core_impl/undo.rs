@@ -15,7 +15,9 @@ impl AppCore {
     /// restore the file's previous EXIF Orientation and refresh the caches like the save did. On
     /// an I/O failure the file is untouched, so the entry is pushed back for a retry.
     pub fn undo(&mut self) {
-        if self.batch_running() || self.library_change_due() {
+        let sorting = self.quick_sort_queue.as_ref().is_some_and(|q| q.busy());
+        let sorting = sorting && self.undo_stack.newest_is_at_work();
+        if self.batch_running() || self.library_change_due() || sorting {
             // Its own undo doesn't exist yet, and undoing something older instead would surprise.
             self.show_toast("Still working on the last command");
             return;
@@ -81,7 +83,7 @@ impl AppCore {
                         self.show_toast_icon("Rotation undone", ToastIcon::Undo);
                     }
                     Err(e) => {
-                        eprintln!("undo rotation failed: {}: {e}", path.display());
+                        eprintln!("undo rotation failed: {}: {e}", crate::console::file(&path));
                         self.show_toast("Undo failed");
                         // A transient I/O error leaves the file unchanged, so keep the entry for a
                         // retry. But a *vanished* file (e.g. permanently deleted after the
@@ -114,7 +116,7 @@ impl AppCore {
                     self.photo_restored(index, &path, &name);
                 }
                 Err(e) => {
-                    eprintln!("undo delete failed: {}: {e}", path.display());
+                    eprintln!("undo delete failed: {}: {e}", crate::console::file(&path));
                     // A collision (a file already occupies the original path) is the usual
                     // failure; either way the file stays recoverable in the Recycle Bin, so the
                     // entry is spent (the handle was consumed) and we just report it.

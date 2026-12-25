@@ -38,6 +38,8 @@ struct Turn {
     /// Apple marks it as safe to share.
     photo: Shared<PHAsset>,
     turns: u8,
+    /// Only if it's turned that far now.
+    from: Option<u8>,
     reply: Reply,
     times: Times,
 }
@@ -123,7 +125,7 @@ pub(crate) fn get_ready(photo: &PHAsset) {
 }
 
 /// May take a moment, so this belongs on a worker. The original may have to come from iCloud first.
-pub(crate) fn turn(id: &PhotoId, turns: u8, reply: Reply) {
+pub(crate) fn turn(id: &PhotoId, turns: u8, from: Option<u8>, reply: Reply) {
     let began = Instant::now();
     let Some((_, photo)) = photos(std::slice::from_ref(id)).pop() else {
         return reply(Answer::NotAllowed); // it's gone
@@ -139,6 +141,7 @@ pub(crate) fn turn(id: &PhotoId, turns: u8, reply: Reply) {
         id: id.clone(),
         photo: Shared(photo),
         turns,
+        from,
         reply,
         times,
     }));
@@ -255,9 +258,11 @@ impl Handed {
 }
 
 impl Turn {
-    fn save(self, step: Step) {
+    /// `now` = how far that turns it from the original.
+    fn save(self, step: Step, now: u8) {
         let did = Changed {
             photos: vec![self.id],
+            turned: Some(now),
             ..Changed::default()
         };
         perform(step, did, self.times.print_at_the_end(self.reply));
@@ -286,7 +291,14 @@ impl Turn {
             let before = input.adjustmentData().and_then(|n| so_far(&n));
             (before, self.photo.0.hasAdjustments())
         };
-        if edited && before.is_none() {
+        let theirs = edited && before.is_none();
+        if self
+            .from
+            .is_some_and(|from| theirs || before.unwrap_or(0) != from)
+        {
+            return (self.reply)(Answer::Cant(Cant::Changed));
+        }
+        if theirs {
             return (self.reply)(Answer::Cant(Cant::Edited));
         }
         if before.is_none() && self.moves(&input) {
@@ -295,7 +307,7 @@ impl Turn {
         let turns = (before.unwrap_or(0) + self.turns) % 4;
         if turns == 0 {
             let photo = self.photo.0.clone();
-            return self.save(Step::Revert(photo));
+            return self.save(Step::Revert(photo), turns);
         }
         let edit = match Edit::new(&input, turns) {
             Ok(edit) => edit,
@@ -363,7 +375,7 @@ impl Turn {
         // SAFETY: a setter.
         unsafe { edit.output.setAdjustmentData(Some(&note(edit.turns))) };
         let photo = self.photo.0.clone();
-        self.save(Step::Turn(photo, edit.output));
+        self.save(Step::Turn(photo, edit.output), edit.turns);
     }
 }
 

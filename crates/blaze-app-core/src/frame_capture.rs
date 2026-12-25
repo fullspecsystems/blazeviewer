@@ -211,7 +211,10 @@ fn whole_animation(
     {
         return None;
     }
-    blaze_decode::animation_to_share(&source.bytes(item).ok()?)
+    // A folder doesn't know how large its files are.
+    let bytes = source.bytes_prefix(item, MOST as usize + 1).ok()?;
+    let fits = bytes.len() as u64 <= MOST;
+    fits.then(|| blaze_decode::animation_to_share(&bytes))?
 }
 
 /// Whether Copy may take this file's animation whole, by its name (task #282).

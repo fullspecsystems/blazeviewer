@@ -51,9 +51,14 @@ impl<T> Lists<T> {
             before = old.before;
             before.extend(old.gone);
         }
-        // One burst at a time, or looking into a few would push out the album they're in.
-        let burst = |l: &List<T>| matches!(l.of, CollectionId::Burst(_));
-        self.lists.retain(|l| !burst(l));
+        // One burst at a time, or looking into a few would push out the album they're in. The one on
+        // screen stays, and any while an album is read: that may be a late reading nobody wants any more.
+        let burst = |of: &CollectionId| matches!(of, CollectionId::Burst(_));
+        if burst(of) {
+            let on_screen = &self.on_screen;
+            self.lists
+                .retain(|l| !burst(&l.of) || Some(&l.of) == on_screen.as_ref());
+        }
         self.readings += 1;
         let list = List {
             of: of.clone(),
@@ -227,5 +232,19 @@ mod tests {
         assert_eq!(l.watched().len(), 2);
         assert!(l.changed(&album(0), Arc::new(1), vec!["b".into()], true));
         assert!(l.came(&album(0)));
+    }
+
+    /// Someone clicked an album, went into a burst before it came, and the album is read after all.
+    #[test]
+    fn a_late_reading_doesnt_end_watching_the_burst() {
+        let mut l = Lists::default();
+        let burst = CollectionId::Burst("b".into());
+        l.reading(&album(0), Arc::new(0));
+        l.reading(&burst, Arc::new(1));
+        l.reading(&album(1), Arc::new(2)); // even before it's on screen
+        gone(&mut l, &burst);
+        l.reading(&album(2), Arc::new(3));
+        assert!(l.changed(&burst, Arc::new(4), vec!["x".into()], false));
+        assert_eq!(gone(&mut l, &burst), "x");
     }
 }

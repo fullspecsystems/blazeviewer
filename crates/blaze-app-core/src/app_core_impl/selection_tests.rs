@@ -85,6 +85,10 @@ fn select_all_says_how_many() {
     core.dispatch_action(Action::SelectAll);
     assert_eq!(*core.selection.items(), [2]);
     assert_eq!(said(&core), Some("1 photo selected"));
+    // With the panel closed, that view is as well.
+    core.dispatch_action(Action::Thumbnails);
+    core.dispatch_action(Action::SelectAll);
+    assert_eq!(*core.selection.items(), [0, 1, 2, 3, 4]);
 }
 
 /// A large folder is still being read. Everything means what comes later as well, but nothing that

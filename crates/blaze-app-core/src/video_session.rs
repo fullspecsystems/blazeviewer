@@ -958,6 +958,16 @@ impl VideoSession {
         }
     }
 
+    /// Pause or play, while the frame that decides about it isn't here yet.
+    pub(crate) fn turn_intent(&mut self) {
+        if matches!(
+            self.state,
+            VideoSessionState::Seeking | VideoSessionState::Buffering
+        ) {
+            self.resume_after_seek = !self.resume_after_seek;
+        }
+    }
+
     /// It was paused for something that's over, and in the meantime someone has gone elsewhere in it.
     pub fn play_after_seek(&mut self) {
         if self.state == VideoSessionState::Seeking {

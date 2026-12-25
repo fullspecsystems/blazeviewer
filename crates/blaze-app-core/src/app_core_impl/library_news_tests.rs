@@ -1,7 +1,7 @@
 use super::library_change::tests::{album, rig, Rig};
 use super::*;
 use crate::blaze_key::BlazeKey;
-use blaze_source::library::LibraryItem;
+use blaze_source::library::{CollectionId, LibraryItem};
 
 fn photo(id: &str) -> LibraryItem {
     LibraryItem {
@@ -100,6 +100,19 @@ fn a_new_photo_joins_with_the_next_step() {
     r.hear();
     let (here, deck) = r.step(Nav::Random);
     assert!(here != "a" && deck == "zabcdefgh", "{here} {deck}");
+}
+
+/// It has been read and waits for the next step. A click on another album, and back at once.
+#[test]
+fn a_new_photo_isnt_lost_on_the_way_to_another_album_and_back() {
+    let mut r = rig();
+    r.go("c");
+    r.arrive("z", None);
+    r.hear();
+    r.core.open_collection(album("p"));
+    r.core.open_collection(CollectionId::All);
+    r.hear();
+    assert_eq!(r.step(Nav::Forward), ("d".into(), "zabcdefgh".into()));
 }
 
 /// Someone hides the next photo in Photos, and thinks better of it before anyone gets there.

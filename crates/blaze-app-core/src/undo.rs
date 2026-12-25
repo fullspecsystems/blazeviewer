@@ -41,6 +41,12 @@ impl UndoStack {
         self.places.iter().any(|p| p.0 == place)
     }
 
+    /// Whether the last command that was given is still at work, so that Undo would take back the one
+    /// before it.
+    pub fn newest_is_at_work(&self) -> bool {
+        self.places.last().is_some_and(|p| p.1 == self.done.len())
+    }
+
     /// That command is done. `None`: there's nothing to undo.
     pub fn settle(&mut self, place: u64, undo: Option<UndoAction>) {
         let mut at = self.done.len();

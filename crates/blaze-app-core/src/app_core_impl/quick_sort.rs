@@ -132,7 +132,10 @@ impl AppCore {
                     ..
                 } => {
                     if let Err(e) = result {
-                        eprintln!("quick sort undo failed: {}: {e:?}", from.display());
+                        eprintln!(
+                            "quick sort undo failed: {}: {e:?}",
+                            crate::console::file(&from)
+                        );
                         self.file_failed(&match (e, mode) {
                             (UndoError::Changed, SortMode::Copy) => {
                                 "The copy has changed since, so it was kept".to_string()
@@ -222,7 +225,11 @@ impl AppCore {
                 self.undo_stack.settle(job.undo_place, Some(undo));
             }
             Err(e) => {
-                eprintln!("quick sort failed: {}: {e}", job.src.display());
+                let why = crate::console::reason(&e);
+                eprintln!(
+                    "quick sort failed: {}: {why}",
+                    crate::console::file(&job.src)
+                );
                 let verb = match job.mode {
                     SortMode::Move => "move",
                     SortMode::Copy => "copy",
@@ -265,6 +272,7 @@ impl AppCore {
     }
 
     pub fn copy_folder_path(&mut self, folder: &Path) {
+        self.forget_other_copies();
         let text = folder.to_string_lossy().into_owned();
         let toast = Some("Copied folder path".to_string());
         let copy = contract::ClipboardPayload::Text { text, toast };
@@ -322,7 +330,16 @@ mod tests {
     fn a_folder_menu_copies_and_shows_the_folder_itself() {
         let mut core = test_core();
         let folder = Path::new("/p/Holiday");
+        // Text from the photo is still being read for the clipboard. It mustn't replace the folder.
+        core.text_scan = Some(crate::image_text::TextScan {
+            gen: core.text_gen,
+            item: 0,
+            frame: crate::frame_capture::FrameKey::Still,
+            copy_when_done: true,
+            rx: std::sync::mpsc::channel().1,
+        });
         core.copy_folder_path(folder);
+        assert!(!core.text_scan.as_ref().unwrap().copy_when_done);
         core.reveal_folder(folder);
         let reveal = core.effects.pop();
         assert!(matches!(reveal, Some(contract::CoreEffect::RevealPath(p)) if p == folder));
@@ -933,6 +950,31 @@ mod tests {
             !dest.join("a.jpg").exists(),
             "nothing left at the destination"
         );
+    }
+
+    /// A slow one isn't in the list yet, and Undo would take back what came before it (#253).
+    #[test]
+    fn undo_waits_for_a_sort_thats_still_at_work() {
+        let t = TempTree::new("undoslow");
+        let files = ["src/a.jpg", "src/b.jpg"].map(|f| t.write(f, "pixels"));
+        let dest = t.path("out");
+        let mut core = test_core();
+        configure(&mut core, 0, &dest, SortMode::Copy);
+        core.source = Arc::new(FsSource::new(files.to_vec()));
+        core.mark_resolved(0);
+        core.quick_sort_to_slot(0);
+        settle(&mut core);
+        assert_eq!(core.undo_stack.len(), 1);
+        core.mark_resolved(1);
+        core.quick_sort_to_slot(0);
+        core.undo(); // nobody has looked at the worker's answer yet
+        let said = core.toast_native.as_ref().map(|t| t.message.clone());
+        assert_eq!(said.as_deref(), Some("Still working on the last command"));
+        assert_eq!(core.undo_stack.len(), 1);
+        drain_worker(&mut core);
+        core.undo();
+        drain_worker(&mut core);
+        assert!(dest.join("a.jpg").exists() && !dest.join("b.jpg").exists());
     }
 
     #[test]

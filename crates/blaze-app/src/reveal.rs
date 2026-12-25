@@ -20,7 +20,7 @@ pub fn in_file_manager(path: &Path) {
     if let Err(e) = launch(path) {
         eprintln!(
             "reveal: failed to open file manager for {}: {e}",
-            path.display()
+            blaze_app_core::console::file(&path)
         );
     }
 }

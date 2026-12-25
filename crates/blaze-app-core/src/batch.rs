@@ -53,8 +53,10 @@ pub(crate) struct Batch {
     pub failed: Vec<(Placed, String)>,
     /// The ones among them that can't go to the Trash, as they were then.
     pub refused: Vec<Refused>,
-    /// How many Live Photos came back without their movie.
+    /// How many Live Photos went, or came back, without their movie.
     pub movies_left: usize,
+    /// Photos that are back from a sort and couldn't be removed where they had been.
+    pub copies_left: usize,
     /// Files that belong with a photo, such as its edits, and couldn't go along.
     pub companions_left: usize,
     /// Photos whose copies were taken back: they're selected again.
@@ -133,10 +135,18 @@ impl Batch {
     /// What didn't. `None` when everything did.
     pub fn problem(&self) -> Option<String> {
         let mut parts: Vec<String> = self.failures().into_iter().collect();
+        let undoing = self.what == What::Undo;
         parts.extend(match self.movies_left {
             0 => None,
-            1 => Some(format!("1 Live Photo video is still in the {TRASH}")),
-            n => Some(format!("{n} Live Photo videos are still in the {TRASH}")),
+            1 if undoing => Some(format!("1 Live Photo video is still in the {TRASH}")),
+            n if undoing => Some(format!("{n} Live Photo videos are still in the {TRASH}")),
+            1 => Some("1 Live Photo video couldn't be deleted".to_string()),
+            n => Some(format!("{n} Live Photo videos couldn't be deleted")),
+        });
+        parts.extend(match self.copies_left {
+            0 => None,
+            1 => Some("1 sorted copy couldn't be removed".to_string()),
+            n => Some(format!("{n} sorted copies couldn't be removed")),
         });
         parts.extend(match self.companions_left {
             0 => None,
@@ -207,6 +217,7 @@ mod tests {
             returned: Vec::new(),
             refused: Vec::new(),
             movies_left: 0,
+            copies_left: 0,
             companions_left: 0,
             kept: Vec::new(),
             undo_place: 0,
@@ -242,6 +253,21 @@ mod tests {
         assert_eq!(
             b.problem().unwrap(),
             format!("2 items couldn't be moved to the {TRASH}")
+        );
+        let mut b = batch(What::Trash, 3, &[]);
+        b.movies_left = 1;
+        assert_eq!(
+            b.problem().unwrap(),
+            format!("3 photos moved to the {TRASH}. 1 Live Photo video couldn't be deleted")
+        );
+        let mut b = batch(What::Undo, 3, &[]);
+        (b.movies_left, b.copies_left) = (2, 1);
+        assert_eq!(
+            b.problem().unwrap(),
+            format!(
+                "3 photos back where they were. 2 Live Photo videos are still in the {TRASH}. \
+                 1 sorted copy couldn't be removed"
+            )
         );
         assert_eq!(
             batch(What::Undo, 1, &[]).finished(),

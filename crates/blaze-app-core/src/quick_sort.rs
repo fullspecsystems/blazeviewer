@@ -420,8 +420,9 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
     let (stem, _) = split_name(image_name);
     let lower_name = image_name.to_ascii_lowercase();
     let lower_stem = stem.to_ascii_lowercase();
-    // A still can own a `.mov`; a video cannot (`movie.mkv` + `movie.mov` are two films).
-    let image_is_video = is_video_name(image_name);
+    // Only a still can own a `.mov`: `movie.mkv` + `movie.mov` are two films, and `trip.zip` has
+    // nothing to do with `trip.mov`.
+    let is_photo = is_photo_name(image_name);
     // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
     // companion named after the stem alone.
     let rivals: Vec<&str> = siblings
@@ -488,8 +489,7 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         }
         let ext = tail.rsplit('.').next().unwrap_or("");
         let is_sidecar = SIDECAR_EXTS.contains(&ext) && tail.matches('.').count() == 1;
-        let is_motion =
-            !image_is_video && MOTION_EXTS.contains(&ext) && tail.matches('.').count() == 1;
+        let is_motion = is_photo && MOTION_EXTS.contains(&ext) && tail.matches('.').count() == 1;
         // Subtitles last, and delegated: `sidecar::parse_sidecar` already owns the
         // exact-or-dot-separated stem rule and the language/flag token grammar, so
         // `movie.en.forced.srt` matches without this module learning what "forced" means.
@@ -537,13 +537,15 @@ fn claim(picture: &str, companion_ext: &str) -> u8 {
     }
 }
 
-/// Whether a name is one of our video containers — the guard that stops `movie.mkv` claiming
-/// `movie.mov` as a "Live Photo". Uses the same classifier the deck types items with.
-fn is_video_name(name: &str) -> bool {
-    name.rsplit_once('.')
-        .map(|(_, ext)| ext)
-        .and_then(crate::video::VideoContainer::from_extension)
-        .is_some()
+/// Whether a name is a photo's, which can have a film of its own as a Live Photo. Uses the same
+/// classifier the deck types items with, and to that one a PDF and a 3D model are images as well.
+fn is_photo_name(name: &str) -> bool {
+    use crate::video::{classify_library_file, LibraryItemKind};
+    matches!(
+        classify_library_file(Path::new(name)),
+        Some(LibraryItemKind::Image)
+    ) && !blaze_decode::pdf::is_pdf(name)
+        && !crate::live_model::is_model_name(name)
 }
 
 // ── The I/O ───────────────────────────────────────────────────────────────────────────────
@@ -651,7 +653,7 @@ pub(crate) fn file_photo(
     if mode == SortMode::Move {
         not_in_a_photo_library(src)?;
     }
-    not_in_a_photo_library(dest_dir)?;
+    not_in_a_photo_library(&dest_dir.join("a"))?; // the folder itself can be a link into one
     let src_name = utf8_name(src)?;
     let src_dir = src
         .parent()
@@ -715,7 +717,10 @@ pub(crate) fn file_photo(
                 outcome.sidecars.push((from, to));
             }
             Err(e) => {
-                eprintln!("quick sort: sidecar {} not moved: {e}", from.display());
+                eprintln!(
+                    "quick sort: sidecar {} not moved: {e}",
+                    crate::console::file(&from)
+                );
                 outcome.sidecar_failures += 1;
             }
         }
@@ -820,14 +825,14 @@ fn move_file_with(
     if FileStamp::changed(from, before) {
         eprintln!(
             "copied, but the original changed meanwhile: {}",
-            from.display()
+            crate::console::file(&from)
         );
         return Ok(SortMode::Copy);
     }
     if let Err(e) = remove(from) {
         eprintln!(
             "copied, but the original couldn't be removed: {}: {e}",
-            from.display()
+            crate::console::file(&from)
         );
         return Ok(SortMode::Copy);
     }
@@ -876,6 +881,8 @@ pub(crate) struct TrashJob {
 pub(crate) struct Trashed {
     pub handle: Option<RestoreHandle>,
     pub movie: Option<RestoreHandle>,
+    /// It has a movie that couldn't be deleted with it.
+    pub movie_stayed: bool,
 }
 
 /// All edits share the same FIFO, including Undo. Otherwise undo can race
@@ -1041,15 +1048,14 @@ fn trash_photo(
         }
     };
     let movie = match &job.movie {
-        Some((movie, stamp)) if !FileStamp::changed(movie, *stamp) => {
-            remove(movie).unwrap_or_else(|e| {
-                eprintln!("a Live Photo's movie stayed: {}: {e}", movie.display());
-                None
-            })
-        }
-        _ => None,
+        Some((movie, stamp)) if !FileStamp::changed(movie, *stamp) => remove(movie),
+        _ => Ok(None),
     };
-    Ok(Trashed { handle, movie })
+    Ok(Trashed {
+        handle,
+        movie_stayed: movie.is_err(),
+        movie: movie.unwrap_or_default(),
+    })
 }
 
 /// `None`: it worked, but there's no telling where the file went, so it can't be brought back.
@@ -1319,14 +1325,14 @@ fn undo_move(
         if orig.try_exists().unwrap_or(false) {
             eprintln!(
                 "quick sort undo: {} reappeared — leaving the sorted copy alone",
-                orig.display()
+                crate::console::file(&orig)
             );
             continue;
         }
         if changed(moved) {
             eprintln!(
                 "quick sort undo: {} has changed, so it stays",
-                moved.display()
+                crate::console::file(&moved)
             );
             continue;
         }
@@ -1334,7 +1340,7 @@ fn undo_move(
             Ok(_) => restore_time(moved),
             Err(e) => eprintln!(
                 "quick sort undo: sidecar {} not restored: {e}",
-                moved.display()
+                crate::console::file(&moved)
             ),
         }
     }
@@ -1587,6 +1593,17 @@ mod tests {
     #[test]
     fn a_video_does_not_claim_a_same_stem_mov() {
         assert!(found("movie.mkv", &["movie.mkv", "movie.mov"]).is_empty());
+    }
+
+    /// Nor does anything else that isn't a photo: `trip.zip` and `trip.mov` are two items in the deck.
+    #[test]
+    fn only_a_photo_takes_a_film_along() {
+        for name in ["trip.zip", "trip.7z", "trip.pdf", "trip.stl", "trip.iso"] {
+            assert!(found(name, &[name, "trip.mov"]).is_empty(), "{name}");
+        }
+        for name in ["trip.CR3", "trip.png", "trip.avif"] {
+            assert_eq!(found(name, &[name, "trip.mov"]), ["trip.mov"], "{name}");
+        }
     }
 
     /// Where `A` and `a` are two files, each picture takes its own labels, and never two that

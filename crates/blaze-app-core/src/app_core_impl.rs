@@ -644,9 +644,10 @@ impl AppCore {
                 | Action::CopyGenerationData
                 | Action::CopyDescription
         ) {
-            self.frame_capture.copy = None;
-            if !self.copy_is_refused(action) {
-                self.drop_copies_under_way();
+            if self.copy_is_refused(action) {
+                self.frame_capture.copy = None;
+            } else {
+                self.forget_other_copies();
             }
         }
         // Any command moves past an export notice (task #89) — except the one that acts on it.
@@ -4635,6 +4636,7 @@ impl AppCore {
         ready.retain(|o| {
             !outcome_stale(self.epoch, self.content_gen, o)
                 && !self.model_still_outdated(o)
+                && !self.left_the_library(o.key.item)
                 && !self.pool.obsolete_document_failure(self.source.as_ref(), o)
         });
         // Poster-selection payloads (task #114) are matched FIRST — before the
@@ -5175,7 +5177,10 @@ impl AppCore {
                 self.mark_resolved(idx);
             }
             Err(e) => {
-                eprintln!("decode failed: {}: {e}", self.source.name(idx));
+                eprintln!(
+                    "decode failed: {}: {e}",
+                    crate::console::file(self.source.name(idx))
+                );
                 self.retry_fail(idx);
                 self.failed.insert(idx);
                 self.failed_reason
@@ -5326,7 +5331,10 @@ impl AppCore {
                     (img.pixels, w, h, color, hdr, peak, title)
                 }
                 Err(e) => {
-                    eprintln!("decode failed: {}: {e}", self.source.name(idx));
+                    eprintln!(
+                        "decode failed: {}: {e}",
+                        crate::console::file(self.source.name(idx))
+                    );
                     self.current = None;
                     let p = test_pattern(1600, 1000);
                     (

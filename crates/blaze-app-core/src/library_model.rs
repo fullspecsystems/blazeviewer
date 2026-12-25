@@ -175,7 +175,7 @@ impl LibraryModel {
                 if album.locked {
                     return Answer::NotAllowed;
                 }
-                did.missing = photos.iter().filter(|id| !known.contains(*id)).count();
+                did.missing = photos.iter().filter(|id| !known.contains(*id)).count() as u32;
                 for id in photos {
                     if known.contains(id) && !album.photos.contains(id) {
                         did.photos.push(id.clone());
@@ -220,12 +220,15 @@ impl LibraryModel {
                 did.photos = photos;
                 did.album = Some(id);
             }
-            Change::Rename { album, title, .. } => {
+            Change::Rename { album, title, was } => {
                 let Some(there) = self.albums.iter_mut().find(|a| a.id == *album) else {
                     return Answer::NotAllowed;
                 };
                 if there.locked {
                     return Answer::NotAllowed;
+                }
+                if there.title != *was {
+                    return Answer::Cant(Cant::Changed);
                 }
                 there.title = title.clone();
                 did.album = Some(album.clone());
@@ -250,7 +253,11 @@ impl LibraryModel {
             Change::Turn { photo, .. } if self.edited.contains(photo) => {
                 return Answer::Cant(Cant::Edited);
             }
-            Change::Turn { photo, turns } => {
+            Change::Turn { photo, turns, from } => {
+                let has = self.turned.get(photo).copied().unwrap_or(0);
+                if from.is_some_and(|from| from != has) {
+                    return Answer::Cant(Cant::Changed);
+                }
                 let Some(p) = self.everyone_mut().find(|p| p.id == *photo) else {
                     return Answer::Failed("no such photo".into());
                 };
@@ -261,6 +268,7 @@ impl LibraryModel {
                 if !now.is_multiple_of(4) {
                     self.turned.insert(photo.clone(), now % 4);
                 }
+                did.turned = Some(now % 4);
                 did.photos.push(photo.clone());
             }
             Change::Delete { photos } => {

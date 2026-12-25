@@ -3771,6 +3771,31 @@ impl AppCoreHandle {
         })
     }
 
+    /// Whether this chord exports, now that someone is typing in a text field. Every other ⌘ chord is the
+    /// text's there, whatever it's bound to: Delete Selected, for one.
+    fn key_exports(&self, key: &str, ctrl: bool, shift: bool, alt: bool, logo: bool) -> bool {
+        let mods = Modifiers {
+            ctrl,
+            shift,
+            alt,
+            logo,
+        };
+        let chord = BlazeKey::from_name(key).map(|k| mods.chord_with(k));
+        match chord.and_then(|c| self.core.keymap.action_for(&c)) {
+            Some(action) => matches!(action, Action::Export | Action::ExportMode),
+            // ⇧⌘E is the menu's.
+            None => {
+                let menu = blaze_app_core::keymap::macos_menu_chord(Action::Export);
+                chord.is_some() && chord == menu
+            }
+        }
+    }
+
+    fn copy_folder_path(&mut self, folder: &str) {
+        self.core.now = Instant::now();
+        self.core.copy_folder_path(std::path::Path::new(folder));
+    }
+
     /// The window lost key focus — the core clears held keys (the focus-loss release net).
     fn focus_lost(&mut self) {
         self.core.now = Instant::now();
@@ -6241,6 +6266,8 @@ mod ffi {
         // Does the core own this chord? The host consumes the event if so — see the impl:
         // it is how a bound ⌘ chord acts without AppKit beeping at the unmatched equivalent.
         fn key_is_bound(&self, key: &str, ctrl: bool, shift: bool, alt: bool, logo: bool) -> bool;
+        fn key_exports(&self, key: &str, ctrl: bool, shift: bool, alt: bool, logo: bool) -> bool;
+        fn copy_folder_path(&mut self, folder: &str);
         fn focus_lost(&mut self);
         fn os_theme_changed(&mut self, dark: bool);
         fn tick(&mut self);
@@ -7082,6 +7109,25 @@ mod tests {
         // Bare P is bound (and consumed); an unknown key name never claims anything.
         assert!(h.key_is_bound("P", false, false, false, false));
         assert!(!h.key_is_bound("NotAKey", false, false, false, true));
+    }
+
+    /// Someone has put Delete Selected on ⌘E, and types a size into Export.
+    #[test]
+    fn a_text_field_only_lets_exporting_through() {
+        let mut h = test_handle(1920, 1080, 2.0);
+        let e = |h: &AppCoreHandle, shift| h.key_exports("E", false, shift, false, true);
+        assert!(e(&h, true), "⇧⌘E");
+        assert!(!e(&h, false), "nothing is on it");
+        let chord = Modifiers {
+            logo: true,
+            ..Default::default()
+        };
+        let chord = chord.chord_with(BlazeKey::from_name("E").unwrap());
+        h.core.keymap.set_slot(Action::DeleteSelected, 0, chord);
+        assert!(h.key_is_bound("E", false, false, false, true));
+        assert!(!e(&h, false));
+        assert!(h.key_exports("Return", false, false, false, true), "⌘↩");
+        assert!(!h.key_exports("Return", false, false, false, false));
     }
 
     /// A door on a deck of two items, presented — the fixture the door-card tests share.

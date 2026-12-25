@@ -206,6 +206,7 @@ impl AppCore {
             failed: Vec::new(),
             refused: Vec::new(),
             movies_left: 0,
+            copies_left: 0,
             companions_left: 0,
             kept: Vec::new(),
             undo_place: self.undo_stack.reserve(),
@@ -276,6 +277,7 @@ impl AppCore {
             }
             SortDone::Filed(job, Err(e)) => b.failed.push(((job.index, job.src), e)),
             SortDone::Trashed(job, Ok(trashed)) => {
+                b.movies_left += usize::from(trashed.movie_stayed);
                 if let Some(handle) = trashed.handle {
                     b.undo.push(UndoAction::Deletion {
                         index: job.index,
@@ -305,7 +307,10 @@ impl AppCore {
             } => match result {
                 // A copy went away again. The photo never left.
                 Ok(_) if mode == SortMode::Copy => b.kept.push(from),
-                Ok(_) => b.returned.push((index, from)),
+                Ok(how) => {
+                    b.copies_left += usize::from(how != mode);
+                    b.returned.push((index, from));
+                }
                 Err(e) => b.failed.push(((index, from), format!("{e:?}"))),
             },
             SortDone::Restored {
@@ -334,7 +339,8 @@ impl AppCore {
         };
         let mut b = batches.remove(at);
         for ((_, path), why) in &b.failed {
-            eprintln!("{}: {}: {why}", b.working(), path.display());
+            let (file, why) = (crate::console::file(path), crate::console::reason(why));
+            eprintln!("{}: {file}: {why}", b.working());
         }
         let undoing = b.what == What::Undo;
         let undo = (!b.elsewhere && !b.undo.is_empty()).then(|| UndoAction::Batch {

@@ -205,6 +205,9 @@ pub enum Connection {
     Metered,
     /// Someone has turned on Low Data Mode, so nothing comes that they didn't ask for.
     LowData,
+    /// None at all, as far as the system knows. Asking is still worth a try, and what failed gets
+    /// new tries once there's one again.
+    Offline,
 }
 
 /// Room on the disk the library is on. Whatever it downloads for us stays there for as long as it
@@ -465,7 +468,7 @@ impl LibraryFetch {
     /// Whether browsing may download whole files at all.
     pub(crate) fn may_download(&self) -> bool {
         let enough = match self.provider.connection() {
-            Connection::Free => self.downloads != Downloads::Conserve,
+            Connection::Free | Connection::Offline => self.downloads != Downloads::Conserve,
             // Only for someone who has chosen it over everything else.
             Connection::Metered => self.downloads == Downloads::Full,
             Connection::LowData => false,

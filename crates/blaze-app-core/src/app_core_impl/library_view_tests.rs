@@ -7,10 +7,12 @@ use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{
     clipboard_text_effects, five_photos, rgba_full, test_core, Window,
 };
+use crate::library_fetch::Size;
 use crate::library_fetch::{
     Connection, DiskSpace, Downloads, Event, PhotoProvider, Reach, Sink, Want,
 };
 use crate::library_view::Opening;
+use blaze_core::RepKind;
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1014,6 +1016,70 @@ fn a_thumbnail_thats_already_here_goes_with_its_photo() {
     std::thread::sleep(Duration::from_millis(20));
     r.pass(100);
     assert!(r.core.thumbs.cache.get(3).is_none());
+}
+
+/// Someone hides the next photo while its original, already here, is still being decoded.
+#[test]
+fn a_photo_that_was_being_decoded_doesnt_come_back() {
+    let mut r = opened();
+    r.core.thumbs.enable();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    let whole = |r: &Rig, item| {
+        let (epoch, deck) = (r.core.epoch, r.core.content_gen);
+        let img = rgba_full(256, 192, 4032, 3024);
+        Outcome::synthetic(item, epoch, deck, RepKind::Original, Ok(img))
+    };
+    r.core.library.as_mut().unwrap().staged = [((3, RepKind::Original), Size::Full)].into();
+    r.fake.lose("d");
+    r.pass(8);
+    let lib = r.core.library.as_ref().unwrap();
+    assert!(!lib.staged.contains_key(&(3, RepKind::Original)));
+    for item in [3, 4] {
+        let whole = whole(&r, item);
+        r.core.pending_uploads.push(whole);
+    }
+    r.pass(8);
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.core.thumbs.cache.get(4).is_none() {
+        r.pass(8);
+        std::thread::sleep(Duration::from_micros(200));
+        assert!(Instant::now() < end, "the other one came");
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    r.pass(50);
+    assert!(r.core.thumbs.cache.get(3).is_none());
+    assert!(r.core.ring.original_slot(3).is_none());
+}
+
+/// Hidden photos don't count, and what's selected stays among itself.
+#[test]
+fn a_selected_photo_thats_gone_doesnt_count() {
+    let mut r = opened();
+    for item in [0, 3] {
+        r.core.click_selected(item, false);
+    }
+    r.fake.lose("d");
+    r.pass(8);
+    assert_eq!(*r.core.selection.items(), [0]);
+    r.core.click_selected(0, false);
+    assert!(!r.core.selection_state().files && r.core.selection.is_empty());
+    // It's back before anyone has moved on, selected as before.
+    r.fake.gone.lock().unwrap().clear();
+    r.fake.changes.fetch_add(1, Ordering::Relaxed);
+    r.pass(8);
+    assert_eq!(*r.core.selection.items(), [3]);
+    // The selected ones only, and the one on screen goes: on to the other, past those between.
+    let mut r = opened();
+    r.core.native_thumbs = true;
+    for item in [0, 3] {
+        r.core.click_selected(item, false);
+    }
+    r.core.dispatch_action(Action::ShowSelected);
+    assert!(r.core.among_selected());
+    r.fake.lose("a");
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("d"));
 }
 
 #[test]

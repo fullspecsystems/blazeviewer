@@ -45,6 +45,8 @@ final class CoreModel {
     /// Settings shows the albums of the keys, and something about them may have changed.
     var watchesAlbumKeys = false
     private(set) var albumKeyNews = 0
+    /// Goes up when the Folders panel has changed which folder a key sorts into.
+    private(set) var folderKeyNews = 0
 
     /// What a date someone is typing means, or empty.
     func dateMeant(_ text: String) -> String { core.date_meant(text).toString() }
@@ -667,10 +669,11 @@ final class CoreModel {
                     return nil
                 }
             }
-            // ⌘ chords in a text field belong to the text (`TextFocus`). ⌘↩ and ⇧⌘E still export.
-            if event.type == .keyDown, f.contains(.command), name != "Return",
-                name != "NumpadEnter", name != "E",
-                (host.firstResponder as? NSTextView)?.isEditable == true
+            // ⌘ chords in a text field belong to the text (`TextFocus`). Those that export still do.
+            if event.type == .keyDown, f.contains(.command),
+                (host.firstResponder as? NSTextView)?.isEditable == true,
+                !self.core.key_exports(
+                    name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
             {
                 return event
             }
@@ -1536,14 +1539,15 @@ final class CoreModel {
     func giveKey(_ slot: Int?, to row: FolderTreeRow) {
         let album = !row.ownAlbum.isEmpty
         core.set_key_of_place(album ? row.ownAlbum : row.folder, album, Int64(slot ?? -1))
+        if !album { folderKeyNews &+= 1 }
         kick()
         drainEffects()
     }
 
     func copyFolderPath(_ path: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        toast(pb.setString(path, forType: .string) ? "Copied folder path" : "Copy failed")
+        core.copy_folder_path(path)
+        drainEffects()
+        kick()
     }
 
     /// Open a folder-tree row (a name click): load its photos / re-scope the archive.
@@ -4236,7 +4240,7 @@ final class CoreModel {
             self.kick()
         }
         if let ahead, ahead.id == id, ahead.motion == motion {
-            switch ahead.handOver() {
+            switch ahead.handOver(mayDownload: mayDownload) {
             case .here(.nothing(let why), _):
                 // Not while the core is still at it.
                 DispatchQueue.main.async { play(.nothing(why)) }
@@ -4280,7 +4284,8 @@ final class CoreModel {
         filmAhead?.cancel()
         filmAhead = nil
         guard !id.isEmpty else { return }
-        filmAhead = FilmAhead(id: id, motion: motion) { [weak self] again, answer in
+        filmAhead = FilmAhead(id: id, motion: motion, mayDownload: mayDownload) {
+            [weak self] again, answer in
             self?.requestFilm(
                 id: id, motion: motion, mayDownload: mayDownload, sessionId: 0, again: again,
                 answer: answer)

@@ -114,7 +114,7 @@ impl AppCore {
                 self.show_toast_icon("Saved rotation", ToastIcon::Save);
             }
             Err(e) => {
-                eprintln!("save rotation failed: {}: {e}", path.display());
+                eprintln!("save rotation failed: {}: {e}", crate::console::file(&path));
                 if e.kind() == std::io::ErrorKind::InvalidData {
                     self.show_toast("Can't save rotation: this photo's metadata couldn't be read");
                 } else {

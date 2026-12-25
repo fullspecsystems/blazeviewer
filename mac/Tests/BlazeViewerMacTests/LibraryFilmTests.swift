@@ -41,7 +41,7 @@ final class LibraryFilmTests: XCTestCase {
     @MainActor
     func testTheNextFilmIsAskedForAgainWhenNothingComes() async throws {
         var asked: [Bool] = []
-        let ahead = FilmAhead(id: "a", motion: false) { again, answer in
+        let ahead = FilmAhead(id: "a", motion: false, mayDownload: true) { again, answer in
             asked.append(again)
             answer(.video(PretendStream.item("stuck.mov", again: again), nil))
             return nil
@@ -49,11 +49,11 @@ final class LibraryFilmTests: XCTestCase {
         XCTAssertEqual(asked, [false])
         for _ in 0..<60 where asked.count < 2 { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(asked, [false, true])
-        guard case .here(.video(let item, let player), again: true) = ahead.handOver() else {
+        guard case .here(.video(let item, let player), again: true) = ahead.handOver(mayDownload: true) else {
             return XCTFail("the second one is here")
         }
         XCTAssertTrue(player?.currentItem === item, "it's loading already")
-        guard case .none = ahead.handOver() else { return XCTFail("only once") }
+        guard case .none = ahead.handOver(mayDownload: true) else { return XCTFail("only once") }
     }
 
     func testASlowConnectionIsntCutOff() {
@@ -118,6 +118,27 @@ final class LibraryFilmTests: XCTestCase {
         for round in [1.0, 2.0, (lasts / once).rounded() - 1] {
             let again = try await frame(once * (round + 0.25))
             XCTAssertEqual(again, first, "round \(round)")
+        }
+    }
+
+    /// Low Data Mode came on, or someone pressed P after an hour, since the film was asked for.
+    @MainActor
+    func testAFilmAskedForOnOtherTermsIsAskedForAgain() {
+        for (asked, now) in [(true, false), (false, true)] {
+            let nothing = FilmAhead(id: "a", motion: false, mayDownload: asked) { _, answer in
+                answer(.nothing(nil))
+                return nil
+            }
+            guard case .none = nothing.handOver(mayDownload: now) else {
+                return XCTFail("that answer was for other terms")
+            }
+            let here = FilmAhead(id: "a", motion: false, mayDownload: asked) { _, answer in
+                answer(.video(AVPlayerItem(url: URL(fileURLWithPath: "/nowhere.mov")), nil))
+                return nil
+            }
+            guard case .here = here.handOver(mayDownload: now) else {
+                return XCTFail("one that's here is as good as ever")
+            }
         }
     }
 }

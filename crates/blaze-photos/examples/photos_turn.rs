@@ -248,6 +248,7 @@ mod mac {
             let once = Change::Turn {
                 photo: id.clone(),
                 turns: 1,
+                from: None,
             };
             let did = self.turn(&once);
             // The new picture (5), the note (7), and the new film (10).
@@ -257,11 +258,17 @@ mod mac {
             edited.sort_unstable();
             let look = self.look(&id);
             self.is("turned", look, ((h, w), edited.clone()));
-            self.turn(&once);
+            let again = self.turn(&once);
             let look = self.look(&id);
             self.is("turned twice", look, ((w, h), edited.clone()));
             let back = once.undone_by(&did).expect("that can be undone");
-            self.turn(&back);
+            let first_too_soon = self.ask(&back);
+            self.is(
+                "not out of turn",
+                first_too_soon,
+                Some(Answer::Cant(Cant::Changed)),
+            );
+            self.turn(&once.undone_by(&again).expect("that can be undone"));
             let look = self.look(&id);
             self.is("back once", look, ((h, w), edited.clone()));
             self.turn(&back);
@@ -306,7 +313,11 @@ mod mac {
             let moves = |bytes: Vec<u8>| blaze_decode::detect_animation(&bytes).is_some();
             if std::fs::read(still).is_ok_and(moves) {
                 let photo = put_in(still, None).expect("it's in");
-                let answer = c.ask(&Change::Turn { photo, turns: 1 });
+                let answer = c.ask(&Change::Turn {
+                    photo,
+                    turns: 1,
+                    from: None,
+                });
                 c.is("not this one", answer, Some(Answer::Cant(Cant::Animated)));
                 continue;
             }
@@ -324,6 +335,7 @@ mod mac {
                 let turn = Change::Turn {
                     photo: photo.clone(),
                     turns: 1,
+                    from: None,
                 };
                 let answer = c.ask(&turn);
                 c.is("left alone", answer, Some(Answer::Cant(Cant::Edited)));

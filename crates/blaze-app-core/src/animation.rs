@@ -548,6 +548,16 @@ pub(crate) mod tests {
 
     /// Three frames of a film whose others never come.
     #[cfg(target_os = "macos")]
+    /// Each frame that long in milliseconds, shown `loops` times.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn frames(delays: &[u64], loops: u32) -> Playback {
+        let mut all = anim(delays.len(), 0, loops);
+        for (frame, &ms) in all.frames.iter_mut().zip(delays) {
+            frame.delay = Duration::from_millis(ms);
+        }
+        Playback::new(all, true)
+    }
+
     pub(crate) fn hanging() -> Playback {
         let mut film = anim(3, 33, 1);
         film.kind = AnimationKind::LivePhoto;

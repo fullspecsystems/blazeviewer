@@ -9,6 +9,8 @@
 //!
 //! This is the clock and the rules. Who plays what is in `app_core_impl/slide_motion.rs`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long a slide waits for a picture that doesn't move.
@@ -58,10 +60,31 @@ pub struct Slides {
     pub(crate) here: Option<Slide>,
     /// The last one that was looked at for something that moves.
     pub(crate) looked: Option<Key>,
-    /// The one whose film was asked for ahead.
-    pub(crate) ahead: Option<Key>,
+    /// The one whose film was asked for ahead, and whether it may come from iCloud.
+    pub(crate) ahead: Option<(Key, bool)>,
+    /// The slideshow is starting a film, and not a person.
+    pub(crate) by_itself: bool,
+    /// How many films are being read out of an archive.
+    pub(crate) reads: Arc<AtomicUsize>,
     /// What the toolbar's button was told, about which slide, and when.
     pub(crate) told: Option<(Key, Progress, Instant)>,
+}
+
+/// For as long as this is kept, a film is being read whole out of an archive. Nothing can stop that, so
+/// a slideshow on a slow drive would begin one after the other, each with room for a whole film.
+pub(crate) struct Reading(Arc<AtomicUsize>);
+
+impl Reading {
+    pub(crate) fn of(slides: &Slides) -> Self {
+        slides.reads.fetch_add(1, Ordering::Relaxed);
+        Self(slides.reads.clone())
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// How far the slide on screen is, for the slideshow's button (task #292).
@@ -203,7 +226,10 @@ impl Slide {
             }
             Sees::Ended => match (self.kind, self.moving) {
                 (Kind::Video, _) => Next::GoOn,
-                (Kind::Repeats, Some(since)) => over(since),
+                (Kind::Repeats, Some(since)) => {
+                    self.alive = now; // nothing can get stuck any more
+                    over(since)
+                }
                 // It's about to be a photo again.
                 _ => self.stuck(now),
             },

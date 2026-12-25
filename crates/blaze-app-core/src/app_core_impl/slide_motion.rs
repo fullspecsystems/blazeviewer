@@ -6,6 +6,7 @@ use crate::ends::Step;
 use crate::library_fetch::UNATTENDED;
 use crate::slide_motion::{Kind, Next, Progress, Sees, Slide, WORTH_SHOWING};
 use crate::video::VideoSessionState as State;
+use std::sync::atomic::Ordering;
 
 /// Photos makes one long film of a Live Photo that repeats. Its own film is never longer than this.
 const LIVE_PHOTO_AT_MOST: Duration = Duration::from_secs(30);
@@ -39,10 +40,11 @@ impl AppCore {
         self.slideshow.on && self.slides.here.is_some()
     }
 
-    /// Whether a video may still come from iCloud: always for someone who asks for it.
+    /// Whether a video may still come from iCloud: always for someone who asks for it, also by pressing P
+    /// on one that a slideshow couldn't play.
     #[cfg(target_os = "macos")]
     pub(super) fn video_may_download(&self) -> bool {
-        !self.slide_plays() || self.slide_may_download()
+        !self.slides.by_itself || self.slide_may_download()
     }
 
     /// A slideshow may be running for an empty room, for days.
@@ -161,7 +163,8 @@ impl AppCore {
     }
 
     fn prepare_film(&mut self, item: Option<usize>) {
-        let key = item.map(|i| (self.content_gen, i));
+        let may_download = self.slide_may_download();
+        let key = item.map(|i| ((self.content_gen, i), may_download));
         if self.slides.ahead == key {
             return;
         }
@@ -170,7 +173,7 @@ impl AppCore {
             Some(contract::FilmAhead {
                 id: self.source.stable_id(i)?.to_owned(),
                 motion: self.library_live_photo(i),
-                may_download: self.slide_may_download(),
+                may_download,
             })
         });
         self.effects
@@ -183,7 +186,9 @@ impl AppCore {
             return None;
         }
         if self.item_is_video(item) {
-            return Some(Kind::Video);
+            let packed = !self.source.remote() && self.source.media_path(item).is_none();
+            let busy = packed && self.slides.reads.load(Ordering::Relaxed) > 0;
+            return (!busy).then_some(Kind::Video);
         }
         if self.library_live_photo(item) {
             return Some(Kind::LivePhoto);
@@ -210,21 +215,29 @@ impl AppCore {
     /// As P does.
     fn play_slide(&mut self, item: usize) {
         self.video_resume.remove(&item); // from the beginning
+        self.slides.by_itself = true;
         if self.item_is_video(item) || self.library_live_photo(item) {
             self.video_play_pause(item);
         } else {
             self.toggle_play_pause();
         }
+        self.slides.by_itself = false;
     }
 
     fn slide_sees(&self, item: usize) -> Sees {
         if let Some(pb) = &self.playback {
             return match (pb.is_finished(), pb.is_playing()) {
                 (true, _) => Sees::Ended,
-                (_, true) => Sees::Moving {
-                    sign: pb.index() as u64,
-                    through: pb.went_through(),
-                },
+                (_, true) => {
+                    // A picture that's meant to stay for long isn't stuck.
+                    let shown = self.anim_frame_shown_at.unwrap_or(self.now);
+                    let shown = self.now.saturating_duration_since(shown);
+                    let still_due = shown.min(pb.current_delay()).as_millis() as u64;
+                    Sees::Moving {
+                        sign: (pb.index() as u64) << 32 | still_due,
+                        through: pb.went_through(),
+                    }
+                }
                 _ => Sees::Paused,
             };
         }
@@ -233,7 +246,13 @@ impl AppCore {
         }
         if let Some(video) = self.video.as_ref().filter(|v| v.item() == item) {
             let at = video.position(self.now).unwrap_or_default();
+            // Paused while it's looking for its place: it will stand still once it's there.
+            let will_play = match video {
+                ActiveVideoBackend::Session(v) => v.play_intent(),
+                ActiveVideoBackend::Native(_) => true,
+            };
             return match video.state() {
+                State::Buffering | State::Seeking if !will_play => Sees::Paused,
                 State::Opening | State::Buffering | State::Seeking => {
                     Sees::Waiting(at.as_millis() as u64)
                 }
@@ -253,6 +272,12 @@ impl AppCore {
             true => Sees::Waiting(0),
             false => Sees::Nothing,
         }
+    }
+
+    /// Someone has paused what moves on this slide, so the slideshow waits.
+    pub(super) fn slide_is_paused(&self) -> bool {
+        let here = self.slides.here.filter(|_| self.slides_move());
+        here.is_some_and(|s| self.slide_sees(s.key.1) == Sees::Paused)
     }
 
     fn live_photo_repeats(&self) -> bool {

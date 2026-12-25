@@ -138,7 +138,11 @@ impl AppCore {
         if self.scan_root.is_some() {
             self.rescan_current_folder();
         } else if !self.refresh_library() && !self.source.is_empty() {
-            self.show_toast("Only folders and photo libraries can be refreshed");
+            // Only the Mac opens a photo library.
+            self.show_toast(match cfg!(target_os = "macos") {
+                true => "Only folders and photo libraries can be refreshed",
+                false => "Only folders can be refreshed",
+            });
         }
     }
 

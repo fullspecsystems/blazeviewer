@@ -1563,6 +1563,21 @@ fn stuck_and_failed_requests_get_a_few_tries_and_no_more() {
     }
 }
 
+/// The internet is gone and comes back, and nobody has touched anything.
+#[test]
+fn the_photo_on_screen_gets_sharp_when_the_internet_is_back() {
+    let mut r = whole(3, Does::Fails, Does::Fails, false);
+    *r.fake.connection.lock().unwrap() = Connection::Offline;
+    r.pass(200_000);
+    assert_eq!(r.on_screen(), Some((0, 256)));
+    r.fake.well.store(true, Ordering::Relaxed);
+    r.pass(200_000);
+    assert_eq!(r.on_screen(), Some((0, 256)), "it's out of tries");
+    *r.fake.connection.lock().unwrap() = Connection::Free;
+    r.pass(3000);
+    assert!(r.on_screen().unwrap().1 > 256);
+}
+
 #[test]
 fn progress_keeps_a_slow_download_alive() {
     let mut r = rig(3, Does::Answers, Does::Never, Does::Never, LAPTOP);

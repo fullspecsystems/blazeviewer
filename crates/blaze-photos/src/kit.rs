@@ -571,15 +571,19 @@ pub(crate) fn listed<T: objc2::Message>(r: &PHFetchResult<T>) -> Vec<Retained<T>
     unsafe { (0..r.count()).map(|i| r.objectAtIndex(i)).collect() }
 }
 
+/// What people call an album or a folder.
+pub(crate) fn title_of(c: &PHCollection) -> String {
+    // SAFETY: a plain property read.
+    unsafe { c.localizedTitle() }.map_or_else(String::new, |t| t.to_string())
+}
+
 /// An album or a folder. `None` for a kind we don't know: macOS returns some that aren't documented,
 /// and leaving one out beats showing something odd.
 fn describe(c: &PHCollection, exact: bool) -> Option<Collection> {
     // SAFETY: plain property reads.
     unsafe {
         let id: Arc<str> = c.localIdentifier().to_string().into();
-        let title = c
-            .localizedTitle()
-            .map_or_else(String::new, |t| t.to_string());
+        let title = title_of(c);
         if let Some(album) = c.downcast_ref::<PHAssetCollection>() {
             if album.assetCollectionType() != PHAssetCollectionType::Album {
                 return None;

@@ -24,6 +24,13 @@ enum TextFocus {
         return true
     }
 
+    /// ⌘A has a key in the menu because that's how text gets it. Over the photo it's the keymap's, so when
+    /// it comes through here, someone has cleared it there.
+    static func isLeftover(_ id: String, event: NSEvent?) -> Bool {
+        guard id == "select_all", view == nil, let event, event.type == .keyDown else { return false }
+        return event.modifierFlags.contains(.command)
+    }
+
     /// Backspace, Forward Delete and the arrows.
     nonisolated static func isEditingKey(_ code: UInt16) -> Bool {
         [0x33, 0x75, 0x7B, 0x7C, 0x7D, 0x7E].contains(code)

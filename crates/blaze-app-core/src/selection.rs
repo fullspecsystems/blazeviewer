@@ -209,6 +209,11 @@ impl Selection {
         }
     }
 
+    /// Which of them are in the deck now. One without an id isn't.
+    pub(crate) fn look_again<I: Iterator<Item = String>>(&mut self, ids: impl FnOnce() -> I) {
+        self.find(0, HashSet::new(), ids);
+    }
+
     /// Whether this place is one where nothing can be done with a selection.
     pub(crate) fn note_idle(&mut self, idle: bool) {
         if idle {

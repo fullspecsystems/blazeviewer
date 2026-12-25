@@ -113,6 +113,17 @@ final class LibraryFilm {
     private var cancelRequest: (() -> Void)?
 
     private static let silence: Duration = .seconds(20)
+    private static let lookups = DispatchQueue(label: "blaze-film-lookup", qos: .userInitiated)
+
+    /// Whether anyone still waits, for the thread that looks it up.
+    private final class Wanted: @unchecked Sendable {
+        private let lock = NSLock()
+        private var still = true
+        var isStill: Bool { lock.withLock { still } }
+        func end() { lock.withLock { still = false } }
+    }
+
+    private var wanted: Wanted?
 
     init(
         id: String, motion: Bool, mayDownload: Bool, sessionId: UInt64,
@@ -121,12 +132,20 @@ final class LibraryFilm {
         self.sessionId = sessionId
         self.mayDownload = mayDownload
         self.answer = answer
+        let wanted = Wanted()
+        self.wanted = wanted
         lookup = Task { [weak self] in
-            // Asking Photos' database can stall, so not on the main thread.
-            let found = await Task.detached { () -> Handed<(PHAsset?, PHAssetResource?)> in
-                let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-                return Handed(value: (asset, motion ? asset.flatMap(Self.film) : nil))
-            }.value
+            // Asking Photos' database can stall, so not on the main thread. One at a time: whoever goes from
+            // one video to the next meanwhile leaves nothing behind but this one.
+            let found = await withCheckedContinuation { done in
+                Self.lookups.async {
+                    guard wanted.isStill else {
+                        return done.resume(returning: Handed<(PHAsset?, PHAssetResource?)>(value: (nil, nil)))
+                    }
+                    let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+                    done.resume(returning: Handed(value: (asset, motion ? asset.flatMap(Self.film) : nil)))
+                }
+            }
             guard let self, self.answer != nil else { return }
             switch found.value {
             case (let asset, let film?):
@@ -163,6 +182,7 @@ final class LibraryFilm {
     /// Nobody waits for it any more.
     func cancel() {
         answer = nil
+        wanted?.end()
         lookup?.cancel()
         patience?.cancel()
         cancelRequest?()
@@ -275,14 +295,16 @@ final class FilmAhead {
 
     let id: String
     let motion: Bool
+    /// Whether it was asked for from iCloud too.
+    let mayDownload: Bool
     private let ask: Ask
     private var request: LibraryFilm?
     private var found: LibraryFilm.Found?
     private var again = false
     private var patience: Task<Void, Never>?
 
-    init(id: String, motion: Bool, ask: @escaping Ask) {
-        (self.id, self.motion, self.ask) = (id, motion, ask)
+    init(id: String, motion: Bool, mayDownload: Bool, ask: @escaping Ask) {
+        (self.id, self.motion, self.mayDownload, self.ask) = (id, motion, mayDownload, ask)
         start()
     }
 
@@ -316,12 +338,20 @@ final class FilmAhead {
         }
     }
 
-    /// It's wanted now, or never.
-    func handOver() -> State {
+    /// It's wanted now, or never. `mayDownload` may be another answer than when it was asked for: then only
+    /// a film that's here is any good.
+    func handOver(mayDownload: Bool) -> State {
         patience?.cancel()
         patience = nil
         defer { (request, found) = (nil, nil) }
         if case .video(let item, _) = found, item.status == .failed { return .none }
+        if mayDownload != self.mayDownload {
+            request?.cancel()
+            switch found {
+            case nil, .nothing?: return .none
+            default: break
+            }
+        }
         if let found { return .here(found, again: again) }
         return request.map { .coming($0) } ?? .none
     }

@@ -9,7 +9,7 @@
 
 use crate::kit::{album, also_in_bursts, burst, listed};
 use crate::workers::lock;
-use blaze_app_core::library_change::{places_back, Answer, Change, Changed, PhotoId, Reply};
+use blaze_app_core::library_change::{places_back, Answer, Cant, Change, Changed, PhotoId, Reply};
 use block2::RcBlock;
 use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
@@ -17,7 +17,8 @@ use objc2::runtime::{Bool, ProtocolObject};
 use objc2_foundation::{NSArray, NSError, NSFastEnumeration, NSMutableIndexSet, NSString};
 use objc2_photos::{
     PHAsset, PHAssetChangeRequest, PHAssetCollection, PHAssetCollectionChangeRequest,
-    PHAssetEditOperation, PHCollectionEditOperation, PHContentEditingOutput, PHPhotoLibrary,
+    PHAssetEditOperation, PHCollectionEditOperation, PHContentEditingOutput, PHFetchOptions,
+    PHPhotoLibrary,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -47,7 +48,7 @@ pub(crate) enum Step {
 /// May take a moment, so this belongs on a worker.
 pub(crate) fn change(change: &Change, reply: Reply) {
     autoreleasepool(|_| match change {
-        Change::Turn { photo, turns } => crate::turn::turn(photo, *turns, reply),
+        Change::Turn { photo, turns, from } => crate::turn::turn(photo, *turns, *from, reply),
         _ => match prepare(change) {
             Ok((step, did)) => perform(step, did, reply),
             Err(answer) => reply(answer),
@@ -101,6 +102,18 @@ fn inside(album: &PHAssetCollection) -> Vec<PhotoId> {
     listed(&all).iter().map(|p| id_of(p)).collect()
 }
 
+/// Whether an album holds anything but `known`, a hidden photo as well.
+fn holds_others(album: &PHAssetCollection, known: &[PhotoId]) -> bool {
+    // SAFETY: a new options object with one plain property, and a class method with an album PhotoKit
+    // gave us.
+    let all = unsafe {
+        let options = PHFetchOptions::new();
+        options.setIncludeHiddenAssets(true);
+        PHAsset::fetchAssetsInAssetCollection_options(album, Some(&options))
+    };
+    listed(&all).iter().any(|p| !known.contains(&id_of(p)))
+}
+
 fn album_for(
     id: &str,
     operation: PHCollectionEditOperation,
@@ -143,7 +156,7 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
             let found = photos(ids);
             let missing = ids.len() - found.len();
             let step = Step::Add(album, only(found, &|id, _| !there.contains(id)));
-            did.missing = missing;
+            did.missing = missing as u32;
             step
         }
         Change::PutBack {
@@ -171,13 +184,17 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
         Change::NewAlbum { title, photos: ids } => {
             Step::New(title.clone(), only(photos(ids), &|_, _| true))
         }
-        Change::Rename { album, title, .. } => {
+        Change::Rename { album, title, was } => {
             did.album = Some(album.clone());
-            Step::Rename(album_for(album, Op::Rename)?, title.clone())
+            let there = album_for(album, Op::Rename)?;
+            if crate::kit::title_of(&there) != *was {
+                return Err(Answer::Cant(Cant::Changed));
+            }
+            Step::Rename(there, title.clone())
         }
         Change::DropAlbum { album, photos: ids } => {
             let album = album_for(album, Op::Delete)?;
-            if inside(&album).iter().any(|id| !ids.contains(id)) {
+            if holds_others(&album, ids) {
                 return Err(Answer::NotAllowed);
             }
             Step::Drop(album)

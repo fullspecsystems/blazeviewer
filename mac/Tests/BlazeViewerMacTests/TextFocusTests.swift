@@ -48,6 +48,13 @@ final class TextFocusTests: XCTestCase {
         XCTAssertFalse(TextFocus.take("prev_folder", event: key(0x7B), in: details))
     }
 
+    /// ⌘A that comes through the menu was cleared in Shortcuts. A click there still selects.
+    func testSelectAllByKeyIsTheKeymaps() {
+        XCTAssertTrue(TextFocus.isLeftover("select_all", event: key(0x00, "a")))
+        XCTAssertFalse(TextFocus.isLeftover("select_all", event: nil))
+        XCTAssertFalse(TextFocus.isLeftover("copy", event: key(0x08, "c")))
+    }
+
     func testTheScreenStaysOnOnlyWhileAsked() {
         let awake = DisplayAwake()
         XCTAssertFalse(awake.isOn)

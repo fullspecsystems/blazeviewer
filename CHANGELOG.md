@@ -54,7 +54,7 @@ with any pre-release suffix carried only by the tag.
 - **Select All** (Command-A, or Ctrl+A on Windows and Linux) selects everything in the open folder,
   archive or album, and says how many that is.
 - Each folder keeps its selection until you quit. Nothing about it is saved, so Blaze asks before
-  it quits when five or more photos are selected.
+  it quits when five or more photos are selected in folders or in your photo library.
 - **Slideshows can play your videos and Live Photos.** Turn on Play videos and Live Photos in slideshows in
   Settings > General. A video plays to its end, and Space goes on to the next photo. A Live Photo plays and
   then shows its photo for the usual time, and an animated image plays at least once through. A video that
@@ -74,9 +74,9 @@ with any pre-release suffix carried only by the tag.
 ### Changed
 
 - When you go past the last photo in a folder, Blaze still starts over at the first, and now it says so.
-- Copying an animated GIF copies the whole animation, not just one frame. On the Mac an animated PNG does
-  too. To save a single frame, pause and choose Export. On Windows, Word pastes the whole GIF,
-  and browsers still paste one frame.
+- On Mac and Windows, copying an animated GIF copies the whole animation, not just one frame. On the Mac
+  an animated PNG does too. To save a single frame, pause and choose Export. On Windows, Word pastes the
+  whole GIF, and browsers still paste one frame. On Linux, Copy still takes the frame you see.
 - The blank window is tidier. The keys for Next and Previous sit at the bottom, under a
   Navigation heading.
 
@@ -105,6 +105,13 @@ with any pre-release suffix carried only by the tag.
 - A photo could stay soft until the next key press if it finished loading at just the wrong
   moment.
 - A slow copy, such as text from a large photo, no longer replaces something you copied after it.
+- Pause works at once while a video is loading or has just been moved to another spot. Blaze ignored it
+  until the video played on.
+- Undo right after a slow Quick Sort waits for that sort. It took back whatever you did before it.
+- Quick Sort no longer moves a video along with an archive, PDF or 3D model of the same name. A Live
+  Photo still takes its video with it.
+- Messages on the console only name your files when you start Blaze in a terminal. Some Linux desktops
+  keep those messages in the system's log.
 
 ## [0.9.1] - 2026-12-22
 

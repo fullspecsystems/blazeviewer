@@ -200,6 +200,9 @@ impl LibraryOptions {
 
 /// An album a worker is reading.
 pub(crate) struct Loading {
+    /// What's new in the album on screen had been read, or was about to be, and was dropped for this one.
+    /// To be read again if someone turns back.
+    pub missed: bool,
     pub id: OpId,
     pub what: CollectionId,
     pub order: LibraryOrder,

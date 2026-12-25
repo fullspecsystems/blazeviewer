@@ -199,6 +199,9 @@ impl AppCore {
         if let Some(loading) = view.loading.take_if(|_| on_screen) {
             // Back before the next album came: this one never left.
             self.bg.finish(loading.id);
+            if loading.missed {
+                view.news.photos.set();
+            }
             self.library_view = Some(view);
             return;
         }
@@ -257,8 +260,10 @@ impl AppCore {
                 tell(Loaded::Tree(LibraryTree::read(|p| library.collections(p))));
             }
         });
+        let missed = view.news.waiting() || view.loading.as_ref().is_some_and(|l| l.missed);
         view.news.forget_photos();
         view.loading = Some(Loading {
+            missed,
             id,
             what,
             order,
@@ -629,6 +634,8 @@ impl AppCore {
         let still = |&i: &usize| source.stable_id(i).is_some_and(|id| left.contains(id));
         view.gone.retain(still);
         if view.gone.len() < gone {
+            let still = view.gone.clone();
+            self.selection_without(&still);
             self.request_prefetch();
             self.emit_panels_changed();
         }
@@ -649,8 +656,16 @@ impl AppCore {
         if new.is_empty() {
             return;
         }
+        let gone = view.gone.clone();
+        if new.iter().any(|&i| self.selection.contains(i)) {
+            self.selection_without(&gone);
+        }
+        let among = self.among_selected();
+        let Some(view) = &self.library_view else {
+            return;
+        };
         let at = self.playlist.current();
-        let is_gone = |i: Option<usize>| i.is_some_and(|i| view.gone.contains(&i));
+        let is_gone = |i: Option<usize>| i.is_some_and(|i| gone.contains(&i));
         let shown = is_gone(self.displayed_item);
         let id = self.displayed_item.and_then(|i| self.source.stable_id(i));
         let ours = id.is_some_and(|id| view.leaving.contains(id));
@@ -660,7 +675,10 @@ impl AppCore {
         let to = (shown || is_gone(at)).then(|| {
             let at = at.unwrap_or(0);
             let (on, before) = (at..self.source.len(), (0..at).rev());
-            let left = |i: &usize| !is_gone(Some(*i));
+            let left = |i: &usize| match among {
+                true => self.selection.contains(*i),
+                false => !is_gone(Some(*i)),
+            };
             match back {
                 true => before.chain(on).find(left),
                 false => on.chain(before).find(left),
@@ -670,10 +688,12 @@ impl AppCore {
         if let Some(lib) = &mut self.library {
             lost = new.iter().map(|&i| lib.errands_for(i).len()).sum();
             // Its pictures may be here already, unread. They'd come up in the Thumbnails panel.
-            lib.cancel_unless(|r| !view.gone.contains(&r.item));
+            lib.cancel_unless(|r| !gone.contains(&r.item));
+            // Nor may the decoder go on with a file that's here.
+            lib.staged.retain(|(i, _), _| !gone.contains(i));
+            lib.files.keep(|i| !gone.contains(&i));
         }
-        self.pending_uploads
-            .retain(|o| !view.gone.contains(&o.key.item));
+        self.pending_uploads.retain(|o| !gone.contains(&o.key.item));
         for &item in &new {
             self.thumbs.forget(item);
         }
@@ -688,6 +708,12 @@ impl AppCore {
             }
         }
         self.give_up_errands(lost);
+    }
+
+    /// Whether this photo of the deck was deleted or hidden, so that nothing of it may show up.
+    pub(super) fn left_the_library(&self, item: usize) -> bool {
+        let view = self.library_view.as_ref();
+        view.is_some_and(|v| v.gone.contains(&item))
     }
 
     /// The playlist has moved. If photos have left the library, this is the moment to take them out

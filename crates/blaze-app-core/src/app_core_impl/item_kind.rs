@@ -733,7 +733,15 @@ mod tests {
     fn nothing_changes_a_photo_library_or_a_photo_in_one() {
         use crate::quick_sort::{QuickSortSlot, SortMode};
         let (root, library, inside) = pictures("changes");
-        for path in [&library, &inside] {
+        #[allow(unused_mut)]
+        let mut paths = vec![library.clone(), inside.clone()];
+        #[cfg(unix)]
+        {
+            // A folder that leads into it, under a name that doesn't say so.
+            std::os::unix::fs::symlink(inside.parent().unwrap(), root.join("Trip")).unwrap();
+            paths.push(root.join("Trip").join(inside.file_name().unwrap()));
+        }
+        for path in &paths {
             type Act = fn(&mut AppCore);
             let actions: [(&str, Act); 4] = [
                 ("delete", |c| c.delete_to_trash()),
@@ -741,7 +749,6 @@ mod tests {
                 ("sort", |c| c.quick_sort_to_slot(0)),
                 ("save rotation", |c| {
                     c.rotations.insert(0, Rotation::R90);
-                    assert!(!c.can_save_rotation());
                     c.save_rotation();
                 }),
             ];
@@ -768,7 +775,10 @@ mod tests {
         assert!(!core_showing(&library).can_modify_file());
         assert!(core_showing(&inside).can_modify_file());
         // Below all that, the steps that touch the disk refuse as well.
-        for path in [&library, &inside] {
+        let mut turned = core_showing(&inside);
+        turned.rotations.insert(0, Rotation::R90);
+        assert!(!turned.can_save_rotation());
+        for path in &paths {
             assert!(crate::delete::recycle(path).is_err());
             assert!(crate::delete::delete_permanently(path).is_err());
             assert!(crate::save_rotation::set_orientation(path, 6).is_err());
@@ -780,6 +790,10 @@ mod tests {
         let into = inside.parent().unwrap();
         for mode in [SortMode::Move, SortMode::Copy] {
             assert!(crate::quick_sort::perform(&loose, into, mode).is_err());
+            #[cfg(unix)]
+            for link in ["Trip", "Trip/New"] {
+                assert!(crate::quick_sort::perform(&loose, &root.join(link), mode).is_err());
+            }
         }
         assert_eq!(std::fs::read_dir(into).unwrap().count(), 1);
         // Copying a photo out leaves the library as it was.

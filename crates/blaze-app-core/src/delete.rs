@@ -33,10 +33,19 @@ pub const IN_PHOTO_LIBRARY: &str = "Blaze doesn't change files in an Apple photo
 
 /// The last check before a file is changed or leaves its folder, however it was asked for.
 pub(crate) fn not_in_a_photo_library(path: &Path) -> Result<(), String> {
-    match blaze_source::photo_library_of(path) {
-        Some(_) => Err(IN_PHOTO_LIBRARY.into()),
-        None => Ok(()),
+    match in_a_photo_library(path) {
+        true => Err(IN_PHOTO_LIBRARY.into()),
+        false => Ok(()),
     }
+}
+
+/// Whether `path` is a photo library or something in one, also by way of a link to a folder in it. Asks
+/// the disk, so not on every frame.
+pub(crate) fn in_a_photo_library(path: &Path) -> bool {
+    let in_one = |p: &Path| blaze_source::photo_library_of(p).is_some();
+    // The closest folder that's there: a new one may be on its way.
+    let folder = || path.ancestors().skip(1).find_map(|p| p.canonicalize().ok());
+    in_one(path) || folder().is_some_and(|p| in_one(&p))
 }
 
 /// Permanently delete `path` (irreversible). Reached only after the egui confirm

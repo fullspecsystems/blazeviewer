@@ -289,6 +289,7 @@ pub enum WriteError {
     Exists,
     Collision,
     NoFolder,
+    PhotoLibrary,
     Io(std::io::Error),
 }
 
@@ -301,6 +302,7 @@ impl std::fmt::Display for WriteError {
             WriteError::Exists => write!(f, "a file with that name already exists"),
             WriteError::Collision => write!(f, "a file with that name appeared. Try again"),
             WriteError::NoFolder => write!(f, "the destination folder doesn't exist"),
+            WriteError::PhotoLibrary => write!(f, "{}", crate::delete::IN_PHOTO_LIBRARY),
             WriteError::Io(e) => write!(f, "couldn't write the file ({e})"),
         }
     }
@@ -362,6 +364,9 @@ pub fn commit_file(
 ) -> Result<(), WriteError> {
     if source.is_some_and(|s| same_file(s, dest)) {
         return Err(WriteError::SameAsSource);
+    }
+    if crate::delete::in_a_photo_library(dest) {
+        return Err(WriteError::PhotoLibrary);
     }
     // `Ok(true)` to replace the file that's there, `Ok(false)` when nothing is.
     let replace = || match FileStamp::of(dest) {
@@ -511,6 +516,23 @@ mod tests {
         let fresh = d.join("new.tif");
         commit_file(&fresh, b"export", None, None).unwrap();
         assert_eq!(std::fs::read(&fresh).unwrap(), b"export");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Not over a photo in there, and no new one either: Photos wouldn't know about it (task #256).
+    #[test]
+    fn nothing_is_written_into_a_photo_library() {
+        let d = tmpdir("library");
+        let folder = d.join("Photos Library.photoslibrary/originals/3");
+        std::fs::create_dir_all(&folder).unwrap();
+        let photo = folder.join("a.jpg");
+        std::fs::write(&photo, b"photo").unwrap();
+        for dest in [&photo, &folder.join("new.jpg")] {
+            let said = commit_file(dest, b"export", None, FileStamp::of(dest)).unwrap_err();
+            assert_eq!(said.to_string(), crate::delete::IN_PHOTO_LIBRARY);
+        }
+        assert_eq!(std::fs::read(&photo).unwrap(), b"photo");
+        assert_eq!(entries(&folder), ["a.jpg"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

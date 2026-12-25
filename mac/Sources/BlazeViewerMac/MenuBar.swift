@@ -135,6 +135,7 @@ final class MenuBar: NSObject {
 
     @objc private func fire(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
+        if TextFocus.isLeftover(id, event: NSApp.currentEvent) { return }
         if let text = TextFocus.view {
             let key = NSApp.currentEvent.flatMap { $0.type == .keyDown ? $0 : nil }
             if TextFocus.take(id, event: key, in: text) { return }

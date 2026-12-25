@@ -1176,7 +1176,6 @@ struct QuickSortPane: View {
     let model: CoreModel
 
     @State private var slots: [CoreModel.QuickSortSlotItem] = []
-    @State private var loaded = false
     /// Two-step Clear All. A confirmation dialog for a config reset would be heavier than the
     /// thing it guards, but sixteen configured folders is real work to lose to a stray click.
     @State private var confirmingClear = false
@@ -1233,11 +1232,11 @@ struct QuickSortPane: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            if !loaded {
-                reload()
-                loaded = true
-            }
+        .onAppear { reload() }
+        // A folder got its key from the Folders panel. What's typed here is about the folder before.
+        .onChange(of: model.folderKeyNews) {
+            labelPushTask?.cancel()
+            reload()
         }
     }
 

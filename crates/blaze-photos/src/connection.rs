@@ -21,10 +21,14 @@ extern "C" {
     );
     fn nw_path_monitor_start(monitor: NonNull<AnyObject>);
     fn nw_path_monitor_cancel(monitor: NonNull<AnyObject>);
+    fn nw_path_get_status(path: NonNull<AnyObject>) -> i32;
     fn nw_path_is_constrained(path: NonNull<AnyObject>) -> bool;
     fn nw_path_is_expensive(path: NonNull<AnyObject>) -> bool;
     fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *mut AnyObject;
 }
+
+/// `nw_path_status_unsatisfied`: no way to the internet.
+const UNSATISFIED: i32 = 2;
 
 /// Follows the connection for as long as it's kept.
 pub(crate) struct Watching {
@@ -46,9 +50,17 @@ impl Watching {
         let (seen, waker) = (now.clone(), wake.clone());
         let handler = RcBlock::new(move |path: NonNull<AnyObject>| {
             // SAFETY: the path is valid for as long as this call lasts.
-            let (low_data, metered) =
-                unsafe { (nw_path_is_constrained(path), nw_path_is_expensive(path)) };
-            let is = Some(rate(low_data, metered));
+            let (offline, low_data, metered) = unsafe {
+                (
+                    nw_path_get_status(path) == UNSATISFIED,
+                    nw_path_is_constrained(path),
+                    nw_path_is_expensive(path),
+                )
+            };
+            let is = Some(match offline {
+                true => Connection::Offline,
+                false => rate(low_data, metered),
+            });
             if std::mem::replace(&mut *seen.lock().unwrap(), is) != is {
                 let wake = waker.lock().unwrap().clone();
                 if let Some(wake) = wake {

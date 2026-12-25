@@ -82,12 +82,14 @@ impl AppCore {
     /// navigated away) is dropped, an empty one (read error) surfaces a toast.
     #[cfg(target_os = "macos")]
     pub fn drain_archive_video_read(&mut self) {
-        while let Ok((id, name, muted, bytes)) = self.video_read_rx.try_recv() {
+        while let Ok((id, name, bytes)) = self.video_read_rx.try_recv() {
+            let muted = self.effective_mute(); // it may have changed since
             let native = self.video.as_mut().and_then(|v| v.as_native_mut());
             let Some(p) = native.filter(|p| p.session_id == id) else {
                 continue; // a newer session (or none) — the read is stale
             };
             p.reading = false;
+            p.set_muted(muted);
             if bytes.is_empty() {
                 self.say_it_wont_play("couldn't read the video from the archive");
                 self.video = None;
@@ -378,11 +380,30 @@ impl AppCore {
                 Paused => self.video_resume_current(),
                 Ended => self.video_replay_current(),
                 Failed | Stopped => self.start_video_session(item),
-                // Starting up (or mid-seek later): let it be.
-                Opening | Buffering | Seeking => {}
+                Buffering | Seeking => self.video_turn_intent(),
+                Opening => {} // starting up: let it be
             },
             // A different item's session (stale) or none: start fresh.
             _ => self.start_video_session(item),
+        }
+    }
+
+    /// `P` while it's looking for its place or filling up: the button says Pause, so that's what it
+    /// does, and the next press takes it back.
+    fn video_turn_intent(&mut self) {
+        match self.video.as_mut() {
+            Some(ActiveVideoBackend::Session(v)) => {
+                v.session.turn_intent();
+                self.arm_video_line_flash();
+                self.draw();
+            }
+            // Its player waits for data, and can be told to stop waiting.
+            Some(ActiveVideoBackend::Native(p))
+                if p.state() == crate::video::VideoSessionState::Buffering =>
+            {
+                self.video_pause_current();
+            }
+            _ => {}
         }
     }
 
@@ -823,8 +844,11 @@ impl AppCore {
                 let source = self.source.clone();
                 let name = self.source.name(item).to_string();
                 let media_slot = media.clone();
+                let reading = crate::slide_motion::Reading::of(&self.slides);
                 std::thread::spawn(move || {
-                    let data = match source.bytes(item) {
+                    let data = source.bytes(item);
+                    drop(reading);
+                    let data = match data {
                         Ok(data) => std::sync::Arc::new(data),
                         Err(e) => {
                             let _ = io.events.send(crate::video::VideoProducerEvent::Failed {
@@ -1057,9 +1081,11 @@ impl AppCore {
             let name = self.source.name(item).to_string();
             let source = self.source.clone();
             let tx = self.video_read_tx.clone();
+            let reading = crate::slide_motion::Reading::of(&self.slides);
             std::thread::spawn(move || {
                 let bytes = source.bytes(item).unwrap_or_default();
-                let _ = tx.send((id, name, muted, bytes));
+                drop(reading);
+                let _ = tx.send((id, name, bytes));
             });
         }
         self.anim_hint_shown_for = Some(item); // engaged — retire the hint
@@ -2189,7 +2215,7 @@ impl AppCore {
     /// buffering stall, so the request doesn't flicker), and false once it is
     /// paused, stopped, ended, failed, closed, or no longer the item shown.
     /// A slideshow holds it too, while the photos change by themselves: not
-    /// under a dialog or at a paused video, which both make it wait.
+    /// under a dialog or at a paused video or GIF, which all make it wait.
     /// A Live Photo doesn't: it's over in a moment, or it repeats by itself like a GIF.
     /// Each host turns this into its own power request (Windows
     /// `SetThreadExecutionState`, macOS IOPMAssertion, Linux the idle inhibitor)
@@ -2199,7 +2225,8 @@ impl AppCore {
         let slideshow = self.slideshow.on
             && self.source.len() > 1
             && !self.dialog_open
-            && !self.video.as_ref().is_some_and(paused);
+            && !self.video.as_ref().is_some_and(paused)
+            && !self.slide_is_paused();
         let film = !self.video.as_ref().is_some_and(|v| v.is_live_photo());
         (film && self.video_shows_pause()) || slideshow
     }

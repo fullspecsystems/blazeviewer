@@ -61,7 +61,7 @@ pub enum Change {
         title: String,
         photos: Vec<PhotoId>,
     },
-    /// `was` = its name until now, for Undo.
+    /// `was` = its name until now, for Undo. Nothing happens if it has another one by then.
     Rename {
         album: Arc<str>,
         title: String,
@@ -82,6 +82,9 @@ pub enum Change {
     Turn {
         photo: PhotoId,
         turns: u8,
+        /// Only if it's turned that far now, which Undo asks for. Otherwise someone has reverted it or
+        /// turned it again since.
+        from: Option<u8>,
     },
     /// To Recently Deleted, on every device. The library itself asks first, and nothing here can take
     /// it back.
@@ -113,6 +116,8 @@ pub enum Cant {
     Raw,
     Animated,
     Spatial,
+    /// It isn't what it was when this was asked for.
+    Changed,
 }
 
 impl Cant {
@@ -122,6 +127,7 @@ impl Cant {
             Self::Raw => "Can't save rotation for a RAW photo in the library",
             Self::Animated => "Can't save rotation for an animated picture in the library",
             Self::Spatial => "Can't save rotation for a spatial photo",
+            Self::Changed => "That photo has changed since, so it was left alone",
         }
     }
 }
@@ -136,11 +142,13 @@ pub struct Changed {
     /// The album that was made.
     pub album: Option<Arc<str>>,
     /// How many of them the library doesn't have any more.
-    pub missing: usize,
+    pub missing: u32,
     /// For [`Change::Delete`]: what went along, because one of them stood for a whole burst.
     pub with_it: Vec<PhotoId>,
     /// For [`Change::Delete`]: what the library kept, whatever it said.
     pub stayed: Vec<PhotoId>,
+    /// For [`Change::Turn`]: how far the photo is turned now.
+    pub turned: Option<u8>,
 }
 
 /// Where photos go back into an album: each behind the nearest one before it in `order` that's there.
@@ -240,9 +248,10 @@ impl Change {
                 photos: ids(),
                 on: !on,
             }),
-            Self::Turn { photo, turns } => Some(Self::Turn {
+            Self::Turn { photo, turns, .. } => Some(Self::Turn {
                 photo: photo.clone(),
                 turns: (4 - turns % 4) % 4,
+                from: did.turned,
             }),
             Self::DropAlbum { .. } | Self::Delete { .. } => None,
         }
@@ -277,7 +286,8 @@ impl Change {
         match self {
             Self::Rename { title, .. } => format!("Renamed to {title}"),
             Self::Add { .. } if did.missing > 0 => {
-                let (gone, there) = (did.missing, asked.saturating_sub(n + did.missing));
+                let gone = did.missing as usize;
+                let there = asked.saturating_sub(n + gone);
                 let left = "no longer in your library";
                 if asked == 1 {
                     return format!("That photo is {left}");
@@ -336,6 +346,10 @@ impl Change {
         match (answer, self) {
             (Answer::Refused, Self::Delete { .. }) => "Nothing was deleted".into(),
             (Answer::Refused, _) => "Nothing was changed".into(),
+            // It has had more than one name by now.
+            (Answer::Cant(Cant::Changed), Self::Rename { .. }) => {
+                "That album has changed since, so it was left alone".into()
+            }
             (Answer::Cant(why), _) => why.text().into(),
             (Answer::NotAllowed, Self::Favorite { .. } | Self::Turn { .. }) => {
                 "Photos can't change that one".into()
