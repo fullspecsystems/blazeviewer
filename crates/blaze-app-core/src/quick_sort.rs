@@ -349,6 +349,10 @@ const SIDECAR_EXTS: &[&str] = &[
     "xmp", "txt", "json", "yaml", "yml", "aae", "thm", "pp3", "dop", "on1", "arp",
 ];
 
+/// What goes with a song: its lyrics, and the tracks of a CD that's one file. Not when another song
+/// has the same name, since it's just as much that one's. An album's other files stay.
+const SONG_EXTS: &[&str] = &["lrc", "cue"];
+
 /// Which prefix of the companion's name the image owns. Both conventions exist in the wild,
 /// and they must be *renamed differently* when the image collides in the destination — which
 /// is why the form is carried rather than re-derived.
@@ -423,6 +427,7 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
     // Only a still can own a `.mov`: `movie.mkv` + `movie.mov` are two films, and `trip.zip` has
     // nothing to do with `trip.mov`.
     let is_photo = is_photo_name(image_name);
+    let is_song = is_song_name(image_name);
     // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
     // companion named after the stem alone.
     let rivals: Vec<&str> = siblings
@@ -435,6 +440,8 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         let mine = claim(image_name, ext);
         rivals.iter().any(|rival| claim(rival, ext) > mine)
     };
+    let shared = is_song && rivals.iter().any(|rival| is_song_name(rival));
+    let is_wavpack = lower_name.ends_with(".wv");
 
     // On a disk where `A` and `a` are two files, a companion belongs to the picture spelled the
     // way it is, if there is one.
@@ -469,7 +476,7 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
             .strip_prefix(&lower_name)
             .and_then(|t| t.strip_prefix('.'))
         {
-            if SIDECAR_EXTS.contains(&tail) {
+            if SIDECAR_EXTS.contains(&tail) || is_song && SONG_EXTS.contains(&tail) {
                 out.push(SidecarCandidate {
                     name: sib.clone(),
                     form: SidecarForm::FullName,
@@ -490,6 +497,9 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         let ext = tail.rsplit('.').next().unwrap_or("");
         let is_sidecar = SIDECAR_EXTS.contains(&ext) && tail.matches('.').count() == 1;
         let is_motion = is_photo && MOTION_EXTS.contains(&ext) && tail.matches('.').count() == 1;
+        // The other half of a WavPack hybrid file is nothing without this one.
+        let is_songs = tail.matches('.').count() == 1
+            && (is_song && !shared && SONG_EXTS.contains(&ext) || is_wavpack && ext == "wvc");
         // Subtitles last, and delegated: `sidecar::parse_sidecar` already owns the
         // exact-or-dot-separated stem rule and the language/flag token grammar, so
         // `movie.en.forced.srt` matches without this module learning what "forced" means.
@@ -497,7 +507,7 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         if (is_sidecar || is_motion) && better_owner(ext) {
             continue; // it goes when its own picture goes
         }
-        if is_sidecar || is_motion || is_subtitle {
+        if is_sidecar || is_motion || is_songs || is_subtitle {
             out.push(SidecarCandidate {
                 name: sib.clone(),
                 form: SidecarForm::Stem,
@@ -546,6 +556,11 @@ fn is_photo_name(name: &str) -> bool {
         Some(LibraryItemKind::Image)
     ) && !blaze_decode::pdf::is_pdf(name)
         && !blaze_decode::is_drawn_to_fit(split_name(name).1.trim_start_matches('.'))
+}
+
+fn is_song_name(name: &str) -> bool {
+    let (_, ext) = split_name(name);
+    crate::audio::AudioContainer::from_extension(ext.trim_start_matches('.')).is_some()
 }
 
 // ── The I/O ───────────────────────────────────────────────────────────────────────────────
@@ -1670,6 +1685,36 @@ mod tests {
                 "{want} missing from {out:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_songs_files_go_with_it() {
+        let folder = [
+            "01 Song.flac",
+            "01 Song.lrc",
+            "Album.cue",
+            "Album.log",
+            "Album.wv",
+            "Album.wv.cue",
+            "Album.wvc",
+            "cover.jpg",
+            "both.mp3",
+            "both.FLAC",
+            "both.lrc",
+            "both.flac.cue",
+            "film.mkv",
+            "film.cue",
+        ];
+        assert_eq!(found("01 Song.flac", &folder), ["01 Song.lrc"]);
+        assert_eq!(
+            found("Album.wv", &folder),
+            ["Album.cue", "Album.wv.cue", "Album.wvc"]
+        );
+        // The lyrics are just as much the other one's.
+        assert!(found("both.mp3", &folder).is_empty());
+        assert_eq!(found("both.FLAC", &folder), ["both.flac.cue"]);
+        assert!(found("film.mkv", &folder).is_empty());
+        assert!(found("cover.jpg", &folder).is_empty());
     }
 
     /// The sequel's subtitles are not this film's (the dot-boundary rule).

@@ -1050,6 +1050,11 @@ the output isn't.
   lead-in but leaves the time, a constant 7 to 25 ms); everything is counted in samples; songs start
   100 ms early, an Ogg a page and Musepack SV8 three packets; Shorten can't seek and starts over. The
   first three hold for films, too.
+- **What goes along in Quick Sort** (§1.1.5; `companions_in`): a same-name `.lrc`, a WavPack hybrid's
+  `.wvc`, and, since cue sheets work, the same-name `.cue` of a CD in one file. Not the `.lrc` or `.cue`
+  that two songs share. Collisions, failures and Undo are what photos and films have. **Delete** takes
+  only the file on screen, as it does with a photo's `.xmp` or a film's subtitles. That's a change from
+  §1.1.5: deleting files nobody was told about is worse than one left over.
 - **Several songs in one Ogg file** (§8.3; `blaze-decode/src/ffmpeg/ogg_links.rs`): `AudioInput::part` makes
   a stretch of a file look like a file of its own. The first and last page say whether there's more than
   one song, and halving finds where each begins. They become chapters with their titles (and artists, when
