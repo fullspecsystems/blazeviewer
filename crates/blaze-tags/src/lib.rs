@@ -12,6 +12,7 @@ use std::io;
 
 mod ape;
 mod asf;
+mod avi;
 mod id3;
 mod matroska;
 mod mp4;
@@ -287,6 +288,7 @@ fn the_rest(cur: &mut Cur, start: u64, id3: &mut Tags, out: &mut Tags) -> Res<()
         Format::Dsf => wide::read_dsf(cur, start, out),
         Format::Dff => wide::read_dff(cur, start, out),
         Format::Caf => wide::read_caf(cur, start, out),
+        Format::Avi => riff::read(cur, start, false, out),
         Format::OtherRiff => Ok(()),
     }
 }

@@ -81,7 +81,7 @@ pub fn read(cur: &mut Cur, start: u64, out: &mut Tags) -> Res<()> {
         _ => Ok(()),
     });
     if let Some(n) = old.filter(|_| out.get(Field::Track).next().is_none()) {
-        out.add(Field::Track, &(n + 1).to_string());
+        out.add(Field::Track, &n.saturating_add(1).to_string());
     }
     result
 }

@@ -3,7 +3,7 @@
 //! FFmpeg allocates a tag's claimed size before it reads it. So the parts that can be large are shown
 //! to it as something it skips. Nothing moves: a hidden part keeps its place and its length, so every
 //! position in the file stays right. Checked against FFmpeg 8.1's demuxers.
-use crate::{ape, asf, id3, matroska, mp4, riff, vorbis, wide, Cur, ReadAt, Refused, Res};
+use crate::{ape, asf, avi, id3, matroska, mp4, riff, vorbis, wide, Cur, ReadAt, Refused, Res};
 
 /// What the content is, whatever the name says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +21,8 @@ pub enum Format {
     Dsf,
     Dff,
     Caf,
-    /// Such as AVI.
+    Avi,
+    /// Such as WebP.
     OtherRiff,
 }
 
@@ -102,6 +103,7 @@ pub fn view(src: &mut dyn ReadAt) -> Result<View, Refused> {
         Format::Dsf => wide::hide_in_dsf(cur, start, &mut v)?,
         Format::Dff => wide::hide_in_dff(cur, start, &mut v)?,
         Format::Caf => wide::hide_in_caf(cur, start, &mut v)?,
+        Format::Avi => avi::hide(cur, start, &mut v)?,
         Format::Ogg | Format::OtherRiff => {}
     }
     v.patches.sort_by_key(|p| p.at);
@@ -121,6 +123,8 @@ pub fn format_at(cur: &mut Cur, at: u64) -> Res<Format> {
         | [b'B', b'W', b'6', b'4', ..] => {
             if &head[8..12] == b"WAVE" {
                 Format::Wav
+            } else if &head[..4] == b"RIFF" && &head[8..12] == b"AVI " {
+                Format::Avi
             } else {
                 Format::OtherRiff
             }

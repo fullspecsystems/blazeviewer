@@ -1196,3 +1196,73 @@ fn corpus() {
     println!("{checked} files compared");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// FFmpeg sees the header it needs. Texts, names and what's too large look like an index, which it
+/// skips, and behind the film like nothing.
+#[test]
+fn avi() {
+    let chunk = |id: &[u8; 4], body: &[u8]| {
+        let pad = vec![0; body.len() & 1];
+        [&id[..], &(body.len() as u32).to_le_bytes(), body, &pad].concat()
+    };
+    let list =
+        |id: &[u8; 4], parts: &[Vec<u8>]| chunk(b"LIST", &[&id[..], &parts.concat()].concat());
+    let strh = |kind: &[u8; 4]| chunk(b"strh", &[&kind[..], &[0; 44]].concat());
+    let info = || {
+        list(
+            b"INFO",
+            &[chunk(b"INAM", b"City Lights\0"), chunk(b"IART", b"Band")],
+        )
+    };
+    let film = |strl: &[Vec<u8>], more: &[Vec<u8>]| {
+        let header = list(b"hdrl", &[chunk(b"avih", &[0; 56]), list(b"strl", strl)]);
+        let movi = list(b"movi", &[chunk(b"00wb", &audio())]);
+        let parts = [&[header], more, &[movi, chunk(b"idx1", &[0; 32]), info()]]
+            .concat()
+            .concat();
+        [
+            &b"RIFF"[..],
+            &(parts.len() as u32 + 4).to_le_bytes(),
+            b"AVI ",
+            &parts,
+        ]
+        .concat()
+    };
+    let strl = [
+        strh(b"auds"),
+        chunk(b"strf", &[0; 18]),
+        chunk(b"strn", b"A name\0"),
+    ];
+    let file = film(&strl, &[info(), chunk(b"JUNK", &vec![0; 1_200_000])]);
+    let t = tags(&mut &file[..]);
+    assert_eq!(t.get(Field::Title).next().unwrap(), "City Lights");
+    let seen = shown(&file).unwrap();
+    let find = |all: &[u8], id: &[u8]| {
+        let at = all.windows(id.len()).enumerate().filter(|(_, w)| *w == id);
+        at.map(|(i, _)| i).collect::<Vec<_>>()
+    };
+    for id in [&b"strn"[..], b"JUNK\x80"] {
+        let at = find(&file, id)[0];
+        assert_eq!(seen[at..at + 4], *b"idx1");
+    }
+    let texts = find(&file, b"INFO");
+    assert_eq!(seen[texts[0] - 8..][..4], *b"idx1");
+    assert_eq!(seen[texts[1] - 8..][..4], *b"JUNK");
+    let changed = (0..file.len()).filter(|&i| seen[i] != file[i]).count();
+    assert!(changed <= 16, "{changed} bytes: only the names of the four");
+    for id in [&b"avih"[..], b"strh", b"strf", b"movi"] {
+        assert_eq!(find(&file, id), find(&seen, id));
+    }
+
+    for bad in [
+        vec![strh(b"iavs")],
+        vec![chunk(b"strh", b"auds"), chunk(b"strf", &[0; 18])],
+        vec![strh(b"auds"), chunk(b"strf", &vec![0; 1_200_000])],
+    ] {
+        assert!(shown(&film(&bad, &[])).is_err());
+    }
+    for end in 0..2000 {
+        let _ = shown(&file[..end]);
+        tags(&mut &file[..end]);
+    }
+}
