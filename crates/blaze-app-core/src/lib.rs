@@ -161,6 +161,8 @@ pub mod video;
 pub mod video_native;
 pub mod video_session;
 pub mod walk;
+/// How loud a song is over its length (task #179).
+pub mod waveform;
 
 pub use action::{Action, ActionKind};
 pub use app_core::{

@@ -523,6 +523,16 @@ ReplayGain), *Chapters* (with times), *Lyrics*, *Pictures* (types found), *File*
 **Cost.** On a local disk, decoding is the cost (§7.1): about 2 s an hour for MP3, FLAC or AAC on
 Gremlin, 52 s an hour for APE Insane.
 
+**Built so far** (Rowan, 2026-12-25): `blaze-app-core/src/waveform.rs`, without a worker yet.
+`Waveform::add` takes samples as they're decoded and keeps at most 4,096 bins (64 KB) of peak and
+level. Each two become one when they run out, so the song's length needn't be known, and there is
+nothing to rebin when it turns out different. That replaces the 2,048 columns per channel below: the
+approved mockup shows one shape for all channels. An hour of samples takes 0.25 s in a dev build, on
+top of decoding. `bars` gives the bars for any width, `Bar::height` how high each is drawn, and
+`place` where it all goes (as in the mockup, by the window alone).
+**The shells draw it** (SwiftUI and egui) from those heights, as they draw the info line: the accent
+colour, both themes and the panel over the artwork are theirs already, and it needs no GPU layer.
+
 **Rules.**
 - Its own low-priority worker, never the display decode workers (`decode_pool.rs:24`), with
   read-ahead off.
