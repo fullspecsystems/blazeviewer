@@ -1063,8 +1063,8 @@ the output isn't.
   it does. The shells only draw it. No "Cover only" and no menu yet: JD decided between two.
 - **Holding → through songs** (§13.6; macOS 15 VM, release build, 60 Hz, 1,500 files on the local disk,
   12 s, two runs each): 625 and 624 songs with covers, chapters and cards of eight formats against 434
-  and 431 JPEGs of 12 MP. Present p95 0.28 against 0.55 ms, p99 0.49 against 0.88 ms. Not yet over SMB,
-  with the strip open, or on Windows.
+  and 431 JPEGs of 12 MP. Present p95 0.28 against 0.55 ms, p99 0.49 against 0.88 ms. With the
+  strip open, 602 songs both times against 389 and 396 photos. Not yet over SMB or on Windows.
 - **Linux, in the desktop container**: P is heard at the sound server at the file's own level, the stream
   is closed after the end, and P replays. While paused it stays open and silent: `libpulse-simple` can't
   cork. The card, the waveform and the spectrogram look as on the Mac.
@@ -1102,6 +1102,12 @@ photos, in Thumbnails and with 8, 9, 0 and zoom; the tags in Details; no loading
 
 **Ember's, on Windows and Linux:** the menu entry, the Settings row, the music mark, the badge and
 the pickers.
+
+**macOS's names for the file types**, asked on a clean macOS 15 (IINA and others declare more). It knows
+mp3, mp2, m4a, m4b, m4r, aac, adts, flac, wav, wave, bwf, w64, aif, aiff, aifc, caf, au, snd, wma, ac3,
+eac3, ec3 and amr. It doesn't know mpa, ogg, oga, opus, rf64, voc, ape, mpc, mp+, wv, tta, tak, shn, dsf,
+dff, mka, weba, dts, dtshd, thd, mlp, awb and gsm, so Blaze has to declare those. `.spx` is a System
+Information report on a Mac: open it, but don't register for it.
 
 **When audio is switched on for everyone** (so nobody sees half of it before): remove
 `BLAZE_AUDIO`; add `Action::ShowAudio` to `EDITOR_GROUPS` (`keymap.rs`); the file types in
@@ -1343,3 +1349,6 @@ measurements, §12's missing fixtures.
   which 8 workers reach either way.
 - **Text and Describe** read a song's cover. Without one they say "This track doesn't have a cover."
   They used to read the card that stands in for it.
+- **Fuzzed again** with the MP4 pictures in the seeds, 114 million files over 27 minutes: nothing found.
+- **The Mac player goes on after the output changes** (`reprimeAudio`), code it has from films. Nobody has
+  tried it with a song: plug headphones in while one plays.
