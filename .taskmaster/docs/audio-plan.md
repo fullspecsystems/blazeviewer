@@ -1109,16 +1109,11 @@ eac3, ec3 and amr. It doesn't know mpa, ogg, oga, opus, rf64, voc, ape, mpc, mp+
 dff, mka, weba, dts, dtshd, thd, mlp, awb and gsm, so Blaze has to declare those. `.spx` is a System
 Information report on a Mac: open it, but don't register for it.
 
-**The switch-on is ready** as one commit on the local branch `audio-on` on Rowan's Mac: on unless
-`BLAZE_AUDIO=0`, the Shortcuts row, the file types on all three systems, the changelog and the website
-handoff. Tried on the macOS 15 test Mac: Blaze is offered for every type but `.spx`, and Music, Books and
-QuickTime Player stay the default for theirs. Where nothing else opens a type (FLAC, Ogg, WMA on a new Mac),
-macOS picks Blaze. It waits for JD to listen and say so. Windows' registration is untested.
-
-**When audio is switched on for everyone** (so nobody sees half of it before): remove
-`BLAZE_AUDIO`; add `Action::ShowAudio` to `EDITOR_GROUPS` (`keymap.rs`); the file types in
-`packaging/macos/Info-swift-host.plist` and Windows' and Linux's registrations; the changelog, the
-website handoff and Help.
+**Audio is on for everyone** since 2026-12-25, as JD decided, with tracker modules. `BLAZE_AUDIO=0` is as
+if there were none, to compare with. On the macOS 15 test Mac Blaze is offered for every type but `.spx`, and
+Music, Books and QuickTime Player stay the default for theirs. Where nothing else opens a type (FLAC, Ogg, WMA
+on a new Mac), macOS picks Blaze. On Windows (Ember, a throwaway copy on x64) all 53 types are offered, no
+default changes, and unregistering leaves nothing behind.
 
 ### Rowan · 2026-12-25 · `blaze-tags`, and who does what (Mac)
 
