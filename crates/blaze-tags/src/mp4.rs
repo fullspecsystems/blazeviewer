@@ -25,6 +25,9 @@ pub fn atom(cur: &mut Cur, at: u64, end: u64) -> Res<Option<Atom>> {
         1 => {
             size = u64::from_be_bytes(cur.get(body)?);
             body += 8;
+            if body > end {
+                return Err(Refused::Malformed("an MP4 box ends inside its own header"));
+            }
         }
         _ => {}
     }

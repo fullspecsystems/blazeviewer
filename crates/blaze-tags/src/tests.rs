@@ -784,6 +784,23 @@ fn matroska_tags() {
     }
 }
 
+/// Found by the fuzzer: the wide size of a box, with its end before that.
+#[test]
+fn an_mp4_box_smaller_than_its_wide_header() {
+    let ftyp = [&[0, 0, 0, 16][..], b"ftypM4A ", &[0; 4]].concat();
+    let moov = [
+        &[0, 0, 0, 20][..],
+        b"moov",
+        &[0, 0, 0, 1],
+        b"udta",
+        &[0, 0x61, 0x9E, 0x93],
+    ]
+    .concat();
+    let file = [ftyp, moov, vec![0; 100]].concat();
+    assert!(matches!(shown(&file), Err(Refused::Malformed(_))));
+    assert!(tags(&mut &file[..]).stopped.is_some());
+}
+
 /// The reader's own reason comes back as it was, so a cancelled job isn't a damaged file.
 #[test]
 fn a_failing_reader_isnt_a_bad_file() {
