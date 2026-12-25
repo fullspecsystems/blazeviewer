@@ -30,6 +30,18 @@ the published manual. Use the Git history of this file for earlier releases.
   gray before macOS 26 and in a background window.
 - Screenshots affected: Settings ▸ General, and any of the toolbar with a slideshow running.
 
+**Unreleased · Rowan · Why Apple's on-device model isn't ready (Mac only)**
+
+- Settings ▸ AI and the Describe panel used to say "still downloading" whenever macOS said "not ready". Now they say that this Mac
+  can run the model, and what's in the way:
+  - "Siri is set to English (United States) and your Mac to English (Canada), and Apple Intelligence needs them to match. Change
+    Siri's language in System Settings ▸ Siri."
+  - A Mac language that the model doesn't know is named.
+  - Otherwise macOS may still be downloading it, and System Settings ▸ Siri shows if something's missing.
+- Worth a line in the guide on setting up a vision model: **Siri and the Mac need the same language, region included**. English (Canada)
+  and English (United States) don't match. Apple's requirements: support.apple.com/121115.
+- No screenshots affected.
+
 **Unreleased · Rowan · Describe and Ask in the Photos library (Mac only)**
 
 - **D** and **Ask About Image** work on the library's photos and videos, with the settings in Settings ▸ AI. With Apple's

@@ -38,7 +38,11 @@ final class OnDeviceDescriber: NSObject {
         case .unavailable(.appleIntelligenceNotEnabled):
             return "Turn on Apple Intelligence in System Settings to use Apple's on-device model."
         case .unavailable(.modelNotReady):
-            return "Apple's on-device model is still downloading. Try again in a little while."
+            var why = OnDeviceReadiness.now()
+            if let language = why.macLanguage {
+                why.languageIsSupported = model.supportsLocale(Locale(identifier: language))
+            }
+            return why.message
         case .unavailable:
             return "Apple's on-device model isn't available right now."
         }
