@@ -119,6 +119,8 @@ impl AppCore {
                 item,
                 to,
                 cancel: Arc::clone(cancel),
+                since: Instant::now(),
+                progress: 0,
             });
         }
         Some(Arrival {

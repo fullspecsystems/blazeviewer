@@ -156,6 +156,9 @@ impl AppCore {
         let describer = match self.describer_from_settings(&cancel) {
             Ok(describer) => describer,
             Err(why) => {
+                if perf_on() {
+                    eprintln!("[perf] describe: asked, and there's no model to ask");
+                }
                 self.descriptions.insert(item, Err(why));
                 self.frame_capture.described.insert(item, key);
                 return;
@@ -170,9 +173,10 @@ impl AppCore {
         let (source, at) = self.deck_to_read(item);
         let (tx, rx) = std::sync::mpsc::channel();
         let worker_cancel = cancel.clone();
+        let clock = perf_on().then(Instant::now);
         std::thread::spawn(move || {
             let (describer, cancel) = (describer.as_ref(), &worker_cancel);
-            let _ = tx.send(match coming {
+            let answer = match coming {
                 Some(picture) => {
                     crate::describe::describe_arrival(&picture, rot, &prompt, describer, cancel)
                 }
@@ -180,7 +184,18 @@ impl AppCore {
                     let deck = source.as_ref();
                     crate::describe::describe_job(deck, at, &frame, rot, &prompt, describer, cancel)
                 }
-            });
+            };
+            // Times only: what's in the photo is nobody's business.
+            if let Some(clock) = clock {
+                let ms = clock.elapsed().as_millis();
+                let what = match (&answer, cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+                    (_, true) => "called off",
+                    (Ok(_), _) => "an answer",
+                    (Err(_), _) => "no answer",
+                };
+                eprintln!("[perf] describe: {what} after {ms} ms");
+            }
+            let _ = tx.send(answer);
         });
         self.describe_scan = Some(crate::describe::DescribeScan {
             gen,

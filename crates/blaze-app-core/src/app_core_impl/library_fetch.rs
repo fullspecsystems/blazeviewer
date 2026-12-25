@@ -89,6 +89,10 @@ impl AppCore {
             let (img, size) = match event {
                 Event::Progress => {
                     lib.alive(token, now);
+                    let wanted = lib.picture_wanted.as_mut();
+                    if let Some(w) = wanted.filter(|w| w.item == item) {
+                        w.progress += 1;
+                    }
                     continue;
                 }
                 Event::Rough(img) => (img, Size::Rough),

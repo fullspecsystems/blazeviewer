@@ -108,6 +108,9 @@ pub(crate) struct PictureWanted {
     pub to: Sender<Arrived>,
     /// Set once nobody waits for the description any more.
     pub cancel: Arc<AtomicBool>,
+    pub since: Instant,
+    /// How often the library has said that it's downloading.
+    pub progress: usize,
 }
 
 /// What a request is for.
@@ -605,6 +608,14 @@ impl LibraryFetch {
     /// Give a description what it waits for.
     pub(crate) fn hand_over(&mut self, item: usize, arrived: impl FnOnce() -> Arrived) {
         if let Some(wanted) = self.picture_wanted.take_if(|w| w.item == item) {
+            if crate::perf::env_enabled() {
+                let ms = wanted.since.elapsed().as_millis();
+                let how = match wanted.progress {
+                    0 => "without a word of a download".into(),
+                    n => format!("with {n} words of a download"),
+                };
+                eprintln!("[perf] describe: the library's picture after {ms} ms, {how}");
+            }
             let _ = wanted.to.send(arrived());
         }
     }
