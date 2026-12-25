@@ -7,6 +7,26 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-24
+
+### Highlights
+
+**Your Apple Photos library, on the Mac.** Browse it at Blaze's speed, with your
+albums, Live Photos, videos and the photos in iCloud. Add to albums, mark
+favorites, rotate and delete, all from the keyboard.
+
+**Select photos and handle them together.** Press V, or click the circle on a
+thumbnail. Then move, copy or delete them all at once.
+
+**Slideshows that play.** Your videos, Live Photos and animations can play as
+part of the show.
+
+**Dates while moving fast.** Race through years of photos and see when each one
+was taken.
+
+**Refresh.** Files that were added or changed show up with F5, or
+Option-Command-R on a Mac.
+
 ### Added
 
 - **Your Apple Photos library, on the Mac.** Choose File > Open Photos Library (Option-Command-O) to
@@ -109,7 +129,6 @@ with any pre-release suffix carried only by the tag.
   Photos Library, shows its internal copies or asks for access to all your photos. The library
   gets a card of its own, and nothing in Blaze can move, change or delete a file inside one. On the
   Mac, the card says how to open your library. Windows and Linux can't open one yet.
-- In a photo library, the Thumbnails panel scrolls to the photo you're on when you go back to an album.
 - Tab hides the Thumbnails panel when it's the only panel open, and brings it back.
 - A PNG or WebP that's marked as animated but has only one frame no longer shows a Play hint.
 - On the Mac, the slideshow time in the toolbar counts along while you hold [ or ].
@@ -2514,7 +2533,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.7.0...v0.8.0
