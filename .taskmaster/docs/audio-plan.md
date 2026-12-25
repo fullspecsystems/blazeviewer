@@ -1061,6 +1061,13 @@ the output isn't.
   room. It's made in the waveform's pass (`Maker`), and changing the setting reads the song again. The
   picture and its colours come from the core (`AppCore::spectrogram`), with a number that changes when
   it does. The shells only draw it. No "Cover only" and no menu yet: JD decided between two.
+- **Holding → through songs** (§13.6; macOS 15 VM, release build, 60 Hz, 1,500 files on the local disk,
+  12 s, two runs each): 625 and 624 songs with covers, chapters and cards of eight formats against 434
+  and 431 JPEGs of 12 MP. Present p95 0.28 against 0.55 ms, p99 0.49 against 0.88 ms. Not yet over SMB,
+  with the strip open, or on Windows.
+- **Linux, in the desktop container**: P is heard at the sound server at the file's own level, the stream
+  is closed after the end, and P replays. While paused it stays open and silent: `libpulse-simple` can't
+  cork. The card, the waveform and the spectrogram look as on the Mac.
 - **Several songs in one Ogg file** (§8.3; `blaze-decode/src/ffmpeg/ogg_links.rs`): `AudioInput::part` makes
   a stretch of a file look like a file of its own. The first and last page say whether there's more than
   one song, and halving finds where each begins. They become chapters with their titles (and artists, when
