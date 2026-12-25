@@ -13,7 +13,7 @@ use std::time::Duration;
 use blaze_decode::audio_input::AudioFacts;
 use blaze_decode::{decode_cover, DecodeError, DecodedImage, FitBox};
 use blaze_hud::hud::Hud;
-use blaze_tags::{Field, ReadAt, Refused, Tags};
+use blaze_tags::{Field, Picture, ReadAt, Refused, Tags};
 
 use crate::metered::{Budget, Stop};
 use crate::song_file::SongFile;
@@ -126,7 +126,7 @@ pub fn still(
     }
 }
 
-/// Its cover, or its folder's, and its tags.
+/// Its cover, its folder's, or a podcast's first picture, and its tags.
 fn cover_of(
     src: &mut dyn ReadAt,
     path: Option<&Path>,
@@ -134,15 +134,17 @@ fn cover_of(
 ) -> (Option<DecodedImage>, Tags, Option<Refused>) {
     let mut tags = blaze_tags::tags(src);
     let mut stopped = tags.stopped.take();
-    let mut image = None;
-    if let Some(cover) = tags.cover() {
-        match cover.load(src, MAX_COVER) {
-            Ok(bytes) => image = decode_cover(&bytes, fit).ok(),
-            Err(why @ Refused::Source(_)) => stopped = Some(why),
-            Err(_) => {}
+    let mut load = |picture: Option<&Picture>| match picture?.load(src, MAX_COVER) {
+        Ok(bytes) => decode_cover(&bytes, fit).ok(),
+        Err(why @ Refused::Source(_)) => {
+            stopped = Some(why);
+            None
         }
-    }
+        Err(_) => None,
+    };
+    let image = load(tags.cover());
     let image = image.or_else(|| beside(path?.parent()?, fit));
+    let image = image.or_else(|| load(tags.chapters.iter().find_map(|c| c.picture.as_ref())));
     (image, tags, stopped)
 }
 

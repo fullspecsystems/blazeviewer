@@ -1,5 +1,5 @@
 //! MP4's boxes: the tags iTunes writes, and the walk that `view` needs.
-use crate::{id3, text, Cur, Field, Refused, Res, Tags};
+use crate::{id3, text, Bytes, Chapter, Cur, Field, Picture, Refused, Res, Tags, MAX_CHAPTERS};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Atom {
@@ -80,7 +80,153 @@ pub fn meta_skip(cur: &mut Cur, meta: &Atom) -> Res<u64> {
 
 pub fn read(cur: &mut Cur, start: u64, out: &mut Tags) -> Res<()> {
     let moov = moov(cur, start)?;
-    let Some(udta) = child(cur, &moov, 0, b"udta")? else {
+    let result = itunes(cur, &moov, out);
+    pictures(cur, &moov, out)?;
+    result
+}
+
+/// The way down through several boxes.
+fn within(cur: &mut Cur, of: &Atom, path: &[&[u8; 4]]) -> Res<Option<Atom>> {
+    let mut here = *of;
+    for kind in path {
+        match child(cur, &here, 0, kind)? {
+            Some(b) => here = b,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(here))
+}
+
+/// A podcast's pictures: a film track that the sound names as its chapters. The titles are in a text
+/// track, which FFmpeg reads.
+fn pictures(cur: &mut Cur, moov: &Atom, out: &mut Tags) -> Res<()> {
+    let (mut films, mut named) = (vec![], vec![]);
+    let mut at = moov.body;
+    while let Some(trak) = atom(cur, at, moov.end)? {
+        at = trak.end;
+        if &trak.kind != b"trak" {
+            continue;
+        }
+        let Some(hdlr) = within(cur, &trak, &[b"mdia", b"hdlr"])? else {
+            continue;
+        };
+        match &cur.get(hdlr.body + 8)? {
+            b"soun" => {
+                let chap = within(cur, &trak, &[b"tref", b"chap"])?;
+                let ids = chap.map_or(0..0, |c| c.body..c.end.min(c.body + 64));
+                for id in ids.step_by(4) {
+                    named.push(cur.u32(id)?);
+                }
+            }
+            b"vide" => {
+                if let Some(tkhd) = child(cur, &trak, 0, b"tkhd")? {
+                    let [version] = cur.get(tkhd.body)?;
+                    let id = cur.u32(tkhd.body + if version == 1 { 20 } else { 12 })?;
+                    films.push((id, trak));
+                }
+            }
+            _ => {}
+        }
+    }
+    match films.iter().find(|(id, _)| named.contains(id)) {
+        Some((_, film)) if out.chapters.is_empty() => samples(cur, film, out),
+        _ => Ok(()),
+    }
+}
+
+/// When each picture is shown, and where in the file it is.
+fn samples(cur: &mut Cur, trak: &Atom, out: &mut Tags) -> Res<()> {
+    let Some(mdhd) = within(cur, trak, &[b"mdia", b"mdhd"])? else {
+        return Ok(());
+    };
+    let [version] = cur.get(mdhd.body)?;
+    let scale = u64::from(cur.u32(mdhd.body + if version == 1 { 20 } else { 12 })?).max(1);
+    let Some(stbl) = within(cur, trak, &[b"mdia", b"minf", b"stbl"])? else {
+        return Ok(());
+    };
+    let table = |cur: &mut Cur, kind| child(cur, &stbl, 0, kind);
+    let (stsd, stts) = (table(cur, b"stsd")?, table(cur, b"stts")?);
+    let (stsz, stsc) = (table(cur, b"stsz")?, table(cur, b"stsc")?);
+    let (stco, co64) = (table(cur, b"stco")?, table(cur, b"co64")?);
+    let (Some(stsd), Some(stts), Some(stsz), Some(stsc)) = (stsd, stts, stsz, stsc) else {
+        return Ok(());
+    };
+    let (Some(chunks), wide) = (co64.or(stco), co64.is_some()) else {
+        return Ok(());
+    };
+    // Apple's encoder writes `mjpg`. A film's pictures need the ones before them.
+    let whole = [b"jpeg", b"mjpg", b"png ", b"mp4v"];
+    if !whole.contains(&&cur.get(stsd.body + 12)?) {
+        return Ok(());
+    }
+
+    let count = (cur.u32(stsz.body + 8)? as usize).min(MAX_CHAPTERS);
+    let same = cur.u32(stsz.body + 4)?;
+    let mut sizes = Vec::with_capacity(count);
+    for i in 0..count as u64 {
+        let size = if same > 0 {
+            same
+        } else {
+            cur.u32(stsz.body + 12 + 4 * i)?
+        };
+        sizes.push(u64::from(size));
+    }
+    let mut places = Vec::with_capacity(count);
+    let (runs, all) = (cur.u32(stsc.body + 4)?, cur.u32(chunks.body + 4)?);
+    let (mut run, mut chunk, mut each) = (0, 0, 0);
+    while places.len() < count && chunk < all {
+        cur.step()?;
+        // From this chunk on, so many are in each. Chunks count from 1.
+        while run < runs && cur.u32(stsc.body + 8 + 12 * u64::from(run))? <= chunk + 1 {
+            each = cur.u32(stsc.body + 12 + 12 * u64::from(run))?;
+            run += 1;
+        }
+        let mut at = if wide {
+            u64::from_be_bytes(cur.get(chunks.body + 8 + 8 * u64::from(chunk))?)
+        } else {
+            cur.u32(chunks.body + 8 + 4 * u64::from(chunk))?.into()
+        };
+        for _ in 0..each {
+            let Some(size) = sizes.get(places.len()) else {
+                break;
+            };
+            places.push((at, *size));
+            at = at.saturating_add(*size);
+        }
+        chunk += 1;
+    }
+
+    let (mut left, mut lasts, mut entry, mut time) = (0, 0, 0, 0_u64);
+    let entries = u64::from(cur.u32(stts.body + 4)?);
+    for (at, size) in places {
+        while left == 0 {
+            if entry == entries {
+                return Ok(());
+            }
+            cur.step()?;
+            left = cur.u32(stts.body + 8 + 8 * entry)?;
+            lasts = cur.u32(stts.body + 12 + 8 * entry)?.into();
+            entry += 1;
+        }
+        left -= 1;
+        let start = time;
+        time += lasts;
+        // An empty one is a time without a picture.
+        if size > 8 && at.checked_add(size).is_some_and(|end| end <= cur.len) {
+            let bytes: Bytes = cur.stretch(at, size)?;
+            out.chapters.push(Chapter {
+                start_ms: start * 1000 / scale,
+                end_ms: Some(time * 1000 / scale),
+                title: None,
+                picture: Some(Picture { kind: 0, bytes }),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn itunes(cur: &mut Cur, moov: &Atom, out: &mut Tags) -> Res<()> {
+    let Some(udta) = child(cur, moov, 0, b"udta")? else {
         return Ok(());
     };
     let Some(meta) = child(cur, &udta, 0, b"meta")? else {

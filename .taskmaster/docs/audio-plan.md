@@ -1055,7 +1055,9 @@ the output isn't.
   go to sleep. True for films with FFmpeg's sound, too.
 - **Homebrew's FFmpeg 9** decodes `tags/m4a_itunes_full.m4a` 64 samples shorter than the manifest's
   range. The pinned 8.1.4 doesn't. Look at it before moving the pin.
-- **Not yet:** chapter pictures in an MP4's video track.
+- **Chapter pictures in an MP4's film track** (`blaze-tags/src/mp4.rs`, `pictures`): the track that the
+  sound's `tref`/`chap` names, if it holds JPEGs or PNGs. A picture goes by the playing position, so a
+  podcast can have several in one chapter. A file without a cover shows its first chapter picture.
 - The test Mac runs with `--mute`: Parallels plays its sound on the host's speakers otherwise.
 
 ### Rowan · 2026-12-25 · songs show up in the app (Mac and shared code)

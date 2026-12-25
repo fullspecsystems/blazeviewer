@@ -1,4 +1,5 @@
 //! What the Details panel says about an audio file (task #179), as in the approved mockup.
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,8 +21,9 @@ pub struct Track {
     /// `None` when the decoder couldn't open it.
     pub facts: Option<AudioFacts>,
     pub chapters: Arc<[Chapter]>,
-    /// The starts of those with a picture of their own.
-    pub pictured: Arc<[Duration]>,
+    /// When there's a picture in place of the cover, by its start. Most belong to a chapter, but a
+    /// podcast can have several in one.
+    pub pictured: Arc<[Range<Duration>]>,
     /// Which reading this is, for the chapter menu.
     pub generation: u64,
 }
@@ -35,16 +37,27 @@ impl Track {
         beside: impl FnOnce() -> Vec<Chapter>,
         generation: u64,
     ) -> Self {
-        let own = tags.chapters.iter().filter(|c| c.picture.is_some());
         let chapters = marks(tags, facts.as_ref(), beside);
         Track {
             rows: rows(tags, Some(shown), &chapters),
             chapters: chapters.into(),
-            pictured: own.map(|c| Duration::from_millis(c.start_ms)).collect(),
+            pictured: pictured(tags),
             facts,
             generation,
         }
     }
+}
+
+fn pictured(tags: &Tags) -> Arc<[Range<Duration>]> {
+    let all = tags.chapters.iter().enumerate();
+    let own = all.filter(|(_, c)| c.picture.is_some());
+    let time = |(i, c): (usize, &blaze_tags::Chapter)| {
+        let next = tags.chapters.get(i + 1).map(|n| n.start_ms);
+        let end = c.end_ms.filter(|&end| end > c.start_ms).or(next);
+        let end = end.map_or(Duration::MAX, Duration::from_millis);
+        Duration::from_millis(c.start_ms)..end
+    };
+    own.map(time).collect()
 }
 
 /// Its chapters: the tags', which can have pictures, what the container says, or the tracks of a CD in

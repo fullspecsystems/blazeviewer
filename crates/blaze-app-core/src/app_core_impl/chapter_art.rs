@@ -7,15 +7,16 @@ use crate::chapter_art::Place;
 const LOOK: Duration = Duration::from_millis(8);
 
 impl AppCore {
-    /// The picture that belongs on screen, if the chapter being played has one.
+    /// The picture that belongs on screen, if there's one for what's being played.
     fn chapter_picture(&self) -> Option<Place> {
-        let item = self.audio_here()?.item;
+        let song = self.audio_here()?;
+        let (item, at) = (song.item, song.session.position());
         self.audio_bar()?;
         let track = self.exif_cache.get(&item)?.track.as_ref()?;
-        let start = self.video_chapters().get(self.current_chapter()?)?.start;
+        let start = track.pictured.iter().rev().find(|p| p.contains(&at))?.start;
         // As for a cover: all the pixels when it's shown larger than it fits.
         let fits = self.view.mode == ScaleMode::Fit && self.view.zoom <= 1.0;
-        track.pictured.contains(&start).then_some(Place {
+        Some(Place {
             song: (self.content_gen, item),
             start,
             fit: self.fit.filter(|_| fits).map(crate::engine::song_fit),
@@ -69,6 +70,7 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
+    use crate::song_file::SongFile;
     use crate::video::{AudioClockSample, AudioClockState};
 
     fn frame(id: &str, body: &[u8]) -> Vec<u8> {
@@ -119,6 +121,12 @@ mod tests {
         let details = crate::media_details::probe_job(core.source.as_ref(), 0, 1);
         core.exif_cache.insert(0, details);
         assert_eq!(core.video_chapters().len(), 3);
+
+        // It has no cover, so its first picture stands in for one.
+        let song = SongFile::new(core.source.as_ref(), 0);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let shown = crate::track_picture::on_screen(song, "MP3", None, &cancel).unwrap();
+        assert_eq!((shown.width, shown.height), (8, 4));
 
         core.audio_play_pause(0);
         let id = core.audio_bar().unwrap().session;

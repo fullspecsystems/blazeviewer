@@ -1266,3 +1266,86 @@ fn avi() {
         tags(&mut &file[..end]);
     }
 }
+
+/// A podcast's pictures are in a film track that its sound names. Five pictures in chunks of two, two
+/// and one, of which the third is an empty stretch.
+#[test]
+fn a_podcasts_pictures() {
+    let b32 = |all: &[u32]| {
+        all.iter()
+            .flat_map(|n| n.to_be_bytes())
+            .collect::<Vec<u8>>()
+    };
+    let sizes = [100_u32, 200, 2, 300, 50];
+    let film = |format: &[u8; 4], wide: bool, starts: [u32; 3]| {
+        let stco = if wide {
+            let all = starts.map(|n| u64::from(n).to_be_bytes()).concat();
+            mp4_box(b"co64", &[b32(&[0, 3]), all].concat())
+        } else {
+            mp4_box(b"stco", &[b32(&[0, 3]), b32(&starts)].concat())
+        };
+        let stbl = [
+            mp4_box(
+                b"stsd",
+                &[b32(&[0, 1, 86]), format.to_vec(), vec![0; 78]].concat(),
+            ),
+            mp4_box(b"stts", &b32(&[0, 2, 1, 1200, 4, 600])),
+            mp4_box(b"stsz", &[b32(&[0, 0, 5]), b32(&sizes)].concat()),
+            mp4_box(b"stsc", &b32(&[0, 2, 1, 2, 1, 3, 1, 1])),
+            stco,
+        ];
+        let mdia = [
+            mp4_box(b"mdhd", &b32(&[0, 0, 0, 600, 3600, 0])),
+            mp4_box(
+                b"hdlr",
+                &[b32(&[0, 0]), b"vide".to_vec(), vec![0; 13]].concat(),
+            ),
+            mp4_box(b"minf", &mp4_box(b"stbl", &stbl.concat())),
+        ];
+        let tkhd = mp4_box(b"tkhd", &b32(&[0, 0, 0, 7, 0]));
+        mp4_box(b"trak", &[tkhd, mp4_box(b"mdia", &mdia.concat())].concat())
+    };
+    let sound = |names: &[u32]| {
+        let hdlr = mp4_box(
+            b"hdlr",
+            &[b32(&[0, 0]), b"soun".to_vec(), vec![0; 13]].concat(),
+        );
+        let tref = mp4_box(b"tref", &mp4_box(b"chap", &b32(names)));
+        mp4_box(b"trak", &[tref, mp4_box(b"mdia", &hdlr)].concat())
+    };
+    let file = |names: &[u32], format: &[u8; 4], wide: bool| {
+        // The second chunk comes first.
+        let pictures: Vec<u8> = (0..802_u32).map(|i| i as u8).collect();
+        let starts = [16 + 8 + 400, 16 + 8, 16 + 8 + 700];
+        let moov = [sound(names), film(format, wide, starts)].concat();
+        let parts = [
+            mp4_box(b"ftyp", b"M4A \0\0\0\0"),
+            mp4_box(b"mdat", &pictures),
+            mp4_box(b"moov", &moov),
+        ];
+        parts.concat()
+    };
+    for wide in [false, true] {
+        let f = file(&[3, 7], if wide { b"png " } else { b"mjpg" }, wide);
+        let t = tags(&mut &f[..]);
+        assert!(t.stopped.is_none(), "{:?}", t.stopped);
+        let times: Vec<_> = t
+            .chapters
+            .iter()
+            .map(|c| (c.start_ms, c.end_ms.unwrap()))
+            .collect();
+        assert_eq!(times, [(0, 2000), (2000, 3000), (4000, 5000), (5000, 6000)]);
+        let starts = [424, 524, 26, 724];
+        for ((c, at), size) in t.chapters.iter().zip(starts).zip([100, 200, 300, 50]) {
+            let bytes = c.picture.as_ref().unwrap().load(&mut &f[..], 1000).unwrap();
+            assert_eq!(bytes, f[at..at + size]);
+        }
+        shown(&f).unwrap();
+        for end in 0..f.len() {
+            tags(&mut &f[..end]);
+        }
+    }
+    let count = |f: &[u8]| tags(&mut &f[..]).chapters.len();
+    assert_eq!(count(&file(&[3], b"jpeg", false)), 0, "nobody names it");
+    assert_eq!(count(&file(&[7], b"avc1", false)), 0, "a film");
+}
