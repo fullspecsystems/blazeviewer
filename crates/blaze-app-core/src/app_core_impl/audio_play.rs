@@ -866,3 +866,88 @@ mod tests {
         assert_eq!(state(&core), State::Failed("No audio output found".into()));
     }
 }
+
+/// The privacy rule for songs (AGENTS.md, Privacy): showing a track, its Details, and decoding
+/// it from start to end through the restricted input write nothing beside it, and change
+/// nothing in it. Covers a WAV and a sound-only MP4 that identification turns into a song.
+#[cfg(all(test, feature = "ffprobe"))]
+#[test]
+fn viewing_and_playing_a_song_writes_nothing_to_disk() {
+    let _on = crate::audio::force(true);
+    let dir = std::env::temp_dir().join(format!("blaze-song-privacy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("tone.wav");
+    let frames = 4410u32;
+    let mut v = Vec::new();
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    for x in [1u16, 1] {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    for x in [44_100u32, 88_200] {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    for x in [2u16, 16] {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&(frames * 2).to_le_bytes());
+    v.resize(v.len() + frames as usize * 2, 0x11);
+    std::fs::write(&wav, &v).unwrap();
+    let mp4 = dir.join("sound.mp4");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../blaze-decode/tests/fixtures/video/sound_only.mp4"),
+        &mp4,
+    )
+    .unwrap();
+    let before: Vec<_> = [&wav, &mp4]
+        .iter()
+        .map(|p| {
+            (
+                std::fs::read(p).unwrap(),
+                std::fs::metadata(p).unwrap().modified().unwrap(),
+            )
+        })
+        .collect();
+
+    let mut c = crate::app_core_impl::test_support::test_core();
+    c.source = std::sync::Arc::new(blaze_source::FsSource::new(vec![wav.clone(), mp4.clone()]));
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for item in 0..2 {
+        let _ = crate::engine::select_item(c.source.as_ref(), item, None, true, None, &cancel);
+        let img = crate::engine::decode_item(c.source.as_ref(), item, None, false).unwrap();
+        c.displayed_item = Some(item);
+        c.current = Some(crate::engine::meta_for(c.source.as_ref(), item, &dir, &img));
+        assert!(c.item_is_audio(item), "item {item} is a song");
+        c.ensure_exif_cached(item);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while c.details_probe.is_some() && Instant::now() < deadline {
+            c.poll_details_probe();
+            std::thread::yield_now();
+        }
+        // Played through: the decoder reads it all on the restricted input.
+        let path = c.source.path(item).unwrap().to_path_buf();
+        let mut dec =
+            blaze_decode::FfAudioDecoder::open_audio(&blaze_decode::AudioInput::file(path), 2)
+                .unwrap();
+        while let Ok(chunk) = dec.read(4096) {
+            if chunk.is_empty() && dec.at_eof() {
+                break;
+            }
+        }
+    }
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(names.len(), 2, "nothing written beside them: {names:?}");
+    for (p, (bytes, stamp)) in [&wav, &mp4].iter().zip(before) {
+        assert_eq!(std::fs::read(p).unwrap(), bytes);
+        assert_eq!(std::fs::metadata(p).unwrap().modified().unwrap(), stamp);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
