@@ -7,8 +7,6 @@ use crate::waveform::{place, STEP};
 
 /// How long a song is on screen before it's read for its waveform.
 const SETTLED: Duration = Duration::from_millis(120);
-/// From one bar to the next, in points. Half of it is the bar.
-const PITCH: f32 = 4.0;
 
 /// How far above and below it a click still counts, in points: as far as the line for the place reaches.
 const REACH: f32 = 8.0;
@@ -212,15 +210,31 @@ impl AppCore {
         Some((key, move || spectrogram.picture(wave.total)))
     }
 
-    /// Its bars from left to right: heights from 0 to 1, or -1 where the song hasn't been read yet.
-    pub fn waveform_bars(&self) -> Vec<f32> {
+    /// One for every pixel from left to right: how high its peak and its loudness are, from 0 to 1, or
+    /// -1 where the song hasn't been read yet.
+    pub fn waveform_columns(&self) -> Vec<[f32; 2]> {
         let song = self.displayed_item.map(|i| (self.content_gen, i));
         let wave = song.and_then(|song| self.waveform.wave(song));
-        let Some((wave, frame)) = wave.zip(self.waveform_frame()) else {
+        let Some((wave, count)) = wave.zip(self.waveform_pixels()) else {
             return Vec::new();
         };
-        let bars = wave.form.bars((frame.width / PITCH) as usize, wave.total);
-        crate::waveform::heights(&bars)
+        crate::waveform::heights(&wave.form.bars(count, wave.total))
+    }
+
+    fn waveform_pixels(&self) -> Option<usize> {
+        let width = self.waveform_frame()?.width;
+        Some((width * self.viewport.scale_factor.max(0.1)).round() as usize)
+    }
+
+    /// Another number whenever [`waveform_columns`](Self::waveform_columns) are others. 0 for none.
+    pub fn waveform_key(&self) -> u64 {
+        let what = self.displayed_item.zip(self.waveform_pixels());
+        what.map_or(0, |(item, count)| {
+            // Songs one after the other don't always bring news.
+            (self.waveform.news() + 1) << 36
+                | (item as u64 & 0xF_FFFF) << 16
+                | count as u64 & 0xFFFF
+        })
     }
 }
 
@@ -274,9 +288,12 @@ mod tests {
         assert!(!core.waveform.is_working(), "not while it's going by");
         assert_eq!(core.tick_waveform(now + SETTLED, true), None, "blazing");
         read(&mut core, now + SETTLED, false);
-        let (frame, bars) = (core.waveform_frame().unwrap(), core.waveform_bars());
-        assert_eq!((bars.len(), frame.width, frame.height), (160, 640.0, 64.0));
-        assert!(bars.iter().all(|b| (0.8..=1.0).contains(b)), "{bars:?}");
+        let (frame, bars) = (core.waveform_frame().unwrap(), core.waveform_columns());
+        let key = core.waveform_key();
+        assert_eq!((bars.len(), frame.width, frame.height), (1280, 640.0, 64.0));
+        // It's on and off, faster than a pixel most of the time.
+        let high = bars.iter().filter(|b| b[0] > 0.99 && b[1] > 0.6).count();
+        assert!(high > 1200 && key > 0, "{high}");
         let low = (frame.bottom - 202.0).abs() < 1.5;
         assert!(low && !frame.over_cover, "{frame:?}");
 
@@ -289,7 +306,7 @@ mod tests {
         assert!(key > 0 && picture.width > 100, "{}", picture.width);
         assert!(core.waveform_frame().unwrap().height > 64.0);
         core.settings.sound_picture = SoundPicture::Waveform;
-        assert!(core.spectrogram().is_none() && core.waveform_bars() == bars);
+        assert!(core.spectrogram().is_none() && core.waveform_columns() == bars);
         core.tick_waveform(now + SETTLED, false);
 
         // The shell hears of every change, once.
@@ -303,7 +320,7 @@ mod tests {
         assert_eq!((told(&mut core), told(&mut core)), (1, 0));
         core.displayed_item = Some(1);
         assert_eq!(
-            (core.waveform_frame(), core.waveform_bars().len()),
+            (core.waveform_frame(), core.waveform_columns().len()),
             (None, 0)
         );
         assert_eq!((told(&mut core), told(&mut core)), (1, 0));

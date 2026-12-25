@@ -3116,8 +3116,12 @@ impl AppCoreHandle {
         }
     }
 
-    fn waveform_bars(&self) -> Vec<f32> {
-        self.core.waveform_bars()
+    fn waveform_columns(&self) -> Vec<f32> {
+        self.core.waveform_columns().concat()
+    }
+
+    fn waveform_key(&self) -> u64 {
+        self.core.waveform_key()
     }
 
     fn spectrogram_key(&self) -> u64 {
@@ -6981,8 +6985,10 @@ mod ffi {
         fn song_card_bottom(&self) -> f32;
         fn waveform_frame(&self) -> WaveformFrameFfi;
         fn waveform_marks(&self) -> Vec<f32>;
-        // Heights from 0 to 1, or -1 where the song hasn't been read yet.
-        fn waveform_bars(&self) -> Vec<f32>;
+        // For each pixel the height of its peak and of its loudness, from 0 to 1, or -1 where the song
+        // hasn't been read yet. The key is another number whenever they're others.
+        fn waveform_columns(&self) -> Vec<f32>;
+        fn waveform_key(&self) -> u64;
         // Another number whenever the picture is another one, and 0 for a waveform.
         fn spectrogram_key(&self) -> u64;
         // Red, green, blue and alpha, `spectrogram_rows` of them from the top.

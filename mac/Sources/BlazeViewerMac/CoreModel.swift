@@ -249,6 +249,7 @@ final class CoreModel {
     private(set) var moduleLevels: [Float] = []
     /// Under the cover of a song, once it has been read.
     private(set) var waveform: Waveform?
+    @ObservationIgnored private var waveformColumns = WaveformColumns()
     @ObservationIgnored private var spectrogram: Spectrogram?
     private(set) var infoLineAlign = 2
 
@@ -2973,8 +2974,12 @@ final class CoreModel {
                 key: picture, pixels: Array(core.spectrogram_pixels()),
                 rows: Int(core.spectrogram_rows()))
         }
+        let waveKey = core.waveform_key()
+        if waveKey != waveformColumns.key {
+            waveformColumns = WaveformColumns(key: waveKey, core.waveform_columns())
+        }
         let wave = waveFrame.valid ? Waveform(
-            bars: Array(core.waveform_bars()), spectrogram: spectrogram, marks: Array(core.waveform_marks()),
+            columns: waveformColumns, spectrogram: spectrogram, marks: Array(core.waveform_marks()),
             played: songPlayed(),
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
             bottom: CGFloat(waveFrame.bottom), overCover: waveFrame.over_cover

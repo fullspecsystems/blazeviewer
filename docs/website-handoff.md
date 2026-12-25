@@ -18,7 +18,8 @@ the published manual. Use the Git history of this file for earlier releases.
 
 The largest news of the next release. It needs a guide of its own.
 
-- **What it looks like:** a song's cover, with its waveform under it. Without a cover there's a card with the title, artist,
+- **What it looks like:** a song's cover, with its waveform under it: a line for every pixel, with the peaks in a softer color
+  behind the loudness. Without a cover there's a card with the title, artist,
   album, format and length. Tracks in Thumbnails have a small waveform mark.
 - **Playing:** **P** starts it, the way it starts a video, and Space pauses it. The bar, volume, M and the Play/Pause media key work
   as for a video. Clicking the waveform goes to that place, and starts the song there if it isn't playing yet. The music stops when you go to another file.

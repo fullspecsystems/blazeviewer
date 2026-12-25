@@ -1371,3 +1371,9 @@ measurements, §12's missing fixtures.
   1,500 short songs, two runs of each in turn, 12 s with `--metrics`, then over SMB and with the strip open.
   A run in the locked session couldn't be trusted. **With JD:** `powercfg /requests` with a song paused and
   after its end, listening, the media key, and `audio-on`'s file types on a throwaway copy.
+- **The waveform has a column for every pixel** (JD, 2026-12-25: "for finding small peaks in quiet files", and
+  about the look: "arguably maybe a bit less aesthetic for a certain school of design, much more functional").
+  The peaks are behind the loudness, both bent halfway between straight and decibels, and a quiet song is
+  raised up to 8 times (`waveform::heights`). It replaces the 160 bars of the first mockup. The shells ask
+  for it only when `AppCore::waveform_key` changes.
+- **Settings ▸ Video is Settings ▸ Playback** (JD, 2026-12-25), with groups for video, audio and subtitles.

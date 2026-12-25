@@ -425,26 +425,19 @@ pub(crate) fn is_local(path: &Path) -> bool {
         .is_ok_and(|p| !p.to_string_lossy().starts_with(r"\\?\UNC\"));
 }
 
-impl Bar {
-    /// How high it's drawn, from 0 to 1. The level alone leaves all but the loudest music flat, and
-    /// the peaks alone make a solid block of it.
-    pub fn height(self) -> f32 {
-        (1.5 * self.level.powf(0.6)).min(1.0)
-    }
-}
-
-/// How high to draw each bar, or -1 where the song hasn't been read yet. A quiet song uses the height
-/// too, but near silence still looks like it.
-pub fn heights(bars: &[Option<Bar>]) -> Vec<f32> {
-    const MOST: f32 = 3.0;
-    let highest = bars
-        .iter()
-        .flatten()
-        .map(|b| b.height())
-        .fold(0.0, f32::max);
+/// How high each bar's peak and its loudness are drawn, from 0 to 1, or -1 where the song hasn't been
+/// read yet. A short click in a quiet recording has to be seen as well as a drum in loud music.
+pub fn heights(bars: &[Option<Bar>]) -> Vec<[f32; 2]> {
+    /// A quiet song uses the height, too, but near silence still looks like it.
+    const MOST: f32 = 8.0;
+    /// Halfway between straight, which leaves all but the loudest flat, and decibels, which make a
+    /// solid block of it.
+    const BEND: f32 = 0.55;
+    let highest = bars.iter().flatten().map(|b| b.peak).fold(0.0, f32::max);
     let gain = (1.0 / highest).min(MOST);
-    let height = |b: &Option<Bar>| b.map_or(-1.0, |b| b.height() * gain);
-    bars.iter().map(height).collect()
+    let height = |of: f32| (of * gain).min(1.0).powf(BEND);
+    let one = |b: &Option<Bar>| b.map_or([-1.0; 2], |b| [height(b.peak), height(b.level)]);
+    bars.iter().map(one).collect()
 }
 
 /// Where the waveform goes in the window's content, in points: x, y, width and height. Its place
@@ -581,21 +574,36 @@ pub(crate) mod tests {
 
     #[test]
     fn louder_is_higher() {
-        let bar = |level| Bar { peak: 1.0, level }.height();
-        assert_eq!((bar(0.0), bar(1.0)), (0.0, 1.0));
-        let heights: Vec<f32> = (0..50).map(|i| bar(i as f32 / 100.0)).collect();
-        assert!(heights.windows(2).all(|w| w[0] < w[1]));
-        let drawn = |levels: &[f32]| {
-            let bars = levels.iter().map(|&level| Some(Bar { peak: 1.0, level }));
-            super::heights(&bars.chain([None]).collect::<Vec<_>>())
-        };
-        let quiet = drawn(&[0.05, 0.1]);
-        assert!(
-            quiet[0] > 0.6 && quiet[1] == 1.0 && quiet[2] == -1.0,
-            "{quiet:?}"
-        );
-        assert!(drawn(&[0.001])[0] < 0.1);
-        assert_eq!(drawn(&[0.0]), [0.0, -1.0]);
+        let bar = |peak, level| Some(Bar { peak, level });
+        let all: Vec<_> = (0..50).map(|i| bar(1.0, i as f32 / 50.0)).collect();
+        let all = heights(&all);
+        assert!(all.windows(2).all(|w| w[0][1] < w[1][1]));
+        assert_eq!(all[0], [1.0, 0.0]);
+        // Quiet music uses the height as well.
+        let quiet = heights(&[bar(0.2, 0.05), bar(0.1, 0.02), None]);
+        assert!(quiet[0][0] == 1.0 && quiet[0][1] > 0.4, "{quiet:?}");
+        assert_eq!(quiet[2], [-1.0, -1.0]);
+        // A click in near silence stands out, and the hiss around it stays low.
+        let click = heights(&[bar(0.002, 0.0006), bar(0.05, 0.004)]);
+        assert!(click[1][0] > 0.55 && click[0][0] < 0.15, "{click:?}");
+        assert_eq!(heights(&[bar(0.0, 0.0)]), [[0.0, 0.0]]);
+    }
+
+    /// One that's shorter than a pixel, in an hour.
+    #[test]
+    fn a_click_is_a_column_of_its_own() {
+        let mut w = Waveform::new(1);
+        let quiet = vec![0.0005; 8000];
+        for second in 0..3600 {
+            let mut part = quiet.clone();
+            if second == 1800 {
+                part[4000] = 0.3;
+            }
+            w.add(&part);
+        }
+        let columns = heights(&w.bars(1280, w.frames()));
+        let high: Vec<_> = (0..1280).filter(|&i| columns[i][0] > 0.5).collect();
+        assert_eq!(high, [640]);
     }
 
     /// 16-bit mono at 8 kHz, as loud as `level` says for each sample.

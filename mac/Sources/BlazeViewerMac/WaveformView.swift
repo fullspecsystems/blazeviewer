@@ -1,11 +1,50 @@
 // The waveform of the song on screen (task #179), between its cover and the info line. The core says
-// how high each bar is and where all of it goes. A dot is a part that hasn't been read yet.
+// how high it is in every pixel and where all of it goes. Its peaks are behind its loudness, and a
+// thin line is what hasn't been read yet.
 
+import BlazeMacFfi
 import SwiftUI
 
+/// The outlines of the peaks and of the loudness, a column for every pixel.
+struct WaveformColumns: Equatable {
+    let key: UInt64
+    let peaks: [Float]
+    let levels: [Float]
+
+    init() { (key, peaks, levels) = (0, [], []) }
+
+    init(key: UInt64, _ said: RustVec<Float>) {
+        let all = UnsafeBufferPointer(start: said.as_ptr(), count: Int(said.len()))
+        self.key = key
+        peaks = stride(from: 0, to: all.count, by: 2).map { all[$0] }
+        levels = stride(from: 1, to: all.count, by: 2).map { all[$0] }
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.key == b.key }
+
+    /// All around it, in a `size` whose left edge is at `origin` and its middle in the middle.
+    static func outline(_ heights: [Float], at origin: CGPoint, _ size: CGSize) -> Path {
+        let step = size.width / CGFloat(max(heights.count, 1))
+        // Half a pixel up and down at least, so silence is a line.
+        let half = heights.map { max(CGFloat($0) * size.height / 2, 0.5) }
+        return Path { path in
+            path.move(to: origin)
+            for (i, h) in half.enumerated() {
+                path.addLine(to: CGPoint(x: origin.x + CGFloat(i) * step, y: origin.y - h))
+                path.addLine(to: CGPoint(x: origin.x + CGFloat(i + 1) * step, y: origin.y - h))
+            }
+            for (i, h) in half.enumerated().reversed() {
+                path.addLine(to: CGPoint(x: origin.x + CGFloat(i + 1) * step, y: origin.y + h))
+                path.addLine(to: CGPoint(x: origin.x + CGFloat(i) * step, y: origin.y + h))
+            }
+            path.closeSubpath()
+        }
+    }
+}
+
 struct Waveform: Equatable {
-    var bars: [Float]
-    /// Instead of the bars, if that's what the person chose.
+    var columns: WaveformColumns
+    /// Instead of those, if that's what the person chose.
     var spectrogram: Spectrogram?
     /// Where chapters begin, from 0 to 1.
     var marks: [Float]
@@ -17,10 +56,10 @@ struct Waveform: Equatable {
     var overCover: Bool
 
     init(
-        bars: [Float], spectrogram: Spectrogram?, marks: [Float], played: Double?, size: CGSize,
+        columns: WaveformColumns, spectrogram: Spectrogram?, marks: [Float], played: Double?, size: CGSize,
         bottom: CGFloat, overCover: Bool
     ) {
-        self.bars = bars
+        self.columns = columns
         self.spectrogram = spectrogram
         self.marks = marks
         self.played = played.map { (CGFloat($0) * size.width * 2).rounded() / 2 }
@@ -71,8 +110,6 @@ struct WaveformView: View {
                     x: left + x, y: middle - height / 2, width: width, height: height)
                 context.fill(Path(roundedRect: bar, cornerRadius: width / 2), with: .color(color))
             }
-            let pitch = size.width / CGFloat(max(waveform.bars.count, 1))
-            let width = pitch / 2
             if let spectrogram = waveform.spectrogram {
                 let place = CGRect(
                     x: left, y: middle - size.height / 2, width: size.width, height: size.height)
@@ -81,11 +118,21 @@ struct WaveformView: View {
                     layer.draw(Image(decorative: spectrogram.image, scale: 1), in: place)
                 }
             }
-            for (i, level) in waveform.bars.enumerated() where waveform.spectrogram == nil {
-                let x = (CGFloat(i) + 0.25) * pitch
-                let height = level < 0 ? 3 : max(CGFloat(level) * size.height, width)
-                let color: Color = x < (waveform.played ?? 0) ? .accentColor : .primary.opacity(0.55)
-                fill(x: x, width: width, height: height, level < 0 ? .primary.opacity(0.15) : color)
+            if waveform.spectrogram == nil {
+                let start = CGPoint(x: left, y: middle)
+                let columns = waveform.columns
+                let peaks = WaveformColumns.outline(columns.peaks, at: start, size)
+                let levels = WaveformColumns.outline(columns.levels, at: start, size)
+                let place = left + (waveform.played ?? 0)
+                func draw(from: CGFloat, to: CGFloat, _ color: Color, peaks faint: Double, _ strong: Double) {
+                    context.drawLayer { layer in
+                        layer.clip(to: Path(CGRect(x: from, y: 0, width: to - from, height: canvas.height)))
+                        layer.fill(peaks, with: .color(color.opacity(faint)))
+                        layer.fill(levels, with: .color(color.opacity(strong)))
+                    }
+                }
+                if place > left { draw(from: left, to: place, .accentColor, peaks: 0.45, 1) }
+                draw(from: place, to: left + size.width, .primary, peaks: 0.3, 0.45)
             }
             for mark in waveform.marks {
                 let x = CGFloat(mark) * size.width - 0.5

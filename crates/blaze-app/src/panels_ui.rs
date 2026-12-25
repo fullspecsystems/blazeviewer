@@ -606,7 +606,7 @@ impl PanelFrame {
                 height: f.height,
                 bottom: f.bottom,
                 over_cover: f.over_cover,
-                bars: core.waveform_bars(),
+                columns: core.waveform_columns(),
                 marks: core.waveform_marks(),
                 spectrogram: spectrogram(core),
                 // In half points, so it isn't drawn again for less.
@@ -2311,9 +2311,10 @@ pub struct WaveformPanel {
     pub bottom: f32,
     /// The cover reaches under it, so it sits on a panel to be seen.
     pub over_cover: bool,
-    /// 0 to 1, or -1 where the song hasn't been read yet (a dot).
-    pub bars: Vec<f32>,
-    /// Drawn instead of the bars, if that's what the person chose.
+    /// For each pixel how high its peak and its loudness are, from 0 to 1, or -1 where the song hasn't
+    /// been read yet (a thin line).
+    pub columns: Vec<[f32; 2]>,
+    /// Drawn instead of those, if that's what the person chose.
     pub spectrogram: Option<Spectrogram>,
     /// Where chapters begin, from 0 to 1.
     pub marks: Vec<f32>,
@@ -2356,8 +2357,37 @@ pub struct SongPanel {
     pub bottom: f32,
 }
 
+/// Its columns as one shape, on whole pixels: anything smoother would blur a click that's one pixel wide.
+/// `colors` are the peaks' and the loudness's at a distance from the left, in points.
+fn waveform_mesh(
+    columns: &[[f32; 2]],
+    rect: egui::Rect,
+    pixels: f32,
+    colors: impl Fn(f32) -> [Color32; 2],
+) -> egui::Shape {
+    let mut mesh = egui::Mesh::default();
+    mesh.reserve_vertices(columns.len() * 8);
+    mesh.reserve_triangles(columns.len() * 4);
+    let left = (rect.left() * pixels).round() / pixels;
+    let step = rect.width() / columns.len().max(1) as f32;
+    for (i, column) in columns.iter().enumerate() {
+        let x = i as f32 * step;
+        for (height, color) in column.iter().zip(colors(x)) {
+            // A pixel at least, so silence is a line.
+            let half = (height * rect.height() / 2.0).max(0.5 / pixels);
+            let y = rect.center().y;
+            let place = egui::Rect::from_min_max(
+                egui::pos2(left + x, y - half),
+                egui::pos2(left + x + step, y + half),
+            );
+            mesh.add_colored_rect(place, color);
+        }
+    }
+    egui::Shape::mesh(mesh)
+}
+
 /// A song's waveform (task #179), between its cover and the info line; the same drawing as
-/// the Mac's `WaveformView`: rounded bars half a pitch wide, a dot where nothing is read yet.
+/// the Mac's `WaveformView`: a column for every pixel, its peak behind its loudness.
 fn waveform(
     ctx: &egui::Context,
     p: &Palette,
@@ -2368,7 +2398,7 @@ fn waveform(
     const PAD: egui::Vec2 = egui::vec2(18.0, 14.0);
     /// How far the line for the current place stands out, above and below.
     const REACH: f32 = 8.0;
-    if w.bars.is_empty() || w.width <= 0.0 || w.height <= 0.0 {
+    if w.columns.is_empty() || w.width <= 0.0 || w.height <= 0.0 {
         return;
     }
     let size = egui::vec2(w.width, w.height);
@@ -2392,8 +2422,6 @@ fn waveform(
         handle.id()
     });
     let paint = |ui: &egui::Ui, rect: egui::Rect| {
-        let pitch = rect.width() / w.bars.len() as f32;
-        let bar_w = pitch / 2.0;
         let shade = |a: f32| {
             let c = p.text;
             Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8)
@@ -2411,20 +2439,21 @@ fn waveform(
             let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(texture, rect, whole, Color32::WHITE);
         }
-        let bars: &[f32] = if texture.is_some() { &[] } else { &w.bars };
-        for (i, &level) in bars.iter().enumerate() {
-            let x = (i as f32 + 0.25) * pitch;
-            let h = if level < 0.0 {
-                3.0
-            } else {
-                (level * rect.height()).max(bar_w)
+        let columns = texture.is_none().then_some(&w.columns[..]);
+        if let Some(columns) = columns {
+            let colors = |x: f32| {
+                if x < played {
+                    [p.accent.gamma_multiply(0.45), p.accent]
+                } else {
+                    [shade(0.3), shade(0.55)]
+                }
             };
-            let color = match () {
-                _ if level < 0.0 => shade(0.15),
-                _ if x < played => p.accent,
-                _ => shade(0.55),
-            };
-            fill(x, bar_w, h, color);
+            ui.painter().add(waveform_mesh(
+                columns,
+                rect,
+                ui.ctx().pixels_per_point(),
+                colors,
+            ));
         }
         // A line through it where each chapter begins, standing out a little.
         for &mark in &w.marks {
@@ -6019,7 +6048,7 @@ mod tests {
             height: 64.0,
             bottom: 200.0,
             over_cover: true,
-            bars: vec![0.5; 160],
+            columns: vec![[0.5, 0.3]; 1280],
             spectrogram: None,
             marks: vec![],
             played: None,
