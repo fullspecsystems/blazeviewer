@@ -465,4 +465,66 @@ mod tests {
             }
         }
     }
+    /// How long a song takes to come up, one at a time and with as many workers as the app has:
+    /// `BLAZE_AUDIO_CORPUS=<folder> cargo test --release -p blaze-app-core --features ffvideo --lib
+    /// -- --ignored corpus_how_soon --nocapture`. A network share is where this matters.
+    #[test]
+    #[ignore = "needs the audio corpus"]
+    fn corpus_how_soon() {
+        let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
+        let (mut folders, mut songs) = (vec![PathBuf::from(root)], vec![]);
+        while let Some(folder) = folders.pop() {
+            for f in std::fs::read_dir(&folder).unwrap().flatten() {
+                let (path, name) = (f.path(), f.file_name().to_string_lossy().into_owned());
+                let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+                if path.is_dir() {
+                    folders.push(path);
+                } else if crate::audio::AudioContainer::from_extension(ext).is_some() {
+                    songs.push(path);
+                }
+            }
+        }
+        songs.sort();
+        let source = blaze_source::FsSource::new(songs.clone());
+        let fit = Some(FitBox {
+            max_width: 2560,
+            max_height: 1440,
+        });
+        for workers in [1, 8] {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let times = std::sync::Mutex::new(vec![]);
+            let began = std::time::Instant::now();
+            std::thread::scope(|s| {
+                for _ in 0..workers {
+                    s.spawn(|| loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= songs.len() {
+                            return;
+                        }
+                        let began = std::time::Instant::now();
+                        let cancel = AtomicBool::new(false);
+                        let _ = on_screen(SongFile::new(&source, i), "x", fit, &cancel);
+                        times.lock().unwrap().push((began.elapsed(), i));
+                    });
+                }
+            });
+            let all = began.elapsed().as_secs_f64();
+            let mut times = times.into_inner().unwrap();
+            times.sort();
+            let at = |p: usize| times[(times.len() - 1) * p / 100].0;
+            println!(
+                "{workers} at a time: {:.0} songs/s, p50 {:.1?}, p95 {:.1?}, p99 {:.1?}",
+                songs.len() as f64 / all,
+                at(50),
+                at(95),
+                at(99)
+            );
+            for (t, i) in times.iter().rev().take(4) {
+                println!(
+                    "    {t:.1?} {}",
+                    songs[*i].file_name().unwrap().to_string_lossy()
+                );
+            }
+        }
+    }
 }

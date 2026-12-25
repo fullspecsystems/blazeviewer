@@ -1337,3 +1337,9 @@ measurements, §12's missing fixtures.
 - From the call to the first samples, 20 seeks in each of the long files (`corpus_seek_times`, debug
   profile, internal disk): under 1 ms in the median for MP3, M4B and FLAC, 2.5 ms in 10 hours of Opus, and
   500 ms (longest 950 ms) in Monkey's Audio at "Insane", whose frames are that expensive to decode.
+- **How soon a song comes up**, 142 files of the corpus one at a time in a release build
+  (`corpus_how_soon`, cover and tags or a card): 2.0 ms in the median and 9.8 ms at p95 on the internal
+  disk, 5.1 ms and 60 ms from an SMB share on the first read. Holding → needs about 50 songs a second,
+  which 8 workers reach either way.
+- **Text and Describe** read a song's cover. Without one they say "This track doesn't have a cover."
+  They used to read the card that stands in for it.
