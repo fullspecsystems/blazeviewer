@@ -72,7 +72,9 @@ mod win {
         REG_OPTION_NON_VOLATILE, REG_SZ,
     };
     // Registry deletion is used only by the Velopack `--veloapp-uninstall` cleanup.
-    use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegDeleteTreeW};
+    use windows::Win32::System::Registry::{
+        RegDeleteKeyValueW, RegDeleteKeyW, RegDeleteTreeW, RegQueryInfoKeyW,
+    };
 
     use blaze_app_core::{APP_IDENT, APP_NAME};
 
@@ -380,6 +382,48 @@ mod win {
         }
     }
 
+    /// Delete `path` only if it holds nothing at all: no values (the default included) and no
+    /// subkeys. What registering created for an extension nobody else knew (an
+    /// `OpenWithProgids` holding only our value, and the extension key above it) goes with us;
+    /// a key another app also uses stays.
+    fn delete_if_empty(root: HKEY, path: &str) {
+        let wpath = wide(path);
+        unsafe {
+            let mut key = HKEY::default();
+            if RegOpenKeyExW(
+                root,
+                PCWSTR(wpath.as_ptr()),
+                None,
+                KEY_QUERY_VALUE,
+                &mut key,
+            )
+            .is_err()
+            {
+                return;
+            }
+            let (mut subkeys, mut values) = (0u32, 0u32);
+            let ok = RegQueryInfoKeyW(
+                key,
+                None,
+                None,
+                None,
+                Some(&mut subkeys),
+                None,
+                None,
+                Some(&mut values),
+                None,
+                None,
+                None,
+                None,
+            )
+            .is_ok();
+            let _ = RegCloseKey(key);
+            if ok && subkeys == 0 && values == 0 {
+                let _ = RegDeleteKeyW(root, PCWSTR(wpath.as_ptr()));
+            }
+        }
+    }
+
     /// Reverse of [`register_shell_integration`]: drop the ProgIds, folder verb, and
     /// Capabilities tree, and pull our ProgId out of each extension's `OpenWithProgids`
     /// and out of `RegisteredApplications` — leaving other apps' entries in those shared
@@ -388,11 +432,11 @@ mod win {
         for (exts, progid, _, _) in progids() {
             delete_tree(HKEY_CURRENT_USER, &format!("Software\\Classes\\{progid}"));
             for ext in exts {
-                delete_value(
-                    HKEY_CURRENT_USER,
-                    &format!("Software\\Classes\\{ext}\\OpenWithProgids"),
-                    &progid,
-                );
+                let open_with = format!("Software\\Classes\\{ext}\\OpenWithProgids");
+                delete_value(HKEY_CURRENT_USER, &open_with, &progid);
+                // Keys registering created for this extension go too, once nothing is left.
+                delete_if_empty(HKEY_CURRENT_USER, &open_with);
+                delete_if_empty(HKEY_CURRENT_USER, &format!("Software\\Classes\\{ext}"));
             }
         }
         for base in folder_verb_keys() {
