@@ -38,7 +38,7 @@ const MAX_PAGE: u64 = 27 + 255 + 255 * 255;
 pub struct OggStatus(AtomicU8);
 
 impl OggStatus {
-    const FINE: u8 = 0;
+    // 0 is fine.
     const REFUSED: u8 = 1;
     const ENDED: u8 = 2;
 

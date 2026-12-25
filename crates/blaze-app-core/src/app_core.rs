@@ -230,7 +230,7 @@ pub struct ItemDetails {
     /// never read. The copy command re-reads the file instead.
     pub gen: Option<crate::genmeta::GenerationMeta>,
     /// What there is to say about an audio file (task #179), in place of `fields`.
-    pub track: Option<Vec<crate::panels::DetailRow>>,
+    pub track: Option<crate::track_details::Track>,
 }
 
 impl ItemDetails {

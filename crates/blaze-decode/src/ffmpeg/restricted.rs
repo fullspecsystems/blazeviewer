@@ -140,6 +140,7 @@ pub struct Counter {
 }
 
 impl Counter {
+    #[cfg(test)]
     fn logging() -> Counter {
         Counter {
             ranges: Some(Mutex::new(Vec::new())),

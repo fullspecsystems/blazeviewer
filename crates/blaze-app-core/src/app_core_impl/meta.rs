@@ -24,7 +24,9 @@ impl AppCore {
             return (Some((meta.w, meta.h)), codec);
         }
         if self.displayed_item.is_some_and(|i| self.item_is_audio(i)) {
-            return (None, meta.codec.into()); // the size is the cover's
+            // The size is the cover's, and the name's ending says less than the decoder.
+            let format = self.track_facts().map(|f| f.format.clone().into());
+            return (None, format.unwrap_or(meta.codec.into()));
         }
         if meta.codec != crate::engine::DISC_ARTWORK {
             return (Some((meta.w, meta.h)), meta.codec.into());
@@ -102,11 +104,13 @@ impl AppCore {
         fields
     }
 
-    /// The full-EXIF "nerd" panel rows for the displayed photo: a filename/path
-    /// header (spanning both columns), then a two-column table of dimensions,
-    /// codec, exact byte size, and every EXIF tag. Read on-demand from RAM
-    /// (privacy task #2: nothing cached to disk). Capped to fit the screen height.
-    fn track_rows(&self, item: usize) -> Vec<DetailRow> {
+    /// What the decoder said about the song on screen, once it has.
+    pub(super) fn track_facts(&self) -> Option<&blaze_decode::audio_input::AudioFacts> {
+        let item = self.displayed_item?;
+        self.exif_cache.get(&item)?.track.as_ref()?.facts.as_ref()
+    }
+
+    pub(super) fn track_rows(&self, item: usize) -> Vec<DetailRow> {
         let Some(details) = self.exif_cache.get(&item) else {
             return Vec::new();
         };
@@ -120,10 +124,14 @@ impl AppCore {
             label: "File Size".to_string(),
             value: format!("{} bytes", hud::format_thousands(details.size)),
         };
-        let rows = details.track.iter().flatten().cloned();
+        let rows = details.track.iter().flat_map(|t| &t.rows).cloned();
         std::iter::once(size).chain(rows).collect()
     }
 
+    /// The full-EXIF "nerd" panel rows for the displayed photo: a filename/path
+    /// header (spanning both columns), then a two-column table of dimensions,
+    /// codec, exact byte size, and every EXIF tag. Read on-demand from RAM
+    /// (privacy task #2: nothing cached to disk). Capped to fit the screen height.
     pub fn exif_rows(&self) -> Vec<DetailRow> {
         let Some(item) = self.displayed_item else {
             return Vec::new();
@@ -908,43 +916,65 @@ mod tests {
         assert_eq!(core.current.as_ref().unwrap().w, 320);
     }
 
-    /// Its tags, and nothing about the size and the format of its cover.
+    /// Its tags and what it sounds like, and nothing about the size and format of its cover.
     #[test]
     fn details_of_a_song() {
         let _on = crate::audio::force(true);
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("song.flac");
-        let comment = b"\x02\0\0\0me\x01\0\0\0\x0B\0\0\0TITLE=Hello";
-        let blocks = [&b"\0\0\0\x22"[..], &[0; 34], b"\x84\0\0\x19", comment].concat();
-        std::fs::write(&path, [&b"fLaC"[..], &blocks].concat()).unwrap();
+        let path = folder.path().join("song.wav");
+        // Two seconds of 16-bit mono at 8 kHz, named "Hello".
+        let format = b"fmt \x10\0\0\0\x01\0\x01\0\x40\x1F\0\0\x80\x3E\0\0\x02\0\x10\0";
+        let title = b"LIST\x12\0\0\0INFOINAM\x06\0\0\0Hello\0";
+        let sound = [&b"data\x00\x7D\0\0"[..], &[0; 32_000]].concat();
+        let all = [&b"WAVE"[..], format, title, &sound].concat();
+        let size = (all.len() as u32).to_le_bytes();
+        std::fs::write(&path, [&b"RIFF"[..], &size, &all].concat()).unwrap();
         let mut core = test_core();
         core.source = Arc::new(blaze_source::FsSource::new(vec![path.clone()]));
-        core.displayed_item = Some(0);
+        (core.displayed_item, core.target_item) = (Some(0), Some(0));
+        core.settings.info_show_filename = true;
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let picture =
             crate::engine::decode_item_cancellable(core.source.as_ref(), 0, None, false, &cancel);
-        core.current = Some(meta_for(core.source.as_ref(), 0, &path, &picture.unwrap()));
+        core.current = Some(meta_for(
+            core.source.as_ref(),
+            0,
+            folder.path(),
+            &picture.unwrap(),
+        ));
         core.ensure_exif_cached(0);
-        assert!(core
-            .details_panel()
-            .copy_text()
-            .contains("Reading audio details"));
+        let text = |core: &AppCore| core.details_panel().copy_text();
+        assert!(text(&core).contains("Reading audio details"));
+        assert_eq!(core.info_line_main().as_deref(), Some("song.wav"));
+        assert_eq!(core.info_line_codec(), "WAV");
         let probed = crate::media_details::probe_job(core.source.as_ref(), 0, 1);
         core.exif_cache.insert(0, probed);
-        let text = core.details_panel().copy_text();
-        let rows: Vec<&str> = text.lines().skip(2).collect();
-        assert_eq!(
-            rows,
-            [
-                "File Size: 71 bytes",
-                "Track",
-                "Title: Hello",
-                "Audio",
-                "Format: FLAC",
-                "Tags",
-                "Format: Vorbis comments"
-            ]
+        let ffmpeg = cfg!(feature = "ffprobe");
+        let sound = match ffmpeg {
+            true => {
+                "\nSample Rate: 8 kHz, 16-bit\nChannels: Mono\nBitrate: 128 kbps\nDuration: 0:02"
+            }
+            false => "",
+        };
+        let rows = format!(
+            "File Size: 32,070 bytes\nTrack\nTitle: Hello\nAudio\nFormat: WAV{sound}\nTags\nFormat: RIFF INFO"
         );
+        assert_eq!(text(&core).splitn(3, '\n').last(), Some(&rows[..]));
+        let line = if ffmpeg {
+            "song.wav · 0:02"
+        } else {
+            "song.wav"
+        };
+        assert_eq!(core.info_line_main().as_deref(), Some(line));
+        assert_eq!(core.info_line_codec(), "WAV");
+        core.copy_image_details();
+        let copied = core.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text {
+                text, ..
+            }) => Some(text),
+            _ => None,
+        });
+        assert_eq!(copied, Some(&format!("song.wav\n{rows}")));
     }
 
     #[test]

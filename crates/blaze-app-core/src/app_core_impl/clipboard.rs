@@ -140,6 +140,17 @@ impl AppCore {
         }
         // A library's photo often has no name.
         let name = file_name_of(self.source.name(item)).to_string();
+        if self.item_is_audio(item) {
+            let rows = self.track_rows(item);
+            let details = crate::panels::DetailsPanel { rows }.copy_text();
+            self.effects.push(contract::CoreEffect::WriteClipboard(
+                contract::ClipboardPayload::Text {
+                    text: format!("{name}\n{details}"),
+                    toast: Some("Copied details".to_string()),
+                },
+            ));
+            return;
+        }
         let mut lines: Vec<String> = Some(name).filter(|n| !n.is_empty()).into_iter().collect();
         let nothing_yet = lines.len();
         for row in self.library_rows(item) {

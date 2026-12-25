@@ -1,26 +1,25 @@
 //! What the Details panel says about an audio file (task #179), as in the approved mockup.
 use std::time::Duration;
 
+use blaze_decode::audio_input::AudioFacts;
 use blaze_tags::{Field, Tags};
 
 use crate::panels::DetailRow;
 use crate::video::format_video_duration;
 
-/// What the decoder knows about the sound.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct AudioFacts {
-    /// "FLAC", "MP3".
-    pub format: String,
-    pub rate: u32,
-    /// Only for formats that keep every sample.
-    pub bits: Option<u32>,
-    pub channels: u32,
-    /// In bits per second.
-    pub bitrate: Option<u64>,
-    pub variable: bool,
-    pub duration: Option<Duration>,
-    /// The file doesn't say how long it is, so this is worked out from its size.
-    pub estimated: bool,
+/// A song's entry in the Details cache.
+#[derive(Clone, Debug, Default)]
+pub struct Track {
+    pub rows: Vec<DetailRow>,
+    /// `None` when the decoder couldn't open it.
+    pub facts: Option<AudioFacts>,
+}
+
+/// "4:12", or "about 4:12" when the file doesn't say.
+pub fn length(facts: &AudioFacts) -> Option<String> {
+    let about = if facts.estimated { "about " } else { "" };
+    let length = format_video_duration(facts.duration?);
+    Some(format!("{about}{length}"))
 }
 
 pub fn rows(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<DetailRow> {
@@ -114,10 +113,7 @@ fn audio(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<(&'static str, String)>
             let variable = if f.variable { ", variable" } else { "" };
             out.push(("Bitrate", format!("{b} kbps{variable}")));
         }
-        if let Some(d) = f.duration {
-            let about = if f.estimated { "about " } else { "" };
-            out.push(("Duration", format!("{about}{}", format_video_duration(d))));
-        }
+        out.extend(length(f).map(|d| ("Duration", d)));
     }
     let gain = tags
         .joined(Field::TrackGain)
@@ -227,9 +223,8 @@ mod tests {
             bits: Some(24),
             channels: 2,
             bitrate: Some(2_210_000),
-            variable: false,
             duration: Some(Duration::from_secs(252)),
-            estimated: false,
+            ..Default::default()
         };
         let rows = rows(&blaze_tags::tags(&mut &file[..]), Some(&facts));
         assert_eq!(

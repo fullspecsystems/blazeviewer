@@ -708,6 +708,8 @@ impl AppCore {
                             if let (Some((w, h)), _) = self.readout_format(meta) {
                                 parts.push(format!("{w}×{h}"));
                             }
+                            let song = self.track_facts();
+                            parts.extend(song.and_then(crate::track_details::length));
                         }
                     },
                 }

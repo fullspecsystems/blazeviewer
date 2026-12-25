@@ -1804,6 +1804,12 @@ impl AppCore {
         // while `Tab`-hidden — the eager `refresh_info_line_visibility` applies that
         // the instant `hidden` flips, but this tick keeps it from popping back on its
         // own next-photo/settle logic while still hidden.
+        if self.info_line && !blazing && !self.panels.hidden && self.target_caught_up() {
+            // How long a song is takes opening it.
+            if let Some(item) = self.displayed_item.filter(|&i| self.item_is_audio(i)) {
+                self.ensure_exif_cached(item);
+            }
+        }
         if self.info_line {
             // The date going by takes its place.
             if blazing || self.panels.hidden || self.date_passing().is_some() {
