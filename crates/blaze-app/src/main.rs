@@ -2899,7 +2899,8 @@ impl App {
         }
         menu::fill_quick_sort(&sub, &sig.slots, &self.core.keymap);
         if let Some(items) = &self.selection_items {
-            menu::fill_sort_selected(&items.sort, &sig.slots);
+            let files = self.core.can_act_on_selected();
+            menu::fill_sort_selected(&items.sort, &sig.slots, files);
         }
         self.quick_sort_menu_sig = Some(sig);
     }
@@ -6606,6 +6607,10 @@ fn main() {
     // the window and engine are up. The plan carries the startup recursive override.
     if deferred {
         app.queue_launch(plan);
+    } else {
+        // The files were resolved here and the core built around them: tell the selection which
+        // folder it's in, or its first change of deck would take it for another folder.
+        app.core.launch_deck_arrived();
     }
     if let Err(e) = event_loop.run_app(&mut app) {
         // On WSLg / remote / software displays the Wayland (or X11) connection can be reset

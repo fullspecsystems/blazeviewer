@@ -115,6 +115,12 @@ impl AppCore {
         self.install_playlist(source, root, scan_root, recursive, start, true);
     }
 
+    /// The host built the core around a deck it had already resolved (a launch with a list of
+    /// files), so nothing has told the selection which folder it is in yet.
+    pub fn launch_deck_arrived(&mut self) {
+        self.selection_arrives();
+    }
+
     /// Rescans and edits replace the deck without opening a new folder.
     pub(super) fn install_playlist(
         &mut self,
@@ -502,6 +508,50 @@ mod tests {
     };
     use crate::contract::CoreEvent;
     use crate::BlazeKey;
+
+    /// A launch with a list of files fills the deck without `rebuild_playlist` (the winit shell
+    /// builds the core around it). The selection must still learn its folder then, or the first
+    /// change of deck, such as deleting a photo, takes it for another folder and puts the checks
+    /// away.
+    #[test]
+    fn a_selection_made_after_a_launch_with_files_survives_a_delete() {
+        let dir = std::env::temp_dir().join(format!("blaze_launch_sel_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<PathBuf> = ["a.jpg", "b.jpg", "c.jpg"]
+            .iter()
+            .map(|n| dir.join(n))
+            .collect();
+        for p in &paths {
+            std::fs::write(p, b"x").unwrap();
+        }
+        let mut core = test_core();
+        core.persist_prefs = false;
+        core.native_toast = true;
+        core.source = Arc::new(FsSource::new(paths));
+        core.root = dir.clone();
+        core.playlist = Playlist::new(3, 0).with_cursor(2);
+        core.launch_deck_arrived();
+        core.click_selected(0, false);
+        core.click_selected(1, false);
+        core.displayed_item = Some(2);
+        core.target_item = Some(2);
+        core.presented_epoch = Some(core.epoch);
+        // For good, in this folder of its own: Del in a test would use the real Recycle Bin.
+        core.request_delete_confirm();
+        core.dialog_open = false;
+        core.handle(CoreEvent::DialogResolved(
+            crate::contract::DialogResult::ConfirmAnswered(true),
+        ));
+        core.flush_pending_delete();
+        assert_eq!(core.source.len(), 2, "c.jpg left the deck");
+        assert_eq!(
+            core.selection.items()[..],
+            [0, 1],
+            "a and b are still selected"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// While the next photo loads, the one on screen is the one being left. Playing it would put
     /// its video over the photo that lands.
