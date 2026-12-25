@@ -1042,6 +1042,14 @@ the output isn't.
   the outcome with the manifest. 172 of 175 are as expected. The others are listed in the test with the
   reason: G.722, Codec 2 and RealAudio aren't file types of ours. DSF, DFF and CAF are new: their
   tags are read, and hidden from FFmpeg (`blaze-tags/src/wide.rs`).
+- **Seeks land on the sample** (§8.4, §13.4): `corpus_seeks`, 100 random places in each of 142 files
+  (`BLAZE_AUDIO_SEEKS`). Lossless files are exact to the sample, lossy ones within 1 ms, and Vorbis now
+  and then 8 ms late. Before, a seek landed up to one frame early, which is 26 s in Monkey's Audio
+  "Insane", while the clock said it was there. What it took, all in `audio_decoder.rs`: the frame at the
+  target is trimmed; the decoder knows its time base (without it FFmpeg trims an MP3's or Opus file's
+  lead-in but leaves the time, a constant 7 to 25 ms); everything is counted in samples; songs start
+  100 ms early, an Ogg a page and Musepack SV8 three packets; Shorten can't seek and starts over. The
+  first three hold for films, too.
 - **Several songs in one Ogg file** (§8.3; `blaze-decode/src/ffmpeg/ogg_links.rs`): `AudioInput::part` makes
   a stretch of a file look like a file of its own. The first and last page say whether there's more than
   one song, and halving finds where each begins. They become chapters with their titles (and artists, when

@@ -177,3 +177,140 @@ fn corpus_chained_songs() {
         assert!((rest + to - whole).abs() < 0.06, "{rest} s from {to}");
     }
 }
+
+/// Where a seek lands: in time, and in the samples of the whole file. `BLAZE_AUDIO_SEEKS` is how many
+/// for each file (100 in the plan's §13.4, 12 here).
+#[test]
+#[ignore = "needs the audio corpus"]
+fn corpus_seeks() {
+    let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
+    let seeks = std::env::var("BLAZE_AUDIO_SEEKS").ok();
+    let seeks: u64 = seeks.and_then(|n| n.parse().ok()).unwrap_or(12);
+    let manifest = std::fs::read(Path::new(&root).join("manifest.json")).unwrap();
+    let manifest: Value = serde_json::from_slice(&manifest).unwrap();
+    let files = manifest["files"].as_array().unwrap().iter();
+    let jobs = files.filter(|f| f["expect"].is_object() && f["expect"]["outcome"].is_null());
+    let name = |f: &Value| f["file"].as_str().unwrap().to_string();
+    let skip = |n: &str| n.starts_with("long/") || NOT_PLAYED.iter().any(|(no, _)| *no == n);
+    let jobs: Vec<_> = jobs
+        .map(|f| (name(f), f["expect"]["lossless"] == true))
+        .collect();
+    let next = Mutex::new(jobs.iter().filter(|(n, _)| !skip(n)));
+    let lines = Mutex::new(Vec::new());
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| loop {
+                let Some((name, exact)) = next.lock().unwrap().next() else {
+                    break;
+                };
+                let line = seek_around(&Path::new(&root).join(name), seeks, *exact);
+                lines.lock().unwrap().push((name.clone(), line));
+            });
+        }
+    });
+    let mut lines = lines.into_inner().unwrap();
+    lines.sort();
+    let mut wrong = 0;
+    for (name, line) in &lines {
+        match line {
+            Ok(line) => println!("  ok    {name:44} {line}"),
+            Err(line) => {
+                wrong += 1;
+                println!("  WRONG {name:44} {line}");
+            }
+        }
+    }
+    println!("{} files, {wrong} wrong", lines.len());
+    assert_eq!(wrong, 0);
+}
+
+fn seek_around(path: &Path, seeks: u64, exact: bool) -> Result<String, String> {
+    let mut song =
+        FfAudioDecoder::open_audio(&AudioInput::file(path), 8).map_err(|e| e.to_string())?;
+    let channels = usize::from(song.channels());
+    let rate = f64::from(song.rate());
+    // One channel says where it is.
+    let mut all = vec![];
+    while !song.at_eof() {
+        let got = song.read(8192).map_err(|e| format!("{e:?}"))?;
+        all.extend(got.chunks(channels).map(|f| f[0]));
+    }
+    let length = all.len() as f64 / rate;
+    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+    let (mut time_off, mut worst, mut sound_off, mut unsure) = (0.0_f64, 0.0, 0_i64, 0);
+    for _ in 0..seeks {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let to = (seed % 10_000) as f64 / 10_000.0 * (length - 0.3).max(0.0);
+        song.seek(Duration::from_secs_f64(to))
+            .map_err(|e| format!("{e:?}"))?;
+        let mut got = vec![];
+        song.read(1).map_err(|e| format!("{e:?}"))?;
+        let at = song.position().as_secs_f64() - 1.0 / rate;
+        while got.len() < 6000 && !song.at_eof() {
+            let more = song.read(2048).map_err(|e| format!("{e:?}"))?;
+            got.extend(more.chunks(channels).map(|f| f[0]));
+        }
+        if (at - to).abs() > time_off {
+            (time_off, worst) = ((at - to).abs(), to);
+        }
+        // A lossy decoder needs a moment before its samples are the same as when it plays through.
+        let warm = 4096.min(got.len() / 2);
+        let part = &got[warm..(warm + 1500).min(got.len())];
+        let here = (at * rate).round() as i64 + 1 + warm as i64;
+        let error = |by: i64| -> f64 {
+            let from = here + by;
+            let Some(there) = usize::try_from(from)
+                .ok()
+                .and_then(|f| all.get(f..f + part.len()))
+            else {
+                return f64::MAX;
+            };
+            let sum = part
+                .iter()
+                .zip(there)
+                .map(|(a, b)| f64::from(a - b).powi(2));
+            sum.sum::<f64>()
+        };
+        let reach = (rate * 0.06) as i64;
+        let power: f64 = part.iter().map(|&s| f64::from(s).powi(2)).sum();
+        let best = (0..=reach)
+            .flat_map(|by| [by, -by])
+            .map(|by| (error(by), by))
+            .fold(
+                (f64::MAX, 0),
+                |best, new| if new.0 < best.0 { new } else { best },
+            );
+        // Silence, a steady tone and square waves fit in several places.
+        if !exact && error(0) < power * 0.02 {
+            continue;
+        }
+        if best.0 > power * 0.02 || error(0) <= best.0 * 1.0001 + 1e-9 {
+            if error(0) > best.0 * 1.0001 + 1e-9 {
+                unsure += 1;
+            }
+            continue;
+        }
+        if best.1.abs() > sound_off.abs() {
+            sound_off = best.1;
+        }
+    }
+    let line = format!(
+        "{:7.2} ms at {worst:.2} s, {sound_off} samples of {rate} Hz off, {unsure} unsure",
+        time_off * 1000.0
+    );
+    // The container's clock can be as coarse as a millisecond.
+    let coarse = path.extension().is_some_and(|e| e == "mka");
+    let limit = match exact {
+        true if coarse => (rate / 1000.0) as i64,
+        true => 0,
+        false => (rate * 0.0265) as i64,
+    };
+    // Vorbis is sometimes a part of one of its blocks late.
+    let late = if exact { 0.0011 } else { 0.01 };
+    if sound_off.abs() > limit || time_off > late {
+        return Err(line);
+    }
+    Ok(line)
+}

@@ -19,6 +19,7 @@
 use std::time::Duration;
 
 use ffmpeg_next as ff;
+use ffmpeg_next::Rescale;
 
 use super::io::FfInput;
 use super::pcm::append_interleaved_f32;
@@ -27,6 +28,11 @@ use crate::video::VideoInput;
 
 /// Watchdog for one blocking read/seek burst (hostile-input bound, plan §6).
 const OP_DEADLINE: Duration = Duration::from_secs(10);
+/// A song's seek begins this much before its target. A Vorbis decoder keeps the first packet to itself,
+/// and other lossy ones aren't right from the first sample on. Not for films: it could mean one more
+/// stretch of video to read.
+#[cfg(feature = "ffprobe")]
+const RUN_UP_US: i64 = 100_000;
 /// Packets fed without producing a frame before declaring the input stuck.
 const MAX_PACKETS_PER_READ: usize = 4096;
 
@@ -204,8 +210,12 @@ pub struct FfAudioDecoder {
     /// values — FFmpeg's native order uses the same ones), or `None` when the
     /// container never said. `Some(0x3)` when folded to stereo.
     layout_mask: Option<u64>,
-    /// Stream time base (num, den) for PTS↔Duration.
+    /// The time base of everything here (num, den), for PTS↔Duration: one tick for each sample.
     time_base: (i32, i32),
+    /// The stream's own, which decoded frames have.
+    ticks: (i32, i32),
+    /// The packets' times are only estimates, so count samples from the start.
+    counting: bool,
     /// First-frame PTS (stream units) — the session-relative zero.
     origin: Option<i64>,
     /// Container-declared start time, the origin fallback for pre-read seeks.
@@ -230,6 +240,11 @@ pub struct FfAudioDecoder {
     facts: Option<crate::audio_input::AudioFacts>,
     /// For an Ogg track, the page guard's verdict (ended early: the rest can't be shown).
     ogg: Option<std::sync::Arc<super::ogg_guard::OggStatus>>,
+    /// How a song was opened, to do it again. `None` for a film's sound.
+    #[cfg(feature = "ffprobe")]
+    song: Option<(crate::audio_input::AudioInput, u16)>,
+    #[cfg(feature = "ffprobe")]
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// For an Ogg file with several songs in a row. The rest of this is the one that's playing.
     #[cfg(feature = "ffprobe")]
     chain: Option<Box<super::ogg_links::Chain>>,
@@ -324,7 +339,6 @@ impl FfAudioDecoder {
             channels: me.out_channels,
             mask: me.layout_mask,
             to: None,
-            cancel: None,
             max_channels,
             done: false,
             early: songs.cut,
@@ -345,6 +359,7 @@ impl FfAudioDecoder {
             .map_err(|e| RestrictedError::Unreadable(format!("{}: {e}", input.display_name())))?;
         me.facts = Some(super::audio_facts::read(&mut me.input, me.index, format));
         me.ogg = ogg;
+        me.song = Some((input.clone(), max_channels));
         Ok(me)
     }
 
@@ -434,8 +449,18 @@ impl FfAudioDecoder {
             .find(|s| s.index() == index)
             .ok_or("audio stream vanished")?;
         let track_key = super::tracks::stream_key(&stream, dvd);
+        // Count in samples. Some clocks tick once for a whole packet, every 1.7 s in Musepack, and in
+        // finer ones a frame's length is rounded.
+        let (ticks, time_base) = (time_base, (1, rate as i32));
+        let start_time = start_time.map(|t| t.rescale(ticks, time_base));
         let decoder = ff::codec::context::Context::from_parameters(stream.parameters())
-            .and_then(|c| c.decoder().audio())
+            .and_then(|mut c| {
+                // Without it FFmpeg cuts an encoder's padding off the first frame but leaves its time
+                // as it was, and every place after a seek is off by that much.
+                // SAFETY: the context is ours, and it isn't open yet.
+                unsafe { (*c.as_mut_ptr()).pkt_timebase = stream.time_base().into() };
+                c.decoder().audio()
+            })
             .map_err(|e| format!("FFmpeg audio decoder: {e}"))?;
         let out_channels = if channels > max_channels.max(2) {
             2
@@ -460,6 +485,8 @@ impl FfAudioDecoder {
             layout_mask,
             time_base,
             origin: None,
+            ticks,
+            counting: false,
             start_time,
             packet: ff::Packet::empty(),
             eof_sent: false,
@@ -479,6 +506,10 @@ impl FfAudioDecoder {
             facts: None,
             ogg: None,
             #[cfg(feature = "ffprobe")]
+            song: None,
+            #[cfg(feature = "ffprobe")]
+            cancel: None,
+            #[cfg(feature = "ffprobe")]
             chain: None,
         })
     }
@@ -494,8 +525,8 @@ impl FfAudioDecoder {
     /// op-deadline. No-op-safe to skip (the watchdog is the fallback).
     pub fn arm_cancel(&mut self, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         #[cfg(feature = "ffprobe")]
-        if let Some(chain) = &mut self.chain {
-            chain.cancel = Some(cancel.clone());
+        {
+            self.cancel = Some(cancel.clone());
         }
         self.input.set_cancel(cancel);
     }
@@ -606,8 +637,8 @@ impl FfAudioDecoder {
     fn enter(&mut self, chain: &mut super::ogg_links::Chain, to: usize) -> Result<(), AudioError> {
         let open = Self::open_song(&chain.links[to].input, chain.max_channels);
         let mut song = open.map_err(|e| AudioError::Fatal(e.to_string()))?;
-        if let Some(cancel) = &chain.cancel {
-            song.input.set_cancel(cancel.clone());
+        if let Some(cancel) = self.cancel.take() {
+            song.arm_cancel(cancel);
         }
         chain.early |= self.ogg.as_ref().is_some_and(|s| s.ended());
         let (from, out) = ((song.rate, song.out_channels), (chain.rate, chain.channels));
@@ -708,7 +739,10 @@ impl FfAudioDecoder {
 
     /// Fold one decoded frame into `pending`, honoring a post-seek discard.
     fn absorb(&mut self, decoded: &ff::frame::Audio) -> Result<(), AudioError> {
-        let ts = decoded.timestamp().unwrap_or(self.pending_pts);
+        let said = decoded.timestamp().filter(|_| !self.counting);
+        let said = said.map(|t| t.rescale(self.ticks, self.time_base));
+        let mut ts = said.unwrap_or(self.pending_pts);
+        let mut early = 0;
         if self.pending.is_empty() {
             self.pending_pts = ts;
             self.pts_frames = 0;
@@ -716,8 +750,24 @@ impl FfAudioDecoder {
         if let Some(target) = self.discard_until {
             let end = ts + self.frames_to_units(decoded.samples());
             if end <= target {
-                return Ok(()); // wholly before the seek target — drop
+                // Wholly before the target. Only a packet's first frame has a time, so keep count.
+                (self.pending_pts, self.pts_frames) = (end, 0);
+                return Ok(());
             }
+            // It begins before the target, by up to 26 s in Monkey's Audio.
+            early = self.units_to_frames(target - ts).min(decoded.samples());
+            // Musepack's decoder keeps the first 0.8 s after a seek to itself, so at the beginning of a
+            // song it can't get there.
+            #[cfg(feature = "ffprobe")]
+            {
+                let near = self.duration_to_units(Duration::from_secs(5));
+                let base = self.origin.or(self.start_time).unwrap_or(0);
+                let late = self.units_to_frames(ts - target) > self.rate as usize / 200;
+                if late && target - base < near && !self.counting && self.start_over(target) {
+                    return Ok(());
+                }
+            }
+            ts += self.frames_to_units(early);
             self.discard_until = None;
             self.pending.clear();
             self.pending_pts = ts;
@@ -739,8 +789,11 @@ impl FfAudioDecoder {
         };
         append_interleaved_f32(decoded, self.channels.into(), dst)
             .map_err(|fmt| AudioError::Fatal(format!("unsupported audio sample format: {fmt}")))?;
+        let early = early * usize::from(self.channels);
         if fold {
-            self.mix.append(&self.scratch, &mut self.pending);
+            self.mix.append(&self.scratch[early..], &mut self.pending);
+        } else if early > 0 {
+            self.pending.drain(..early); // the only frame in there
         }
         Ok(())
     }
@@ -783,7 +836,34 @@ impl FfAudioDecoder {
         // alone makes us reread the stream's start offset on every seek (often
         // many seconds of interleaved video for a Blu-ray transport stream).
         let av_target = demux_target_us(target, self.time_base);
+        #[cfg(not(feature = "ffprobe"))]
         let rc = self.input.seek_playback(-1, av_target, OP_DEADLINE);
+        #[cfg(feature = "ffprobe")]
+        let rc = if self.song.is_some() {
+            let start = demux_target_us(self.start_time.unwrap_or(0), self.time_base);
+            // Musepack SV8's decoder keeps a whole packet, which its clock counts as one.
+            let packets = 3_i64.rescale(self.ticks, (1, ff::ffi::AV_TIME_BASE));
+            // An Ogg page has a time only at its end, and the last page's is cut short.
+            let page = if self.ogg.is_some() { 1_100_000 } else { 0 };
+            let early = av_target - packets.max(RUN_UP_US).max(page);
+            // Shorten claims that it can, and lands somewhere else.
+            let honest = self.decoder.id() != ff::codec::Id::SHORTEN;
+            let rc = match honest {
+                // An encoder's lead-in is before the start, but not every format looks there.
+                true => match self.input.seek_back(-1, early, OP_DEADLINE) {
+                    ..0 if early < start => self.input.seek_back(-1, start, OP_DEADLINE),
+                    rc => rc,
+                },
+                false => -1,
+            };
+            // Rather from the beginning again than on from somewhere behind the target.
+            if rc < 0 && ff::Error::from(rc) != ff::Error::Exit && self.start_over(target) {
+                return Ok(to);
+            }
+            rc
+        } else {
+            self.input.seek_playback(-1, av_target, OP_DEADLINE)
+        };
         if rc < 0 {
             // A watchdog/cancel abort mid-seek is transient (a slow network seek) —
             // recoverable; anything else is a real seek failure (plan 1G).
@@ -794,12 +874,33 @@ impl FfAudioDecoder {
             });
         }
         self.decoder.flush();
+        self.counting = false;
         self.eof_sent = false;
         self.at_eof = false;
         self.pending.clear();
         self.mix.reset();
         self.discard_until = Some(target);
         Ok(to)
+    }
+
+    /// For a format that has no way to seek, such as Shorten: from its beginning, and all that's before
+    /// `target` is decoded and dropped, some hundred times as fast as it plays.
+    #[cfg(feature = "ffprobe")]
+    fn start_over(&mut self, target: i64) -> bool {
+        let Some((input, max_channels)) = self.song.clone() else {
+            return false;
+        };
+        let Ok(mut again) = Self::open_song(&input, max_channels) else {
+            return false;
+        };
+        if let Some(cancel) = &self.cancel {
+            again.input.set_cancel(cancel.clone());
+        }
+        (again.facts, again.origin) = (self.facts.take(), self.origin);
+        (again.discard_until, again.cancel) = (Some(target), self.cancel.take());
+        (again.counting, again.pending_pts) = (true, self.origin.or(self.start_time).unwrap_or(0));
+        *self = again;
+        true
     }
 
     /// Normalized media position of the NEXT sample [`read`](Self::read) will
@@ -842,6 +943,12 @@ impl FfAudioDecoder {
         (frames as f64 / self.rate as f64 * den as f64 / num as f64).round() as i64
     }
 
+    fn units_to_frames(&self, units: i64) -> usize {
+        let (num, den) = self.time_base;
+        let seconds = units.max(0) as f64 * f64::from(num) / f64::from(den.max(1));
+        (seconds * f64::from(self.rate)).round() as usize
+    }
+
     fn duration_to_units(&self, d: Duration) -> i64 {
         let (num, den) = self.time_base;
         if num <= 0 || den <= 0 {
@@ -853,7 +960,6 @@ impl FfAudioDecoder {
 
 /// avformat_seek_file with stream index -1 uses AV_TIME_BASE units.
 fn demux_target_us(pts: i64, time_base: (i32, i32)) -> i64 {
-    use ff::Rescale;
     pts.rescale(time_base, (1, ff::ffi::AV_TIME_BASE))
 }
 
@@ -880,6 +986,32 @@ mod tests {
 
     fn open(name: &str) -> FfAudioDecoder {
         FfAudioDecoder::open(&VideoInput::Path(fixture(name))).expect("open audio")
+    }
+
+    /// The place a song says it's at after a seek is where its samples are.
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn a_song_is_where_it_says_after_a_seek() {
+        use crate::audio_input::AudioInput;
+        let input = AudioInput::file(fixture("sound_only.mp4"));
+        let mut song = FfAudioDecoder::open_audio(&input, 2).unwrap();
+        let (rate, channels) = (song.rate(), usize::from(song.channels()));
+        let mut all = vec![];
+        while !song.at_eof() {
+            all.extend(song.read(4096).unwrap());
+        }
+        let length = all.len() / channels;
+        for at in [length / 2 + 7, 0, 333, length / 3, length - 700] {
+            let to = Duration::from_secs_f64(at as f64 / f64::from(rate));
+            song.seek(to).unwrap();
+            let got = song.read(600).unwrap();
+            let here = song.position().as_secs_f64() * f64::from(rate);
+            let begin = here.round() as usize - got.len() / channels;
+            assert!(begin.abs_diff(at) <= 1, "{begin}, not {at}");
+            let there = &all[begin * channels..][..got.len()];
+            let off = got.iter().zip(there).map(|(a, b)| (a - b).abs());
+            assert!(off.fold(0.0, f32::max) < 0.01, "at {at}");
+        }
     }
 
     /// Diagnostic (opt-in): can this build's FFmpeg decode a real clip's audio? On

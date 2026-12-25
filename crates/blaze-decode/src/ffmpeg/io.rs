@@ -675,6 +675,18 @@ impl<'a> FfInput<'a> {
     /// Avoid doing a full playback fill at every discarded search position.
     #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
     pub fn seek_playback(&mut self, stream: i32, target: i64, budget: Duration) -> i32 {
+        match self.seek_back(stream, target, budget) {
+            0.. => 0,
+            _ => self.seek_within(stream, target, i64::MAX, budget),
+        }
+    }
+
+    /// To the last place before `target` that can be decoded from, or not at all.
+    pub fn seek_back(&mut self, stream: i32, target: i64, budget: Duration) -> i32 {
+        self.seek_within(stream, target, target, budget)
+    }
+
+    fn seek_within(&mut self, stream: i32, target: i64, max: i64, budget: Duration) -> i32 {
         let probe = !self.ra.is_null() && self.ctx().format().name() == "mpegts";
         if probe {
             // The cursor belongs to this input until Drop. Never retain a
@@ -683,9 +695,7 @@ impl<'a> FfInput<'a> {
         }
         self.set_op_deadline(Some(budget));
         let ctx = self.ctx_ptr();
-        let seek = |max| unsafe { ffi::avformat_seek_file(ctx, stream, i64::MIN, target, max, 0) };
-        let rc = seek(target);
-        let rc = if rc < 0 { seek(i64::MAX) } else { rc };
+        let rc = unsafe { ffi::avformat_seek_file(ctx, stream, i64::MIN, target, max, 0) };
         self.set_op_deadline(None);
         if probe {
             unsafe { &*self.ra }.ring.set_probing(false);

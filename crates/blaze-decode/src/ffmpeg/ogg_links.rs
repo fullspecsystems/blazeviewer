@@ -8,7 +8,6 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::restricted::{self, FileBytes, Purpose};
@@ -367,7 +366,6 @@ pub(crate) struct Chain {
     pub channels: u16,
     pub mask: Option<u64>,
     pub to: Option<Converter>,
-    pub cancel: Option<Arc<AtomicBool>>,
     pub max_channels: u16,
     pub done: bool,
     /// One of them stopped early, or there are more than the timeline has.
@@ -377,6 +375,7 @@ pub(crate) struct Chain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     /// A stream: its first page, then `pages` of `size` bytes.
     fn stream(of: u32, pages: usize, size: usize) -> Vec<u8> {
