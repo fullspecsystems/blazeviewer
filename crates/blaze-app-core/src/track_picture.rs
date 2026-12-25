@@ -218,6 +218,16 @@ fn is_disc(folder: &str) -> bool {
     rest.is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// How long ago a folder must have changed for its time to tell of the next change. Some systems let it
+/// stand still for a moment, and FAT counts in steps of two seconds.
+const SETTLED: Duration = Duration::from_secs(3);
+
+/// Whether a folder's time, and that of the one around it, would show that something is added now.
+fn settled([folder, around]: [Option<SystemTime>; 2], now: SystemTime) -> bool {
+    let old = |t: SystemTime| now.duration_since(t).is_ok_and(|age| age >= SETTLED);
+    folder.is_some_and(old) && around.is_none_or(old)
+}
+
 /// The cover in a folder. All the songs of an album ask for the same one, so the last answer is kept
 /// until something is added to the folder or the one around it, or taken out.
 fn folder_art(folder: &Path) -> Option<PathBuf> {
@@ -232,8 +242,9 @@ fn folder_art(folder: &Path) -> Option<PathBuf> {
     if let Some((_, art)) = last.as_ref().filter(|(before, _)| *before == asked) {
         return art.clone();
     }
+    let keep = settled(asked.1, SystemTime::now());
     let art = look(folder);
-    *last = Some((asked, art.clone()));
+    *last = keep.then(|| (asked, art.clone()));
     art
 }
 
@@ -351,6 +362,32 @@ mod tests {
             200,
             "in an archive, there's no folder"
         );
+    }
+
+    /// On some systems a folder's time stands still for a moment, and a cover that's added then doesn't
+    /// change it (seen on Windows on ARM).
+    #[cfg(unix)]
+    #[test]
+    fn a_cover_added_within_the_same_tick_is_found() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = std::fs::File::open(folder.path()).unwrap();
+        let time = dir.metadata().unwrap().modified().unwrap();
+        assert_eq!(folder_art(folder.path()), None);
+        let cover = folder.path().join("cover.png");
+        std::fs::write(&cover, png(50)).unwrap();
+        dir.set_modified(time).unwrap();
+        assert_eq!(folder_art(folder.path()), Some(cover));
+    }
+
+    #[test]
+    fn a_folders_time_has_to_settle() {
+        let now = SystemTime::now();
+        let ago = |s| Some(now - Duration::from_secs(s));
+        assert!(settled([ago(60), ago(3)], now) && settled([ago(60), None], now));
+        assert!(!settled([ago(1), ago(60)], now) && !settled([ago(60), ago(0)], now));
+        assert!(!settled([None, ago(60)], now), "it doesn't say");
+        let ahead = Some(now + Duration::from_secs(60));
+        assert!(!settled([ahead, ago(60)], now), "a share's clock is ahead");
     }
 
     #[test]
