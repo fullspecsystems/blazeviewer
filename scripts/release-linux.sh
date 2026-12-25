@@ -97,7 +97,7 @@ Exec=blazeviewer %F
 Icon=blazeviewer
 Categories=Graphics;Viewer;Photography;
 Terminal=false
-MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/avif;image/heic;image/heif;image/tiff;image/bmp;image/x-adobe-dng;image/jxl;image/svg+xml;video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;video/x-ms-wmv;video/mpeg;video/mp2t;video/3gpp;video/3gpp2;audio/mpeg;audio/mp4;audio/aac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/x-speex+ogg;audio/flac;audio/x-flac+ogg;audio/vnd.wave;audio/x-wav;audio/x-aiff;audio/x-aifc;audio/basic;audio/x-caf;audio/x-voc;audio/x-ape;audio/x-musepack;audio/x-wavpack;audio/x-tta;audio/x-dsf;audio/x-dff;audio/x-ms-wma;audio/x-matroska;audio/webm;audio/ac3;audio/eac3;audio/vnd.dts;audio/vnd.dts.hd;audio/AMR;audio/AMR-WB;audio/x-gsm;audio/x-mod;audio/x-xm;audio/x-it;audio/x-s3m;
+MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/avif;image/heic;image/heif;image/tiff;image/bmp;image/x-adobe-dng;image/jxl;image/svg+xml;video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;video/x-ms-wmv;video/mpeg;video/mp2t;video/3gpp;video/3gpp2;audio/mpeg;audio/mp4;audio/aac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/x-speex+ogg;audio/flac;audio/x-flac+ogg;audio/vnd.wave;audio/x-wav;audio/x-aiff;audio/x-aifc;audio/basic;audio/x-caf;audio/x-voc;audio/x-ape;audio/x-musepack;audio/x-wavpack;audio/x-tta;audio/x-dsf;audio/x-dff;audio/x-ms-wma;audio/x-matroska;audio/webm;audio/ac3;audio/eac3;audio/vnd.dts;audio/vnd.dts.hd;audio/AMR;audio/AMR-WB;audio/x-gsm;audio/x-m4b;audio/mp2;audio/x-speex;application/x-shorten;audio/x-mod;audio/x-xm;audio/x-it;audio/x-s3m;audio/x-mo3;
 EOF
 cp "$DESKTOP" "$APPDIR/blazeviewer.desktop"
 
