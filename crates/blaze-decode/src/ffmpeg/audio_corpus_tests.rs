@@ -314,3 +314,74 @@ fn seek_around(path: &Path, seeks: u64, exact: bool) -> Result<String, String> {
     }
     Ok(line)
 }
+
+/// How long it takes in files of hours, from the call to the first sound: the first time and later.
+#[test]
+#[ignore = "needs the audio corpus"]
+fn corpus_seek_times() {
+    let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
+    for file in std::fs::read_dir(Path::new(&root).join("long"))
+        .unwrap()
+        .flatten()
+    {
+        let input = AudioInput::file(file.path());
+        let began = Instant::now();
+        let Ok(mut song) = FfAudioDecoder::open_audio(&input, 2) else {
+            continue;
+        };
+        let opened = began.elapsed();
+        let length = song.facts().and_then(|f| f.duration).unwrap_or_default();
+        let mut times = vec![];
+        let mut seed = 77_u64;
+        for _ in 0..20 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let to = length.mul_f64((seed >> 33) as f64 / f64::from(1_u32 << 31) * 0.98);
+            let began = Instant::now();
+            song.seek(to).unwrap();
+            assert!(!song.read(4800).unwrap().is_empty(), "nothing at {to:?}");
+            times.push(began.elapsed());
+            assert!(song.position().abs_diff(to) < Duration::from_millis(300));
+        }
+        let first = times[0];
+        times.sort();
+        println!(
+            "{:34} {:6.0} s  open {opened:>9.1?}  first seek {first:>9.1?}  median {:>9.1?}  longest {:>9.1?}",
+            input.display_name(),
+            length.as_secs_f64(),
+            times[10],
+            times[19]
+        );
+    }
+}
+
+/// An hour of MP3 that FFmpeg takes for 45 minutes: the last quarter has to be reachable, too.
+#[test]
+#[ignore = "needs the audio corpus"]
+fn corpus_beyond_the_guessed_end() {
+    let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
+    let input = AudioInput::file(Path::new(&root).join("long/music_60min_vbr.mp3"));
+    let open = || FfAudioDecoder::open_audio(&input, 2).unwrap();
+    let mut straight = open();
+    let guess = straight.facts().unwrap().duration.unwrap();
+    assert!(guess < Duration::from_secs(3000), "{guess:?}");
+    let to = Duration::from_secs(3400);
+    let mut left = 3400 * straight.rate() as usize * 2;
+    while left > 0 {
+        let part = straight.read((left / 2).min(65_536)).unwrap();
+        assert!(!part.is_empty());
+        left -= part.len();
+    }
+    let mut song = open();
+    let began = Instant::now();
+    let at = song.seek(to).unwrap();
+    let took = began.elapsed();
+    let (there, here) = (straight.read(4096).unwrap(), song.read(4096).unwrap());
+    let off = there
+        .iter()
+        .zip(&here)
+        .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+    println!("at {at:?} in {took:?}, off by {off}");
+    assert!(at.abs_diff(to) < Duration::from_millis(1) && off < 0.01);
+}

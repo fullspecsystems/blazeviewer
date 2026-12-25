@@ -33,6 +33,7 @@ impl AppCore {
         self.waveform.leave(song, spectrogram);
         // A zoom or another window size moves it.
         let news = self.waveform.collect();
+        let news = self.correct_song_length() | news;
         let frame = self.waveform_frame();
         if news || frame != self.waveform_drawn {
             self.waveform_drawn = frame;
@@ -53,6 +54,33 @@ impl AppCore {
             }
         }
         self.waveform.is_working().then(|| now + STEP)
+    }
+
+    /// How long the song on screen is, counted. `None` until all of it has been read.
+    pub(super) fn counted_length(&self) -> Option<Duration> {
+        let wave = self
+            .waveform
+            .wave((self.content_gen, self.displayed_item?))?;
+        wave.length
+    }
+
+    /// Some files don't say how long they are, and FFmpeg's guess can be off by a quarter.
+    fn correct_song_length(&mut self) -> bool {
+        let Some((length, item)) = self.counted_length().zip(self.displayed_item) else {
+            return false;
+        };
+        let details = self.exif_cache.get_mut(&item);
+        let corrected = details
+            .and_then(|d| d.track.as_mut())
+            .is_some_and(|t| t.correct(length));
+        let playing = self.audio_bar().map(|a| a.session.0);
+        if let Some(session) = playing {
+            self.audio_track_duration(session, Some(length));
+        }
+        if corrected {
+            self.draw();
+        }
+        corrected
     }
 
     /// Where the waveform goes, when there is one.
@@ -134,10 +162,9 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
 
-    /// It comes by itself once a song is on screen, and goes with it.
-    #[test]
-    fn a_song_gets_its_waveform() {
-        let _on = crate::audio::force(true);
+    /// Ten seconds of sound, on screen.
+    fn song() -> (crate::audio::Forced, tempfile::TempDir, AppCore) {
+        let on = crate::audio::force(true);
         let dir = tempfile::tempdir().unwrap();
         let song = dir.path().join("song.wav");
         crate::waveform::tests::wav(&song, 80_000, |i| (i / 100 % 2) as f32 * 0.5);
@@ -156,17 +183,30 @@ mod tests {
         core.displayed_item = Some(0);
         core.view_for(0);
         core.last_present = Some(core.now);
-        let now = core.now;
-        assert_eq!(core.tick_waveform(now, false), Some(now + SETTLED));
-        assert!(!core.waveform.is_working(), "not while it's going by");
-        assert_eq!(core.tick_waveform(now + SETTLED, true), None, "blazing");
+        (on, dir, core)
+    }
+
+    /// Wait until it has been read.
+    fn read(core: &mut AppCore, now: Instant, spectrogram: bool) {
         for _ in 0..500 {
-            core.tick_waveform(now + SETTLED, false);
-            if core.waveform.is_done((core.content_gen, 0), false) {
+            core.tick_waveform(now, false);
+            if core.waveform.is_done((core.content_gen, 0), spectrogram) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        core.tick_waveform(now, false);
+    }
+
+    /// It comes by itself once a song is on screen, and goes with it.
+    #[test]
+    fn a_song_gets_its_waveform() {
+        let (_on, _dir, mut core) = song();
+        let now = core.now;
+        assert_eq!(core.tick_waveform(now, false), Some(now + SETTLED));
+        assert!(!core.waveform.is_working(), "not while it's going by");
+        assert_eq!(core.tick_waveform(now + SETTLED, true), None, "blazing");
+        read(&mut core, now + SETTLED, false);
         let (frame, bars) = (core.waveform_frame().unwrap(), core.waveform_bars());
         assert_eq!((bars.len(), frame.width, frame.height), (160, 640.0, 64.0));
         assert!(bars.iter().all(|b| (0.8..=1.0).contains(b)), "{bars:?}");
@@ -176,13 +216,7 @@ mod tests {
         // The other one takes its place, once the song has been read for it.
         assert!(core.spectrogram().is_none());
         core.settings.sound_picture = SoundPicture::Spectrogram;
-        for _ in 0..500 {
-            core.tick_waveform(now + SETTLED, false);
-            if core.waveform.is_done((core.content_gen, 0), true) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        read(&mut core, now + SETTLED, true);
         let (key, picture) = core.spectrogram().unwrap();
         let picture = picture();
         assert!(key > 0 && picture.width > 100, "{}", picture.width);
@@ -206,5 +240,45 @@ mod tests {
             (None, 0)
         );
         assert_eq!((told(&mut core), told(&mut core)), (1, 0));
+    }
+    /// A song that doesn't say how long it is: the guess goes once all of it has been read.
+    #[test]
+    fn a_guessed_length_is_corrected() {
+        let (_on, _dir, mut core) = song();
+        let now = core.now + SETTLED;
+        core.toggle_play_pause();
+        let id = core.audio_bar().unwrap().session.0;
+        let guess = Some(Duration::from_secs(7));
+        core.audio_track_duration(id, guess);
+        let mut details = crate::app_core::ItemDetails::ready(0, Vec::new());
+        details.track = Some(crate::track_details::Track {
+            facts: Some(blaze_decode::AudioFacts {
+                duration: guess,
+                estimated: true,
+                ..Default::default()
+            }),
+            rows: vec![DetailRow::Pair {
+                label: "Duration".into(),
+                value: "about 0:07".into(),
+            }],
+            ..Default::default()
+        });
+        core.exif_cache.insert(0, details);
+        assert_eq!(core.song_length(), guess);
+        read(&mut core, now, false);
+        let ten = Some(Duration::from_secs(10));
+        assert_eq!(core.audio_bar().unwrap().length, ten);
+        let track = core.exif_cache[&0].track.as_ref().unwrap();
+        assert_eq!(
+            crate::track_details::length(track.facts.as_ref().unwrap()).unwrap(),
+            "0:10"
+        );
+        assert!(matches!(&track.rows[0], DetailRow::Pair { value, .. } if value == "0:10"));
+        // The engine repeats what the file said, and rounding is no reason for another length.
+        core.audio_track_duration(id, guess);
+        assert_eq!(core.audio_bar().unwrap().length, ten);
+        let close = Some(Duration::from_millis(10_020));
+        core.audio_track_duration(id, close);
+        assert_eq!(core.audio_bar().unwrap().length, close);
     }
 }

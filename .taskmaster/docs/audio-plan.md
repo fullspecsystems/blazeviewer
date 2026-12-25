@@ -1326,3 +1326,14 @@ independent reading and outcomes for broken files (§12); gapless checked agains
 reference, with FFmpeg's AAC as a negative fixture (§8.4); executable gates (§13); more product
 edges in §1.1.9. The corpus was regenerated for it. Waiting for JD: §1. Waiting for a Mac: §9's
 measurements, §12's missing fixtures.
+
+### Rowan · 2026-12-25 · lengths that were guesses, and seeks in long files (Mac)
+
+- An MP3 without a Xing header doesn't say how long it is. FFmpeg guesses, and takes the corpus's hour for
+  45 minutes. Once the waveform has read all of a song, its counted length replaces the guess in the bar,
+  Details and the info line (`AppCore::counted_length`). It also wins over a length in the file that's off
+  by more than half a second. Songs over the network are only read to the end when they're played.
+- Seeks past the guess land on the right sample (`corpus_beyond_the_guessed_end`).
+- From the call to the first samples, 20 seeks in each of the long files (`corpus_seek_times`, debug
+  profile, internal disk): under 1 ms in the median for MP3, M4B and FLAC, 2.5 ms in 10 hours of Opus, and
+  500 ms (longest 950 ms) in Monkey's Audio at "Insane", whose frames are that expensive to decode.

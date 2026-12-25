@@ -29,6 +29,23 @@ pub struct Track {
 }
 
 impl Track {
+    /// Replace a guess with the length that was counted. Whether that changed anything.
+    pub fn correct(&mut self, length: Duration) -> bool {
+        let Some(facts) = self.facts.as_mut().filter(|f| f.estimated) else {
+            return false;
+        };
+        facts.duration = Some(length);
+        facts.estimated = false;
+        for row in &mut self.rows {
+            if let DetailRow::Pair { label, value } = row {
+                if label == "Duration" {
+                    *value = format_video_duration(length);
+                }
+            }
+        }
+        true
+    }
+
     /// `beside` reads the list of tracks in the song's folder, if that's worth a look.
     pub fn new(
         tags: &Tags,

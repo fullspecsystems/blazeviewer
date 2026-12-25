@@ -140,6 +140,8 @@ pub struct Wave {
     pub form: Waveform,
     /// Frames in the whole song, as far as is known.
     pub total: u64,
+    /// The song's length, once all of it has been read. What a file says about itself can be a guess.
+    pub length: Option<Duration>,
     /// Only when it's wanted: it's half as much work again.
     pub spectrogram: Option<Spectrogram>,
 }
@@ -337,6 +339,7 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration, spectrogram: boo
     let mut wave = Wave {
         form: Waveform::new(song.channels()),
         total: (length.as_secs_f64() * f64::from(song.rate())) as u64,
+        length: None,
         spectrogram: None,
     };
     let maker = || crate::spectrogram::Maker::new(song.rate(), song.channels());
@@ -350,6 +353,8 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration, spectrogram: boo
             Ok(samples) if samples.is_empty() => {
                 // Now the length is known for sure.
                 wave.total = wave.form.frames();
+                let length = wave.total as f64 / f64::from(song.rate().max(1));
+                wave.length = (!song.ended_early()).then(|| Duration::from_secs_f64(length));
                 if let Some(maker) = &mut maker {
                     maker.finish();
                 }
