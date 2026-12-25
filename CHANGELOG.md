@@ -88,6 +88,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows, Describe, Ask, Copy and Export work on a video that has played to its end. Many MP4 videos
+  showed an error from Media Foundation there instead.
 - When Apple's on-device model isn't ready, Blaze no longer claims that it's still downloading. It says
   that your Mac can run it, and what's in the way if it can tell, such as Siri being set to another
   language than your Mac. A link takes you to the right page in System Settings.

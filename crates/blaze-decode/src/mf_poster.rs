@@ -373,10 +373,7 @@ pub fn decode_video_poster_replay(
             let (w, h, stride) = negotiate_rgb32(&reader, Some(dims))
                 .or_else(|_| negotiate_rgb32(&reader, None))
                 .map_err(|e| DecodeError::Corrupt(mf_codec_msg(e, info.codec)))?;
-            let pos = propvariant_i8(target.max(0));
-            reader
-                .SetCurrentPosition(&windows::core::GUID::zeroed(), &pos)
-                .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
+            seek_for_replay(&reader, &info, target)?;
             let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
             let mut last: Option<(Vec<u8>, i64)> = None;
             loop {
@@ -455,6 +452,30 @@ pub fn decode_video_poster_replay(
     }
 }
 
+/// Seek a replay's `reader` to `target_hns`, on Media Foundation's timeline. Media Foundation
+/// refuses a position past the duration it reports (`MF_E_INVALID_POSITION`), yet a stream
+/// whose first frame comes late (an H.264 B-frame delay: the origin) has its last frames
+/// there, so a capture of a video that has played to its end was refused (task #297). Then
+/// seek just inside the end instead: that lands on the keyframe before it, and the replay
+/// decodes forward to `target_hns` as usual. Any other refusal is the error it always was.
+unsafe fn seek_for_replay(
+    reader: &IMFSourceReader,
+    info: &crate::video::VideoStreamInfo,
+    target_hns: i64,
+) -> Result<(), DecodeError> {
+    let seek = |at: i64| {
+        reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &propvariant_i8(at.max(0)))
+    };
+    let end = info.duration.map(|d| (d.as_nanos() / 100) as i64);
+    match (seek(target_hns), end) {
+        (Ok(()), _) => Ok(()),
+        (Err(e), Some(end)) if e.code().0 as u32 == 0xC00D_36E5 && target_hns >= end => {
+            seek(end - 1).map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))
+        }
+        (Err(e), _) => Err(DecodeError::Corrupt(mf_open_msg(e))),
+    }
+}
+
 /// Native P010 (NV12 for known 8-bit streams) avoids the CPU video
 /// processor's broken chroma when scaling and rotating. A replay
 /// verifies the actual timestamp before any color conversion.
@@ -467,10 +488,7 @@ unsafe fn read_hdr_frame(
     deadline: Instant,
 ) -> Result<(Vec<f32>, u32, u32), DecodeError> {
     let (w, h, _) = negotiate_hdr(reader, (info.width, info.height), nc)?;
-    let pos = propvariant_i8(target_hns.max(0));
-    reader
-        .SetCurrentPosition(&windows::core::GUID::zeroed(), &pos)
-        .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
+    seek_for_replay(reader, info, target_hns)?;
     let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
     let mut last = None;
     loop {

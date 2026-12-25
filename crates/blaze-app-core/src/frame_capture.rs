@@ -594,4 +594,40 @@ mod tests {
             / (img.pixels.len() / 4) as f32;
         assert!((mean - (16.0 + 160.0)).abs() < 4.0, "frame 20, got {mean}");
     }
+
+    /// The last frames of a video, where one that has played to its end is parked (task #297).
+    /// Describe, Copy and Export of an ended video failed on Windows: this H.264 MP4's first
+    /// frame comes 2 frames late, so its last 2 frames lie past the duration Media Foundation
+    /// reports, and it refused to seek there.
+    #[cfg(any(windows, feature = "ffvideo"))]
+    #[test]
+    fn a_video_capture_at_its_end_returns_the_last_frame() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../blaze-decode/tests/fixtures/video/frame_index.mp4");
+        let source = blaze_source::FsSource::new(vec![path]);
+        for n in [28.0f32, 29.0] {
+            let frame = FrameSource::Video {
+                input: None,
+                at: Duration::from_secs_f64(f64::from(n) / 30.0),
+            };
+            let img = capture(&source, 0, &frame, &AtomicBool::new(false))
+                .unwrap_or_else(|e| panic!("frame {n}: {e}"));
+            let mean = img.pixels.chunks_exact(4).map(|p| p[0] as f32).sum::<f32>()
+                / (img.pixels.len() / 4) as f32;
+            assert!(
+                (mean - (16.0 + 8.0 * n)).abs() < 4.0,
+                "frame {n}, got {mean}"
+            );
+            // Copy takes the same frame (Export does too, through `capture`).
+            let copied = copy_pixels(&source, 0, &frame, blaze_render::Rotation::R0)
+                .unwrap_or_else(|e| panic!("copy of frame {n}: {e}"));
+            assert!(
+                matches!(
+                    copied,
+                    crate::contract::ClipboardPayload::Image { w: 64, h: 48, .. }
+                ),
+                "copy of frame {n}"
+            );
+        }
+    }
 }
