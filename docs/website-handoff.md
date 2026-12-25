@@ -40,6 +40,9 @@ The largest news of the next release. It needs a guide of its own.
   album, format and length. Tracks in Thumbnails have a small waveform mark.
 - **Playing:** **P** starts it, the way it starts a video, and Space pauses it. The bar, volume, M and the Play/Pause media key work
   as for a video. Clicking the waveform goes to that place, and starts the song there if it isn't playing yet. The music stops when you go to another file.
+- **Going on where you left off:** a podcast, an audiobook or any recording of 10 minutes or more starts again where it was left,
+  2 seconds earlier, as films do. Shorter songs start at the beginning. The place is kept in memory until another folder is opened
+  or Blaze quits, never on disk.
 - **Settings ▸ Playback ▸ Show audio as:** Waveform (default) or Spectrogram, never both.
 - **The current title:** in a file with several chapters or tracks, the one that's playing is named under the waveform, with its
   place: "3 of 9  Street Lamps Blur Into a Line". It follows the knob while you drag, and stays while it's paused. Chapters

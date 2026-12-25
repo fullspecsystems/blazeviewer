@@ -4612,7 +4612,6 @@ impl App {
         self.core.describe_wait = None;
         self.core.live_motion_cache.clear();
         self.core.rotations.clear();
-        self.core.video_resume.clear();
         // Session archive passwords (session-archive-password-cache): wipe (zeroizing) at
         // teardown. Explicit, not just `Drop`, so it's auditable here with the other RAM
         // caches — and so it holds even if the process later exits without unwinding.
@@ -4641,6 +4640,7 @@ impl App {
         self.core.archive_scope = None;
         // Drop any on-demand animation playback + in-flight decode (RAM-only — #2).
         self.core.stop_playback();
+        self.core.video_resume.clear(); // after that, since it keeps the place
     }
 }
 

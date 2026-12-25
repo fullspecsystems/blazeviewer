@@ -1410,8 +1410,8 @@ impl AppCore {
     /// applying the [`video_resume_target`] policy: a spot meaningfully into a
     /// long-enough clip is remembered (rewound a touch); a near-start / near-end /
     /// watched-to-the-end position FORGETS any prior entry so returning restarts.
-    /// Keyed by item index; RAM-only. Both backends funnel their position here.
-    fn note_video_position(&mut self, item: usize, pos: Duration, dur: Duration) {
+    /// Keyed by item index; RAM-only. Both backends funnel their position here, and long recordings.
+    pub(super) fn note_video_position(&mut self, item: usize, pos: Duration, dur: Duration) {
         match video_resume_target(pos, dur) {
             Some(target) => {
                 self.video_resume.insert(item, target);

@@ -19,6 +19,8 @@ const LANDED: Duration = Duration::from_millis(300);
 /// Left and Right step a track as they step a film: ±2 s, Shift ±10 s.
 const STEP: Duration = Duration::from_secs(2);
 const SHIFT_STEP: Duration = Duration::from_secs(10);
+/// From this length on, a recording goes on where it was left, like a film. A song starts over.
+const LONG: Duration = Duration::from_secs(10 * 60);
 
 /// `PB_AUDIO_TRACE=1`: one line per state change and key, beside the engine's own lines.
 fn trace(msg: impl FnOnce() -> String) {
@@ -119,7 +121,39 @@ impl AppCore {
     }
 
     fn start_audio(&mut self, item: usize) {
-        self.start_audio_at(item, Duration::ZERO);
+        let left = self.video_resume.get(&item).copied();
+        self.start_audio_at(item, left.unwrap_or_default());
+    }
+
+    /// Remember where a long recording, a podcast or an audiobook is left, for as long as films' places
+    /// are kept: in RAM, until another folder is opened or Blaze quits.
+    fn keep_audio_place(&mut self) {
+        let Some(a) = self.audio_play.as_ref() else {
+            return;
+        };
+        let (item, place) = (a.item, a.session.position());
+        match a.session.state() {
+            State::Opening => return, // it hasn't got anywhere, so what was kept stays
+            State::Ended => {
+                self.video_resume.remove(&item);
+                return;
+            }
+            _ => {}
+        }
+        let Some(length) = a.session.duration() else {
+            return;
+        };
+        // Its tags may have been read only after it started.
+        let song = a.is_song && self.is_song(item);
+        if !song || length >= LONG {
+            // Past its end, the length was a guess.
+            let length = if place > length {
+                Duration::MAX
+            } else {
+                length
+            };
+            self.note_video_position(item, place, length);
+        }
     }
 
     /// Go to a chapter, and start there if it doesn't play yet.
@@ -175,6 +209,7 @@ impl AppCore {
 
     /// Stop the track, if one plays: leaving the item, a new source, quitting.
     pub(super) fn stop_audio(&mut self) {
+        self.keep_audio_place();
         if let Some(a) = self.audio_play.as_mut() {
             a.session.stop();
             self.flush_audio();
@@ -749,6 +784,81 @@ pub(super) mod tests {
     }
 
     /// Nothing else wakes the loop for a track, so the session must, until it ends.
+    /// Play the song from where P starts it, up to `secs` of `length`, and leave. Says where it started.
+    fn listen(core: &mut AppCore, length: u64, secs: f64) -> Duration {
+        effects(core);
+        core.toggle_play_pause();
+        let started = effects(core).into_iter().find_map(|e| match e {
+            contract::CoreEffect::StartAudio {
+                session_id, start, ..
+            } => Some((session_id, start)),
+            _ => None,
+        });
+        let (id, start) = started.expect("P starts it");
+        core.audio_track_duration(id.0, Some(Duration::from_secs(length)));
+        core.video_audio_clock(sample(id, AudioClockState::Paused, start.as_secs_f64()));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, secs));
+        core.stop_audio();
+        start
+    }
+
+    #[test]
+    fn a_long_recording_goes_on_where_it_was_left() {
+        let (mut core, _on) = song_core();
+        let s = Duration::from_secs;
+        assert_eq!(listen(&mut core, 3600, 1200.), s(0));
+        assert_eq!(
+            listen(&mut core, 3600, 2000.),
+            s(1198),
+            "a moment before, as a film"
+        );
+        // Left before the sound had started: the place stays.
+        core.toggle_play_pause();
+        core.stop_audio();
+        assert_eq!(listen(&mut core, 3600, 3598.), s(1998));
+        assert_eq!(listen(&mut core, 3600, 3.), s(0), "it was at its end");
+        assert_eq!(
+            listen(&mut core, 3600, 100.),
+            s(0),
+            "just a glance at the start"
+        );
+        // A guessed length can be too short.
+        assert_eq!(listen(&mut core, 2700, 3000.), s(98));
+        assert_eq!(listen(&mut core, 3600, 10.), s(2998));
+    }
+
+    #[test]
+    fn after_its_end_a_long_recording_starts_over() {
+        let (mut core, _on) = song_core();
+        listen(&mut core, 3600, 1200.);
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.audio_track_duration(id.0, Some(Duration::from_secs(3600)));
+        core.video_audio_clock(sample(id, AudioClockState::Paused, 1198.));
+        // Shorter than the file says.
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 3400.));
+        core.stop_audio();
+        assert_eq!(listen(&mut core, 3600, 1.), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_song_starts_at_its_beginning_and_a_podcast_never_has_to() {
+        let (mut core, _on) = song_core();
+        listen(&mut core, 599, 300.);
+        assert_eq!(listen(&mut core, 599, 300.), Duration::ZERO, "a song");
+        let track = crate::track_details::Track {
+            spoken: true,
+            ..Default::default()
+        };
+        let details = crate::app_core::ItemDetails {
+            track: Some(track),
+            ..Default::default()
+        };
+        core.exif_cache.insert(0, details);
+        listen(&mut core, 300, 200.);
+        assert_eq!(listen(&mut core, 300, 1.), Duration::from_secs(198));
+    }
+
     #[test]
     fn an_open_track_keeps_the_loop_awake_until_it_ends() {
         let (mut core, _on) = song_core();

@@ -19,6 +19,8 @@ with any pre-release suffix carried only by the tag.
   The title of the one that's playing is under the waveform.
   That includes cue sheets and Ogg files made of several songs. Podcast chapters that come with a picture
   show it while they play.
+- Podcasts, audiobooks and recordings of 10 minutes or more go on where you left them, as videos do, until you
+  open another folder or quit. Nothing about it is saved.
 - Details lists a song's tags, sound format and lyrics.
 - Blaze plays MP3, AAC, M4A, M4B, FLAC, WAV, AIFF, Ogg Vorbis, Opus, Speex, WMA, Apple Lossless, Monkey's
   Audio, WavPack, Musepack, TTA, TAK, Shorten, DSD, AC-3, DTS, TrueHD, AMR, GSM, CAF, AU, VOC and Matroska
