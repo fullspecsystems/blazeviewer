@@ -820,6 +820,13 @@ advice, and the review itself is §1.1.8's gate):
   rates that fall with volume, multichannel products at 1.5 units, separate pricing for approved PC
   software. Routing AAC through the OS changes nothing unless FFmpeg's AAC decoder goes too; Linux has
   no system AAC decoder.
+- *Checked again on 2026-12-25*, after JD asked whether WMA is really still patented. This corrects the brief above.
+  - WMA: the two Microsoft patents looked up have expired by Google Patents' dates, US7240001 on 2025-03-11 and US7460990 on
+    2026-12-15. Others weren't searched. Microsoft still lists a licence for its "older codecs".
+  - E-AC-3: Phoronix and Hydrogenaudio name US7516064 as the last one, expired on 2026-01-30. So "probably live" is out of date.
+  - AAC: Via LA's programme is active and covers AAC-LC, HE-AAC and xHE-AAC. $1,000 to start for up to 15 employees and under
+    $1 million a year, then $0.98 a unit for the first 500,000. PC software has a price of its own, on request. Free downloads
+    aren't mentioned. **So AAC is the question that's left for JD's review.**
 - *Advertising.* Which formats and marks (Dolby, DTS) the website names is its own decision.
 
 ## 11. Security and privacy
