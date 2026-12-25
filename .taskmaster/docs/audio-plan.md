@@ -1395,3 +1395,11 @@ measurements, §12's missing fixtures.
   were no toolbar, until the next key press. The waveform was in the right place, so the core knew the toolbar's
   height and only the canvas was old. The same steps didn't show it again. Dropped frames are drawn again already
   (`app_core_impl.rs`, "Retry a dropped frame"), so start there if it comes back.
+
+### Rowan · 2026-12-25 · an output that changes or disappears
+
+- **Linux:** fine. In the desktop container (PipeWire), a song and a film went on through the new default output, back again,
+  and through the other one when the output in use was removed.
+- **Windows:** read, not run. `run_engine` opens the default endpoint once, so a lost device ends in `ST_FAILED` (a song fails, a
+  film goes on silently), and a new default isn't noticed. Ember has it (§8.1's Recovering).
+- **Mac:** `reprimeAudio` restarts the engine after a change. **Owed:** JD plugging headphones in while a song plays.
