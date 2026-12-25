@@ -940,6 +940,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 multiple: true,
                 titles: false,
                 subtitles: true,
+                song: false,
                 picker: None,
                 chapters: Some(panels_ui::ChapterBar::sample()),
                 elapsed: "0:42".into(),

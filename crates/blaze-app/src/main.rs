@@ -769,6 +769,9 @@ struct App {
     /// overlay when the door changes (task #105). `Some(None)` can't occur: `door_presented`
     /// implies a `displayed_item`.
     door_sig: Option<Option<usize>>,
+    /// Where a playing song is, in half points along its waveform (task #179): the overlay
+    /// redraws when it moves, since nothing else wakes it while the info line is hidden.
+    song_place: Option<i64>,
     disc_notice_id: Option<u64>,
     /// The last `play_hint_seq` the shell flashed, so a bump (a fresh motion item) re-arms the
     /// hint. Play-hint fade timing is shell-owned (the `native_play` seam): the core signals
@@ -1404,6 +1407,7 @@ impl App {
             inspector_edge: None,
             overlay_dirty: false,
             door_sig: None,
+            song_place: None,
             disc_notice_id: None,
             overlay_active: false,
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -1819,7 +1823,7 @@ impl App {
     /// (task #79 follow-up): visible line + a live session's progress row. Runs on
     /// every pointer event, so the no-video common case short-circuits first.
     fn video_bar_interactive(&self) -> bool {
-        self.core.video.is_some()
+        (self.core.video.is_some() || self.core.audio_bar().is_some())
             && self.core.info_line_visible()
             && self.core.video_progress_row().is_some()
     }
@@ -5974,6 +5978,19 @@ impl ApplicationHandler for App {
         // screen); a change on either edge — photo→door, door→door, door→photo — rebuilds.
         // Allocation-free: `door_presented` exists so this per-frame poll costs nothing.
         // The card for a file that can't be shown stands in for the photo the same way.
+        // A playing song's place on its waveform (task #179). Allocation-free.
+        let song_place = self.core.audio_bar().and_then(|b| {
+            let length = b.length.filter(|l| !l.is_zero())?;
+            let width = self.core.waveform_frame()?.width;
+            Some((b.position.div_duration_f32(length).min(1.0) * width * 2.0).round() as i64)
+        });
+        if song_place != self.song_place {
+            self.song_place = song_place;
+            self.overlay_dirty = true;
+            if let Some(w) = self.window.as_ref() {
+                w.request_redraw();
+            }
+        }
         let door_sig = (self.core.door_presented() || self.core.failure_presented())
             .then_some(self.core.displayed_item);
         if door_sig != self.door_sig {

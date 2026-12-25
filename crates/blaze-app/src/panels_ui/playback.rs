@@ -206,6 +206,8 @@ pub(super) fn controls(
         ] {
             if (kind == PickerKind::Titles && (!pr.titles || layout.side < 78.))
                 || (kind == PickerKind::Audio && layout.side < 48.)
+                // A song has one sound and no subtitles (task #179).
+                || (pr.song && kind != PickerKind::Titles)
             {
                 continue;
             }

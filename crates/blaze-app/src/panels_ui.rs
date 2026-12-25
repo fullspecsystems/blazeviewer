@@ -340,6 +340,8 @@ pub struct InfoProgress {
     pub multiple: bool,
     pub titles: bool,
     pub subtitles: bool,
+    /// A song (task #179): no audio-track or subtitle buttons.
+    pub song: bool,
     pub picker: Option<MoviePicker>,
     pub chapters: Option<ChapterBar>,
     /// None for a persistent info line, otherwise the current hold state.
@@ -546,12 +548,13 @@ impl PanelFrame {
                 is_audio: core.info_line_is_audio(),
                 align: core.settings.info_line_align,
                 progress: core.video_progress_row().map(|r| InfoProgress {
-                    session: core.video_controls_session_id(),
+                    session: bar_session(core),
                     level: core.movie_level(),
                     multiple: core.source.len() > 1,
                     titles: core.disc_menu_id() != 0,
                     subtitles: core.subtitles_on(),
                     picker: None,
+                    song: core.audio_bar().is_some(),
                     chapters: core.session_chapters().map(|(marks, duration)| ChapterBar {
                         marks,
                         duration,
@@ -564,7 +567,9 @@ impl PanelFrame {
                     elapsed: r.elapsed,
                     total: r.total,
                     fraction: r.fraction,
-                    show_pause: core.video_shows_pause(),
+                    show_pause: core
+                        .audio_bar()
+                        .map_or_else(|| core.video_shows_pause(), |b| b.shows_pause),
                     playing: core.video_playing(),
                 }),
                 fade: 1.0,
@@ -599,6 +604,13 @@ impl PanelFrame {
                 bottom: f.bottom,
                 over_cover: f.over_cover,
                 bars: core.waveform_bars(),
+                marks: core.waveform_marks(),
+                // In half points, so it isn't drawn again for less.
+                played: core.audio_bar().and_then(|b| {
+                    let length = b.length.filter(|l| !l.is_zero())?;
+                    let x = b.position.div_duration_f32(length).min(1.0) * f.width;
+                    Some((x * 2.0).round() / 2.0)
+                }),
             }),
             song: core.song_card().map(|card| {
                 let (height, bottom) = core.song_card_room();
@@ -2275,6 +2287,14 @@ fn door_card(
     );
 }
 
+/// The session the playback bar belongs to: a film's, or a song's (task #179).
+pub fn bar_session(core: &AppCore) -> u64 {
+    match core.video_controls_session_id() {
+        0 => core.audio_bar().map_or(0, |b| b.session.0),
+        id => id,
+    }
+}
+
 /// Where a song's waveform goes and how high each bar is (task #179), from the core.
 #[derive(Clone, PartialEq)]
 pub struct WaveformPanel {
@@ -2286,6 +2306,10 @@ pub struct WaveformPanel {
     pub over_cover: bool,
     /// 0 to 1, or -1 where the song hasn't been read yet (a dot).
     pub bars: Vec<f32>,
+    /// Where chapters begin, from 0 to 1.
+    pub marks: Vec<f32>,
+    /// How far it has been played, in points from the left, while a session is open.
+    pub played: Option<f32>,
 }
 
 /// A song without a cover (task #179): what the core says about it, and its room.
@@ -2307,6 +2331,8 @@ fn waveform(
     w: &WaveformPanel,
 ) {
     const PAD: egui::Vec2 = egui::vec2(18.0, 14.0);
+    /// How far the line for the current place stands out, above and below.
+    const REACH: f32 = 8.0;
     if w.bars.is_empty() || w.width <= 0.0 || w.height <= 0.0 {
         return;
     }
@@ -2318,22 +2344,45 @@ fn waveform(
     let paint = |ui: &egui::Ui, rect: egui::Rect| {
         let pitch = rect.width() / w.bars.len() as f32;
         let bar_w = pitch / 2.0;
+        let shade = |a: f32| {
+            let c = p.text;
+            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8)
+        };
+        let fill = |x: f32, width: f32, h: f32, color: Color32| {
+            let y = rect.center().y - h / 2.0;
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(egui::pos2(rect.left() + x, y), egui::vec2(width, h)),
+                width / 2.0,
+                color,
+            );
+        };
+        let played = w.played.unwrap_or(0.0);
         for (i, &level) in w.bars.iter().enumerate() {
+            let x = (i as f32 + 0.25) * pitch;
             let h = if level < 0.0 {
                 3.0
             } else {
                 (level * rect.height()).max(bar_w)
             };
-            let x = rect.left() + (i as f32 + 0.25) * pitch;
-            let y = rect.top() + (rect.height() - h) / 2.0;
-            let a = if level < 0.0 { 0.15 } else { 0.55 };
-            let c = p.text;
-            let tint = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8);
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(bar_w, h)),
-                bar_w / 2.0,
-                tint,
+            let color = match () {
+                _ if level < 0.0 => shade(0.15),
+                _ if x < played => p.accent,
+                _ => shade(0.55),
+            };
+            fill(x, bar_w, h, color);
+        }
+        // A line through it where each chapter begins, standing out a little.
+        for &mark in &w.marks {
+            fill(
+                mark * rect.width() - 0.5,
+                1.0,
+                rect.height() + REACH,
+                shade(0.35),
             );
+        }
+        // The current place, standing out further.
+        if let Some(x) = w.played {
+            fill(x - 1.0, 2.0, rect.height() + 2.0 * REACH, p.text);
         }
     };
     if w.over_cover {
@@ -5994,6 +6043,7 @@ mod tests {
             titles: false,
             subtitles: false,
             picker: None,
+            song: false,
             held: None,
             elapsed: "0:00".into(),
             total: Some("1:00".into()),
@@ -6096,6 +6146,7 @@ mod tests {
                 titles: false,
                 subtitles: true,
                 picker: Some(picker.clone()),
+                song: false,
                 chapters: None,
                 held: Some(true),
                 elapsed: "0:04".into(),
@@ -6147,6 +6198,7 @@ mod tests {
                 titles: false,
                 subtitles: false,
                 picker: None,
+                song: false,
                 chapters: None,
                 held: Some(true),
                 elapsed: "0:04".into(),
@@ -6189,6 +6241,7 @@ mod tests {
             titles: false,
             subtitles: true,
             picker: None,
+            song: false,
             chapters: Some(ChapterBar::sample()),
             elapsed: "0:42".into(),
             total: Some("9:01".into()),
@@ -6248,6 +6301,7 @@ mod tests {
                 titles: true,
                 subtitles: true,
                 picker: None,
+                song: false,
                 chapters: Some(ChapterBar::sample()),
                 elapsed: "0:42".into(),
                 total: Some("9:01".into()),
@@ -6333,6 +6387,7 @@ mod tests {
             titles: false,
             subtitles: false,
             picker: None,
+            song: false,
             chapters: None,
             elapsed: "0:10".into(),
             total: Some("9:40".into()),
