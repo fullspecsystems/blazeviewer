@@ -268,14 +268,32 @@ fn pick_binned(entries: &[BinEntry], places: &[&str], started: i64) -> Option<us
                     same(e.parent.trim_end_matches(['\\', '/']), folder)
                 })
     };
-    // An entry listed by stem means extensions are hidden, and then an entry listed as
-    // `x.jpg` is really `x.jpg.jpg`. So the full name counts only when no stem matches.
-    [stem, file].into_iter().find_map(|listed| {
+    // `None` when nothing is listed as `listed`, else the one newest entry, if only one is.
+    let by = |listed: &str| {
         let hits = || (0..entries.len()).filter(|&i| fits(&entries[i], listed));
         let newest = hits().map(|i| entries[i].deleted).max()?;
         let mut last = hits().filter(|&i| entries[i].deleted == newest);
         Some(last.next().filter(|_| last.next().is_none()))
-    })?
+    };
+    if stem == file {
+        return by(file)?;
+    }
+    // Explorer lists every entry the same way. One listed without its extension shows that
+    // extensions are hidden: an entry listed as our stem is then ours, and one listed as our whole
+    // name is `x.jpg.jpg.jpg`'s. Without that, an entry listed by our stem may be another file
+    // whose whole name it is (`x.jpg` beside our `x.jpg.jpg`).
+    let hidden = entries.iter().any(|e| {
+        let stored = e.id.rsplit(['\\', '/']).next().unwrap_or_default();
+        let ext = split_ext(stored).1.to_lowercase();
+        !ext.is_empty() && !e.name.to_lowercase().ends_with(&ext)
+    });
+    match (by(stem), by(file)) {
+        (Some(ours), _) if hidden => ours,
+        (None, Some(_)) if hidden => None,
+        (Some(ours), None) | (None, Some(ours)) => ours,
+        // Both fit, and nothing says which is which: no Undo rather than the wrong file.
+        (Some(_), Some(_)) | (None, None) => None,
+    }
 }
 
 /// Split a file name before its last dot, as the shell does: `.jpg` is all extension.
@@ -734,8 +752,29 @@ mod tests {
             pick(r"C:\p\x.jpg", &[mov, double, real]).as_deref(),
             Some("$RCCCCCC.jpg")
         );
+        assert_eq!(
+            pick(r"C:\p\x.jpg.jpg", &[mov, double, real]).as_deref(),
+            Some("$RBBBBBB.jpg")
+        );
         // A stored name that isn't the bin's own `$R` form proves nothing.
         assert_eq!(pick(r"C:\p\x.jpg", &[("x.jpg", "x", r"C:\p", 100)]), None);
+    }
+
+    /// With extensions shown, `x.jpg` and then `x.jpg.jpg` deleted in the same second: the stem of
+    /// the second is the first's whole name. Nothing in the names says which entry is which.
+    #[test]
+    fn two_names_that_could_be_each_other_offer_no_undo() {
+        let first = ("$RAAAAAA.jpg", "x.jpg", r"C:\p", 100);
+        let second = ("$RBBBBBB.jpg", "x.jpg.jpg", r"C:\p", 100);
+        assert_eq!(pick(r"C:\p\x.jpg.jpg", &[first, second]), None);
+        // An entry listed without its extension shows that extensions are hidden, for every entry:
+        // `x.jpg` is then the double one, and a full name is another file's.
+        let hidden = ("$RCCCCCC.png", "y", r"C:\q", 10);
+        assert_eq!(
+            pick(r"C:\p\x.jpg.jpg", &[first, second, hidden]).as_deref(),
+            Some("$RAAAAAA.jpg")
+        );
+        assert_eq!(pick(r"C:\p\x.jpg.jpg", &[second, hidden]), None);
     }
 
     #[test]
