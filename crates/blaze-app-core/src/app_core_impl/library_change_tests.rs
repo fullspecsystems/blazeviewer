@@ -1541,7 +1541,12 @@ fn nothing_random_is_left_after_undoing_it_all() {
         }
         // Whatever came from where, the next step shows the album as it is.
         r.pass(2500);
-        while r.core.library_view.as_ref().unwrap().news.reading.is_some() {
+        // On a busy computer one reading outlasts that, and what came during it is read afterwards.
+        let news = |r: &Rig| {
+            let news = &r.core.library_view.as_ref().unwrap().news;
+            news.reading.is_some() || news.wake().is_some()
+        };
+        while news(&r) {
             r.pass(8);
             std::thread::yield_now();
         }
