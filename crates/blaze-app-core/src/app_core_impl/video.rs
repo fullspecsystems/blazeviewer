@@ -306,6 +306,7 @@ impl AppCore {
                 // rule — this is a struct literal precisely so the compiler
                 // makes every kind state its own answer.
                 gen: None,
+                track: None,
             },
         );
         self.emit_panels_changed();

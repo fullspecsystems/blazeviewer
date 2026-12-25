@@ -93,17 +93,22 @@ fn audio(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<(&'static str, String)>
     let mut out = Vec::new();
     if let Some(f) = facts {
         out.push(("Format", f.format.clone()));
-        let kilohertz = f64::from(f.rate) / 1000.0;
-        let bits = f.bits.map(|b| format!(", {b}-bit")).unwrap_or_default();
-        out.push(("Sample Rate", format!("{kilohertz} kHz{bits}")));
+        if f.rate > 0 {
+            let kilohertz = f64::from(f.rate) / 1000.0;
+            let bits = f.bits.map(|b| format!(", {b}-bit")).unwrap_or_default();
+            out.push(("Sample Rate", format!("{kilohertz} kHz{bits}")));
+        }
         let channels = match f.channels {
+            0 => String::new(),
             1 => "Mono".into(),
             2 => "Stereo".into(),
             6 => "5.1".into(),
             8 => "7.1".into(),
             n => format!("{n} channels"),
         };
-        out.push(("Channels", channels));
+        if !channels.is_empty() {
+            out.push(("Channels", channels));
+        }
         if let Some(b) = f.bitrate.filter(|b| *b > 0) {
             let b = blaze_hud::hud::format_thousands((b + 500) / 1000);
             let variable = if f.variable { ", variable" } else { "" };

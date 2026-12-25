@@ -1063,9 +1063,13 @@ pub fn decode_item_cancellable(
         // archive is read only when the viewer presses `P` to enter it.
         crate::video::LibraryItemKind::Archive(kind) => return Ok(archive_placeholder(kind)),
         // A track (audio plan §5.5): never read whole, never poster-walked. Its picture comes
-        // from bounded reads of the cover and folder art; until then, a flat tile.
+        // from bounded reads of the cover and folder art, or it's a card with the title.
         crate::video::LibraryItemKind::Audio(container) => {
-            return Ok(flat_placeholder(container.name()))
+            let (name, codec) = (source.name(item), container.name());
+            return match source.path(item) {
+                Some(path) => crate::track_picture::of_file(path, name, codec, fit, cancel),
+                None => Ok(flat_placeholder(codec)),
+            };
         }
         crate::video::LibraryItemKind::PhotoLibrary => {
             return Err(DecodeError::NothingToShow(PHOTO_LIBRARY_NOTE.into()))

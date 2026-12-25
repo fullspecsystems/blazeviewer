@@ -229,6 +229,8 @@ pub struct ItemDetails {
     /// 5,000-image deck in this unbudgeted per-deck map, for something almost
     /// never read. The copy command re-reads the file instead.
     pub gen: Option<crate::genmeta::GenerationMeta>,
+    /// What there is to say about an audio file (task #179), in place of `fields`.
+    pub track: Option<Vec<crate::panels::DetailRow>>,
 }
 
 impl ItemDetails {
@@ -244,6 +246,7 @@ impl ItemDetails {
             dovi_incompatible: false,
             dovi: None,
             gen: None,
+            track: None,
         }
     }
 

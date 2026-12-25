@@ -281,12 +281,25 @@ fn the_rest(cur: &mut Cur, start: u64, id3: &mut Tags, out: &mut Tags) -> Res<()
     }
 }
 
+#[derive(Default)]
+struct Window {
+    at: u64,
+    bytes: Vec<u8>,
+}
+
+impl Window {
+    fn end(&self) -> u64 {
+        self.at + self.bytes.len() as u64
+    }
+}
+
 /// Reads through a small window, so a run of headers costs one read.
 struct Cur<'a> {
     src: &'a mut dyn ReadAt,
     len: u64,
-    window: Vec<u8>,
-    at: u64,
+    window: Window,
+    /// The one before it.
+    before: Window,
     steps: usize,
     /// The positions are places in memory and not in the file.
     memory: bool,
@@ -301,8 +314,8 @@ impl<'a> Cur<'a> {
         Cur {
             src,
             len,
-            window: Vec::new(),
-            at: 0,
+            window: Window::default(),
+            before: Window::default(),
             steps: 0,
             memory: false,
         }
@@ -320,14 +333,32 @@ impl<'a> Cur<'a> {
     /// Up to `len` bytes: fewer at the end of the file.
     fn some(&mut self, at: u64, len: usize) -> Res<&[u8]> {
         let len = len.min(self.len.saturating_sub(at) as usize);
-        let inside = at >= self.at && at + len as u64 <= self.at + self.window.len() as u64;
-        if !inside {
-            self.window = self.fetch(at, len.max(WINDOW))?;
-            self.at = at;
+        let holds = |w: &Window| at >= w.at && at + len as u64 <= w.end();
+        if !holds(&self.window) && holds(&self.before) {
+            // A look ahead, and back again.
+            std::mem::swap(&mut self.window, &mut self.before);
         }
-        let from = ((at - self.at) as usize).min(self.window.len());
-        let to = (from + len).min(self.window.len());
-        Ok(&self.window[from..to])
+        if !holds(&self.window) {
+            // What's there already isn't read again: going on is cheap, and jumping isn't.
+            let w = &mut self.window;
+            let kept = if (w.at..=w.end()).contains(&at) {
+                w.bytes.split_off((at - w.at) as usize)
+            } else {
+                Vec::new()
+            };
+            let from = at + kept.len() as u64;
+            let more = self.fetch(from, (len - kept.len()).max(WINDOW))?;
+            if kept.is_empty() {
+                self.before = std::mem::take(&mut self.window);
+            }
+            self.window = Window {
+                at,
+                bytes: [kept, more].concat(),
+            };
+        }
+        let bytes = &self.window.bytes;
+        let from = ((at - self.window.at) as usize).min(bytes.len());
+        Ok(&bytes[from..(from + len).min(bytes.len())])
     }
 
     fn fetch(&mut self, at: u64, len: usize) -> Res<Vec<u8>> {

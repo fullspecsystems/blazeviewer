@@ -628,6 +628,56 @@ fn a_failing_reader_isnt_a_bad_file() {
     assert_eq!(t.pictures.len(), 1, "what was read before counts");
 }
 
+/// Which bytes were read, in order.
+struct Order<'a>(&'a [u8], Vec<(u64, u64)>);
+
+impl ReadAt for Order<'_> {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        let n = ReadAt::read_at(&mut self.0, at, buf)?;
+        self.1.push((at, at + n as u64));
+        Ok(n)
+    }
+}
+
+impl Order<'_> {
+    fn jumps(&self) -> usize {
+        self.1.windows(2).filter(|w| w[1].0 != w[0].1).count()
+    }
+}
+
+/// Going on is one read after the other. Only what's skipped costs a jump.
+#[test]
+fn nothing_is_read_twice() {
+    let long = "COMMENT=".to_string() + &"x".repeat(60_000);
+    let packet = [&b"OpusTags"[..], &comments(&["TITLE=Song", &long])].concat();
+    let mut file = page(1, 2, &[8], b"OpusHead");
+    for part in packet.chunks(255 * 40) {
+        let mut laces = vec![255; part.len() / 255];
+        if part.len() % 255 > 0 {
+            laces.push((part.len() % 255) as u8);
+        }
+        file.extend(page(1, 0, &laces, part));
+    }
+    let mut src = Order(&file, Vec::new());
+    assert_eq!(first(&tags(&mut src), Field::Title), "Song");
+    assert!(src.1.len() > 5);
+    assert_eq!(src.jumps(), 0, "{:?}", src.1);
+
+    // Over three pictures, to the end of the file, and back to the cover.
+    let picture = [&b"\0image/png\0\x03\0"[..], &[1; 80_000]].concat();
+    let picture = || frame(4, "APIC", &picture);
+    let frames = [frame(4, "TIT2", b"\0Song"), picture(), picture(), picture()];
+    let file = [id3(4, 0, &frames), vec![7; 50_000], v1("Song")].concat();
+    let mut src = Order(&file, Vec::new());
+    let found = tags(&mut src);
+    assert_eq!(found.pictures.len(), 3);
+    found.cover().unwrap().load(&mut src, 1 << 20).unwrap();
+    assert_eq!(src.jumps(), 5, "{:?}", src.1);
+}
+
 /// Every file cut at every place, and with bytes changed: an answer, and no panic.
 #[test]
 fn damage_never_panics() {

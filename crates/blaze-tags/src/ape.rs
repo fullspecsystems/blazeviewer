@@ -12,6 +12,11 @@ pub struct Tag {
 }
 
 pub fn find(cur: &mut Cur) -> Res<Option<Tag>> {
+    // Both places it can be, in one read.
+    cur.some(
+        cur.len.saturating_sub(FOOTER + 128),
+        (FOOTER + 128) as usize,
+    )?;
     for behind in [0, 128] {
         let Some(footer) = cur.len.checked_sub(FOOTER + behind) else {
             continue;

@@ -7,9 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
-use blaze_decode::{decode_cover, DecodedImage, FitBox};
+use std::sync::atomic::AtomicBool;
+
+use blaze_decode::{decode_cover, DecodeError, DecodedImage, FitBox};
 use blaze_hud::hud::Hud;
 use blaze_tags::{Field, ReadAt, Refused};
+
+use crate::metered::{Budget, MeteredFile, Stop};
 
 /// Encoded. The largest covers sold are about 20 MB.
 const MAX_COVER: u64 = 32 * 1024 * 1024;
@@ -19,6 +23,28 @@ pub struct Still {
     /// Why the file couldn't be read to its end. After a cancelled job ([`Refused::Source`] with the
     /// reader's own error), the picture isn't the track's last word.
     pub stopped: Option<Refused>,
+}
+
+/// The picture of a file on disk, for a decode worker. It only fails when it was cancelled.
+pub fn of_file(
+    path: &Path,
+    name: &str,
+    codec: &'static str,
+    fit: Option<FitBox>,
+    cancel: &AtomicBool,
+) -> Result<DecodedImage, DecodeError> {
+    // A file that can't be opened has a name all the same. Playing it says what's wrong.
+    let Ok(mut file) = MeteredFile::open(path, Budget::COVER_AND_TAGS, Some(cancel)) else {
+        let image = card(stem(name), fit);
+        return Ok(DecodedImage { codec, ..image });
+    };
+    let one = still(&mut file, Some(path), name, codec, fit);
+    match one.stopped {
+        Some(Refused::Source(e)) if Stop::of(&e) == Some(Stop::Cancelled) => {
+            Err(DecodeError::Corrupt("cover read cancelled".into()))
+        }
+        _ => Ok(one.image),
+    }
 }
 
 /// The picture of the file `name`. `path` is where it is, if that's on a disk, and `codec` is what
@@ -255,6 +281,19 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_look_isnt_the_last_word() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("song.mp3");
+        std::fs::write(&path, song("Title", Some(&png(90)))).unwrap();
+        let cancel = AtomicBool::new(false);
+        let look = |path: &Path| of_file(path, "song.mp3", "MP3", FIT, &cancel);
+        assert_eq!(look(&path).unwrap().pixels[0], 90);
+        assert_eq!(look(&folder.path().join("gone.mp3")).unwrap().width, 200);
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(look(&path).unwrap_err().is_cancelled());
+    }
+
+    #[test]
     fn the_best_cover_and_what_isnt_one() {
         let order = [
             "cover.jpg",
@@ -340,12 +379,12 @@ mod tests {
                 if !audio.iter().any(|e| name.ends_with(e)) {
                     continue;
                 }
-                let bytes = std::fs::read(f.path()).unwrap();
                 let start = std::time::Instant::now();
-                let one = still(&mut &bytes[..], Some(&f.path()), &name, "x", fit);
-                println!("{name}: {:?} {:?}", start.elapsed(), one.stopped);
+                let cancel = AtomicBool::new(false);
+                let one = of_file(&f.path(), &name, "x", fit, &cancel).unwrap();
+                println!("{name}: {:?}", start.elapsed());
                 let folder = folder.file_name().unwrap().to_string_lossy();
-                save(&format!("{folder} {name}"), one.image);
+                save(&format!("{folder} {name}"), one);
             }
         }
     }

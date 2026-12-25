@@ -153,6 +153,7 @@ pub(super) fn seed_details(
             dovi_incompatible: false,
             dovi: None,
             gen: None,
+            track: None,
         },
     );
 }

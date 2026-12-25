@@ -61,6 +61,18 @@ pub enum ProbeState {
     Failed,
 }
 
+/// A song's tags. What can't be read is left out.
+fn track(path: &std::path::Path, format: &str) -> Vec<crate::panels::DetailRow> {
+    use crate::metered::{Budget, MeteredFile};
+    let file = MeteredFile::open(path, Budget::DETAILS, None);
+    let tags = file.map(|mut f| blaze_tags::tags(&mut f));
+    let facts = crate::track_details::AudioFacts {
+        format: format.into(),
+        ..Default::default()
+    };
+    crate::track_details::rows(&tags.unwrap_or_default(), Some(&facts))
+}
+
 /// Spawn the probe for `item`, returning the handle to poll. The worker owns an `Arc` of
 /// the source, so it stays alive even if the deck is rebuilt underneath it.
 /// `deck_gen` and `catalog_gen` answer **different questions and must not be the same
@@ -105,6 +117,12 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         .map(|m| m.len())
         .or_else(|| source.size_hint(item))
         .unwrap_or(0);
+
+    if let crate::video::LibraryItemKind::Audio(container) = crate::video::item_kind(source, item) {
+        let mut details = ItemDetails::ready(size, Vec::new());
+        details.track = source.path(item).map(|p| track(p, container.name()));
+        return details;
+    }
 
     if blaze_decode::pdf::is_pdf(source.name(item)) {
         let mut fields = crate::pdf::details(source, item).unwrap_or_default();
@@ -399,6 +417,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         // This is the video container probe; a video carries no generation
         // recipe. Stills get theirs on the `Image` arm of `ensure_exif_cached`.
         gen: None,
+        track: None,
     }
 }
 

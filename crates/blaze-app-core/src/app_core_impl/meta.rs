@@ -103,6 +103,24 @@ impl AppCore {
     /// header (spanning both columns), then a two-column table of dimensions,
     /// codec, exact byte size, and every EXIF tag. Read on-demand from RAM
     /// (privacy task #2: nothing cached to disk). Capped to fit the screen height.
+    fn track_rows(&self, item: usize) -> Vec<DetailRow> {
+        let Some(details) = self.exif_cache.get(&item) else {
+            return Vec::new();
+        };
+        if details.probe_state == crate::media_details::ProbeState::Loading {
+            return vec![DetailRow::Span {
+                text: self.reading_details(item).into(),
+                bold: false,
+            }];
+        }
+        let size = DetailRow::Pair {
+            label: "File Size".to_string(),
+            value: format!("{} bytes", hud::format_thousands(details.size)),
+        };
+        let rows = details.track.iter().flatten().cloned();
+        std::iter::once(size).chain(rows).collect()
+    }
+
     pub fn exif_rows(&self) -> Vec<DetailRow> {
         let Some(item) = self.displayed_item else {
             return Vec::new();
@@ -177,6 +195,11 @@ impl AppCore {
             });
         }
         rows.extend(self.library_rows(item));
+        // What a song shows is its cover. The cover's size and format aren't the song's.
+        if self.item_is_audio(item) {
+            rows.extend(self.track_rows(item));
+            return rows;
+        }
         if let Some(meta) = &self.current {
             if let Some(model) = &meta.model {
                 rows.extend(self.model_fields(item, meta, model).into_iter().map(
@@ -331,6 +354,8 @@ impl AppCore {
     pub(super) fn reading_details(&self, item: usize) -> &'static str {
         if blaze_decode::pdf::is_pdf(self.source.name(item)) {
             "Reading PDF details…"
+        } else if self.item_is_audio(item) {
+            "Reading audio details…"
         } else {
             "Reading video details…"
         }
@@ -383,23 +408,8 @@ impl AppCore {
                     ),
                 );
             }
-            // A track's size is a stat, like a door's. Its tags come from bounded reads
-            // (audio plan §5.3, §6), never the whole file.
-            LibraryItemKind::Audio(container) => {
-                let size = self
-                    .source
-                    .path(item)
-                    .and_then(|p| std::fs::metadata(p).ok())
-                    .map(|m| m.len())
-                    .unwrap_or(0);
-                self.exif_cache.insert(
-                    item,
-                    crate::app_core::ItemDetails::ready(
-                        size,
-                        vec![("Format".to_string(), format!("{} audio", container.name()))],
-                    ),
-                );
-            }
+            // Its tags come from bounded reads (audio plan §5.3, §6), never the whole file.
+            LibraryItemKind::Audio(_) => self.start_details_probe(item),
             // Its size would take reading all of it.
             LibraryItemKind::PhotoLibrary => {
                 self.exif_cache.insert(
@@ -855,6 +865,7 @@ mod tests {
             dovi_incompatible: false,
             dovi: None,
             gen: None,
+            track: None,
         })
         .unwrap();
         core.exif_cache
@@ -892,6 +903,45 @@ mod tests {
         assert!(details.contains("Dimensions: 1920 × 1080"));
         assert!(!details.contains("320 × 180"));
         assert_eq!(core.current.as_ref().unwrap().w, 320);
+    }
+
+    /// Its tags, and nothing about the size and the format of its cover.
+    #[test]
+    fn details_of_a_song() {
+        let _on = crate::audio::force(true);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("song.flac");
+        let comment = b"\x02\0\0\0me\x01\0\0\0\x0B\0\0\0TITLE=Hello";
+        let blocks = [&b"\0\0\0\x22"[..], &[0; 34], b"\x84\0\0\x19", comment].concat();
+        std::fs::write(&path, [&b"fLaC"[..], &blocks].concat()).unwrap();
+        let mut core = test_core();
+        core.source = Arc::new(blaze_source::FsSource::new(vec![path.clone()]));
+        core.displayed_item = Some(0);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let picture =
+            crate::engine::decode_item_cancellable(core.source.as_ref(), 0, None, false, &cancel);
+        core.current = Some(meta_for(core.source.as_ref(), 0, &path, &picture.unwrap()));
+        core.ensure_exif_cached(0);
+        assert!(core
+            .details_panel()
+            .copy_text()
+            .contains("Reading audio details"));
+        let probed = crate::media_details::probe_job(core.source.as_ref(), 0, 1);
+        core.exif_cache.insert(0, probed);
+        let text = core.details_panel().copy_text();
+        let rows: Vec<&str> = text.lines().skip(2).collect();
+        assert_eq!(
+            rows,
+            [
+                "File Size: 71 bytes",
+                "Track",
+                "Title: Hello",
+                "Audio",
+                "Format: FLAC",
+                "Tags",
+                "Format: Vorbis comments"
+            ]
+        );
     }
 
     #[test]
