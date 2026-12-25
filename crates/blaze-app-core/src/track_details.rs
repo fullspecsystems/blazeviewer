@@ -619,7 +619,7 @@ mod module_tests {
             ("Format", "ProTracker MOD (M.K.), 4 channels".into())
         );
 
-        let mut song = crate::SoundDecoder::open_audio(&song.input().unwrap(), 2).unwrap();
+        let mut song = blaze_decode::SoundDecoder::open_audio(&song.input().unwrap(), 2).unwrap();
         song.seek(std::time::Duration::from_millis(7000)).unwrap();
         let mut frames = 0;
         while !song.at_eof() {
