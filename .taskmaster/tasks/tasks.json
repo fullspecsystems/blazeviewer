@@ -2526,10 +2526,10 @@
         "id": 253,
         "title": "Undo while a Quick Sort is still running",
         "description": "Undo pressed before a slow sort finishes reverses the change before it, or says there's nothing to undo, while the sort carries on. The sort joins the undo list only when it's done. It should undo the sort, once it can.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
-        "details": "Older than 0.9.0. Only noticeable on slow drives. Either keep a place in the undo list when the sort is submitted, or hold Undo until the queue's newest sort settles. See app_core_impl/undo.rs and quick_sort.rs.",
+        "details": "Done differently 2026-12-24: Undo then says 'Still working on the last command' and leaves the change before it alone; pressing it again once the sort is done undoes the sort. If the owner would rather have it wait and undo by itself, that is what is left. Older than 0.9.0. Only noticeable on slow drives. Either keep a place in the undo list when the sort is submitted, or hold Undo until the queue's newest sort settles. See app_core_impl/undo.rs and quick_sort.rs.",
         "subtasks": []
       },
       {

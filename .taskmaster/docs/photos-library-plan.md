@@ -621,5 +621,11 @@ from these tests, not from the code.
     Not tried: real bursts, and any of this on macOS 27.
   - **Space that a cancelled download took doesn't come back soon** (Giz, 2026-12-24): nothing of the 124 MB or of the video
     test's 5.2 GB in five quiet hours overnight. Later rises can't be told from Time Machine's snapshots.
+  - **Undo only takes back what's still the way Blaze left it** (2026-12-24, from the reviews before 0.10): an album by its
+    name (`Rename.was`, `DropAlbum.title`), a new album also by a hidden photo in it, a rotation by how far the photo is turned
+    (`Turn.from`, from `Changed.turned`). `Cant::Changed` says so.
+  - **A photo that has left counts as gone everywhere at once** (`left_the_library`): for the decoder's late results, for the
+    selection (`ids_to_select`), and for what comes next in the Selected view.
+  - **No internet at all is `Connection::Offline`**. It changes nothing by itself; coming back from it gives what failed new tries.
   - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.
     Giz's idea for later: let the 1 s line follow how long recent downloads really took.
