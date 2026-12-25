@@ -21,13 +21,14 @@
 //!
 //! [`LibrarySource`]: blaze_source::library::LibrarySource
 
+use crate::describe::Arrived;
 use blaze_core::RepKind;
 use blaze_decode::DecodedImage;
 use blaze_render::{Rotation, ScaleMode};
 use blaze_source::library::{HeldFile, HeldFiles};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -99,6 +100,14 @@ impl Errand {
     pub fn same_kind(&self, other: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
     }
+}
+
+/// Someone wants `item` described. Dropping this tells the worker that there won't be a picture.
+pub(crate) struct PictureWanted {
+    pub item: usize,
+    pub to: Sender<Arrived>,
+    /// Set once nobody waits for the description any more.
+    pub cancel: Arc<AtomicBool>,
 }
 
 /// What a request is for.
@@ -360,6 +369,11 @@ pub struct LibraryFetch {
     pub(crate) decoding: Option<usize>,
     /// Waiting for their photo's file, first come, first served.
     pub(crate) errands: Vec<(usize, Errand)>,
+    /// A description waits for this photo's picture.
+    pub(crate) picture_wanted: Option<PictureWanted>,
+    /// A description waits for a frame of the video on screen. The number tells it from the ones
+    /// before.
+    pub(crate) frame_wanted: Option<(u64, Sender<Arrived>)>,
     /// Failed or stuck: how often, and when to ask again.
     waits: HashMap<(usize, Want), (usize, Instant)>,
     /// The deck all of this is about ([`content_gen`](crate::AppCore::content_gen)).
@@ -406,6 +420,8 @@ impl LibraryFetch {
             moves: HashMap::new(),
             decoding: None,
             errands: Vec::new(),
+            picture_wanted: None,
+            frame_wanted: None,
             waits: HashMap::new(),
             deck: None,
             visit: Visit::default(),
@@ -427,7 +443,9 @@ impl LibraryFetch {
             .running
             .values()
             .filter(|r| r.want == want || (r.want.uses_network() && want.uses_network()));
-        if running.count() >= want.most()
+        // Someone waits for this one, whatever else is being downloaded.
+        let asked = want == Want::Middle && self.describes(item);
+        if running.count() >= want.most() + usize::from(asked)
             || self.is_running(item, want)
             || !self.may_ask(item, want, now)
         {
@@ -446,7 +464,7 @@ impl LibraryFetch {
         let may = self.provider.connection() != Connection::LowData;
         let reach = match want {
             Want::Full => reach,
-            Want::Middle if may => reach,
+            Want::Middle if may || reach == Reach::Away => reach,
             _ => Reach::Here,
         };
         self.provider.start(token, id, want, reach, &self.sink);
@@ -579,7 +597,22 @@ impl LibraryFetch {
         found
     }
 
+    /// Whether a description waits for the picture of `item`.
+    pub(crate) fn describes(&self, item: usize) -> bool {
+        self.picture_wanted.as_ref().is_some_and(|w| w.item == item)
+    }
+
+    /// Give a description what it waits for.
+    pub(crate) fn hand_over(&mut self, item: usize, arrived: impl FnOnce() -> Arrived) {
+        if let Some(wanted) = self.picture_wanted.take_if(|w| w.item == item) {
+            let _ = wanted.to.send(arrived());
+        }
+    }
+
     pub(crate) fn failed(&mut self, item: usize, want: Want, now: Instant) {
+        if want == Want::Middle {
+            self.picture_wanted.take_if(|w| w.item == item);
+        }
         let n = self.waits.get(&(item, want)).map_or(0, |w| w.0);
         let wait = RETRY_AFTER.get(n).copied().unwrap_or_default();
         self.waits.insert((item, want), (n + 1, now + wait));
@@ -614,6 +647,14 @@ impl LibraryFetch {
         self.running
             .values()
             .any(|r| r.item == item && r.want == want)
+    }
+
+    /// The library answers, to the newest request for that.
+    #[cfg(test)]
+    pub(crate) fn answers(&self, item: usize, want: Want, event: Event) {
+        let mine = |(_, r): &(&u64, &Request)| r.item == item && r.want == want;
+        let token = self.running.iter().filter(mine).map(|(t, _)| *t).max();
+        self.sink.send(token.expect("nobody asked"), event);
     }
 
     #[cfg(test)]
@@ -654,6 +695,7 @@ impl LibraryFetch {
         self.formats.clear();
         self.moves.clear();
         self.errands.clear();
+        self.picture_wanted = None;
         self.decoding = None;
         self.waits.clear();
         self.visit = Visit::default();

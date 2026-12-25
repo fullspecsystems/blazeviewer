@@ -35,6 +35,7 @@ mod frame_capture;
 mod image_text;
 mod item_kind;
 mod library_change;
+mod library_describe;
 mod library_fetch;
 mod library_file;
 mod library_news;
@@ -1879,7 +1880,7 @@ impl AppCore {
                     Some(InspectorTab::Text) if self.text_scan.is_none() => self.ensure_text_scan(),
                     // Never auto-describe a playing video/animation frame by frame (#81).
                     Some(InspectorTab::Describe)
-                        if self.settings.describe_auto
+                        if self.describes_by_itself()
                             && self.describe_scan.is_none()
                             && !self.displayed_item.is_some_and(|i| self.frame_is_moving(i)) =>
                     {

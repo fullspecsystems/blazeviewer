@@ -4,6 +4,7 @@
 
 use super::library_file::one_frame;
 use super::*;
+use crate::describe::Arrived;
 use crate::library_fetch::{
     Event, LibraryFetch, Reach, Size, Trouble, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES,
     QUICK_EDGE, REST, SETTLE, SLIDE_LOOK, SLIDE_RUSH, SLOW,
@@ -103,10 +104,29 @@ impl AppCore {
                             continue;
                         }
                         Want::Quick => Size::Quick,
-                        Want::Middle | Want::Local if edge > QUICK_EDGE || whole => Size::Middle,
+                        Want::Middle | Want::Local if edge > QUICK_EDGE || whole => {
+                            // Not worth showing when there's something better already.
+                            let sharp = self.ring.slot_for_rep(item, RepKind::Fit).is_some()
+                                && !self.preview_resident.contains(&item);
+                            let full = self.ring.original_slot(item).is_some()
+                                || lib.staged.contains_key(&(item, RepKind::Original));
+                            if lib.describes(item) {
+                                lib.hand_over(item, || Arrived::Picture(img.clone()));
+                                if sharp || full {
+                                    lib.worked(item, want);
+                                    continue;
+                                }
+                            }
+                            Size::Middle
+                        }
                         Want::Full | Want::Here if whole => Size::Full,
                         // Not what was asked for.
                         _ => {
+                            // A video's picture may be no larger than that, and the film isn't
+                            // downloaded for a better one.
+                            if want == Want::Middle && self.library_video(item) {
+                                lib.hand_over(item, || Arrived::Picture(img));
+                            }
                             lib.failed(item, want, now);
                             continue;
                         }
@@ -119,6 +139,7 @@ impl AppCore {
                     if self.library_animation(item) {
                         lib.moves.insert(item, !one_frame(&file));
                     }
+                    lib.hand_over(item, || Arrived::File(file.clone()));
                     for errand in lib.errands_for(item) {
                         ready.push((item, errand, file.clone()));
                     }
@@ -478,6 +499,13 @@ impl AppCore {
         if let Some(&(item, _)) = lib.errands.first() {
             wants.push((item, Want::Full));
         }
+        lib.picture_wanted
+            .take_if(|w| w.cancel.load(std::sync::atomic::Ordering::Relaxed));
+        if let Some(item) = lib.picture_wanted.as_ref().map(|w| w.item) {
+            if !wants.contains(&(item, Want::Middle)) {
+                wants.insert(0, (item, Want::Middle));
+            }
+        }
         if parked && self.thumbs.enabled && self.thumbs_visible() {
             if let Some(cur) = self.playlist.current() {
                 let demand = self.thumbs.demand(cur);
@@ -505,6 +533,7 @@ impl AppCore {
         }
         if let Some(view) = &self.library_view {
             wants.retain(|(i, _)| !view.gone.contains(i));
+            lib.picture_wanted.take_if(|w| view.gone.contains(&w.item));
         }
         lib.cancel_unless(|r| wants.contains(&(r.item, r.want)));
         let waiting: usize = self
@@ -521,6 +550,7 @@ impl AppCore {
                 let reach = match want {
                     Want::Full if asked_for.contains(&item) => Reach::Away,
                     _ if self.library_video(item) => Reach::Here,
+                    Want::Middle if lib.describes(item) => Reach::Away,
                     _ => Reach::IfRoom,
                 };
                 if let Some(id) = self.source.stable_id(item) {

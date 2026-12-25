@@ -517,7 +517,8 @@ impl AppCore {
             let at = view.current.as_ref().and_then(|c| view.places.get(c));
             let start = at.and_then(|at| items.iter().position(|i| i.id == *at));
             let waiting = self.library.as_ref().map_or(0, |l| l.errands.len());
-            self.show_album(view, items, start.unwrap_or(0), Vec::new());
+            let start = start.unwrap_or(0);
+            self.with_descriptions_kept(|core| core.show_album(view, items, start, Vec::new()));
             self.give_up_errands(waiting);
             return;
         }
@@ -787,7 +788,7 @@ impl AppCore {
         errands: Vec<(usize, Errand)>,
         back: Option<usize>,
     ) {
-        self.show_album(view, items, start, errands);
+        self.with_descriptions_kept(|core| core.show_album(view, items, start, errands));
         self.compare_return = back.filter(|_| self.compare_pin.is_some());
         self.scroll_thumbs_here();
     }

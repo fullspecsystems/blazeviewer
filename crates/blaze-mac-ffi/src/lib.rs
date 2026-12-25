@@ -3035,6 +3035,25 @@ impl AppCoreHandle {
             .video_poster_ready(request_id, item as usize, w, h, rgba);
     }
 
+    /// The frame that `GrabVideoFrame` asked for: `w*h*4` bytes of RGBA8 at `data_ptr`, copied during
+    /// the call. None when the player couldn't give one.
+    fn library_frame_ready(
+        &mut self,
+        request_id: u64,
+        w: u32,
+        h: u32,
+        data_ptr: usize,
+        len: usize,
+    ) {
+        let rgba = if data_ptr == 0 || len == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: the Swift host passes a live `Data` buffer pointer for the call's duration.
+            unsafe { std::slice::from_raw_parts(data_ptr as *const u8, len).to_vec() }
+        };
+        self.core.library_frame_ready(request_id, w, h, rgba);
+    }
+
     /// Deliver an archive video's stream facts (macOS), probed by the host via AVFoundation
     /// since Rust can't open an `AVAsset` from bytes — populates the inspector's video rows.
     fn archive_video_meta_ready(
@@ -4881,6 +4900,12 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             name,
             max_edge,
         } => E::RequestVideoPoster(request_id, item as u64, name, max_edge),
+        C::GrabVideoFrame {
+            request_id,
+            session_id,
+            at_secs,
+            max_edge,
+        } => E::GrabVideoFrame(request_id, session_id.0, at_secs, max_edge),
         C::StopVideo { session_id } => E::StopVideo(session_id.0),
         C::PauseVideo { session_id } => E::PauseVideo(session_id.0),
         C::ResumeVideo { session_id } => E::ResumeVideo(session_id.0),
@@ -5904,6 +5929,9 @@ mod ffi {
         // host pulls the entry's bytes via take_pending_poster_bytes(request_id), grabs a
         // frame with AVAssetImageGenerator, and returns it via video_poster_ready().
         RequestVideoPoster(u64, u64, String, u32),
+        // Take a frame out of the player (request_id, session_id, at_secs, max_edge) and return it via
+        // library_frame_ready().
+        GrabVideoFrame(u64, u64, f64, u32),
         StopVideo(u64),
         // Pause / resume the native player (session_id). ResumeVideo also serves replay:
         // when the player is parked at EOS the host seeks to 0 before playing.
@@ -6717,6 +6745,14 @@ mod ffi {
             &mut self,
             request_id: u64,
             item: u64,
+            w: u32,
+            h: u32,
+            data_ptr: usize,
+            len: usize,
+        );
+        fn library_frame_ready(
+            &mut self,
+            request_id: u64,
             w: u32,
             h: u32,
             data_ptr: usize,

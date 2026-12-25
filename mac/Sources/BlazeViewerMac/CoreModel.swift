@@ -3577,6 +3577,9 @@ final class CoreModel {
         case .RequestVideoPoster(let requestId, let item, let name, let maxEdge):
             generateArchivePoster(
                 requestId: requestId, item: item, name: name.toString(), maxEdge: maxEdge)
+        case .GrabVideoFrame(let requestId, let sessionId, let atSecs, let maxEdge):
+            grabVideoFrame(
+                requestId: requestId, sessionId: sessionId, atSecs: atSecs, maxEdge: maxEdge)
         case .StopVideo(let sessionId):
             // Session-gated: a StopVideo for a superseded session must not tear down
             // the current one (a newer Play may already have replaced it). Routed to
@@ -4353,6 +4356,41 @@ final class CoreModel {
                 item: item, codec: codec, fpsMilli: fpsMilli, durationMs: durMs, hasAudio: hasAudio)
             _ = loader
         }
+    }
+
+    /// `CoreEffect::GrabVideoFrame` (task #295): the frame of a library's video that's on screen, for a
+    /// description. An answer without pixels says that there won't be one.
+    private func grabVideoFrame(
+        requestId: UInt64, sessionId: UInt64, atSecs: Double, maxEdge: UInt32
+    ) {
+        let player = nativeVideo.flatMap { $0.sessionId == sessionId ? $0 : nil }
+        guard let source = player?.frameSource else {
+            // Not while the core is still at it.
+            return DispatchQueue.main.async { [weak self] in
+                self?.deliverVideoFrame(requestId: requestId, frame: nil)
+            }
+        }
+        Task.detached { [weak self] in
+            let time = CMTime(seconds: atSecs, preferredTimescale: 60_000)
+            let image = await NativeVideoPlayer.frame(of: source, at: time, maxEdge: Int(maxEdge))
+            let frame = image.flatMap { CoreModel.cgImageToRGBA($0, maxEdge: Int(maxEdge)) }
+            await self?.deliverVideoFrame(requestId: requestId, frame: frame)
+        }
+    }
+
+    @MainActor private func deliverVideoFrame(
+        requestId: UInt64, frame: (w: Int, h: Int, data: Data)?
+    ) {
+        guard let frame else {
+            core.library_frame_ready(requestId, 0, 0, 0, 0)
+            return kick()
+        }
+        frame.data.withUnsafeBytes { raw in
+            core.library_frame_ready(
+                requestId, UInt32(frame.w), UInt32(frame.h),
+                UInt(bitPattern: raw.baseAddress), UInt(raw.count))
+        }
+        kick()
     }
 
     /// Hand a generated archive-video poster to the core (main actor): copy the RGBA8 into

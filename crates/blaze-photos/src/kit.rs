@@ -738,6 +738,8 @@ impl PhotoProvider for PhotosLibrary {
                     request.local(&asset, &[QUICK_EDGE]);
                 }
                 Want::Middle if reach == Reach::Here => request.local(&asset, MIDDLE_HERE),
+                // A small picture, and someone asked for it: there's always room for that.
+                Want::Middle if reach == Reach::Away => request.picture(&asset),
                 // The small one is there already.
                 Want::Local => request.local(&asset, &[MIDDLE_EDGE, 512.0]),
                 Want::Middle => {

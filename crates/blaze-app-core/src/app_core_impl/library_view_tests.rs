@@ -69,12 +69,18 @@ impl Fake {
         self.opened.notify_all();
     }
 
+    /// What was asked for, and whether it may use the internet.
+    pub(in crate::app_core_impl) fn pictures(&self) -> Vec<(Want, bool)> {
+        let all = self.pictures.lock().unwrap();
+        all.iter().map(|p| (p.1, p.2)).collect()
+    }
+
     fn times_asked(&self) -> usize {
         self.asked.lock().unwrap().len()
     }
 
     /// These photos go, in every album. One letter each.
-    fn lose(&self, ids: &str) {
+    pub(in crate::app_core_impl) fn lose(&self, ids: &str) {
         let ids = ids.chars().map(|c| Arc::from(c.to_string()));
         self.gone.lock().unwrap().extend(ids);
         self.changes.fetch_add(1, Ordering::Relaxed);
@@ -272,7 +278,7 @@ pub(in crate::app_core_impl) fn opened() -> Rig {
 }
 
 /// A library whose first `n` photos are up while the others are still being read.
-fn opening_quickly(n: usize) -> Rig {
+pub(in crate::app_core_impl) fn opening_quickly(n: usize) -> Rig {
     let mut r = opening_with(|fake| {
         fake.quick.store(n, Ordering::Relaxed);
         fake.shut(CollectionId::All);
@@ -287,6 +293,13 @@ impl Rig {
         let core = &mut self.core;
         let at = (0..core.source.len()).find(|&i| core.source.stable_id(i) == Some(id));
         core.thumb_jump(at.unwrap());
+    }
+
+    /// The rest of the album comes, and there's one more than when it was opened.
+    pub(in crate::app_core_impl) fn rest_comes_with_another(&mut self) {
+        self.fake.arrived.store(true, Ordering::Relaxed);
+        self.fake.open(&CollectionId::All);
+        self.settle();
     }
 
     fn lists_albums(&self) -> bool {
@@ -364,7 +377,7 @@ impl Rig {
         Some(self.core.toast_native.as_ref()?.message.as_str())
     }
 
-    fn forward(&mut self) {
+    pub(in crate::app_core_impl) fn forward(&mut self) {
         self.core.advance(Nav::Forward);
         self.pass(50);
     }
@@ -1839,7 +1852,7 @@ fn a_full_disk_is_said_once() {
 
 /// What `P` has asked the Mac's player for: whose film, and whether it's a Live Photo's.
 #[cfg(target_os = "macos")]
-fn films(r: &mut Rig) -> Vec<(String, bool, u64)> {
+pub(in crate::app_core_impl) fn films(r: &mut Rig) -> Vec<(String, bool, u64)> {
     let effects = std::mem::take(&mut r.core.effects);
     let film = |e| match e {
         contract::CoreEffect::PlayLibraryVideo {

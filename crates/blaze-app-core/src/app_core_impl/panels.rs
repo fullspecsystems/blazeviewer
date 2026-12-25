@@ -555,7 +555,7 @@ impl AppCore {
                 // to be looking at descriptions. Off by default for privacy + token cost; on,
                 // settling on a new photo describes it without another `D`. (This is a settle
                 // path, not a per-frame one, so hold-to-blaze doesn't machine-gun the backend.)
-                if self.settings.describe_auto {
+                if self.describes_by_itself() {
                     self.ensure_describe_scan(None);
                 }
                 let lines = self.describe_panel().lines();

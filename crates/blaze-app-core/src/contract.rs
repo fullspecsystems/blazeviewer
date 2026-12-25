@@ -767,6 +767,16 @@ pub enum CoreEffect {
         name: String,
         max_edge: u32,
     },
+    /// Get the frame at `at_secs` out of the native player, for a description (task #295). A photo
+    /// library's video has no file that the core could read it from. The shell answers with
+    /// `AppCore::library_frame_ready`, without pixels when it can't.
+    GrabVideoFrame {
+        request_id: u64,
+        session_id: crate::video::VideoSessionId,
+        at_secs: f64,
+        /// The longest edge that's of any use.
+        max_edge: u32,
+    },
     /// Pause the native player (`P` while playing; rebuffer never applies — the
     /// system player owns buffering).
     PauseVideo {

@@ -4379,6 +4379,7 @@ impl App {
                     | contract::CoreEffect::SlideProgress(_)
                     | contract::CoreEffect::PlaySampleBuffer { .. }
                     | contract::CoreEffect::RequestVideoPoster { .. }
+                    | contract::CoreEffect::GrabVideoFrame { .. }
                     | contract::CoreEffect::PauseVideo { .. }
                     | contract::CoreEffect::ResumeVideo { .. }
                     | contract::CoreEffect::SeekVideoBy { .. }

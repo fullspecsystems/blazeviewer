@@ -380,7 +380,9 @@ impl Rig {
             });
             self.core.effects.clear();
             let lib = self.core.library.as_ref().expect("the library stays open");
-            assert!(lib.running_count(|w| w.uses_network()) <= MAX_NETWORK);
+            // One more for a photo that someone wants described.
+            let most = MAX_NETWORK + usize::from(lib.picture_wanted.is_some());
+            assert!(lib.running_count(|w| w.uses_network()) <= most);
             assert!(lib.running_count(|w| w == Want::Quick) <= MAX_QUICK);
             assert!(lib.running_count(|w| w == Want::Tile) <= MAX_TILES);
             if self.core.pool.has_work() || self.core.thumbs.working() {

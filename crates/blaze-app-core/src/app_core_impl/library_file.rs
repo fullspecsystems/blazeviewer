@@ -11,7 +11,6 @@ use crate::library_view::Written;
 use blaze_source::library::{HeldFile, LibraryKind, LibrarySource};
 
 const NO_FILE: &str = "Couldn't get the original photo";
-pub(super) const NO_DESCRIPTIONS: &str = "Descriptions don't work in photo libraries yet.";
 pub(super) const NO_VIDEO_EXPORT: &str = "Exporting from a library's videos isn't supported yet";
 const LOADING: &str = "Loading the original photo…";
 const ONE_FRAME: &str = "This image has only one frame";
@@ -890,24 +889,17 @@ mod tests {
     #[test]
     fn an_open_tab_downloads_nothing_and_says_what_it_needs() {
         let mut r = browsing();
-        r.core.settings.describe_auto = true;
         for _ in 0..5 {
             r.core.advance(Nav::Forward);
             r.pass(400);
             r.core.ensure_text_scan();
-            r.core.ensure_describe_scan(None);
-            assert!(r.core.text_scan.is_none() && r.core.describe_scan.is_none());
+            assert!(r.core.text_scan.is_none());
         }
         assert!(r.started(Want::Full).is_empty());
         let TextBody::Ready { ocr_error, .. } = r.core.text_panel().body else {
             panic!("it would say \"Reading text…\" for good");
         };
         assert_eq!(ocr_error.as_deref(), Some(TEXT_NEEDS_FILE));
-        r.core.ensure_describe_scan(None);
-        let DescribeBody::Error(why) = r.core.describe_panel().body else {
-            panic!("it has to say why");
-        };
-        assert_eq!(why, NO_DESCRIPTIONS);
         let item = r.core.displayed_item.unwrap();
         assert!(r.core.export_blocked(item).is_some(), "nor for Export");
     }

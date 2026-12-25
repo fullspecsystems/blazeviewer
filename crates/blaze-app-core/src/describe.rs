@@ -303,8 +303,57 @@ pub fn describe_job(
     check()?;
     let img = crate::frame_capture::capture(source, item, frame, cancel)
         .map_err(|e| DescribeError::Prep(format!("can't read this image ({e})")))?;
+    describe_picture(&img, rot, prompt, describer, cancel)
+}
+
+/// What a photo library sent for a description.
+pub enum Arrived {
+    Picture(Box<blaze_decode::DecodedImage>),
+    /// The photo's whole file, when that was here first.
+    File(blaze_source::library::HeldFile),
+}
+
+/// [`describe_job`] for a library's photo: wait for its picture, then describe that. The library
+/// gives up by dropping the other end, and `why_not` says what that means.
+pub fn describe_arrival(
+    (picture, why_not): &(Receiver<Arrived>, &str),
+    rot: Rotation,
+    prompt: &str,
+    describer: &dyn Describer,
+    cancel: &AtomicBool,
+) -> Result<String, DescribeError> {
+    match picture.recv() {
+        Ok(Arrived::Picture(img)) => describe_picture(&img, rot, prompt, describer, cancel),
+        Ok(Arrived::File(file)) => {
+            let deck = blaze_source::library::LibrarySource::just(file);
+            let still = crate::frame_capture::FrameSource::Still;
+            describe_job(&deck, 0, &still, rot, prompt, describer, cancel)
+        }
+        Err(_) => Err(DescribeError::Backend((*why_not).into())),
+    }
+}
+
+/// US English.
+pub(crate) const NO_PICTURE: &str =
+    "Couldn't load this photo. Check your internet connection and try again.";
+pub(crate) const NO_FRAME: &str = "Couldn't get this frame from the video.";
+
+fn describe_picture(
+    img: &blaze_decode::DecodedImage,
+    rot: Rotation,
+    prompt: &str,
+    describer: &dyn Describer,
+    cancel: &AtomicBool,
+) -> Result<String, DescribeError> {
+    let check = || {
+        if cancel.load(Ordering::Relaxed) {
+            Err(DescribeError::Prep("cancelled".into()))
+        } else {
+            Ok(())
+        }
+    };
     check()?;
-    let rgba = to_clipboard_rgba8(&img);
+    let rgba = to_clipboard_rgba8(img);
     let (rgba, w, h) = rotate_rgba8(&rgba, img.width, img.height, rot);
     let prepared = prepare_image(rgba, w, h)?;
     check()?;

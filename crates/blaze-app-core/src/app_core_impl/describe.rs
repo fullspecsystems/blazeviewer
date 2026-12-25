@@ -127,13 +127,6 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
-        // Folders and the photo library are two decisions: turning descriptions on for one says
-        // nothing about the other.
-        if self.source.remote() {
-            let why = Err(super::library_file::NO_DESCRIPTIONS.to_string());
-            self.descriptions.insert(item, why);
-            return;
-        }
         let key = self.frame_key(item);
         let cached_key = self
             .frame_capture
@@ -164,21 +157,23 @@ impl AppCore {
         let prompt = prompt_override.unwrap_or_else(|| self.default_describe_prompt(item));
         let frame = self.frame_target(item);
         let gen = self.describe_gen;
-        let source = Arc::clone(&self.source);
         // Bake the in-RAM rotation override: the model should see the pixels upright.
         let rot = self.capture_rotation(item, &frame);
+        let coming = self.library_picture_to_describe(item, &frame, &cancel);
+        let (source, at) = self.deck_to_read(item);
         let (tx, rx) = std::sync::mpsc::channel();
         let worker_cancel = cancel.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::describe::describe_job(
-                source.as_ref(),
-                item,
-                &frame,
-                rot,
-                &prompt,
-                describer.as_ref(),
-                &worker_cancel,
-            ));
+            let (describer, cancel) = (describer.as_ref(), &worker_cancel);
+            let _ = tx.send(match coming {
+                Some(picture) => {
+                    crate::describe::describe_arrival(&picture, rot, &prompt, describer, cancel)
+                }
+                None => {
+                    let deck = source.as_ref();
+                    crate::describe::describe_job(deck, at, &frame, rot, &prompt, describer, cancel)
+                }
+            });
         });
         self.describe_scan = Some(crate::describe::DescribeScan {
             gen,
@@ -201,8 +196,10 @@ impl AppCore {
             };
             match s.rx.try_recv() {
                 Ok(result) => Some((s.gen, s.item, s.frame, s.copy_when_done, result)),
+                // Nothing is on screen for a moment while a library's album is put up again.
                 Err(TryRecvError::Empty)
-                    if !s.copy_when_done && self.displayed_item != Some(s.item) =>
+                    if !s.copy_when_done
+                        && self.displayed_item.or(self.target_item) != Some(s.item) =>
                 {
                     None
                 }
@@ -371,16 +368,15 @@ impl AppCore {
     /// The default describe prompt for `item`: salient EXIF + filename/folder framed as
     /// unverified (`prompt::build_prompt`), honoring a `describe_prompt` custom template.
     fn default_describe_prompt(&mut self, item: usize) -> String {
-        self.ensure_exif_cached(item);
-        let name = self.source.name(item).to_string();
-        let exif: &[(String, String)] = self
-            .exif_cache
-            .get(&item)
-            .map(|d| d.fields.as_slice())
-            .unwrap_or(&[]);
-        // No calendar clock in the pure core → skip future-date filtering (the epoch-default
-        // junk filter still applies); a stray future date is harmless (metadata is unverified).
-        let ctx = crate::prompt::build_context(&name, exif, None);
+        let ctx = if self.source.remote() {
+            self.library_context(item)
+        } else {
+            self.ensure_exif_cached(item);
+            let exif = self.exif_cache.get(&item).map(|d| d.fields.as_slice());
+            // No calendar clock in the pure core → skip future-date filtering (the epoch-default
+            // junk filter still applies); a stray future date is harmless (metadata is unverified).
+            crate::prompt::build_context(self.source.name(item), exif.unwrap_or(&[]), None)
+        };
         crate::prompt::build_prompt(
             &ctx,
             self.settings.describe_prompt.as_deref(),

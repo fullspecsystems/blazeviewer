@@ -121,6 +121,35 @@ final class NativeVideoPlayer {
             scaleMode: scaleMode, canvas: canvas, model: model, startSecs: startSecs)
     }
 
+    /// What it takes to read a frame of this video while the player goes on.
+    struct FrameSource {
+        fileprivate let asset: AVAsset
+        fileprivate let composition: AVVideoComposition?
+        fileprivate let loader: ArchiveVideoLoader?
+    }
+
+    var frameSource: FrameSource {
+        FrameSource(
+            asset: item.asset, composition: item.videoComposition, loader: resourceLoader)
+    }
+
+    /// The frame at `time`, upright and in standard range. The one before when there's none, such as
+    /// past the end.
+    nonisolated static func frame(
+        of source: FrameSource, at time: CMTime, maxEdge: Int
+    ) async -> CGImage? {
+        for before in [0, 1.0] {
+            let frames = AVAssetImageGenerator(asset: source.asset)
+            frames.appliesPreferredTrackTransform = true
+            frames.maximumSize = CGSize(width: maxEdge, height: maxEdge)
+            frames.videoComposition = source.composition
+            frames.requestedTimeToleranceBefore = CMTime(seconds: before, preferredTimescale: 600)
+            frames.requestedTimeToleranceAfter = .zero
+            if let image = try? await frames.image(at: time).image { return image }
+        }
+        return nil
+    }
+
     init(
         item: AVPlayerItem, loader: ArchiveVideoLoader?, muted: Bool, sessionId: UInt64,
         scaleMode: UInt8, canvas: MetalCanvasNSView, model: CoreModel, startSecs: Double = 0,
