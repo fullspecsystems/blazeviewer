@@ -826,7 +826,10 @@ advice, and the review itself is §1.1.8's gate):
   - E-AC-3: Phoronix and Hydrogenaudio name US7516064 as the last one, expired on 2026-01-30. So "probably live" is out of date.
   - AAC: Via LA's programme is active and covers AAC-LC, HE-AAC and xHE-AAC. $1,000 to start for up to 15 employees and under
     $1 million a year, then $0.98 a unit for the first 500,000. PC software has a price of its own, on request. Free downloads
-    aren't mentioned. **So AAC is the question that's left for JD's review.**
+    aren't mentioned. Red Hat has shipped plain AAC (AAC-LC) since 2017, reportedly because its lawyers found the relevant
+    patents expired, and left out HE-AAC.
+  - **JD's decision, 2026-12-25:** no licence review before the release. "It might be worth exploring in depth if I ever start
+    selling serious numbers of copies." HE-AAC and xHE-AAC are the question then. This closes the gate in §1.1.8.
 - *Advertising.* Which formats and marks (Dolby, DTS) the website names is its own decision.
 
 ## 11. Security and privacy
