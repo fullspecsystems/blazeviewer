@@ -612,6 +612,11 @@ impl PanelFrame {
                 title_bottom: f.title_bottom,
                 over_cover: f.over_cover,
                 columns: core.waveform_columns(),
+                colors: if f.colored {
+                    core.waveform_colors(core.hud_dark)
+                } else {
+                    Vec::new()
+                },
                 marks: core.waveform_marks(),
                 spectrogram: spectrogram(core),
                 // In half points, so it isn't drawn again for less.
@@ -2329,6 +2334,9 @@ pub struct WaveformPanel {
     pub marks: Vec<f32>,
     /// How far it has been played, in points from the left, while a session is open.
     pub played: Option<f32>,
+    /// Colored by pitch (task #301): colors spread evenly over its width, to be blended in between.
+    /// Empty for the plain waveform.
+    pub colors: Vec<[u8; 3]>,
 }
 
 /// The picture, under a number that says whether it's still the same one.
@@ -2368,6 +2376,18 @@ pub struct SongPanel {
 
 /// Its columns as one shape, on whole pixels: anything smoother would blur a click that's one pixel wide.
 /// `colors` are the peaks' and the loudness's at a distance from the left, in points.
+/// The color at `along` (0 to 1) of colors spread evenly over a waveform's width, blended between the
+/// two nearest.
+fn pitch_color(colors: &[[u8; 3]], along: f32) -> [u8; 3] {
+    let last = colors.len().saturating_sub(1);
+    let at = along.clamp(0.0, 1.0) * last as f32;
+    let (i, f) = (at.floor() as usize, at.fract());
+    let (a, b) = (colors[i.min(last)], colors[(i + 1).min(last)]);
+    std::array::from_fn(|k| {
+        (f32::from(a[k]) + (f32::from(b[k]) - f32::from(a[k])) * f).round() as u8
+    })
+}
+
 fn waveform_mesh(
     columns: &[[f32; 2]],
     rect: egui::Rect,
@@ -2467,7 +2487,18 @@ fn waveform(
         }
         let columns = texture.is_none().then_some(&w.columns[..]);
         if let Some(columns) = columns {
+            let width = rect.width().max(1.0);
             let colors = |x: f32| {
+                if !w.colors.is_empty() {
+                    // Colored by pitch, as on the Mac: the loudness at full strength and the peak
+                    // at 45%, and what has been played at 38% of that.
+                    let c = pitch_color(&w.colors, x / width);
+                    let strength = if x < played { 0.38 } else { 1.0 };
+                    let at = |a: f32| {
+                        Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (a * 255.0) as u8)
+                    };
+                    return [at(0.45 * strength), at(strength)];
+                }
                 if x < played {
                     [p.accent.gamma_multiply(0.45), p.accent]
                 } else {
@@ -6068,6 +6099,16 @@ mod tests {
 
     /// A song's card and waveform are part of the picture: a click goes to the canvas, which seeks.
     #[test]
+    fn a_pitch_color_is_blended_between_its_neighbours() {
+        let colors = [[0, 0, 0], [200, 100, 50], [100, 100, 100]];
+        assert_eq!(pitch_color(&colors, 0.0), [0, 0, 0]);
+        assert_eq!(pitch_color(&colors, 0.25), [100, 50, 25]);
+        assert_eq!(pitch_color(&colors, 0.5), [200, 100, 50]);
+        assert_eq!(pitch_color(&colors, 1.0), [100, 100, 100]);
+        assert_eq!(pitch_color(&colors, 1.5), [100, 100, 100], "past the end");
+    }
+
+    #[test]
     fn clicks_go_through_a_songs_card_and_waveform() {
         let ctx = egui::Context::default();
         blaze_ui::install_fonts(&ctx);
@@ -6084,6 +6125,7 @@ mod tests {
             spectrogram: None,
             marks: vec![],
             played: None,
+            colors: vec![],
         };
         let song = SongPanel {
             card: blaze_decode::SongCard {
