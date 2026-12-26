@@ -67,6 +67,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On a Mac with Apple's SF Pro fonts installed, Blaze took about 800 MB more memory than it needed, and longer to
+  open.
 - **Photos in ZIP and other archives show their resolution** in the info line. It said how large the file is
   instead.
 

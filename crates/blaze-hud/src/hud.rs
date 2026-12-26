@@ -311,20 +311,12 @@ enum Keep {
 const SEMIBOLD_SMEAR: f32 = 0.030;
 const BOLD_SMEAR: f32 = 0.060;
 
-/// A loaded heavier face plus how much faux-bold to add on top of it: `0.0` for a real
-/// semibold/bold file (Segoe, DejaVu, an installed static SF Pro weight), `> 0` when the
-/// face is actually the *regular* typeface standing in for a missing heavier weight.
-struct Face {
-    font: fontdue::Font,
-    embolden: f32,
-}
-
 pub struct Hud {
     font: fontdue::Font,
     /// The semibold face (label column emphasis); falls back to bold then regular.
-    semibold: Option<Face>,
+    semibold: Option<fontdue::Font>,
     /// The bold face (filename / titles); falls back to semibold then regular.
-    bold: Option<Face>,
+    bold: Option<fontdue::Font>,
     /// The active color scheme (task #46). Defaults to [`Theme::DARK`]; the app core's
     /// theme resolution sets it, and every `render_*` call composites with it.
     theme: Theme,
@@ -385,30 +377,15 @@ impl Hud {
     /// Load the system UI font (and its semibold/bold faces if present). Returns
     /// `None` if no regular font is found, in which case the overlay is disabled.
     pub fn load() -> Option<Hud> {
-        // First readable + parseable candidate wins. Each heavier candidate carries the
-        // faux-bold amount to apply if *it* is the one that loads (0 for a real heavier
-        // face, > 0 when SF Pro stands in for a missing static weight — see `Face`).
-        let load_font = |faces: &[(PathBuf, f32)]| -> Option<fontdue::Font> {
-            faces.iter().find_map(|(p, _)| {
-                std::fs::read(p).ok().and_then(|b| {
-                    fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok()
-                })
+        // The first one that can be read. fontdue unpacks every glyph right away, so a big font takes a lot of
+        // memory: Apple's static SF Pro faces, 400 MB each.
+        let load_font = |faces: Vec<PathBuf>| {
+            faces.into_iter().find_map(|path| {
+                let bytes = std::fs::read(path).ok()?;
+                fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
             })
         };
-        let load_face = |faces: &[(PathBuf, f32)]| -> Option<Face> {
-            faces.iter().find_map(|(p, embolden)| {
-                std::fs::read(p)
-                    .ok()
-                    .and_then(|b| {
-                        fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok()
-                    })
-                    .map(|font| Face {
-                        font,
-                        embolden: *embolden,
-                    })
-            })
-        };
-        let font = load_font(&regular_font_faces());
+        let font = load_font(regular_font_faces());
         // Messages have to show on every Linux, whatever fonts it has.
         #[cfg(all(unix, not(target_os = "macos")))]
         let font = font.or_else(|| {
@@ -417,8 +394,8 @@ impl Hud {
             any_font(&db)
         });
         let font = font?;
-        let semibold = load_face(&semibold_font_faces());
-        let bold = load_face(&bold_font_faces());
+        let semibold = load_font(semibold_font_faces());
+        let bold = load_font(bold_font_faces());
         Some(Hud {
             font,
             semibold,
@@ -449,13 +426,13 @@ impl Hud {
                 .semibold
                 .as_ref()
                 .or(self.bold.as_ref())
-                .map(|f| (&f.font, f.embolden))
+                .map(|f| (f, 0.0))
                 .unwrap_or((&self.font, SEMIBOLD_SMEAR)),
             Weight::Bold => self
                 .bold
                 .as_ref()
                 .or(self.semibold.as_ref())
-                .map(|f| (&f.font, f.embolden))
+                .map(|f| (f, 0.0))
                 .unwrap_or((&self.font, BOLD_SMEAR)),
         }
     }
@@ -2152,7 +2129,7 @@ fn wrap_line_with(text: &str, max_w: f32, width: &dyn Fn(&str) -> f32) -> Vec<St
 /// — widening the glyph `extra` px to the right (advance bumped to match, so spacing
 /// holds). Done at layout time, before the outline pass, so the legibility halo wraps
 /// the bolder shape. Used only when synthesizing a heavier weight from the regular face
-/// (see [`Face`] / [`SEMIBOLD_SMEAR`]). A real semibold/bold face passes `extra == 0`.
+/// (see [`SEMIBOLD_SMEAR`]). A real semibold/bold face passes `extra == 0`.
 fn embolden_glyph(
     m: &fontdue::Metrics,
     bitmap: &[u8],
@@ -2270,95 +2247,50 @@ fn any_font(db: &cosmic_text::fontdb::Database) -> Option<fontdue::Font> {
         .or_else(|| parse(epaint_default_fonts::UBUNTU_LIGHT, 0))
 }
 
-/// Regular-face candidates as `(path, faux-bold)` — always `0.0` for the body weight.
-fn regular_font_faces() -> Vec<(PathBuf, f32)> {
-    let mut v = Vec::new();
+/// Where the regular face may be, the best one first.
+fn regular_font_faces() -> Vec<PathBuf> {
     #[cfg(windows)]
-    {
-        let f = fonts_dir();
-        v.push((f.join("segoeui.ttf"), 0.0));
-        v.push((f.join("arial.ttf"), 0.0));
-    }
+    let faces = ["segoeui.ttf", "arial.ttf"].map(|f| fonts_dir().join(f));
+    // SF Pro, the system's own font, is variable, and on every modern macOS.
     #[cfg(target_os = "macos")]
-    {
-        // SF Pro — the macOS system UI font (variable; ships on every modern macOS).
-        v.push((PathBuf::from("/System/Library/Fonts/SFNS.ttf"), 0.0));
-        v.push((
-            PathBuf::from("/System/Library/Fonts/Supplemental/Arial.ttf"),
-            0.0,
-        ));
-    }
+    let faces = [
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ]
+    .map(PathBuf::from);
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        v.push((
-            PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-            0.0,
-        ));
-        v.push((PathBuf::from("/usr/share/fonts/TTF/DejaVuSans.ttf"), 0.0));
-    }
-    v
+    let faces = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    ]
+    .map(PathBuf::from);
+    faces.into()
 }
 
-/// Semibold candidates as `(path, faux-bold)`: a real face carries `0.0`; SF Pro stands
-/// in with [`SEMIBOLD_SMEAR`] because modern macOS ships no static SF semibold.
-fn semibold_font_faces() -> Vec<(PathBuf, f32)> {
-    let mut v = Vec::new();
+/// The semibold, or else the bold. None on a Mac, where [`Hud::font_for`] thickens the regular face: macOS has no
+/// file for each weight.
+fn semibold_font_faces() -> Vec<PathBuf> {
     #[cfg(windows)]
-    {
-        let f = fonts_dir();
-        v.push((f.join("seguisb.ttf"), 0.0)); // Segoe UI Semibold (real)
-        v.push((f.join("segoeuib.ttf"), 0.0)); // fall back to real Bold
-    }
+    let faces = ["seguisb.ttf", "segoeuib.ttf"].map(|f| fonts_dir().join(f));
     #[cfg(target_os = "macos")]
-    {
-        // Prefer a real static SF Pro Text Semibold if a dev/user installed Apple's SF
-        // Pro family; otherwise synthesize semibold from the variable SF Pro.
-        v.push((
-            PathBuf::from("/Library/Fonts/SF-Pro-Text-Semibold.otf"),
-            0.0,
-        ));
-        v.push((
-            PathBuf::from("/System/Library/Fonts/SFNS.ttf"),
-            SEMIBOLD_SMEAR,
-        ));
-    }
+    let faces = [];
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        v.push((
-            PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-            0.0,
-        ));
-    }
-    v
+    let faces = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"].map(PathBuf::from);
+    faces.into()
 }
 
-/// Bold candidates as `(path, faux-bold)`: a real face carries `0.0`; SF Pro stands in
-/// with [`BOLD_SMEAR`] because modern macOS ships no static SF bold.
-fn bold_font_faces() -> Vec<(PathBuf, f32)> {
-    let mut v = Vec::new();
+fn bold_font_faces() -> Vec<PathBuf> {
     #[cfg(windows)]
-    {
-        let f = fonts_dir();
-        v.push((f.join("segoeuib.ttf"), 0.0));
-        v.push((f.join("arialbd.ttf"), 0.0));
-    }
+    let faces = ["segoeuib.ttf", "arialbd.ttf"].map(|f| fonts_dir().join(f));
     #[cfg(target_os = "macos")]
-    {
-        v.push((PathBuf::from("/Library/Fonts/SF-Pro-Text-Bold.otf"), 0.0));
-        v.push((PathBuf::from("/System/Library/Fonts/SFNS.ttf"), BOLD_SMEAR));
-    }
+    let faces = [];
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        v.push((
-            PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-            0.0,
-        ));
-        v.push((
-            PathBuf::from("/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"),
-            0.0,
-        ));
-    }
-    v
+    let faces = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    ]
+    .map(PathBuf::from);
+    faces.into()
 }
 
 #[cfg(test)]
@@ -2374,6 +2306,19 @@ mod tests {
             .chars()
             .all(|c| none.has_glyph(c)));
         assert!(Hud::load().is_some());
+    }
+
+    /// fontdue unpacks every glyph of a font as it loads. Apple's static SF Pro faces, which people who make apps
+    /// have, took 400 MB each that way, and the system font was loaded three times.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_makes_every_weight_from_the_one_system_font() {
+        let hud = Hud::load().expect("a font");
+        let (regular, none) = hud.font_for(Weight::Regular);
+        let (semibold, some) = hud.font_for(Weight::Semibold);
+        let (bold, more) = hud.font_for(Weight::Bold);
+        assert!(std::ptr::eq(regular, semibold) && std::ptr::eq(regular, bold));
+        assert_eq!((none, some, more), (0.0, SEMIBOLD_SMEAR, BOLD_SMEAR));
     }
 
     /// A name in another script is drawn with its own letters, not a row of the same box.
