@@ -1422,9 +1422,10 @@ measurements, §12's missing fixtures.
   new default said twice (one move). The first three failed before the change (the loss went straight
   to Failed). The injected loss reopens the same device in 6–10 ms; in the app (debug build, `PB_AUDIO_LOSE_AFTER=2`) a film and a 5.1 film kept av_ms within -12 to
   -63 ms with nothing dropped, and a song played on.
-- **The picture during a long recovery:** `VideoSession` waits for the sound only after a speed change, so in a
-  recovery the picture runs on and the sound comes back behind it; under 500 ms that's corrected in steps, at
-  500 ms or more it re-anchors (jumps back). Gremlin's own device takes 6–10 ms, so this only matters for a slow
-  device. Told Rowan, whose part that is.
+- **The picture during a long recovery** (Rowan's choice): `VideoSession` doesn't wait. A film whose output takes
+  more than 150 ms to come back joins its picture where it is (the place heard and the time gone by, at the speed;
+  `JOIN_PICTURE_AFTER`), as `video_audio.rs` does after a stall. Sooner, it goes on from the place heard and the
+  picture is brought to it in small steps. A song always goes on from the place heard.
+  `a_film_whose_output_was_slow_to_come_back_joins_its_picture` checks it with 600 ms without an output.
 - **Owed on Windows:** a real switch (headphones plugged in or out, a Bluetooth headset), which only the owner
   can do; and the Media Foundation path on a device that refuses the direct sink, which Gremlin's doesn't.

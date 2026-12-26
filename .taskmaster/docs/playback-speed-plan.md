@@ -182,3 +182,16 @@ rather have the playback speed change to be perfectly seamless."
 - `PB_PERF=1` prints a line for each change on the Mac, with the output's latency.
 - **Owed:** Windows (`wasapi_audio.rs` still empties its queue), and JD's ears over Bluetooth. MP4 and MOV films go through
   AVPlayer, which changes its rate itself.
+
+**2026-12-25 (Ember), the same on Windows.** `wasapi_audio.rs` no longer stops, resets or goes back: a new speed is
+`paced.turn(speed, u64::MAX)`, after everything handed out, and `Places` gives the clock and the speed heard
+(`AudioClockSample::speed`, filled in now). `changing` and its Buffering are gone. The endpoint is given 100 ms ahead
+instead of all of its ~200 ms buffer (`LEAD`), so a change is heard after 108 to 206 ms (most 130 to 160), against 206
+to 271 before. No underruns at 1x to 4x in a 4K HEVC film, a 5.1 film and the tests.
+
+- **Checked** by `a_new_speed_follows_what_was_handed_out_without_a_repeat_a_gap_or_a_seam`: a chirp from 300 to
+  3,000 Hz, recorded where samples are handed to the endpoint, through three changes 40 ms apart, one while paused, 3x,
+  4x and one just before the end. No step back in pitch, no quiet 40 ms, no jump between samples. The old way failed
+  it with 30 steps back. A change during a recovery is kept (`the_speed_and_a_seek_held_through_a_loss_are_kept`); the
+  recovery itself goes on from the place heard, as a gone device can't play out what it was given.
+- **Owed:** JD's ears, over Bluetooth too.

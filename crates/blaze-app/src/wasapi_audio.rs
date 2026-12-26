@@ -38,11 +38,18 @@
 //! When the output goes away (a device error such as `AUDCLNT_E_DEVICE_INVALIDATED`) or Windows
 //! makes another one the default (headphones plugged in, told by an `IMMNotificationClient`), the
 //! engine opens the default output again and goes on from the place that was heard, at the same
-//! speed, volume and intent. It reports Buffering meanwhile, or Paused if it was paused, and gives
+//! speed, volume and intent; a film's sound that took longer than [`JOIN_PICTURE_AFTER`] joins its
+//! picture instead. It reports Buffering meanwhile, or Paused if it was paused, and gives
 //! up after [`RECOVER_FOR`]: a film's sound has then failed, and a song has no output. Tests inject
 //! the loss (`lose_device`); a debug build loses it once with `PB_AUDIO_LOSE_AFTER=<seconds>`.
+//!
+//! ## A new speed without a break (task #201)
+//!
+//! What the endpoint holds plays out at the old speed and the stretch goes on from its own state at the
+//! new one (`Paced::turn`); `Places` says the place and the speed heard. The endpoint is given only
+//! [`LEAD`] ahead, so a change is heard after about 150 ms.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,7 +57,7 @@ use std::time::{Duration, Instant};
 use blaze_app_core::video::{AudioClockSample, AudioClockState, VideoInput, VideoSessionId};
 #[cfg(feature = "ffprobe")]
 use blaze_decode::FfAudioDecoder;
-use blaze_decode::{MfAudioDecoder, Paced};
+use blaze_decode::{MfAudioDecoder, Paced, Places};
 
 use windows::core::{implement, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY};
@@ -142,8 +149,9 @@ struct Shared {
     /// only ever has one switch in flight.
     switch_done: AtomicU64,
     switch_ok: AtomicBool,
-    /// A new speed was asked for, and the engine hasn't got to it yet (task #201).
-    changing: AtomicBool,
+    /// How fast what's heard goes (task #201): after a change, the old speed until the new one gets to
+    /// the speakers.
+    speed: AtomicU32,
     /// The output went away or the default moved, and the engine is looking for one (audio plan
     /// §8.1, Recovering). The clock holds the place that was heard meanwhile.
     recovering: AtomicBool,
@@ -164,6 +172,9 @@ struct Shared {
     /// Tests: how many times the engine went on with an output it opened again.
     #[cfg(test)]
     recoveries: AtomicU64,
+    /// Tests: the first channel of everything handed to the endpoint, before the volume.
+    #[cfg(test)]
+    tap: std::sync::Mutex<Vec<f32>>,
 }
 
 impl Shared {
@@ -269,7 +280,7 @@ impl WasapiAudio {
             active_mf: AtomicI64::new(-1),
             switch_done: AtomicU64::new(0),
             switch_ok: AtomicBool::new(false),
-            changing: AtomicBool::new(false),
+            speed: AtomicU32::new(1f32.to_bits()),
             recovering: AtomicBool::new(false),
             duration_nanos: AtomicU64::new(0),
             ended_early: AtomicBool::new(false),
@@ -281,6 +292,8 @@ impl WasapiAudio {
             new_default: AtomicBool::new(false),
             #[cfg(test)]
             recoveries: AtomicU64::new(0),
+            #[cfg(test)]
+            tap: std::sync::Mutex::new(Vec::new()),
         });
         let thread_shared = shared.clone();
         std::thread::Builder::new()
@@ -322,7 +335,6 @@ impl WasapiAudio {
         let _ = self.cmd_tx.send(Cmd::Seek(position));
     }
     pub fn set_speed(&self, speed: f32) {
-        self.shared.changing.store(true, Ordering::Release);
         let _ = self.cmd_tx.send(Cmd::SetSpeed(speed));
     }
 
@@ -375,6 +387,12 @@ impl WasapiAudio {
         self.shared.new_default.store(true, Ordering::Release);
     }
 
+    /// Tests: what was handed to the endpoint so far (first channel, before the volume).
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn tapped(&self) -> Vec<f32> {
+        self.shared.tap.lock().unwrap().clone()
+    }
+
     /// Tests: how many times the engine opened an output again and went on.
     #[cfg(all(test, feature = "ffprobe"))]
     pub fn recoveries(&self) -> u64 {
@@ -401,11 +419,8 @@ impl WasapiAudio {
     /// The current clock sample (lock-free reads). The core drops stale session ids.
     pub fn sample(&self) -> Option<AudioClockSample> {
         let state = match self.shared.state.load(Ordering::Acquire) {
-            // A film's picture waits for the sound at a new speed or on a new output.
-            ST_PLAYING
-                if self.shared.changing.load(Ordering::Acquire)
-                    || self.shared.recovering.load(Ordering::Acquire) =>
-            {
+            // Looking for an output: the place heard stands still meanwhile.
+            ST_PLAYING if self.shared.recovering.load(Ordering::Acquire) => {
                 AudioClockState::Buffering
             }
             ST_PLAYING => AudioClockState::Playing,
@@ -421,7 +436,7 @@ impl WasapiAudio {
             position: Duration::from_nanos(self.shared.position_nanos.load(Ordering::Acquire)),
             sampled_at_monotonic: Duration::ZERO, // delivered immediately after sampling
             output_latency: None,
-            speed: None,
+            speed: Some(f32::from_bits(self.shared.speed.load(Ordering::Acquire))),
         })
     }
 }
@@ -442,6 +457,10 @@ enum AudioDecoder {
     #[cfg(feature = "ffprobe")]
     Song(Box<blaze_decode::SoundDecoder>),
 }
+
+/// How much sound the endpoint is given ahead of what's heard. A new speed is heard after it (task
+/// #201), so less is better, but not so little that a slow moment of the decoder is heard.
+const LEAD: Duration = Duration::from_millis(100);
 
 /// How long the engine looks for an output after it lost one before it gives up (audio plan §8.1,
 /// Recovering).
@@ -955,6 +974,7 @@ unsafe fn drive(
         let mut engine = Engine {
             mix: decoder.mix(&sink, night_mode),
             paced: Paced::new(decoder.rate(), decoder.channels(), Duration::ZERO),
+            places: Places::new(Duration::ZERO, 1.0),
             decoder,
             pending: Vec::new(),
             pending_pos: 0,
@@ -966,6 +986,8 @@ unsafe fn drive(
             real_frames: 0,
             failure: None,
             heard: Duration::ZERO,
+            #[cfg(test)]
+            shared: shared.clone(),
         };
         #[cfg(feature = "ffprobe")]
         if let AudioDecoder::Song(d) = &engine.decoder {
@@ -1117,32 +1139,24 @@ unsafe fn drive(
                         }
                     }
                     Ok(Cmd::SetSpeed(speed)) => {
-                        // From what is heard now, not after what already waits.
-                        let heard = engine.playhead(&sink);
-                        let over = shared.state.load(Ordering::Acquire) == ST_ENDED;
-                        let was_playing = playing;
-                        if playing {
-                            let _ = sink.client.Stop();
-                            playing = false;
+                        // Without a break (task #201): what the endpoint holds plays on at the old
+                        // speed, and the stretch goes on from its own state at the new one. The
+                        // clock and the speed it reports change when that's heard.
+                        let rate = engine.decoder.rate();
+                        if let Some(turn) = engine.paced.turn(speed, u64::MAX) {
+                            engine.places.turn(turn, rate, speed);
+                            atrace(|| {
+                                // How long until it's heard: what's queued before it.
+                                let padding = sink.client.GetCurrentPadding().unwrap_or(0);
+                                let heard = engine.frames_since_base.saturating_sub(padding.into());
+                                let wait = turn.after.saturating_sub(heard) as f64;
+                                format!(
+                                    "speed {speed} at {:.3}s, heard in {:.0} ms",
+                                    turn.place.as_secs_f64(),
+                                    wait * 1000.0 / f64::from(rate.max(1)),
+                                )
+                            });
                         }
-                        let _ = sink.client.Reset();
-                        engine.set_speed(speed, heard)?;
-                        if !over {
-                            let filled = engine.fill(&sink, gain);
-                            let Some(()) = lost(filled, &mut lost_why)? else {
-                                continue 'run;
-                            };
-                        }
-                        shared.set_position(engine.base_position);
-                        if was_playing {
-                            let started = sink.client.Start().map_err(w);
-                            let Some(()) = lost(started, &mut lost_why)? else {
-                                continue 'run;
-                            };
-                            playing = true;
-                        }
-                        shared.changing.store(false, Ordering::Release);
-                        atrace(|| format!("speed {speed} from {heard:?}"));
                     }
                     // The audio track switch (task #99). The open can block for
                     // SECONDS on a network share (avformat open + stream info), so
@@ -1317,6 +1331,11 @@ unsafe fn drive(
 /// Windows says a new default several times in a row: the engine moves once it has stopped this long.
 const SETTLE: Duration = Duration::from_millis(150);
 
+/// A film's picture goes on while the sound looks for an output. Back sooner than this, the sound
+/// goes on from the place heard and the picture is brought to it in small steps; later, the sound
+/// joins the picture where it is.
+const JOIN_PICTURE_AFTER: Duration = Duration::from_millis(150);
+
 /// Windows' "the default output changed", counted for the engine.
 struct DefaultWatch {
     epoch: Instant,
@@ -1470,6 +1489,9 @@ unsafe fn recover(why: &str, ctx: &mut Recovery, run: &Run) -> Result<Recovered,
     let mut place = ctx.engine.heard;
     let mut speed = ctx.engine.paced.speed();
     let mut found = false;
+    // How far a film's picture has gone meanwhile: it runs while playing, at the speed.
+    let mut picture_went = Duration::ZERO;
+    let mut looked = began;
     let _ = ctx.sink.client.Stop();
     shared.set_position(place);
     shared.recovering.store(true, Ordering::Release);
@@ -1482,6 +1504,7 @@ unsafe fn recover(why: &str, ctx: &mut Recovery, run: &Run) -> Result<Recovered,
                 Ok(Cmd::SetGain(gain)) => *ctx.gain = gain,
                 Ok(Cmd::Seek(at)) => {
                     place = at;
+                    picture_went = Duration::ZERO;
                     shared.set_position(at);
                 }
                 Ok(Cmd::SetSpeed(s)) => speed = s,
@@ -1498,7 +1521,17 @@ unsafe fn recover(why: &str, ctx: &mut Recovery, run: &Run) -> Result<Recovered,
         } else {
             ST_PAUSED
         });
-        match reopen(ctx, run, place, speed, &mut found) {
+        if *ctx.want_play {
+            picture_went += looked.elapsed().mul_f32(speed);
+        }
+        looked = Instant::now();
+        // A song has no picture: it goes on from the place heard.
+        let from = if !ctx.engine.track && began.elapsed() > JOIN_PICTURE_AFTER {
+            place + picture_went
+        } else {
+            place
+        };
+        match reopen(ctx, run, from, speed, &mut found) {
             Ok(()) if *ctx.want_play => break 'look Ok(Recovered::Playing),
             Ok(()) => break 'look Ok(Recovered::Paused),
             Err(EngineError::Lost(_)) => {}
@@ -1514,10 +1547,10 @@ unsafe fn recover(why: &str, ctx: &mut Recovery, run: &Run) -> Result<Recovered,
         std::thread::sleep(Duration::from_millis(50));
     };
     shared.recovering.store(false, Ordering::Release);
-    shared.changing.store(false, Ordering::Release);
     if let Ok(Recovered::Playing | Recovered::Paused) = result {
         #[cfg(test)]
         shared.recoveries.fetch_add(1, Ordering::AcqRel);
+        let place = ctx.engine.heard;
         shared.set_position(place);
         atrace(|| {
             format!(
@@ -1697,6 +1730,8 @@ struct Engine {
     decoder: AudioDecoder,
     /// The decoder's sound at the playback speed (task #201).
     paced: Paced,
+    /// The place and speed of each piece of listening since `base_position` (task #201).
+    places: Places,
     /// Interleaved frames after channel mapping, before gain, from `pending_pos`.
     pending: Vec<f32>,
     pending_pos: usize,
@@ -1719,6 +1754,9 @@ struct Engine {
     /// The place last known to have been heard, kept for Recovering: a lost device can't say
     /// how much of what it was given it played (audio plan §8.1).
     heard: Duration,
+    /// Tests: where the tap is.
+    #[cfg(test)]
+    shared: Arc<Shared>,
 }
 
 impl Engine {
@@ -1726,7 +1764,8 @@ impl Engine {
     /// past EOS, or when muted). Safe to call while stopped — space is then 0.
     unsafe fn fill(&mut self, sink: &Sink, gain: f32) -> Result<(), EngineError> {
         let padding = sink.client.GetCurrentPadding().map_err(w)?;
-        let avail = sink.buffer_frames.saturating_sub(padding);
+        let lead = (u64::from(sink.fmt.sample_rate) * LEAD.as_millis() as u64 / 1000) as u32;
+        let avail = lead.min(sink.buffer_frames).saturating_sub(padding);
         if avail == 0 {
             return Ok(());
         }
@@ -1786,6 +1825,12 @@ impl Engine {
             let take = ready.min((avail - produced) as usize) * channels;
             let pending = &mut self.pending[self.pending_pos..];
             self.mix.process(pending, take);
+            #[cfg(test)]
+            self.shared
+                .tap
+                .lock()
+                .unwrap()
+                .extend(pending[..take].iter().step_by(channels));
             for frame in pending[..take].chunks_exact(channels) {
                 write_frame(sink, ptr, produced, frame, gain);
                 produced += 1;
@@ -1796,6 +1841,12 @@ impl Engine {
         // Zero any remainder (EOS/underrun) so the endpoint never repeats stale data.
         if produced < avail {
             zero_frames(sink, ptr, produced, avail - produced);
+            #[cfg(test)]
+            self.shared
+                .tap
+                .lock()
+                .unwrap()
+                .extend(std::iter::repeat_n(0.0, (avail - produced) as usize));
             if !self.eos {
                 self.underruns += 1;
                 let n = self.underruns;
@@ -1843,6 +1894,7 @@ impl Engine {
         self.failure = None;
         self.eos = false;
         self.heard = pos;
+        self.places = Places::new(pos, self.paced.speed());
     }
 
     /// Replace the decoder with one already positioned at `at` (a track switch,
@@ -1860,6 +1912,7 @@ impl Engine {
         self.real_frames = 0;
         self.eos = false;
         self.heard = at;
+        self.places = Places::new(at, self.paced.speed());
     }
 
     /// The media position right now: base + (written − still-queued) / rate.
@@ -1870,13 +1923,18 @@ impl Engine {
 
     /// The media position with `padding` frames still queued in the endpoint.
     fn playhead_at(&self, padding: u32, rate: u32) -> Duration {
+        self.heard_at(padding, rate).0
+    }
+
+    /// The place heard with `padding` frames still queued, and how fast it goes.
+    fn heard_at(&self, padding: u32, rate: u32) -> (Duration, f32) {
         let mut rendered = self.frames_since_base.saturating_sub(padding as u64);
         if self.track {
             // A track's clock stops at its last sample; the zeros after it aren't the track.
             rendered = rendered.min(self.real_frames);
         }
-        let heard = rendered as f64 / f64::from(rate.max(1));
-        self.base_position + Duration::from_secs_f64(heard * f64::from(self.paced.speed()))
+        let listened = Duration::from_secs_f64(rendered as f64 / f64::from(rate.max(1)));
+        self.places.at(listened)
     }
 
     /// Note what has been heard, while the device can still say. False if it can't.
@@ -1896,8 +1954,10 @@ impl Engine {
         let Ok(padding) = (unsafe { sink.client.GetCurrentPadding() }) else {
             return;
         };
-        self.heard = self.playhead_at(padding, sink.fmt.sample_rate);
+        let speed;
+        (self.heard, speed) = self.heard_at(padding, sink.fmt.sample_rate);
         shared.set_position(self.heard);
+        shared.speed.store(speed.to_bits(), Ordering::Release);
         if self.track && self.eos && shared.state.load(Ordering::Acquire) == ST_PLAYING {
             let heard = self.frames_since_base.saturating_sub(padding as u64);
             if heard >= self.real_frames {
@@ -2115,6 +2175,10 @@ mod tests {
 
     /// `secs` of a quiet stereo tone as a WAV, in RAM.
     fn tone(secs: u32) -> blaze_decode::AudioInput {
+        blaze_decode::AudioInput::memory(Arc::new(tone_wav(secs)), "tone.wav")
+    }
+
+    fn tone_wav(secs: u32) -> Vec<u8> {
         let rate = 44_100u32;
         let frames = rate * secs;
         let mut wav = Vec::with_capacity(44 + frames as usize * 4);
@@ -2137,7 +2201,90 @@ mod tests {
             wav.extend_from_slice(&v.to_le_bytes());
             wav.extend_from_slice(&v.to_le_bytes());
         }
-        blaze_decode::AudioInput::memory(Arc::new(wav), "tone.wav")
+        wav
+    }
+
+    /// `secs` of a tone whose pitch rises steadily from `from` to `to` Hz, in mono, at 44.1 kHz: a
+    /// repeat steps the pitch back, a gap is silence, and a seam is a jump between samples.
+    fn chirp(secs: f64, from: f64, to: f64) -> blaze_decode::AudioInput {
+        let rate = 44_100.0;
+        let frames = (rate * secs) as u32;
+        let rise = (to - from) / secs;
+        let mut wav = Vec::with_capacity(44 + frames as usize * 2);
+        let data = frames * 2;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&44_100u32.to_le_bytes());
+        wav.extend_from_slice(&88_200u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        for i in 0..frames {
+            let t = f64::from(i) / rate;
+            let phase = std::f64::consts::TAU * (from * t + rise * t * t / 2.0);
+            let v = (phase.sin() * CHIRP_LEVEL * 32767.0) as i16;
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        blaze_decode::AudioInput::memory(Arc::new(wav), "chirp.wav")
+    }
+
+    const CHIRP_LEVEL: f64 = 0.3;
+
+    /// What's wrong with a chirp as it was handed to the endpoint: where its pitch steps back, goes
+    /// silent, or jumps. Before `from` and after `to` (seconds of the tap) isn't looked at.
+    fn chirp_faults(tap: &[f32], from: f64, to: f64) -> Vec<String> {
+        let rate = 44_100.0;
+        let (start, end) = (
+            (from * rate) as usize,
+            ((to * rate) as usize).min(tap.len()),
+        );
+        let mut faults = Vec::new();
+        // Pitch, from the zero crossings of 40 ms pieces.
+        let piece = (rate * 0.04) as usize;
+        let mut highest = 0.0f64;
+        let level = CHIRP_LEVEL as f32;
+        for (n, w) in tap[start..end].chunks(piece).enumerate() {
+            if w.len() < piece {
+                break;
+            }
+            let at = from + n as f64 * 0.04;
+            let rms = (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt();
+            if rms < level * 0.707 * 0.5 {
+                faults.push(format!("{at:.2}s: quiet ({rms:.3})"));
+                continue;
+            }
+            let crossings: Vec<f64> = w
+                .windows(2)
+                .enumerate()
+                .filter(|(_, p)| p[0] < 0.0 && p[1] >= 0.0)
+                .map(|(i, p)| i as f64 + f64::from(p[0] / (p[0] - p[1])))
+                .collect();
+            if crossings.len() < 3 {
+                continue;
+            }
+            let span = crossings[crossings.len() - 1] - crossings[0];
+            let pitch = (crossings.len() - 1) as f64 * rate / span;
+            if pitch < highest - 30.0 {
+                faults.push(format!(
+                    "{at:.2}s: pitch back from {highest:.0} to {pitch:.0} Hz"
+                ));
+            }
+            highest = highest.max(pitch);
+        }
+        // A seam: a step no tone this loud and this high can make.
+        let most = 2.0 * std::f32::consts::PI * 3_200.0 * level / 44_100.0 * 1.6;
+        for (i, p) in tap[start..end].windows(2).enumerate() {
+            if (p[1] - p[0]).abs() > most {
+                let at = from + i as f64 / rate;
+                faults.push(format!("{at:.4}s: a jump of {:.3}", p[1] - p[0]));
+            }
+        }
+        faults
     }
 
     fn state(a: &WasapiAudio) -> (AudioClockState, Duration) {
@@ -2183,6 +2330,64 @@ mod tests {
         })
         .expect("it plays");
         Some(a)
+    }
+
+    #[test]
+    fn a_new_speed_follows_what_was_handed_out_without_a_repeat_a_gap_or_a_seam() {
+        let a = WasapiAudio::open_track(&chirp(10.0, 300.0, 3_000.0), SID, 0.0, Duration::ZERO)
+            .expect("a thread");
+        wait(&a, Duration::from_secs(5), |s, _| {
+            s != AudioClockState::Opening
+        });
+        if state(&a).0 != AudioClockState::Paused {
+            eprintln!("no output to play on: skipped");
+            return;
+        }
+        let speed = |a: &WasapiAudio| a.sample().and_then(|s| s.speed);
+        assert_eq!(speed(&a), Some(1.0));
+        a.resume();
+        wait(&a, Duration::from_secs(3), |s, at| {
+            s == AudioClockState::Playing && at >= Duration::from_millis(600)
+        })
+        .expect("plays");
+        // Tapped quickly.
+        for s in [1.5, 2.0, 1.25] {
+            a.set_speed(s);
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        // The clock goes on at the old speed until the new one is heard, and nothing waits.
+        assert_eq!(state(&a).0, AudioClockState::Playing);
+        wait(&a, Duration::from_secs(1), |_, _| speed(&a) == Some(1.25)).expect("heard");
+        std::thread::sleep(Duration::from_millis(500));
+        a.set_speed(3.0);
+        std::thread::sleep(Duration::from_millis(400));
+        // While paused.
+        a.pause();
+        std::thread::sleep(Duration::from_millis(100));
+        a.set_speed(0.75);
+        std::thread::sleep(Duration::from_millis(200));
+        a.resume();
+        std::thread::sleep(Duration::from_millis(600));
+        a.set_speed(4.0);
+        // Just before the end.
+        wait(&a, Duration::from_secs(10), |_, at| {
+            at >= Duration::from_millis(9_600)
+        })
+        .expect("near the end");
+        a.set_speed(1.0);
+        wait(&a, Duration::from_secs(5), |s, _| {
+            s == AudioClockState::Ended
+        })
+        .expect("ends");
+        let tap = a.tapped();
+        let sound = tap.iter().rposition(|x| x.abs() > 0.05).unwrap_or(0);
+        let faults = chirp_faults(&tap, 0.05, sound as f64 / 44_100.0 - 0.05);
+        assert!(
+            faults.is_empty(),
+            "{} faults: {:#?}",
+            faults.len(),
+            &faults[..faults.len().min(12)]
+        );
     }
 
     #[test]
@@ -2309,6 +2514,39 @@ mod tests {
         assert!(near.contains(&again), "{before:?} → {again:?}");
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(a.recoveries(), 1, "and no more");
+    }
+
+    #[test]
+    fn a_film_whose_output_was_slow_to_come_back_joins_its_picture() {
+        let film = blaze_decode::VideoInput::Bytes {
+            data: Arc::new(tone_wav(20)),
+            name: "film.wav".into(),
+        };
+        let a = WasapiAudio::open(&film, SID, 0.0, false, None).expect("a thread");
+        wait(&a, Duration::from_secs(5), |s, _| {
+            s != AudioClockState::Opening
+        });
+        if state(&a).0 != AudioClockState::Paused {
+            eprintln!("no output to play on: skipped");
+            return;
+        }
+        a.resume();
+        wait(&a, Duration::from_secs(3), |s, at| {
+            s == AudioClockState::Playing && at >= Duration::from_millis(500)
+        })
+        .expect("plays");
+        let before = state(&a).1;
+        a.no_output(true);
+        a.lose_device();
+        std::thread::sleep(Duration::from_millis(600));
+        a.no_output(false);
+        wait(&a, Duration::from_secs(2), |s, _| {
+            s == AudioClockState::Playing
+        })
+        .expect("plays");
+        // The picture went on for about 0.6 s meanwhile, and the sound joins it there.
+        let again = state(&a).1.saturating_sub(before).as_secs_f64();
+        assert!((0.5..0.85).contains(&again), "{again}");
     }
 
     #[test]
