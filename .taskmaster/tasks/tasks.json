@@ -3438,6 +3438,56 @@
         "dependencies": [],
         "subtasks": [],
         "testStrategy": "An app update with a component installed, offline and online: the feature works or says what it needs. A damaged, an unsigned and an older component are refused."
+      },
+      {
+        "id": 309,
+        "title": "Before 1.0, review how Blaze scales as a viewer and an optional file browser",
+        "description": "Rafael, 2026-12-26. Keep the default viewer clean. The first browsing job is finding and filtering files across a whole tree. Review the panels, keyboard workflows, architecture and cost of adding formats such as read-only source text. Report findings and propose experiments before changing behaviour.",
+        "details": "First findings and reproducible probes in .taskmaster/docs/pre-1.0-review.md. Lead with metadata and timed text. Keep optional visual analysis local and scoped. No search implementation or persistent index. Related work remains under #205, #260, #243, #259, #173, #290 and #308. First proposed fix is the hidden Folders wake loop.",
+        "status": "review",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [],
+        "testStrategy": "Check source paths in both hosts against a pinned revision. Use disposable synthetic inputs. Separate measured costs from hypotheses and spell out how to compare and undo each proposed change."
+      },
+      {
+        "id": 310,
+        "title": "The app sleeps when Folders is hidden while a folder is being read",
+        "description": "From Rafael's review (#309, .taskmaster/docs/pre-1.0/core.md section 1). Hide, close or replace Folders by Thumbnails while a directory is being read, and the core asks to be woken every frame for good: fs_tree_io.pending counts as work, and only a visible tree takes the answers in. Reproduced in 20 of 20 runs.",
+        "details": "Rowan. Collecting answers has to be apart from starting reads and showing rows. Nothing is read for a hidden panel, nothing waits for a blocked read, and expansions stay.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [
+          309
+        ],
+        "subtasks": [],
+        "testStrategy": "Failing tests first: delayed answers, a read that never answers, an old root's answer, re-rooting, reopening. The idle app on the Mac and on Windows uses no processor time in that state."
+      },
+      {
+        "id": 311,
+        "title": "An unchanged folder tree costs nothing per tick",
+        "description": "From Rafael's review (#309, core.md section 2). With Folders open the core builds every row on each tick, only to find folders that still have to be read: 3.5 ms at p95 with 50,000 child folders, before anything is drawn.",
+        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          309
+        ],
+        "subtasks": [],
+        "testStrategy": "No complete row list on an unchanged tick. The same rows as before after every change. Rafael's probe before and after, with 100, 1,000, 10,000 and 50,000 folders."
+      },
+      {
+        "id": 312,
+        "title": "Details never reads a whole file while somebody waits for the next key",
+        "description": "From Rafael's review (#309, core.md section 3). ensure_exif_cached can read all of an image through shared_bytes on the thread that called it, which is the UI's.",
+        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          309
+        ],
+        "subtasks": [],
+        "testStrategy": "A source that's slow on purpose: the call returns before the read does. Late answers never reach another photo, a failed read isn't repeated on each tick, and a file that changed under the same name is read anew."
       }
     ],
     "metadata": {

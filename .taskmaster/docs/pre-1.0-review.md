@@ -1,0 +1,54 @@
+# Blaze Viewer Before 1.0
+
+Rafael · Task #309 · 2026-12-26 · First review of `a45ef275`
+
+**Keep opening a file fast and simple. Give the user a separate, optional Browse view for finding things.** Put results in the middle of the window, where there is room for names, folders, thumbnails and an excerpt with a timestamp. Leave the current picture or movie alone until the user opens a result.
+
+The most useful decision before 1.0 is to let Blaze answer three questions independently. What files are in scope? Which ones match? What is the user watching? Today the playlist answers much of all three. Rebuilding it on every filter change could stop playback, discard prepared frames and write a remembered folder.
+
+## What I Would Do First
+
+1. **Fix a small idle-work bug.** Hide Folders while a read is outstanding and a completed result can keep the core asking to wake every frame. I reproduced this in 20 out of 20 headless runs. Reopening Folders cleared it. Protect the fix with a regression test before starting more background work.
+2. **Make browsing cheap even when panels are open.** In the largest synthetic tree, the core spent 3.33–3.54 ms at p95 per tick rebuilding state for 50,000 child folders. At 100 folders it was under 0.010 ms. Unchanged rows should cost almost nothing. On an uncached still, Details also waited on a whole-item read on its calling thread.
+3. **Test one round trip.** Find a video with the word “Rush” in a tree, open the right moment, then return to the same match. Use made-up metadata and timed text first. This one task tests scope, filtering, correct focus, seek accuracy, keyboard control, cancellation, partial coverage and privacy. It needs no AI model to prove the design.
+4. **Use a huge text file to test the file access rules.** A 2 GB log should have a first screen, selectable text and a cheap tile without needing a whole-file read. The default prefix API can currently read an entire item. Explicit limits matter before admitting new kinds of files.
+
+## The Five Workstreams
+
+| Report | Evidence from this pass | Next decision |
+|---|---|---|
+| [Private search and AI](pre-1.0/search.md) | Traced metadata, timed words, subtitle tracks, description caches, provider selection and consent. Reproduced a whole-word versus substring mismatch. | Agree on what a match means and what closes a search session. |
+| [Browser, panels and keyboard](pre-1.0/browser.md) | Compared three layouts and mapped focus, selection, commands, small windows and cross-host behaviour. | Try a reversible full-window List with a clear route back, then test Grid over the same results. |
+| [Shared architecture and refactoring](pre-1.0/core.md) | Reviewed recent change patterns, two host constructors, wake scheduling, item identity and thumbnail ordering. | Start with the hidden-folder test and a slow metadata source. Keep the renderer and residency rules stable. |
+| [Text and syntax highlighting](pre-1.0/text.md) | Traced how a new format reaches scanning, decode, thumbnails, metadata, Copy, AI and Quick Look. | Prove bounded reading and clear command ownership before choosing a highlighter. |
+| [Performance lab](pre-1.0/measurements.md) | Replayed synthetic trees, up to a million paths, large selections, two navigation runs and 404 focused tests. Includes the [probe](pre-1.0/review_probe.rs). | Repeat on actual hosts with input, presentation and playback measured separately. |
+
+## How Powerful Search Can Stay Private
+
+Use the facts already present first. A file name, date, type or embedded keyword may cut a library down to a few hundred candidates. Existing subtitle text can take someone to the right moment without transcribing an entire movie. A request for spoken words should say when the evidence came from subtitles, transcription or both.
+
+Offer expensive local work for the remaining candidates with a visible scope, progress, stop control and an honest count of unchecked files. **A missing transcript is an unknown.** A user who finds nothing needs to know whether Blaze checked every recording or only the ones that already had words.
+
+A visual query such as “blue car” can later combine existing captions and on-device image similarity. A vector store would still require generating the vectors. Benchmark that cost, memory and quality before picking an index. Never infer family connections from names or speaker labels. An existing album or keyword can narrow a family search.
+
+Keep queries, matches and derived data in bounded session memory. Closing search ends its jobs and discards its data. No new file history, automatic server fallback or persistent catalogue. A pre-existing Describe setting is insufficient permission for a bulk scan. If someone later wants an index that survives quitting, make that a separate, explicit product decision.
+
+## Decision Sequence
+
+| When | Work and exit condition | Stop or reconsider if… |
+|---|---|---|
+| First independent fixes | Hidden Folders lets the app sleep, visible reads still appear, unchanged ticks skip row construction and the next key can beat a delayed metadata read. | Closing, re-rooting or changing tabs loses results or stale details appear. |
+| Before setting new command defaults | Test a read-only Browse layout with synthetic rows. Keyboard users can reach one matching moment and get back without losing scope. A field, modal or filtered selection never sends an action to hidden items. | The current viewer loses a shortcut, panel dismissal becomes ambiguous or the task needs extra focus changes. |
+| Before broadening media support | Prove bounded bytes and stable source identity under rescan, reorder, cancellation, replacement and virtual items. Compare panel-closed performance with the same build and corpus. | Work scales with total file size on first view or affects ordinary navigation and playback. |
+| When the owner starts #205 | Compare metadata and timed text first. Require local-only tests, permission checks, explicit partial results, byte budgets and no traces after close. | Background work displaces the current item, reads beyond scope or cannot explain why something matched. |
+| Later, only with evidence | Consider visual ranking, an approximate vector index, richer management commands or flexible panel placement independently. | Up-front work exceeds the savings during the session, or the privacy agreement would have to change silently. |
+
+This is a recommended order. It does not make shipping search, a file manager or a text reader a condition of 1.0. The inexpensive commitments now are the viewer default, the boundaries between these jobs, clear command targets and privacy on teardown.
+
+## Handoff
+
+- **Rafael · 2026-12-26 · #309 ready for review.** Reports, diagnostic probe and a benchmark interpretation note only. No application changes, feature implementation, new dependency, commit or push by this review. Existing feature tasks retain their status and owners.
+- Measured in a disposable export of `a45ef275` on macOS 27.2 arm64, pinned Rust, locked release profile, default features and synthetic inputs. Reviewed the follow-on `776187f1` component change in source. It adds component state and a wake deadline. Provider installation and permission to process a folder remain separate. Measurements refer to the earlier revision.
+- **Checked** 350 shared application tests, 52 pure core tests, one picker privacy integration test and one bounded prefix test. The wake reproduction is a separate diagnostic and remains unfixed. See the [lab notes](pre-1.0/measurements.md) for the filters, caveats and replay instructions.
+- **Still owed if implementation starts.** Mac and Windows ARM64 need live keyboard, focus, resize, idle-wake, accessibility and playback checks. Windows x64 needs the same with the codec build plus a slow share and scaling checks. Linux needs the winit gate, IME and packaged playback. Test both appearance modes. The Mac and winit reviews here were source-based. No hardware presentation or user study is claimed.
+- Coordinate proposed changes to `AppCore`, `CoreModel.swift`, the Mac bridge and `main.rs` with the speech and components owners. First patch should be the isolated tree regression and fix. Keep the current viewer and strip reachable throughout any later Browse trial. Compare both paths with the same corpus and retire the fallback only after both hosts pass.

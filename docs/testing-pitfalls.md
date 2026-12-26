@@ -65,6 +65,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   on a PC (6 to 8 s), and the driver caches them, so later runs start in a fraction of a second. Don't compare a first run
   with a later one.
 - **Release and debug builds differ by an order of magnitude** for decoders and speech engines. Time release builds.
+- **The headless navigation benchmark can show a photo in a fraction of a millisecond and report "MB at most".**
+  Check `examples/nav_bench.rs` in `blaze-app-core`. Its counting renderer acknowledges a slot without a display,
+  and `peak_mb()` samples RSS once at the end on Unix. Use the host for presentation timing and a high-water
+  measurement for peak memory. Compare tick cost separately from the time spent sleeping between ticks. (2026-12-26.)
 
 ## Builds
 

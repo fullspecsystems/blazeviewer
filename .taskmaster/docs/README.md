@@ -13,6 +13,7 @@ Earlier plans and test reports use the original crate names. See the [internal r
 
 | Doc | What it is |
 |-----|------------|
+| [Before 1.0](./pre-1.0-review.md) | Five reviews of whole-tree browsing, private search, shared code, text viewing and measured performance. |
 | [`architecture.md`](./architecture.md) | The system: threads, pipeline, caches, the keypress→photon path. |
 | [`decisions.md`](./decisions.md) | Architecture Decision Records + the open questions awaiting the owner. |
 | [`roadmap.md`](./roadmap.md) | Phased build plan; seed for `.taskmaster/tasks/tasks.json`. |
