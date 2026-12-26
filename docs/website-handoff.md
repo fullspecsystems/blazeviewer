@@ -61,7 +61,7 @@ The largest news of the next release. It needs a guide of its own.
 - **Settings ▸ Playback ▸ Show audio as:** Waveform (default), Colored waveform, Spectrogram or None. A colored waveform has the
   same shape, and its color says how high the music sounds there: red for a deep bass, over orange, yellow, green and blue to
   violet. So a chorus, a break or a change of speaker can be seen. What was already played is dimmed. With None, only the cover
-  or card is there, in the middle, and Blaze doesn't read the whole file for a picture. (Colors on Windows and Linux come with Ember's part.)
+  or card is there, in the middle, and Blaze doesn't read the whole file for a picture.
 - **The current title:** in a file with several chapters or tracks, the one that's playing is named under the waveform, with its
   place: "3 of 9  Street Lamps Blur Into a Line". It follows the knob while you drag, and stays while it's paused. Chapters
   without a title show none.

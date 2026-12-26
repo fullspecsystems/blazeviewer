@@ -1557,8 +1557,9 @@ option and not the default, together with a None "for a decluttered view".
 - **Drawing:** the usual shape. The part to come has levels at full strength and peaks at 45%. What's played has 38% of that.
 - **None** draws nothing and doesn't read the song for it, so a guessed length stays a guess until the song has been played. The
   cover or card keeps its size and is in the middle above the bar (`Room::SONG_ALONE`), and a module's notes go down to the bar.
-- **Mac:** done, seen on macOS 15 in dark and light. **Owed:** the colours in egui (Ember). Until then a colored waveform is drawn
-  like the plain one there.
+- **Mac:** done, seen on macOS 15 in dark and light. **egui:** done (Ember, f7099f87), seen on Windows in both themes with a sweep
+  from 80 Hz up, and None as well. Everything over 2,600 Hz has the last colour on purpose: that's the middle of what's heard, which
+  hardly gets higher in music. Not seen on a Linux screen.
 
 ### Rowan · 2026-12-25 · modules: one layout, notes that stop and start with the music, no wait on a share (#294)
 
