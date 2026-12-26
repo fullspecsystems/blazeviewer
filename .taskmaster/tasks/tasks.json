@@ -3395,12 +3395,25 @@
         "id": 305,
         "title": "Transcribing sound, and automatic subtitles while a film or recording plays: a first pass",
         "description": "BEFORE THE NEXT RELEASE (the owner, 2026-12-25): \"I think I wanna see if we can do a first pass of audio transcriptions and realtime automatic subtitles. That'd be really neat to get working, and should be feasible to both use apple's built in transcription engine and allow loading a whisper or Parakeet model or something.\" This replaces the owner's earlier word that transcription can wait for another release.",
-        "details": "Two engines behind one interface: Apple's own on the Mac (SpeechAnalyzer and SpeechTranscriber, which macOS and languages, to be found out), and a model that the person loads (Whisper, Parakeet), on every system. Sound comes from the decoders Blaze has. Results are cues with times, so the subtitle engine can show them while it plays, and the Transcript tab (#293) can list them later. Privacy: on this computer only, in RAM, nothing kept unless somebody exports it. A model is downloaded only when asked for, from a place that's named. To find out first: speed ahead of real time on the M5, the Mac Studio, Windows x64 and ARM64; memory; what a first word costs; how text that's still changing is shown; licences of engines and models; what it adds to the download. New UI gets a mockup first.",
+        "details": "Two engines behind one interface: Apple's own on the Mac (SpeechAnalyzer and SpeechTranscriber, which macOS and languages, to be found out), and a model that the person loads (Whisper, Parakeet), on every system. Sound comes from the decoders Blaze has. Results are cues with times, so the subtitle engine can show them while it plays, and the Transcript tab (#293) can list them later. Privacy: on this computer only, in RAM, nothing kept unless somebody exports it. A model is downloaded only when asked for, from a place that's named. To find out first: speed ahead of real time on the M5, the Mac Studio, Windows x64 and ARM64; memory; what a first word costs; how text that's still changing is shown; licences of engines and models; what it adds to the download. New UI gets a mockup first. ANSWERED 2026-12-25: the drawing is right; models can be switched; \"Automatic transcription\" is a switch, off at first and remembered; translation later (#306). See .taskmaster/docs/transcription-plan.md.",
         "status": "in-progress",
         "priority": "high",
         "dependencies": [],
         "subtasks": [],
         "testStrategy": "Synthetic speech with a known text (word error rate), a film with its own subtitles to compare times, and the owner's ears and eyes."
+      },
+      {
+        "id": 306,
+        "title": "Translate transcribed or existing subtitles, perhaps with the model that describes pictures",
+        "description": "Later (the owner, 2026-12-25): \"I wouldn't worry about translation first, but it's a nice win if we can find a reliable way to do it - maybe we can hook into the LLM we use for image descriptions.\"",
+        "details": "After #305. To compare: the language model that Describe uses (local, or a cloud model of the person's, #298), Apple's Translation framework on the Mac (on device), and Whisper's own translation, which only goes into English and needs the sound. A language model gets text, so it could translate a film's own text subtitles as well. It has to keep each cue's time, get some lines around it for context, stay ahead of playback, and not invent anything. With a cloud model the words of the film leave the computer: informed opt-in.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          305
+        ],
+        "subtasks": [],
+        "testStrategy": "A film with subtitles in two languages: translate one and compare with the other, and count lines that are missing or made up."
       }
     ],
     "metadata": {

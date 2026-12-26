@@ -29,6 +29,19 @@ removed. Subtitles come from reading the sound ahead of what's heard, so they're
 6. **While paused**, keep transcribing ahead (costs CPU and battery), and how far: a minute?
 7. **The name** in the menu and the tab: "Transcribed (English)"? "Automatic (English)"?
 
+**The answers** (JD, 2026-12-25, with a drawing of a film, a podcast and Settings ▸ Playback):
+
+- **The drawing** "looks pretty good, I think": "Transcribed (English)" as one more row in the subtitle menu, a podcast's words between its
+  cover and its waveform, and in Settings a switch and a list of models with a Download button each, and a file of one's own.
+- **Switching between models** is wanted: "There can be vast differences between them, so some may work better for different
+  circumstances." So changing the model has to be easy, and a change transcribes again from where the person is.
+- **By itself:** off at first, and a person who turns it on once can leave it on, so the setting is remembered. Its name is
+  **Automatic transcription**, not "Transcribe by itself".
+- **Translation** waits: "a nice win if we can find a reliable way to do it - maybe we can hook into the LLM we use for image
+  descriptions" (task #306).
+- **Decided by Rowan,** not JD: the list has Parakeet v3 q4_0 and Whisper turbo; the CPU first, and the Vulkan SDK only if the numbers from
+  the app ask for it; while paused it goes on until a minute ahead.
+
 ## 2. What was measured (Gremlin, 2026-12-25)
 
 **Hardware:** AMD Ryzen 9 9950X (16 cores), NVIDIA RTX 5090, Windows 11 x64. A typical laptop is several times slower,
