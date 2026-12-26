@@ -714,6 +714,78 @@ at 6 s. The fallback (first link, with a note) is §1.1.7.
   A rate change between tracks may reopen the sink.
 - Seeking past an estimated duration works before the real length is known.
 
+### 8.5 Play Folder and gapless joins: the proposal (Ember, 2026-12-25)
+
+Read against main at ea5fc3c4. Not built; JD hasn't said whether it's in this release (§1.1.1, phase 8).
+
+**What exists.** `AudioSession` (`audio_session.rs`) is one track: Opening to Ended, with identity, generation and
+intent, and no Handoff. `ActiveAudio` holds the item, its input and its session. Every `StartAudio` effect opens
+a new engine in the shell (`main.rs`, `VideoAudio::open_track`), so the sink belongs to the track, not to a
+session, and a track's end stops the device (WASAPI, for sleep) or drains the stream (Linux). Navigating away stops
+the music (§1.1.1). The deck's order and shuffle are `blaze_core::Playlist`; slideshows already pass over songs.
+`Paced` and `Places` (task #201) can already carry one stretch, and the place and speed heard, across a seam.
+
+**The shared rules.** Play Folder is a Playback toggle, off by default. With it on, and only when a track ended
+by playing to its end with the intent play (not after a seek to the end, a failure or Stop), the next audio item
+plays: the next in the deck's order or the shuffle's, passing over photos, films and hidden items, and stopping
+at the end of the deck rather than wrapping. Shift+Space goes to the next track instead of stopping; the media
+keys' Next and Previous do the same. The view follows the music: when the next track starts, it becomes the
+displayed item, as if Right had been pressed, but without stopping the sound. Anything the person does to leave
+the item still stops it (§1.1.1), so there is no hidden background player.
+
+**The state machine.** One `AudioSession` lasts for the whole run, so the sink can too; the track becomes a part
+of it:
+
+- New command `QueueNext { generation, track, input }`, and `DropNext`. New reports `NextReady { track, ok }`
+  and `Joined { track }`, the latter when the first sample of the next track is heard. `track` is a counter per
+  session; a report for a track that isn't the current or the queued one is ignored, as a stale generation is.
+- Playing, with Play Folder on and a next item: when the time left is under `PREPARE_AHEAD` (10 s, enough for
+  an archive entry to be unpacked and a share to answer) or the decoder has finished, the session asks for the
+  next item's input and then emits `QueueNext`. `NextReady { ok }` makes it Handoff (§8.1's table). Not ok:
+  it stays Playing, ends normally, and Ended opens the next item with a new open (a short gap, not a failure).
+- Handoff: a seek goes back to Seeking in this track and emits `DropNext`; pause freezes both; Stop closes
+  both. `Joined` makes the next track current: item, duration, chapters and position (from what was heard past
+  the seam) change together, the generation is bumped, and it's Playing again, ready to prepare the next one.
+- Ended with Play Folder on (the queue failed, or a join wasn't possible) opens the next item at 0 with the
+  session's intent. At the end of the deck it stays Ended on the last track.
+- The speed: every song starts at normal speed today. Across a join that would be a turn at the seam, which
+  `Paced::turn` can make without a break; whether a run keeps its speed is JD's (below).
+
+**The engines.** One engine per session, told the next track's input:
+
+- WASAPI: `Engine` keeps a `next` decoder. At the current one's end it goes on into the next one in the same
+  `fill`, with no zero-fill and no `Stop`, feeding the same `Paced` and adding a piece to `Places` (place 0 of
+  the next track, its index) so the clock and `Joined` come from what's heard. A different rate or channel count
+  can't join: the old sink plays out, a new one is built and prerolled (about 10 ms here; §8.4 allows it).
+  The track-over device stop moves to the end of the run.
+- Linux: the same in `video_audio.rs`'s track mode (no `sink.finish()` between tracks). Mac:
+  `SessionAudioQueue` schedules the next track's buffers behind the current ones (Rowan to confirm that
+  `AVAudioPlayerNode` joins them without a gap, and how its drain report changes).
+
+**Slices**, each useful alone:
+
+1. **Play Folder without gapless** (shared, then each shell's toggle): the next-item rule as a pure function
+   over the playlist, shuffle and filters, with tests; Ended opens the next item; Shift+Space; the view follows.
+   A gap of one first sound (about 20 ms on Windows) between tracks. This is all of Play Folder for anyone but
+   a listener of live albums.
+2. **The session across tracks** (shared): `QueueNext`, `Handoff`, `Joined`, the track counter and its stale
+   rules, on the fake clock and sink like the rest of §8.1, and one engine per session in the shells.
+3. **Gapless in each engine** (WASAPI, Linux, Mac), each with §8.1's two tests at sink submission (the tap from
+   task #201's chirp test does this on Windows): the samples handed over across a join equal the two decoders'
+   outputs end to end, and a seek or Stop in Handoff hands over nothing of the next track. Then §8.4's fixtures:
+   FLAC exact, MP3 and Opus within one sample, AAC found to have its gaps.
+4. **Media keys Next and Previous** and, separately and as JD decided in §1.1.6, what the system is shown.
+
+**For JD:**
+
+1. Is Play Folder in this release?
+2. Off by default, under Playback; remembered between launches like other preferences, or for the session only?
+3. When a new track starts, should the view move to it (recommended), or stay where the person is, with the music
+   playing behind another item? Moving on by hand stops the music either way, unless JD wants a background
+   player, which would change §1.1.1.
+4. At the end of the folder: stop (recommended), or start over when the deck wraps?
+5. Does a run of songs keep the speed it was set to, or does each song start at normal speed as today?
+
 ## 9. Platforms
 
 **Windows.** FFmpeg decodes, as the WASAPI engine already prefers; Media Foundation stays the
@@ -1429,3 +1501,10 @@ measurements, §12's missing fixtures.
   `a_film_whose_output_was_slow_to_come_back_joins_its_picture` checks it with 600 ms without an output.
 - **Owed on Windows:** a real switch (headphones plugged in or out, a Bluetooth headset), which only the owner
   can do; and the Media Foundation path on a device that refuses the direct sink, which Gremlin's doesn't.
+
+### Ember · 2026-12-25 · Play Folder and gapless joins: proposed
+
+- §8.5 proposes the shared rules, the session across tracks (`QueueNext`, `Handoff`, `Joined`, a track counter)
+  and four slices, read against ea5fc3c4. The first slice (Play Folder with a new open per track) needs no
+  engine change; gapless needs one engine per session, which today's `StartAudio` doesn't have. Five questions
+  for JD at the end of §8.5. Nothing is built.
