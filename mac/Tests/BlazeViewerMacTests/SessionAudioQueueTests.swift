@@ -60,6 +60,35 @@ final class SessionAudioTimelineTests: XCTestCase {
         XCTAssertEqual(clock.position(rendered: 250, rate: 1000, latency: 0), 22.5, accuracy: 1e-9)
     }
 
+    /// A new speed joins what plays. What was already on its way to the speakers keeps the old one.
+    func testANewSpeedIsHeardLater() {
+        var clock = SessionAudioTimeline(anchor: 20)
+        XCTAssertFalse(clock.append(frames: 750, rendered: 0, rate: 1000))
+        // At 300 rendered it's asked for from 400 on, and the stretch has 20 more at the old speed.
+        clock.turn(at: 400, after: 420, place: 20.42, speed: 2)
+        XCTAssertFalse(clock.append(frames: 250, rendered: 380, rate: 1000))
+        let position = { (rendered: Int64) in clock.position(rendered: rendered, rate: 1000, latency: 0.2) }
+        XCTAssertEqual(position(300), 20.1, accuracy: 1e-9)
+        XCTAssertEqual(position(600), 20.4, accuracy: 1e-9)
+        XCTAssertEqual(position(620), 20.42, accuracy: 1e-9)
+        XCTAssertEqual(position(720), 20.62, accuracy: 1e-9)
+        XCTAssertEqual(position(9000), 20.42 + 2 * 0.23, accuracy: 1e-9, "no further than there's sound")
+        XCTAssertEqual(clock.speed(rendered: 619, rate: 1000, latency: 0.2), 1)
+        XCTAssertEqual(clock.speed(rendered: 620, rate: 1000, latency: 0.2), 2)
+        // Changed again before the first is heard.
+        clock.turn(at: 500, after: 500, place: 20.58, speed: 1)
+        XCTAssertFalse(clock.append(frames: 250, rendered: 450, rate: 1000))
+        XCTAssertEqual(position(700), 20.58, accuracy: 1e-9)
+        XCTAssertEqual(position(800), 20.68, accuracy: 1e-9)
+        // It ran dry at 750, so the node starts at 0 again. The decoder goes on counting.
+        XCTAssertTrue(clock.append(frames: 250, rendered: 900, rate: 1000))
+        XCTAssertEqual(clock.before, 750)
+        XCTAssertEqual(clock.anchor, 20.83, accuracy: 1e-9)
+        clock.turn(at: 100, after: 850, place: 20.93, speed: 4)
+        XCTAssertFalse(clock.append(frames: 250, rendered: 50, rate: 1000))
+        XCTAssertEqual(clock.position(rendered: 200, rate: 1000, latency: 0), 21.33, accuracy: 1e-9)
+    }
+
     func testDeviceSilenceIsNotMovieTime() {
         var clock = SessionAudioTimeline(anchor: 20)
         XCTAssertTrue(clock.needsBuffer)

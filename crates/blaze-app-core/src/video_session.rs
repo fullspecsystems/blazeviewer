@@ -60,9 +60,9 @@ const MAX_AUDIO_CORRECTION: Duration = Duration::from_millis(50);
 const AUDIO_HARD_REANCHOR: Duration = Duration::from_millis(500);
 /// After a seek, sound this near the target has landed.
 const AUDIO_SEEK_ACK: Duration = Duration::from_secs(1);
-/// How long the picture waits for the sound to start at a new speed (task #201). Headphones that have
-/// to wake up take longer, and then it goes on without.
-const SPEED_WAIT: Duration = Duration::from_millis(250);
+/// A new speed is heard after what's already on its way to the speakers, and the picture changes with
+/// it (task #201). When the sound doesn't say so within this time, the picture goes ahead.
+const SPEED_WAIT: Duration = Duration::from_secs(2);
 
 /// Fallback inter-frame gap for a back-step before playback has taught us the real
 /// one (30 fps). Presented-frame PTS deltas replace it as soon as they're observed.
@@ -383,8 +383,8 @@ pub struct VideoSession {
     has_audio: Option<bool>,
     /// The latest shell audio-clock sample and when it arrived here.
     audio_last: Option<(AudioClockSample, Instant)>,
-    /// Since when the clock stands still for a new speed (task #201).
-    waits_for_sound: Option<Instant>,
+    /// The speed that will be heard soon, and since when it's wanted (task #201).
+    next_speed: Option<(f32, Instant)>,
     /// Frame PTS and signed pacing adjustment at the instant of audio_last.
     /// Comparing that audio sample with a *later* frame would invent up to 250 ms of drift.
     sync_pair: Option<(Duration, f64)>,
@@ -469,7 +469,7 @@ impl VideoSession {
             started: false,
             has_audio: None,
             audio_last: None,
-            waits_for_sound: None,
+            next_speed: None,
             sync_pair: None,
             audio_failed: false,
             silent: false,
@@ -595,24 +595,35 @@ impl VideoSession {
         }
     }
 
-    /// Play faster or slower from here on (task #201). The sound's player is told by the shell. It
-    /// needs a moment to start again from what was heard, and the picture waits for it: it would have
-    /// to jump back otherwise.
+    /// Play faster or slower from here on (task #201). The sound's player is told by the shell, and
+    /// what it has already sent to the speakers keeps its speed. The picture changes when that's over.
     pub fn set_speed(&mut self, speed: f32, now: Instant) {
-        self.clock.set_rate(speed, now);
-        self.tell_pace(now);
         let heard = self
             .audio_last
             .is_some_and(|(s, _)| s.state == AudioClockState::Playing);
         if self.state == VideoSessionState::Playing && heard && self.audio_seek_ack.is_none() {
-            self.clock.freeze(now);
-            self.waits_for_sound = Some(now);
+            self.next_speed = Some((speed, now));
+        } else {
+            self.next_speed = None;
+            self.change_speed(speed, now);
         }
     }
 
-    /// The picture waits for the sound to start again. The shell looks at its clock more often then.
+    fn change_speed(&mut self, speed: f32, now: Instant) {
+        self.clock.set_rate(speed, now);
+        self.tell_pace(now);
+    }
+
+    /// Don't wait for the sound any longer.
+    fn speed_is_due(&mut self, now: Instant) {
+        if let Some((speed, _)) = self.next_speed.take() {
+            self.change_speed(speed, now);
+        }
+    }
+
+    /// The picture will change its speed with the sound. The shell looks at its clock more often then.
     pub fn waits_for_sound(&self) -> bool {
-        self.waits_for_sound.is_some()
+        self.next_speed.is_some()
     }
 
     /// Media position right now (frozen while paused/buffering/ended).
@@ -731,11 +742,9 @@ impl VideoSession {
                     // Future frames, paused-seek landings, frame-step results,
                     // and the EOS parked frame are never dropped (the first is
                     // never due; the rest never pass through this arm).
-                    if let Some(since) = self.waits_for_sound {
-                        if now.saturating_duration_since(since) >= SPEED_WAIT {
-                            self.waits_for_sound = None;
-                            self.clock.run_from(self.clock.position, now);
-                        }
+                    let since = self.next_speed.map(|(_, since)| since);
+                    if since.is_some_and(|s| now.saturating_duration_since(s) >= SPEED_WAIT) {
+                        self.speed_is_due(now);
                     }
                     let pos = self.clock.position(now);
                     let mut newest_due: Option<VideoFrame> = None;
@@ -898,7 +907,7 @@ impl VideoSession {
             );
         }
         self.sync_pair = None;
-        self.waits_for_sound = None;
+        self.speed_is_due(now);
         self.desired_seek = Some(target);
         self.audio_seek_ack = Some((target, AUDIO_SEEK_ACK));
         // Freeze the clock AT the target: the HUD shows where we're going while
@@ -1001,7 +1010,7 @@ impl VideoSession {
     /// accrues starvation (plan 1B) — the window restarts fresh after resume.
     pub fn pause(&mut self, now: Instant) {
         if self.state == VideoSessionState::Playing {
-            self.waits_for_sound = None;
+            self.speed_is_due(now);
             self.starved_since = None;
             self.clock.freeze(now);
             if self.clock.rate > 1.0 {
@@ -1158,8 +1167,9 @@ impl VideoSession {
         }
         let mut discontinuity = false;
         if self.state == VideoSessionState::Playing && sample.state == AudioClockState::Playing {
-            if self.waits_for_sound.take().is_some() {
-                self.clock.run_from(self.clock.position, now);
+            let next = self.next_speed.map(|(speed, _)| speed);
+            if next.is_some_and(|n| sample.speed.is_none_or(|s| (s - n).abs() < 0.01)) {
+                self.speed_is_due(now);
             }
             let target = sample.position;
             let current = self.clock.position(now);
@@ -1476,6 +1486,7 @@ mod tests {
             position: Duration::from_millis(pos_ms),
             sampled_at_monotonic: Duration::ZERO,
             output_latency: None,
+            speed: None,
         }
     }
 
@@ -2209,10 +2220,15 @@ mod tests {
         assert_eq!(s.position(t0 + ms(9100)), ms(1600));
     }
 
-    /// Task #201: the sound starts again at the new speed, and the picture waits for it, but not long.
+    /// Task #201: what's already on its way to the speakers keeps its speed, and the picture changes
+    /// when the new one is heard.
     #[test]
-    fn a_new_speed_waits_for_the_sound() {
+    fn a_new_speed_comes_with_the_sound() {
         let ms = Duration::from_millis;
+        let heard = |at: u64, speed: f32| AudioClockSample {
+            speed: Some(speed),
+            ..audio_sample(at, AudioClockState::Playing)
+        };
         let play = || {
             let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
             let t0 = Instant::now();
@@ -2224,32 +2240,37 @@ mod tests {
             }
             s.on_audio_clock(audio_sample(0, AudioClockState::Paused), t0);
             s.poll(t0);
-            s.on_audio_clock(audio_sample(0, AudioClockState::Playing), t0);
+            s.on_audio_clock(heard(0, 1.0), t0);
             assert_eq!(s.state(), VideoSessionState::Playing);
             s.set_speed(4.0, t0 + ms(400));
             assert!(s.waits_for_sound());
             (s, io, t0)
         };
         let (mut s, _io, t0) = play();
-        s.on_audio_clock(audio_sample(400, AudioClockState::Buffering), t0 + ms(420));
-        s.poll(t0 + ms(450));
-        assert_eq!(s.position(t0 + ms(450)), ms(400), "it waits");
-        s.on_audio_clock(audio_sample(400, AudioClockState::Playing), t0 + ms(450));
+        s.on_audio_clock(heard(500, 1.0), t0 + ms(500));
+        s.poll(t0 + ms(600));
+        assert_eq!(s.position(t0 + ms(600)), ms(600), "it goes on as it was");
+        assert!(s.waits_for_sound());
+        s.on_audio_clock(heard(620, 4.0), t0 + ms(620));
         assert!(!s.waits_for_sound());
-        assert_eq!(s.position(t0 + ms(550)), ms(800), "and goes on together");
+        assert_eq!(
+            s.position(t0 + ms(720)),
+            ms(1020),
+            "and changes with the sound"
+        );
 
         let (mut s, _io, t0) = play();
-        s.poll(t0 + ms(649));
-        assert_eq!(s.position(t0 + ms(649)), ms(400));
-        s.poll(t0 + ms(650));
-        assert_eq!(s.position(t0 + ms(750)), ms(800), "without the sound");
+        s.poll(t0 + ms(2399));
+        assert_eq!(s.position(t0 + ms(2399)), ms(2399));
+        s.poll(t0 + ms(2400));
+        assert_eq!(s.position(t0 + ms(2500)), ms(2800), "without the sound");
 
-        // A pause or a seek in between ends it.
+        // A pause or a seek in between brings it on.
         let (mut s, _io, t0) = play();
         s.pause(t0 + ms(410));
         assert!(!s.waits_for_sound());
         s.resume(t0 + ms(900));
-        assert_eq!(s.position(t0 + ms(1000)), ms(800));
+        assert_eq!(s.position(t0 + ms(1000)), ms(810));
         let (mut s, _io, t0) = play();
         s.seek_to(ms(9000), t0 + ms(410), None);
         assert!(!s.waits_for_sound());
@@ -3032,6 +3053,7 @@ mod tests {
                     position: Duration::ZERO,
                     sampled_at_monotonic: Duration::ZERO,
                     output_latency: None,
+                    speed: None,
                 },
                 Instant::now(),
             );

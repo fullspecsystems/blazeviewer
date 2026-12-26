@@ -158,3 +158,27 @@ keeps a decoder at its limit within 45 ms, at about 48 pictures a second with ev
 three runs: 58 to 60 pictures a second at 2x to 4x, late p95 60 to 79 ms at 2x and 64 to 78 ms at 4x, gaps of 45 ms at most.
 In the app the picture trails by 16 to 47 ms of real time at 2x and 80 to 100 ms at 4x, steadily. That's as good as it needs
 to be for the heaviest film at the limit of the decoder, so this is closed.
+
+**2026-12-25 (Rowan), a new speed without a break.** JD, on a MacBook Air with sound over Bluetooth: "Changing playback speed
+on a long podcast causes the play position to skip back about a second or so, which causes an audible glitch. I'd much
+rather have the playback speed change to be perfectly seamless."
+
+- **Cause:** a change emptied the player's queue and began again at the place heard. What had already left for the
+  headphones was still played, so that part came twice, with a gap.
+- **Now** nothing stops. `Paced::turn(speed, at)` goes back to the stretch's own state at a frame that was handed out
+  (it keeps copies, 50 ms apart, for 2 s) and goes on from there at the new speed. What it gives follows that frame without a
+  seam. It says which frame has the new speed first, and where in the film that is.
+- **Mac:** the frame is a moment ahead of what the node has rendered (60 ms and four of the output's buffers). The new sound
+  is scheduled for exactly that frame with `.interrupts`. When it comes too late, what plays goes on, `turn_back` undoes
+  the turn, and it's tried again further on.
+- **Linux:** 100 ms wait in the server, so the turn follows those. `Places` knows the place and speed for each piece.
+- **The picture** goes on at the old speed until the sound's clock says that the new one is heard (`AudioClockSample::speed`).
+  A player that says `None` there is taken at its next sample.
+- **Measured** with a tone whose pitch rises steadily, so that a repeat, a gap or a seam shows: on macOS 15 at the player
+  node, 33 changes in a song and a film, some every 40 ms and some while paused, and on Linux at the speakers, 24. No
+  silence, no step back, no click. The same recording of the old way on Linux had clicks as high as the sound itself.
+  Heard after 92 to 195 ms, plus the output's latency.
+- `scripts/av-sync/check.py`'s build takes `PB_QA_SPEEDS="1.5:2000 2:500"` and `PB_QA_RECORD=file` for this.
+- `PB_PERF=1` prints a line for each change on the Mac, with the output's latency.
+- **Owed:** Windows (`wasapi_audio.rs` still empties its queue), and JD's ears over Bluetooth. MP4 and MOV films go through
+  AVPlayer, which changes its rate itself.

@@ -78,7 +78,8 @@ final class OwnedAudioDecoder: @unchecked Sendable {
             #if BLAZE_AV_SYNC_QA
             // Outlast the 750 ms lookahead on the feeder queue, with video still running.
             self.testReads += 1
-            if self.testReads == 14 { Thread.sleep(forTimeInterval: 1.35) }
+            let speeds = ProcessInfo.processInfo.environment["PB_QA_SPEEDS"] != nil
+            if self.testReads == 14, !speeds { Thread.sleep(forTimeInterval: 1.35) }
             #endif
             let rv = session_audio_read(self.ptr, maxFrames)
             let n = Int(rv.len())
@@ -111,6 +112,23 @@ final class OwnedAudioDecoder: @unchecked Sendable {
             }
             let anchor = session_audio_set_speed(self.ptr, speed, heard)
             DispatchQueue.main.async { then(anchor) }
+        }
+    }
+
+    /// Go on at `speed` without a seam, after the frame `at` of all that was read since the last seek.
+    /// `then` gets how many of those frames still have the old speed, and the place after them, or
+    /// `nil` if `at` is too long ago. `instead` takes back the last turn.
+    func turn(
+        _ speed: Float, at: Int64, instead: Bool, then: @escaping @Sendable ((after: Int64, place: Double)?) -> Void
+    ) {
+        queue.async { [weak self] in
+            guard let self, self.ptr != 0 else {
+                DispatchQueue.main.async { then(nil) }
+                return
+            }
+            let said = session_audio_turn(self.ptr, speed, at, instead)
+            let turn = said.len() == 2 ? (after: Int64(said[0]), place: said[1]) : nil
+            DispatchQueue.main.async { then(turn) }
         }
     }
 
@@ -206,6 +224,14 @@ final class SessionAudioPlayer {
     private var timeline = SessionAudioTimeline(anchor: 0)
     /// The playback speed (task #201).
     private var speed: Float = 1
+    /// Sound at a new speed is on its way, to replace what waits (see `turn`).
+    private var turning = false
+    /// How often it came too late.
+    private var late = 0
+    /// It's here, and goes into the node with the next buffer: at which frame, and what the decoder said.
+    private var turn: (at: Int64, after: Int64, place: Double, speed: Float)?
+    /// The node was told a time for a buffer, so it needs one for each from then on.
+    private var timed = false
     private var lookahead = SessionAudioQueue()
     /// The decoder is drained; when the last buffer completes the clock reports Ended.
     private var sourceDrained = false
@@ -297,6 +323,9 @@ final class SessionAudioPlayer {
         channels = graph.format.channelCount
         graph.node.volume = muted ? 0 : gain
         activeAudioStream = stream >= 0 ? stream : nil // seed the picker's tick (#99)
+        #if BLAZE_AV_SYNC_QA
+        graph.record()
+        #endif
         if isSong, ProcessInfo.processInfo.environment["PB_AUDIO_TRACE"] == "1" {
             Self.traceSound(of: graph)
         }
@@ -408,7 +437,27 @@ final class SessionAudioPlayer {
         }
         rebuffering = false  // a chunk landed — the stall (if any) is over
         let ch = Int(channels)
-        let frames = samples.count / max(ch, 1)
+        var (skipped, options) = (0, AVAudioPlayerNodeBufferOptions())
+        if let turn {
+            // Should it come too late, what plays goes on, and the turn is taken further on. When this
+            // Mac is too busy for that, the new sound joins in where it is by now.
+            let soonest = (renderedFrames() ?? 0) + (paused ? 0 : soon / 2)
+            skipped = Int(max(soonest - turn.at, 0))
+            if skipped > 0, late < 3 {
+                late += 1
+                self.turn = nil
+                return startTurn(instead: true)
+            }
+            guard skipped < samples.count / max(ch, 1) else {
+                lookahead.complete(gen)
+                return startOver()
+            }
+            timeline.turn(
+                at: turn.at + Int64(skipped), after: turn.after, place: turn.place, speed: Double(turn.speed))
+            (options, timed) = (.interrupts, true)
+            traceTurn(turn.at, skipped)
+        }
+        let frames = samples.count / max(ch, 1) - skipped
         guard ch > 0, frames > 0, let format, let node = graph?.node,
             let buf = AVAudioPCMBuffer(
                 pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
@@ -421,21 +470,23 @@ final class SessionAudioPlayer {
         samples.withUnsafeBufferPointer { src in
             for c in 0..<ch {
                 let plane = dst[c]
-                for i in 0..<frames { plane[i] = src[i * ch + c] }
+                for i in 0..<frames { plane[i] = src[(i + skipped) * ch + c] }
             }
         }
         buf.frameLength = AVAudioFrameCount(frames)
         let first = timeline.needsBuffer
         let rendered = renderedFrames() ?? 0
+        var start = timed ? AVAudioTime(sampleTime: timeline.supplied, atRate: rate) : nil
         let restart = timeline.append(frames: frames, rendered: rendered, rate: rate)
         if restart {
             // No queued PCM remains. Reset the node's time origin so the silence
             // during an underrun can't permanently pull video ahead of audio.
             blazeTrace("session audio underrun, resuming at \(timeline.anchor)s")
             stopNode()
+            start = nil
         }
         let scheduleError = BlazeCatchException { [node] in
-            node.scheduleBuffer(buf) { [weak self] in
+            node.scheduleBuffer(buf, at: start, options: options) { [weak self] in
                 // The node's completion fires on an AVAudioEngine thread, NOT main.
                 Task { @MainActor [weak self] in
                     guard let self, self.lookahead.complete(gen) else { return }
@@ -450,6 +501,11 @@ final class SessionAudioPlayer {
         if !paused && (first || restart) {
             startNode()
             nextClockReport = 0  // a picture may be waiting for this
+        }
+        if let turned = turn {
+            (turn, turning, late) = (nil, false, 0)
+            // Pressed again meanwhile.
+            if turned.speed != speed { startTurn() }
         }
         topUp()
     }
@@ -512,6 +568,7 @@ final class SessionAudioPlayer {
     /// Stop the node, which also sets its time back to zero.
     private func stopNode() {
         lastRendered = nil
+        timed = false
         graph?.node.stop()
     }
 
@@ -548,6 +605,7 @@ final class SessionAudioPlayer {
     /// Drop what waits and go on from `place`, as near as `decoder` can get there.
     private func jump(to place: Double, by move: (@escaping @Sendable (Double) -> Void) -> Void) {
         lookahead.flush()
+        (turn, turning) = (nil, false)
         restartTimeline(at: place)
         stopNode()
         sourceDrained = false
@@ -566,7 +624,7 @@ final class SessionAudioPlayer {
         timeline = SessionAudioTimeline(anchor: anchor, speed: Double(speed))
     }
 
-    /// Play faster or slower from what is heard right now, not after what already waits.
+    /// Play faster or slower from the next moment on, not after what already waits.
     func setSpeed(_ speed: Float) {
         guard speed != self.speed, !failed else { return }
         let heard = sample().positionSecs
@@ -577,7 +635,67 @@ final class SessionAudioPlayer {
             decoder.setSpeed(speed, from: heard) { _ in }
             return
         }
+        if !turning { startTurn() }
+    }
+
+    /// Join sound at the new speed to what plays, a moment ahead. Stopping would be heard, and what's
+    /// already on its way to the speakers can't be taken back: with Bluetooth that's a good part of
+    /// a second.
+    private func startTurn(instead: Bool = false) {
+        guard let rendered = renderedFrames(), rendered < timeline.supplied, !rebuffering else {
+            return startOver()
+        }
+        // Paused, it takes one for the next moment.
+        let ahead = paused ? Int64(rate / 100) : soon * Int64(late + 1)
+        let at = min(rendered + ahead, timeline.supplied)
+        turning = true
+        lookahead.flush()  // the reads and buffers for the old speed
+        sourceDrained = false
+        let (gen, speed) = (seekGen, speed)
+        decoder.turn(speed, at: timeline.before + at, instead: instead) { [weak self] said in
+            MainActor.assumeIsolated {
+                guard let self, gen == self.seekGen, !self.failed else { return }
+                guard let said else { return self.startOver() }
+                self.turn = (at, said.after, said.place, speed)
+                self.topUp()
+            }
+        }
+    }
+
+    /// The new speed from what's heard on, with a break. Nothing plays, or a turn has failed.
+    private func startOver() {
+        let (heard, speed) = (sample().positionSecs, speed)
+        late = 0
         jump(to: heard) { [decoder] in decoder.setSpeed(speed, from: heard, then: $0) }
+    }
+
+    /// How many frames ahead the node still takes a change. It works ahead by a few of the output's
+    /// buffers, which are long for some headphones.
+    private var soon: Int64 {
+        var (frames, size) = (UInt32(512), UInt32(MemoryLayout<UInt32>.size))
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSize, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        guard let output = graph?.engine.outputNode else { return Int64(rate / 5) }
+        AudioObjectGetPropertyData(output.auAudioUnit.deviceID, &address, 0, nil, &size, &frames)
+        let hertz = max(output.outputFormat(forBus: 0).sampleRate, 8000)
+        return Int64((0.06 + 4 * Double(frames) / hertz) * rate)
+    }
+
+    private static let tracesTurns = ["PB_PERF", "PB_AUDIO_TRACE"].contains {
+        !["", "0"].contains(ProcessInfo.processInfo.environment[$0] ?? "")
+    }
+
+    /// `PB_PERF=1`: when a new speed is heard, and whether it came in time.
+    private func traceTurn(_ at: Int64, _ skipped: Int) {
+        guard Self.tracesTurns, let turn, let graph else { return }
+        let left = Double(at - (renderedFrames() ?? 0)) / rate
+        let output = graph.engine.outputNode.presentationLatency
+        let line = String(
+            format: "[blaze-audio mac] speed %.2f: ready %.0f ms ahead, heard in %.0f ms, output latency %.0f ms, "
+                + "taken back %d times, left out %.0f ms\n",
+            turn.speed, left * 1000, (left + output) * 1000, output * 1000, late, Double(skipped) / rate * 1000)
+        FileHandle.standardError.write(Data(line.utf8))
     }
 
     // MARK: - Audio-track switching (task #99 / macos-video-smoothness §2)
@@ -620,6 +738,7 @@ final class SessionAudioPlayer {
         let oldStream = activeAudioStream
         switching = true
         switchPlayhead = playhead
+        (turn, turning) = (nil, false)
         lookahead.flush() // superseded reads/seeks die before touching the graph
         let gen = seekGen
         stopNode() // flush the old track's lookahead — it must not play over the switch
@@ -758,8 +877,17 @@ final class SessionAudioPlayer {
         nextClockReport = now + (length > 0 ? min(max(step, 1 / 60), 0.25) : 0.25)
         topUp()
         let sample = sample()
+        // The picture changes its speed with the sound.
+        if !paused, sample.state == 1, heardSpeed != speed { nextClockReport = now }
         if sample.state == 4 { restSoon() }
         return sample
+    }
+
+    /// How fast what's heard goes. A new speed takes a moment to get to the speakers.
+    var heardSpeed: Float {
+        guard let engine = graph?.engine, let rendered = renderedFrames() else { return speed }
+        return Float(
+            timeline.speed(rendered: rendered, rate: rate, latency: engine.outputNode.presentationLatency))
     }
 
     /// One clock sample: (state, played position, measured output latency in seconds). The position is the

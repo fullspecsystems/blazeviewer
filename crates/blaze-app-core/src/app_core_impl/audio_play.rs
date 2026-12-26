@@ -631,6 +631,7 @@ pub(super) mod tests {
             position: Duration::from_secs_f64(secs),
             sampled_at_monotonic: Duration::ZERO,
             output_latency: None,
+            speed: None,
         }
     }
 

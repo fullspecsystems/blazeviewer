@@ -1974,6 +1974,7 @@ impl AppCoreHandle {
         state: u8,
         position_secs: f64,
         latency_secs: f64,
+        speed: f32,
     ) {
         use blaze_app_core::video::{AudioClockSample, AudioClockState, VideoSessionId};
         let state = match state {
@@ -1991,6 +1992,7 @@ impl AppCoreHandle {
             position: std::time::Duration::from_secs_f64(position_secs.max(0.0)),
             output_latency: std::time::Duration::try_from_secs_f64(latency_secs).ok(),
             sampled_at_monotonic: std::time::Duration::ZERO, // delivered immediately
+            speed: Some(speed),
         });
     }
 
@@ -5591,6 +5593,25 @@ fn session_audio_set_speed(ptr: usize, speed: f32, heard: f64) -> f64 {
     }
 }
 
+/// Go on at `speed` without a seam after `at` of the frames read since the last seek. `instead` takes
+/// back the last turn, which came too late. Returns how many
+/// of them still have the old speed and the place after them, in seconds, or nothing if that's too
+/// long ago.
+fn session_audio_turn(ptr: usize, speed: f32, at: i64, instead: bool) -> Vec<f64> {
+    #[cfg(feature = "ffvideo")]
+    if ptr != 0 {
+        // SAFETY: see `session_audio_rate`; the feeder queue serializes read/seek.
+        let d = unsafe { &mut *(ptr as *mut SessionAudioDecoder) };
+        if instead && !d.paced.turn_back() {
+            return Vec::new();
+        }
+        let turn = d.paced.turn(speed, at.max(0) as u64);
+        return turn.map_or(Vec::new(), |t| vec![t.after as f64, t.place.as_secs_f64()]);
+    }
+    let _ = (ptr, speed, at, instead);
+    Vec::new()
+}
+
 /// Free the owned decoder. Must be called **exactly once** per non-null pointer
 /// from [`open_stashed_session_audio`] (the Swift `OwnedAudioDecoder` guards this
 /// in `deinit`); a null pointer is a no-op. After this the pointer is dangling —
@@ -6715,6 +6736,7 @@ mod ffi {
         fn session_audio_state(ptr: usize) -> u8;
         fn session_audio_seek(ptr: usize, secs: f64) -> f64;
         fn session_audio_set_speed(ptr: usize, speed: f32, heard: f64) -> f64;
+        fn session_audio_turn(ptr: usize, speed: f32, at: i64, instead: bool) -> Vec<f64>;
         fn session_audio_free(ptr: usize);
         // Sample-buffer video demux (video-overhaul Phase 3): the host opens the
         // FFmpeg demuxer via open_stashed_demux(session_id) (input stashed Rust-side by
@@ -6754,6 +6776,7 @@ mod ffi {
             state: u8,
             position_secs: f64,
             latency_secs: f64,
+            speed: f32,
         );
         fn context_menu(&mut self);
 

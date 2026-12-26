@@ -492,6 +492,9 @@ pub struct AudioClockSample {
     pub sampled_at_monotonic: Duration,
     /// Device latency already subtracted by the player, when known. Diagnostic only.
     pub output_latency: Option<Duration>,
+    /// How fast what's heard goes, when the player says so. After a change it's the old speed until the
+    /// new one has got to the speakers (task #201).
+    pub speed: Option<f32>,
 }
 
 // ---------------------------------------------------------------------------

@@ -3055,7 +3055,8 @@ final class CoreModel {
         if let sa = sessionAudio, let sample = sa.pollClock(at: CACurrentMediaTime()) {
             if sa.length > 0 { core.song_length(sa.sessionId, sa.length) }
             if sa.endedEarly, sample.state == 4 { core.song_ended_early(sa.sessionId) }
-            core.video_audio_clock(sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1)
+            core.video_audio_clock(
+                sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1, sa.heardSpeed)
         }
         // The core keeps the entire info line visible through playback-bar
         // interaction. Pinning only this inner row would lose its parent.

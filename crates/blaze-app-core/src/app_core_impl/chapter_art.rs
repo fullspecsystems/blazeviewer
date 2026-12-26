@@ -137,6 +137,7 @@ mod tests {
                 position: Duration::from_secs(at),
                 sampled_at_monotonic: Duration::ZERO,
                 output_latency: None,
+                speed: None,
             });
             let now = core.now;
             for _ in 0..500 {

@@ -4393,6 +4393,7 @@ impl App {
                                     position: Duration::ZERO,
                                     sampled_at_monotonic: Duration::ZERO,
                                     output_latency: None,
+                                    speed: None,
                                 });
                         }
                     }
@@ -4418,6 +4419,7 @@ impl App {
                                     position: Duration::ZERO,
                                     sampled_at_monotonic: Duration::ZERO,
                                     output_latency: None,
+                                    speed: None,
                                 });
                         }
                     }

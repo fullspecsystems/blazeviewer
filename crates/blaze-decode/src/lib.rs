@@ -214,7 +214,7 @@ pub mod pgs;
 mod speed;
 pub use speed::Stretch;
 mod paced;
-pub use paced::Paced;
+pub use paced::{Paced, Places, Turn};
 pub mod tracks;
 pub mod video;
 // The shared credit/seek/select loop behind the `VideoProducerBackend` seam

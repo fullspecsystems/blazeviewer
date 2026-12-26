@@ -37,6 +37,7 @@ const HIGHEST_PITCH: u32 = 400;
 /// long the sound is or how often the speed changes.
 ///
 /// At any speed but 1 up to 50 ms of input is held, until there is enough to search.
+#[derive(Clone)]
 pub struct Stretch {
     channels: usize,
     speed: f32,
@@ -128,6 +129,12 @@ impl Stretch {
     /// How many whole frames are ready.
     pub fn available(&self) -> usize {
         self.output.len().checked_div(self.channels).unwrap_or(0)
+    }
+
+    /// How many frames of input everything that is ready or was taken doesn't stand for yet. Below zero
+    /// for a moment when a period was repeated.
+    pub fn owes(&self) -> f64 {
+        self.mix.len() as f64 + self.ahead
     }
 
     /// Up to `max_frames` finished frames, interleaved.

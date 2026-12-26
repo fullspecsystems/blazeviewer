@@ -31,7 +31,7 @@ with any pre-release suffix carried only by the tag.
   of the samples, where many of them left greetings.
 - **Play films, podcasts and songs faster or slower**, from half to four times the speed, without voices
   getting higher or lower. Press < and >, use the arrows in the playback bar, or click the number between them
-  to pick a speed. A double-click on it goes back to 1×. The speed stays for the next film or podcast until you
+  to pick a speed. A double-click on it goes back to 1×. The sound changes without a break. The speed stays for the next film or podcast until you
   change it or quit. Songs start at normal speed.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - On Windows, music and films keep playing when the sound moves to another output: unplug your headphones or

@@ -149,6 +149,7 @@ mod tests {
                 position: Duration::from_secs_f64(secs),
                 sampled_at_monotonic: Duration::ZERO,
                 output_latency: None,
+                speed: None,
             })
         };
         clock(&mut core, AudioClockState::Paused, 0.0);
