@@ -55,6 +55,7 @@ the published manual. Use the Git history of this file for earlier releases.
 
 - Videos and recordings have a fourth, or second, tab in the sidebar: **Transcript**. Opening it writes down what's said, with Apple's
   engine on the Mac itself. Nothing is sent anywhere, and nothing is saved. Songs and podcasts have the tabs Details and Transcript.
+- **W** opens and closes it (Playback ▸ Transcript). On a song, so does T. New in Shortcuts, under the playback keys.
 - Paragraphs with their times, chapters as headings. A click on a word goes there. The spoken sentence is marked and kept in sight.
   After scrolling away, **Back to 24:10** leads back.
 - **⌘F** searches: a list of the places by chapter, ↑ and ↓ to choose, Return to go there, Esc to leave.

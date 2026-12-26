@@ -22,6 +22,10 @@ impl AppCore {
     /// ([`describe_is_stale`](Self::describe_is_stale)), when it describes instead; while
     /// `Tab`-hidden it reveals (never closes).
     pub fn describe_image(&mut self) {
+        if !self.inspector_tabs().contains(&InspectorTab::Describe) {
+            self.show_toast("Describe is for photos and videos");
+            return;
+        }
         let was_showing = self.slot_content() == Some(SlotContent::Describe);
         if !(was_showing && self.describe_is_stale()) {
             self.panels.toggle_inspector(InspectorTab::Describe);

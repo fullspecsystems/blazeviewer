@@ -91,6 +91,8 @@ pub enum Action {
     /// panel (`T`, task #45) — read before copying. Same on-device scan and RAM-only
     /// cache as [`Action::CopyImageText`].
     ShowImageText,
+    /// What's said in the film or recording on screen, in the sidebar's Transcript tab (`W`, task #293).
+    ShowTranscript,
     /// Describe the current photo with a vision model (`D`, task #44) — on-device
     /// (Apple Foundation Models) or a local endpoint — shown in the HUD panel. RAM-only
     /// per-image cache, dropped on exit (privacy #2).
@@ -272,6 +274,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::CopyGenerationPrompt,
     Action::CopyGenerationData,
     Action::ShowImageText,
+    Action::ShowTranscript,
     Action::DescribeImage,
     Action::AskImage,
     Action::CopyDescription,
@@ -452,6 +455,7 @@ impl Action {
             Action::CopyGenerationPrompt => "copy_gen_prompt",
             Action::CopyGenerationData => "copy_gen_data",
             Action::ShowImageText => "show_text",
+            Action::ShowTranscript => "show_transcript",
             Action::DescribeImage => "describe",
             Action::AskImage => "ask_image",
             Action::CopyDescription => "copy_description",
@@ -564,6 +568,7 @@ impl Action {
             Action::CopyGenerationPrompt => "Copy generation prompt",
             Action::CopyGenerationData => "Copy generation data",
             Action::ShowImageText => "Show text in image",
+            Action::ShowTranscript => "Transcript",
             Action::DescribeImage => "Describe image",
             Action::AskImage => "Ask about image",
             Action::CopyDescription => "Copy AI description",

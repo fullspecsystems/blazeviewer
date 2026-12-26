@@ -369,6 +369,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::MuteLiveAudio,
             Action::ToggleSubtitles,
             Action::SubtitleCycle,
+            Action::ShowTranscript,
             Action::AudioNext,
             Action::AudioPrev,
         ],
@@ -777,6 +778,8 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         (Action::CopyGenerationData, vec![]),
         // Show the recognized text in a HUD panel — read before copying.
         one(Action::ShowImageText, "T"),
+        // W for words: what's said in a film or a recording (task #293).
+        one(Action::ShowTranscript, "W"),
         // Describe the photo with a vision model (task #44); Shift+D asks a specific
         // question about it (the "detailed" companion the plan reserved ⇧D for).
         one(Action::DescribeImage, "D"),

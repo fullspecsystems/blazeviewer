@@ -823,6 +823,12 @@ final class MenuBar: NSObject {
             audioFlyout(),
             item("toggle_subtitles", "Subtitles"),
             subtitlesFlyout(),
+            {
+                // What's said, in the sidebar (task #293). Only where there's an engine for it.
+                let transcript = item("show_transcript", "Transcript")
+                transcript.isHidden = !SpeechShim.isAvailable()
+                return transcript
+            }(),
             sep(),
             item("mute_live_audio", "Mute Video and Live Photo Audio"),
         ]))

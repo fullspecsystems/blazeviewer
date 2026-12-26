@@ -51,6 +51,10 @@ impl Transcriber for MacSpeech {
         item: usize,
     ) -> Result<Box<dyn SoundSource>, String> {
         let song = matches!(item_kind(source.as_ref(), item), LibraryItemKind::Audio(_));
+        // The bytes would be unpacked, or downloaded from a library, a second time.
+        if !song && source.media_path(item).is_none() {
+            return Err("Only videos in folders can be transcribed so far.".into());
+        }
         let decoder = if !song {
             let input = video_input(source.as_ref(), item).map_err(|e| e.to_string())?;
             SoundDecoder::open_movie(&input, 2, None, false)?
@@ -251,6 +255,29 @@ mod tests {
         let none = AtomicBool::new(false);
         let said = engine.transcribe(&[0.0; 10], Duration::ZERO, "en", &none);
         assert!(matches!(said, Err(EngineError::Unusable(_))));
+    }
+
+    /// A film can be tens of gigabytes. Its bytes are never asked for.
+    #[test]
+    fn a_film_in_an_archive_isnt_unpacked_again() {
+        struct Archive;
+        impl ItemSource for Archive {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                "film.mp4"
+            }
+            fn path(&self, _: usize) -> Option<&std::path::Path> {
+                None
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                panic!("the film was read")
+            }
+        }
+        let source: Arc<dyn ItemSource> = Arc::new(Archive);
+        let sound = MacSpeech.sound(&source, 0);
+        assert!(sound.err().unwrap().contains("folders"));
     }
 
     #[test]

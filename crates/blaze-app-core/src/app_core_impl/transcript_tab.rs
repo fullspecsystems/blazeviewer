@@ -42,9 +42,19 @@ impl AppCore {
         let tabs = self.inspector_tabs();
         match chosen {
             chosen if tabs.contains(&chosen) => chosen,
-            // A song has no picture to read or describe, but words.
-            InspectorTab::Text | InspectorTab::Describe => InspectorTab::Transcript,
             _ => InspectorTab::Details,
+        }
+    }
+
+    /// `W`: open the Transcript tab, or close it when it's open.
+    pub fn toggle_transcript(&mut self) {
+        if !self.transcription_available() {
+            self.show_toast("Transcripts aren't available on this computer");
+        } else if !self.inspector_tabs().contains(&InspectorTab::Transcript) {
+            self.show_toast("Only videos and recordings have a transcript");
+        } else {
+            self.panels.toggle_inspector(InspectorTab::Transcript);
+            self.refresh_slot();
         }
     }
 
@@ -269,14 +279,63 @@ mod tests {
             tabs(&core),
             (vec![Details, Text, Describe, Transcript], Transcript)
         );
-        // T on a song: there's no picture to read.
+        // Someone who reads the text in photos hasn't asked for a song's.
         core.panels.open_inspector(Text);
         assert_eq!(core.inspector_tab(), Text);
         core.displayed_item = Some(0);
-        assert_eq!(core.inspector_tab(), Transcript);
+        assert_eq!(core.inspector_tab(), Details);
         // Without an engine it's as it was.
         core.set_transcriber(None);
         assert_eq!(tabs(&core), (vec![Details, Text, Describe], Text));
+    }
+
+    #[test]
+    fn w_opens_it_and_closes_it_and_so_does_t_on_a_song() {
+        use InspectorTab::*;
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 0.0);
+        core.native_inspector = true;
+        core.source = photos_named(&["song.flac", "film.mp4", "photo.jpg"]);
+        let shown = |core: &mut AppCore, item: usize, action: Action| {
+            core.displayed_item = Some(item);
+            core.dispatch_action(action);
+            core.inspector_panel_visible().then(|| core.inspector_tab())
+        };
+        for action in [Action::ShowTranscript, Action::ShowImageText] {
+            assert_eq!(shown(&mut core, 0, action), Some(Transcript), "{action:?}");
+            assert_eq!(shown(&mut core, 0, action), None, "{action:?}");
+        }
+        assert_eq!(shown(&mut core, 1, Action::ShowImageText), Some(Text));
+        assert_eq!(
+            shown(&mut core, 1, Action::ShowTranscript),
+            Some(Transcript)
+        );
+        // Tab hid it: the key shows it again.
+        core.panels.hidden = true;
+        assert_eq!(
+            shown(&mut core, 1, Action::ShowTranscript),
+            Some(Transcript)
+        );
+        assert_eq!(shown(&mut core, 1, Action::ShowTranscript), None);
+        // A photo has none, and a song has no picture. It says so, and opens nothing.
+        effects(&mut core);
+        assert_eq!(shown(&mut core, 2, Action::ShowTranscript), None);
+        assert_eq!(shown(&mut core, 0, Action::DescribeImage), None);
+        core.set_transcriber(None);
+        assert_eq!(shown(&mut core, 1, Action::ShowTranscript), None);
+    }
+
+    #[test]
+    fn racing_through_a_folder_transcribes_nothing() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 0.0);
+        core.native_inspector = true;
+        core.panels.open_inspector(InspectorTab::Transcript);
+        core.transcription.passing_by = true;
+        core.tick_transcription();
+        assert!(core.current_transcript().is_none() && host.sounds_held() == 0);
+        core.transcription.passing_by = false;
+        assert!(until(&mut core, |c| c.current_transcript().is_some()));
     }
 
     #[test]

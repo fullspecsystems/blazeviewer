@@ -52,6 +52,8 @@ pub struct Transcription {
     /// goes on to the end and then fills what's before.
     pub(crate) whole: bool,
     pub(crate) plan: Plan,
+    /// A key is held to race through the files: none of them is transcribed on the way.
+    pub(crate) passing_by: bool,
     /// The folder the store belongs to.
     deck_gen: u64,
     /// The engine couldn't be used: said once, and not tried again on this item.
@@ -436,7 +438,7 @@ impl AppCore {
             || self.transcription.whole
             || self.transcription.wanted_for == Some(item)
             || self.transcription_shown(item)
-            || self.transcript_open();
+            || (self.transcript_open() && !self.transcription.passing_by);
         if !wanted {
             return None;
         }
@@ -662,7 +664,7 @@ pub(super) mod tests {
         }
 
         /// Sound sources still held by a job.
-        fn sounds_held(&self) -> usize {
+        pub fn sounds_held(&self) -> usize {
             self.sounds
                 .lock()
                 .unwrap()

@@ -63,6 +63,10 @@ impl AppCore {
     /// Opens the Inspector on Text, switches to Text if it's open elsewhere, closes
     /// it if Text is already showing; while `Tab`-hidden it reveals (never closes).
     pub fn toggle_image_text(&mut self) {
+        // A song has no picture to read, but words.
+        if !self.inspector_tabs().contains(&InspectorTab::Text) {
+            return self.toggle_transcript();
+        }
         self.panels.toggle_inspector(InspectorTab::Text);
         self.refresh_slot();
     }

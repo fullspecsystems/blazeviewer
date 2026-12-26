@@ -360,5 +360,9 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - **Checked:** the whole chain with real speech in a test without a window (`SpeechChainTests`, with `BLAZE_SPEECH_FILE` and a throwaway
   `HOME`): first words after 0.4 s, 80 s of a recording and of a video in 1.9 s. The view in a macOS 27 VM with the words replayed:
   light, dark, narrow, search, scrolling, clicks.
-- **Owed:** a film's own subtitles in the tab, a command with a key for it, names from the tags for the engine ("Night Ferries" was heard
+- **W** (`Action::ShowTranscript`, Playback ▸ Transcript on the Mac) opens and closes it, and T does so on a song. Racing through a folder
+  with a key held transcribes nothing (`passing_by`). Films in archives and in the Photos library say that they can't yet: the Mac's
+  stand-in for the sound would have unpacked them a second time. **For Ember's sound source:** a film that plays from an archive has
+  its bytes in `ActiveVideo::media` already.
+- **Owed:** a film's own subtitles in the tab, films in archives and in the Photos library, the menu item in egui, names from the tags for the engine ("Night Ferries" was heard
   as "Night Fairies"), the words on a song's card, downloading a language on a Mac that lacks it, and the tab in egui (Ember).

@@ -730,6 +730,7 @@ impl AppCore {
             Action::CopyGenerationPrompt => self.copy_generation_prompt(),
             Action::CopyGenerationData => self.copy_generation_data(),
             Action::ShowImageText => self.toggle_image_text(),
+            Action::ShowTranscript => self.toggle_transcript(),
             Action::DescribeImage => self.describe_image(),
             Action::AskImage => self.ask_image(),
             Action::CopyDescription => self.copy_description(),
@@ -1828,6 +1829,7 @@ impl AppCore {
         // delay): hide the panel so it isn't a strobing distraction. Otherwise keep it shown +
         // tracking the current photo. Left untouched mid zoom/pan.
         let blazing = nav.is_some() && past_delay;
+        self.transcription.passing_by = blazing;
         self.tick_passing();
         // 4a′. Flash the "Press P to play" hint once on settling on an animated still.
         self.maybe_show_anim_hint(blazing);
