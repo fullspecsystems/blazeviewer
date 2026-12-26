@@ -111,6 +111,8 @@ pub struct Transcription {
     /// What C said last on a podcast or another long recording, until Blaze quits. `None`: nothing, so it's as in
     /// Settings.
     pub(crate) recordings: Option<bool>,
+    /// C was pressed on a video that has no subtitles. Until Blaze quits, as for `recordings`.
+    pub(crate) films: bool,
     /// A language chosen in the menu: it wins over the sound and the tag.
     pub(crate) language: Option<String>,
     /// The Transcribed row was picked in Subtitle Track: its cues show in place of the file's.
@@ -485,7 +487,7 @@ impl AppCore {
     }
 
     /// Whether what an engine hears is shown for `item` while it plays. For a film, with subtitles on: the
-    /// Transcribed row was picked, or Automatic transcription is on and the film has no subtitles to show. For a
+    /// Transcribed row was picked, or the film has no subtitles to show and C or Automatic transcription asks for it. For a
     /// recording, see [`words_shown`](Self::words_shown).
     pub fn transcription_shown(&self, item: usize) -> bool {
         if !self.transcription_available() {
@@ -500,13 +502,8 @@ impl AppCore {
         if self.transcription.showing {
             return true;
         }
-        self.settings.automatic_transcription && {
-            let catalog = self.subtitle_catalog(item);
-            catalog.is_some_and(|c| {
-                let audio = crate::subtitle::selected_audio_language(c, self.audio_active);
-                self.subtitles.selection.resolve(c, audio).is_none()
-            })
-        }
+        (self.transcription.films || self.settings.automatic_transcription)
+            && self.has_own_subtitles(item) == Some(false)
     }
 
     /// Whether the words of a recording are shown while it plays. Podcasts, audiobooks and long recordings follow

@@ -49,8 +49,9 @@ with any pre-release suffix carried only by the tag.
   name, or the pencil beside it, to change it in the whole recording. The first time, Blaze downloads two small models
   (20 MB) from Hugging Face. After that it all happens on your Mac. With only one voice there are no names.
 - **Subtitles for videos and podcasts that have none** (Mac, macOS 26 or later). Turn on Settings > Playback >
-  Automatic transcription, and Blaze shows what's said while it plays. For a single video, choose Transcribed in the
-  subtitle menu. On a podcast or another recording, press C, and the words appear under the cover. Apple's speech
+  Automatic transcription, and Blaze shows what's said while it plays. Or press C: on a
+  video without subtitles of its own you get the transcribed ones, and on a podcast or another recording the words
+  appear under the cover. Apple's speech
   engine does it on your Mac, and nothing is sent anywhere.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Play a folder of music.** Turn on Playback > Play Folder, and when a song or recording has played to its end,

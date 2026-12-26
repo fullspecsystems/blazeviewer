@@ -814,26 +814,7 @@ impl AppCore {
                     .into_iter()
                     .for_each(|i| self.toggle_words(i));
             }
-            Action::ToggleSubtitles => {
-                // Flips on/off ONLY. It must not touch which track you picked — that was
-                // the defect: `C` used to set the mode to Automatic on the way back on, so
-                // picking Chinese and pressing `C` twice returned English.
-                self.subtitles.selection.toggle();
-                let on = self.subtitles.selection.enabled;
-                self.settings.subtitles = on;
-                // Gated on `persist_prefs`, unlike the older toggles that call `save()`
-                // straight — so a unit test can dispatch this without writing the real
-                // settings.toml. A live host sets the flag; headless/tests don't.
-                if self.persist_prefs {
-                    self.settings.save();
-                }
-                let (msg, icon) = if on {
-                    ("Subtitles on", ToastIcon::Captions)
-                } else {
-                    ("Subtitles off", ToastIcon::CaptionsOff)
-                };
-                self.show_toast_icon(msg, icon);
-            }
+            Action::ToggleSubtitles => self.toggle_subtitles(),
             Action::SubtitleCycle => self.cycle_subtitle_track(),
             Action::AudioNext => self.cycle_audio_track(true),
             Action::AudioPrev => self.cycle_audio_track(false),

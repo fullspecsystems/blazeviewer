@@ -125,7 +125,7 @@ impl AppCore {
         if self.settings.automatic_transcription && !old.automatic_transcription {
             self.settings.subtitles = true;
             self.subtitles.selection.enabled = true;
-            self.transcription.recordings = None;
+            (self.transcription.recordings, self.transcription.films) = (None, false);
         }
 
         // Persist the whole model (atomic write; best-effort). Not from a test: one of those once left

@@ -84,6 +84,46 @@ impl AppCore {
         self.apply_subtitle_choice(crate::subtitle::SubtitleChoice::Track(next));
     }
 
+    /// Whether the video has subtitles of its own to show, were they on, going by what's chosen. `None`: nobody knows yet.
+    pub(super) fn has_own_subtitles(&self, item: usize) -> Option<bool> {
+        let catalog = self.subtitle_catalog(item)?;
+        let audio = crate::subtitle::selected_audio_language(catalog, self.audio_active);
+        // It says "none" while they're off.
+        let mut selection = self.subtitles.selection.clone();
+        selection.enabled = true;
+        Some(selection.resolve(catalog, audio).is_some())
+    }
+
+    /// `C` on a video. Where it has no subtitles of its own, it's the transcription that comes and goes, for the next
+    /// ones too until Blaze quits, as on a podcast.
+    pub(super) fn toggle_subtitles(&mut self) {
+        let video = self.displayed_item.filter(|&i| self.item_is_video(i));
+        let video = video.filter(|_| self.transcription_available());
+        let own = video.and_then(|i| self.has_own_subtitles(i));
+        let shown = video.is_some_and(|i| self.transcription_shown(i));
+        // Subtitles may be on already, with nothing to see.
+        let on = !self.subtitles.selection.enabled || (own == Some(false) && !shown);
+        // Flips on/off ONLY. It must not touch which track you picked — that was the defect: `C` used to set the
+        // mode to Automatic on the way back on, so picking Chinese and pressing `C` twice returned English.
+        self.subtitles.selection.enabled = on;
+        self.settings.subtitles = on;
+        self.transcription.films = on && video.is_some() && own != Some(true);
+        self.transcription.wanted_for = video.filter(|_| self.transcription.films);
+        // Gated on `persist_prefs`, unlike the older toggles that call `save()` straight — so a unit test can
+        // dispatch this without writing the real settings.toml. A live host sets the flag; headless/tests don't.
+        if self.persist_prefs {
+            self.settings.save();
+        }
+        let (label, icon) = match on {
+            true if video.is_some_and(|i| own.is_some() && self.transcription_shown(i)) => {
+                (self.transcribed_label(), ToastIcon::Captions)
+            }
+            true => ("Subtitles on".into(), ToastIcon::Captions),
+            false => ("Subtitles off".into(), ToastIcon::CaptionsOff),
+        };
+        self.show_toast_icon(&label, icon);
+    }
+
     /// Commit a picker choice: the state, the persisted on/off preference, and the toast.
     ///
     /// Shared by `Shift+C` and the picker (#99) so a choice made either way behaves
@@ -118,7 +158,7 @@ impl AppCore {
                 .unwrap_or_else(|| "Subtitles on".into()),
         };
         self.subtitles.selection.apply(choice, catalog);
-        self.transcription.showing = false;
+        (self.transcription.showing, self.transcription.films) = (false, false);
 
         let on = self.subtitles.selection.enabled;
         // `settings.subtitles` is the on/off preference `C` persists; keep it honest when a
@@ -519,6 +559,47 @@ mod tests {
             "a track replaces it"
         );
         assert_eq!(labels(&mut core)[4], "Transcribed (English)");
+    }
+
+    /// The owner, 2026-12-26: "the ability to hit C and use the transcriptions as subtitles on the videos". It said
+    /// "Subtitles on" there, and nothing came.
+    #[test]
+    fn c_shows_the_transcription_where_the_file_has_no_subtitles() {
+        let with = |tracks| {
+            let mut core = core_with_subtitle_tracks(tracks);
+            core.native_toast = true;
+            core.set_transcriber(Some(Arc::new(AnEngine)));
+            core
+        };
+        let c = |core: &mut AppCore| {
+            core.dispatch_action(Action::ToggleSubtitles);
+            core.toast_native.take().unwrap().message
+        };
+        // Whether subtitles were off or already on, without anything to see.
+        for on in [false, true] {
+            let mut core = with(vec![]);
+            core.subtitles.selection.enabled = on;
+            assert!(!core.transcription_shown(0));
+            assert_eq!(c(&mut core), "Transcribed (English)");
+            assert!(core.transcription_shown(0) && core.settings.subtitles);
+            assert_eq!(c(&mut core), "Subtitles off");
+            assert!(!core.transcription_shown(0) && !core.subtitles_on());
+            assert_eq!(c(&mut core), "Transcribed (English)");
+        }
+        // As on a podcast, it holds for the next ones, until Blaze quits.
+        let mut core = with(vec![]);
+        c(&mut core);
+        assert!(core.transcription.films);
+        core.exif_cache = with(vec![sub(0, "eng")]).exif_cache;
+        assert!(!core.transcription_shown(0), "one with its own shows those");
+        assert_eq!(c(&mut core), "Subtitles off");
+        assert_eq!(c(&mut core), "Subtitles on");
+        assert!(!core.transcription_shown(0) && !core.transcription.films);
+        // Without an engine it's what it was.
+        let mut core = with(vec![]);
+        core.set_transcriber(None);
+        assert_eq!(c(&mut core), "Subtitles on");
+        assert_eq!(c(&mut core), "Subtitles off");
     }
 
     /// Automatic transcription shows only where the file has no subtitles of its own.
