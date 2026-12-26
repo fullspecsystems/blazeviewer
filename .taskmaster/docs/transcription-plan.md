@@ -457,3 +457,15 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   own subtitles after 0.01 s; AVPlayer plays from the shared bytes after the core has let go of them. **Owed:** a look in the
   real app on every system, films in Apple Photos ("Videos in Apple Photos can't be transcribed yet"), chapters of a film in an archive
   (`chapters.rs` wants a path).
+
+### Rowan · 2026-12-26 · subtitles inside an MP4 or MOV on the Mac (#293)
+
+- **They never worked.** The menu listed them from AVFoundation, which doesn't hand over their text, so Blaze drew nothing. AVPlayer drew
+  them by itself on a Mac whose caption settings nobody had touched, and not on others, whatever C said.
+- **Now the probe takes the subtitle part of the list from FFmpeg** (`take_subtitles` in `media_details.rs`) when AVFoundation found any and FFmpeg
+  can read them. Screen, menu and Transcript tab share it, and the tab's own look inside is gone. Audio tracks stay AVFoundation's,
+  because its player needs those.
+- **One of them draws** (`chooseSubtitles` in `NativeVideoPlayer.swift`): nothing from AVPlayer while Blaze draws, else only its forced ones in the
+  spoken language. With captions always on in macOS it goes on as before. That setting is stored per app since macOS 26, and
+  couldn't be set in the test Mac: **nobody has seen that case**.
+- Seen in the macOS 27 VM: off, on and off with C, playing and paused, and the same film from a ZIP.

@@ -73,6 +73,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Subtitles inside MP4 and MOV videos show on the Mac when you turn subtitles on, in your own style. Before, macOS
+  decided by itself whether to show them, and C made no difference.
 - Subtitles inside a video in an archive show while it plays. Before, only separate subtitle files did.
 - On a Mac with Apple's SF Pro fonts installed, Blaze took about 800 MB more memory than it needed, and longer to
   open.

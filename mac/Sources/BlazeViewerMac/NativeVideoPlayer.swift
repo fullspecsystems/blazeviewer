@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import BlazeMacFfi
 import BlazeSeek
+import MediaAccessibility
 
 /// The native macOS video player (task 79.9). On macOS the whole media pipeline is
 /// `AVPlayer` + `AVPlayerLayer` — system decode, color, HDR, audio, timing, buffering,
@@ -449,11 +450,10 @@ final class NativeVideoPlayer {
         model?.nativeVideoOpened(sessionId, durationMs: durationMs, hasAudio: hasAudio)
         relayout() // presentationSize is known now → Original can size 1:1
         reportActiveAudioTrack() // AVFoundation has made its automatic choice by now (#99)
-        if blazeDrawsSubtitles { chooseSubtitles() }
+        chooseSubtitles()
     }
 
-    /// Whether Blaze draws subtitles for this film, its own or others. The player's would be on top of them, in
-    /// case somebody has captions switched on in macOS. When Blaze draws none, macOS's setting counts again.
+    /// Whether Blaze draws subtitles for this film, its own or others.
     var blazeDrawsSubtitles = false {
         didSet {
             // Before it's open, asking for the options could block the window.
@@ -463,10 +463,26 @@ final class NativeVideoPlayer {
 
     private func chooseSubtitles() {
         guard let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) else { return }
-        if blazeDrawsSubtitles {
-            item.select(nil, in: group)
-        } else {
-            item.selectMediaOptionAutomatically(in: group)
+        if !blazeDrawsSubtitles, MACaptionAppearanceGetDisplayType(.user) == .alwaysOn {
+            return item.selectMediaOptionAutomatically(in: group)
+        }
+        let audio = audibleGroup.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) }
+        item.select(
+            blazeDrawsSubtitles ? nil : Self.signs(in: group, for: audio?.extendedLanguageTag), in: group)
+    }
+
+    /// Left to itself, the player shows the subtitles inside a film on some Macs and not on others, whether or not
+    /// they're switched on in Blaze. So Blaze decides. Without subtitles there are still the ones for signs and
+    /// foreign words, in the language that's spoken. People who have captions always on in macOS keep them.
+    nonisolated static func signs(
+        in group: AVMediaSelectionGroup, for language: String?
+    ) -> AVMediaSelectionOption? {
+        guard let language else { return nil }
+        let forced = AVMediaSelectionGroup.mediaSelectionOptions(
+            from: group.options, withMediaCharacteristics: [.containsOnlyForcedSubtitles])
+        let spoken = Locale.Language(identifier: language).languageCode
+        return forced.first {
+            $0.extendedLanguageTag.map { Locale.Language(identifier: $0).languageCode } == spoken
         }
     }
 
@@ -547,6 +563,7 @@ final class NativeVideoPlayer {
             return
         }
         item.select(option, in: group)
+        chooseSubtitles()
         // Confirm from the player rather than assuming the select took: re-read the current
         // selection and report THAT. A switch that silently didn't happen must not toast.
         reportActiveAudioTrack()

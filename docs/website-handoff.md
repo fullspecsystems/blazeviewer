@@ -66,6 +66,8 @@ the published manual. Use the Git history of this file for earlier releases.
   which needs macOS 26 or later. Nothing is sent anywhere, and nothing is saved. Songs and podcasts have the tabs Details and Transcript.
 - A video in an archive has to play first: until then the tab says **Play this video to see its transcript**. Text subtitles inside such a
   video now show on screen as well, on every platform. In `archives.md`, drop any word that only separate subtitle files work there.
+- **Fixed on the Mac:** subtitles inside an MP4 or MOV follow **C**, the subtitle menu and Subtitle Appearance, like those in an MKV. With
+  subtitles off, only the ones for signs and foreign words remain. If a guide says that macOS draws them, please correct it.
 - **W** opens and closes it (Playback ▸ Transcript). On a song, so does T. New in Shortcuts, under the playback keys.
 - Paragraphs with their times, chapters as headings. A click on a word goes there. The spoken sentence is marked and kept in sight.
   After scrolling away, **Back to 24:10** leads back.
