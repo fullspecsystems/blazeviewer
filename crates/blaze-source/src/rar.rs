@@ -134,7 +134,7 @@ pub(crate) enum EntryData {
         crypt: Option<RunKey>,
     },
     /// Solid-group member, decoded at open.
-    Resident(Vec<u8>),
+    Resident(std::sync::Arc<Vec<u8>>),
     /// Cannot be produced; `bytes(i)` reports the reason.
     Unavailable(&'static str),
 }
@@ -179,6 +179,7 @@ pub struct RarSource {
     items: Vec<usize>,
     /// Session passwords for locked PDFs among the entries, attached when the deck installs.
     passwords: std::sync::OnceLock<std::sync::Arc<dyn crate::DocumentPasswords>>,
+    shared: crate::shared::Shared,
 }
 
 /// One file member as collected during the block-chain scan.
@@ -272,6 +273,7 @@ impl RarSource {
             entries,
             items,
             passwords: Default::default(),
+            shared: Default::default(),
         })
     }
 
@@ -401,8 +403,15 @@ impl ItemSource for RarSource {
                 codec,
                 crypt,
             } => self.read_lazy(e, *offset, *pack, *window, *store, *codec, crypt.as_ref()),
-            EntryData::Resident(bytes) => Ok(bytes.clone()),
+            EntryData::Resident(bytes) => Ok(bytes.to_vec()),
             EntryData::Unavailable(why) => Err(io::Error::new(io::ErrorKind::Unsupported, *why)),
+        }
+    }
+
+    fn shared_bytes(&self, i: usize) -> io::Result<std::sync::Arc<Vec<u8>>> {
+        match self.items.get(i).map(|&j| &self.entries[j].data) {
+            Some(EntryData::Resident(bytes)) => Ok(std::sync::Arc::clone(bytes)),
+            _ => self.shared.get(i, || self.bytes(i)),
         }
     }
 
@@ -1266,7 +1275,7 @@ fn decode_solid_group<R: Read + Seek>(
         }
         let data = if keep {
             match verify_crc_raw(m.crc, &buf) {
-                Ok(()) => EntryData::Resident(buf),
+                Ok(()) => EntryData::Resident(buf.into()),
                 Err(why) => EntryData::Unavailable(why),
             }
         } else {
@@ -1566,6 +1575,8 @@ mod tests {
         // Solid entries are resident: deleting the archive doesn't break reads.
         let _ = std::fs::remove_file(&path);
         assert_eq!(src.bytes(0).unwrap(), jpg_a());
+        let (one, two) = (src.shared_bytes(0).unwrap(), src.shared_bytes(0).unwrap());
+        assert!(std::sync::Arc::ptr_eq(&one, &two) && *one == jpg_a());
     }
 
     /// The Delta filter now decodes (compcol's `rar3-standard-filters` work):

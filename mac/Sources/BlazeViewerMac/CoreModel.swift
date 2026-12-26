@@ -4595,9 +4595,8 @@ final class CoreModel {
     private func generateArchivePoster(
         requestId: UInt64, item: UInt64, name: String, maxEdge: UInt32
     ) {
-        let bytes = core.take_pending_poster_bytes(requestId)
-        guard bytes.len() > 0 else { return }
-        let data = Data(bytes: UnsafeRawPointer(bytes.as_ptr()), count: bytes.len())
+        let data = core.take_pending_poster_bytes(requestId).shared
+        guard !data.isEmpty else { return }
         let loader = ArchiveVideoLoader(data: data, name: name)
         let asset = loader.makeAsset()
         // Poster: brightness-walk a few candidate times off the main thread; deliver the

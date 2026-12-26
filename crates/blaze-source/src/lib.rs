@@ -60,6 +60,7 @@ pub mod order;
 mod rar;
 mod rar4;
 mod rar_crypt;
+mod shared;
 mod tar_source;
 
 pub use kind::{archive_kind, is_photo_library, photo_library_of, ArchiveKind};
@@ -102,7 +103,8 @@ pub trait ItemSource: Send + Sync {
         None
     }
 
-    /// A book can share one encoded buffer across the entire decode pool.
+    /// The same as [`bytes`](Self::bytes), without a copy for everyone who asks: a book for the entire decode pool,
+    /// and a film in an archive, which can be gigabytes, for its picture, its tracks and its player.
     fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
         self.bytes(i).map(Arc::new)
     }
@@ -731,8 +733,7 @@ pub struct ZipSource {
     password: Option<Vec<u8>>,
     entries: Vec<ZipEntry>,
     pool: Mutex<Vec<ZipArchive<BufReader<File>>>>,
-    /// The entry that was shared last, for as long as somebody uses it.
-    shared: Mutex<Option<(usize, std::sync::Weak<Vec<u8>>)>>,
+    shared: shared::Shared,
     /// Session passwords for locked PDFs among the entries, attached when the deck installs.
     passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
 }
@@ -901,16 +902,8 @@ impl ItemSource for ZipSource {
         Ok(buf)
     }
 
-    /// Whoever comes while it's being unpacked waits for the same copy.
     fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
-        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        let there = shared.as_ref().filter(|(j, _)| *j == i);
-        if let Some(bytes) = there.and_then(|(_, bytes)| bytes.upgrade()) {
-            return Ok(bytes);
-        }
-        let bytes = Arc::new(self.bytes(i)?);
-        *shared = Some((i, Arc::downgrade(&bytes)));
-        Ok(bytes)
+        self.shared.get(i, || self.bytes(i))
     }
 
     /// A bounded prefix of the entry (#106.5): `take(max)` on the decompressing reader
@@ -1044,7 +1037,7 @@ impl Drop for ZipSource {
 /// RAM (the eager model — see [`SevenZSource`]).
 struct SevenZEntry {
     name: String,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
 }
 
 /// A 7-Zip archive, **eagerly decompressed into RAM** on open.
@@ -1320,7 +1313,7 @@ impl SevenZSource {
                                     }
                                     local.push(SevenZEntry {
                                         name: normalize_entry_name(entry.name()),
-                                        bytes: buf,
+                                        bytes: Arc::new(buf),
                                     });
                                     if let Some(p) = progress {
                                         p.add_done(size);
@@ -1381,7 +1374,13 @@ impl ItemSource for SevenZSource {
     fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
         // Already decompressed and resident — just hand back a copy.
         let entry = self.entries.get(i).ok_or_else(out_of_range)?;
-        Ok(entry.bytes.clone())
+        Ok(entry.bytes.to_vec())
+    }
+
+    /// The one that's resident anyway.
+    fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
+        let entry = self.entries.get(i).ok_or_else(out_of_range)?;
+        Ok(Arc::clone(&entry.bytes))
     }
 
     fn size_hint(&self, i: usize) -> Option<u64> {
@@ -2452,6 +2451,9 @@ mod tests {
         // Eagerly decompressed: bytes match, in sorted order.
         assert_eq!(src.bytes(0).unwrap(), b"AAAA");
         assert_eq!(src.bytes(1).unwrap(), b"BBBB");
+        let (one, two) = (src.shared_bytes(1).unwrap(), src.shared_bytes(1).unwrap());
+        assert!(Arc::ptr_eq(&one, &two) && *one == b"BBBB", "no copies");
+        assert!(src.shared_bytes(99).is_err());
         assert_eq!(src.bytes(2).unwrap(), b"CCCC");
         assert!(src.bytes(99).is_err());
         assert_eq!(

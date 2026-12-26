@@ -790,6 +790,74 @@ mod tests {
         }
     }
 
+    /// Its picture, its tracks and its player all want the whole film within a moment. Each used to unpack it.
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn nobody_makes_a_copy_of_a_film_in_an_archive() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        #[derive(Default)]
+        struct Packed {
+            film: Arc<Vec<u8>>,
+            copies: AtomicUsize,
+            shared: AtomicUsize,
+        }
+        impl blaze_source::ItemSource for Packed {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                "f.mp4"
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                self.copies.fetch_add(1, Ordering::SeqCst);
+                Ok(self.film.to_vec())
+            }
+            fn shared_bytes(&self, _: usize) -> std::io::Result<Arc<Vec<u8>>> {
+                self.shared.fetch_add(1, Ordering::SeqCst);
+                Ok(Arc::clone(&self.film))
+            }
+        }
+        let source = Arc::new(Packed {
+            film: Arc::new(FILM.to_vec()),
+            ..Default::default()
+        });
+        let seen = |what: &str, readers: usize| {
+            assert_eq!(source.copies.load(Ordering::SeqCst), 0, "{what}");
+            let shared = source.shared.swap(0, Ordering::SeqCst);
+            assert!(shared >= readers, "{what}: {shared}");
+        };
+        crate::media_details::probe_job(source.as_ref(), 0, 1);
+        seen(
+            "its tracks",
+            usize::from(cfg!(any(windows, feature = "ffvideo"))),
+        );
+        let go = AtomicBool::new(false);
+        let _ = crate::engine::decode_item_cancellable(source.as_ref(), 0, None, false, &go);
+        seen(
+            "its picture",
+            usize::from(cfg!(any(windows, feature = "ffvideo"))),
+        );
+        crate::frame_capture::video_input(source.as_ref(), 0).unwrap();
+        seen("a frame of it", 1);
+
+        let mut core = crate::app_core_impl::test_support::test_core();
+        core.source = source.clone();
+        core.displayed_item = Some(0);
+        core.start_video_session(0);
+        let end = Instant::now() + Duration::from_secs(20);
+        while core.film_in_memory(0).is_none() {
+            assert!(Instant::now() < end, "it never came");
+            #[cfg(target_os = "macos")]
+            core.drain_archive_video_read();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let Some(VideoInput::Bytes { data, .. }) = core.film_in_memory(0) else {
+            unreachable!()
+        };
+        assert!(Arc::ptr_eq(&data, &source.film));
+        seen("its player", 1);
+    }
+
     /// A film in a folder is opened on its own, whatever plays.
     #[test]
     fn a_film_in_a_folder_needs_nothing_from_the_player() {

@@ -396,10 +396,10 @@ pub fn video_input(source: &dyn ItemSource, item: usize) -> Result<VideoInput, D
         Some(p) => Ok(VideoInput::Path(p.to_path_buf())),
         None => {
             let data = source
-                .bytes(item)
+                .shared_bytes(item)
                 .map_err(|e| DecodeError::Corrupt(format!("read: {e}")))?;
             Ok(VideoInput::Bytes {
-                data: std::sync::Arc::new(data),
+                data,
                 name: source.name(item).to_string(),
             })
         }

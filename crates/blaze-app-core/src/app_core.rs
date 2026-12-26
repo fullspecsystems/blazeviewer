@@ -111,6 +111,9 @@ pub struct Viewport {
     pub scale_factor: f32,
 }
 
+/// A film out of an archive for the player: for which session, its name and its bytes. Empty: it couldn't be read.
+pub type ReadFilm = (crate::video::VideoSessionId, String, Arc<Vec<u8>>);
+
 /// Where quitting stands while files are still being sorted or exported.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QuitWait {
@@ -1073,7 +1076,7 @@ pub struct AppCore {
     /// shell to pull (`take_pending_poster_bytes`), generate a poster frame with
     /// `AVAssetImageGenerator`, and feed back via `video_poster_ready`. RAM-only. Keyed by id
     /// so multiple prefetch posters can be in flight. See the plan doc.
-    pub pending_poster_bytes: std::collections::HashMap<u64, Vec<u8>>,
+    pub pending_poster_bytes: std::collections::HashMap<u64, Arc<Vec<u8>>>,
     /// Monotonic poster-request id (pairs a `RequestVideoPoster` with its `video_poster_ready`).
     pub poster_req_seq: u64,
     /// Archive-video items with a poster request **in flight** (macOS), so the tick doesn't
@@ -1088,14 +1091,14 @@ pub struct AppCore {
     /// (a ZIP inflate mustn't block the event loop, esp. when prefetching several ahead) and
     /// sends `(request_id, item, bytes)`; the tick drains this, stashes the bytes, and emits
     /// `RequestVideoPoster`. Empty bytes = a read error (the tick clears the in-flight guard).
-    pub poster_read_tx: std::sync::mpsc::Sender<(u64, usize, Vec<u8>)>,
-    pub poster_read_rx: Receiver<(u64, usize, Vec<u8>)>,
+    pub poster_read_tx: std::sync::mpsc::Sender<(u64, usize, Arc<Vec<u8>>)>,
+    pub poster_read_rx: Receiver<(u64, usize, Arc<Vec<u8>>)>,
     /// Off-thread archive-video **playback** byte read (macOS): pressing `P` on an archive
     /// entry reads its container bytes on a worker (a large ZIP inflate mustn't block the
     /// event loop), then the tick — if the session is still current — stashes them and emits
     /// `PlayVideoBytes`. Payload: `(session_id, entry_name, bytes)`; empty = read error.
-    pub video_read_tx: std::sync::mpsc::Sender<(crate::video::VideoSessionId, String, Vec<u8>)>,
-    pub video_read_rx: Receiver<(crate::video::VideoSessionId, String, Vec<u8>)>,
+    pub video_read_tx: std::sync::mpsc::Sender<ReadFilm>,
+    pub video_read_rx: Receiver<ReadFilm>,
     /// Last held-key video seek step (task #79 phase 6): the app's own repeat
     /// timer (OS key-repeat stays ignored, like every other held action).
     pub video_seek_last: Option<Instant>,

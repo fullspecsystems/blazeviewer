@@ -58,7 +58,7 @@ impl AppCore {
 
     /// Take the archive-video **poster** bytes stashed for `request_id` (macOS). The shell
     /// pulls them, generates a poster frame, and returns it via `video_poster_ready`. Consumes.
-    pub fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8> {
+    pub fn take_pending_poster_bytes(&mut self, request_id: u64) -> Arc<Vec<u8>> {
         self.pending_poster_bytes
             .remove(&request_id)
             .unwrap_or_default()
@@ -105,7 +105,6 @@ impl AppCore {
             let start_secs = item
                 .and_then(|i| self.place_of(i))
                 .map_or(0.0, |d| d.as_secs_f64());
-            let bytes = Arc::new(bytes);
             if let Some(p) = self.video.as_mut().and_then(|v| v.as_native_mut()) {
                 p.media = Some(crate::video::VideoInput::Bytes {
                     data: Arc::clone(&bytes),
@@ -186,7 +185,7 @@ impl AppCore {
             let tx = self.poster_read_tx.clone();
             // Off the event loop: a ZIP entry inflates here (7z copies from resident RAM).
             std::thread::spawn(move || {
-                let bytes = source.bytes(item).unwrap_or_default();
+                let bytes = source.shared_bytes(item).unwrap_or_default();
                 let _ = tx.send((request_id, item, bytes));
             });
         }
@@ -902,10 +901,10 @@ impl AppCore {
                 let media_slot = media.clone();
                 let reading = crate::slide_motion::Reading::of(&self.slides);
                 std::thread::spawn(move || {
-                    let data = source.bytes(item);
+                    let data = source.shared_bytes(item);
                     drop(reading);
                     let data = match data {
-                        Ok(data) => std::sync::Arc::new(data),
+                        Ok(data) => data,
                         Err(e) => {
                             let _ = io.events.send(crate::video::VideoProducerEvent::Failed {
                                 session_id: id,
@@ -1140,7 +1139,7 @@ impl AppCore {
             let tx = self.video_read_tx.clone();
             let reading = crate::slide_motion::Reading::of(&self.slides);
             std::thread::spawn(move || {
-                let bytes = source.bytes(item).unwrap_or_default();
+                let bytes = source.shared_bytes(item).unwrap_or_default();
                 drop(reading);
                 let _ = tx.send((id, name, bytes));
             });
@@ -3740,12 +3739,12 @@ mod tests {
     #[test]
     fn pending_poster_bytes_keyed_and_taken_once() {
         let mut core = test_core();
-        core.pending_poster_bytes.insert(7, vec![9, 8, 7]);
+        core.pending_poster_bytes.insert(7, Arc::new(vec![9, 8, 7]));
         assert!(
             core.take_pending_poster_bytes(99).is_empty(),
             "wrong id → nothing"
         );
-        assert_eq!(core.take_pending_poster_bytes(7), vec![9, 8, 7]);
+        assert_eq!(*core.take_pending_poster_bytes(7), vec![9, 8, 7]);
         assert!(
             core.take_pending_poster_bytes(7).is_empty(),
             "consumed once"

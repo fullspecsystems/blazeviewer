@@ -3383,8 +3383,8 @@ impl AppCoreHandle {
 
     /// Pull the archive-video **poster** bytes stashed for `request_id` (macOS). The host
     /// generates a poster frame from them and returns it via `video_poster_ready`.
-    fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8> {
-        self.core.take_pending_poster_bytes(request_id)
+    fn take_pending_poster_bytes(&mut self, request_id: u64) -> VideoBytes {
+        VideoBytes(self.core.take_pending_poster_bytes(request_id))
     }
 
     /// Deliver a shell-generated archive-video poster (macOS): `ptr`/`len` point at the
@@ -7354,7 +7354,7 @@ mod ffi {
         fn spectrogram_rows(&self) -> usize;
         fn set_video_controls_held(&mut self, held: bool);
         fn take_pending_video_bytes(&mut self) -> VideoBytes;
-        fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8>;
+        fn take_pending_poster_bytes(&mut self, request_id: u64) -> VideoBytes;
         fn video_poster_ready(
             &mut self,
             request_id: u64,

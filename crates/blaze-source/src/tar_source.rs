@@ -137,7 +137,7 @@ enum Store {
     /// Plain `.tar`: `bytes(i)` re-opens the file and seeks.
     Lazy,
     /// Compressed tar: decompressed bytes, index-aligned with `files`.
-    Eager(Vec<Vec<u8>>),
+    Eager(Vec<std::sync::Arc<Vec<u8>>>),
 }
 
 /// A tar-family archive as an [`ItemSource`]. See the module docs for the two
@@ -157,6 +157,7 @@ pub struct TarSource {
     store: Store,
     /// Session passwords for locked PDFs among the entries, attached when the deck installs.
     passwords: std::sync::OnceLock<std::sync::Arc<dyn crate::DocumentPasswords>>,
+    shared: crate::shared::Shared,
 }
 
 impl TarSource {
@@ -197,6 +198,7 @@ impl TarSource {
             items,
             store: Store::Lazy,
             passwords: Default::default(),
+            shared: Default::default(),
         })
     }
     /// Open a compressed tarball (`kind` must be one of the eager tar kinds) by
@@ -257,6 +259,7 @@ impl TarSource {
             items,
             store,
             passwords: Default::default(),
+            shared: Default::default(),
         })
     }
 
@@ -503,7 +506,7 @@ fn stream_tarball<R: Read + 'static>(
             size: bytes.len() as u64,
             offset: 0,
         });
-        store.push(bytes);
+        store.push(bytes.into());
     }
     let items = (0..files.len()).collect();
     Ok((files, items, Store::Eager(store)))
@@ -581,7 +584,15 @@ impl ItemSource for TarSource {
         match &self.store {
             Store::Lazy => self.read_lazy(&self.files[j]),
             // Already decompressed and resident — hand back a copy (7z's shape).
-            Store::Eager(store) => Ok(store[j].clone()),
+            Store::Eager(store) => Ok(store[j].to_vec()),
+        }
+    }
+
+    fn shared_bytes(&self, i: usize) -> io::Result<std::sync::Arc<Vec<u8>>> {
+        let &j = self.items.get(i).ok_or_else(out_of_range)?;
+        match &self.store {
+            Store::Lazy => self.shared.get(i, || self.read_lazy(&self.files[j])),
+            Store::Eager(store) => Ok(std::sync::Arc::clone(&store[j])),
         }
     }
 

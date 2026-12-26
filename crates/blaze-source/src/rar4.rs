@@ -493,7 +493,7 @@ fn decode_solid_group<R: Read + Seek>(
 
         let data = if keep {
             match verify_crc_raw(m.crc, &buf) {
-                Ok(()) => EntryData::Resident(buf),
+                Ok(()) => EntryData::Resident(buf.into()),
                 Err(why) => EntryData::Unavailable(why),
             }
         } else {

@@ -71,7 +71,8 @@ final class ArchiveVideoLoader: NSObject, AVAssetResourceLoaderDelegate {
                     dr.requestsAllDataToEndOfResource
                     ? data.count - offset
                     : min(dr.requestedLength, data.count - offset)
-                dr.respond(with: data.subdata(in: offset..<(offset + length)))
+                // A slice, not `subdata`: that copies, and the player asks for hundreds of megabytes at a time.
+                dr.respond(with: data[offset..<(offset + length)])
             }
         }
         loadingRequest.finishLoading()

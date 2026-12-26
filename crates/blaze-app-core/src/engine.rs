@@ -731,11 +731,9 @@ fn walk_item(
             // An archive entry: the container bytes are fetched into RAM for the
             // walk and dropped with the job (playback re-fetches its own Arc).
             None => blaze_decode::VideoInput::Bytes {
-                data: std::sync::Arc::new(
-                    source
-                        .bytes(item)
-                        .map_err(|e| DecodeError::Corrupt(format!("read failed: {e}")))?,
-                ),
+                data: source
+                    .shared_bytes(item)
+                    .map_err(|e| DecodeError::Corrupt(format!("read failed: {e}")))?,
                 name: source.name(item).to_string(),
             },
         };
@@ -1060,10 +1058,10 @@ pub fn decode_item_cancellable(
                         crate::video::VideoContainer::Mp4 | crate::video::VideoContainer::Mov
                     ))
             {
-                match source.bytes(item) {
+                match source.shared_bytes(item) {
                     Ok(data) => {
                         let input = blaze_decode::VideoInput::Bytes {
-                            data: std::sync::Arc::new(data),
+                            data,
                             name: source.name(item).to_string(),
                         };
                         match blaze_decode::ff_decode_video_poster(&input, fit, cancel) {
@@ -1089,9 +1087,9 @@ pub fn decode_item_cancellable(
             {
                 let input = match source.media_path(item) {
                     Some(p) => Some(blaze_decode::VideoInput::Path(p.to_path_buf())),
-                    None => match source.bytes(item) {
+                    None => match source.shared_bytes(item) {
                         Ok(data) => Some(blaze_decode::VideoInput::Bytes {
-                            data: std::sync::Arc::new(data),
+                            data,
                             name: source.name(item).to_string(),
                         }),
                         Err(e) => {
@@ -1122,10 +1120,10 @@ pub fn decode_item_cancellable(
             // Arc for its session).
             #[cfg(windows)]
             if source.media_path(item).is_none() {
-                match source.bytes(item) {
+                match source.shared_bytes(item) {
                     Ok(data) => {
                         let input = blaze_decode::VideoInput::Bytes {
-                            data: std::sync::Arc::new(data),
+                            data,
                             name: source.name(item).to_string(),
                         };
                         #[cfg(feature = "ffprobe")]

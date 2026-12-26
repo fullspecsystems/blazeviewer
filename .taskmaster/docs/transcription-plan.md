@@ -469,3 +469,13 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   spoken language. With captions always on in macOS it goes on as before. That setting is stored per app since macOS 26, and
   couldn't be set in the test Mac: **nobody has seen that case**.
 - Seen in the macOS 27 VM: off, on and off with C, playing and paused, and the same film from a ZIP.
+
+### Rowan · 2026-12-26 · one copy of a film in an archive, from the first look on
+
+- Giz measured 1,685 MB before Play for an 812 MB film in a ZIP: its picture and its track list each unpacked it at the same moment.
+- Every reader of a film takes `ItemSource::shared_bytes` now. ZIP, and RAR and TAR where they unpack on demand, share a copy for as long as
+  somebody uses it (`blaze-source/src/shared.rs`, a lock for each entry, so a big one doesn't hold up another). 7z, compressed TAR and solid
+  RAR hand out the bytes they hold anyway. The Mac's posters and AVPlayer read the core's memory too.
+- `ArchiveVideoLoader` hands AVPlayer slices. `subdata` copied, and AVPlayer asks for hundreds of megabytes at a time.
+- Measured here with an 820 MB film (180 Mbit/s) and Apple's engine: 885 MB before Play and while it transcribes, and at most 973 MB while
+  AVPlayer reads, where it was 1,737 MB with copies. Tests: `nobody_makes_a_copy_of_a_film_in_an_archive`, and three in `shared.rs`.

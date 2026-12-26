@@ -345,9 +345,9 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     // eager-decode-to-RAM.)
     #[cfg(any(windows, feature = "ffvideo"))]
     if media.is_none() && source.media_path(item).is_none() {
-        if let Ok(data) = source.bytes(item) {
+        if let Ok(data) = source.shared_bytes(item) {
             let input = crate::video::VideoInput::Bytes {
-                data: std::sync::Arc::new(data),
+                data,
                 // The name carries the real extension, which is what routes the container
                 // handler — a byte stream has no URL to sniff.
                 name: source.name(item).to_string(),
