@@ -378,6 +378,25 @@ impl MediaTrackCatalog {
         }
     }
 
+    /// Have the subtitles as `from`, another reader of the same file, sees them, with ids of this catalog.
+    pub fn take_subtitles(&mut self, mut from: MediaTrackCatalog) {
+        for old in &self.subtitles.tracks {
+            self.locators.remove(&old.id.local_id);
+        }
+        let audio = self.audio.tracks.iter().map(|t| t.id.local_id + 1);
+        let ids = audio.max().unwrap_or(0)..;
+        for (next, track) in ids.zip(&mut from.subtitles.tracks) {
+            if let Some(locator) = from.locators.remove(&track.id.local_id) {
+                self.locators.insert(next, locator);
+            }
+            track.id = TrackId {
+                catalog_generation: self.generation,
+                local_id: next,
+            };
+        }
+        self.subtitles = from.subtitles;
+    }
+
     /// Every described track, audio then subtitles.
     pub fn tracks(&self) -> impl Iterator<Item = &MediaTrack> {
         self.audio.tracks.iter().chain(self.subtitles.tracks.iter())

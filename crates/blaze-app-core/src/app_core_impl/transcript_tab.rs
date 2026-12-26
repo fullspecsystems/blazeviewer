@@ -13,7 +13,6 @@ use crate::video::format_video_duration;
 #[cfg(test)]
 use crate::video::VideoInput;
 use blaze_decode::tracks::{MediaTrack, MediaTrackCatalog, TrackId, TrackLocator};
-use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// Where the text comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,23 +36,12 @@ pub struct Reading {
     version: u64,
     /// Another text than Blaze would take, chosen for this item of this folder.
     chosen: Option<(usize, u64, TextFrom)>,
-    /// The tracks inside a film that macOS plays, as FFmpeg sees them.
-    inside: Option<Inside>,
     /// The file's own subtitles, while they're being read and after.
     own: Option<TrackText>,
     /// Up to where they've been read. `None`: all of them.
     own_until: Option<Duration>,
     /// When the page was last made, since they come in small bits.
     made: Option<Instant>,
-}
-
-/// AVFoundation shows the subtitles inside an MP4 itself and doesn't hand over their text. So FFmpeg is asked for
-/// that film's tracks, once, by a worker.
-struct Inside {
-    item: usize,
-    gen: u64,
-    looking: Option<Receiver<MediaTrackCatalog>>,
-    found: Option<MediaTrackCatalog>,
 }
 
 impl std::fmt::Debug for Reading {
@@ -130,86 +118,22 @@ impl AppCore {
 
     /// The file's subtitles that can be read as text: not pictures, and not only the signs.
     fn own_texts(&self, item: usize) -> Vec<&MediaTrack> {
-        let catalogs = [self.media_tracks(item), self.tracks_inside(item)];
-        let readable = |c: &MediaTrackCatalog, t: &MediaTrack| {
-            let inside = |l: &TrackLocator| matches!(l, TrackLocator::FfStream(_));
-            let beside = |l: &TrackLocator| matches!(l, TrackLocator::Sidecar(_));
-            let here = c
-                .locator(t.id)
-                .is_some_and(|l| beside(l) || (cfg!(feature = "ffprobe") && inside(l)));
-            here && t.capability.is_renderable_text() && !t.flags.forced
+        let Some(catalog) = self.media_tracks(item) else {
+            return Vec::new();
         };
-        let tracks = catalogs.into_iter().flatten().flat_map(|c| {
-            let tracks = c.subtitles.tracks.iter();
-            tracks.filter(move |t| readable(c, t))
+        let inside = |l: &TrackLocator| matches!(l, TrackLocator::FfStream(_));
+        let beside = |l: &TrackLocator| matches!(l, TrackLocator::Sidecar(_));
+        let here = |l: &TrackLocator| beside(l) || (cfg!(feature = "ffprobe") && inside(l));
+        let tracks = catalog.subtitles.tracks.iter().filter(|t| {
+            catalog.locator(t.id).is_some_and(here)
+                && t.capability.is_renderable_text()
+                && !t.flags.forced
         });
         tracks.collect()
     }
 
     fn media_tracks(&self, item: usize) -> Option<&MediaTrackCatalog> {
         self.exif_cache.get(&item)?.media.as_ref()
-    }
-
-    fn inside(&self, item: usize) -> Option<&Inside> {
-        let inside = self.reading.inside.as_ref()?;
-        ((inside.item, inside.gen) == (item, self.details_gen)).then_some(inside)
-    }
-
-    fn tracks_inside(&self, item: usize) -> Option<&MediaTrackCatalog> {
-        self.inside(item)?.found.as_ref()
-    }
-
-    /// Whether this film has subtitles that only FFmpeg can read, and nobody has asked it yet, or it hasn't
-    /// answered.
-    fn unread_inside(&self, item: usize) -> bool {
-        let macos = |c: &MediaTrackCatalog| {
-            let mut tracks = c.subtitles.tracks.iter();
-            tracks.any(|t| matches!(c.locator(t.id), Some(TrackLocator::AvOption { .. })))
-        };
-        cfg!(feature = "ffprobe")
-            && self.source.media_path(item).is_some()
-            && self.media_tracks(item).is_some_and(macos)
-            && self.inside(item).is_none_or(|i| i.looking.is_some())
-    }
-
-    /// Ask FFmpeg, and take its answer.
-    fn look_inside(&mut self, item: usize) {
-        if !self.unread_inside(item) {
-            return;
-        }
-        if self.inside(item).is_none() {
-            let (answer, looking) = std::sync::mpsc::channel();
-            #[cfg(feature = "ffprobe")]
-            if let Some(path) = self.source.media_path(item).map(|p| p.to_path_buf()) {
-                self.catalog_seq += 1;
-                let seq = self.catalog_seq;
-                std::thread::spawn(move || {
-                    let film = blaze_decode::video::VideoInput::Path(path);
-                    if let Ok(tracks) = blaze_decode::ff_probe_tracks(&film, seq) {
-                        let _ = answer.send(tracks);
-                    }
-                });
-            }
-            #[cfg(not(feature = "ffprobe"))]
-            drop(answer);
-            self.reading.inside = Some(Inside {
-                item,
-                gen: self.details_gen,
-                looking: Some(looking),
-                found: None,
-            });
-        }
-        let Some(inside) = self.reading.inside.as_mut() else {
-            return;
-        };
-        match inside.looking.as_ref().map(Receiver::try_recv) {
-            None | Some(Err(TryRecvError::Empty)) => {}
-            // Without an answer it goes on as if there were none.
-            Some(answer) => {
-                inside.looking = None;
-                inside.found = answer.ok();
-            }
-        }
     }
 
     /// Where the text of `item` comes from.
@@ -224,7 +148,7 @@ impl AppCore {
             return TextFrom::Speech;
         }
         let probed = self.exif_cache.get(&item).map(|d| d.probe_state);
-        if matches!(probed, None | Some(ProbeState::Loading)) || self.unread_inside(item) {
+        if matches!(probed, None | Some(ProbeState::Loading)) {
             return TextFrom::NotKnown;
         }
         let own = self.own_texts(item);
@@ -239,16 +163,8 @@ impl AppCore {
         let by_hand = on.preference.is_some();
         on.enabled = true;
         let shown = catalog.and_then(|c| on.resolve(c, audio));
-        // The same language, where the one on screen is macOS's own.
-        let language = shown.and_then(|t| t.language.as_deref());
-        let alike = own
-            .iter()
-            .find(|t| language.is_some_and(|l| crate::subtitle::same_language(t, l)))
-            .map(|t| t.id);
-        let shown = shown
-            .filter(|t| own.iter().any(|o| o.id == t.id))
-            .map(|t| t.id)
-            .or(alike);
+        let shown = shown.map(|t| t.id);
+        let shown = shown.filter(|id| own.iter().any(|o| o.id == *id));
         let spoken = own
             .iter()
             .find(|t| audio.is_some_and(|audio| crate::subtitle::same_language(t, audio)));
@@ -293,7 +209,6 @@ impl AppCore {
             let film = self.displayed_item.filter(|&i| self.item_is_video(i));
             if let Some(i) = film {
                 self.ensure_exif_cached(i);
-                self.look_inside(i);
             }
         }
         let item = self.displayed_item.filter(|_| self.transcript_open());
@@ -330,15 +245,11 @@ impl AppCore {
         let gen = self.details_gen;
         let (id, now) = (track.local_id, self.now);
         // They may be on screen as well. A film can be big, and far away: it's read once.
-        let main = self.media_tracks(item).map(|c| c.generation) == Some(track.catalog_generation);
-        let shared = main && self.subtitles.cues_of(item, id).is_some();
+        let shared = self.subtitles.cues_of(item, id).is_some();
         let mut own = self.reading.own.take();
         own = own.filter(|o| !shared && o.is_of(item, gen, track));
         if !shared && own.is_none() && !self.transcription.passing_by {
-            let catalog = match main {
-                true => self.media_tracks(item)?,
-                false => self.tracks_inside(item)?,
-            };
+            let catalog = self.media_tracks(item)?;
             let found = catalog.subtitles.tracks.iter().find(|t| t.id == track)?;
             let film = self.film_in_memory(item);
             let inside = matches!(catalog.locator(track), Some(TrackLocator::FfStream(_)));

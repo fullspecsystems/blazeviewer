@@ -449,6 +449,25 @@ final class NativeVideoPlayer {
         model?.nativeVideoOpened(sessionId, durationMs: durationMs, hasAudio: hasAudio)
         relayout() // presentationSize is known now → Original can size 1:1
         reportActiveAudioTrack() // AVFoundation has made its automatic choice by now (#99)
+        if blazeDrawsSubtitles { chooseSubtitles() }
+    }
+
+    /// Whether Blaze draws subtitles for this film, its own or others. The player's would be on top of them, in
+    /// case somebody has captions switched on in macOS. When Blaze draws none, macOS's setting counts again.
+    var blazeDrawsSubtitles = false {
+        didSet {
+            // Before it's open, asking for the options could block the window.
+            if reportedOpened, blazeDrawsSubtitles != oldValue { chooseSubtitles() }
+        }
+    }
+
+    private func chooseSubtitles() {
+        guard let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) else { return }
+        if blazeDrawsSubtitles {
+            item.select(nil, in: group)
+        } else {
+            item.selectMediaOptionAutomatically(in: group)
+        }
     }
 
     // MARK: - Audio track selection (task #99)

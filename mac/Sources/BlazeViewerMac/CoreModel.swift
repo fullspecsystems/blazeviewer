@@ -1984,6 +1984,7 @@ final class CoreModel {
     /// bumps the generation on a move as well as a repaint; the pixels are only pulled on
     /// a real change.
     private func syncSubtitle() {
+        nativeVideo?.blazeDrawsSubtitles = core.draws_subtitles()
         let gen = core.subtitle_gen()
         if gen == subtitleGen { return }
         subtitleGen = gen

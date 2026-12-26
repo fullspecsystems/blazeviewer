@@ -270,6 +270,27 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
             media = Some(probe.tracks);
         }
 
+        // The Mac's own player shows the subtitles inside an MP4, but AVFoundation doesn't hand over their text, so
+        // Blaze can neither draw them nor list them in the Transcript tab. FFmpeg can read them.
+        #[cfg(all(target_os = "macos", feature = "ffprobe"))]
+        if let Some(catalog) = media.as_mut() {
+            use blaze_decode::tracks::TrackLocator;
+            let macos = |t: &blaze_decode::MediaTrack| {
+                matches!(catalog.locator(t.id), Some(TrackLocator::AvOption { .. }))
+            };
+            if catalog.subtitles.tracks.iter().any(macos) {
+                let input = crate::video::VideoInput::Path(path.into());
+                let found = blaze_decode::ff_probe_tracks(&input, generation).ok();
+                let text = |c: &blaze_decode::MediaTrackCatalog| {
+                    let mut tracks = c.subtitles.tracks.iter();
+                    tracks.any(|t| t.capability.is_renderable_text())
+                };
+                if let Some(found) = found.filter(text) {
+                    catalog.take_subtitles(found);
+                }
+            }
+        }
+
         // Windows (task #100): Media Foundation gave the video facts above — keep them,
         // they come from the same reader that decodes the poster, so rotation/color stay
         // identical to it by construction. But MF's catalog is the weakest of the three

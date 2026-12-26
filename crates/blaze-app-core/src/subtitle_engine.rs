@@ -88,8 +88,10 @@ impl CueLoad {
         let forced = track.flags.forced;
         let path = source.media_path(item).map(|p| VideoInput::Path(p.into()));
         let film = path.or_else(|| playing.filter(|p| p.is_in_memory()).cloned());
-        if matches!(locator, TrackLocator::FfStream(_)) && film.is_none() {
-            return None;
+        match locator {
+            TrackLocator::Sidecar(_) => {}
+            TrackLocator::FfStream(_) if cfg!(feature = "ffprobe") && film.is_some() => {}
+            _ => return None,
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -135,7 +137,6 @@ impl CueLoad {
 /// All the text of one track, for the Transcript tab (task #293), whatever is on screen.
 pub struct TrackText {
     item: usize,
-    /// The whole id: a film's tracks can come from two catalogs, which count them the same way.
     id: TrackId,
     gen: u64,
     load: Option<CueLoad>,
@@ -548,6 +549,7 @@ impl SubtitleEngine {
         // switch must not leave the old reader racing the new one.
         let Some(load) = CueLoad::start(source, item, deck_gen, catalog, track, media) else {
             self.trace(|| "the resolved track can't be read (yet)".into());
+            self.clear_item(); // nor may another one stay up in its place
             return;
         };
         let (name, codec) = (track.language.clone(), track.codec_raw.clone());
@@ -557,6 +559,22 @@ impl SubtitleEngine {
         self.cues = Some(CueTrack::default());
         self.loaded_for = None;
         self.load = Some(load);
+    }
+
+    /// Whether a track is drawn here now, even if nobody is saying anything. The system's player must not draw its
+    /// own on top of it.
+    pub fn draws(&self) -> bool {
+        self.cues.is_some() || self.pictures_on()
+    }
+
+    #[cfg(feature = "ffprobe")]
+    fn pictures_on(&self) -> bool {
+        self.pictures.is_some()
+    }
+
+    #[cfg(not(feature = "ffprobe"))]
+    fn pictures_on(&self) -> bool {
+        false
     }
 
     /// Pick up whatever the workers produced. Call each tick.
@@ -1405,6 +1423,35 @@ mod tests {
         e.ensure_loaded(&source, 0, 0, Some(&catalog), Some("en"), None);
         assert!(e.cues.is_none());
         assert_eq!(e.loaded_for, None);
+    }
+
+    /// On the Mac an MP4's tracks come from AVFoundation, which doesn't hand over the text of its subtitles. They
+    /// were in the menu, and nothing showed.
+    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+    #[test]
+    fn subtitles_inside_an_mp4_show() {
+        let film = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../blaze-decode/tests/fixtures/video/multitrack.mp4");
+        let source: Arc<dyn ItemSource> = Arc::new(blaze_source::FsSource::new(vec![film]));
+        let catalog = crate::media_details::probe_job(source.as_ref(), 0, 1).media;
+        let catalog = catalog.unwrap();
+        assert!(catalog.subtitles.tracks.len() > 1, "{catalog:?}");
+        let ids: std::collections::HashSet<_> = catalog.tracks().map(|t| t.id).collect();
+        assert_eq!(ids.len(), catalog.tracks().count(), "each has its own id");
+        for track in &catalog.subtitles.tracks {
+            let mut e = SubtitleEngine {
+                selection: SubtitleSelection::track(track.id),
+                ..Default::default()
+            };
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while e.loaded_for.is_none() {
+                assert!(std::time::Instant::now() < end);
+                e.ensure_loaded(&source, 0, 1, Some(&catalog), None, None);
+                e.poll(1);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(e.cues.is_some_and(|c| !c.is_empty()), "{track:?}");
+        }
     }
 
     /// Subtitles inside a film in an archive come from the bytes that play, once it plays. It's never unpacked

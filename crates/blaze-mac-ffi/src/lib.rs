@@ -3473,6 +3473,11 @@ impl AppCoreHandle {
     /// Bumped whenever the overlay changes; `0` = nothing showing. Swift caches its
     /// `CGImage` against this and skips the pixel pull when it's unchanged — which is
     /// almost every frame, since a cue lives for seconds.
+    /// Blaze draws subtitles for the film on screen, so the system's player must not.
+    fn draws_subtitles(&self) -> bool {
+        self.core.subtitles.draws()
+    }
+
     fn subtitle_gen(&self) -> u64 {
         self.core.subtitles.gen()
     }
@@ -7379,6 +7384,7 @@ mod ffi {
 
         // Subtitles (task #90): a premultiplied RGBA8 overlay + where it goes. Pulled on
         // a generation change only, like the thumbnail pixels.
+        fn draws_subtitles(&self) -> bool;
         fn subtitle_gen(&self) -> u64;
         fn subtitle_width(&self) -> u32;
         fn subtitle_height(&self) -> u32;
