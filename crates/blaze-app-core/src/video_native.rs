@@ -312,6 +312,15 @@ impl ActiveVideoBackend {
         }
     }
 
+    /// The session draws the item's picture itself, so the item's own still isn't missing (task #179):
+    /// a paused or parked film doesn't keep the loop polling for one.
+    pub fn shows_picture(&self) -> bool {
+        match self {
+            Self::Session(v) => v.session.has_shown_a_picture(),
+            Self::Native(_) => false,
+        }
+    }
+
     /// Whether this backend needs the host loop to keep ticking **every frame** while it
     /// plays. Only the **Session** route does: `poll_video` pulls its decoded frames off the
     /// loop into the wgpu renderer. The **Native** route (macOS sample-buffer / AVPlayer) is
@@ -322,7 +331,8 @@ impl ActiveVideoBackend {
     /// kick-driven, so idling the loop between them is safe.
     pub fn needs_frame_pacing(&self) -> bool {
         match self {
-            Self::Session(v) => v.session.is_active(),
+            // A paused film that has landed doesn't need the loop (task #179).
+            Self::Session(v) => v.session.needs_polling(),
             Self::Native(_) => false,
         }
     }

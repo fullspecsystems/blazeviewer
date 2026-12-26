@@ -636,6 +636,13 @@ impl AppCore {
                 .iter()
                 // A library's pictures wake the window when they come, if they come.
                 .filter(|_| !self.source.remote())
+                // A film's session draws its picture: its still isn't awaited (task #179).
+                .filter(|&&t| {
+                    !self
+                        .video
+                        .as_ref()
+                        .is_some_and(|v| v.item() == t && v.shows_picture())
+                })
                 .any(|&t| {
                     self.display_slot(t).is_none()
                         && !self.failed.contains(&t)

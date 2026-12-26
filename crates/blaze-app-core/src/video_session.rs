@@ -374,6 +374,8 @@ pub struct VideoSession {
     clock: SessionClock,
     /// PTS of the frame currently on screen (parked frame at EOS/pause).
     pub current_pts: Option<Duration>,
+    /// A frame has been handed to the renderer, by playing or by landing.
+    pictured: bool,
     /// Stream facts from `Opened` (duration drives the phase-6 HUD/seek clamp).
     pub duration: Option<Duration>,
     eos: bool,
@@ -466,6 +468,7 @@ impl VideoSession {
             credits_out: 0,
             clock: SessionClock::new(),
             current_pts: None,
+            pictured: false,
             duration: None,
             eos: false,
             error: None,
@@ -642,9 +645,37 @@ impl VideoSession {
         ) || !self.queue.is_empty()
     }
 
+    /// Whether a tick could change anything. A paused film whose picture has landed, with no seek,
+    /// scrub or speed on its way, waits for a command: it costs no more than a photo (task #179), even
+    /// for hours, parked or paused.
+    pub fn needs_polling(&self) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        let sound_to_hear = !self.audio_failed && !self.silent && self.has_audio != Some(false);
+        let settled = self.state == VideoSessionState::Paused
+            && self.desired_seek.is_none()
+            && self.scrub_target.is_none()
+            && !self.preview_pending
+            && self.next_speed.is_none()
+            && (self.audio_seek_ack.is_none() || !sound_to_hear);
+        !settled
+    }
+
     /// The per-tick drive: absorb producer events, run the state machine, grant
     /// credits, and return at most one frame to present.
     pub fn poll(&mut self, now: Instant) -> SessionUpdate {
+        let update = self.poll_once(now);
+        self.pictured |= update.present.is_some();
+        update
+    }
+
+    /// Whether it has given the renderer a picture of its own (task #179).
+    pub fn has_shown_a_picture(&self) -> bool {
+        self.pictured
+    }
+
+    fn poll_once(&mut self, now: Instant) -> SessionUpdate {
         let mut update = SessionUpdate::default();
         if self.state.is_terminal() {
             return update;
@@ -2023,6 +2054,62 @@ mod tests {
             "fresh window still rebuffers"
         );
         assert!(u.state_changed);
+    }
+
+    #[test]
+    fn a_paused_film_that_has_landed_needs_no_ticks_until_something_is_asked() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0);
+        assert!(s.needs_polling(), "playing");
+        assert!(s.has_shown_a_picture());
+        s.pause(t0);
+        assert!(!s.needs_polling(), "paused, nothing on its way");
+        // A seek in the bar wakes it until it has landed.
+        s.seek_by(false, Duration::from_secs(2), t0).unwrap();
+        assert!(s.needs_polling(), "seeking");
+        let mut land = frame(2_000);
+        land.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(land)).unwrap();
+        s.poll(t0 + Duration::from_millis(50));
+        assert_eq!(s.state(), VideoSessionState::Paused);
+        assert!(
+            !s.needs_polling(),
+            "landed, and there's no sound to wait for"
+        );
+        s.resume(t0 + Duration::from_millis(100));
+        assert!(s.needs_polling(), "playing again");
+    }
+
+    #[test]
+    fn a_paused_seek_in_a_film_with_sound_waits_for_the_sound_to_land_too() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened_audio(&io, 10_000, true);
+        s.on_audio_clock(audio_sample(0, AudioClockState::Paused), t0);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0);
+        s.pause(t0);
+        s.seek_by(false, Duration::from_secs(2), t0).unwrap();
+        let mut land = frame(2_000);
+        land.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(land)).unwrap();
+        s.poll(t0 + Duration::from_millis(50));
+        assert_eq!(s.state(), VideoSessionState::Paused);
+        assert!(s.needs_polling(), "the sound's landing is awaited");
+        s.on_audio_clock(
+            audio_sample(2_000, AudioClockState::Paused),
+            t0 + Duration::from_millis(60),
+        );
+        assert!(!s.needs_polling(), "landed, picture and sound");
     }
 
     #[test]
