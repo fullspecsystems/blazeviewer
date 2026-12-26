@@ -38,6 +38,17 @@ Components can share files. A file goes when the last one that needs it is remov
 - **Data is checked again when it can't be loaded**, not at every start: 574 MB take a while. If it's damaged, it's downloaded again, after saying so.
 - The files are where only this user can write, and never next to the app.
 - Only `https`, only addresses that are compiled in. Ours are on `downloads.blazeviewer.app`, others on Hugging Face at a pinned commit.
+- **On Windows** (Ember, 2026-12-26):
+  - Code is checked **by its SHA-256 at every load** as well as its signature: the hash is compiled in and pins the exact bytes, and hashing
+    the engine (3.8 MB) costs a few milliseconds, `ggml-vulkan` (40 MB) a few tens.
+  - The Authenticode check (`WinVerifyTrust`) must also say **who** signed it: any trusted signer passes `WinVerifyTrust` alone. Azure
+    Trusted Signing's certificates live about three days, so a thumbprint can't be pinned: match the publisher's name and Microsoft's issuing
+    chain instead. No revocation check over the network (`WTD_REVOKE_NONE` or cache only), so loading never waits on one.
+  - Smart App Control (Windows 11) refuses unsigned DLLs outright, so our code components must be signed whatever the check does.
+  - Loaded by full path with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`, so no other folder can supply a DLL.
+  - A development build finds the engine beside its exe, unsigned; only that place skips the signature, never `components/`.
+  - `%LOCALAPPDATA%\BlazeViewer` is also Velopack's root: it replaces `current` and `packages` on an update and leaves `components` and
+    `models` alone, and an uninstall removes them all.
 
 ## 4. Staying up to date
 
@@ -45,7 +56,8 @@ Components can share files. A file goes when the last one that needs it is remov
   downloaded right away in the background, without asking again: whoever switched it on wants it to work. Data that's still the same is kept.
 - **Until it's there,** the feature falls back if it can (the processor while the graphics-card part comes) or says "Updating…" with how far it is. It never loads the
   old code. Offline, it says what it needs, and tries again when it's wanted.
-- The old version's files go once the new ones are right. After going back to an older Blaze it works the same way round.
+- The old version's files go once the new ones are right. After going back to an older Blaze it works the same way round. On Windows a
+  DLL that's loaded can't be deleted, so an old engine goes at the next start.
 - **Later, if it's worth it:** the updater gets the next version's components together with the update, before it installs.
 - Files for older versions stay on our server for as long as those versions are used. Names have the version in them and never change their content.
 
@@ -78,3 +90,6 @@ one of them removed. A full disk. Quitting in the middle.
 ## Handoff
 
 - 2026-12-26, Rowan: first version, for Ember to read and for the owner's answers to §7. Nothing beyond step 1 is built. Next: Ember's engine as the first component of the second kind.
+- 2026-12-26, Ember: read; Windows notes added to §3 and §4. Agreed split: Ember the signature check on Windows and the engine (and
+  `ggml-vulkan`) as the first code component, with the release uploading them (step 4, Windows); Rowan the shared `component` layer
+  (step 2). Ember follows it with the speaker names in the egui tab.
