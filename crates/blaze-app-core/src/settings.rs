@@ -164,13 +164,32 @@ pub enum CopyPhoto {
     WithFile,
 }
 
-/// What's drawn for a song's sound (task #179): one or the other.
+/// What's drawn for a song's sound (task #179). The settings form has them by number, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SoundPicture {
     #[default]
     Waveform,
     Spectrogram,
+    /// The waveform, in colors for how high the song sounds (task #301).
+    ColoredWaveform,
+    /// Nothing, for those who like it plain. The song isn't read for it either.
+    None,
+}
+
+impl SoundPicture {
+    /// In the order that a list shows them, with their names.
+    pub const ALL: [(SoundPicture, &'static str); 4] = [
+        (SoundPicture::Waveform, "Waveform"),
+        (SoundPicture::ColoredWaveform, "Colored waveform"),
+        (SoundPicture::Spectrogram, "Spectrogram"),
+        (SoundPicture::None, "None"),
+    ];
+
+    /// Whether the song's frequencies are needed.
+    pub fn needs_frequencies(self) -> bool {
+        matches!(self, Self::Spectrogram | Self::ColoredWaveform)
+    }
 }
 
 /// Which backend generates AI image descriptions (task #44). `Auto` (the default)

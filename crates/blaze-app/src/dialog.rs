@@ -3340,20 +3340,17 @@ fn video_tab(
                     p,
                     None,
                     "Show audio as",
-                    Some("A waveform shows how loud it is over time. A spectrogram shows low and high tones, too."),
+                    Some("A waveform shows how loud it is over time. Colors, or a spectrogram, show low and high tones, too."),
                     |ui| {
-                        use settings::SoundPicture::{Spectrogram, Waveform};
-                        let label = |shown| match shown {
-                            Waveform => "Waveform",
-                            Spectrogram => "Spectrogram",
-                        };
+                        let all = settings::SoundPicture::ALL;
+                        let chosen = all.iter().find(|(shown, _)| *shown == d.sound_picture);
                         egui::ComboBox::from_id_salt("sound_picture")
                             .width(150.0)
-                            .selected_text(label(d.sound_picture))
+                            .selected_text(chosen.map_or("", |(_, name)| name))
                             .show_ui(ui, |ui| {
                                 pbui::apply_to_ui(ui, p.dark);
-                                for shown in [Waveform, Spectrogram] {
-                                    ui.selectable_value(&mut d.sound_picture, shown, label(shown));
+                                for (shown, name) in all {
+                                    ui.selectable_value(&mut d.sound_picture, shown, name);
                                 }
                             });
                     },

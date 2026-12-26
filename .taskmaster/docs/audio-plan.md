@@ -1529,3 +1529,20 @@ After JD tried it on the MacBook Air. Shared code, seen on macOS 15 (an MKV, an 
 - **The spectrogram** showed the first seconds of a song over the whole width, then half of it, and so on. Its columns start out
   fine and are merged when they run out, but they were drawn as if they were the whole song. Now each is where it belongs.
 - **Owed:** egui's CPU use with a module playing, and a look at parked films on Windows and Linux (Ember).
+
+### Rowan · 2026-12-25 · colored waveform and None (#301)
+
+JD chose colour by pitch from three drawn suggestions ("the most immediately useful and interesting representation"), as an
+option and not the default, together with a None "for a decluttered view".
+
+- **Shared:** `SoundPicture` has `ColoredWaveform` and `None` (`SoundPicture::ALL` is the list with its names, for both settings
+  windows). `Spectrogram::heights` gives how high the song sounds along its length, from 0 to 1, and `height_color` the colour
+  for dark and light. `AppCore::waveform_colors(dark)` puts them together: 256 evenly spread colours, to be blended in between.
+  They change exactly when `waveform_key` does. `WaveformFrame::colored` says that they're wanted.
+- **How high:** the middle of what's heard on a logarithmic scale, weighed by power, with high tones counting for more, shown
+  from 110 to 2,600 Hz. Neighbours are averaged. The weight (`TILT`) was fitted so that the app's 128 bands give the colours of
+  the drawings JD chose from: correlation 0.98 to 1.00 for a rock song, a funk song and a podcast.
+- **Drawing:** the usual shape. The part to come has levels at full strength and peaks at 45%. What's played has 38% of that.
+- **None** draws nothing and doesn't read the song for it. So a guessed length stays a guess until the song has been played.
+- **Mac:** done, seen on macOS 15 in dark and light. **Owed:** the colours in egui (Ember). Until then a colored waveform is drawn
+  like the plain one there.

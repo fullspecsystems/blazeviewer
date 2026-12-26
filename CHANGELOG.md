@@ -15,7 +15,8 @@ with any pre-release suffix carried only by the tag.
   A song's playback bar stays on screen. Tab hides it, or brings it back.
 - A waveform under the cover shows where you are in the song, fine enough to find a short sound in a quiet
   recording. Click it to go somewhere else. If you'd rather
-  see the song's frequencies, choose Spectrogram under Show audio as in Settings > Playback.
+  see the song's frequencies, choose Colored waveform or Spectrogram under Show audio as in Settings > Playback.
+  Colors go from red for low tones to violet for high ones. With None, there's only the cover.
 - Audiobooks, podcasts and albums in a single file have their chapters in the bar and the Playback menu.
   The title of the one that's playing is under the waveform.
   That includes cue sheets and Ogg files made of several songs. Podcast chapters that come with a picture

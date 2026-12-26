@@ -16,7 +16,6 @@ const FINEST: u64 = 256;
 #[cfg(feature = "ffprobe")]
 const HOP: u64 = 1024;
 /// The lowest and the highest frequency shown.
-#[cfg(feature = "ffprobe")]
 const RANGE: (f32, f32) = (50.0, 20_000.0);
 /// What's so much quieter than the loudest isn't shown.
 const DEPTH: f32 = 75.0;
@@ -69,6 +68,72 @@ impl Spectrogram {
             height: BANDS,
             rgba,
         }
+    }
+
+    /// How high the song sounds in each of `count` equal parts, from 0 for a deep bass to 1 for a hiss
+    /// (task #301). It's the middle of what's heard, weighed by loudness, and high tones count for more,
+    /// as they do for people. Neighbours are averaged, or it would flicker like a barcode. What hasn't
+    /// been read yet has the last one's.
+    pub fn heights(&self, total: u64, count: usize) -> Vec<f32> {
+        /// The lowest and the highest that have a color of their own.
+        const SHOWN: (f32, f32) = (110.0, 2600.0);
+        /// It makes up for a band being the strongest tone in it, not all of them: with this the colors are
+        /// those of the pictures the owner chose from.
+        const TILT: f32 = 1.12;
+        /// Of the whole width, one standard deviation.
+        const BLUR: f32 = 0.0035;
+        let (low, high) = (RANGE.0.log2(), RANGE.1.log2());
+        let pitch = |band: usize| low + (high - low) * (band as f32 + 0.5) / BANDS as f32;
+        let weights: Vec<(f32, f32)> = (0..BANDS)
+            .map(|band| {
+                (
+                    pitch(band),
+                    2f32.powf((pitch(band) - 1000f32.log2()) * TILT),
+                )
+            })
+            .collect();
+        let powers: Vec<f32> = (0..=255_u8)
+            .map(|l| {
+                if l == 0 {
+                    0.0
+                } else {
+                    10f32.powf(f32::from(l) * STEP / 10.0)
+                }
+            })
+            .collect();
+        // For each column its loudness, and that times its pitch.
+        let sums: Vec<[f32; 2]> = self
+            .levels
+            .chunks_exact(BANDS)
+            .map(|column| {
+                let bands = column.iter().zip(&weights);
+                bands.fold([0.0; 2], |[all, high], (&level, (pitch, weight))| {
+                    let power = powers[usize::from(level)] * weight;
+                    [all + power, high + power * pitch]
+                })
+            })
+            .collect();
+        let columns = (total as f32 / self.per_column.max(1) as f32).max(sums.len() as f32);
+        let blur = (BLUR * columns).max(0.3);
+        let mut last = 0.5;
+        (0..count)
+            .map(|i| {
+                let middle = (i as f32 + 0.5) / count as f32 * columns - 0.5;
+                let from = (middle - 3.0 * blur).ceil().max(0.0) as usize;
+                let to = ((middle + 3.0 * blur) as usize + 1).min(sums.len());
+                let mut near = [0.0f32; 2];
+                for (c, sum) in sums.iter().enumerate().take(to).skip(from) {
+                    let away = (c as f32 - middle) / blur;
+                    let share = (-0.5 * away * away).exp();
+                    near = [near[0] + sum[0] * share, near[1] + sum[1] * share];
+                }
+                if near[0] > 0.0 {
+                    let (low, high) = (SHOWN.0.log2(), SHOWN.1.log2());
+                    last = ((near[1] / near[0] - low) / (high - low)).clamp(0.0, 1.0);
+                }
+                last
+            })
+            .collect()
     }
 
     /// The mean of those columns that share a pixel, when `all` of them would need more than `width`.
@@ -268,6 +333,21 @@ fn level(power: f32) -> u8 {
     (240.0 + db / STEP).clamp(0.0, 255.0) as u8
 }
 
+/// The color for how high a song sounds, from [`Spectrogram::heights`]: red over yellow, green and blue to
+/// violet, darker on a light background.
+pub fn height_color(height: f32, dark: bool) -> [u8; 3] {
+    const DARK: [u32; 6] = [0xFF4A2E, 0xFF9D2E, 0xF4E04D, 0x5FD38A, 0x4AA8FF, 0x9A7BFF];
+    const LIGHT: [u32; 6] = [0xD62F12, 0xD97706, 0xA48A00, 0x1F9D57, 0x1F78D1, 0x6D48D6];
+    let stops = if dark { DARK } else { LIGHT };
+    let at = height.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (at as usize).min(stops.len() - 2);
+    let light = |color: u32, shift: u32| ((color >> shift & 0xFF) as f32 / 255.0).powf(2.2);
+    [16, 8, 0].map(|shift| {
+        let (a, b) = (light(stops[i], shift), light(stops[i + 1], shift));
+        ((a + (b - a) * (at - i as f32)).powf(1.0 / 2.2) * 255.0).round() as u8
+    })
+}
+
 #[cfg(all(test, feature = "ffprobe"))]
 mod tests {
     use super::*;
@@ -392,6 +472,39 @@ mod tests {
                 assert!(seen[x].unwrap().abs_diff(same) <= 1, "at {x}");
             }
         }
+    }
+
+    #[test]
+    fn high_tones_and_low_ones_have_their_colors() {
+        // Ten seconds of bass, ten of a middle tone and ten of a high one, the bass much louder.
+        let hertz = |t: f32| [80.0, 520.0, 3000.0][(t / 10.0) as usize % 3];
+        let mut song = tone(44_100, 30.0, hertz);
+        let third = song.len() / 3;
+        song[third..].iter_mut().for_each(|s| *s *= 0.1);
+        let total = song.len() as u64 / 2;
+        let s = make(44_100, &song, 8192);
+        let heights = s.heights(total, 300);
+        assert_eq!(heights.len(), 300);
+        for (range, want) in [(5..95, 0.0), (105..195, 0.49), (205..295, 1.0)] {
+            assert!(heights[range].iter().all(|h| (h - want).abs() < 0.06));
+        }
+        // With only the beginning read, it's the same there, and goes on in the last color.
+        let early = make(44_100, &song[..third + third / 2], 8192).heights(total, 300);
+        for i in (5..95).chain(105..140) {
+            assert!((early[i] - heights[i]).abs() < 0.06, "at {i}");
+        }
+        assert_eq!(early[160], early[299]);
+        // Silence, and nothing at all.
+        assert_eq!(
+            make(44_100, &[0.0; 88_200], 8192).heights(44_100, 4),
+            [0.5; 4]
+        );
+        assert!(make(44_100, &[], 8192).heights(44_100, 0).is_empty());
+
+        assert_eq!(height_color(0.0, true), [0xFF, 0x4A, 0x2E]);
+        assert_eq!(height_color(1.0, false), [0x6D, 0x48, 0xD6]);
+        assert_eq!(height_color(0.4, true), [0xF4, 0xE0, 0x4D]);
+        assert_eq!(height_color(f32::NAN, true).len(), 3);
     }
 
     #[test]

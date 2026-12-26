@@ -27,17 +27,21 @@ pub struct WaveformFrame {
     pub title_bottom: f32,
     /// The cover reaches under it, so it needs a panel to be seen.
     pub over_cover: bool,
+    /// It's drawn in the [`waveform_colors`](AppCore::waveform_colors).
+    pub colored: bool,
 }
 
 impl AppCore {
     /// Read the song on screen once the deck is still, and stop when it's gone.
     pub(crate) fn tick_waveform(&mut self, now: Instant, blazing: bool) -> Option<Instant> {
-        let here = self.displayed_item.filter(|&i| self.item_is_audio(i));
+        let wanted = self.settings.sound_picture;
+        let here = self.displayed_item;
+        let here = here.filter(|&i| wanted != SoundPicture::None && self.item_is_audio(i));
         if here.is_none() && !self.waveform.is_working() && self.waveform_drawn.is_none() {
             return None;
         }
         let song = here.map(|i| (self.content_gen, i));
-        let spectrogram = self.settings.sound_picture == SoundPicture::Spectrogram;
+        let spectrogram = wanted.needs_frequencies();
         self.waveform.leave(song, spectrogram);
         // A zoom or another window size moves it.
         let news = self.waveform.collect();
@@ -93,6 +97,9 @@ impl AppCore {
 
     /// Where the waveform goes, when there is one.
     pub fn waveform_frame(&self) -> Option<WaveformFrame> {
+        if self.settings.sound_picture == SoundPicture::None {
+            return None;
+        }
         self.waveform
             .wave((self.content_gen, self.displayed_item?))?;
         let scale = self.viewport.scale_factor.max(0.1);
@@ -108,6 +115,7 @@ impl AppCore {
             bottom: h - y - height,
             title_bottom: (h - y - height - REACH - TITLE_GAP - TITLE).max(BAR),
             over_cover: self.song_card().is_none() && (cover.y + cover.h) / scale > y - 1.0,
+            colored: self.settings.sound_picture == SoundPicture::ColoredWaveform,
         })
     }
 
@@ -229,6 +237,23 @@ impl AppCore {
         crate::waveform::heights(&wave.form.bars(count, wave.total))
     }
 
+    /// The colors of the colored waveform from left to right, evenly spread. None if it isn't wanted.
+    pub fn waveform_colors(&self, dark: bool) -> Vec<[u8; 3]> {
+        /// More than anyone can tell apart. In between, shells blend them.
+        const COUNT: usize = 256;
+        if self.settings.sound_picture != SoundPicture::ColoredWaveform {
+            return Vec::new();
+        }
+        let song = self.displayed_item.map(|i| (self.content_gen, i));
+        let Some(wave) = song.and_then(|song| self.waveform.wave(song)) else {
+            return Vec::new();
+        };
+        let heights = wave.spectrogram.as_ref();
+        let heights = heights.map(|s| s.heights(wave.total, COUNT));
+        let color = |h| crate::spectrogram::height_color(h, dark);
+        heights.unwrap_or_default().into_iter().map(color).collect()
+    }
+
     fn waveform_pixels(&self) -> Option<usize> {
         let width = self.waveform_frame()?.width;
         Some((width * self.viewport.scale_factor.max(0.1)).round() as usize)
@@ -275,6 +300,28 @@ mod tests {
         (on, dir, core)
     }
 
+    /// Someone who wants none has none, and the song isn't read for it.
+    #[test]
+    fn none_is_none() {
+        let (_on, _dir, mut core) = song();
+        core.settings.sound_picture = SoundPicture::None;
+        for _ in 0..20 {
+            let now = core.now + SETTLED * 2;
+            assert_eq!(core.tick_waveform(now, false), None);
+        }
+        assert!(!core.waveform.is_working() && core.waveform_frame().is_none());
+        // Chosen while there was one, it goes.
+        core.settings.sound_picture = SoundPicture::Waveform;
+        let now = core.now + SETTLED;
+        read(&mut core, now, false);
+        assert!(core.waveform_frame().is_some());
+        core.settings.sound_picture = SoundPicture::None;
+        core.effects.clear();
+        core.tick_waveform(now, false);
+        let told = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        assert!(core.waveform_frame().is_none() && core.effects.iter().any(told));
+    }
+
     /// Wait until it has been read.
     fn read(core: &mut AppCore, now: Instant, spectrogram: bool) {
         for _ in 0..500 {
@@ -316,8 +363,16 @@ mod tests {
         let picture = picture();
         assert!(key > 0 && picture.width > 100, "{}", picture.width);
         assert!(core.waveform_frame().unwrap().height > 64.0);
+        // Nor for the colors, which need the same.
+        core.settings.sound_picture = SoundPicture::ColoredWaveform;
+        core.tick_waveform(now + SETTLED, false);
+        assert!(core.waveform_frame().unwrap().colored && core.spectrogram().is_none());
+        assert_eq!(core.waveform_colors(true).len(), 256);
+        assert_ne!(core.waveform_colors(true), core.waveform_colors(false));
+        assert_eq!(core.waveform_columns(), bars);
         core.settings.sound_picture = SoundPicture::Waveform;
         assert!(core.spectrogram().is_none() && core.waveform_columns() == bars);
+        assert!(core.waveform_colors(true).is_empty());
         core.tick_waveform(now + SETTLED, false);
 
         // The shell hears of every change, once.

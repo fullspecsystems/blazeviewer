@@ -3123,6 +3123,7 @@ impl AppCoreHandle {
             bottom: frame.map_or(0.0, |f| f.bottom),
             title_bottom: frame.map_or(0.0, |f| f.title_bottom),
             over_cover: frame.is_some_and(|f| f.over_cover),
+            colored: frame.is_some_and(|f| f.colored),
         }
     }
 
@@ -3133,6 +3134,11 @@ impl AppCoreHandle {
 
     fn waveform_columns(&self) -> Vec<f32> {
         self.core.waveform_columns().concat()
+    }
+
+    /// Red, green and blue of each.
+    fn waveform_colors(&self, dark: bool) -> Vec<u8> {
+        self.core.waveform_colors(dark).concat()
     }
 
     fn waveform_key(&self) -> u64 {
@@ -4841,6 +4847,8 @@ fn fold_settings_form(
     s.movie_night_mode = form.movie_night_mode;
     s.sound_picture = match form.sound_picture {
         1 => SoundPicture::Spectrogram,
+        2 => SoundPicture::ColoredWaveform,
+        3 => SoundPicture::None,
         _ => SoundPicture::Waveform,
     };
     s.continuous_episodes = form.continuous_episodes;
@@ -6517,6 +6525,7 @@ mod ffi {
         // The same for the title of what's playing.
         title_bottom: f32,
         over_cover: bool,
+        colored: bool,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -7078,6 +7087,7 @@ mod ffi {
         // hasn't been read yet. The key is another number whenever they're others.
         fn waveform_columns(&self) -> Vec<f32>;
         fn waveform_key(&self) -> u64;
+        fn waveform_colors(&self, dark: bool) -> Vec<u8>;
         // Another number whenever the picture is another one, and 0 for a waveform.
         fn spectrogram_key(&self) -> u64;
         // Red, green, blue and alpha, `spectrogram_rows` of them from the top.
@@ -8485,10 +8495,12 @@ mod tests {
         let audio = h.settings_form();
         assert!(audio.movie_night_mode);
         assert!(fold_settings_form(&Default::default(), &audio, audio.refresh_hz).movie_night_mode);
-        h.core.settings.sound_picture = blaze_app_core::settings::SoundPicture::Spectrogram;
-        let form = h.settings_form();
-        let folded = fold_settings_form(&Default::default(), &form, form.refresh_hz);
-        assert_eq!(folded.sound_picture, h.core.settings.sound_picture);
+        for (shown, _) in blaze_app_core::settings::SoundPicture::ALL {
+            h.core.settings.sound_picture = shown;
+            let form = h.settings_form();
+            let folded = fold_settings_form(&Default::default(), &form, form.refresh_hz);
+            assert_eq!(folded.sound_picture, shown);
+        }
         assert!(!h.settings_form().continuous_episodes);
         assert!(!h.settings_form().slideshow_motion);
         h.core.settings.slideshow_motion = true;

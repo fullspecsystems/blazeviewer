@@ -257,6 +257,7 @@ final class CoreModel {
     /// Under the cover of a song, once it has been read.
     private(set) var waveform: Waveform?
     @ObservationIgnored private var waveformColumns = WaveformColumns()
+    @ObservationIgnored private var waveformColors: WaveformColors?
     @ObservationIgnored private var spectrogram: Spectrogram?
     private(set) var infoLineAlign = 2
 
@@ -3008,8 +3009,11 @@ final class CoreModel {
         if waveKey != waveformColumns.key {
             waveformColumns = WaveformColumns(key: waveKey, core.waveform_columns())
         }
+        if waveFrame.colored, waveKey != waveformColors?.key {
+            waveformColors = WaveformColors(key: waveKey) { core.waveform_colors($0) }
+        }
         let wave = waveFrame.valid ? Waveform(
-            columns: waveformColumns, spectrogram: spectrogram, marks: Array(core.waveform_marks()),
+            columns: waveformColumns, colors: waveFrame.colored ? waveformColors : nil, spectrogram: spectrogram, marks: Array(core.waveform_marks()),
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
             bottom: CGFloat(waveFrame.bottom),
             title: PlayingTitle(core.playing_title().map { $0.as_str().toString() }),

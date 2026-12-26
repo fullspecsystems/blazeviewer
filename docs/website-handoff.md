@@ -58,7 +58,10 @@ The largest news of the next release. It needs a guide of its own.
   button, the played part of the waveform, and a film's picture from that moment instead of its poster. Space and the arrow keys
   still go on to the next item. **P** or the Play button goes on from there, and only then does Space pause it. Films in archives,
   in a photo library and on discs still show their poster.
-- **Settings ▸ Playback ▸ Show audio as:** Waveform (default) or Spectrogram, never both.
+- **Settings ▸ Playback ▸ Show audio as:** Waveform (default), Colored waveform, Spectrogram or None. A colored waveform has the
+  same shape, and its color says how high the music sounds there: red for a deep bass, over orange, yellow, green and blue to
+  violet. So a chorus, a break or a change of speaker can be seen. What was already played is dimmed. With None, only the cover
+  or card is there, and Blaze doesn't read the whole file for a picture. (Colors on Windows and Linux come with Ember's part.)
 - **The current title:** in a file with several chapters or tracks, the one that's playing is named under the waveform, with its
   place: "3 of 9  Street Lamps Blur Into a Line". It follows the knob while you drag, and stays while it's paused. Chapters
   without a title show none.

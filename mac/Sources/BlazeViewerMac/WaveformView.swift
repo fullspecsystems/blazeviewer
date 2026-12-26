@@ -54,8 +54,31 @@ struct PlayingTitle: Equatable {
     }
 }
 
+/// How high the song sounds, as colors from left to right.
+struct WaveformColors: Equatable {
+    let key: UInt64
+    let dark: Gradient
+    let light: Gradient
+
+    init(key: UInt64, _ colors: (Bool) -> RustVec<UInt8>) {
+        let gradient = { (said: RustVec<UInt8>) in
+            let all = Array(said)
+            return Gradient(
+                colors: stride(from: 0, to: all.count - 2, by: 3).map {
+                    Color(
+                        .sRGB, red: Double(all[$0]) / 255, green: Double(all[$0 + 1]) / 255,
+                        blue: Double(all[$0 + 2]) / 255)
+                })
+        }
+        (self.key, dark, light) = (key, gradient(colors(true)), gradient(colors(false)))
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.key == b.key }
+}
+
 struct Waveform: Equatable {
     var columns: WaveformColumns
+    var colors: WaveformColors?
     /// Instead of those, if that's what the person chose.
     var spectrogram: Spectrogram?
     /// Where chapters begin, from 0 to 1.
@@ -71,9 +94,10 @@ struct Waveform: Equatable {
     func points(_ played: Double) -> CGFloat { (CGFloat(played) * size.width * 2).rounded() / 2 }
 
     init(
-        columns: WaveformColumns, spectrogram: Spectrogram?, marks: [Float], size: CGSize, bottom: CGFloat, title: PlayingTitle?, titleBottom: CGFloat, overCover: Bool
+        columns: WaveformColumns, colors: WaveformColors?, spectrogram: Spectrogram?, marks: [Float], size: CGSize, bottom: CGFloat, title: PlayingTitle?, titleBottom: CGFloat, overCover: Bool
     ) {
         self.columns = columns
+        self.colors = colors
         self.spectrogram = spectrogram
         self.marks = marks
         self.size = size
@@ -107,21 +131,37 @@ struct Spectrogram: Equatable {
     static func == (a: Self, b: Self) -> Bool { a.key == b.key }
 }
 
-/// The song's outline in one color. Its thousands of corners are only drawn when the song or the place
+/// The song's outline in one color, or in its own. Its thousands of corners are only drawn when the song or the place
 /// changes, not when it plays.
 private struct WaveformShape: View, Equatable {
+    @Environment(\.colorScheme) private var scheme
     let columns: WaveformColumns
+    var colors: WaveformColors?
     let size: CGSize
     let color: Color
     let faint: Double
     let strong: Double
 
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.columns == b.columns && a.colors == b.colors && a.size == b.size && a.color == b.color
+            && a.faint == b.faint && a.strong == b.strong
+    }
+
     var body: some View {
         Canvas { context, canvas in
             let start = CGPoint(x: 0, y: canvas.height / 2)
             let outline = { WaveformColumns.outline($0, at: start, size) }
-            context.fill(outline(columns.peaks), with: .color(color.opacity(faint)))
-            context.fill(outline(columns.levels), with: .color(color.opacity(strong)))
+            var shading = GraphicsContext.Shading.color(color)
+            if let colors {
+                shading = .linearGradient(
+                    scheme == .dark ? colors.dark : colors.light, startPoint: start,
+                    endPoint: CGPoint(x: size.width, y: start.y))
+            }
+            for (columns, opacity) in [(columns.peaks, faint), (columns.levels, strong)] {
+                var layer = context
+                layer.opacity = opacity
+                layer.fill(outline(columns), with: shading)
+            }
         }
         .frame(width: size.width)
     }
@@ -139,8 +179,11 @@ private struct WaveformProgress: View {
         ZStack(alignment: .leading) {
             if waveform.spectrogram == nil {
                 let place = min(max(played ?? 0, 0), size.width)
+                let colored = waveform.colors != nil
+                // In color, what's to come is what someone looks at, and what's over steps back.
                 shape(.accentColor, 0.45, 1).frame(width: place, alignment: .leading).clipped()
-                shape(.primary, 0.3, 0.45)
+                    .opacity(colored ? 0.38 : 1)
+                shape(.primary, colored ? 0.45 : 0.3, colored ? 1 : 0.45)
                     .frame(width: size.width - place, alignment: .trailing).clipped()
                     .offset(x: place)
             }
@@ -154,8 +197,11 @@ private struct WaveformProgress: View {
     }
 
     private func shape(_ color: Color, _ faint: Double, _ strong: Double) -> some View {
-        WaveformShape(columns: waveform.columns, size: waveform.size, color: color, faint: faint, strong: strong)
-            .equatable()
+        WaveformShape(
+            columns: waveform.columns, colors: waveform.colors, size: waveform.size, color: color, faint: faint,
+            strong: strong
+        )
+        .equatable()
     }
 }
 

@@ -61,10 +61,12 @@ struct VideoPane: View {
                 Section("Audio") {
                     Picker(selection: $soundPicture) {
                         Text("Waveform").tag(0)
+                        Text("Colored waveform").tag(2)
                         Text("Spectrogram").tag(1)
+                        Text("None").tag(3)
                     } label: {
                         Text("Show audio as")
-                        Text("A waveform shows how loud it is over time. A spectrogram shows low and high tones, too.")
+                        Text("A waveform shows how loud it is over time. Colors, or a spectrogram, show low and high tones, too.")
                     }
                 }
             }
