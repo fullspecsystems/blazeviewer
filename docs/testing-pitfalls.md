@@ -75,3 +75,6 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **`cargo check | tail` succeeds when the check fails,** since the shell reports the last command of a pipe. A second run is
   quiet too, because nothing is compiled again. Look for `error` in the output, or use `set -o pipefail`. (Hit 2026-07-14.)
 - **A test break can stay on `main` unseen:** the winit app doesn't build on a Mac, and `cargo check` without `--tests` leaves tests out.
+- **"Access is denied" on Windows for a file you've just made, and never on a Mac:** a file opened with `append(true)` may only grow there, so
+  `set_len(0)` fails. Open it with `write(true).truncate(false)` and seek. Mac and Linux tests can't show it, so wait for the Windows run
+  before anyone builds on new file code. (Hit 2026-12-26: every download failed there.)

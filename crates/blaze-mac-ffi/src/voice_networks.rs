@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use blaze_app_core::components::{Component, Kind};
 use blaze_app_core::model_files::{ModelFile, ModelSet};
 use blaze_app_core::speakers::turns::FRAMES;
 use blaze_app_core::speakers::VoiceNetworks;
@@ -14,7 +15,11 @@ use objc2_foundation::{NSData, NSError, NSString};
 
 /// pyannote's community-1, converted to Core ML by FluidInference. CC-BY-4.0, with credit to pyannote, WeSpeaker, BUT
 /// Speech@FIT and FluidInference (`THIRD-PARTY-NOTICES.md`).
-pub static MODELS: ModelSet = ModelSet {
+pub static MODELS: Component = Component {
+    id: "speakers",
+    kind: Kind::Data,
+    needs: &[],
+    set: ModelSet {
     folder: "speakers-community-1",
     address: "https://huggingface.co/FluidInference/speaker-diarization-coreml/resolve/7eab74f3463c736418d0eb10296261ae581146c9",
     files: &[
@@ -79,6 +84,7 @@ pub static MODELS: ModelSet = ModelSet {
             sha256: "f7cd5cc16e63e2d89db052a23018ecfc47a311998ed1e9e39838fbac65048688",
         },
     ],
+},
 };
 
 pub struct CoreMl(Retained<AnyObject>);

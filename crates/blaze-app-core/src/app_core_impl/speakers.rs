@@ -6,13 +6,13 @@
 //! are forgotten with the transcripts when the folder is left.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::transcription::{SoundAccess, Transcriber};
 use super::*;
-use crate::model_files::{Fetch, ModelSet};
+use crate::components::State;
 use crate::speakers::{Plda, Turn, VoiceNetworks};
 
 /// What a host needs to tell speakers apart.
@@ -20,8 +20,6 @@ pub type SpeakerEngine = (Box<dyn VoiceNetworks>, Plda);
 
 /// How often it's looked at while something is going on.
 const LOOK: Duration = Duration::from_millis(200);
-/// How long the tab says why the models didn't come.
-const SAID: Duration = Duration::from_secs(12);
 /// Longer names don't fit the panel.
 const LONGEST_NAME: usize = 40;
 
@@ -52,7 +50,20 @@ pub struct Speaker {
 struct Job {
     item: usize,
     stop: Arc<AtomicBool>,
-    result: Receiver<Result<Vec<Turn>, String>>,
+    result: Receiver<Result<Vec<Turn>, Unheard>>,
+}
+
+/// Why nobody could be told apart, and whether it's the models that don't open.
+struct Unheard {
+    why: String,
+    models: bool,
+}
+
+impl From<String> for Unheard {
+    fn from(why: String) -> Unheard {
+        let models = false;
+        Unheard { why, models }
+    }
 }
 
 impl Drop for Job {
@@ -64,11 +75,8 @@ impl Drop for Job {
 #[derive(Default)]
 pub struct Speakers {
     job: Option<Job>,
-    fetch: Option<Fetch>,
-    /// Whether the models are on the disk. `None`: nobody has looked since the tab was opened.
-    here: Option<bool>,
-    /// Why the download failed, and until when that's said.
-    trouble: Option<(String, Instant)>,
+    /// The components' version when they were last looked at.
+    models: u64,
     /// Who speaks when, by item. Without turns there's only one voice.
     heard: HashMap<usize, Vec<Turn>>,
     failed: HashSet<usize>,
@@ -94,45 +102,45 @@ impl Speakers {
 }
 
 impl AppCore {
-    /// The models, and the folder that they go to.
-    fn speaker_models(&self) -> Option<(&'static ModelSet, PathBuf)> {
-        let host = self.transcription.host.as_ref()?;
-        Some((host.speaker_models()?, host.models_dir()?))
+    /// The component with the models.
+    fn speaker_models(&self) -> Option<&'static str> {
+        self.transcription.host.as_ref()?.speaker_models()
     }
 
     pub fn speakers_offer(&self) -> SpeakersOffer {
-        let speakers = &self.transcription.speakers;
-        let Some((set, dir)) = self.speaker_models().filter(|_| self.wants_speech()) else {
+        let models = self.speaker_models().filter(|_| self.wants_speech());
+        let Some(models) = models.filter(|_| self.components.has_looked()) else {
             return SpeakersOffer::No;
         };
-        if let Some(fetch) = &speakers.fetch {
-            return SpeakersOffer::Fetching(fetch.progress());
-        }
-        match speakers.here.unwrap_or_else(|| set.is_here(&dir)) {
-            false => SpeakersOffer::Missing(set.size()),
-            true if self.settings.tell_speakers_apart => SpeakersOffer::On,
-            true => SpeakersOffer::Off,
+        match self.components.state(models) {
+            State::Fetching(part) => SpeakersOffer::Fetching(part),
+            State::Missing | State::Waiting => SpeakersOffer::Missing(self.components.size(models)),
+            State::Ready if self.settings.tell_speakers_apart => SpeakersOffer::On,
+            State::Ready => SpeakersOffer::Off,
         }
     }
 
     /// The switch in the tab's menu. Without the models it gets them, and while they come it calls that off.
     pub fn toggle_speakers(&mut self) {
+        let Some(models) = self.speaker_models() else {
+            return;
+        };
         let on = match self.speakers_offer() {
             SpeakersOffer::No => return,
             SpeakersOffer::Missing(_) => {
-                let Some((set, dir)) = self.speaker_models() else {
-                    return;
-                };
-                self.transcription.speakers.trouble = None;
-                self.transcription.speakers.fetch = Some(Fetch::start(set, dir, self.now));
+                self.components.get(models, self.now);
                 true
             }
             SpeakersOffer::Off => true,
-            SpeakersOffer::On | SpeakersOffer::Fetching(_) => false,
+            SpeakersOffer::On => false,
+            SpeakersOffer::Fetching(_) => {
+                self.components.stop(models);
+                false
+            }
         };
         let speakers = &mut self.transcription.speakers;
         if !on {
-            (speakers.fetch, speakers.job) = (None, None);
+            speakers.job = None;
         }
         speakers.failed.clear();
         speakers.version += 1;
@@ -144,23 +152,21 @@ impl AppCore {
 
     /// The line about the models, while they come or when they didn't.
     pub(super) fn speakers_status(&self) -> Option<String> {
-        let speakers = &self.transcription.speakers;
-        match &speakers.fetch {
-            Some(fetch) => {
-                let percent = (fetch.progress() * 100.0) as u32;
-                Some(format!("Downloading from Hugging Face… {percent}%"))
+        let models = self.speaker_models()?;
+        match self.components.state(models) {
+            State::Fetching(part) => {
+                let (from, percent) = (self.components.from(models), (part * 100.0) as u32);
+                Some(format!("Downloading from {from}… {percent}%"))
             }
-            None => {
-                let trouble = speakers.trouble.as_ref();
-                let trouble = trouble.filter(|(_, until)| self.now < *until);
-                trouble.map(|(why, _)| why.clone())
-            }
+            _ => self.components.trouble(models, self.now).map(Into::into),
         }
     }
 
     pub(super) fn speakers_progress(&self) -> Option<f64> {
-        let fetch = self.transcription.speakers.fetch.as_ref();
-        fetch.map(Fetch::progress)
+        match self.components.state(self.speaker_models()?) {
+            State::Fetching(part) => Some(part),
+            _ => None,
+        }
     }
 
     /// Who speaks when in this item, if that's to be shown.
@@ -222,56 +228,40 @@ impl AppCore {
         let now = self.now;
         let open = self.transcript_open();
         let models = self.speaker_models().filter(|_| open);
+        if let Some(models) = models {
+            // Those of another version, or that didn't come the last time.
+            match self.settings.tell_speakers_apart {
+                true => self.components.wait_for(models, now),
+                false => self.components.look_now(now),
+            }
+        }
+        let news = self.components.version();
         let speakers = &mut self.transcription.speakers;
-        if let Some(result) = speakers.fetch.as_mut().and_then(|f| f.poll(now)) {
-            (speakers.fetch, speakers.here) = (None, None);
-            speakers.version += 1;
-            speakers.trouble = result.err().map(|why| (why, now + SAID));
-        }
-        // The line about the transcript is back after that.
-        let said = speakers.trouble.as_ref().map(|t| t.1);
-        if said.is_some_and(|until| now >= until) {
-            speakers.trouble = None;
+        if std::mem::replace(&mut speakers.models, news) != news {
             speakers.version += 1;
         }
-        match &models {
-            None => speakers.here = None,
-            Some((set, dir)) if speakers.here.is_none() => speakers.here = Some(set.is_here(dir)),
-            Some(_) => {}
-        }
-        let said = speakers.trouble.as_ref().map(|t| t.1);
-        let fetching = speakers.fetch.is_some().then(|| now + LOOK).or(said);
         let item = self.transcription.heard_whole();
         let item = item.filter(|_| open && self.settings.tell_speakers_apart);
         let speakers = &mut self.transcription.speakers;
         if speakers.job.as_ref().map(|j| j.item) != item {
             speakers.job = None;
         }
-        let Some(item) = item.filter(|i| !speakers.heard.contains_key(i)) else {
-            return fetching;
-        };
-        if speakers.here != Some(true) || speakers.failed.contains(&item) {
-            return fetching;
-        }
+        let item =
+            item.filter(|i| !speakers.heard.contains_key(i) && !speakers.failed.contains(i))?;
+        let models = models.filter(|m| self.components.state(m) == State::Ready)?;
         if speakers.job.is_none() {
-            let (host, (set, dir)) = (self.transcription.host.clone()?, models?);
+            let host = self.transcription.host.clone()?;
+            let folder = self.components.dir(models)?;
             let film = self.film_in_memory(item);
             let fetch = self.fetches_from_icloud();
-            let job = start(
-                host,
-                set.dir(&dir),
-                Arc::clone(&self.source),
-                item,
-                film,
-                fetch,
-            );
+            let job = start(host, folder, Arc::clone(&self.source), item, film, fetch);
             self.transcription.speakers.job = Some(job);
         }
         let speakers = &mut self.transcription.speakers;
         let answer = match speakers.job.as_ref()?.result.try_recv() {
             Ok(answer) => answer,
             Err(TryRecvError::Empty) => return Some(now + LOOK),
-            Err(TryRecvError::Disconnected) => Err("it stopped".into()),
+            Err(TryRecvError::Disconnected) => Err("it stopped".to_string().into()),
         };
         speakers.job = None;
         match answer {
@@ -280,12 +270,18 @@ impl AppCore {
                 speakers.version += 1;
             }
             // The text is there all the same. Leaving the file and coming back tries it again.
-            Err(why) => {
+            Err(Unheard {
+                why,
+                models: closed,
+            }) => {
                 eprintln!("speakers: they can't be told apart: {why}");
-                speakers.failed.insert(item);
+                // Models that don't open may be damaged. Those are mended, and then it's tried again.
+                if !(closed && self.components.check(models, now)) {
+                    self.transcription.speakers.failed.insert(item);
+                }
             }
         }
-        fetching
+        None
     }
 }
 
@@ -300,7 +296,7 @@ fn start(
     let (send, result) = std::sync::mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
-    let listen = move || -> Result<Vec<Turn>, String> {
+    let listen = move || -> Result<Vec<Turn>, Unheard> {
         let how = SoundAccess {
             playing,
             fetch,
@@ -308,8 +304,10 @@ fn start(
             stop: &stopped,
         };
         let mut sound = host.sound(&source, item, how).map_err(|e| e.to_string())?;
-        let (mut networks, plda) = host.speaker_engine(Path::new(&models))?;
-        crate::speakers::listen(&mut *sound, &mut *networks, &plda, &stopped)
+        let engine = host.speaker_engine(&models);
+        let (mut networks, plda) = engine.map_err(|why| Unheard { why, models: true })?;
+        let turns = crate::speakers::listen(&mut *sound, &mut *networks, &plda, &stopped)?;
+        Ok(turns)
     };
     let spawned = std::thread::Builder::new()
         .name("blaze-speakers".into())
@@ -327,6 +325,8 @@ mod tests {
     use super::super::audio_play::tests::effects;
     use super::super::transcription::tests::{playing, until, FakeHost};
     use super::*;
+    use crate::components::tests::{component, roots};
+    use crate::components::{Components, Kind};
     use crate::model_files::tests::{models, server, set, Does};
     use crate::transcription::fake::Behaviour;
 
@@ -359,9 +359,11 @@ mod tests {
         let dir = models(name);
         let files = set(server(does).0, &["a.net/big.bin", "b.json"]);
         let own = Arc::get_mut(&mut host).unwrap();
-        own.speakers = Some((files, dir.clone()));
+        own.speakers = Some("speakers");
         own.talk = talk.to_vec();
         let (mut core, on, id) = playing(&host, 1.0);
+        let component = component("speakers", Kind::Data, files, &[]);
+        core.components = Components::new(vec![component], roots(&dir));
         core.audio_track_duration(id.0, Some(Duration::from_secs(long)));
         core.native_inspector = true;
         core.panels.open_inspector(InspectorTab::Transcript);
@@ -384,6 +386,7 @@ mod tests {
             rig.core.now = Instant::now();
             rig.core.tick_transcription();
             rig.core.tick_transcript_tab();
+            rig.core.components.tick(rig.core.now);
             rig.core.tick_speakers();
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -408,7 +411,8 @@ mod tests {
     fn the_first_time_it_gets_the_models_and_then_the_names_appear() {
         let mut rig = open("first", TALK, Does::Well);
         look(&mut rig, "the words", |c| !c.transcript_page().is_empty());
-        let size = rig.host.speakers.as_ref().unwrap().0.size();
+        let size = rig.core.components.size("speakers");
+        assert_eq!(size, 300_010);
         assert_eq!(rig.core.speakers_offer(), SpeakersOffer::Missing(size));
         assert_eq!(named(&rig.core), ["-"]);
         assert!(!rig.dir.exists(), "nobody asked");
@@ -420,7 +424,7 @@ mod tests {
         assert!(rig
             .core
             .transcript_status()
-            .starts_with("Downloading from Hugging Face… "));
+            .starts_with("Downloading from 127.0.0.1:"));
         assert!(rig.core.transcript_progress().is_some());
         look(&mut rig, "the names", |c| {
             c.transcript_speakers()[0].is_some()
@@ -485,8 +489,9 @@ mod tests {
             }
             rig.core.tick_transcription();
             let tab = rig.core.tick_transcript_tab();
+            let models = rig.core.components.tick(rig.core.now);
             let speakers = rig.core.tick_speakers();
-            wake = tab.into_iter().chain(speakers).min();
+            wake = tab.into_iter().chain(models).chain(speakers).min();
         }
         assert!(
             lines[0].as_ref().unwrap().starts_with("Downloading"),
@@ -547,8 +552,8 @@ mod tests {
         let mut rig = open("busy", TALK, Does::Status(429));
         look(&mut rig, "the words", |c| !c.transcript_page().is_empty());
         rig.core.toggle_speakers();
-        let busy = "Hugging Face is busy. Try again in a few minutes";
-        look(&mut rig, "why", |c| c.transcript_status() == busy);
+        let busy = " is busy. Try again in a few minutes";
+        look(&mut rig, "why", |c| c.transcript_status().ends_with(busy));
         assert!(matches!(
             rig.core.speakers_offer(),
             SpeakersOffer::Missing(_)
@@ -557,17 +562,36 @@ mod tests {
         assert_eq!(rig.host.listened.load(Ordering::Relaxed), 0);
         // After a while it's about the transcript again.
         look(&mut rig, "all of it", all);
-        rig.core.now += SAID;
+        rig.core.now += crate::components::SAID;
         assert_eq!(rig.core.transcript_status(), "All transcribed");
         let version = rig.core.transcription.speakers.version;
+        rig.core.components.tick(rig.core.now);
         rig.core.tick_speakers();
         assert_ne!(rig.core.transcription.speakers.version, version);
         // Called off while they come.
         rig.core.toggle_speakers();
-        assert_ne!(rig.core.transcript_status(), busy);
+        assert!(!rig.core.transcript_status().ends_with(busy));
         rig.core.toggle_speakers();
         assert!(!rig.core.settings.tell_speakers_apart);
-        assert!(rig.core.transcription.speakers.fetch.is_none());
+        let state = rig.core.components.state("speakers");
+        assert!(!matches!(state, State::Fetching(_)), "{state:?}");
+    }
+
+    #[test]
+    fn damaged_models_are_mended_and_then_the_names_appear() {
+        let mut rig = with_models("mended", TALK);
+        let file = rig.dir.join("models/voices/b.json");
+        std::fs::write(&file, [0; 10]).unwrap();
+        rig.core.transcription.speakers.forget();
+        look(&mut rig, "no names", |c| named(c) == ["-"]);
+        look(&mut rig, "names", |c| c.transcript_speakers()[0].is_some());
+        assert_ne!(std::fs::read(&file).unwrap(), [0; 10]);
+        // Damaged once more, it's left alone: something else is wrong with this disk.
+        std::fs::write(&file, [0; 10]).unwrap();
+        rig.core.transcription.speakers.forget();
+        let failed = |c: &AppCore| !c.transcription.speakers.failed.is_empty();
+        look(&mut rig, "it gives up", failed);
+        assert_eq!(rig.core.speakers_offer(), SpeakersOffer::On);
     }
 
     #[test]

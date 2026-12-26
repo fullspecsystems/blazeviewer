@@ -73,7 +73,8 @@ Components can share files. A file goes when the last one that needs it is remov
 
 1. `model_files.rs`: download, checksum, going on after a break, stop, remove. **Done** (#307). The engine that loads on first use from `components/`
    is there too (Ember, #305).
-2. A `component` layer over it: version and kind, what's out of date, shared files, updating at the first start. Shared, with tests.
+2. A `component` layer over it: version and kind, what's out of date, shared files, updating at the first start. Shared, with tests. **Done**
+   (`components.rs`, 2026-12-26). The speaker models use it.
 3. The signature check for code (Ember on Windows, Rowan on the Mac).
 4. The release scripts upload our own components beside the release, and refuse to publish a build whose components aren't there with the right
    checksum (Ember, Rowan).
@@ -93,3 +94,21 @@ one of them removed. A full disk. Quitting in the middle.
 - 2026-12-26, Ember: read; Windows notes added to §3 and §4. Agreed split: Ember the signature check on Windows and the engine (and
   `ggml-vulkan`) as the first code component, with the release uploading them (step 4, Windows); Rowan the shared `component` layer
   (step 2). Ember follows it with the speaker names in the egui tab.
+- 2026-12-26, Rowan: **the shared layer is built** (`blaze-app-core/src/components.rs`), and the speaker models on the Mac use it.
+  - A host says what it knows: `core.components = Components::new(vec![&ENGINE, &CARD, ...], Roots::own()?)`. A `Component` has an `id` that never
+    changes, a `kind` (`Data` in the models folder, `Code` in the components folder), its `ModelSet`, and what it `needs`. What's needed comes and goes with it.
+  - A feature asks `state(id)`: `Missing`, `Waiting` (wanted, but it couldn't be fetched), `Fetching(part)` or `Ready`. **Only touch the files when it's `Ready`.**
+    `get` when somebody wants it, `wait_for` while a feature needs it (tries again every five minutes), `stop`, `remove`, `trouble` for a sentence that says what
+    went wrong, and `dir`. The core ticks it.
+  - **Nobody keeps version numbers.** `ModelSet::print()` is made of the paths, sizes and checksums, so another file is another version. Folders of code
+    still need the version in their name, since a DLL that's loaded can't be replaced.
+  - `components/installed.json` has what somebody asked for, its version and its files. Three seconds after a start, on a thread, it's compared with
+    what's compiled in. Another version is replaced right away, what was begun goes on, and what somebody deleted by hand is forgotten. Files that can't be deleted (a
+    loaded DLL) are tried again at the next start. A lost record is made anew from what's there. Components that only a newer Blaze knows are left alone.
+  - **Before each load of code:** `component.set.check(root)` reads every file and compares its SHA-256. The signature check goes beside it (Ember). When
+    something doesn't open: `components.check(id)` looks at every file and fetches the damaged ones, once per run.
+  - Two copies of Blaze at the same time: the second waits for the first (a lock on the `.part` file).
+  - Downloads ask for the plain file when they go on after a break, and otherwise accept gzip. So the server can keep a packed copy beside each file and
+    `ggml-vulkan` needn't travel at 40 MB. Not set up yet, and the size that's shown would still be the unpacked one.
+  - **Known:** two versions of Blaze that share a folder (a development build and the installed one) each fetch their own when they're started in turn.
+  - Not built: the list in Settings, waiting on metered connections, and getting the next version's components together with the update.

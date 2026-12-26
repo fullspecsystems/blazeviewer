@@ -1316,6 +1316,7 @@ impl App {
             video: None,
             audio_play: None,
             transcription: Default::default(),
+            components: Default::default(),
             reading: Default::default(),
             video_seq: 0,
             // The macOS FFmpeg dual-backend fallback session (inert on the winit shell).

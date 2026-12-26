@@ -250,6 +250,12 @@ impl AppCoreHandle {
         // Transcription with macOS's own engine (task #305), where there is one.
         #[cfg(feature = "ffvideo")]
         core.set_transcriber(Some(std::sync::Arc::new(apple_speech::MacSpeech)));
+        // What this Mac may download, and keeps up to date (task #308).
+        #[cfg(feature = "ffvideo")]
+        if let Some(roots) = blaze_app_core::components::Roots::own() {
+            let known = vec![&voice_networks::MODELS];
+            core.components = blaze_app_core::components::Components::new(known, roots);
+        }
         AppCoreHandle {
             core,
             pending_clipboard: None,

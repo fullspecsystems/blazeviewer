@@ -440,6 +440,7 @@ impl AppCore {
             video: None,
             audio_play: None,
             transcription: Default::default(),
+            components: Default::default(),
             reading: Default::default(),
             movie_volume: 100,
             movie_bar: None,
@@ -2249,6 +2250,7 @@ impl AppCore {
         let parked_wake = self.tick_parked(now, blazing);
         let transcription_wake = self.tick_transcription();
         let transcript_wake = self.tick_transcript_tab();
+        let components_wake = self.components.tick(now);
         let speakers_wake = self.tick_speakers();
         let words_wake = self.tick_song_words();
         let waveform_wake = self.tick_waveform(now, blazing);
@@ -2258,6 +2260,7 @@ impl AppCore {
             parked_wake,
             transcription_wake,
             transcript_wake,
+            components_wake,
             speakers_wake,
             words_wake,
             waveform_wake,

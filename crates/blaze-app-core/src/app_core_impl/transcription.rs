@@ -15,7 +15,6 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use super::speakers::{SpeakerEngine, Speakers};
 use super::*;
-use crate::model_files::ModelSet;
 use crate::transcription::plan::{next_piece, next_piece_whole, Plan, Spans};
 use crate::transcription::store::{Key, Store, Transcript};
 use crate::transcription::{EngineError, SoundSource, SpeechEngine, Word, RATE};
@@ -34,17 +33,12 @@ pub trait Transcriber: Send + Sync {
         how: SoundAccess,
     ) -> Result<Box<dyn SoundSource>, NoSound>;
 
-    /// The files it needs to tell speakers apart (task #307). `None`: it can't.
-    fn speaker_models(&self) -> Option<&'static ModelSet> {
+    /// The component it needs to tell speakers apart (task #307), by its id. `None`: it can't.
+    fn speaker_models(&self) -> Option<&'static str> {
         None
     }
 
-    /// Where downloaded models are.
-    fn models_dir(&self) -> Option<PathBuf> {
-        crate::models_dir()
-    }
-
-    /// From the folder with those files.
+    /// From the folder with that component's files.
     fn speaker_engine(&self, _folder: &Path) -> Result<SpeakerEngine, String> {
         Err("speakers can't be told apart here".into())
     }
@@ -934,7 +928,7 @@ pub(super) mod tests {
         pub in_cloud: AtomicBool,
         pub on_its_way: AtomicBool,
         /// What it needs to tell speakers apart, and who speaks for how many seconds.
-        pub speakers: Option<(&'static ModelSet, PathBuf)>,
+        pub speakers: Option<&'static str>,
         pub talk: Vec<(Option<usize>, u64)>,
         /// How often somebody listened for that.
         pub listened: AtomicUsize,
@@ -1052,17 +1046,16 @@ pub(super) mod tests {
             Ok(Box::new(s))
         }
 
-        fn speaker_models(&self) -> Option<&'static ModelSet> {
-            self.speakers.as_ref().map(|s| s.0)
-        }
-
-        fn models_dir(&self) -> Option<PathBuf> {
-            self.speakers.as_ref().map(|s| s.1.clone())
+        fn speaker_models(&self) -> Option<&'static str> {
+            self.speakers
         }
 
         fn speaker_engine(&self, folder: &Path) -> Result<SpeakerEngine, String> {
             use crate::speakers::tests::{plda, FakeNetworks};
-            assert!(folder.join("b.json").exists());
+            let file = std::fs::read(folder.join("b.json")).unwrap();
+            if file.iter().all(|b| *b == 0) {
+                return Err("damaged".into());
+            }
             self.listened.fetch_add(1, Ordering::Relaxed);
             Ok((Box::new(FakeNetworks::default()), plda()))
         }

@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use blaze_app_core::app_core_impl::speakers::SpeakerEngine;
 use blaze_app_core::app_core_impl::transcription::{NoSound, SoundAccess, Transcriber};
-use blaze_app_core::model_files::ModelSet;
 use blaze_app_core::speakers::Plda;
 use blaze_app_core::transcription::{EngineError, SoundSource, SpeechEngine, Word};
 use blaze_source::ItemSource;
@@ -62,8 +61,8 @@ impl Transcriber for MacSpeech {
         )?)
     }
 
-    fn speaker_models(&self) -> Option<&'static ModelSet> {
-        Some(&crate::voice_networks::MODELS)
+    fn speaker_models(&self) -> Option<&'static str> {
+        Some(crate::voice_networks::MODELS.id)
     }
 
     fn speaker_engine(&self, folder: &Path) -> Result<SpeakerEngine, String> {

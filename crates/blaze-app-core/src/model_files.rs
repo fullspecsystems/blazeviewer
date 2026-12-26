@@ -52,6 +52,37 @@ impl ModelSet {
         }
     }
 
+    /// Which version this is: another one with any other file, size or checksum.
+    pub fn print(&self) -> String {
+        let mut sum = Sha256::new();
+        for file in self.files {
+            sum.update(format!(
+                "{}/{} {} {}\n",
+                self.folder, file.path, file.size, file.sha256
+            ));
+        }
+        hex(sum)[..16].to_string()
+    }
+
+    /// Where it's from, for people.
+    pub fn from(&self) -> &'static str {
+        let host = self.address.split("://").nth(1).unwrap_or(self.address);
+        match host.split('/').next().unwrap_or(host) {
+            "huggingface.co" => "Hugging Face",
+            host => host,
+        }
+    }
+
+    /// Read all of it, and say what's wrong with the first file that isn't right. For code, before each load.
+    pub fn check(&self, root: &Path) -> Result<(), String> {
+        let dir = self.dir(root);
+        let go = AtomicBool::new(false);
+        match (self.files.iter()).find(|f| !f.is_right(&dir.join(f.path), &go)) {
+            Some(file) => Err(format!("{} is damaged or missing", file.path)),
+            None => Ok(()),
+        }
+    }
+
     /// Whether all of it is there. The checksums were right when it was downloaded.
     pub fn is_here(&self, models: &Path) -> bool {
         let dir = self.dir(models);
@@ -85,7 +116,32 @@ fn size_of(path: &Path) -> Option<u64> {
     file.is_file().then_some(file.len())
 }
 
-fn part(path: &Path) -> PathBuf {
+fn hex(sum: Sha256) -> String {
+    sum.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl ModelFile {
+    /// Whether this file is exactly that.
+    fn is_right(&self, path: &Path, stop: &AtomicBool) -> bool {
+        if size_of(path) != Some(self.size) {
+            return false;
+        }
+        let Ok(mut file) = File::open(path) else {
+            return false;
+        };
+        let (mut sum, mut some) = (Sha256::new(), vec![0; 1 << 20]);
+        while !stop.load(Ordering::Relaxed) {
+            match file.read(&mut some) {
+                Ok(0) => return hex(sum) == self.sha256,
+                Ok(n) => sum.update(&some[..n]),
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+}
+
+pub(crate) fn part(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".part");
     name.into()
@@ -109,6 +165,18 @@ impl Drop for Fetch {
 
 impl Fetch {
     pub fn start(set: &'static ModelSet, models: PathBuf, now: Instant) -> Fetch {
+        Fetch::start_with(set, models, now, |get, _| get())
+    }
+
+    /// `around` runs on the download's thread, and downloads by calling what it's given. It's also told when it's stopped.
+    pub(crate) fn start_with(
+        set: &'static ModelSet,
+        models: PathBuf,
+        now: Instant,
+        around: impl FnOnce(&mut dyn FnMut() -> Result<(), String>, &AtomicBool) -> Result<(), String>
+            + Send
+            + 'static,
+    ) -> Fetch {
         let (send, result) = std::sync::mpsc::channel();
         let (done, stop) = (
             Arc::new(AtomicU64::new(0)),
@@ -118,7 +186,8 @@ impl Fetch {
         let spawned = std::thread::Builder::new()
             .name("blaze-model-files".into())
             .spawn(move || {
-                let _ = send.send(get_all(set, &models, &counted, &stopped));
+                let mut get = || get_all(set, &models, &counted, &stopped);
+                let _ = send.send(around(&mut get, &stopped));
             });
         if let Err(e) = spawned {
             eprintln!("models: no thread for the download: {e}");
@@ -152,14 +221,41 @@ impl Fetch {
             return None;
         }
         self.stop.store(true, Ordering::Relaxed);
-        Some(Err(NOT_REACHED.into()))
+        Some(Err(not_reached(self.set.from())))
     }
 }
 
 const STOPPED: &str = "The download stopped";
-const NOT_REACHED: &str = "Can't reach Hugging Face. Check your internet connection";
-const BUSY: &str = "Hugging Face is busy. Try again in a few minutes";
 const DAMAGED: &str = "The download was damaged. Try again";
+
+fn not_reached(from: &str) -> String {
+    format!("Can't reach {from}. Check your internet connection")
+}
+
+/// Opens the file that's downloaded to. When another Blaze is at it, this one waits until that's done: true.
+fn begin(part: &Path, stop: &AtomicBool, arrived: &dyn Fn(u64)) -> std::io::Result<(File, bool)> {
+    let mut waited = false;
+    loop {
+        // Not for appending: Windows doesn't let such a file be emptied.
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(part)?;
+        // Some disks know nothing of locks, and then it's as if there were no other Blaze.
+        if !matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)) {
+            return Ok((file, waited));
+        }
+        drop(file);
+        waited = true;
+        arrived(size_of(part).unwrap_or(0));
+        std::thread::sleep(Duration::from_millis(200));
+        if stop.load(Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+    }
+}
 
 fn get_all(
     set: &ModelSet,
@@ -181,9 +277,9 @@ fn get_all(
     let mut before = 0;
     for file in set.files {
         let path = dir.join(file.path);
-        if size_of(&path) != Some(file.size) {
-            let address = format!("{}/{}", set.address, file.path);
-            get(&web, &address, file, &path, &|n| {
+        // One with the right size may be damaged, or from another version.
+        if !file.is_right(&path, stop) {
+            get(&web, set, file, &path, stop, &|n| {
                 done.store(before + n, Ordering::Relaxed);
             })
             .map_err(|why| match stop.load(Ordering::Relaxed) {
@@ -199,24 +295,27 @@ fn get_all(
 
 fn get(
     web: &ureq::Agent,
-    address: &str,
+    set: &ModelSet,
     file: &ModelFile,
     path: &Path,
+    stop: &AtomicBool,
     arrived: &dyn Fn(u64),
 ) -> Result<(), String> {
-    let disk = |e: std::io::Error| format!("The model can't be saved: {e}");
+    let address = format!("{}/{}", set.address, file.path);
+    let from_where = set.from();
+    let disk = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::StorageFull => "There isn't enough space on the disk".to_string(),
+        _ => format!("The download can't be saved: {e}"),
+    };
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(disk)?;
     }
     let part = part(path);
-    // Not for appending: Windows doesn't let such a file be emptied.
-    let mut to = File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&part)
-        .map_err(disk)?;
+    let (mut to, waited) = begin(&part, stop, arrived).map_err(disk)?;
+    if waited && file.is_right(path, stop) {
+        drop(to);
+        return fs::remove_file(&part).map_err(disk);
+    }
     // What's there from the last time counts, unless it can't be right.
     let mut sum = Sha256::new();
     let mut have = to.metadata().map_err(disk)?.len();
@@ -231,13 +330,15 @@ fn get(
         arrived(have);
     }
     if have < file.size {
-        let mut ask = web.get(address);
+        let mut ask = web.get(&address);
         if have > 0 {
+            // The rest of the file, not of a packed one.
             ask = ask.header("Range", format!("bytes={have}-"));
+            ask = ask.header("Accept-Encoding", "identity");
         }
         let mut answer = ask.call().map_err(|e| {
             eprintln!("models: {address}: {e}");
-            NOT_REACHED.to_string()
+            not_reached(from_where)
         })?;
         match answer.status().as_u16() {
             206 if have > 0 => {}
@@ -246,19 +347,22 @@ fn get(
                 empty(&mut to)?;
                 (sum, have) = (Sha256::new(), 0);
             }
-            429 | 502 | 503 | 504 => return Err(BUSY.into()),
+            429 | 502 | 503 | 504 => {
+                let busy = format!("{from_where} is busy. Try again in a few minutes");
+                return Err(busy);
+            }
             status => {
                 return Err(format!(
-                    "Hugging Face didn't send the model (error {status})"
+                    "{from_where} didn't send the download (error {status})"
                 ))
             }
         }
         let mut from = answer.body_mut().as_reader();
         let mut some = vec![0; 1 << 16];
         while have < file.size {
-            let n = from.read(&mut some).map_err(|_| NOT_REACHED.to_string())?;
+            let n = from.read(&mut some).unwrap_or(0);
             if n == 0 {
-                return Err(NOT_REACHED.into()); // it broke off, and goes on from here the next time
+                return Err(not_reached(from_where)); // it broke off, and goes on from here the next time
             }
             to.write_all(&some[..n]).map_err(disk)?;
             sum.update(&some[..n]);
@@ -268,8 +372,7 @@ fn get(
     }
     to.sync_all().map_err(disk)?;
     drop(to);
-    let sum: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if have != file.size || sum != file.sha256 {
+    if have != file.size || hex(sum) != file.sha256 {
         fs::remove_file(&part).map_err(disk)?;
         return Err(DAMAGED.into());
     }
@@ -284,6 +387,13 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     const BIG: usize = 300_000;
+
+    /// `why`, said about the little server.
+    fn about(why: &str, set: &ModelSet) -> String {
+        why.replace("{}", set.from())
+    }
+    const NOT_REACHED: &str = "Can't reach {}. Check your internet connection";
+    const BUSY: &str = "{} is busy. Try again in a few minutes";
 
     fn content(path: &str) -> Vec<u8> {
         let long = if path.contains("big") { BIG } else { 10 };
@@ -460,7 +570,7 @@ pub(crate) mod tests {
             let set = set(address, &["big.bin"]);
             let dir = models("broken");
             if does == Does::BreaksOff {
-                assert_eq!(wait(set, &dir).unwrap_err(), NOT_REACHED);
+                assert_eq!(wait(set, &dir).unwrap_err(), about(NOT_REACHED, set));
             } else {
                 // This one doesn't know how to go on, so it's all of it once more.
                 fs::create_dir_all(dir.join("voices")).unwrap();
@@ -488,13 +598,14 @@ pub(crate) mod tests {
             (Does::Status(429), BUSY, &["voices/big.bin.part"][..]),
             (
                 Does::Status(404),
-                "Hugging Face didn't send the model (error 404)",
+                "{} didn't send the download (error 404)",
                 &["voices/big.bin.part"],
             ),
         ] {
             let (address, _) = server(does);
             let dir = models("wrong");
-            assert_eq!(wait(set(address, &["big.bin"]), &dir).unwrap_err(), why);
+            let set = set(address, &["big.bin"]);
+            assert_eq!(wait(set, &dir).unwrap_err(), about(why, set));
             assert_eq!(there(&dir), left, "{why}");
             let _ = fs::remove_dir_all(&dir);
         }
@@ -512,6 +623,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// Two copies of Blaze want the same thing at the same time.
+    #[test]
+    fn a_second_blaze_waits_for_the_first() {
+        let (address, asked) = server(Does::Well);
+        let (set, dir) = (set(address, &["big.bin"]), models("two"));
+        fs::create_dir_all(dir.join("voices")).unwrap();
+        let path = dir.join("voices/big.bin");
+        let (first, waited) = begin(&part(&path), &AtomicBool::new(false), &|_| ()).unwrap();
+        assert!(!waited);
+        let mut second = Fetch::start(set, dir.clone(), Instant::now());
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(second.poll(Instant::now()), None);
+        assert_eq!(asked.lock().unwrap().len(), 0, "it leaves the file alone");
+        // The first one is done.
+        fs::write(&path, content("big.bin")).unwrap();
+        fs::remove_file(part(&path)).unwrap();
+        drop(first);
+        let end = Instant::now() + Duration::from_secs(20);
+        let result = loop {
+            if let Some(result) = second.poll(Instant::now()) {
+                break result;
+            }
+            assert!(Instant::now() < end, "it never ended");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert_eq!(result, Ok(()));
+        assert_eq!(there(&dir), ["voices/big.bin"]);
+        assert_eq!(asked.lock().unwrap().len(), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn it_can_be_stopped_and_doesnt_wait_forever() {
         let (address, _) = server(Does::Sleeps);
@@ -520,7 +662,7 @@ pub(crate) mod tests {
         let mut fetch = Fetch::start(set, dir.clone(), start);
         assert_eq!(fetch.poll(start + SILENCE / 2), None);
         let late = fetch.poll(start + SILENCE);
-        assert_eq!(late, Some(Err(NOT_REACHED.to_string())));
+        assert_eq!(late, Some(Err(about(NOT_REACHED, set))));
         // The thread has heard of it, long before the server says anything.
         let end = Instant::now() + Duration::from_secs(3);
         while Arc::strong_count(&fetch.stop) > 1 {
