@@ -567,3 +567,17 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   in 0.3 s and a 29 s piece in 0.86 s. **Policy** (`transcribe.rs`, `wants_gpu`): the graphics card for Whisper files over 400 MB
   (Turbo, medium, large), the CPU for Parakeet and the small Whispers, which are quick there and would only start late on the card.
 - The two earlier sets of app timings today overlapped CI builds and are superseded by these.
+
+### Ember · 2026-12-26 · how the graphics-card part ships (JD's decision)
+
+- **JD, 2026-12-26:** "I don't think we can ship transcription without GPU support", and, of the choices, the graphics-card part
+  **downloads with a GPU model**. Installs carry only the CPU engine: **+3.8 MB** deflated (whisper, parakeet, ggml and its nine CPU
+  variants). `ggml-vulkan.dll` (12.4 MB deflated) comes when someone downloads Whisper Turbo (or another model that wants the card).
+- **How, planned:** the DLL is built with the release (same whisper.cpp commit as the app, so the ABI matches), signed with our
+  certificate like the app's DLLs, and hosted on `downloads.blazeviewer.app` beside the release, named for its version and arch
+  (`ggml-vulkan-1.9.6-x64.dll`). The app carries its SHA-256; after download it checks that and the signature, keeps it in the local
+  data folder beside the models, and loads it with `ggml_backend_load` before opening a GPU model. Remove takes it away with the last
+  model that wants it. Without it, or without a Vulkan driver, GPU models run on the CPU and the list says that they need a graphics
+  card to keep up. The download machinery is Rowan's shared `model_files.rs`.
+- The release script stages `ggml-vulkan.dll` today when present; it must leave it out of the package and upload it beside it instead.
+
