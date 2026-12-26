@@ -2568,7 +2568,9 @@ fn song_card(
     content: egui::Rect,
     song: &SongPanel,
 ) {
-    const WIDTH: f32 = 440.0;
+    // Room for the longest Format row with its bit rate (#304): "Monkey's Audio, 1,012 kbps, 44.1 kHz,
+    // 16-bit, stereo".
+    const WIDTH: f32 = 460.0;
     const PAD: f32 = 20.0;
     const ICON: f32 = 68.0;
     const LABEL_W: f32 = 84.0;
