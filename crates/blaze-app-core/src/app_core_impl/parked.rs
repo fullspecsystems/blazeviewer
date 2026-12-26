@@ -137,6 +137,27 @@ mod tests {
         core.tick_parked(now, false)
     }
 
+    /// It's often on screen before its tags have been read.
+    #[test]
+    fn its_length_is_there_as_soon_as_its_known() {
+        let (mut core, _on) = podcast();
+        still(&mut core);
+        assert!(core.audio_bar().unwrap().length.is_none());
+        let hour = Some(Duration::from_secs(3600));
+        let mut details = crate::app_core::ItemDetails::ready(0, Vec::new());
+        details.track = Some(crate::track_details::Track {
+            facts: Some(blaze_decode::AudioFacts {
+                duration: hour,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        core.exif_cache.insert(0, details);
+        assert_eq!(core.audio_bar().unwrap().length, hour);
+        let row = core.audio_progress_row().unwrap();
+        assert!(row.total.is_some() && row.fraction > 0.3);
+    }
+
     #[test]
     fn a_podcast_shows_its_place_before_it_plays() {
         let (mut core, _on) = podcast();

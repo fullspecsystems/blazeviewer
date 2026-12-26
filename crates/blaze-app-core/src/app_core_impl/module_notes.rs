@@ -31,8 +31,11 @@ impl AppCore {
         let scale = self.viewport.scale_factor.max(0.1);
         let height = sh.saturating_sub(self.content_top_inset) as f32 / scale;
         let width = sw as f32 / scale;
-        // Where the waveform goes, whether or not it's there yet.
-        let [_, top, _, _] = crate::waveform::place(width, height, self.waveform_is_tall())?;
+        // Where the waveform goes, whether or not it's there yet, or else the bar.
+        let top = match self.settings.sound_picture {
+            crate::settings::SoundPicture::None => height - super::waveform::BAR,
+            _ => crate::waveform::place(width, height, self.waveform_is_tall())?[1],
+        };
         let room = top - 2.0 * MARGIN;
         Some((width, room, height - top + MARGIN))
     }

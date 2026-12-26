@@ -1543,6 +1543,7 @@ option and not the default, together with a None "for a decluttered view".
   from 110 to 2,600 Hz. Neighbours are averaged. The weight (`TILT`) was fitted so that the app's 128 bands give the colours of
   the drawings JD chose from: correlation 0.98 to 1.00 for a rock song, a funk song and a podcast.
 - **Drawing:** the usual shape. The part to come has levels at full strength and peaks at 45%. What's played has 38% of that.
-- **None** draws nothing and doesn't read the song for it. So a guessed length stays a guess until the song has been played.
+- **None** draws nothing and doesn't read the song for it, so a guessed length stays a guess until the song has been played. The
+  cover or card keeps its size and is in the middle above the bar (`Room::SONG_ALONE`), and a module's notes go down to the bar.
 - **Mac:** done, seen on macOS 15 in dark and light. **Owed:** the colours in egui (Ember). Until then a colored waveform is drawn
   like the plain one there.

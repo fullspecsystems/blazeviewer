@@ -96,6 +96,10 @@ impl AppCore {
             self.set_scale_mode(scale_mode_of(self.settings.scale_mode));
         }
 
+        if old.sound_picture != self.settings.sound_picture {
+            self.sound_picture_changed();
+        }
+
         // An explicit Settings change to theme / mute supersedes a CLI session override
         // (--theme / --mute) for the rest of this launch, so the dialog choice takes effect and
         // the override no longer masks it (and the saved value below is the user's real choice).

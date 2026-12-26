@@ -237,7 +237,7 @@ impl AppCore {
             self.view.pan = [0.0, 0.0];
         }
         self.view.logical = self.source.logical_size(item);
-        self.view.room = self.item_is_audio(item).then_some(blaze_render::Room::SONG);
+        self.view.room = self.item_is_audio(item).then(|| self.song_room());
         self.view
     }
 

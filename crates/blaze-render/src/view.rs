@@ -97,6 +97,12 @@ impl Room {
         height: 0.52,
         lift: 0.134,
     };
+
+    /// The same size for someone who doesn't want a waveform, in the middle above the playback bar.
+    pub const SONG_ALONE: Room = Room {
+        lift: 0.06,
+        ..Room::SONG
+    };
 }
 
 /// A per-photo transform: base scaling mode + rotation + zoom + pan.

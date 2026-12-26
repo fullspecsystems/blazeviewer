@@ -14,7 +14,7 @@ const REACH: f32 = 8.0;
 const TITLE: f32 = 18.0;
 const TITLE_GAP: f32 = 6.0;
 /// How far the bar with the buttons reaches up from the window's bottom, and a little space.
-const BAR: f32 = 108.0;
+pub(super) const BAR: f32 = 108.0;
 
 /// Where a shell draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,9 +192,25 @@ impl AppCore {
         self.current.as_ref()?.song.as_deref().filter(|_| shown)
     }
 
+    /// Where a song's cover or card goes: above the waveform, or in the middle if none is wanted.
+    pub(super) fn song_room(&self) -> blaze_render::Room {
+        match self.settings.sound_picture {
+            SoundPicture::None => blaze_render::Room::SONG_ALONE,
+            _ => blaze_render::Room::SONG,
+        }
+    }
+
+    /// Another choice of what's drawn for a song's sound: the cover on screen moves at once.
+    pub(super) fn sound_picture_changed(&mut self) {
+        if self.displayed_item.is_some_and(|i| self.item_is_audio(i)) {
+            self.view.room = Some(self.song_room());
+            self.push_view();
+        }
+    }
+
     /// Where the card may go, in points: the height, and how far it is above the window's bottom.
     pub fn song_card_room(&self) -> (f32, f32) {
-        let room = blaze_render::Room::SONG;
+        let room = self.song_room();
         let scale = self.viewport.scale_factor.max(0.1);
         let height = self.fit.map_or(0, |f| f.max_height);
         let height = height.saturating_sub(self.content_top_inset) as f32 / scale;
@@ -315,9 +331,19 @@ mod tests {
         let now = core.now + SETTLED;
         read(&mut core, now, false);
         assert!(core.waveform_frame().is_some());
-        core.settings.sound_picture = SoundPicture::None;
+        let (height, bottom) = core.song_card_room();
+        let mut settings = core.settings.clone();
+        settings.sound_picture = SoundPicture::None;
         core.effects.clear();
+        core.apply_settings(settings);
         core.tick_waveform(now, false);
+        // The cover, or the card, comes down into the middle and keeps its size.
+        assert_eq!(core.view.room, Some(blaze_render::Room::SONG_ALONE));
+        let alone = core.song_card_room();
+        assert!(
+            alone.0 == height && alone.1 < bottom - 20.0,
+            "{alone:?} {bottom}"
+        );
         let told = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
         assert!(core.waveform_frame().is_none() && core.effects.iter().any(told));
     }

@@ -639,7 +639,7 @@ impl AppCore {
     pub fn audio_bar(&self) -> Option<AudioBar> {
         let a = self.audio_here()?;
         let s = &a.session;
-        let length = s.duration();
+        let length = self.bar_length(a);
         (!matches!(s.state(), State::Failed(_))).then(|| AudioBar {
             session: s.id(),
             position: a.position(),
@@ -648,13 +648,19 @@ impl AppCore {
         })
     }
 
+    /// The player's. One that waits hasn't been told, and the song's tags may be read after it came up.
+    fn bar_length(&self, a: &ActiveAudio) -> Option<Duration> {
+        let said = || self.unplayed_length().filter(|_| a.parked);
+        a.session.duration().or_else(said)
+    }
+
     /// The info line's playback row for the displayed track.
     pub(super) fn audio_progress_row(&self) -> Option<hud::ProgressRow> {
         let a = self.audio_here()?;
         if matches!(a.session.state(), State::Failed(_)) {
             return None;
         }
-        let duration = a.session.duration();
+        let duration = self.bar_length(a);
         let pos = a.position();
         let (total, fraction) = match duration {
             Some(d) if !d.is_zero() => (
