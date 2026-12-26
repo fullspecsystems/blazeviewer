@@ -42,6 +42,10 @@ removed. Subtitles come from reading the sound ahead of what's heard, so they're
   through `/resolve/` addresses, and allows 3,000 of those in 5 minutes for each address without an account (429 beyond that, so say
   so and let the person try again). Whisper's files are MIT. Parakeet is CC-BY-4.0, "ready for commercial/non-commercial use", and needs
   the credit to NVIDIA. This isn't legal advice, and their Supplemental Terms weren't read.
+- **The Vulkan SDK** on Gremlin (2026-12-26): "Yeah, go ahead and do that test you want." And: "I think you should be able to pretty much
+  implement this feature end to end."
+- **The Transcript tab** (#293) comes with it, before the release, after mockups. It needs the words of the whole file, so the job also goes
+  on to the end and fills what's before, at the lowest priority, while the tab is open.
 - **Translation** waits: "a nice win if we can find a reliable way to do it - maybe we can hook into the LLM we use for image
   descriptions" (task #306).
 - **Decided by Rowan,** not JD: the list has Parakeet v3 q4_0 and Whisper turbo; the CPU first, and the Vulkan SDK only if the numbers from
