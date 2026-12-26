@@ -88,6 +88,18 @@ fn scan(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Whether a model runs on the graphics card, when there is one ggml can use (Vulkan). Measured on Gremlin
+/// (RTX 5090, 2026-12-26): Turbo does 30 s in 0.39 s there, against 8.6 s on 8 CPU threads. The first time a
+/// model runs on a PC (and after a driver or app update) ggml's GPU programs are built, 6 to 8 s, which the
+/// driver then keeps in its own cache: the next runs had first words in 0.3 s. Parakeet and the small
+/// Whispers are quick on the CPU anyway (Parakeet 0.65 s for 30 s, first words in a quarter of a second), so
+/// they stay there and leave the card alone.
+const GPU_ABOVE: u64 = 400_000_000;
+
+fn wants_gpu(path: &Path, family: Family) -> bool {
+    family == Family::Whisper && std::fs::metadata(path).is_ok_and(|m| m.len() > GPU_ABOVE)
+}
+
 fn name(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -107,7 +119,8 @@ impl Transcriber for GgmlSpeech {
             .ok_or_else(|| {
                 EngineError::Unusable(format!("{model} is no longer in the models folder"))
             })?;
-        let engine = Engine::open(&path, Family::from_name(&path), true)
+        let family = Family::from_name(&path);
+        let engine = Engine::open(&path, family, wants_gpu(&path, family))
             .map_err(|e| EngineError::Unusable(e.to_string()))?;
         Ok(Box::new(GgmlEngine {
             model: model.to_string(),

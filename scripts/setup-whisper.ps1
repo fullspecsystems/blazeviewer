@@ -15,8 +15,10 @@
        ~/build-deps/whisper-1.9.6-<arch>), where blaze-speech/build.rs looks (or set
        BLAZE_WHISPER_ROOT).
 
-  -Vulkan adds ggml-vulkan.dll (any GPU vendor); it needs the Vulkan SDK when building, and only
-  the graphics driver when running.
+  -Vulkan adds ggml-vulkan.dll (any GPU vendor). Building it needs the Vulkan headers, the loader's import
+  library and the glslc shader compiler, which this installs from vcpkg into the same tree as the codec
+  libraries (vulkan-headers, vulkan-loader, shaderc): no Vulkan SDK, no installer, no admin rights.
+  Running it needs only the vulkan-1.dll every graphics driver installs; the app ships no Vulkan loader.
 
   Prerequisites: a VS 2022 Developer environment (scripts/vs-dev-env.ps1 is entered if needed),
   CMake, Ninja and git.
@@ -29,7 +31,9 @@
 param(
     [string]$Source = (Join-Path $HOME "build-deps\whisper.cpp"),
     [string]$Prefix,
-    [switch]$Vulkan
+    [switch]$Vulkan,
+    # The vcpkg tree -Vulkan installs into: the codec libraries' (VCPKG_ROOT, else ~/vcpkg). Never CI's C:\vcpkg-pb.
+    [string]$VcpkgRoot = $(if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { Join-Path $HOME "vcpkg" })
 )
 $ErrorActionPreference = "Stop"
 
@@ -68,8 +72,22 @@ $cmakeArgs = @(
     "-DCMAKE_INSTALL_PREFIX=$Prefix"
 )
 if ($Vulkan) {
-    if (-not $env:VULKAN_SDK) { throw "-Vulkan needs the Vulkan SDK (VULKAN_SDK isn't set)." }
-    $cmakeArgs += "-DGGML_VULKAN=ON"
+    $triplet = "$arch-windows"
+    & (Join-Path $VcpkgRoot "vcpkg.exe") install vulkan-headers vulkan-loader shaderc --triplet $triplet
+    if ($LASTEXITCODE -ne 0) { throw "vcpkg couldn't install the Vulkan pieces" }
+    $vk = Join-Path $VcpkgRoot "installed\$triplet"
+    $glslc = Join-Path $vk "tools\shaderc\glslc.exe"
+    foreach ($f in (Join-Path $vk "include\vulkan\vulkan.h"), (Join-Path $vk "lib\vulkan-1.lib"), $glslc) {
+        if (-not (Test-Path $f)) { throw "$f is missing after the vcpkg install" }
+    }
+    $cmakeArgs += @(
+        "-DGGML_VULKAN=ON",
+        "-DVulkan_INCLUDE_DIR=$(Join-Path $vk 'include')",
+        "-DVulkan_LIBRARY=$(Join-Path $vk 'lib\vulkan-1.lib')",
+        "-DVulkan_GLSLC_EXECUTABLE=$glslc",
+        # ggml-vulkan also wants SPIRV-Headers' CMake config, which came with shaderc.
+        "-DCMAKE_PREFIX_PATH=$vk"
+    )
 }
 cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }

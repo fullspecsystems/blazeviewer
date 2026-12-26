@@ -446,7 +446,10 @@ mod tests {
             .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
             .collect();
         let path = Path::new(&model);
-        let mut engine = Engine::open(path, Family::from_name(path), false).unwrap();
+        let gpu = std::env::var_os("BLAZE_SPEECH_GPU").is_some();
+        let opening = std::time::Instant::now();
+        let mut engine = Engine::open(path, Family::from_name(path), gpu).unwrap();
+        eprintln!("opened in {:?} (gpu asked: {gpu})", opening.elapsed());
         engine.set_prompt(std::env::var("BLAZE_SPEECH_PROMPT").ok().as_deref());
         let piece = &samples[..samples.len().min(30 * RATE as usize)];
         let started = std::time::Instant::now();
@@ -460,6 +463,11 @@ mod tests {
             engine.family(),
             words.len()
         );
+        let again = std::time::Instant::now();
+        engine
+            .transcribe(piece, "en", &AtomicBool::new(false))
+            .unwrap();
+        eprintln!("the same piece again in {:?}", again.elapsed());
         assert!(words.len() > 20);
         assert!(words.windows(2).all(|w| w[0].start <= w[1].start));
         let cancel = AtomicBool::new(true);

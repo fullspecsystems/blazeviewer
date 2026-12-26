@@ -544,3 +544,26 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   defaults, so Apple's engine is unchanged; the job hints once after opening. Whisper puts it in `initial_prompt`; Parakeet ignores it.
   Seen in the app: a tagged MP3 with Whisper base shows "I'm your host, Siobhan Quigley." (without: "Syubin").
 - Films take no names yet (their tags rarely have more than the file's name).
+
+### Ember · 2026-12-26 · Vulkan (slice 4), Windows x64, measured
+
+- **Built without the Vulkan SDK** (JD, 2026-12-26: "build via vcpkg"): `setup-whisper.ps1 -Vulkan` installs vcpkg's
+  vulkan-headers, vulkan-loader and shaderc (for glslc) into the codec tree (`~/vcpkg`, never `C:\vcpkg-pb`), 2.2 min from the binary
+  cache, and points CMake at them (and at SPIRV-Headers' config). No installer, no admin rights, nothing system-wide. The app ships no
+  Vulkan loader: `ggml-vulkan.dll` imports the driver's `vulkan-1.dll`. Not yet checked: a PC without a Vulkan driver (ggml should
+  skip the backend and use the CPU), the AMD iGPU, ARM64, Linux.
+- **Size: `ggml-vulkan.dll` is 40.6 MB, 12.4 MB deflated** (the nupkg's zip; 3.9 MB with xz), nearly all precompiled shaders. §7's
+  "+~3 MB" was wrong. JD's call whether it ships with every install or comes with a GPU model's download.
+- **Speed, quiet machine** (no CI; `blaze-speech` ignored test on `alice_mid30.wav`, and the app on the synthetic film):
+
+  | | open | first 30 s piece | the next |
+  |---|---|---|---|
+  | Parakeet q4_0, CPU (8 threads) | 0.38 s | 0.67 s | 0.65 s |
+  | Turbo q5_0, CPU (8 threads) | 0.50 s | 8.6 s | 8.6 s |
+  | Parakeet q4_0, RTX 5090 | 0.50 s | 6.0 s the first time | 0.14 s |
+  | Turbo q5_0, RTX 5090 | 0.61 s | 8.1 s the first time | 0.39 s |
+
+  The first time is ggml building its GPU programs; the NVIDIA driver caches them, and later runs of the app had Turbo's first words
+  in 0.3 s and a 29 s piece in 0.86 s. **Policy** (`transcribe.rs`, `wants_gpu`): the graphics card for Whisper files over 400 MB
+  (Turbo, medium, large), the CPU for Parakeet and the small Whispers, which are quick there and would only start late on the card.
+- The two earlier sets of app timings today overlapped CI builds and are superseded by these.
