@@ -42,7 +42,7 @@ impl AppCore {
     pub(super) fn tick_module_notes(&mut self, now: Instant) -> Option<Instant> {
         let room = self.notes_room().filter(|_| self.song_card().is_some());
         let opening = self.song_card().and_then(|c| c.opening.clone());
-        let left = |i| self.video_resume.contains_key(&i);
+        let left = |i| self.place_of(i).is_some();
         let left_partway = self.displayed_item.is_some_and(left);
         let of = opening.zip(room.map(|(width, height, _)| (width, height)));
         self.module_beginning.show(of, left_partway);
@@ -91,8 +91,9 @@ impl AppCore {
         })
     }
 
-    /// Under the title on the small card: "ProTracker MOD (M.K.), 4 channels · 1:01", and the file's
-    /// name. Many modules have a joke for a title, or none.
+    /// Under the title on the small card: "ProTracker MOD (M.K.), 4 channels · 1:01", and the file with its
+    /// folders. Many modules have a joke for a title, or none, and a name as short as DOS allowed. The shells
+    /// cut that line off on the left, so its name stays.
     pub fn module_card_lines(&self) -> [String; 2] {
         let Some(card) = self.song_card() else {
             return Default::default();
@@ -106,7 +107,28 @@ impl AppCore {
         let artist = Some(card.artist.as_str()).filter(|a| !a.is_empty());
         let parts = [artist, row("Format"), row("Duration")];
         let parts: Vec<_> = parts.into_iter().flatten().collect();
-        [parts.join(" · "), row("File").unwrap_or_default().into()]
+        let file = self.displayed_item.map(|i| self.path_to_read(i));
+        [parts.join(" · "), file.unwrap_or_default()]
+    }
+
+    /// Where an item is, for people. In an archive, that's the archive's path and the one inside it.
+    fn path_to_read(&self, item: usize) -> String {
+        let home = cfg!(unix).then(|| std::env::var_os("HOME")).flatten();
+        let home = home.filter(|h| !h.is_empty());
+        let short = |path: &std::path::Path| {
+            let inside = home.as_ref().and_then(|h| path.strip_prefix(h).ok());
+            let path = inside.map_or_else(|| path.into(), |p| std::path::Path::new("~").join(p));
+            path.display().to_string()
+        };
+        let text = match (self.source.path(item), self.source.container()) {
+            (Some(path), _) => short(path),
+            (None, Some(archive)) => {
+                let name = self.source.name(item);
+                format!("{}{}{name}", short(archive), std::path::MAIN_SEPARATOR)
+            }
+            (None, None) => self.source.name(item).into(),
+        };
+        text.replace(char::is_control, " ")
     }
 }
 
@@ -177,7 +199,9 @@ mod tests {
         assert_eq!(core.module_levels().len(), 1);
         let lines = core.module_card_lines();
         let facts = "ProTracker MOD (M.K.), 4 channels · 0:08";
-        assert_eq!(lines, [facts, "mod.city lights"]);
+        let path = core.source.path(0).unwrap().display().to_string();
+        assert!(path.ends_with("mod.city lights") && path.len() > 20);
+        assert_eq!(lines, [facts, path.as_str()]);
 
         // The card is above the notes, and they're above the waveform.
         let frame = core.module_notes_frame().unwrap();
@@ -312,6 +336,49 @@ mod tests {
         assert!(core.module_notes().is_none());
     }
 
+    /// The owner's New Year's song had no card and no notes, only its waveform and the bar (2026-12-25).
+    #[test]
+    fn its_card_comes_whichever_way_it_got_on_screen() {
+        let (mut core, _on, _dir) = module_core();
+        let shows = |core: &mut AppCore| {
+            core.tick_module_notes(core.now);
+            core.song_card().is_some() && core.module_notes().is_some()
+        };
+        // Put on screen at once, as at launch or out of an archive.
+        core.playlist = Playlist::new(1, 0);
+        core.current = None;
+        core.load_current_sync();
+        assert!(shows(&mut core));
+        core.current = None;
+        core.initial_image();
+        assert!(shows(&mut core));
+        // The window has another size: the picture is on its way, and the card stays.
+        core.epoch += 1;
+        assert!(shows(&mut core));
+        core.presented_epoch = Some(core.epoch);
+
+        // However it lost it, the next picture that lands brings it back.
+        core.current.as_mut().unwrap().song = None;
+        core.meta_cache.get_mut(&0).unwrap().song = None;
+        assert!(!shows(&mut core));
+        let song = SongFile::new(core.source.as_ref(), 0);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let picture = crate::track_picture::on_screen(song, "Module", None, &cancel);
+        core.ring = blaze_core::ResidentRing::new(4); // room for it
+        core.targets = vec![0];
+        core.pending_uploads
+            .push(crate::decode_pool::Outcome::synthetic(
+                0,
+                core.epoch,
+                core.content_gen,
+                blaze_core::RepKind::Fit,
+                picture,
+            ));
+        core.drain_results();
+        assert!(shows(&mut core));
+        assert!(core.meta_cache[&0].song.is_some(), "and it stays");
+    }
+
     /// Its card comes with them out of an archive, too. And notes that can't be read are given up.
     #[test]
     fn wherever_it_is() {
@@ -330,6 +397,17 @@ mod tests {
         let picture = crate::track_picture::on_screen(song, "Module", None, &cancel).unwrap();
         let opening = picture.song.as_ref().unwrap().opening.as_ref().unwrap();
         assert_eq!((opening.used.clone(), opening.rows.len()), (vec![0], 21));
+        let folder = std::mem::replace(&mut core.source, Arc::new(source));
+        let file = core.path_to_read(0);
+        let inside = Path::new("songs.zip").join("greetings.mod");
+        assert!(Path::new(&file).ends_with(inside), "{file}");
+        #[cfg(unix)]
+        if let Some(home) = std::env::var_os("HOME") {
+            let song = Path::new(&home).join("mods/a.mod");
+            core.source = Arc::new(blaze_source::FsSource::new(vec![song]));
+            assert_eq!(core.path_to_read(0), "~/mods/a.mod");
+        }
+        core.source = folder;
 
         std::fs::write(dir.path().join("mod.city lights"), b"no module").unwrap();
         core.tick_parked(core.now, false);

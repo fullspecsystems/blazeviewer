@@ -431,13 +431,11 @@ pub struct AppCore {
     /// Per-image in-RAM rotation overrides (`r` / `Shift+R`), applied as a GPU transform
     /// at draw; RAM-only until the user Saves (privacy #2). Absent = upright.
     pub rotations: HashMap<usize, Rotation>,
-    /// Last positions in videos and long recordings, keyed by item index (task #94.2). Written
-    /// when leaving a video far enough into a long-enough clip, read when returning
-    /// to resume near where you left off (so a stray Space→next then Backspace lands
-    /// you back). **RAM-only, session-scoped** — dropped on deck rebuild / Esc /
-    /// quit like every other runtime cache, never persisted (a viewing trace; the
-    /// ADR-018 privacy guarantee holds). Absent = start from 0.
-    pub video_resume: HashMap<usize, Duration>,
+    /// Last positions in videos and long recordings (task #94.2). Written when leaving one far
+    /// enough in, read when returning, to resume near where it was left. **RAM-only**: kept until
+    /// Blaze quits and never persisted (a viewing trace; the ADR-018 privacy guarantee holds).
+    /// Absent = start from 0.
+    pub video_resume: crate::left_off::LeftOff,
     /// Explicit title selection waiting for its poster to land.
     pub pending_disc_play: Option<usize>,
     /// Pinch-zoom gesture timing accumulators (start + last event).

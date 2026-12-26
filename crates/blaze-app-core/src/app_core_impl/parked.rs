@@ -22,7 +22,7 @@ impl AppCore {
             return None;
         }
         let item = self.displayed_item?;
-        let place = self.video_resume.get(&item).copied();
+        let place = self.place_of(item);
         let song = self.item_is_audio(item);
         if place.is_none() && !song {
             return None;
@@ -128,13 +128,37 @@ mod tests {
             song: None,
         });
         core.presented_epoch = Some(core.epoch);
-        core.video_resume.insert(0, PLACE);
+        core.keep_place(0, PLACE);
         (core, on)
     }
 
     fn still(core: &mut AppCore) -> Option<Instant> {
         let now = core.now;
         core.tick_parked(now, false)
+    }
+
+    /// The owner, 2026-12-25: places last until Blaze quits, whatever else is opened.
+    #[test]
+    fn a_place_is_there_after_another_folder() {
+        let (mut core, _on) = song_core();
+        let folder = |name: &str| -> Arc<dyn blaze_source::ItemSource> {
+            let song = std::path::PathBuf::from(format!("/{name}/01.mp3"));
+            Arc::new(blaze_source::FsSource::new(vec![song]))
+        };
+        let (books, music) = (folder("books"), folder("music"));
+        let open = |core: &mut AppCore, source, root: &str| {
+            core.rebuild_playlist(source, root.into(), None, false, 0);
+        };
+        open(&mut core, books.clone(), "/books");
+        core.keep_place(0, PLACE);
+        open(&mut core, music, "/music");
+        assert_eq!(core.place_of(0), None, "that's another 01.mp3");
+        core.enter_empty_state();
+        assert_eq!(core.place_of(0), None);
+        open(&mut core, books, "/books");
+        assert_eq!(core.place_of(0), Some(PLACE));
+        core.forget_place(0);
+        assert!(core.video_resume.is_empty());
     }
 
     /// It's often on screen before its tags have been read.
@@ -265,7 +289,7 @@ mod tests {
         core.slideshow.on = true;
         still(&mut core);
         assert!(!core.is_parked() && core.audio_play.is_none());
-        assert_eq!(core.video_resume.get(&0), Some(&PLACE), "still known");
+        assert_eq!(core.place_of(0), Some(PLACE), "still known");
     }
 
     #[test]
@@ -286,7 +310,7 @@ mod tests {
         for _ in 0..3 {
             core.native_video_progress(7, 1200.0, 7200.0);
         }
-        assert_eq!(core.video_resume.get(&0), Some(&PLACE));
+        assert_eq!(core.place_of(0), Some(PLACE));
 
         core.effects.clear();
         core.video_play_pause(0);
@@ -298,7 +322,7 @@ mod tests {
         core.native_video_state_changed(7, 2);
         assert!(core.space_toggles_video());
         core.native_video_progress(7, 1300.0, 7200.0);
-        let place = core.video_resume.get(&0).unwrap();
+        let place = core.place_of(0).unwrap();
         assert_eq!(place.as_secs(), 1298, "a moment before, as ever");
     }
 

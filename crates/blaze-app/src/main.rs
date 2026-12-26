@@ -1108,7 +1108,7 @@ impl App {
             cursor_hidden: false,
             dragging: false,
             rotations: HashMap::new(),
-            video_resume: HashMap::new(),
+            video_resume: Default::default(),
             pending_disc_play: None,
             zoom_started: None,
             zoom_last: None,

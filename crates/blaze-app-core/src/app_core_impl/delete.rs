@@ -803,25 +803,20 @@ mod tests {
         let core = &mut deck.core;
         core.rotations.insert(0, Rotation::R180);
         core.rotations.insert(1, Rotation::R90);
-        core.video_resume.insert(2, Duration::from_secs(40));
+        core.keep_place(2, Duration::from_secs(40));
         core.pending_delete = Some((core.now, 0));
         core.flush_pending_delete();
         assert_eq!(core.rotations, HashMap::from([(0, Rotation::R90)]));
-        assert_eq!(
-            core.video_resume,
-            HashMap::from([(1, Duration::from_secs(40))])
-        );
+        let forty = Some(Duration::from_secs(40));
+        assert_eq!((core.place_of(1), core.place_of(0)), (forty, None));
         // Undo moves everything along again. The deleted photo's own rotation is gone.
         core.reinsert_after_restore(0, &paths[0]);
         assert_eq!(core.rotations, HashMap::from([(1, Rotation::R90)]));
-        assert_eq!(
-            core.video_resume,
-            HashMap::from([(2, Duration::from_secs(40))])
-        );
-        // Another folder starts clean.
+        assert_eq!((core.place_of(2), core.place_of(1)), (forty, None));
+        // Another folder starts clean, but the film is still left where it was.
         let other = PathBuf::from("/elsewhere");
         core.rebuild_playlist(Arc::new(FsSource::new(paths)), other, None, false, 0);
-        assert!(core.rotations.is_empty() && core.video_resume.is_empty());
+        assert!(core.rotations.is_empty() && core.place_of(2) == forty);
     }
 
     #[test]

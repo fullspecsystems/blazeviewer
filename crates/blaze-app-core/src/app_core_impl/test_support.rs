@@ -22,6 +22,12 @@ pub(super) fn test_core() -> AppCore {
     })
 }
 
+/// So many films in a folder.
+pub(super) fn films(count: usize) -> Arc<dyn ItemSource> {
+    let film = |i| PathBuf::from(format!("films/{i}.mp4"));
+    Arc::new(FsSource::new((0..count).map(film).collect()))
+}
+
 /// A five-item source named `a.jpg`..`e.jpg` under a folder, for the launch-start tests.
 pub(super) fn five_photos() -> Arc<dyn ItemSource> {
     Arc::new(FsSource::new(
@@ -110,6 +116,7 @@ pub(super) fn core_with_a_native_video() -> AppCore {
     proxy.on_state_changed(sid, crate::video::VideoSessionState::Playing);
     core.video = Some(crate::video_native::ActiveVideoBackend::Native(proxy));
     core.displayed_item = Some(0);
+    core.source = films(1);
     core
 }
 

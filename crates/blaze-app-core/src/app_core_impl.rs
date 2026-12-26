@@ -24,6 +24,7 @@ mod chapter_art;
 mod chapters;
 mod clipboard;
 mod compare;
+pub(crate) use compare::item_id;
 mod dates;
 mod delete;
 mod describe;
@@ -273,7 +274,7 @@ impl AppCore {
             pan_inertia: None,
             zoom_inertia: None,
             rotations: std::collections::HashMap::new(),
-            video_resume: std::collections::HashMap::new(),
+            video_resume: Default::default(),
             pending_disc_play: None,
             zoom_started: None,
             zoom_last: None,
@@ -4930,6 +4931,10 @@ impl AppCore {
                     if m.recovered.is_none() {
                         m.recovered.clone_from(&img.recovered);
                     }
+                    // Without its card, a song without a cover would show nothing at all.
+                    if img.song.is_some() {
+                        m.song.clone_from(&img.song);
+                    }
                 };
                 if let Some(m) = self.meta_cache.get_mut(&item) {
                     learn(m);
@@ -5198,7 +5203,7 @@ impl AppCore {
         // too. (JPEG/PNG/etc. have no cheaper preview, so this is a full decode anyway —
         // fast enough not to beachball, and faster still once dev builds optimize the
         // decoders; see the `[profile.dev]` note in the workspace Cargo.toml.)
-        let decoded = decode_item(self.source.as_ref(), idx, self.decode_fit(), true);
+        let decoded = decode_first(self.source.as_ref(), idx, self.decode_fit());
         self.metrics.record("decode", t0.elapsed());
         match decoded {
             Ok(img) => {
@@ -5385,7 +5390,7 @@ impl AppCore {
             // Preview-first (see `load_current_sync`): this runs synchronously while the
             // window is hidden during setup, so it grabs the fast embedded preview for
             // RAW/HEIC; the pool upgrades it to full once `resumed` kicks off prefetch.
-            Some(idx) => match decode_item(self.source.as_ref(), idx, self.decode_fit(), true) {
+            Some(idx) => match decode_first(self.source.as_ref(), idx, self.decode_fit()) {
                 Ok(img) => {
                     let meta = meta_for(self.source.as_ref(), idx, &self.root, &img);
                     self.current = Some(meta.clone());

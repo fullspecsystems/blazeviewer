@@ -51,8 +51,8 @@ The largest news of the next release. It needs a guide of its own.
   as for a video. Unlike a video's, a song's bar stays on screen, playing or paused, in the window and in full screen. **Tab** hides it
   with the panels, and brings it back. Clicking the waveform goes to that place, and starts the song there if it isn't playing yet. The music stops when you go to another file.
 - **Going on where you left off:** a podcast, an audiobook or any recording of 10 minutes or more starts again where it was left,
-  2 seconds earlier, as films do. Shorter songs start at the beginning. The place is kept in memory until another folder is opened
-  or Blaze quits, never on disk.
+  2 seconds earlier, as films do. Shorter songs start at the beginning. The place is kept in memory until Blaze quits,
+  also while other folders are opened, and never saved. That's new for films as well: they forgot it with the folder until 0.10.
 - **A song's bar is there before it plays,** at 0:00 with a Play button. Space and the arrow keys go on to the next item until then.
 - **Back at something left partway,** a film or a recording is shown as if it were paused there: the bar with the place and a Play
   button, the played part of the waveform, and a film's picture from that moment instead of its poster. Space and the arrow keys
@@ -74,7 +74,7 @@ The largest news of the next release. It needs a guide of its own.
 - **Formats:** the changelog has the list. FFmpeg's decoders do all of it, on every platform.
 - **Tracker modules** (MOD, XM, IT, S3M, MPTM, MO3 and about 20 rarer kinds) play like any other song. Details adds the author's
   message, the instrument and sample names with their greetings, the tracker, channels and patterns.
-  Its card is small, with the title, format, length and file name, and **the notes** are between it and the waveform. They wait on
+  Its card is small, with the title, format, length and the file with its folders (cut off on the left if it's long), and **the notes** are between it and the waveform. They wait on
   the first row and go by while it plays. The highlighted row is the one that's heard. Over each channel is a bar for how loud it is. With many channels, or in a
   narrow window, each shows only note and instrument, or only the note. In a low window the small card goes, and then the notes.
   After the end they stay on the last row.

@@ -53,6 +53,28 @@ pub fn on_screen(
     fit: Option<FitBox>,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
+    for_window(song, codec, fit, cancel, true)
+}
+
+/// [`on_screen`] for a thread that shouldn't wait. A song on another computer isn't opened for its facts,
+/// except for a module: its layout goes by them, and it's small.
+pub fn at_once(
+    song: SongFile<'_>,
+    codec: &'static str,
+    fit: Option<FitBox>,
+    cancel: &AtomicBool,
+) -> Result<DecodedImage, DecodeError> {
+    let facts = song.is_module() || song.is_local();
+    for_window(song, codec, fit, cancel, facts)
+}
+
+fn for_window(
+    song: SongFile<'_>,
+    codec: &'static str,
+    fit: Option<FitBox>,
+    cancel: &AtomicBool,
+    facts: bool,
+) -> Result<DecodedImage, DecodeError> {
     let (mut tags, mut size) = (Tags::default(), 0);
     if let Ok(mut file) = song.open(Budget::COVER_AND_TAGS, Some(cancel)) {
         size = file.len();
@@ -66,7 +88,7 @@ pub fn on_screen(
     // Neighbours are read in advance, and none of them is worth unpacking an archive's entry. But a module
     // is small, and its layout goes by what's in it.
     const SMALL: u64 = 16 << 20;
-    let read = song.path().is_some() || song.is_module() && size <= SMALL;
+    let read = facts && (song.path().is_some() || song.is_module() && size <= SMALL);
     let facts = read.then(|| track_details::facts(song, codec, Some(cancel)));
     let facts = facts.flatten();
     if cancel.load(Ordering::Relaxed) {

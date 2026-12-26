@@ -111,6 +111,7 @@ pub mod perf;
 // the text really was double-encoded. Pure.
 pub mod blaze_key;
 pub mod file_stamp;
+pub mod left_off;
 pub mod mojibake;
 pub mod nav_tip;
 pub mod overlay;

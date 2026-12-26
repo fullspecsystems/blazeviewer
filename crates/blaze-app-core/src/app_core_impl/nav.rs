@@ -36,7 +36,6 @@ impl AppCore {
         }
         self.playlist = Playlist::new(0, 0);
         self.rotations.clear();
-        self.video_resume.clear();
         self.poster_sel.reset(self.content_gen);
         self.retry.reset(); // task #114: index-keyed, deck-scoped
         self.meta_cache.clear();
@@ -157,11 +156,8 @@ impl AppCore {
         self.restore_pdf_pane();
         self.archive_passwords.attach(source.as_ref());
         // What the user did to each photo stays with that photo when the deck is reshaped.
-        let (rotations, video_resume) = if same_root {
-            (
-                self.follow_items(&self.rotations, source.as_ref()),
-                self.follow_items(&self.video_resume, source.as_ref()),
-            )
+        let rotations = if same_root {
+            self.follow_items(&self.rotations, source.as_ref())
         } else {
             Default::default()
         };
@@ -202,7 +198,6 @@ impl AppCore {
         // Indices are reassigned — drop everything keyed by item index.
         self.anim_hint_shown_for = None; // or the new deck's item at that index loses its cue
         self.rotations = rotations;
-        self.video_resume = video_resume;
         self.poster_sel.reset(self.content_gen);
         self.retry.reset(); // task #114: index-keyed, deck-scoped
         self.meta_cache.clear();
@@ -282,6 +277,19 @@ impl AppCore {
         }
         self.request_prefetch();
         self.effects.push(contract::CoreEffect::RequestRender);
+    }
+
+    /// Where a film or a long recording was left, if it was.
+    pub(super) fn place_of(&self, item: usize) -> Option<Duration> {
+        self.video_resume.get(self.source.as_ref(), item)
+    }
+
+    pub(super) fn keep_place(&mut self, item: usize, place: Duration) {
+        self.video_resume.keep(self.source.as_ref(), item, place);
+    }
+
+    pub(super) fn forget_place(&mut self, item: usize) {
+        self.video_resume.forget(self.source.as_ref(), item);
     }
 
     /// Re-key `by_index` from the current deck's positions to `next`'s. Items that `next` doesn't

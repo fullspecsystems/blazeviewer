@@ -808,6 +808,22 @@ pub(crate) fn song_fit(fit: FitBox) -> FitBox {
     }
 }
 
+/// What the thread that waits for it puts on screen at once, a preview if there is one. It has to be of
+/// the same kind as what the pool brings later: a song without a cover is a card, not a picture of one.
+pub fn decode_first(
+    source: &dyn ItemSource,
+    item: usize,
+    fit: Option<FitBox>,
+) -> Result<DecodedImage, DecodeError> {
+    use crate::video::LibraryItemKind::Audio;
+    let Audio(container) = crate::video::item_kind(source, item) else {
+        return decode_item(source, item, fit, true);
+    };
+    let song = crate::song_file::SongFile::new(source, item);
+    let never = AtomicBool::new(false);
+    crate::track_picture::at_once(song, container.name(), fit.map(song_fit), &never)
+}
+
 pub fn decode_item_for(
     source: &dyn ItemSource,
     item: usize,

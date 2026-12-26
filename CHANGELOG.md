@@ -21,8 +21,8 @@ with any pre-release suffix carried only by the tag.
   The title of the one that's playing is under the waveform.
   That includes cue sheets and Ogg files made of several songs. Podcast chapters that come with a picture
   show it while they play.
-- Podcasts, audiobooks and recordings of 10 minutes or more go on where you left them, as videos do, until you
-  open another folder or quit. Nothing about it is saved.
+- Podcasts, audiobooks and recordings of 10 minutes or more go on where you left them, as videos do. Both
+  remember it until you quit now, even when you open other folders. Nothing about it is saved.
 - Come back to a film or a podcast you left partway, and it's shown paused right there. Press P to go on. Space
   and the arrow keys take you to the next file, as anywhere else.
 - Details lists a song's tags, sound format and lyrics.

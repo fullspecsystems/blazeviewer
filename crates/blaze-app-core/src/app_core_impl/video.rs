@@ -103,7 +103,7 @@ impl AppCore {
                 .and_then(ActiveVideoBackend::as_native)
                 .map(|p| p.item);
             let start_secs = item
-                .and_then(|i| self.video_resume.get(&i))
+                .and_then(|i| self.place_of(i))
                 .map_or(0.0, |d| d.as_secs_f64());
             self.pending_video_bytes = Some(bytes);
             self.effects.push(contract::CoreEffect::PlayVideoBytes {
@@ -638,7 +638,7 @@ impl AppCore {
         self.update_video_progress();
         if parked {
             // Nobody asked for it. P says what's wrong, or finds another way to play it.
-            self.video_resume.remove(&item);
+            self.forget_place(item);
             return;
         }
         #[cfg(all(target_os = "macos", feature = "ffvideo"))]
@@ -703,7 +703,7 @@ impl AppCore {
                 }
             }
         }
-        let resume = self.video_resume.get(&item).copied();
+        let resume = self.place_of(item);
         self.open_session_at(item, resume, true, false);
     }
 
@@ -1063,10 +1063,7 @@ impl AppCore {
         self.video_seq += 1;
         let id = crate::video::VideoSessionId(self.video_seq);
         let muted = self.effective_mute();
-        let start_secs = self
-            .video_resume
-            .get(&item)
-            .map_or(0.0, |d| d.as_secs_f64());
+        let start_secs = self.place_of(item).map_or(0.0, |d| d.as_secs_f64());
         self.video = Some(ActiveVideoBackend::Native(
             crate::video_native::NativeVideoProxy::new(item, id, muted),
         ));
@@ -1094,10 +1091,7 @@ impl AppCore {
         let muted = self.effective_mute();
         // A remembered position for this item (task #94.2) → the shell seeks the
         // player here before revealing/playing. `0.0` = from the start.
-        let start_secs = self
-            .video_resume
-            .get(&item)
-            .map_or(0.0, |d| d.as_secs_f64());
+        let start_secs = self.place_of(item).map_or(0.0, |d| d.as_secs_f64());
         if self.source.remote() {
             let Some(photo) = self.source.stable_id(item).map(str::to_owned) else {
                 return;
@@ -1441,10 +1435,10 @@ impl AppCore {
     pub(super) fn note_video_position(&mut self, item: usize, pos: Duration, dur: Duration) {
         match video_resume_target(pos, dur) {
             Some(target) => {
-                self.video_resume.insert(item, target);
+                self.keep_place(item, target);
             }
             None => {
-                self.video_resume.remove(&item);
+                self.forget_place(item);
             }
         }
     }
@@ -1484,7 +1478,7 @@ impl AppCore {
             // Until its picture is up it's on the way there.
             if let Some(item) = item.filter(|_| self.parked_film_is_up() && position_secs > 0.0) {
                 let place = Duration::from_secs_f64(position_secs);
-                self.video_resume.insert(item, place);
+                self.keep_place(item, place);
             }
         } else if let Some(item) = item {
             if duration_secs > 0.0 && position_secs >= 0.0 {
@@ -1515,7 +1509,7 @@ impl AppCore {
                         if !s.parked {
                             self.note_video_position(s.item, pos, dur);
                         } else if s.session.state() == crate::video::VideoSessionState::Paused {
-                            self.video_resume.insert(s.item, pos);
+                            self.keep_place(s.item, pos);
                         }
                     }
                     s.session.stop();
@@ -2851,6 +2845,7 @@ mod tests {
         use crate::video_session::{ActiveVideo, VideoSession};
 
         let mut core = test_core();
+        core.source = crate::app_core_impl::test_support::films(8);
         let sid = VideoSessionId(20);
         let (session, io) = VideoSession::new(sid, 4);
         core.video = Some(ActiveVideoBackend::Session(ActiveVideo::new(session, 3)));
@@ -2875,7 +2870,7 @@ mod tests {
         }
         core.stop_video();
         assert_eq!(
-            core.video_resume.get(&3).copied(),
+            core.place_of(3),
             Some(Duration::from_secs(8)), // 10 s − RESUME_REWIND
             "leaving mid-clip remembers the rewound position"
         );
@@ -2903,11 +2898,7 @@ mod tests {
             v.session.seek_to(Duration::from_secs(2), core.now, None);
         }
         core.stop_video();
-        assert_eq!(
-            core.video_resume.get(&4),
-            None,
-            "near-start is not remembered"
-        );
+        assert_eq!(core.place_of(4), None, "near-start is not remembered");
     }
 
     /// Task #94.2: a session started for an item with a remembered position seeks
@@ -2966,6 +2957,7 @@ mod tests {
         use crate::video_native::NativeVideoProxy;
 
         let mut core = test_core();
+        core.source = crate::app_core_impl::test_support::films(8);
         core.video = Some(ActiveVideoBackend::Native(NativeVideoProxy::new(
             7,
             VideoSessionId(30),
@@ -2973,20 +2965,14 @@ mod tests {
         )));
         // Mid-clip → remembered, rewound by RESUME_REWIND.
         core.native_video_progress(30, 40.0, 100.0);
-        assert_eq!(
-            core.video_resume.get(&7).copied(),
-            Some(Duration::from_secs(38))
-        );
+        assert_eq!(core.place_of(7), Some(Duration::from_secs(38)));
         // Near the end → forgotten, so returning restarts.
         core.native_video_progress(30, 99.0, 100.0);
-        assert_eq!(core.video_resume.get(&7), None);
+        assert_eq!(core.place_of(7), None);
         // Re-record mid-clip, then a wrong-session report must NOT touch it.
         core.native_video_progress(30, 50.0, 100.0);
         core.native_video_progress(999, 10.0, 100.0);
-        assert_eq!(
-            core.video_resume.get(&7).copied(),
-            Some(Duration::from_secs(48))
-        );
+        assert_eq!(core.place_of(7), Some(Duration::from_secs(48)));
     }
 
     /// A paused seek commits the audio position on settle but never resumes —
@@ -4567,10 +4553,7 @@ mod tests {
         core.poll_video();
         assert!(core.effects.iter().any(|e|matches!(e,contract::CoreEffect::SeekVideoAudio{position} if *position==Duration::from_secs(2))));
         core.stop_video();
-        assert!(core
-            .video_resume
-            .get(&0)
-            .is_some_and(|pos| pos.as_secs() == 10));
+        assert!(core.place_of(0).is_some_and(|pos| pos.as_secs() == 10));
     }
 
     #[test]

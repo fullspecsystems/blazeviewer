@@ -184,12 +184,12 @@ impl AppCore {
     }
 
     /// The card in place of a cover, for a song that has none. While it moves by, too: it came with
-    /// what stands in for the picture.
+    /// what stands in for the picture. In a window of another size it stays while that's made again, which
+    /// can take a while from a share.
     pub fn song_card(&self) -> Option<&blaze_decode::SongCard> {
         // A chapter's picture takes its place.
         let picture = self.chapter_art.is_up(self.displayed_item?);
-        let shown = self.presented_epoch == Some(self.epoch) && !picture;
-        self.current.as_ref()?.song.as_deref().filter(|_| shown)
+        self.current.as_ref()?.song.as_deref().filter(|_| !picture)
     }
 
     /// Where a song's cover or card goes: above the waveform, or in the middle if none is wanted.

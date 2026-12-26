@@ -214,7 +214,7 @@ impl AppCore {
 
     /// As P does.
     fn play_slide(&mut self, item: usize) {
-        self.video_resume.remove(&item); // from the beginning
+        self.forget_place(item); // from the beginning
         self.slides.by_itself = true;
         if self.item_is_video(item) || self.library_live_photo(item) {
             self.video_play_pause(item);

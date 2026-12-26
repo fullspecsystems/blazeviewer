@@ -185,12 +185,12 @@ impl AppCore {
     }
 
     fn start_audio(&mut self, item: usize) {
-        let left = self.video_resume.get(&item).copied();
+        let left = self.place_of(item);
         self.start_audio_at(item, left.unwrap_or_default());
     }
 
     /// Remember where a long recording, a podcast or an audiobook is left, for as long as films' places
-    /// are kept: in RAM, until another folder is opened or Blaze quits.
+    /// are kept: in RAM, until Blaze quits.
     fn keep_audio_place(&mut self) {
         let Some(a) = self.audio_play.as_ref() else {
             return;
@@ -200,7 +200,7 @@ impl AppCore {
         match a.session.state() {
             State::Opening if !parked => return, // it hasn't got anywhere, so what was kept stays
             State::Ended => {
-                self.video_resume.remove(&item);
+                self.forget_place(item);
                 return;
             }
             _ => {}
@@ -213,7 +213,7 @@ impl AppCore {
         if parked {
             // It may have been moved in the bar.
             if !place.is_zero() && (!song || length >= LONG) {
-                self.video_resume.insert(item, place);
+                self.keep_place(item, place);
             }
         } else if !song || length >= LONG {
             // Past its end, the length was a guess.

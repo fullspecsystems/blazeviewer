@@ -18,7 +18,7 @@ pub(super) fn path_id(path: &Path) -> String {
 
 /// What stays the same about an item when its deck is rebuilt: the full path where one exists,
 /// else the archive-entry name.
-pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
+pub(crate) fn item_id(source: &dyn ItemSource, item: usize) -> String {
     if let (Some(page), Some(path)) = (source.page(item), source.container()) {
         return format!("{}\0{page}", path.display());
     }

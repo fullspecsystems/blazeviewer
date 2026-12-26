@@ -137,3 +137,21 @@ fn songs_in_an_archive() {
         assert_eq!(wave.form.frames(), 80_000);
     }
 }
+
+/// Many albums have a "2 Stored.wav" in them.
+#[test]
+fn each_album_has_its_own_places() {
+    let _on = crate::audio::force(true);
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, second) = (album(a.path()), album(b.path()));
+    assert_eq!(first.name(1), second.name(1));
+    let mut core = test_core();
+    let place = Duration::from_secs(700);
+    core.source = first.clone();
+    core.keep_place(1, place);
+    assert_eq!((core.place_of(1), core.place_of(2)), (Some(place), None));
+    core.source = second;
+    assert_eq!(core.place_of(1), None);
+    core.source = first;
+    assert_eq!(core.place_of(1), Some(place));
+}

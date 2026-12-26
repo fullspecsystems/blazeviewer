@@ -1583,3 +1583,27 @@ left, and Giz found the cause of each. All in shared code, so it's the same in e
   times its speed. JD's slow ones were on the network. JD tried them there again
   with 91ed1993: "tracker files load basically instantly now, no more slow waveform generation. Sweet!"
 - The notes' reader was asked 30 times a second for ever when it couldn't read a module. It gives up now.
+
+### Rowan · 2026-12-25, evening · JD's seven answers, a module without its card, places until quit
+
+**JD's answers** to §8.5 and two more questions:
+
+1. The next song starts by itself, in this version, with a short gap for now: "yes". As an item in the Playback menu. No icon on
+   the play controls: "I worry about cluttering it".
+2. Off by default and remembered: "Agreed".
+3. The view moves along with the music: yes.
+4. It stops at the end of the folder: "This is more like a playlist than a slideshow."
+5. Each song starts at 1x: "Yes is the safe approach". Podcasts, audiobooks and films keep their speed until Blaze quits, as before.
+6. Places last until Blaze quits, also when other folders are opened: "Sure, yeah."
+7. Quick Look for the audio formats macOS doesn't know, modules included: "Definitely, yes. MOD/Tracker music in Quick Look? Fuck yeah!"
+
+The first slice of Play Folder is Ember's. Moving on by hand still stops the music, as decided earlier.
+
+- **Places** (`left_off.rs`) belong to the file now, not to its position in a folder, so nothing has to be carried over when a deck
+  changes. A file in an archive has the archive in its key: many albums have a "01.mp3". RAM only.
+- **A module without card and notes** (JD: "It doesn't show any sample info or title card at all"; Giz found it): a picture made on
+  the main thread was the thumbnail's, which has no card, and what the pool brought later didn't replace that. Now both make the same
+  (`engine::decode_first`), a card that lands replaces what's known, and it doesn't go away while the picture is made again for
+  another window size. How JD's song got there isn't known. All ways that were found are closed.
+- **The file with its folders** is on a module's small card, cut off on the left. JD: "a lot of these were made in the mid nineties
+  (or earlier!) the filenames tend to be short, like of the 8.3 DOS era".

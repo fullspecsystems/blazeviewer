@@ -89,7 +89,7 @@ impl AppCore {
         self.stop_playback();
         self.held.clear();
         self.hold_start = None;
-        self.video_resume.remove(&row);
+        self.forget_place(row);
         self.playlist.jump_to(row);
         self.pending_disc_play = Some(row);
         self.follow_playlist();

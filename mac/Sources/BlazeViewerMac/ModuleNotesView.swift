@@ -21,7 +21,7 @@ struct ModuleNotes: Equatable {
     let cardWidth: CGFloat
     let count: Int
     let channels: [Int]
-    /// Under the title: "ProTracker MOD (M.K.), 4 channels · 1:01", and the file's name.
+    /// Under the title: "ProTracker MOD (M.K.), 4 channels · 1:01", and the file with its folders.
     let lines: [String]
 
     init(_ said: ModuleNotesFfi, count: Int, channels: [UInt32], lines: [String]) {
@@ -100,7 +100,8 @@ struct ModuleNotesView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        // Of the path, the file's name is what has to stay.
+                        .truncationMode(line == notes.lines.last ? .head : .middle)
                 }
             }
             Spacer(minLength: 0)

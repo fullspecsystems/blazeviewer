@@ -407,6 +407,8 @@ mod tests {
         let mut core = test_core();
         core.native_toast = true; // records toasts without a HUD to draw them
         core.live_route = LiveRoute::Session;
+        let file = if live { "IMG_0001.HEIC" } else { "film.mp4" };
+        core.source = crate::app_core_impl::test_support::photos_named(&[file]);
         core.live_motion_cache
             .insert(0, Some(std::path::PathBuf::from("IMG_0001.MOV")));
         core.displayed_item = Some(0);

@@ -253,9 +253,9 @@ impl AppCore {
             // through the existing seek-before-reveal path, including fallback
             // players and archive reads which complete asynchronously.
             if position.is_zero() {
-                self.video_resume.remove(&item);
+                self.forget_place(item);
             } else {
-                self.video_resume.insert(item, position);
+                self.keep_place(item, position);
             }
             self.start_video_session(item);
         } else if let Some(proxy) = self
@@ -372,7 +372,7 @@ mod tests {
         assert!(core.video.is_none());
         #[cfg(target_os = "macos")]
         {
-            core.video_resume.insert(1, Duration::from_secs(37));
+            core.keep_place(1, Duration::from_secs(37));
             core.jump_chapter(id, 2);
             assert!(core.effects.iter().any(|effect| matches!(effect,
                 contract::CoreEffect::PlayVideo {start_secs, ..} if *start_secs == 12.0)));
