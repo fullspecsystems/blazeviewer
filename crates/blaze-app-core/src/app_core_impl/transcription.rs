@@ -1,0 +1,760 @@
+//! **Transcription jobs** (task #305): the engine on a thread of its own, a minute ahead of what's
+//! heard, for the film or recording on screen. The rules are in [`crate::transcription`].
+//!
+//! - **One job in the app**, for the displayed item while it plays (or is paused), when someone asked
+//!   for it or Automatic transcription is on. It stops with the file: leaving the item drops the job,
+//!   which cancels the piece in progress and drops its sound source, so nothing reads on.
+//! - **Pieces one at a time**: the core says which ([`crate::transcription::plan`]), the job reads the
+//!   sound, runs the engine and answers. A jump cancels a piece that's no longer wanted.
+//! - **What each model heard is kept apart** ([`crate::transcription::store`]), so switching models
+//!   goes on from the place heard, and switching back is instant. In RAM only; a new folder clears it.
+//! - **No engine, no change**: without a [`Transcriber`] from the host, nothing here runs.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+
+use super::*;
+use crate::transcription::plan::{next_piece, Plan};
+use crate::transcription::store::{Key, Store, Transcript};
+use crate::transcription::{EngineError, SoundSource, SpeechEngine, Word};
+
+/// What a host offers: engines by model, and the sound of an item. Without one there is no
+/// transcription at all.
+pub trait Transcriber: Send + Sync {
+    /// The models that can be used now, the suggested one first.
+    fn models(&self) -> Vec<String>;
+    fn engine(&self, model: &str) -> Result<Box<dyn SpeechEngine>, EngineError>;
+    fn sound(
+        &self,
+        source: &Arc<dyn ItemSource>,
+        item: usize,
+    ) -> Result<Box<dyn SoundSource>, String>;
+}
+
+/// How often the core looks for an answer while a piece is in progress.
+const POLL: Duration = Duration::from_millis(100);
+
+/// The core's transcription state.
+#[derive(Default)]
+pub struct Transcription {
+    pub(crate) host: Option<Arc<dyn Transcriber>>,
+    pub(crate) store: Store,
+    job: Option<Job>,
+    /// The model chosen; `None` is the host's suggestion.
+    pub(crate) model: Option<String>,
+    /// Someone asked for it on this item (the Transcribed row, or C on a song).
+    pub(crate) wanted_for: Option<usize>,
+    /// A language chosen in the menu: it wins over the sound and the tag.
+    pub(crate) language: Option<String>,
+    pub(crate) plan: Plan,
+    /// The folder the store belongs to.
+    deck_gen: u64,
+    /// The engine couldn't be used: said once, and not tried again on this item.
+    pub(crate) unusable: Option<(Key, String)>,
+}
+
+impl std::fmt::Debug for Transcription {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Transcription")
+            .field("host", &self.host.is_some())
+            .field("job", &self.job.as_ref().map(|j| &j.key))
+            .field("model", &self.model)
+            .field("transcripts", &self.store.len())
+            .finish()
+    }
+}
+
+/// What the core asks of a job.
+enum Ask {
+    Piece {
+        id: u64,
+        from: Duration,
+        to: Duration,
+        cancel: Arc<AtomicBool>,
+    },
+}
+
+/// What a job answers.
+enum Answer {
+    Opened {
+        length: Option<Duration>,
+    },
+    Words {
+        id: u64,
+        from: Duration,
+        to: Duration,
+        words: Vec<Word>,
+    },
+    Failed {
+        id: u64,
+        from: Duration,
+        to: Duration,
+        why: String,
+    },
+    Unusable(String),
+}
+
+/// A piece in progress.
+struct InFlight {
+    id: u64,
+    from: Duration,
+    to: Duration,
+    cancel: Arc<AtomicBool>,
+}
+
+/// An engine on its own thread, for one transcript.
+struct Job {
+    key: Key,
+    asks: Sender<Ask>,
+    answers: Receiver<Answer>,
+    /// Set when the job is dropped: the thread stops at once.
+    stop: Arc<AtomicBool>,
+    length: Option<Duration>,
+    opened: bool,
+    in_flight: Option<InFlight>,
+    next_id: u64,
+}
+
+impl Drop for Job {
+    /// Dropping the job cancels the piece in progress and ends the thread, which drops the engine
+    /// and the sound source: nothing reads on after the file is left.
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(piece) = &self.in_flight {
+            piece.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Job {
+    fn start(
+        key: Key,
+        host: Arc<dyn Transcriber>,
+        source: Arc<dyn ItemSource>,
+        languages: (Option<String>, Option<String>),
+    ) -> Job {
+        let (asks, asked) = std::sync::mpsc::channel::<Ask>();
+        let (answer, answers) = std::sync::mpsc::channel::<Answer>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let (item, model) = (key.item, key.model.clone());
+        let spawned = std::thread::Builder::new()
+            .name("blaze-transcribe".into())
+            .spawn(move || {
+                let opened = host
+                    .engine(&model)
+                    .map_err(|e| e.to_string())
+                    .and_then(|engine| host.sound(&source, item).map(|sound| (engine, sound)));
+                let (mut engine, mut sound) = match opened {
+                    Ok(both) => both,
+                    Err(why) => {
+                        let _ = answer.send(Answer::Unusable(why));
+                        return;
+                    }
+                };
+                let _ = answer.send(Answer::Opened {
+                    length: sound.length(),
+                });
+                work(
+                    &mut *engine,
+                    &mut *sound,
+                    languages,
+                    &asked,
+                    &answer,
+                    &stopped,
+                );
+            });
+        if let Err(e) = spawned {
+            eprintln!("transcription: no thread for the job: {e}");
+        }
+        Job {
+            key,
+            asks,
+            answers,
+            stop,
+            length: None,
+            opened: false,
+            in_flight: None,
+            next_id: 0,
+        }
+    }
+
+    fn ask(&mut self, from: Duration, to: Duration) {
+        self.next_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let piece = Ask::Piece {
+            id: self.next_id,
+            from,
+            to,
+            cancel: Arc::clone(&cancel),
+        };
+        if self.asks.send(piece).is_ok() {
+            self.in_flight = Some(InFlight {
+                id: self.next_id,
+                from,
+                to,
+                cancel,
+            });
+        }
+    }
+
+    /// Give up the piece in progress: its answer will be ignored.
+    fn cancel_piece(&mut self) {
+        if let Some(piece) = self.in_flight.take() {
+            piece.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// The job's thread: pieces in, words out, until it's stopped or the core lets go of it.
+fn work(
+    engine: &mut dyn SpeechEngine,
+    sound: &mut dyn SoundSource,
+    (chosen, tag): (Option<String>, Option<String>),
+    asked: &Receiver<Ask>,
+    answer: &Sender<Answer>,
+    stop: &AtomicBool,
+) {
+    let mut language = String::new();
+    let mut decided = false;
+    while let Ok(Ask::Piece {
+        id,
+        from,
+        to,
+        cancel,
+    }) = asked.recv()
+    {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        if cancel.load(Ordering::Acquire) {
+            continue;
+        }
+        let samples = match sound.read(from, to.saturating_sub(from), &cancel) {
+            Ok(s) => s,
+            Err(why) => {
+                let _ = answer.send(Answer::Failed { id, from, to, why });
+                continue;
+            }
+        };
+        // Decided once, on the first piece: the menu, the sound, the tag (see `transcription::language`).
+        if !decided {
+            let detected = if chosen.is_none() && !engine.languages().is_empty() {
+                engine.detect(&samples)
+            } else {
+                None
+            };
+            language = crate::transcription::language(chosen.as_deref(), tag.as_deref(), detected);
+            decided = true;
+        }
+        let result = engine.transcribe(&samples, from, &language, &cancel);
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let sent = match result {
+            Ok(words) => answer.send(Answer::Words {
+                id,
+                from,
+                to,
+                words,
+            }),
+            Err(EngineError::Failed(why)) => answer.send(Answer::Failed { id, from, to, why }),
+            Err(EngineError::Unusable(why)) => {
+                let _ = answer.send(Answer::Unusable(why));
+                return;
+            }
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+impl AppCore {
+    /// The host's engines (task #305). Without them nothing about transcription changes.
+    pub fn set_transcriber(&mut self, host: Option<Arc<dyn Transcriber>>) {
+        self.transcription.host = host;
+        self.transcription.job = None;
+    }
+
+    /// Whether transcription can be offered at all: there's an engine.
+    pub fn transcription_available(&self) -> bool {
+        self.transcription
+            .host
+            .as_ref()
+            .is_some_and(|h| !h.models().is_empty())
+    }
+
+    /// The models on offer, and the one in use.
+    pub fn transcription_models(&self) -> (Vec<String>, Option<String>) {
+        let models = self
+            .transcription
+            .host
+            .as_ref()
+            .map_or_else(Vec::new, |h| h.models());
+        let chosen = self.transcription_model();
+        (models, chosen)
+    }
+
+    /// Use another model, from the place heard; what the first one heard is kept.
+    pub fn set_transcription_model(&mut self, model: &str) {
+        self.transcription.model = Some(model.to_string());
+        self.transcription.unusable = None;
+    }
+
+    /// Transcribe the item on screen (the Transcribed row, or C on a song), or stop.
+    pub fn want_transcription(&mut self, on: bool) {
+        self.transcription.wanted_for = on.then_some(self.displayed_item).flatten();
+    }
+
+    fn transcription_model(&self) -> Option<String> {
+        let t = &self.transcription;
+        t.model
+            .clone()
+            .or_else(|| t.host.as_ref()?.models().into_iter().next())
+    }
+
+    /// The audio track's language tag, as the file says.
+    fn audio_tag(&self, item: usize) -> Option<String> {
+        let catalog = self.exif_cache.get(&item)?.media.as_ref()?;
+        crate::subtitle::selected_audio_language(catalog, self.audio_active).map(str::to_string)
+    }
+
+    /// Transcribe in this language from now on, whatever the sound or the tag say; `None` lets them
+    /// decide again.
+    pub fn set_transcription_language(&mut self, language: Option<&str>) {
+        self.transcription.language = language.map(str::to_string);
+    }
+
+    /// The item being heard, and where: a film's session or a song's.
+    fn heard_now(&self) -> Option<(usize, Duration)> {
+        let item = self.displayed_item?;
+        if let Some(a) = self.audio_here() {
+            if a.session.state().is_live() {
+                return Some((a.item, a.position()));
+            }
+        }
+        let film = self.displayed_movie()?;
+        film.position(self.now).map(|at| (item, at))
+    }
+
+    /// Which transcript the item on screen would have now.
+    fn transcript_key(&self) -> Option<(Key, Duration)> {
+        if !self.transcription_available() {
+            return None;
+        }
+        let (item, heard) = self.heard_now()?;
+        let wanted =
+            self.settings.automatic_transcription || self.transcription.wanted_for == Some(item);
+        if !wanted {
+            return None;
+        }
+        // Which transcript: the language asked for, else the tag. The job may still hear another.
+        let language = self
+            .transcription
+            .language
+            .clone()
+            .or_else(|| self.audio_tag(item))
+            .unwrap_or_default();
+        let key = Key {
+            item,
+            deck_gen: self.details_gen,
+            track: None,
+            language,
+            model: self.transcription_model()?,
+        };
+        Some((key, heard))
+    }
+
+    /// The transcript of the item on screen, as far as it's been heard.
+    pub fn current_transcript(&self) -> Option<&Transcript> {
+        let (key, _) = self.transcript_key()?;
+        self.transcription.store.get(&key)
+    }
+
+    /// The cue being said now, for a song's card (task #305).
+    pub fn transcribed_cue(&self) -> Option<crate::cues::SubtitleCue> {
+        let (key, heard) = self.transcript_key()?;
+        let t = self.transcription.store.get(&key)?;
+        t.cues()
+            .into_iter()
+            .find(|c| c.start <= heard && heard < c.end)
+    }
+
+    /// Run the job: start or drop it, take its answers, ask for the next piece. Returns when to look
+    /// again.
+    pub(super) fn tick_transcription(&mut self) -> Option<Instant> {
+        if self.transcription.deck_gen != self.details_gen {
+            self.transcription.deck_gen = self.details_gen;
+            self.transcription.store.clear();
+            self.transcription.job = None;
+        }
+        let Some((key, heard)) = self.transcript_key() else {
+            // Not wanted, nothing heard, or the file was left: the job goes, and its reading with it.
+            self.transcription.job = None;
+            return None;
+        };
+        if self
+            .transcription
+            .unusable
+            .as_ref()
+            .is_some_and(|(k, _)| *k == key)
+        {
+            return None;
+        }
+        if self.transcription.job.as_ref().map(|j| &j.key) != Some(&key) {
+            let host = self.transcription.host.clone()?;
+            self.transcription.job = Some(Job::start(
+                key.clone(),
+                host,
+                Arc::clone(&self.source),
+                (
+                    self.transcription.language.clone(),
+                    self.audio_tag(key.item),
+                ),
+            ));
+        }
+        self.take_transcription_answers(&key);
+        let job = self.transcription.job.as_mut()?;
+        if !job.opened {
+            return Some(self.now + POLL);
+        }
+        let plan = self.transcription.plan;
+        let done = self
+            .transcription
+            .store
+            .get(&key)
+            .map(|t| t.done().clone())
+            .unwrap_or_default();
+        let job = self.transcription.job.as_mut()?;
+        // A piece that's no longer near what's heard (after a jump) isn't wanted any more.
+        if let Some(piece) = &job.in_flight {
+            let near = piece.to > heard.saturating_sub(plan.back) && piece.from < heard + plan.lead;
+            if !near {
+                job.cancel_piece();
+            }
+        }
+        if job.in_flight.is_none() {
+            if let Some((from, to)) = next_piece(&done, heard, job.length, &plan) {
+                job.ask(from, to);
+            }
+        }
+        job.in_flight.is_some().then(|| self.now + POLL)
+    }
+
+    fn take_transcription_answers(&mut self, key: &Key) {
+        loop {
+            let Some(job) = self.transcription.job.as_mut() else {
+                return;
+            };
+            let answer = match job.answers.try_recv() {
+                Ok(a) => a,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    job.in_flight = None;
+                    return;
+                }
+            };
+            match answer {
+                Answer::Opened { length } => {
+                    job.length = length;
+                    job.opened = true;
+                }
+                Answer::Words {
+                    id,
+                    from,
+                    to,
+                    words,
+                } => {
+                    // An answer to a piece that was cancelled is still good: it's what was said there.
+                    if job.in_flight.as_ref().is_some_and(|p| p.id == id) {
+                        job.in_flight = None;
+                    }
+                    let words = words
+                        .into_iter()
+                        .filter(|w| w.end >= w.start && !w.text.trim().is_empty())
+                        .collect();
+                    self.transcription.store.entry(key).add(from, to, words);
+                }
+                Answer::Failed { id, from, to, why } => {
+                    if job.in_flight.as_ref().is_some_and(|p| p.id == id) {
+                        job.in_flight = None;
+                    }
+                    eprintln!("transcription: a piece failed: {why}");
+                    // Marked done, empty, so it isn't asked for again and again.
+                    self.transcription
+                        .store
+                        .entry(key)
+                        .add(from, to, Vec::new());
+                }
+                Answer::Unusable(why) => {
+                    self.transcription.job = None;
+                    self.transcription.unusable = Some((key.clone(), why.clone()));
+                    self.show_toast(&format!("Can't transcribe: {why}"));
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::audio_play::tests::{effects, sample, song_core};
+    use super::*;
+    use crate::transcription::fake::{Behaviour, FakeEngine, FakeSound};
+    use crate::video::{AudioClockState, VideoSessionId};
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Mutex;
+
+    /// A host with fake engines: one per model, all behaving the same.
+    struct FakeHost {
+        behaviour: Behaviour,
+        models: Vec<String>,
+        length: Duration,
+        asked: Arc<AtomicUsize>,
+        cancelled: Arc<AtomicUsize>,
+        sounds: Mutex<Vec<Arc<()>>>,
+    }
+
+    impl FakeHost {
+        fn new(behaviour: Behaviour) -> Arc<FakeHost> {
+            Arc::new(FakeHost {
+                behaviour,
+                models: vec!["fast".into(), "good".into()],
+                length: Duration::from_secs(600),
+                asked: Arc::default(),
+                cancelled: Arc::default(),
+                sounds: Mutex::default(),
+            })
+        }
+
+        /// Sound sources still held by a job.
+        fn sounds_held(&self) -> usize {
+            self.sounds
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|a| Arc::strong_count(a) > 1)
+                .count()
+        }
+    }
+
+    impl Transcriber for FakeHost {
+        fn models(&self) -> Vec<String> {
+            self.models.clone()
+        }
+
+        fn engine(&self, model: &str) -> Result<Box<dyn SpeechEngine>, EngineError> {
+            let mut e = FakeEngine::new(model, self.behaviour.clone());
+            e.asked = Arc::clone(&self.asked);
+            e.cancelled = Arc::clone(&self.cancelled);
+            Ok(Box::new(e))
+        }
+
+        fn sound(
+            &self,
+            _source: &Arc<dyn ItemSource>,
+            _item: usize,
+        ) -> Result<Box<dyn SoundSource>, String> {
+            let s = FakeSound::new(self.length);
+            self.sounds.lock().unwrap().push(Arc::clone(&s.alive));
+            Ok(Box::new(s))
+        }
+    }
+
+    /// A song playing at `at`, with a fake host.
+    fn playing(host: &Arc<FakeHost>, at: f64) -> (AppCore, crate::audio::Forced, VideoSessionId) {
+        let (mut core, on) = song_core();
+        core.set_transcriber(Some(host.clone()));
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.audio_track_duration(id.0, Some(Duration::from_secs(600)));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, at));
+        effects(&mut core);
+        (core, on, id)
+    }
+
+    /// Tick until `done` or 3 s go by.
+    fn until(core: &mut AppCore, done: impl Fn(&AppCore) -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            core.now = Instant::now();
+            core.tick_transcription();
+            if done(core) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    fn covered(core: &AppCore) -> Vec<(u64, u64)> {
+        core.current_transcript()
+            .map(|t| {
+                t.done()
+                    .as_slice()
+                    .iter()
+                    .map(|&(a, b)| (a.as_secs(), b.as_secs()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn without_an_engine_or_without_asking_nothing_happens() {
+        let (mut core, _on) = song_core();
+        core.toggle_play_pause();
+        assert!(!core.transcription_available());
+        assert!(core.tick_transcription().is_none());
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        assert!(core.transcription_available());
+        assert!(core.tick_transcription().is_none(), "nobody asked");
+        assert_eq!(host.asked.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn asked_for_it_keeps_a_minute_ahead_and_the_words_become_cues() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| covered(c)
+            .last()
+            .is_some_and(|&(_, b)| b >= 61)));
+        assert_eq!(covered(&core)[0].0, 0, "from just before the place heard");
+        let t = core.current_transcript().unwrap();
+        assert!(t.words().iter().any(|w| w.text == " w1000"));
+        assert!(!t.cues().is_empty());
+        assert!(
+            core.transcribed_cue().is_some(),
+            "something is being said at 1 s"
+        );
+    }
+
+    #[test]
+    fn automatic_transcription_needs_no_asking() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.settings.automatic_transcription = true;
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+    }
+
+    #[test]
+    fn a_jump_cancels_a_piece_that_isnt_wanted_and_starts_at_the_new_place() {
+        let host = FakeHost::new(Behaviour::Never);
+        let (mut core, _on, id) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |_| host.asked.load(Ordering::Acquire) == 1));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 300.0));
+        assert!(until(&mut core, |_| host.cancelled.load(Ordering::Acquire) == 1));
+        assert!(until(&mut core, |_| host.asked.load(Ordering::Acquire) == 2));
+        let job = core.transcription.job.as_ref().unwrap();
+        let piece = job.in_flight.as_ref().unwrap();
+        assert_eq!(piece.from, Duration::from_millis(298_500));
+    }
+
+    #[test]
+    fn leaving_the_file_stops_the_job_and_its_reading() {
+        let host = FakeHost::new(Behaviour::Late(Duration::from_millis(200)));
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |_| host.sounds_held() == 1));
+        core.stop_audio();
+        core.displayed_item = None;
+        core.tick_transcription();
+        assert!(core.transcription.job.is_none());
+        assert!(
+            until(&mut core, |_| host.sounds_held() == 0),
+            "the sound source was let go"
+        );
+    }
+
+    #[test]
+    fn another_model_goes_on_from_the_place_heard_and_the_first_is_kept() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, id) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| covered(c)
+            .last()
+            .is_some_and(|&(_, b)| b >= 61)));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 20.0));
+        core.set_transcription_model("good");
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+        assert_eq!(
+            covered(&core)[0].0,
+            18,
+            "from just before the place heard, not the start"
+        );
+        assert_eq!(
+            core.transcription.store.len(),
+            2,
+            "what the first model heard is kept"
+        );
+        core.set_transcription_model("fast");
+        core.tick_transcription();
+        assert!(
+            covered(&core).last().is_some_and(|&(_, b)| b >= 61),
+            "back at once"
+        );
+    }
+
+    #[test]
+    fn wrong_answers_are_sorted_out_and_failures_dont_stop_the_job() {
+        let host = FakeHost::new(Behaviour::Wrong);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| covered(c)
+            .last()
+            .is_some_and(|&(_, b)| b >= 61)));
+        let t = core.current_transcript().unwrap();
+        assert!(
+            t.words().windows(2).all(|w| w[0].start <= w[1].start),
+            "in order"
+        );
+        let has = |text: &str| t.words().iter().any(|w| w.text.trim() == text);
+        assert!(!has("after"), "a word outside its piece is dropped");
+        assert!(
+            !has("backwards") && !has(""),
+            "a word ending before it starts, or empty"
+        );
+        assert!(t
+            .words()
+            .iter()
+            .all(|w| t.done().holding(w.start).is_some()));
+
+        let host = FakeHost::new(Behaviour::Fails);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| covered(c)
+            .last()
+            .is_some_and(|&(_, b)| b >= 61)));
+        assert!(core.current_transcript().unwrap().words().is_empty());
+    }
+
+    #[test]
+    fn a_model_that_cant_be_used_is_said_once_and_not_tried_again() {
+        let host = FakeHost::new(Behaviour::Unusable);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| c.transcription.unusable.is_some()));
+        let asked = host.asked.load(Ordering::Acquire);
+        for _ in 0..5 {
+            core.tick_transcription();
+        }
+        assert_eq!(host.asked.load(Ordering::Acquire), asked);
+        let why = &core.transcription.unusable.as_ref().unwrap().1;
+        assert_eq!(why, "no model");
+    }
+
+    #[test]
+    fn a_new_folder_forgets_every_transcript() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+        core.details_gen += 1;
+        core.tick_transcription();
+        assert!(core.transcription.store.is_empty() || covered(&core).is_empty());
+    }
+}

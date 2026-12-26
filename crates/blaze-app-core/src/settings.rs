@@ -278,6 +278,9 @@ pub struct Settings {
     /// Playback ▸ Play Folder (task #179): when a song or recording has played to its end, the next
     /// one in the folder starts. Off unless chosen.
     pub play_folder: bool,
+    /// Automatic transcription (task #305): a film or recording is transcribed while it plays without
+    /// being asked each time. Off unless chosen; it needs a model (an engine from the host).
+    pub automatic_transcription: bool,
     /// Hold-to-blaze: starting advance rate in photos/sec — the ramp's floor (#19).
     pub start_speed: f32,
     /// Hold-to-blaze: seconds to ramp from `start_speed` up to the ceiling (#19).
@@ -500,6 +503,7 @@ impl Default for Settings {
             show_archives: true, // archives are browsable doors by default (task #104)
             show_audio: true,
             play_folder: false,
+            automatic_transcription: false,
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze
             // shows off its acceleration by default rather than starting at full tilt.
             start_speed: 2.0,    // photos/sec the ramp starts from (#19)

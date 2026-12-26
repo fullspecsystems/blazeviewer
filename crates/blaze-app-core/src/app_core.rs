@@ -1029,6 +1029,8 @@ pub struct AppCore {
     pub video: Option<crate::video_native::ActiveVideoBackend>,
     /// The track playing (task #179): its own session, apart from `video`.
     pub audio_play: Option<crate::app_core_impl::audio_play::ActiveAudio>,
+    /// Transcription (task #305): the host's engines, the job and what each model heard.
+    pub transcription: crate::app_core_impl::transcription::Transcription,
     /// Last audible movie level, 1–100. Shared across movies for this launch only.
     pub movie_volume: u8,
     /// Last measured by the shell. Only used while the movie bar is visible.

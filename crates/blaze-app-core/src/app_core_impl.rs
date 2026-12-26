@@ -68,6 +68,7 @@ mod slideshow;
 mod subtitles;
 mod thumbs;
 mod toast;
+pub mod transcription;
 mod tree;
 mod undo;
 mod vector_detail;
@@ -435,6 +436,7 @@ impl AppCore {
             anim_stream: None,
             video: None,
             audio_play: None,
+            transcription: Default::default(),
             movie_volume: 100,
             movie_bar: None,
             video_seq: 0,
@@ -2249,11 +2251,13 @@ impl AppCore {
         };
         let art_wake = self.tick_chapter_art(now);
         let parked_wake = self.tick_parked(now, blazing);
+        let transcription_wake = self.tick_transcription();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let wake = [
             art_wake,
             parked_wake,
+            transcription_wake,
             waveform_wake,
             notes_wake,
             poster_wake,

@@ -1298,6 +1298,7 @@ impl App {
             anim_stream: None,
             video: None,
             audio_play: None,
+            transcription: Default::default(),
             video_seq: 0,
             // The macOS FFmpeg dual-backend fallback session (inert on the winit shell).
             video_ffmpeg_fallback: None,

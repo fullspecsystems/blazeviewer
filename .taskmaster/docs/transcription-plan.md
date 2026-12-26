@@ -303,3 +303,22 @@ download is only offered. Whisper's own detection does this for Whisper, and Par
 recordings, with music and several speakers. The small tool is in `.taskmaster/local/transcription/which-language.swift`.
 
 Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with a limit on the number of devices, so it isn't for us.
+
+### Ember · 2026-12-26 · slice 1a: the rules and the job, with fake engines
+
+- `transcription.rs`: `SpeechEngine` (`model`, `languages`, `detect` → language and how sure, `transcribe`),
+  `SoundSource`, `Word` (its text keeps the space before it, Rowan's convention: a line is its words put together),
+  and `language()`: the menu, else the sound when an engine is sure of it (0.8), else the tag, else English.
+  `cues` (sentence, 0.6 s pause, two lines of 42, 7 s; at least 1 s; never into the next), `plan` (8 s first,
+  then 30 s, a minute ahead; a jump starts 1.5 s back; what's done isn't redone), `store` (by item, deck, track,
+  language and model; 32 kept; cleared with the folder), `fake` (an engine that answers, late, wrongly, never,
+  fails or can't be used, and a sound source whose reads and life can be watched; public, for the shells' tests).
+- `app_core_impl/transcription.rs`: `Transcriber` (the host's engines and sound), one job on its own thread for
+  the item on screen while it's heard, when asked for (`want_transcription`) or with `settings.automatic_transcription`
+  (off by default). Leaving the file drops the job, which cancels its piece and lets go of its sound source. A
+  jump cancels a piece that's no longer near. Another model goes on from the place heard, and what the first one
+  heard stays. A model that can't be used is said once. `transcribed_cue()` is the cue being said, for a song's
+  card. Without a host nothing runs: 9 tests on the fake engines.
+- Next, 1b: the "Transcribed (English)" row in Subtitle Track, the cues into the subtitle engine, C and the
+  subtitle button on songs once there's an engine.
+
