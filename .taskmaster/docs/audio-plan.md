@@ -1665,7 +1665,7 @@ The first slice of Play Folder is Ember's. Moving on by hand still stops the mus
 - **JD, on macOS 27:** "mods in quickview? Brilliant and this is such a nice implementation", and from a network share "it takes under a
   second to start playing". A large APE or WavPack from a share hasn't been tried.
 
-### Rowan · 2026-12-26 · Moving on by hand while a folder plays; JD's answers (#179)
+### Rowan · 2026-12-25 · Moving on by hand while a folder plays; JD's answers (#179)
 
 - **JD:** "when you are playing a folder, the music should keep going like clicking the next track button on a CD player". So with Play
   Folder on and a song playing, Next, Previous and Random go to the next **song** that way and play it (`folder_plays`,

@@ -3,7 +3,7 @@
 //! [`crate::play_folder::next_track`]. A new open per track for now, so there's a short gap; gapless
 //! joins come later.
 //!
-//! Moving on by hand while it plays is the next track button of a CD player (the owner, 2026-12-26): the
+//! Moving on by hand while it plays is the next track button of a CD player (the owner, 2026-12-25): the
 //! next song in that direction plays, past photos and videos. A click on a thumbnail plays that song. A
 //! photo that's clicked, or anything done while it's paused, leaves it silent, as without Play Folder.
 
@@ -216,7 +216,7 @@ mod tests {
         (core, on)
     }
 
-    /// The owner, 2026-12-26: "like clicking the next track button on a CD player".
+    /// The owner, 2026-12-25: "like clicking the next track button on a CD player".
     #[test]
     fn moving_on_by_hand_keeps_the_music_going() {
         let (mut core, _on) = playing_folder();
