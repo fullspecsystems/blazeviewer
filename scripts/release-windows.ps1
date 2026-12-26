@@ -310,7 +310,9 @@ $importsWhisper = (& dumpbin /nologo /dependents $Exe) -match '^\s{4}whisper\.dl
 if ($importsWhisper) {
     $WhisperRoot = if ($env:BLAZE_WHISPER_ROOT) { $env:BLAZE_WHISPER_ROOT } else { Join-Path $HOME "build-deps\whisper-1.9.6-$Arch" }
     $WhisperBin = Join-Path $WhisperRoot "bin"
-    $engineDlls = Get-ChildItem $WhisperBin -Filter "*.dll" -ErrorAction SilentlyContinue
+    # The graphics-card backend is not in the package: it downloads with a GPU model (JD, 2026-12-26; 12.4 MB).
+    $engineDlls = Get-ChildItem $WhisperBin -Filter "*.dll" -ErrorAction SilentlyContinue |
+        Where-Object Name -notlike "ggml-vulkan*.dll"
     foreach ($need in "whisper.dll", "parakeet.dll", "ggml.dll", "ggml-base.dll") {
         if (-not ($engineDlls | Where-Object Name -eq $need)) { throw "$need not found in $WhisperBin. Run scripts/setup-whisper.ps1." }
     }
