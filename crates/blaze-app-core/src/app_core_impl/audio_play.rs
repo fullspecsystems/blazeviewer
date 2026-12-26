@@ -483,18 +483,10 @@ impl AppCore {
                 s.report(id, Report::Drained, now);
             }
             // `Absent`: the file is fine, but there's nothing to hear it on.
-            state @ (AudioClockState::Failed | AudioClockState::Absent) => {
-                let reason = match state {
-                    AudioClockState::Absent => "No audio output found",
-                    _ => "Can't play this file",
-                };
-                s.report(
-                    id,
-                    Report::Error {
-                        reason: reason.into(),
-                    },
-                    now,
-                )
+            AudioClockState::Absent => s.report(id, Report::DeviceLost, now),
+            AudioClockState::Failed => {
+                let reason = "Can't play this file".into();
+                s.report(id, Report::Error { reason }, now)
             }
         }
         let after = s.state().clone();

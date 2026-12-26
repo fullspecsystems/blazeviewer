@@ -70,7 +70,8 @@ the published manual. Use the Git history of this file for earlier releases.
 - When the output goes away (headphones unplugged, a USB or Bluetooth device turned off) or Windows makes another one the default
   (headphones plugged in), a song or a film's sound goes on there from where it was, at the same speed and volume. Paused, it stays
   paused and plays on the new output. A film's picture carries on meanwhile; the change takes a few milliseconds on Gremlin.
-- With no output at all for 5 seconds, a song says there's no audio output and a film plays on without sound.
+- With no output at all for 5 seconds, a song says there's no audio output and a film plays on without sound. **P goes on from
+  where the song was**, on all three systems.
 - The Mac does this for films already; for songs it hasn't been tried. Linux leaves it to PulseAudio or PipeWire.
 - Guides: Audio and Video could say it in a sentence. No pictures change.
 

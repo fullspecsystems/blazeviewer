@@ -97,7 +97,7 @@ pub enum Report {
     DecoderFinished,
     /// The last queued sample was heard.
     Drained,
-    /// The output device went away.
+    /// There's nothing to hear it on, or not any more. The file is fine.
     DeviceLost,
     /// The decoder or device can't go on.
     Error { reason: String },
@@ -122,6 +122,9 @@ pub struct AudioSession {
     /// It ended by playing to its end with the intent to play, not by a seek to the end, a failure
     /// or Stop: Play Folder goes on from such an end (task #179).
     played_to_end: bool,
+    /// Where the file itself failed, and whether that was the second time in a row there.
+    broke_at: Option<Duration>,
+    broken_here: bool,
     out: Vec<Command>,
 }
 
@@ -140,6 +143,8 @@ impl AudioSession {
             moved_at: now,
             buffering_since: None,
             played_to_end: false,
+            broke_at: None,
+            broken_here: false,
             out: Vec::new(),
         };
         s.out.push(Command::Open { generation: 0, at });
@@ -257,12 +262,19 @@ impl AudioSession {
         self.state == State::Ended && self.played_to_end
     }
 
-    /// Replay from the start after Ended, or retry after Failed.
+    /// Replay from the start after Ended. After Failed go on from where it was: headphones that were
+    /// unplugged are no reason to lose one's place. A file that fails there twice may be broken at that
+    /// place, and then it's from the start.
     pub fn replay(&mut self, now: Duration) {
-        if matches!(self.state, State::Ended | State::Failed(_)) {
-            self.intent = Intent::Play;
-            self.reopen(Duration::ZERO, now);
-        }
+        let at = match self.state {
+            State::Ended => Duration::ZERO,
+            State::Failed(_) if self.broken_here => Duration::ZERO,
+            State::Failed(_) => self.position(),
+            _ => return,
+        };
+        self.broken_here = false;
+        self.intent = Intent::Play;
+        self.reopen(at, now);
     }
 
     fn reopen(&mut self, at: Duration, now: Duration) {
@@ -377,8 +389,13 @@ impl AudioSession {
                     }
                 }
             }
-            Report::DeviceLost => self.fail("the sound device went away"),
-            Report::Error { reason } => self.fail(&reason),
+            Report::DeviceLost => self.fail("No audio output found"),
+            Report::Error { reason } => {
+                let here = Some(self.position());
+                self.broken_here = self.broke_at == here;
+                self.broke_at = here;
+                self.fail(&reason);
+            }
         }
     }
 
@@ -857,5 +874,61 @@ mod tests {
         assert_eq!(a.take_commands(), vec![], "no command after Close");
         a.stop();
         assert_eq!(a.take_commands(), vec![], "Close once");
+    }
+
+    /// Headphones that were unplugged for too long, say. A podcast doesn't begin again for that.
+    #[test]
+    fn after_a_failure_it_goes_on_where_it_was() {
+        let opened_at = |a: &mut AudioSession| {
+            a.take_commands().into_iter().find_map(|c| match c {
+                Command::Open { at, .. } => Some(at),
+                _ => None,
+            })
+        };
+        let mut a = playing();
+        a.set_duration(Some(s(3600)));
+        a.report(ID, Report::Heard { position: s(1500) }, s(1500));
+        a.report(ID, Report::DeviceLost, s(1505));
+        a.take_commands();
+        a.replay(s(1510));
+        assert_eq!((opened_at(&mut a), a.position()), (Some(s(1500)), s(1500)));
+        // Still nothing to hear it on, as often as P is pressed.
+        for t in 1511..1514 {
+            a.report(ID, Report::DeviceLost, s(t));
+            a.take_commands();
+            a.replay(s(t));
+            assert_eq!(opened_at(&mut a), Some(s(1500)));
+        }
+        // An error is something else. Once more from there, and then that place may be what's broken.
+        a.report(
+            ID,
+            Report::Error {
+                reason: "corrupt".into(),
+            },
+            s(1520),
+        );
+        a.take_commands();
+        a.replay(s(1521));
+        assert_eq!(opened_at(&mut a), Some(s(1500)));
+        a.report(
+            ID,
+            Report::Error {
+                reason: "corrupt".into(),
+            },
+            s(1522),
+        );
+        a.take_commands();
+        a.replay(s(1523));
+        assert_eq!(opened_at(&mut a), Some(Duration::ZERO));
+        // And at its end, it's from the start as always.
+        let mut a = playing();
+        a.set_duration(Some(s(30)));
+        a.report(ID, Report::Heard { position: s(29) }, s(29));
+        a.report(ID, Report::DecoderFinished, s(29));
+        a.report(ID, Report::Drained, s(30));
+        assert_eq!(a.state(), &State::Ended);
+        a.take_commands();
+        a.replay(s(31));
+        assert_eq!(opened_at(&mut a), Some(Duration::ZERO));
     }
 }

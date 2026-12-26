@@ -37,6 +37,11 @@ removed. Subtitles come from reading the sound ahead of what's heard, so they're
   circumstances." So changing the model has to be easy, and a change transcribes again from where the person is.
 - **By itself:** off at first, and a person who turns it on once can leave it on, so the setting is remembered. Its name is
   **Automatic transcription**, not "Transcribe by itself".
+- **Downloads from Hugging Face:** "Yeah, we can provide downloads from Hugging Face if that's allowed." Checked on 2026-12-25: neither the
+  terms of service nor the page on rate limits has anything against it. The latter names LM Studio, Jan and ollama as apps that download
+  through `/resolve/` addresses, and allows 3,000 of those in 5 minutes for each address without an account (429 beyond that, so say
+  so and let the person try again). Whisper's files are MIT. Parakeet is CC-BY-4.0, "ready for commercial/non-commercial use", and needs
+  the credit to NVIDIA. This isn't legal advice, and their Supplemental Terms weren't read.
 - **Translation** waits: "a nice win if we can find a reliable way to do it - maybe we can hook into the LLM we use for image
   descriptions" (task #306).
 - **Decided by Rowan,** not JD: the list has Parakeet v3 q4_0 and Whisper turbo; the CPU first, and the Vulkan SDK only if the numbers from
