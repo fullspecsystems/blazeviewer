@@ -1158,7 +1158,7 @@
           {
             "id": 17,
             "title": "Next version: sound, by ear and by hand",
-            "description": "What only the owner can judge.",
+            "description": "(1) Tracker modules from the network share where their waveform was slow: how long until it's complete (#294). (2) Windows with a Bluetooth headset that has gone to sleep: come back to a film that was left partway and don't press P. Does the headset wake up? If so, the sound should wait for P (audio plan, parked players). (3) Playback at 0.5, 3 and 4 times, and a new speed over Bluetooth (#201).",
             "status": "pending"
           }
         ]
