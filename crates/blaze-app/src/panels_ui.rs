@@ -1547,7 +1547,8 @@ fn info_line(
                 // repaint (the overlay honors `repaint_at`), so the knob moves
                 // smoothly instead of jumping on the once-a-second text refresh.
                 // Paused/ended requests nothing — the texture stays retained.
-                if pr.playing {
+                // A song's knob crawls: the shell draws again when it has moved half a pixel.
+                if pr.playing && !pr.song {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(33));
                 }

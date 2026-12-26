@@ -771,10 +771,13 @@ struct App {
     door_sig: Option<Option<usize>>,
     /// Where a playing song is, in half points along its waveform (task #179): the overlay
     /// redraws when it moves, since nothing else wakes it while the info line is hidden.
-    /// With its chapter and the bits of its speed (task #201).
-    song_place: Option<(i64, Option<usize>, u32)>,
+    /// With its knob on the bar, in half pixels of the window (its glide is for films only), its
+    /// chapter and the bits of its speed (task #201).
+    song_place: Option<(i64, i64, Option<usize>, u32)>,
     /// Which of a module's notes are up, and how loud its channels are (task #294).
     notes_sig: Option<(u64, u64)>,
+    /// When the notes' level bars were last drawn.
+    notes_drawn_at: Option<Instant>,
     disc_notice_id: Option<u64>,
     /// The last `play_hint_seq` the shell flashed, so a bump (a fresh motion item) re-arms the
     /// hint. Play-hint fade timing is shell-owned (the `native_play` seam): the core signals
@@ -1417,6 +1420,7 @@ impl App {
             door_sig: None,
             song_place: None,
             notes_sig: None,
+            notes_drawn_at: None,
             disc_notice_id: None,
             overlay_active: false,
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -6032,14 +6036,17 @@ impl ApplicationHandler for App {
         // Allocation-free: `door_presented` exists so this per-frame poll costs nothing.
         // The card for a file that can't be shown stands in for the photo the same way.
         // A playing song's place on its waveform (task #179). Allocation-free.
+        let window_width = self.window.as_ref().map_or(0, |w| w.inner_size().width);
         let song_place = self.core.audio_bar().and_then(|b| {
             let length = b.length.filter(|l| !l.is_zero())?;
-            let width = self.core.waveform_frame()?.width;
-            let place = b.position.div_duration_f32(length).min(1.0) * width * 2.0;
+            let fraction = b.position.div_duration_f32(length).min(1.0);
+            let width = self.core.waveform_frame().map_or(0.0, |f| f.width);
+            let place = (fraction * width * 2.0).round() as i64;
+            let knob = (fraction * window_width as f32 * 2.0).round() as i64;
             // In a long recording, half a point takes longer than a title should be late.
             // The speed, too: a paused song's bar shows a new one (task #201).
             let speed = self.core.playback_speed().to_bits();
-            Some((place.round() as i64, self.core.playing_chapter(), speed))
+            Some((place, knob, self.core.playing_chapter(), speed))
         });
         if song_place != self.song_place {
             self.song_place = song_place;
@@ -6054,8 +6061,15 @@ impl ApplicationHandler for App {
             all.wrapping_mul(131).wrapping_add((l * 32.0) as u64)
         });
         let notes_sig = self.core.module_notes().map(|n| (n.key, levels));
-        if notes_sig != self.notes_sig {
+        // A new row at once; the level bars alone thirty times a second at most (each is a render
+        // of the whole overlay).
+        let row_moved = notes_sig.map(|s| s.0) != self.notes_sig.map(|s| s.0);
+        let levels_due = self
+            .notes_drawn_at
+            .is_none_or(|t| now.saturating_duration_since(t) >= LEVELS_EVERY);
+        if notes_sig != self.notes_sig && (row_moved || levels_due) {
             self.notes_sig = notes_sig;
+            self.notes_drawn_at = Some(now);
             self.overlay_dirty = true;
             if let Some(w) = self.window.as_ref() {
                 w.request_redraw();
@@ -6136,6 +6150,9 @@ impl ApplicationHandler for App {
         }
     }
 }
+
+/// How often a tracker module's level bars are drawn again when its rows haven't moved (task #294).
+const LEVELS_EVERY: Duration = Duration::from_millis(33);
 
 /// Map the shell-neutral [`contract::DialogKind`] the core emits (via `ShowDialog`) to the
 /// shell's own [`dialog::DialogKind`] — a 1:1 mirror (NS0 5.6). The payload-carrying kinds
