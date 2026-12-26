@@ -9,6 +9,7 @@
 #ifndef BLAZE_PREVIEW_H
 #define BLAZE_PREVIEW_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -56,6 +57,37 @@ void blaze_preview_free(BlazePreview *p);
 // NULL for a NULL or empty path, "" when nothing could be read. Free with blaze_preview_text_free.
 char *blaze_preview_video_facts(const char *path);
 void blaze_preview_text_free(char *s);
+
+// Songs (task #303), implemented in src/preview_song.rs, which says what each does. A BlazeSong is what's
+// shown, a BlazeSound what plays it: each on one thread at a time, and freed once. Only in a core built with
+// FFmpeg.
+typedef struct BlazeSong BlazeSong;
+typedef struct BlazeSound BlazeSound;
+typedef struct {
+    uint64_t key;       // another number whenever the rows are others
+    uint32_t rows;      // 0 without notes, or without room for them
+    uint32_t channels;
+    uint32_t cell;      // letters for each channel, and between two of them
+    uint32_t gap;
+} BlazeNotes;
+
+BlazeSong *blaze_song_open(const char *path, uint32_t cover);
+char *blaze_song_text(BlazeSong *song);           // free with blaze_preview_text_free
+BlazePreview *blaze_song_cover(BlazeSong *song);  // free with blaze_preview_free
+double blaze_song_length(BlazeSong *song);
+uint32_t blaze_song_read_on(BlazeSong *song, bool played);
+size_t blaze_song_waveform(BlazeSong *song, float *out, size_t count);
+BlazeNotes blaze_song_notes(BlazeSong *song, double at, float width, float height,
+                            float *levels, size_t max_levels);
+char *blaze_song_rows(BlazeSong *song);           // free with blaze_preview_text_free
+BlazeSound *blaze_song_sound(BlazeSong *song);
+void blaze_song_free(BlazeSong *song);
+
+uint32_t blaze_sound_rate(BlazeSound *sound);
+uint32_t blaze_sound_channels(BlazeSound *sound);
+intptr_t blaze_sound_read(BlazeSound *sound, float *out, size_t frames);
+double blaze_sound_seek(BlazeSound *sound, double to);
+void blaze_sound_free(BlazeSound *sound);
 
 #ifdef __cplusplus
 }

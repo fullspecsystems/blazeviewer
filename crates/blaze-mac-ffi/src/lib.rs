@@ -33,6 +33,8 @@ mod pretend_library;
 use pdf_text::PdfTextInput;
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
+#[cfg(feature = "ffvideo")]
+pub mod preview_song;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;

@@ -105,6 +105,23 @@ fn for_window(
     })
 }
 
+/// All of it at once, for a look outside the app: the cover, if there is one, the card and the facts. `None`
+/// for a file that can't be read.
+#[cfg(feature = "ffprobe")]
+pub fn for_a_look(
+    song: SongFile<'_>,
+    codec: &'static str,
+    fit: FitBox,
+    cancel: &AtomicBool,
+) -> Option<(Option<DecodedImage>, blaze_decode::SongCard, AudioFacts)> {
+    let mut file = song.open(Budget::COVER_AND_TAGS, Some(cancel)).ok()?;
+    let size = file.len();
+    let (cover, tags, _) = cover_of(file.as_mut(), song.path(), Some(fit));
+    let facts = track_details::facts(song, codec, Some(cancel))?;
+    let card = track_details::card(&tags, song.name(), size, &facts);
+    (!cancel.load(Ordering::Relaxed)).then_some((cover, card, facts))
+}
+
 /// The picture of the chapter that begins at `start`.
 pub fn of_chapter(
     song: SongFile<'_>,

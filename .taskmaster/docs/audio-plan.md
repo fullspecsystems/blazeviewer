@@ -1607,3 +1607,18 @@ The first slice of Play Folder is Ember's. Moving on by hand still stops the mus
   another window size. How JD's song got there isn't known. All ways that were found are closed.
 - **The file with its folders** is on a module's small card, cut off on the left. JD: "a lot of these were made in the mid nineties
   (or earlier!) the filenames tend to be short, like of the 8.3 DOS era".
+
+### Rowan · 2026-12-25, late · Quick Look for music, the part underneath (#303)
+
+- **It can play.** On macOS 15 an extension with a view of its own ran AVAudioEngine and drew 30 times a second, with the App Sandbox
+  as its only entitlement. The experiment is in `.taskmaster/local/quicklook-audio`, with the two drawings that JD has: the notes, or
+  the notes and the sample names.
+- **A second extension** is needed beside `BlazeQuickLook`: one is either data-based (`QLIsDataBasedPreview`) or has a view. Both link
+  the same core, so it adds little to the download.
+- **Built and tested, not used yet:** `blaze_app_core::song_preview` opens a song for a look (card, cover, waveform, notes, a module's
+  message and names) from the app's own parts, and `blaze-mac-ffi/src/preview_song.rs` is its C ABI, in `blaze_preview.h`. As in the
+  app, a song on another computer isn't read through before it's played, except for a module.
+- **Types:** the ones macOS doesn't preview itself. The list above ("macOS's names for the file types") plus the modules.
+- **Next:** JD's choice between the drawings, and whether music starts by itself (Rowan suggests a Play button). Then the extension:
+  its view, a player on `blaze_song_sound`, signing (`release-macos.sh`), the checks of `build-swift-host.sh` for a second .appex, and
+  the privacy gate (`quicklook-gate.sh`) with a module and an Opus file.

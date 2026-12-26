@@ -1032,6 +1032,7 @@ dependencies = [
  "blaze-cli",
  "blaze-core",
  "blaze-decode",
+ "blaze-modules",
  "blaze-photos",
  "blaze-render",
  "blaze-source",
@@ -1039,6 +1040,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "swift-bridge",
  "swift-bridge-build",
+ "tempfile",
 ]
 
 [[package]]

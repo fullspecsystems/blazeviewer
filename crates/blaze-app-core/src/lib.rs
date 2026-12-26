@@ -160,6 +160,8 @@ pub mod module_notes;
 pub mod playback_speed;
 pub mod scad_watch;
 pub mod song_file;
+#[cfg(feature = "ffprobe")]
+pub mod song_preview;
 pub mod spectrogram;
 /// What Details says about an audio file (task #179).
 pub mod track_details;

@@ -23,7 +23,7 @@ pub const BLAZE_PREVIEW_EMPTY: i32 = 4;
 pub const BLAZE_PREVIEW_BAD_ARGUMENT: i32 = 5;
 
 /// A rendered preview, opaque to C: premultiplied sRGB RGBA8.
-pub struct BlazePreview(PreviewImage);
+pub struct BlazePreview(pub(crate) PreviewImage);
 
 /// Process set-up for the extension only: a silent panic hook, so a reader that panics on a
 /// hostile file prints nothing (the default hook writes the panic message, which can quote the
@@ -139,7 +139,7 @@ unsafe fn finish(
 ///
 /// # Safety
 /// `path` must be null or a NUL-terminated string that outlives the returned borrow.
-unsafe fn path_arg<'a>(path: *const c_char) -> Option<&'a Path> {
+pub(crate) unsafe fn path_arg<'a>(path: *const c_char) -> Option<&'a Path> {
     if path.is_null() {
         return None;
     }
