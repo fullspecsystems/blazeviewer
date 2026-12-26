@@ -586,6 +586,8 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   menu and select the automatically transcribed subtitles". It said "Subtitles on" there, and nothing came.
 - **Now** C on a video that has no subtitles of its own shows the transcription, also when subtitles were on already with nothing to see. The next C
   hides it. `Transcription::films` holds it for later videos without subtitles until Blaze quits, as on podcasts, and it isn't saved: Automatic
-  transcription is the lasting switch. The owner hasn't been asked yet whether that's what they want.
+  transcription is the lasting switch. **The owner wants it to hold:** "It makes sense to not force the user to keep pressing it over and over again."
+  So it doesn't matter whether the video where C was pressed has subtitles of its own, and another track chosen on the way doesn't end it. Only Off
+  does, with C or in the menu.
 - A video with subtitles of its own is as it was. `has_own_subtitles` asks what would show if subtitles were on, since the selection says "none" while they're off.
 - Seen in the macOS 27 test Mac with a video that has none. All hosts get it as soon as they have an engine.

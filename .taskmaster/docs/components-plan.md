@@ -14,13 +14,13 @@ and Parakeet (356 and 574 MB, #305).
 - **Never what opens a file.** Every supported format works right after installing, and offline. A component is an extra that somebody switches on.
 - **Worth it from about 5 MB in the download,** or when most people will never use it. Below that the extra step costs more than it saves. Syntax
   highlighting for text files, for example, should be small enough to be built in. Measure it when it comes.
-- **Ours, or a file we have pinned.** No third-party plugins, no interface for them, and no list that a server could change (§3).
+- **Ours, or a file we have pinned.** No third-party plugins, no interface for them, and no list that anyone but us could change (§4a).
 
 ## 2. What one is
 
 A name, a version, a size, where it comes from, its licence, and its files with their sizes and SHA-256, for each platform. All of that is **compiled
 into the app** (`ModelSet` in `blaze-app-core/src/model_files.rs`). So each Blaze knows exactly which files it works with, and nothing
-has to be asked of a server to know whether they're right or out of date.
+has to be asked of a server to know whether they're right or out of date. A newer version between two releases is planned in §4a.
 
 Two kinds:
 
@@ -60,6 +60,40 @@ Components can share files. A file goes when the last one that needs it is remov
   DLL that's loaded can't be deleted, so an old engine goes at the next start.
 - **Later, if it's worth it:** the updater gets the next version's components together with the update, before it installs.
 - Files for older versions stay on our server for as long as those versions are used. Names have the version in them and never change their content.
+
+## 4a. Updating a component without a new Blaze (planned, nothing built)
+
+The owner, 2026-12-26, on uploading the speech engine outside a release: "I think we should be able to update those things independently."
+
+**What's missing today:** a file can be uploaded at any time, but an installed Blaze only takes what's compiled into it. A repaired engine would reach nobody
+before the next release.
+
+**A list on our server, signed by us.** It has the same as the compiled-in one: for each component its files with sizes, SHA-256 and addresses. Blaze
+takes an entry when all of this holds:
+
+- **The signature is right.** Ed25519, with the public key compiled in. `ring` is in the app already (through `rustls`).
+- **It isn't older than what Blaze knows.** The list has a number that only goes up, and so has the compiled-in one. The higher one counts, and the highest seen is
+  kept in `installed.json`, so nobody can hand out an old list with a hole in it.
+- **It fits this Blaze.** Code has an interface number, compiled into the app and named in the list. It changes when the functions or structures
+  between the two do, not with every engine version. Without the same number an entry is passed over.
+- **Blaze knows the component,** and the address is on one of the hosts that are compiled in. The list can't add a component.
+
+Everything after that is as built: another checksum is another version, it's fetched in the background, and the old one goes when the new one is right.
+
+**Code still needs our own signature** besides (Authenticode on Windows, our team on the Mac). So whoever had only the list's key couldn't bring code onto
+anybody's computer. On Linux nothing else vouches for code, so there it only comes with a new Blaze.
+
+**When it's asked for:** together with the check for a new Blaze, and only when somebody has a component. It's the same server, and nothing is said about the
+person or their files. When it can't be had or isn't right, the last good one counts, and in the end the compiled-in one. Nothing waits for it. The Privacy guide gets a line.
+
+**The key** is a new one and not Sparkle's, so that one of them can be replaced without the other. It's kept in the release Mac's keychain, with a backup where the
+owner keeps Sparkle's. Making it is the owner's step.
+
+**Work:** the check and its place in `components.rs` (Rowan), the script that makes, signs and uploads the list from the release's own table (Ember), the interface
+number of the speech engine (Ember). **Tests:** a wrong signature, an older list, another interface number, an unknown component, a foreign address, no internet, and a
+list that takes a version back.
+
+The first upload of the engine needs none of this. It goes with the compiled-in list.
 
 ## 5. What people see
 
@@ -124,3 +158,5 @@ one of them removed. A full disk. Quitting in the middle.
   folder changes. Seen in the app: an unsigned engine there is refused ("ggml-base.dll has no valid signature (0x800b0100)") and the app runs
   on; a development build's engine beside its exe loads as before. The engine's DLLs load with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
   SYSTEM32`. Still owed for code: the SHA-256 at every load, once the component layer has the compiled-in hashes.
+- 2026-12-26, Rowan: the owner said yes to signing and uploading the Windows speech engine outside a release, and wants components to be updated independently of the
+  app. §4a is how. For Ember to read before anything of it is built, above all the interface number.

@@ -56,7 +56,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Settings ▸ Playback ▸ Automatic transcription**, off at first. It covers videos without subtitles, podcasts, audiobooks and recordings
   of 10 minutes or more. Turning it on also turns subtitles on. Songs are left alone.
 - For a video without subtitles: **C**. It's also in the subtitle menu as **Transcribed (English)**, at the end. C holds for the next videos
-  without subtitles until Blaze is quit. A video that has its own shows those. For one recording: **C**, or the subtitle button in the bar,
+  until Blaze is quit: a video that has its own subtitles shows those, and the others are transcribed. For one recording: **C**, or the subtitle button in the bar,
   which only podcasts and long recordings have. The words are between the cover and the waveform.
 - Windows and Linux follow with engines that are downloaded. Please wait with pictures and guides.
 

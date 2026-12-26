@@ -94,8 +94,8 @@ impl AppCore {
         Some(selection.resolve(catalog, audio).is_some())
     }
 
-    /// `C` on a video. Where it has no subtitles of its own, it's the transcription that comes and goes, for the next
-    /// ones too until Blaze quits, as on a podcast.
+    /// `C` on a video: subtitles, for the next ones too until Blaze quits. A video that has none of its own gets the
+    /// transcription. Nobody should have to press it again and again (the owner, 2026-12-26).
     pub(super) fn toggle_subtitles(&mut self) {
         let video = self.displayed_item.filter(|&i| self.item_is_video(i));
         let video = video.filter(|_| self.transcription_available());
@@ -107,8 +107,8 @@ impl AppCore {
         // mode to Automatic on the way back on, so picking Chinese and pressing `C` twice returned English.
         self.subtitles.selection.enabled = on;
         self.settings.subtitles = on;
-        self.transcription.films = on && video.is_some() && own != Some(true);
-        self.transcription.wanted_for = video.filter(|_| self.transcription.films);
+        self.transcription.films = on && video.is_some();
+        self.transcription.wanted_for = video.filter(|_| on && own == Some(false));
         // Gated on `persist_prefs`, unlike the older toggles that call `save()` straight — so a unit test can
         // dispatch this without writing the real settings.toml. A live host sets the flag; headless/tests don't.
         if self.persist_prefs {
@@ -158,7 +158,9 @@ impl AppCore {
                 .unwrap_or_else(|| "Subtitles on".into()),
         };
         self.subtitles.selection.apply(choice, catalog);
-        (self.transcription.showing, self.transcription.films) = (false, false);
+        // Another track says nothing about later videos without subtitles.
+        self.transcription.films &= choice != SubtitleChoice::Off;
+        self.transcription.showing = false;
 
         let on = self.subtitles.selection.enabled;
         // `settings.subtitles` is the on/off preference `C` persists; keep it honest when a
@@ -586,15 +588,48 @@ mod tests {
             assert!(!core.transcription_shown(0) && !core.subtitles_on());
             assert_eq!(c(&mut core), "Transcribed (English)");
         }
-        // As on a podcast, it holds for the next ones, until Blaze quits.
-        let mut core = with(vec![]);
-        c(&mut core);
-        assert!(core.transcription.films);
-        core.exif_cache = with(vec![sub(0, "eng")]).exif_cache;
-        assert!(!core.transcription_shown(0), "one with its own shows those");
-        assert_eq!(c(&mut core), "Subtitles off");
+        // It holds for the next ones, until Blaze quits. The owner: "not force the user to keep pressing it over and
+        // over again". One with its own shows those, and whatever is done there, the one after it has them again.
+        let next = |core: &mut AppCore, tracks| core.exif_cache = with(tracks).exif_cache;
+        let on_the_way: [fn(&mut AppCore); 4] = [
+            |_| (),
+            |core| {
+                core.dispatch_action(Action::ToggleSubtitles);
+                core.dispatch_action(Action::ToggleSubtitles);
+            },
+            |core| core.select_subtitle_row(2), // English
+            |core| core.cycle_subtitle_track(),
+        ];
+        for (i, does) in on_the_way.into_iter().enumerate() {
+            let mut core = with(vec![]);
+            c(&mut core);
+            next(&mut core, vec![sub(0, "eng")]);
+            assert!(!core.transcription_shown(0), "{i}: its own");
+            does(&mut core);
+            assert!(!core.transcription_shown(0), "{i}: its own still");
+            next(&mut core, vec![]);
+            assert!(core.transcription_shown(0), "{i}: without pressing C");
+        }
+        // The first one may have its own, too.
+        let mut core = with(vec![sub(0, "eng")]);
         assert_eq!(c(&mut core), "Subtitles on");
-        assert!(!core.transcription_shown(0) && !core.transcription.films);
+        next(&mut core, vec![]);
+        assert!(core.transcription_shown(0));
+        // Turned off, it's off for the next ones, with C and in the menu.
+        for off in [
+            |core: &mut AppCore| core.dispatch_action(Action::ToggleSubtitles),
+            |core: &mut AppCore| core.select_subtitle_row(0),
+        ] {
+            let mut core = with(vec![sub(0, "eng")]);
+            c(&mut core);
+            off(&mut core);
+            next(&mut core, vec![]);
+            assert!(!core.transcription_shown(0) && !core.transcription.films);
+        }
+        // Subtitles that are on from the last time don't have anything transcribed by themselves.
+        let mut core = with(vec![]);
+        core.subtitles.selection.enabled = true;
+        assert!(!core.transcription_shown(0));
         // Without an engine it's what it was.
         let mut core = with(vec![]);
         core.set_transcriber(None);

@@ -111,7 +111,7 @@ pub struct Transcription {
     /// What C said last on a podcast or another long recording, until Blaze quits. `None`: nothing, so it's as in
     /// Settings.
     pub(crate) recordings: Option<bool>,
-    /// C was pressed on a video that has no subtitles. Until Blaze quits, as for `recordings`.
+    /// C turned subtitles on for videos, so those without any are transcribed. Until Blaze quits, as for `recordings`.
     pub(crate) films: bool,
     /// A language chosen in the menu: it wins over the sound and the tag.
     pub(crate) language: Option<String>,
