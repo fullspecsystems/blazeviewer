@@ -413,3 +413,7 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - **Owed before `speech` goes in a build:** the Transcript tab and the words on a recording in egui (a shell with a `Transcriber` gets
   the tab), whisper.cpp's MIT notice and the DLLs in `release-windows.ps1` (its import walk misses the backends ggml loads itself), the
   models list (slice 3), Vulkan (slice 4), quiet-machine timings, Linux and ARM64.
+- **Names from the tags don't help Apple's engine** (tried 2026-12-26, macOS 27.2): with `AnalysisContext.contextualStrings` set to "Night Ferries"
+  and more, `SpeechTranscriber` wrote "Night Fairies" as before, word for word. Whisper takes a text to begin with (`initial_prompt`), so
+  the title and the artist may be worth a try there.
+- The Mac takes its sound from Ember's `transcription::sound::open` now. The stand-in is gone.
