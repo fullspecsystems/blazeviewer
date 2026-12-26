@@ -520,11 +520,7 @@ mod tests {
 
         p.core.toggle_play_pause();
         p.says(AudioClockState::Paused, 125);
-        assert_eq!(
-            wakes(&p),
-            Duration::from_millis(250),
-            "it isn't going anywhere"
-        );
+        assert_eq!(wakes(&p), Duration::from_secs(1), "it isn't going anywhere");
         p.core.toggle_play_pause();
         p.core.effects.clear();
         assert_eq!(wakes(&p), often);

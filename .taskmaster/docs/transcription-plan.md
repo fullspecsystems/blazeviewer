@@ -264,3 +264,38 @@ Slices 1 and 2 are what I'd build first, after JD's answers to §1.
 - **Words keep the space before them** (" was"), so a line is only its words put together. In Chinese and Japanese there are no spaces,
   and Whisper's tokens come the same way. The shared part shouldn't add any.
 - **Next:** the class that the Rust side calls by name, as `on_device.rs` does it, once `SpeechEngine` is on main.
+
+### Rowan · 2026-12-26 · What Marco Arment found, and which language is spoken
+
+JD passed on notes about episode 721 of the Accidental Tech Podcast, where Marco Arment (Overcast) tells how he compared models on
+thousands of podcast episodes. "We don't have to do all that, but it's interesting to note the homework he did." The notes are secondhand;
+a web search didn't find the episode's text to check them. What we take from them:
+
+- **Whisper Turbo** was the most accurate for English podcasts "by a mile" among those fast enough for him. **Parakeet** is very fast and
+  has more languages than Apple's, but in English it's usually less accurate than Apple's. So the names in the list should say what each is
+  good at, and Turbo is worth having on a graphics card (4.6x on Gremlin's CPU, 50x on its GPU). Others report it differently, so
+  switching is the answer, as JD wants.
+- **The language comes from the sound,** because what a podcast's data says is often wrong. The same goes for films' tags.
+- **Names:** he gives the model the names of the show and its people. Apple's engine takes such a list (`AnalysisContext
+  .contextualStrings`), and Whisper a prompt. The title, artist, album and chapter titles in the file's own tags cost nothing. Not in
+  the first slices.
+- **Times of words** were off by 20 to 70 ms. That's nothing for subtitles.
+- **Chapters and clean-up with a language model** need a large one. Not for us now.
+
+**Which language, tried with Apple's engine** (five-second clips of macOS voices, with the engine set to US English each time):
+
+| Spoken | How sure of its words, on average | What `NLLanguageRecognizer` says about the text it wrote |
+|---|---|---|
+| English, US and British; US with noise | 0.97, 0.94; 0.93 | English 99% |
+| French | 0.32 | French 99% |
+| German | 0.48 | German 99% |
+| Spanish | 0.45 | Spanish 79%, Catalan 20% |
+| Italian | 0.22 | Italian 99% |
+| Japanese | 0.23 | Indonesian 97%, wrong |
+
+So on the Mac: hear the first piece in the tag's or the system's language (0.2 s). If it's sure, go on. If not, take the language that the
+text looks like, hear it again in that one, and keep the surer of the two. That needs no other model. A language that macOS would have to
+download is only offered. Whisper's own detection does this for Whisper, and Parakeet needs nothing within its 25. A threshold needs real
+recordings, with music and several speakers. The small tool is in `.taskmaster/local/transcription/which-language.swift`.
+
+Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with a limit on the number of devices, so it isn't for us.

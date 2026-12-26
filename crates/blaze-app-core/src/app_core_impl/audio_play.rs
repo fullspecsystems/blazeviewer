@@ -53,6 +53,8 @@ pub struct ActiveAudio {
     heard: Option<Heard>,
     /// Whether it was said that it ended early.
     told_early: bool,
+    /// The player itself says that it's paused, so nothing moves.
+    rests: bool,
     /// Not a podcast or an audiobook, so it has a speed of its own (task #201).
     pub(super) is_song: bool,
     /// Only shown, paused where it was left (see `parked.rs`). There's no player for it yet.
@@ -276,6 +278,7 @@ impl AppCore {
             notes: notes.unwrap_or_else(|| self.open_module_notes(item)),
             heard: None,
             told_early: false,
+            rests: false,
             is_song: self.is_song(item),
             parked: false,
         });
@@ -304,6 +307,7 @@ impl AppCore {
             notes: self.open_module_notes(item),
             heard: None,
             told_early: false,
+            rests: false,
             is_song: self.is_song(item),
             parked: true,
         });
@@ -381,6 +385,7 @@ impl AppCore {
         let landed = a.session.state() != &State::Seeking
             || sample.position.abs_diff(a.session.position()) <= LANDED;
         let plays = a.session.intent() == Intent::Play;
+        a.rests = sample.state == AudioClockState::Paused && !old && landed && !plays;
         match sample.state {
             _ if old || !landed => {}
             // From before the pause.
@@ -611,6 +616,8 @@ impl AppCore {
         let a = self.audio_play.as_ref().filter(|a| !a.parked)?;
         match a.session.state() {
             State::Opening | State::Seeking => Some(now + Duration::from_millis(20)),
+            // Only an output that goes away has to be noticed. A key wakes the app by itself.
+            State::Paused if a.rests => Some(now + Duration::from_secs(1)),
             s if s.is_live() && a.is_starting() => Some(now + Duration::from_millis(20)),
             s if s.is_live() => Some(now + a.step(self.playback_speed())),
             _ => None,
@@ -1292,6 +1299,40 @@ pub(super) mod tests {
         assert_eq!(title(&core), None);
         core.displayed_item = Some(1);
         assert_eq!(title(&core), None);
+    }
+
+    /// Nothing moves while it's paused, and a key or a click wakes the app. Only an output that goes away has to
+    /// be noticed.
+    #[test]
+    fn a_paused_song_lets_the_computer_rest() {
+        let (mut core, _on) = song_core();
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.audio_track_duration(id.0, Some(Duration::from_secs(100)));
+        effects(&mut core); // the player has them
+        core.video_audio_clock(sample(id, AudioClockState::Paused, 0.0));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 2.0));
+        let wait = |core: &AppCore| core.audio_wake(core.now).unwrap() - core.now;
+        assert!(
+            wait(&core) < Duration::from_millis(100),
+            "{:?}",
+            wait(&core)
+        );
+        core.toggle_play_pause();
+        // Until the player has stopped, it's still asked often.
+        assert!(
+            wait(&core) < Duration::from_millis(100),
+            "{:?}",
+            wait(&core)
+        );
+        core.video_audio_clock(sample(id, AudioClockState::Paused, 2.1));
+        assert_eq!(wait(&core), Duration::from_secs(1));
+        core.toggle_play_pause();
+        assert!(
+            wait(&core) < Duration::from_millis(100),
+            "{:?}",
+            wait(&core)
+        );
     }
 
     #[test]

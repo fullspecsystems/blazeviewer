@@ -1675,3 +1675,9 @@ The first slice of Play Folder is Ember's. Moving on by hand still stops the mus
 - **The speeds** sound good to them. 3x and 4x are hard to understand, but stay "for kind of fast forwarding". The **chapter title** under
   the waveform is right.
 - The group of subtitle settings is called **Subtitle Appearance**, on all systems.
+
+### Rowan · 2026-12-26 · A paused song rests (#179)
+
+Giz measured 1.4% of a core for a paused module on the M5, where a paused podcast takes 0.4%. A paused song was looked at as often as one
+that plays, for every half point of its waveform: 13 times a second for a tune of 100 s, 4 times for an hour. Once the player says that it
+has paused, it's once a second now (`ActiveAudio::rests`), only to notice an output that goes away. To be measured again on the M5.
