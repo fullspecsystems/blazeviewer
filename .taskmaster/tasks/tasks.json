@@ -1154,6 +1154,12 @@
             "title": "0.10.0: in your own Photos library",
             "description": "Rotate and save a Live Photo that's only in iCloud, on a photo that isn't shared. Delete a photo and recover it in Photos. A new photo from an iPhone arrives while Blaze is open.",
             "status": "pending"
+          },
+          {
+            "id": 17,
+            "title": "Next version: sound, by ear and by hand",
+            "description": "What only the owner can judge.",
+            "status": "pending"
           }
         ]
       },

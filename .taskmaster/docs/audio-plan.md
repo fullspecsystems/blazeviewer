@@ -1536,7 +1536,11 @@ After JD tried it on the MacBook Air. Shared code, seen on macOS 15 (an MKV, an 
   song costs as much as before in all. Measure both processes: Blaze alone looks better than it is.
 - **The spectrogram** showed the first seconds of a song over the whole width, then half of it, and so on. Its columns start out
   fine and are merged when they run out, but they were drawn as if they were the whole song. Now each is where it belongs.
-- **Owed:** egui's CPU use with a module playing, and a look at parked films on Windows and Linux (Ember).
+- **Windows** (Ember, 3b49e40e): parked films work through Media Foundation and FFmpeg. Four returns to the same film didn't move its
+  place, P goes on from the picture shown, also within the first 400 ms, and a slideshow passes over it. A parked film costs 0.7%
+  of a core, against 0.1% for a photo: its clock is still asked four times a second. egui's CPU use is down in the same commit.
+- **Owed:** whether a parked film's output, which is opened and never started, wakes a sleeping Bluetooth headset on Windows (JD, #168).
+  If so, the sound can wait for P, for 20 to 50 ms more until the first sound. And a look at parked films on Linux.
 
 ### Rowan · 2026-12-25 · colored waveform and None (#301)
 
