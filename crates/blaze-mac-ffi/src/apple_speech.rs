@@ -3,16 +3,12 @@
 //! Objective-C runtime, as in [`crate::on_device`], on the job's own thread, which waits for the answer. ⚠ The
 //! class name and the selectors must match the Swift file.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use blaze_app_core::app_core_impl::transcription::Transcriber;
-use blaze_app_core::frame_capture::video_input;
-use blaze_app_core::song_file::SongFile;
-use blaze_app_core::transcription::{EngineError, SoundSource, SpeechEngine, Word, RATE};
-use blaze_app_core::video::{item_kind, LibraryItemKind};
-use blaze_app_core::SoundDecoder;
+use blaze_app_core::transcription::{EngineError, SoundSource, SpeechEngine, Word};
 use blaze_source::ItemSource;
 use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
@@ -50,23 +46,7 @@ impl Transcriber for MacSpeech {
         source: &Arc<dyn ItemSource>,
         item: usize,
     ) -> Result<Box<dyn SoundSource>, String> {
-        let song = matches!(item_kind(source.as_ref(), item), LibraryItemKind::Audio(_));
-        // The bytes would be unpacked, or downloaded from a library, a second time.
-        if !song && source.media_path(item).is_none() {
-            return Err("Only videos in folders can be transcribed so far.".into());
-        }
-        let decoder = if !song {
-            let input = video_input(source.as_ref(), item).map_err(|e| e.to_string())?;
-            SoundDecoder::open_movie(&input, 2, None, false)?
-        } else {
-            let input = SongFile::new(source.as_ref(), item).input();
-            let input = input.map_err(|e| e.to_string())?;
-            SoundDecoder::open_audio(&input, 2).map_err(|e| e.to_string())?
-        };
-        Ok(Box::new(Sound {
-            length: decoder.facts().and_then(|f| f.duration),
-            decoder,
-        }))
+        blaze_app_core::transcription::sound::open(source.as_ref(), item)
     }
 }
 
@@ -164,85 +144,6 @@ fn needs_space(word: &str) -> bool {
     first.is_some_and(|c| !c.is_whitespace() && !without(c))
 }
 
-/// A decoder of its own beside the one that plays, in mono and at the engine's rate.
-struct Sound {
-    decoder: SoundDecoder,
-    length: Option<Duration>,
-}
-
-impl SoundSource for Sound {
-    fn length(&self) -> Option<Duration> {
-        self.length
-    }
-
-    fn read(
-        &mut self,
-        from: Duration,
-        length: Duration,
-        cancel: &AtomicBool,
-    ) -> Result<Vec<f32>, String> {
-        let at = self.decoder.position();
-        if at.abs_diff(from) > Duration::from_millis(1) {
-            self.decoder.seek(from).map_err(|e| e.to_string())?;
-        }
-        // It may have landed a little earlier.
-        let rate = f64::from(self.decoder.rate());
-        let channels = usize::from(self.decoder.channels().max(1));
-        let early = from.saturating_sub(self.decoder.position());
-        let mut skip = (early.as_secs_f64() * rate).round() as usize;
-        let wanted = (length.as_secs_f64() * rate).round() as usize;
-        let mut mono: Vec<f32> = Vec::with_capacity(wanted);
-        while mono.len() < wanted && !cancel.load(Ordering::Relaxed) {
-            let left = wanted - mono.len() + skip;
-            let read = self.decoder.read(left.min(1 << 14));
-            let read = read.map_err(|e| e.to_string())?;
-            if read.is_empty() {
-                break;
-            }
-            let frames = read.chunks_exact(channels);
-            let count = frames.len();
-            let mix = frames.map(|f| f.iter().sum::<f32>() / channels as f32);
-            mono.extend(mix.skip(skip.min(count)));
-            skip = skip.saturating_sub(count);
-        }
-        Ok(resampled(&mono, rate))
-    }
-}
-
-/// To the engine's rate. What's above half of that is taken out first, or it would come back as other tones.
-fn resampled(sound: &[f32], rate: f64) -> Vec<f32> {
-    let step = rate / f64::from(RATE);
-    if (step - 1.0).abs() < 1e-9 {
-        return sound.to_vec();
-    }
-    const HALF: i64 = 16;
-    let width = step.max(1.0);
-    let count = (sound.len() as f64 / step) as usize;
-    let one = |i: usize| {
-        let at = i as f64 * step;
-        let (mut sum, mut weights) = (0.0, 0.0);
-        let reach = (HALF as f64 * width) as i64;
-        for k in at as i64 - reach..=at as i64 + reach + 1 {
-            let Some(sample) = usize::try_from(k).ok().and_then(|k| sound.get(k)) else {
-                continue;
-            };
-            let x = (k as f64 - at) / width;
-            let y = x / (HALF + 1) as f64;
-            if y.abs() >= 1.0 {
-                continue;
-            }
-            // A sinc in a Hann window, a little below the limit.
-            let x = std::f64::consts::PI * x * 0.94;
-            let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
-            let weight = sinc * (0.5 + 0.5 * (std::f64::consts::PI * y).cos());
-            sum += f64::from(*sample) * weight;
-            weights += weight;
-        }
-        (sum / weights) as f32
-    };
-    (0..count).map(one).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,33 +193,5 @@ mod tests {
             (found[0].text.as_str(), found[1].text.as_str()),
             (" Alice", " was,")
         );
-    }
-
-    /// Speech keeps its level, and tones that are too high for the rate go instead of coming back lower.
-    #[test]
-    fn to_sixteen_thousand_a_second() {
-        let tone = |hertz: f64, rate: f64| -> Vec<f32> {
-            let at = |i: usize| (i as f64 * hertz * std::f64::consts::TAU / rate).sin() as f32;
-            (0..rate as usize).map(at).collect()
-        };
-        let loud = |sound: &[f32]| {
-            let inside = &sound[1_000..sound.len() - 1_000];
-            (inside.iter().map(|s| s * s).sum::<f32>() / inside.len() as f32).sqrt()
-        };
-        for rate in [44_100.0, 48_000.0, 22_050.0] {
-            let out = resampled(&tone(1_000.0, rate), rate);
-            assert!(out.len().abs_diff(16_000) <= 1, "{}", out.len());
-            assert!((loud(&out) - 0.707).abs() < 0.01, "{rate}: {}", loud(&out));
-            let same = out
-                .iter()
-                .zip(tone(1_000.0, 16_000.0))
-                .skip(1_000)
-                .take(14_000);
-            assert!(
-                same.into_iter().all(|(a, b)| (a - b).abs() < 0.02),
-                "{rate}"
-            );
-        }
-        assert!(loud(&resampled(&tone(12_000.0, 48_000.0), 48_000.0)) < 0.01);
     }
 }

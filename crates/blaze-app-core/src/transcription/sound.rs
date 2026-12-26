@@ -26,7 +26,7 @@ pub fn open(source: &dyn ItemSource, item: usize) -> Result<Box<dyn SoundSource>
         // beside the copy that plays. Not until the playing input can be handed over.
         let disc = source.feature(item).is_some_and(|f| f.dvd.is_some());
         if source.media_path(item).is_none() && !disc {
-            return Err("films in archives can't be transcribed yet".into());
+            return Err("Only videos in folders can be transcribed so far".into());
         }
         let input = crate::frame_capture::video_input(source, item).map_err(|e| e.to_string())?;
         SoundDecoder::open_movie(&input, 2, None, false)?
