@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use super::*;
-use crate::transcription::plan::{next_piece, Plan};
+use crate::transcription::plan::{next_piece, next_piece_whole, Plan, Spans};
 use crate::transcription::store::{Key, Store, Transcript};
 use crate::transcription::{EngineError, SoundSource, SpeechEngine, Word};
 
@@ -46,6 +46,11 @@ pub struct Transcription {
     pub(crate) wanted_for: Option<usize>,
     /// A language chosen in the menu: it wins over the sound and the tag.
     pub(crate) language: Option<String>,
+    /// The Transcribed row was picked in Subtitle Track: its cues show in place of the file's.
+    pub(crate) showing: bool,
+    /// The whole file is wanted (the Transcript tab is open, #293): after the minute ahead, the job
+    /// goes on to the end and then fills what's before.
+    pub(crate) whole: bool,
     pub(crate) plan: Plan,
     /// The folder the store belongs to.
     deck_gen: u64,
@@ -92,6 +97,8 @@ enum Answer {
         why: String,
     },
     Unusable(String),
+    /// The language the job settled on: the menu's, the sound's or the tag's.
+    Language(String),
 }
 
 /// A piece in progress.
@@ -110,6 +117,8 @@ struct Job {
     /// Set when the job is dropped: the thread stops at once.
     stop: Arc<AtomicBool>,
     length: Option<Duration>,
+    /// What it's transcribing in, once it has decided.
+    language: Option<String>,
     opened: bool,
     in_flight: Option<InFlight>,
     next_id: u64,
@@ -173,6 +182,7 @@ impl Job {
             answers,
             stop,
             length: None,
+            language: None,
             opened: false,
             in_flight: None,
             next_id: 0,
@@ -246,6 +256,9 @@ fn work(
             };
             language = crate::transcription::language(chosen.as_deref(), tag.as_deref(), detected);
             decided = true;
+            if answer.send(Answer::Language(language.clone())).is_err() {
+                return;
+            }
         }
         let result = engine.transcribe(&samples, from, &language, &cancel);
         if stop.load(Ordering::Acquire) {
@@ -314,6 +327,56 @@ impl AppCore {
             .or_else(|| t.host.as_ref()?.models().into_iter().next())
     }
 
+    /// Whether the transcription's cues are what's shown for `item` with subtitles on: the Transcribed
+    /// row was picked; or it's a recording (C turns them on); or Automatic transcription is on and the
+    /// file has no subtitles of its own to show.
+    pub fn transcription_shown(&self, item: usize) -> bool {
+        if !self.subtitles.selection.enabled || !self.transcription_available() {
+            return false;
+        }
+        if self.transcription.showing || self.audio_here().is_some_and(|a| a.item == item) {
+            return true;
+        }
+        self.settings.automatic_transcription && {
+            let catalog = self.exif_cache.get(&item).and_then(|d| d.media.as_ref());
+            catalog.is_some_and(|c| {
+                let audio = crate::subtitle::selected_audio_language(c, self.audio_active);
+                self.subtitles.selection.resolve(c, audio).is_none()
+            })
+        }
+    }
+
+    /// The picker row's name: "Transcribed (English)" once the language is known.
+    pub fn transcribed_label(&self) -> String {
+        let t = &self.transcription;
+        let language = t
+            .job
+            .as_ref()
+            .and_then(|j| j.language.clone())
+            .or_else(|| t.language.clone())
+            .or_else(|| self.displayed_item.and_then(|i| self.audio_tag(i)))
+            .filter(|l| !l.is_empty());
+        match language {
+            Some(l) => format!(
+                "Transcribed ({})",
+                blaze_decode::tracks::language_display(&l)
+            ),
+            None => "Transcribed".into(),
+        }
+    }
+
+    /// Pick the Transcribed row: subtitles on, from the transcription.
+    pub(super) fn show_transcription(&mut self) {
+        self.transcription.showing = true;
+        self.subtitles.selection.enabled = true;
+        self.settings.subtitles = true;
+        if self.persist_prefs {
+            self.settings.save();
+        }
+        let label = self.transcribed_label();
+        self.show_toast_icon(&label, ToastIcon::Captions);
+    }
+
     /// The audio track's language tag, as the file says.
     fn audio_tag(&self, item: usize) -> Option<String> {
         let catalog = self.exif_cache.get(&item)?.media.as_ref()?;
@@ -345,7 +408,9 @@ impl AppCore {
         }
         let (item, heard) = self.heard_now()?;
         let wanted = self.settings.automatic_transcription
+            || self.transcription.whole
             || self.transcription.wanted_for == Some(item)
+            || self.transcription_shown(item)
             || self.transcript_open();
         if !wanted {
             return None;
@@ -371,6 +436,23 @@ impl AppCore {
     pub fn current_transcript(&self) -> Option<&Transcript> {
         let (key, _) = self.transcript_key()?;
         self.transcription.store.get(&key)
+    }
+
+    /// Transcribe the whole file, not only the minute ahead (the Transcript tab is open, #293); the
+    /// minute ahead still comes first.
+    pub fn transcribe_whole(&mut self, on: bool) {
+        self.transcription.whole = on;
+    }
+
+    /// How far the transcript of the item on screen has got, as spans of time, and how long the
+    /// recording is when known: for the Transcript tab's progress.
+    pub fn transcribed_spans(&self) -> (Spans, Option<Duration>) {
+        let spans = self
+            .current_transcript()
+            .map(|t| t.done().clone())
+            .unwrap_or_default();
+        let length = self.transcription.job.as_ref().and_then(|j| j.length);
+        (spans, length)
     }
 
     /// The cue being said now, for a song's card (task #305).
@@ -420,7 +502,7 @@ impl AppCore {
         if !job.opened {
             return Some(self.now + POLL);
         }
-        let plan = self.transcription.plan;
+        let (plan, whole) = (self.transcription.plan, self.transcription.whole);
         let done = self
             .transcription
             .store
@@ -428,15 +510,22 @@ impl AppCore {
             .map(|t| t.done().clone())
             .unwrap_or_default();
         let job = self.transcription.job.as_mut()?;
-        // A piece that's no longer near what's heard (after a jump) isn't wanted any more.
+        // A piece that's no longer near what's heard (after a jump) gives way to the minute ahead. With
+        // the whole file wanted it's still wanted, so it goes on unless the minute ahead needs the engine.
         if let Some(piece) = &job.in_flight {
             let near = piece.to > heard.saturating_sub(plan.back) && piece.from < heard + plan.lead;
-            if !near {
+            let needed = !whole || next_piece(&done, heard, job.length, &plan).is_some();
+            if !near && needed {
                 job.cancel_piece();
             }
         }
         if job.in_flight.is_none() {
-            if let Some((from, to)) = next_piece(&done, heard, job.length, &plan) {
+            let next = if whole {
+                next_piece_whole(&done, heard, job.length, &plan)
+            } else {
+                next_piece(&done, heard, job.length, &plan)
+            };
+            if let Some((from, to)) = next {
                 job.ask(from, to);
             }
         }
@@ -457,6 +546,7 @@ impl AppCore {
                 }
             };
             match answer {
+                Answer::Language(language) => job.language = Some(language),
                 Answer::Opened { length } => {
                     job.length = length;
                     job.opened = true;
@@ -520,10 +610,14 @@ pub(super) mod tests {
 
     impl FakeHost {
         pub fn new(behaviour: Behaviour) -> Arc<FakeHost> {
+            FakeHost::sized(behaviour, Duration::from_secs(600))
+        }
+
+        pub fn sized(behaviour: Behaviour, length: Duration) -> Arc<FakeHost> {
             Arc::new(FakeHost {
                 behaviour,
                 models: vec!["fast".into(), "good".into()],
-                length: Duration::from_secs(600),
+                length,
                 asked: Arc::default(),
                 cancelled: Arc::default(),
                 sounds: Mutex::default(),
@@ -659,6 +753,30 @@ pub(super) mod tests {
         let job = core.transcription.job.as_ref().unwrap();
         let piece = job.in_flight.as_ref().unwrap();
         assert_eq!(piece.from, Duration::from_millis(298_500));
+    }
+
+    #[test]
+    fn with_the_whole_file_wanted_it_goes_to_the_end_and_fills_what_was_before() {
+        let host = FakeHost::sized(Behaviour::Answers, Duration::from_secs(150));
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.audio_track_duration(
+            core.audio_play.as_ref().unwrap().session.id().0,
+            Some(Duration::from_secs(150)),
+        );
+        core.video_audio_clock(sample(
+            core.audio_play.as_ref().unwrap().session.id(),
+            AudioClockState::Playing,
+            60.0,
+        ));
+        core.transcribe_whole(true);
+        assert!(
+            until(&mut core, |c| covered(c) == vec![(0, 150)]),
+            "{:?}",
+            covered(&core)
+        );
+        let (spans, length) = core.transcribed_spans();
+        assert_eq!(length, Some(Duration::from_secs(150)));
+        assert!(spans.covers(Duration::ZERO, Duration::from_secs(150)));
     }
 
     #[test]

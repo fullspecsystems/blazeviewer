@@ -326,3 +326,18 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - Next, 1b: the "Transcribed (English)" row in Subtitle Track, the cues into the subtitle engine, C and the
   subtitle button on songs once there's an engine.
 
+### Ember · 2026-12-26 · slice 1b: the Transcribed row, and the whole file for the tab
+
+- Subtitle Track ends with "Transcribed (English)" when there's an engine (`transcription_available`); the language is the
+  one the job settled on, else the menu's, else the tag's. It's a choice like a track: nothing else is ticked while it
+  shows, C keeps it, and a track replaces it. Its cues go to the subtitle engine (`SubtitleEngine::show_transcribed`,
+  rebuilt only when the transcript grows). The Mac picker reads the same rows through the bridge.
+- `transcription_shown(item)`: subtitles on, and the row was picked, or it's a recording (C turns them on: the card draws
+  `transcribed_cue()`), or Automatic transcription is on and the file has no subtitles of its own.
+- The Transcript tab (#293): `transcribe_whole(true)` while it's open. The minute ahead still comes first (a far piece is
+  cancelled only when the minute ahead needs the engine), then on to the end, then the gaps from the start
+  (`plan::next_piece_whole`). `transcribed_spans()` gives the covered spans and the length; the words are
+  `current_transcript().words()`, each with the space before it.
+- Owed: the song card drawing `transcribed_cue()` in egui and on the Mac; the subtitle button for songs in egui. Nothing
+  shows on Windows until slice 2's engine.
+

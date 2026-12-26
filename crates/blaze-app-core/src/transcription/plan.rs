@@ -107,12 +107,89 @@ pub fn next_piece(
     (to > from).then_some((from, to))
 }
 
+/// With the whole file wanted (the Transcript tab, #293): the minute ahead first, as always; then on
+/// to the end; then the gaps before the place heard, from the start. `None` once it's all done, or
+/// while the length isn't known.
+pub fn next_piece_whole(
+    done: &Spans,
+    heard: Duration,
+    length: Option<Duration>,
+    plan: &Plan,
+) -> Option<(Duration, Duration)> {
+    if let Some(piece) = next_piece(done, heard, length, plan) {
+        return Some(piece);
+    }
+    let end = length?;
+    let gap_from = |at: Duration| -> Option<(Duration, Duration)> {
+        let from = done.holding(at).map_or(at, |(_, b)| b);
+        if from >= end {
+            return None;
+        }
+        let to = (from + plan.piece).min(end);
+        let to = done.next_after(from).map_or(to, |next| to.min(next));
+        (to > from).then_some((from, to))
+    };
+    let mut at = heard.min(end);
+    while at < end {
+        match gap_from(at) {
+            Some(piece) => return Some(piece),
+            None => {
+                at = done
+                    .holding(at)
+                    .map_or(end, |(_, b)| b.max(at + Duration::from_millis(1)))
+            }
+        }
+    }
+    let mut at = Duration::ZERO;
+    while at < heard.min(end) {
+        match gap_from(at) {
+            Some(piece) => return Some(piece),
+            None => {
+                at = done
+                    .holding(at)
+                    .map_or(end, |(_, b)| b.max(at + Duration::from_millis(1)))
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn s(n: u64) -> Duration {
         Duration::from_secs(n)
+    }
+
+    #[test]
+    fn the_whole_file_goes_ahead_first_then_to_the_end_then_from_the_start() {
+        let plan = Plan::default();
+        let mut done = Spans::default();
+        let mut pieces = Vec::new();
+        while let Some((a, b)) = next_piece_whole(&done, s(100), Some(s(200)), &plan) {
+            pieces.push((a.as_secs_f64(), b.as_secs_f64()));
+            done.add(a, b);
+            assert!(pieces.len() < 50);
+        }
+        assert_eq!(pieces[0], (98.5, 106.5), "the place heard first, as always");
+        let ahead = pieces.iter().position(|&(_, b)| b >= 160.0).unwrap();
+        assert!(
+            pieces[..=ahead].iter().all(|&(a, _)| a >= 98.5),
+            "a minute ahead before anything else"
+        );
+        let to_end = pieces.iter().position(|&(_, b)| b == 200.0).unwrap();
+        assert!(
+            pieces[ahead..=to_end].windows(2).all(|w| w[0].1 == w[1].0),
+            "then on to the end"
+        );
+        assert_eq!(pieces[to_end + 1].0, 0.0, "then from the start");
+        assert!(
+            done.covers(s(0), s(200)),
+            "all of it: {:?}",
+            done.as_slice()
+        );
+        assert!(next_piece_whole(&done, s(100), None, &plan).is_none());
     }
 
     fn run(done: &mut Spans, heard: Duration, length: Option<Duration>) -> Vec<(u64, u64)> {

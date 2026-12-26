@@ -91,6 +91,7 @@ impl AppCore {
                 .unwrap_or_else(|| "Subtitles on".into()),
         };
         self.subtitles.selection.apply(choice, catalog);
+        self.transcription.showing = false;
 
         let on = self.subtitles.selection.enabled;
         // `settings.subtitles` is the on/off preference `C` persists; keep it honest when a
@@ -124,11 +125,24 @@ impl AppCore {
         let Some(catalog) = self.exif_cache.get(&item).and_then(|d| d.media.as_ref()) else {
             return Vec::new();
         };
-        crate::tracks::subtitle_picker_rows(
+        let mut rows = crate::tracks::subtitle_picker_rows(
             catalog,
             &self.subtitles.selection,
             crate::subtitle::selected_audio_language(catalog, self.audio_active),
-        )
+        );
+        // The transcription's row comes last, and only when there's an engine (task #305). While
+        // it shows, nothing else is ticked.
+        if self.transcription_available() {
+            let shown = self.transcription_shown(item);
+            if shown {
+                rows.iter_mut().for_each(|r| r.active = false);
+            }
+            rows.push(crate::tracks::PickerRow {
+                label: self.transcribed_label(),
+                active: shown,
+            });
+        }
+        rows
     }
 
     /// Are subtitles switched on — the `C` state?
@@ -162,7 +176,12 @@ impl AppCore {
         let Some(catalog) = self.exif_cache.get(&item).and_then(|d| d.media.as_ref()) else {
             return;
         };
-        let Some(&next) = crate::subtitle::picker_choices(catalog).get(row) else {
+        let choices = crate::subtitle::picker_choices(catalog);
+        if row == choices.len() && self.transcription_available() {
+            self.show_transcription();
+            return;
+        }
+        let Some(&next) = choices.get(row) else {
             return;
         };
         self.apply_subtitle_choice(next);
@@ -210,14 +229,9 @@ impl AppCore {
         self.ensure_exif_cached(item);
         let source = Arc::clone(&self.source);
         let deck_gen = self.details_gen;
-        // Split the borrow: `ensure_loaded` needs `&mut subtitles` while it reads the
-        // catalog out of `exif_cache`, and they are disjoint fields.
-        let Self {
-            subtitles,
-            exif_cache,
-            ..
-        } = self;
-        let catalog = exif_cache.get(&item).and_then(|d| d.media.as_ref());
+        // `ensure_loaded` needs `&mut self.subtitles` while it reads the catalog out of
+        // `self.exif_cache`: disjoint fields.
+        let catalog = self.exif_cache.get(&item).and_then(|d| d.media.as_ref());
         let audio_lang =
             catalog.and_then(|c| crate::subtitle::selected_audio_language(c, self.audio_active));
         let part = self
@@ -226,20 +240,32 @@ impl AppCore {
             .and_then(|v| v.as_session())
             .and_then(|v| v.part)
             .and_then(|p| source.feature(item)?.parts.get(p.index));
-        if part.is_some_and(|p| !p.has_pgs)
+        let transcribed = self.transcription_shown(item);
+        if transcribed {
+            // The transcription's cues, as far as it's heard (task #305); none yet reads as "no cue".
+            match self.current_transcript().map(|t| (t.version(), t)) {
+                Some((version, t)) => {
+                    let cues = t.cue_track();
+                    self.subtitles.show_transcribed(item, version, || cues);
+                }
+                None => self.subtitles.clear_item(),
+            }
+        } else if part.is_some_and(|p| !p.has_pgs)
             && catalog
-                .and_then(|c| subtitles.selection.resolve_display(c, audio_lang))
+                .and_then(|c| self.subtitles.selection.resolve_display(c, audio_lang))
                 .is_some_and(|t| t.capability == blaze_decode::tracks::TrackCapability::Picture)
         {
-            subtitles.hide();
+            self.subtitles.hide();
             return;
+        } else {
+            let media = self
+                .video
+                .as_ref()
+                .and_then(|v| v.as_session())
+                .and_then(|s| s.media.get());
+            self.subtitles
+                .ensure_loaded(&source, item, deck_gen, catalog, audio_lang, media);
         }
-        let media = self
-            .video
-            .as_ref()
-            .and_then(|v| v.as_session())
-            .and_then(|s| s.media.get());
-        subtitles.ensure_loaded(&source, item, deck_gen, catalog, audio_lang, media);
 
         let Some((x, y, w, h, _rot)) = self.video_placement() else {
             self.subtitles
@@ -380,6 +406,100 @@ mod tests {
         assert!(!core.subtitles.selection.enabled);
         assert!(!core.settings.subtitles);
         assert_eq!(labels(&mut core)[0], "✓ Off");
+    }
+
+    /// An engine that's there, for the picker: nothing is transcribed in these tests.
+    struct AnEngine;
+
+    impl crate::app_core_impl::transcription::Transcriber for AnEngine {
+        fn models(&self) -> Vec<String> {
+            vec!["fast".into()]
+        }
+        fn engine(
+            &self,
+            model: &str,
+        ) -> Result<Box<dyn crate::transcription::SpeechEngine>, crate::transcription::EngineError>
+        {
+            use crate::transcription::fake::{Behaviour, FakeEngine};
+            Ok(Box::new(FakeEngine::new(model, Behaviour::Never)))
+        }
+        fn sound(
+            &self,
+            _source: &Arc<dyn ItemSource>,
+            _item: usize,
+        ) -> Result<Box<dyn crate::transcription::SoundSource>, String> {
+            Err("not in these tests".into())
+        }
+    }
+
+    /// With an engine, the picker offers the transcription last; it's a choice like a track, and
+    /// `C` keeps it (task #305). Without one, the rows are as they were (the tests above).
+    #[test]
+    fn the_transcribed_row_comes_last_and_c_keeps_it() {
+        let mut core = core_with_subtitle_tracks(vec![sub(0, "eng"), sub(1, "fra")]);
+        core.set_transcriber(Some(Arc::new(AnEngine)));
+        assert_eq!(
+            labels(&mut core),
+            vec![
+                "✓ Off",
+                "Automatic",
+                "English · SubRip",
+                "French · SubRip",
+                "Transcribed (English)"
+            ]
+        );
+        core.select_subtitle_row(4);
+        assert!(core.subtitles.selection.enabled && core.settings.subtitles);
+        assert_eq!(
+            core.toast_native.as_ref().unwrap().message,
+            "Transcribed (English)"
+        );
+        assert_eq!(
+            labels(&mut core),
+            vec![
+                "Off",
+                "Automatic",
+                "English · SubRip",
+                "French · SubRip",
+                "✓ Transcribed (English)"
+            ],
+            "nothing else is ticked while it shows"
+        );
+
+        core.dispatch_action(Action::ToggleSubtitles);
+        assert_eq!(labels(&mut core)[0], "✓ Off");
+        core.dispatch_action(Action::ToggleSubtitles);
+        assert_eq!(
+            labels(&mut core)[4],
+            "✓ Transcribed (English)",
+            "C brings it back"
+        );
+
+        core.select_subtitle_row(3);
+        assert_eq!(
+            labels(&mut core)[3],
+            "✓ French · SubRip",
+            "a track replaces it"
+        );
+        assert_eq!(labels(&mut core)[4], "Transcribed (English)");
+    }
+
+    /// Automatic transcription shows only where the file has no subtitles of its own.
+    #[test]
+    fn automatic_transcription_shows_only_where_the_file_has_none() {
+        let mut core = core_with_subtitle_tracks(vec![sub(0, "eng")]);
+        core.set_transcriber(Some(Arc::new(AnEngine)));
+        core.settings.automatic_transcription = true;
+        core.subtitles.selection.enabled = true;
+        assert!(!core.transcription_shown(0), "the file's English shows");
+
+        let mut core = core_with_subtitle_tracks(vec![]);
+        core.set_transcriber(Some(Arc::new(AnEngine)));
+        core.settings.automatic_transcription = true;
+        core.subtitles.selection.enabled = true;
+        assert!(core.transcription_shown(0));
+        core.subtitles.selection.enabled = false;
+        assert!(!core.transcription_shown(0), "subtitles off is off");
     }
 
     /// **The owner's bug, pinned** (2026-07-15, on Ad Astra): pick Chinese, press `C` twice,

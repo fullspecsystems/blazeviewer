@@ -80,6 +80,9 @@ impl Drop for CueLoad {
     }
 }
 
+/// The track id that stands for a transcription's cues: no file's track has it.
+const TRANSCRIBED: u64 = u64::MAX;
+
 /// Playback bar footprint in logical points. The inset runs from the bottom
 /// of the window to just above the bar, including the gap below the text.
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +115,9 @@ pub struct SubtitleEngine {
     awaiting_picture: bool,
     bitmap: Option<SubtitleBitmap>,
     rect: Option<Rect>,
+    /// Cues made here, from a transcription (task #305): which item and which version of its
+    /// transcript they are, so they're rebuilt only when it grows.
+    transcribed: Option<(usize, u64)>,
     /// `PB_SUBTITLE_TRACE=1` — see [`Self::trace`].
     tracing: bool,
     last_trace: Option<String>,
@@ -288,7 +294,28 @@ impl SubtitleEngine {
         self.cues = None;
         self.loaded_for = None;
         self.load = None;
+        self.transcribed = None;
         self.hide();
+    }
+
+    /// Show cues made here rather than read from the file: a transcription (task #305). `version`
+    /// is its transcript's, so the cues are rebuilt only when it has grown.
+    pub fn show_transcribed(&mut self, item: usize, version: u64, cues: impl FnOnce() -> CueTrack) {
+        if self.transcribed == Some((item, version)) {
+            return;
+        }
+        if self.transcribed.is_none_or(|(i, _)| i != item) {
+            self.clear_item();
+        }
+        #[cfg(feature = "ffprobe")]
+        {
+            self.pictures = None;
+        }
+        self.load = None;
+        self.rasterizer_mut();
+        self.cues = Some(cues());
+        self.loaded_for = Some((item, TRANSCRIBED));
+        self.transcribed = Some((item, version));
     }
 
     /// Stop showing, without forgetting the track. Idempotent — calling it every tick
@@ -325,6 +352,10 @@ impl SubtitleEngine {
         audio_language: Option<&str>,
         _media: Option<&blaze_decode::video::VideoInput>,
     ) {
+        // Leaving a transcription for the file's own tracks starts from nothing.
+        if self.transcribed.is_some() {
+            self.clear_item();
+        }
         let Some(catalog) = catalog else {
             self.trace(|| "waiting: the track catalog hasn't been probed yet".into());
             return;

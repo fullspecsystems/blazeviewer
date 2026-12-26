@@ -55,7 +55,10 @@ impl AppCore {
 
     /// Keep the text up to date while it's on screen, and let go of it when it isn't.
     pub(super) fn tick_transcript_tab(&mut self) {
-        let item = self.displayed_item.filter(|_| self.transcript_open());
+        // An open tab wants the whole file, not only the minute ahead (#293).
+        let open = self.transcript_open();
+        self.transcribe_whole(open);
+        let item = self.displayed_item.filter(|_| open);
         let Some(item) = item else {
             if self.reading.of.take().is_some() {
                 self.reading.page = Page::default();
