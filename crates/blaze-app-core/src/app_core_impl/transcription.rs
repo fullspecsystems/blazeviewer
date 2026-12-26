@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use super::*;
 use crate::transcription::plan::{next_piece, next_piece_whole, Plan, Spans};
 use crate::transcription::store::{Key, Store, Transcript};
-use crate::transcription::{EngineError, SoundSource, SpeechEngine, Word};
+use crate::transcription::{EngineError, SoundSource, SpeechEngine, Word, RATE};
 
 /// What a host offers: engines by model, and the sound of an item. Without one there is no
 /// transcription at all.
@@ -240,12 +240,19 @@ fn work(
         if cancel.load(Ordering::Acquire) {
             continue;
         }
-        let samples = match sound.read(from, to.saturating_sub(from), &cancel) {
+        let mut samples = match sound.read(from, to.saturating_sub(from), &cancel) {
             Ok(s) => s,
             Err(why) => {
                 let _ = answer.send(Answer::Failed { id, from, to, why });
                 continue;
             }
+        };
+        // It ends where nobody speaks, and the next one begins there.
+        let whole = samples.len();
+        samples.truncate(crate::transcription::cut::end(&samples));
+        let to = match whole == samples.len() {
+            true => to,
+            false => from + Duration::from_secs_f64(samples.len() as f64 / f64::from(RATE)),
         };
         // Decided once, on the first piece: the menu, the sound, the tag (see `transcription::language`).
         if !decided {
@@ -406,7 +413,7 @@ impl AppCore {
         if !self.transcription_available() {
             return None;
         }
-        let (item, heard) = self.heard_now()?;
+        let (item, heard) = self.read_now()?;
         let wanted = self.settings.automatic_transcription
             || self.transcription.whole
             || self.transcription.wanted_for == Some(item)

@@ -388,7 +388,7 @@ fn still(
 }
 
 /// The item as a video input: its path, or an archive entry's bytes.
-fn video_input(source: &dyn ItemSource, item: usize) -> Result<VideoInput, DecodeError> {
+pub fn video_input(source: &dyn ItemSource, item: usize) -> Result<VideoInput, DecodeError> {
     if let Some(title) = source.feature(item).and_then(|t| t.dvd.as_ref()) {
         return Ok(VideoInput::Dvd(title.clone()));
     }

@@ -24,8 +24,8 @@ impl AppCore {
         let item = self.displayed_item;
         let sound = item.is_some_and(|i| self.item_is_audio(i));
         let film = item.is_some_and(|i| self.item_is_video(i));
-        // Without any engine there's nothing it could show.
-        let words = (sound || film) && self.transcription.host.is_some();
+        // Without an engine that works here there's nothing it could show.
+        let words = (sound || film) && self.transcription_available();
         let mut tabs = vec![Details];
         if !sound || !words {
             tabs.extend([Text, Describe]);
@@ -51,6 +51,14 @@ impl AppCore {
     /// Whether someone is looking at the transcript.
     pub(super) fn transcript_open(&self) -> bool {
         self.inspector_panel_visible() && self.inspector_tab() == InspectorTab::Transcript
+    }
+
+    /// What the open tab is about, and where it's heard: from the beginning when it isn't playing, and once more
+    /// from there after its end. It can be read all the same.
+    pub(super) fn read_now(&self) -> Option<(usize, Duration)> {
+        let open = self.transcript_open().then_some(self.displayed_item);
+        self.heard_now()
+            .or_else(|| Some((open.flatten()?, Duration::ZERO)))
     }
 
     /// Keep the text up to date while it's on screen, and let go of it when it isn't.
@@ -93,7 +101,7 @@ impl AppCore {
             .iter()
             .map(|(from, to)| *to - *from)
             .sum();
-        let (models, model) = self.transcription_models();
+        let (_, model) = self.transcription_models();
         let trouble = self
             .transcription
             .unusable
@@ -101,9 +109,7 @@ impl AppCore {
             .map(|(_, why)| why.clone());
         let state = match trouble {
             Some(why) => TranscriptState::Failed(why),
-            None if models.is_empty() => TranscriptState::NoModel,
             None if !self.reading.page.is_empty() => TranscriptState::Text,
-            None if self.current_transcript().is_none() => TranscriptState::NotPlayed,
             None => TranscriptState::Listening,
         };
         TranscriptPanel {
@@ -162,9 +168,7 @@ impl AppCore {
     pub fn transcript_status(&self) -> String {
         let panel = self.transcript_panel();
         match (panel.state, panel.length) {
-            (TranscriptState::NoModel, _) => "No speech model yet".into(),
             (TranscriptState::Failed(why), _) => why,
-            (TranscriptState::NotPlayed, _) => "Play it to transcribe it".into(),
             // The last words are rarely at the very end.
             (_, Some(length)) if panel.done + Duration::from_secs(1) >= length => {
                 "All transcribed".into()
@@ -277,6 +281,12 @@ mod tests {
         assert!(
             headings.len() == core.transcript_page().paragraphs.len() && headings[0].0.is_none()
         );
+        // After the end it's still there to read.
+        core.stop_audio();
+        assert!(core.heard_now().is_none());
+        core.tick();
+        let page = core.transcript_page().to_text(&[]);
+        assert!(page.contains(&text), "{:?}", core.transcript_panel());
         // It's let go of when it's closed.
         let version = core.transcript_panel().version;
         core.panels.inspector = None;

@@ -4,12 +4,14 @@
 //! class name and the selectors must match the Swift file.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use blaze_app_core::app_core_impl::transcription::Transcriber;
+use blaze_app_core::frame_capture::video_input;
 use blaze_app_core::song_file::SongFile;
 use blaze_app_core::transcription::{EngineError, SoundSource, SpeechEngine, Word, RATE};
+use blaze_app_core::video::{item_kind, LibraryItemKind};
 use blaze_app_core::SoundDecoder;
 use blaze_source::ItemSource;
 use objc2::msg_send;
@@ -30,9 +32,11 @@ fn shim() -> Option<&'static AnyClass> {
 
 impl Transcriber for MacSpeech {
     fn models(&self) -> Vec<String> {
-        let here = shim().is_some_and(|cls| {
+        // Asked many times a second, and it's always the same. A virtual Mac hasn't got it, for one.
+        static HERE: OnceLock<bool> = OnceLock::new();
+        let here = *HERE.get_or_init(|| {
             // SAFETY: `+[BlazeSpeechShim isAvailable]` takes nothing and returns a BOOL.
-            unsafe { msg_send![cls, isAvailable] }
+            shim().is_some_and(|cls| unsafe { msg_send![cls, isAvailable] })
         });
         here.then(|| APPLE.to_string()).into_iter().collect()
     }
@@ -46,10 +50,15 @@ impl Transcriber for MacSpeech {
         source: &Arc<dyn ItemSource>,
         item: usize,
     ) -> Result<Box<dyn SoundSource>, String> {
-        let input = SongFile::new(source.as_ref(), item).input();
-        let input = input.map_err(|e| e.to_string())?;
-        let decoder = SoundDecoder::open_audio(&input, 2);
-        let decoder = decoder.map_err(|e| e.to_string())?;
+        let song = matches!(item_kind(source.as_ref(), item), LibraryItemKind::Audio(_));
+        let decoder = if !song {
+            let input = video_input(source.as_ref(), item).map_err(|e| e.to_string())?;
+            SoundDecoder::open_movie(&input, 2, None, false)?
+        } else {
+            let input = SongFile::new(source.as_ref(), item).input();
+            let input = input.map_err(|e| e.to_string())?;
+            SoundDecoder::open_audio(&input, 2).map_err(|e| e.to_string())?
+        };
         Ok(Box::new(Sound {
             length: decoder.facts().and_then(|f| f.duration),
             decoder,
@@ -136,7 +145,19 @@ fn words(lines: &str, at: Duration) -> Vec<Word> {
             text: parts.next()?.to_string(),
         })
     };
-    lines.lines().filter_map(word).collect()
+    let mut words: Vec<Word> = lines.lines().filter_map(word).collect();
+    // Apple's first word has no space before it, whatever was said before this piece.
+    if let Some(first) = words.first_mut().filter(|w| needs_space(&w.text)) {
+        first.text.insert(0, ' ');
+    }
+    words
+}
+
+/// Whether a word in this script has a space before it. Chinese, Japanese, Thai, Lao, Burmese and Khmer have none.
+fn needs_space(word: &str) -> bool {
+    let without = |c| matches!(c, '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' | '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}');
+    let first = word.chars().next();
+    first.is_some_and(|c| !c.is_whitespace() && !without(c))
 }
 
 /// A decoder of its own beside the one that plays, in mono and at the engine's rate.
@@ -242,7 +263,7 @@ mod tests {
         assert_eq!(found[1].start, Duration::from_secs(31));
         assert_eq!(
             (found[0].text.as_str(), found[1].text.as_str()),
-            ("Alice", " was,")
+            (" Alice", " was,")
         );
     }
 

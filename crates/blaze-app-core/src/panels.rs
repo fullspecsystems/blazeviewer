@@ -33,10 +33,6 @@ pub struct TranscriptPanel {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TranscriptState {
-    /// There's an engine that could, but no model for it yet.
-    NoModel,
-    /// It begins when the file plays.
-    NotPlayed,
     /// Nothing has been heard yet.
     Listening,
     Text,

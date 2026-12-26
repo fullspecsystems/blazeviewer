@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 pub mod cues;
+pub mod cut;
 pub mod fake;
 pub mod plan;
 pub mod store;
