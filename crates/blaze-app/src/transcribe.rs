@@ -57,15 +57,46 @@ impl GgmlSpeech {
         })
     }
 
+    /// The model files there are, once the engine is loaded: none without it. The engine is loaded the
+    /// first time there's a model to use it with, so a computer with no models never loads it.
     fn files(&self) -> Vec<PathBuf> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         if seen.0.is_none_or(|at| at.elapsed() > RESCAN) {
-            seen.1 = self.dir.as_deref().map(scan).unwrap_or_default();
+            let files = self.dir.as_deref().map(scan).unwrap_or_default();
+            let engine = blaze_speech::installed()
+                || (!files.is_empty()
+                    && engine_dir().is_some_and(|d| blaze_speech::install_from(&d).is_ok()));
+            seen.1 = if engine { files } else { Vec::new() };
             seen.0 = Some(Instant::now());
         }
         seen.1.clone()
     }
 }
+
+/// Where the speech engine is: `PB_SPEECH_ENGINE` (tests), the folder it's downloaded to
+/// (`components/speech-<version>-<arch>` in the local data folder), or beside the program, where a
+/// development build puts it.
+fn engine_dir() -> Option<PathBuf> {
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let candidates = [
+        std::env::var_os("PB_SPEECH_ENGINE").map(PathBuf::from),
+        blaze_app_core::components_dir().map(|c| c.join(format!("speech-{ENGINE}-{arch}"))),
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf)),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|d| blaze_speech::found_in(d))
+}
+
+/// The whisper.cpp release the engine is built from (`scripts/setup-whisper.ps1`).
+const ENGINE: &str = "1.9.6";
 
 /// The model files in `dir`, the suggested one first: Parakeet, which is quick on any computer, then
 /// the others by name.

@@ -90,7 +90,23 @@ fn rerun_on_git_head() {
     }
 }
 
+/// Transcription's engine is a download (JD, 2026-12-26), so the app must start without its DLLs: they're
+/// loaded on first use, from wherever the engine was put (`blaze_speech::install_from`). Windows only;
+/// `delayimp` resolves each import the first time it's called, from the module already loaded by then.
+fn delay_load_speech() {
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    if !(windows && msvc && std::env::var_os("CARGO_FEATURE_SPEECH").is_some()) {
+        return;
+    }
+    for dll in ["whisper.dll", "parakeet.dll", "ggml.dll", "ggml-base.dll"] {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
+    }
+    println!("cargo:rustc-link-arg=delayimp.lib");
+}
+
 fn main() {
+    delay_load_speech();
     // blaze-app is the Windows/Linux winit shell; macOS ships via the native SwiftUI host
     // (mac/ + blaze-mac-ffi). Guard on the SUPPORTED targets HERE in the build script — it runs
     // before rustc type-checks the crate, so an unsupported target fails with ONE clean message

@@ -47,16 +47,90 @@ pub fn available() -> bool {
     cfg!(speech_ggml)
 }
 
-/// Where ggml's backend libraries are, when not beside the program (tests, a development run).
-/// Call before the first [`Engine::open`]; later calls do nothing.
-pub fn load_backends_from(dir: &Path) {
+/// The engine's own libraries, in the order they need each other. ggml's backends (`ggml-cpu-*.dll`,
+/// `ggml-vulkan.dll`) are found in the same folder by ggml itself.
+pub const LIBRARIES: [&str; 4] = ["ggml-base", "ggml", "whisper", "parakeet"];
+
+static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the engine has been loaded ([`install_from`]): until then no engine opens.
+pub fn installed() -> bool {
+    INSTALLED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Whether `dir` holds the engine: its libraries and at least one CPU backend.
+pub fn found_in(dir: &Path) -> bool {
+    let (prefix, suffix) = library_affixes();
+    let has = |name: &str| dir.join(format!("{prefix}{name}{suffix}")).is_file();
+    LIBRARIES.iter().all(|l| has(l))
+        && std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                name.starts_with(&format!("{prefix}ggml-cpu")) && name.ends_with(suffix)
+            })
+        })
+}
+
+fn library_affixes() -> (&'static str, &'static str) {
+    if cfg!(windows) {
+        ("", ".dll")
+    } else if cfg!(target_os = "macos") {
+        ("lib", ".dylib")
+    } else {
+        ("lib", ".so")
+    }
+}
+
+/// Load the engine from `dir`, where it was downloaded (or put beside the program in a development
+/// build). The app starts without it: on Windows its libraries are delay-loaded (`blaze-app/build.rs`),
+/// so they're loaded here by their full path, in order, and the calls into them find them loaded. Then
+/// ggml's backends from the same folder. Once only; later calls answer as the first did.
+pub fn install_from(dir: &Path) -> Result<(), Error> {
     #[cfg(speech_ggml)]
-    if let Ok(dir) = std::ffi::CString::new(dir.to_string_lossy().as_bytes()) {
-        // SAFETY: a valid C string; the shim loads once.
-        unsafe { ffi::bs_load_backends(dir.as_ptr()) }
+    {
+        static ONCE: std::sync::Mutex<Option<Result<(), Error>>> = std::sync::Mutex::new(None);
+        let mut once = ONCE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(done) = once.as_ref() {
+            return done.clone();
+        }
+        let done = load(dir);
+        if done.is_ok() {
+            INSTALLED.store(true, std::sync::atomic::Ordering::Release);
+        }
+        *once = Some(done.clone());
+        done
     }
     #[cfg(not(speech_ggml))]
-    let _ = dir;
+    {
+        let _ = dir;
+        Err(Error::Unusable("speech engines aren't built in".into()))
+    }
+}
+
+#[cfg(speech_ggml)]
+fn load(dir: &Path) -> Result<(), Error> {
+    if !found_in(dir) {
+        return Err(Error::Unusable("the speech engine isn't installed".into()));
+    }
+    #[cfg(windows)]
+    for name in LIBRARIES {
+        use std::os::windows::ffi::OsStrExt;
+        let path = dir.join(format!("{name}.dll"));
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: a NUL-ended path. LOAD_WITH_ALTERED_SEARCH_PATH: its own dependencies come from its folder.
+        let module =
+            unsafe { ffi::LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x0000_0008) };
+        if module.is_null() {
+            return Err(Error::Unusable(format!(
+                "the speech engine's {name}.dll couldn't be loaded"
+            )));
+        }
+    }
+    let dir = std::ffi::CString::new(dir.to_string_lossy().as_bytes())
+        .map_err(|_| Error::Unusable("the engine's folder has a NUL in its name".into()))?;
+    // SAFETY: a valid C string; the libraries are loaded.
+    unsafe { ffi::bs_load_backends(dir.as_ptr()) };
+    Ok(())
 }
 
 /// A token as the engine gave it: bytes (a Whisper token can be half a character), times in
@@ -128,6 +202,12 @@ mod ffi {
     use std::ffi::{c_char, c_float, c_int, c_void};
 
     pub type StopFn = extern "C" fn(*mut c_void) -> bool;
+
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+    }
 
     extern "C" {
         pub fn bs_load_backends(dir: *const c_char);
@@ -206,6 +286,9 @@ impl Engine {
     pub fn open(path: &Path, family: Family, use_gpu: bool) -> Result<Engine, Error> {
         #[cfg(speech_ggml)]
         {
+            if !installed() {
+                return Err(Error::Unusable("the speech engine isn't installed".into()));
+            }
             let c = std::ffi::CString::new(path.to_string_lossy().as_bytes())
                 .map_err(|_| Error::Unusable("the model's path has a NUL in it".into()))?;
             let other = match family {
@@ -421,6 +504,24 @@ mod tests {
         assert_eq!(words(&[a, b])[0].text, " café");
     }
 
+    /// The build puts the engine beside the test binary.
+    fn install_beside_the_test() {
+        let exe = std::env::current_exe().unwrap();
+        install_from(exe.parent().unwrap()).expect("the engine beside the test");
+    }
+
+    #[test]
+    fn without_the_engine_nothing_opens() {
+        let empty = std::env::temp_dir().join(format!("blaze-no-engine-{}", std::process::id()));
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(!found_in(&empty));
+        std::fs::remove_dir_all(&empty).unwrap();
+        if !installed() {
+            let opened = Engine::open(Path::new("model.bin"), Family::Whisper, false);
+            assert!(matches!(opened, Err(Error::Unusable(_))));
+        }
+    }
+
     #[test]
     fn the_family_is_guessed_from_the_name() {
         assert_eq!(
@@ -446,6 +547,7 @@ mod tests {
             .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
             .collect();
         let path = Path::new(&model);
+        install_beside_the_test();
         let gpu = std::env::var_os("BLAZE_SPEECH_GPU").is_some();
         let opening = std::time::Instant::now();
         let mut engine = Engine::open(path, Family::from_name(path), gpu).unwrap();
@@ -500,6 +602,7 @@ mod tests {
             let (a, b) = q.split_once('-')?;
             Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))
         });
+        install_beside_the_test();
         let path = Path::new(&model);
         let mut engine = Engine::open(path, Family::from_name(path), false).unwrap();
         let prompt = std::env::var("BLAZE_SPEECH_PROMPT").unwrap_or_default();

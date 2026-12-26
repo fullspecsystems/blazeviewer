@@ -581,3 +581,14 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   card to keep up. The download machinery is Rowan's shared `model_files.rs`.
 - The release script stages `ggml-vulkan.dll` today when present; it must leave it out of the package and upload it beside it instead.
 
+### Ember · 2026-12-26 · the engine itself is a download too (JD: "may as well be a download")
+
+- The app starts without the engine: on Windows `blaze-app/build.rs` delay-loads `whisper.dll`, `parakeet.dll` and `ggml.dll`
+  (`/DELAYLOAD`, `delayimp.lib`), and `blaze_speech::install_from(dir)` loads them by their full path the first time there's a model
+  to use them with, then ggml's backends from the same folder. Until then no engine opens. The host looks in `PB_SPEECH_ENGINE`, then
+  `components/speech-1.9.6-x64` in the local data folder (`components_dir()`, beside `models`), then beside the program (development).
+- Checked: a copy of the release build with every DLL but the engine's starts in 0.6 s and plays a film with Automatic transcription on,
+  without transcribing; the build with the engine beside it transcribes as before.
+- Owed: the download of the engine (Rowan's `model_files.rs`) and the release uploading it beside the package instead of staging it
+  (`release-windows.ps1` still stages it for now); Linux (the AppImage still links it).
+

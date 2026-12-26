@@ -58,6 +58,13 @@ pub fn models_dir() -> Option<PathBuf> {
     }
 }
 
+/// Where optional parts of the app are kept once downloaded (JD, 2026-12-26: the core download stays light,
+/// heavy features come when first wanted): a `components` folder beside [`models_dir`], one folder each,
+/// named for its version and architecture (`speech-1.9.6-x64`).
+pub fn components_dir() -> Option<PathBuf> {
+    models_dir()?.parent().map(|p| p.join("components"))
+}
+
 /// Merge `fresh` (a whole config as the app would write it) into `existing` (the file on disk),
 /// keeping what a person put there (task #231): comments, formatting and order, keys and
 /// tables the app doesn't know (written by a newer version, or by hand), and values that
