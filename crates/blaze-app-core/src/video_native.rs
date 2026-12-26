@@ -19,7 +19,7 @@
 //! unit-tested on synthetic callbacks — the "lock the model before implementation"
 //! foundation for the macOS backend.
 
-use crate::video::{SeekGeneration, VideoSessionId, VideoSessionState};
+use crate::video::{SeekGeneration, VideoInput, VideoSessionId, VideoSessionState};
 use crate::video_session::ActiveVideo;
 
 /// The macOS active video: a passive mirror of the native player's state. Unlike
@@ -60,6 +60,8 @@ pub struct NativeVideoProxy {
     pub(crate) motion: bool,
     /// Its file is still being read out of an archive, and nobody says when that's done.
     pub(crate) reading: bool,
+    /// A film out of an archive: the bytes that the player reads too, not a copy.
+    pub(crate) media: Option<VideoInput>,
     /// Shown paused where it was left, and nobody has pressed Play (task #179).
     parked: bool,
     /// Why the session failed, for the shell's error surface.
@@ -84,6 +86,7 @@ impl NativeVideoProxy {
             muted,
             motion: false,
             reading: false,
+            media: None,
             parked: false,
             error: None,
             chapters: Vec::new(),
@@ -252,6 +255,15 @@ pub enum ActiveVideoBackend {
 }
 
 impl ActiveVideoBackend {
+    /// What it plays from, for whoever else wants to read the same film. `None` while it's still being read out
+    /// of its archive, and for a film that the system's player has opened by itself.
+    pub fn input(&self) -> Option<VideoInput> {
+        match self {
+            Self::Session(v) => v.media.get().cloned(),
+            Self::Native(p) => p.media.clone(),
+        }
+    }
+
     /// The library item currently backed by a player/session.
     pub fn item(&self) -> usize {
         match self {

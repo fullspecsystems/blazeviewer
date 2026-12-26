@@ -443,3 +443,17 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - Seen in the app on the synthetic film and the Alice WAV (dark theme, disposable profile, muted): the tab fills as it's heard,
   follows, and a click went to the sentence clicked; the words change on the song. **Owed:** the light theme, a recording of 10 minutes
   or more for its button, names for the model files (slice 3).
+
+### Rowan · 2026-12-26 · films in archives (#293, #305)
+
+- **One copy for everybody.** A film in an archive is unpacked once, by whoever plays it. `ActiveVideoBackend::input()` hands out those
+  bytes on both routes, `AppCore::film_in_memory(item)` finds them, and `Transcriber::sound` gets them as `playing`. AVPlayer reads
+  the core's own bytes too (`VideoBytes.shared` in `ArchiveVideoLoader.swift`), where it used to get a copy.
+- **It has to play first.** Until then the tab says "Play this video to see its transcript" (`waits_for_play`). Once started, the job
+  keeps the bytes and goes on after the film has ended, for as long as the tab is open. Played again, it moves to the new bytes, so
+  there are never two copies.
+- **Subtitles inside such a film** are read the same way, for the tab and on screen (`CueLoad::start`). They never showed before.
+- Seen on this Mac without a window (`SpeechChainTests` with a ZIP): Apple's engine, first words after 0.4 s, all 80 s after 1.9 s; an MP4's
+  own subtitles after 0.01 s; AVPlayer plays from the shared bytes after the core has let go of them. **Owed:** a look in the
+  real app on every system, films in Apple Photos ("Videos in Apple Photos can't be transcribed yet"), chapters of a film in an archive
+  (`chapters.rs` wants a path).

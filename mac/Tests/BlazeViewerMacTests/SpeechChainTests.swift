@@ -1,3 +1,4 @@
+import AVFoundation
 import BlazeMacFfi
 import XCTest
 
@@ -25,13 +26,48 @@ final class SpeechChainTests: XCTestCase {
         }
         until("the tab", 10) { Array(core.inspector_tabs()).contains(3) }
         core.inspector_show_tab(3)
-        let start = Date()
+        // A video in an archive is only read from what plays, and nothing here plays it.
+        let opened = Date()
+        var film: Data?
+        let waits = { core.transcript_status().toString().hasPrefix("Play this video") }
+        until("words, or a reason", 20) { waits() || !core.transcript_paragraphs().isEmpty }
+        if waits() {
+            core.menu_action("play_pause")
+            let end = Date(timeIntervalSinceNow: 20)
+            while film == nil, Date() < end {
+                core.tick()
+                while let effect = core.next_effect() {
+                    if case .PlayVideoBytes = effect { film = core.take_pending_video_bytes().shared }
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            print("CHAIN in memory: \(try XCTUnwrap(film, "the film").count) bytes")
+        }
+        let start = film == nil ? opened : Date()
         until("words", 20) { !core.transcript_paragraphs().isEmpty }
         print("CHAIN first words after \(Date().timeIntervalSince(start))")
         until("a minute of it", 20) { core.transcript_status().toString() != "Listening…" && core.transcript_paragraphs().count > 3 }
         // The second is for a video that has its own.
         until("the rest", 3) { ["All transcribed", "From the video's subtitles"].contains(core.transcript_status().toString()) }
         print("CHAIN \(core.transcript_status().toString()) after \(Date().timeIntervalSince(start))")
+        if let film {
+            // The system's player reads the same bytes, for as long as it wants.
+            core.open_path("/nowhere")
+            let loader = ArchiveVideoLoader(data: film, name: "film.mp4")
+            let frames = AVAssetImageGenerator(asset: loader.makeAsset())
+            let frame = try frames.copyCGImage(at: CMTime(seconds: 5, preferredTimescale: 600), actualTime: nil)
+            print("CHAIN a frame of \(frame.width) x \(frame.height)")
+            let player = AVPlayer(playerItem: AVPlayerItem(asset: loader.makeAsset()))
+            player.isMuted = true
+            player.play()
+            let end = Date(timeIntervalSinceNow: 10)
+            while player.currentTime().seconds < 1, Date() < end {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            XCTAssertGreaterThan(player.currentTime().seconds, 1)
+            player.pause()
+            print("CHAIN played to \(player.currentTime().seconds)")
+        }
         let headings = core.transcript_headings().map { $0.as_str().toString() }
         for (i, text) in core.transcript_paragraphs().enumerated() {
             print("CHAIN \(headings[i * 2]) | \(headings[i * 2 + 1]) | \(text.as_str().toString())")

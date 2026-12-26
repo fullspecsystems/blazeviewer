@@ -4464,12 +4464,11 @@ final class CoreModel {
             log("PlayVideoBytes: no canvas view to present into")
             return
         }
-        let bytes = core.take_pending_video_bytes()
-        guard bytes.len() > 0 else {
+        let data = core.take_pending_video_bytes().shared
+        guard !data.isEmpty else {
             log("PlayVideoBytes: no bytes stashed for \(name)")
             return
         }
-        let data = Data(bytes: UnsafeRawPointer(bytes.as_ptr()), count: bytes.len())
         resetVideoControls()
         nativeVideo = NativeVideoPlayer(
             data: data, name: name, muted: muted, sessionId: sessionId,

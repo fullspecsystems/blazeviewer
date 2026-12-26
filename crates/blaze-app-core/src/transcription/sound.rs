@@ -11,24 +11,34 @@ use std::time::Duration;
 use blaze_source::ItemSource;
 
 use super::{SoundSource, RATE};
-use crate::video::{item_kind, LibraryItemKind};
+use crate::video::{item_kind, LibraryItemKind, VideoInput};
 use blaze_decode::SoundDecoder;
 
-/// The sound of `item`: a song's own decoder, or a film's (or disc's) default audio track.
-pub fn open(source: &dyn ItemSource, item: usize) -> Result<Box<dyn SoundSource>, String> {
+/// The sound of `item`: a song's own decoder, or a film's (or disc's) default audio track. `playing` is what a
+/// film in an archive plays from: gigabytes that are in memory already.
+pub fn open(
+    source: &dyn ItemSource,
+    item: usize,
+    playing: Option<VideoInput>,
+) -> Result<Box<dyn SoundSource>, String> {
     let song = matches!(item_kind(source, item), LibraryItemKind::Audio(_));
     let mut decoder = if song {
         let input = crate::song_file::SongFile::new(source, item).input();
         let input = input.map_err(|e| e.to_string())?;
         SoundDecoder::open_audio(&input, 2).map_err(|e| e.to_string())?
     } else {
-        // A film in an archive has no path: `video_input` would unpack it a second time, gigabytes,
-        // beside the copy that plays. Not until the playing input can be handed over.
         let disc = source.feature(item).is_some_and(|f| f.dvd.is_some());
-        if source.media_path(item).is_none() && !disc {
-            return Err("Only videos in folders can be transcribed so far".into());
-        }
-        let input = crate::frame_capture::video_input(source, item).map_err(|e| e.to_string())?;
+        let input = match playing {
+            Some(input) => input,
+            None if source.media_path(item).is_some() || disc => {
+                crate::frame_capture::video_input(source, item).map_err(|e| e.to_string())?
+            }
+            None if source.remote() => {
+                return Err("Videos in Apple Photos can't be transcribed yet".into())
+            }
+            // It would be unpacked a second time.
+            None => return Err("This video isn't playing".into()),
+        };
         SoundDecoder::open_movie(&input, 2, None, false)?
     };
     Ok(Box::new(Sound {

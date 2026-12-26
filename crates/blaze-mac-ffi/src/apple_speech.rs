@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use blaze_app_core::app_core_impl::transcription::Transcriber;
 use blaze_app_core::transcription::{EngineError, SoundSource, SpeechEngine, Word};
+use blaze_app_core::video::VideoInput;
 use blaze_source::ItemSource;
 use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
@@ -45,8 +46,9 @@ impl Transcriber for MacSpeech {
         &self,
         source: &Arc<dyn ItemSource>,
         item: usize,
+        playing: Option<VideoInput>,
     ) -> Result<Box<dyn SoundSource>, String> {
-        blaze_app_core::transcription::sound::open(source.as_ref(), item)
+        blaze_app_core::transcription::sound::open(source.as_ref(), item, playing)
     }
 }
 
@@ -177,8 +179,8 @@ mod tests {
             }
         }
         let source: Arc<dyn ItemSource> = Arc::new(Archive);
-        let sound = MacSpeech.sound(&source, 0);
-        assert!(sound.err().unwrap().contains("folders"));
+        let sound = MacSpeech.sound(&source, 0, None);
+        assert_eq!(sound.err().unwrap(), "This video isn't playing");
     }
 
     #[test]

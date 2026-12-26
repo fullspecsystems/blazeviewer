@@ -52,7 +52,7 @@ impl AppCore {
     /// Take the in-RAM container bytes stashed for a `PlayVideoBytes` (macOS archive
     /// video) — the shell pulls them once and serves them to `AVPlayer` via a resource
     /// loader. Empty if none pending. Consumes the stash.
-    pub fn take_pending_video_bytes(&mut self) -> Vec<u8> {
+    pub fn take_pending_video_bytes(&mut self) -> Arc<Vec<u8>> {
         self.pending_video_bytes.take().unwrap_or_default()
     }
 
@@ -105,6 +105,13 @@ impl AppCore {
             let start_secs = item
                 .and_then(|i| self.place_of(i))
                 .map_or(0.0, |d| d.as_secs_f64());
+            let bytes = Arc::new(bytes);
+            if let Some(p) = self.video.as_mut().and_then(|v| v.as_native_mut()) {
+                p.media = Some(crate::video::VideoInput::Bytes {
+                    data: Arc::clone(&bytes),
+                    name: name.clone(),
+                });
+            }
             self.pending_video_bytes = Some(bytes);
             self.effects.push(contract::CoreEffect::PlayVideoBytes {
                 name,
@@ -3611,8 +3618,8 @@ mod tests {
             core.take_pending_video_bytes().is_empty(),
             "none by default"
         );
-        core.pending_video_bytes = Some(vec![1, 2, 3, 4]);
-        assert_eq!(core.take_pending_video_bytes(), vec![1, 2, 3, 4]);
+        core.pending_video_bytes = Some(Arc::new(vec![1, 2, 3, 4]));
+        assert_eq!(*core.take_pending_video_bytes(), vec![1, 2, 3, 4]);
         assert!(core.take_pending_video_bytes().is_empty(), "consumed once");
     }
 

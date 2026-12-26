@@ -1068,7 +1068,7 @@ pub struct AppCore {
     /// just emitted `PlayVideoBytes` for, stashed for the shell to pull once
     /// (`take_pending_video_bytes`) and serve to `AVPlayer` via a resource loader. RAM-only,
     /// never written to disk (privacy #2). `None` except in the brief emit→pull window.
-    pub pending_video_bytes: Option<Vec<u8>>,
+    pub pending_video_bytes: Option<Arc<Vec<u8>>>,
     /// macOS archive-video **poster** handoff: container bytes stashed per request id for the
     /// shell to pull (`take_pending_poster_bytes`), generate a poster frame with
     /// `AVAssetImageGenerator`, and feed back via `video_poster_ready`. RAM-only. Keyed by id

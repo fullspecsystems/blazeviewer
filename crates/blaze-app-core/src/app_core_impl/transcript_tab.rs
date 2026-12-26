@@ -10,6 +10,8 @@ use crate::panels::{TranscriptPanel, TranscriptState};
 use crate::subtitle_engine::TrackText;
 use crate::transcription::text::Page;
 use crate::video::format_video_duration;
+#[cfg(test)]
+use crate::video::VideoInput;
 use blaze_decode::tracks::{MediaTrack, MediaTrackCatalog, TrackId, TrackLocator};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -128,15 +130,13 @@ impl AppCore {
 
     /// The file's subtitles that can be read as text: not pictures, and not only the signs.
     fn own_texts(&self, item: usize) -> Vec<&MediaTrack> {
-        let in_folder = self.source.media_path(item).is_some();
         let catalogs = [self.media_tracks(item), self.tracks_inside(item)];
         let readable = |c: &MediaTrackCatalog, t: &MediaTrack| {
-            let here = match c.locator(t.id) {
-                Some(TrackLocator::Sidecar(_)) => true,
-                // It would have to be unpacked for that.
-                Some(TrackLocator::FfStream(_)) => cfg!(feature = "ffprobe") && in_folder,
-                _ => false,
-            };
+            let inside = |l: &TrackLocator| matches!(l, TrackLocator::FfStream(_));
+            let beside = |l: &TrackLocator| matches!(l, TrackLocator::Sidecar(_));
+            let here = c
+                .locator(t.id)
+                .is_some_and(|l| beside(l) || (cfg!(feature = "ffprobe") && inside(l)));
             here && t.capability.is_renderable_text() && !t.flags.forced
         };
         let tracks = catalogs.into_iter().flatten().flat_map(|c| {
@@ -340,7 +340,19 @@ impl AppCore {
                 false => self.tracks_inside(item)?,
             };
             let found = catalog.subtitles.tracks.iter().find(|t| t.id == track)?;
-            own = Some(TrackText::read(&self.source, item, gen, catalog, found));
+            let film = self.film_in_memory(item);
+            let inside = matches!(catalog.locator(track), Some(TrackLocator::FfStream(_)));
+            if inside && film.is_none() && self.is_packed_film(item) {
+                return self.video.is_some().then(|| now + LOOK); // until it plays
+            }
+            own = Some(TrackText::read(
+                &self.source,
+                item,
+                gen,
+                catalog,
+                found,
+                film.as_ref(),
+            ));
         }
         let read = match &mut own {
             Some(own) => Some(own.poll()),
@@ -400,6 +412,9 @@ impl AppCore {
         let trouble = trouble.filter(|(key, _)| !own && here(key));
         let state = match trouble {
             Some((_, why)) => TranscriptState::Failed(why.clone()),
+            None if self.waits_for_play() => {
+                TranscriptState::Failed("Play this video to see its transcript".into())
+            }
             None if !self.reading.page.is_empty() => TranscriptState::Text,
             None => TranscriptState::Listening,
         };
@@ -411,6 +426,22 @@ impl AppCore {
             model: self.transcription_models().1.filter(|_| !own),
             own,
         }
+    }
+
+    /// Nothing can be read of a film in an archive until it plays, except the subtitles beside it.
+    fn waits_for_play(&self) -> bool {
+        let Some(item) = self.displayed_item.filter(|&i| self.is_packed_film(i)) else {
+            return false;
+        };
+        let inside = match self.text_from(item) {
+            TextFrom::NotKnown => false,
+            TextFrom::Speech => !self.is_transcribing(),
+            TextFrom::Track(t) => {
+                let here = self.media_tracks(item).and_then(|c| c.locator(t));
+                matches!(here, Some(TrackLocator::FfStream(_)))
+            }
+        };
+        inside && self.reading.page.is_empty() && self.film_in_memory(item).is_none()
     }
 
     fn transcript_length(&self) -> Option<Duration> {
@@ -488,6 +519,9 @@ impl AppCore {
     /// The line under the text: "46:20 of 1:17:52 transcribed".
     pub fn transcript_status(&self) -> String {
         let panel = self.transcript_panel();
+        if let (true, TranscriptState::Failed(why)) = (panel.own, &panel.state) {
+            return why.clone();
+        }
         if panel.own {
             return match (
                 &panel.state,
@@ -750,6 +784,130 @@ mod tests {
             .transcript_tracks()
             .iter()
             .all(|t| !t.1.contains("PGS")));
+    }
+
+    /// A film out of an archive, up on screen with the tab open and its tracks known. It isn't playing.
+    fn film_in_an_archive(film: &'static [u8], name: &'static str) -> (AppCore, Arc<FakeHost>) {
+        struct Packed(&'static [u8], &'static str);
+        impl blaze_source::ItemSource for Packed {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                self.1
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                Ok(self.0.to_vec())
+            }
+        }
+        let (mut core, host) = film_folder(&format!("packed-{name}"), true, &[("f.mp4", FILM)]);
+        core.source = Arc::new(Packed(film, name));
+        #[cfg(feature = "ffprobe")]
+        let media = blaze_decode::ff_probe_tracks(&in_memory(film, name), 1).ok();
+        #[cfg(not(feature = "ffprobe"))]
+        let media = None;
+        let details = crate::app_core::ItemDetails {
+            probe_state: ProbeState::Ready,
+            media,
+            ..Default::default()
+        };
+        core.exif_cache.insert(0, details);
+        (core, host)
+    }
+
+    fn in_memory(film: &[u8], name: &str) -> VideoInput {
+        VideoInput::Bytes {
+            data: Arc::new(film.to_vec()),
+            name: name.into(),
+        }
+    }
+
+    /// Play it: by Blaze itself, or by the system's player, which gets the same bytes.
+    fn play(core: &mut AppCore, input: &VideoInput, native: bool) {
+        let id = crate::video::VideoSessionId(7);
+        core.video = Some(if native {
+            let mut proxy = crate::video_native::NativeVideoProxy::new(0, id, true);
+            proxy.media = Some(input.clone());
+            proxy.set_position(Duration::ZERO);
+            ActiveVideoBackend::Native(proxy)
+        } else {
+            let (session, _) = crate::video_session::VideoSession::new(id, 4);
+            let film = crate::video_session::ActiveVideo::new(session, 0);
+            film.media.set(input.clone()).unwrap();
+            ActiveVideoBackend::Session(film)
+        });
+    }
+
+    fn shares(a: &Option<VideoInput>, b: &VideoInput) -> bool {
+        matches!((a, b), (Some(VideoInput::Bytes { data: a, .. }), VideoInput::Bytes { data: b, .. })
+            if Arc::ptr_eq(a, b))
+    }
+
+    const PLAY_IT: &str = "Play this video to see its transcript";
+
+    /// It's gigabytes, so it's never unpacked for this. What plays is in memory anyway.
+    #[test]
+    fn a_film_in_an_archive_is_heard_from_what_plays() {
+        for native in [false, true] {
+            let (mut core, host) = film_in_an_archive(FILM, "f.mp4");
+            for _ in 0..5 {
+                core.tick_transcript_tab();
+                core.tick_transcription();
+            }
+            assert_eq!(core.transcript_status(), PLAY_IT);
+            assert!(host.inputs().is_empty(), "nothing to hear yet");
+            let film = in_memory(FILM, "f.mp4");
+            play(&mut core, &film, native);
+            assert!(until(&mut core, |c| c
+                .current_transcript()
+                .is_some_and(|t| t.version() > 0)));
+            assert!(shares(&host.inputs()[0], &film), "one copy");
+            core.tick_transcript_tab();
+            assert_ne!(core.transcript_status(), PLAY_IT);
+            // It has ended: the text stays, and the rest is still heard.
+            core.video = None;
+            core.tick_transcript_tab();
+            core.tick_transcription();
+            assert!(!core.transcript_page().is_empty());
+            assert_eq!((host.sounds_held(), host.inputs().len()), (1, 1));
+            // Played again, it has been unpacked again: not two copies at once.
+            let again = in_memory(FILM, "f.mp4");
+            play(&mut core, &again, native);
+            assert!(until(&mut core, |_| host.inputs().len() == 2));
+            assert!(shares(&host.inputs()[1], &again));
+            assert!(until(&mut core, |_| host.sounds_held() == 1));
+        }
+    }
+
+    /// A film in a folder is opened on its own, whatever plays.
+    #[test]
+    fn a_film_in_a_folder_needs_nothing_from_the_player() {
+        let (mut core, host) = film_folder("on-its-own", true, &[("f.mp4", FILM)]);
+        read(&mut core, |c| !c.transcript_page().is_empty());
+        assert!(host.inputs().iter().all(Option::is_none));
+    }
+
+    /// Its own subtitles are read from what plays too, in the tab and on screen.
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn subtitles_inside_a_film_in_an_archive_are_read_from_what_plays() {
+        const FILM: &[u8] =
+            include_bytes!("../../../blaze-decode/tests/fixtures/video/multitrack.mkv");
+        let (mut core, host) = film_in_an_archive(FILM, "f.mkv");
+        core.tick_transcript_tab();
+        assert_eq!(core.transcript_status(), PLAY_IT);
+        play(&mut core, &in_memory(FILM, "f.mkv"), false);
+        let end = Instant::now() + Duration::from_secs(30);
+        while core.transcript_status() != "From the video's subtitles" {
+            assert!(Instant::now() < end, "{}", core.transcript_status());
+            core.now = Instant::now();
+            core.tick_transcript_tab();
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert!(!core.transcript_page().is_empty() && host.inputs().is_empty());
+        core.video = None;
+        core.tick_transcript_tab();
+        assert!(!core.transcript_page().is_empty(), "it stays");
     }
 
     #[test]

@@ -207,6 +207,15 @@ fn tab_number(tab: blaze_app_core::overlay::InspectorTab) -> u8 {
     }
 }
 
+/// A film out of an archive, in memory for as long as somebody holds this.
+pub struct VideoBytes(std::sync::Arc<Vec<u8>>);
+
+impl VideoBytes {
+    fn video_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 impl AppCoreHandle {
     /// Construct the real engine (decode pool, user settings + keymap, HUD compositor) at
     /// the given drawable size (`width`×`height` in physical pixels, `scale` = backing
@@ -3365,10 +3374,11 @@ impl AppCoreHandle {
     }
 
     /// Pull the in-RAM archive-video container bytes stashed for a `PlayVideoBytes` effect
-    /// (macOS archive playback). The host wraps them in a resource loader for `AVPlayer`.
+    /// (macOS archive playback). The host wraps them in a resource loader for `AVPlayer`, which reads them where
+    /// they are: a film can be gigabytes, and its subtitles and its transcription read the same ones.
     /// Consumes the stash; empty if none pending.
-    fn take_pending_video_bytes(&mut self) -> Vec<u8> {
-        self.core.take_pending_video_bytes()
+    fn take_pending_video_bytes(&mut self) -> VideoBytes {
+        VideoBytes(self.core.take_pending_video_bytes())
     }
 
     /// Pull the archive-video **poster** bytes stashed for `request_id` (macOS). The host
@@ -6794,6 +6804,11 @@ mod ffi {
     }
 
     extern "Rust" {
+        type VideoBytes;
+        fn video_bytes(&self) -> &[u8];
+    }
+
+    extern "Rust" {
         type ChapterInput;
         fn new_chapter_input() -> ChapterInput;
         fn add_chapter(&mut self, seconds: f64, title: &str);
@@ -7333,7 +7348,7 @@ mod ffi {
         fn spectrogram_pixels(&self) -> Vec<u8>;
         fn spectrogram_rows(&self) -> usize;
         fn set_video_controls_held(&mut self, held: bool);
-        fn take_pending_video_bytes(&mut self) -> Vec<u8>;
+        fn take_pending_video_bytes(&mut self) -> VideoBytes;
         fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8>;
         fn video_poster_ready(
             &mut self,

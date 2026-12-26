@@ -17,6 +17,7 @@ use super::*;
 use crate::transcription::plan::{next_piece, next_piece_whole, Plan, Spans};
 use crate::transcription::store::{Key, Store, Transcript};
 use crate::transcription::{EngineError, SoundSource, SpeechEngine, Word, RATE};
+use crate::video::VideoInput;
 
 /// What a host offers: engines by model, and the sound of an item. Without one there is no
 /// transcription at all.
@@ -24,10 +25,12 @@ pub trait Transcriber: Send + Sync {
     /// The models that can be used now, the suggested one first.
     fn models(&self) -> Vec<String>;
     fn engine(&self, model: &str) -> Result<Box<dyn SpeechEngine>, EngineError>;
+    /// `playing`: what a film in an archive plays from. `None` for everything that can be opened by itself.
     fn sound(
         &self,
         source: &Arc<dyn ItemSource>,
         item: usize,
+        playing: Option<VideoInput>,
     ) -> Result<Box<dyn SoundSource>, String>;
 }
 
@@ -127,6 +130,8 @@ fn diag() -> bool {
 /// An engine on its own thread, for one transcript.
 struct Job {
     key: Key,
+    /// The bytes it shares with the player, for a film in an archive.
+    film: Option<VideoInput>,
     asks: Sender<Ask>,
     answers: Receiver<Answer>,
     /// Set when the job is dropped: the thread stops at once.
@@ -156,7 +161,9 @@ impl Job {
         host: Arc<dyn Transcriber>,
         source: Arc<dyn ItemSource>,
         languages: (Option<String>, Option<String>),
+        film: Option<VideoInput>,
     ) -> Job {
+        let playing = film.clone();
         let (asks, asked) = std::sync::mpsc::channel::<Ask>();
         let (answer, answers) = std::sync::mpsc::channel::<Answer>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -168,7 +175,10 @@ impl Job {
                 let opened = host
                     .engine(&model)
                     .map_err(|e| e.to_string())
-                    .and_then(|engine| host.sound(&source, item).map(|sound| (engine, sound)));
+                    .and_then(|engine| {
+                        host.sound(&source, item, playing)
+                            .map(|sound| (engine, sound))
+                    });
                 let (mut engine, mut sound) = match opened {
                     Ok(both) => both,
                     Err(why) => {
@@ -193,6 +203,7 @@ impl Job {
         }
         Job {
             key,
+            film,
             asks,
             answers,
             stop,
@@ -544,6 +555,25 @@ impl AppCore {
         t.cue_track().active_at(heard).next().cloned()
     }
 
+    /// An engine is at work, or has been and could go on.
+    pub(super) fn is_transcribing(&self) -> bool {
+        self.transcription.job.is_some()
+    }
+
+    /// A film in an archive. It can only be read from what plays: unpacking it again can take gigabytes.
+    pub(super) fn is_packed_film(&self, item: usize) -> bool {
+        self.item_is_video(item)
+            && !self.source.remote()
+            && self.source.media_path(item).is_none()
+            && self.source.feature(item).is_none_or(|f| f.dvd.is_none())
+    }
+
+    /// The bytes of the film in an archive that's playing, if it's this one.
+    pub(super) fn film_in_memory(&self, item: usize) -> Option<VideoInput> {
+        let playing = self.video.as_ref().filter(|v| v.item() == item)?;
+        playing.input().filter(VideoInput::is_in_memory)
+    }
+
     /// Run the job: start or drop it, take its answers, ask for the next piece. Returns when to look
     /// again.
     pub(super) fn tick_transcription(&mut self) -> Option<Instant> {
@@ -567,6 +597,21 @@ impl AppCore {
             return None;
         }
         if self.transcription.job.as_ref().map(|j| &j.key) != Some(&key) {
+            self.transcription.job = None;
+        }
+        let film = self.film_in_memory(key.item);
+        if self.is_packed_film(key.item) {
+            match (&film, &self.transcription.job) {
+                // It isn't playing, or it's still being unpacked.
+                (None, None) => return self.video.is_some().then(|| self.now + POLL),
+                // Played once more, it has been unpacked once more. One copy is enough.
+                (Some(now), Some(job)) if !same_film(job.film.as_ref(), now) => {
+                    self.transcription.job = None;
+                }
+                _ => {}
+            }
+        }
+        if self.transcription.job.is_none() {
             let host = self.transcription.host.clone()?;
             self.transcription.job = Some(Job::start(
                 key.clone(),
@@ -576,6 +621,7 @@ impl AppCore {
                     self.transcription.language.clone(),
                     self.audio_tag(key.item),
                 ),
+                film,
             ));
         }
         self.take_transcription_answers(&key);
@@ -682,6 +728,14 @@ impl AppCore {
     }
 }
 
+fn same_film(a: Option<&VideoInput>, b: &VideoInput) -> bool {
+    let data = |v: &VideoInput| match v {
+        VideoInput::Bytes { data, .. } => Some(Arc::as_ptr(data)),
+        _ => None,
+    };
+    a.and_then(data) == data(b)
+}
+
 /// "English" for "en-US": where it's spoken doesn't matter to someone who hears it.
 pub fn language_name(tag: &str) -> String {
     let language = tag.split(['-', '_']).next().unwrap_or(tag);
@@ -706,6 +760,7 @@ pub(super) mod tests {
         asked: Arc<AtomicUsize>,
         cancelled: Arc<AtomicUsize>,
         sounds: Mutex<Vec<Arc<()>>>,
+        inputs: Mutex<Vec<Option<VideoInput>>>,
     }
 
     impl FakeHost {
@@ -731,7 +786,13 @@ pub(super) mod tests {
                 asked: Arc::default(),
                 cancelled: Arc::default(),
                 sounds: Mutex::default(),
+                inputs: Mutex::default(),
             })
+        }
+
+        /// What each sound source was opened from, where it's something that plays.
+        pub fn inputs(&self) -> Vec<Option<VideoInput>> {
+            self.inputs.lock().unwrap().clone()
         }
 
         /// Sound sources still held by a job.
@@ -761,7 +822,9 @@ pub(super) mod tests {
             &self,
             _source: &Arc<dyn ItemSource>,
             _item: usize,
+            playing: Option<VideoInput>,
         ) -> Result<Box<dyn SoundSource>, String> {
+            self.inputs.lock().unwrap().push(playing);
             let mut s = FakeSound::new(self.length);
             s.keeps_it_quiet = self.keeps_it_quiet.load(Ordering::Relaxed);
             self.sounds.lock().unwrap().push(Arc::clone(&s.alive));

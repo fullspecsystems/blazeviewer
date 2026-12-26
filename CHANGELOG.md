@@ -41,7 +41,8 @@ with any pre-release suffix carried only by the tag.
   the new Transcript tab in the sidebar. It writes everything down in paragraphs, with the chapters as headings, and
   marks the sentence you're hearing. Click any word to go there. Press ⌘F to search, and pick a place from the list. A video's
   own subtitles are used when it has some. Otherwise Apple's speech engine listens, on macOS 26 or later. It all
-  happens on your Mac, nothing is sent anywhere, and the text is gone when you leave the folder.
+  happens on your Mac, nothing is sent anywhere, and the text is gone when you leave the folder. For a video in an
+  archive, press Play first.
 - **Subtitles for videos and podcasts that have none** (Mac, macOS 26 or later). Turn on Settings > Playback >
   Automatic transcription, and Blaze shows what's said while it plays. For a single video, choose Transcribed in the
   subtitle menu. On a podcast or another recording, press C, and the words appear under the cover. Apple's speech
@@ -72,6 +73,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Subtitles inside a video in an archive show while it plays. Before, only separate subtitle files did.
 - On a Mac with Apple's SF Pro fonts installed, Blaze took about 800 MB more memory than it needed, and longer to
   open.
 - **Photos in ZIP and other archives show their resolution** in the info line. It said how large the file is

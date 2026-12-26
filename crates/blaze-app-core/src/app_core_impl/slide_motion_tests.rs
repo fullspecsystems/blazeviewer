@@ -530,6 +530,12 @@ fn mute_counts_for_a_film_thats_still_being_read() {
         std::thread::sleep(Duration::from_millis(1));
     };
     assert!(muted);
+    // The player gets the core's own bytes, and nobody else needs a copy either.
+    let bytes = core.take_pending_video_bytes();
+    let Some(crate::video::VideoInput::Bytes { data, .. }) = core.film_in_memory(0) else {
+        panic!("nothing in memory")
+    };
+    assert!(Arc::ptr_eq(&data, &bytes) && !bytes.is_empty());
 }
 
 /// A film out of an archive is read elsewhere, and nobody wakes the app when that's done.

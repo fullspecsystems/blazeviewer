@@ -47,6 +47,7 @@ pub enum TranscriptState {
     /// Nothing has been heard yet.
     Listening,
     Text,
+    /// There's no text, and why.
     Failed(String),
 }
 

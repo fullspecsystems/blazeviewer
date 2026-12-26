@@ -45,6 +45,7 @@ use blaze_source::ItemSource;
 
 use crate::cues::{CueTrack, SubtitleCue};
 use crate::subtitle::{place, Rect, SubtitleSelection, SubtitleStyle};
+use crate::video::VideoInput;
 
 #[cfg(feature = "ffprobe")]
 mod pictures;
@@ -71,19 +72,25 @@ struct CueLoad {
 }
 
 impl CueLoad {
-    /// Read `track` on a worker. `None` when there's nothing to find it by.
+    /// Read `track` on a worker. `None` when there's nothing to find it by, or when it's inside a film in an
+    /// archive that isn't `playing`: only then are its bytes in memory, and they're never unpacked for this.
     fn start(
         source: &Arc<dyn ItemSource>,
         item: usize,
         deck_gen: u64,
         catalog: &MediaTrackCatalog,
         track: &MediaTrack,
+        playing: Option<&VideoInput>,
     ) -> Option<CueLoad> {
         let locator = catalog.locator(track.id).cloned()?;
         let codec_raw = track.codec_raw.clone();
         let video_fps = catalog.video_fps();
         let forced = track.flags.forced;
-        let path = source.media_path(item).map(|p| p.to_path_buf());
+        let path = source.media_path(item).map(|p| VideoInput::Path(p.into()));
+        let film = path.or_else(|| playing.filter(|p| p.is_in_memory()).cloned());
+        if matches!(locator, TrackLocator::FfStream(_)) && film.is_none() {
+            return None;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
         let source = Arc::clone(source);
@@ -96,7 +103,7 @@ impl CueLoad {
                 &codec_raw,
                 video_fps,
                 forced,
-                path.as_deref(),
+                film,
                 c2,
                 &tx,
             );
@@ -142,12 +149,13 @@ impl TrackText {
         deck_gen: u64,
         catalog: &MediaTrackCatalog,
         track: &MediaTrack,
+        playing: Option<&VideoInput>,
     ) -> TrackText {
         TrackText {
             item,
             id: track.id,
             gen: deck_gen,
-            load: CueLoad::start(source, item, deck_gen, catalog, track),
+            load: CueLoad::start(source, item, deck_gen, catalog, track, playing),
             cues: CueTrack::default(),
         }
     }
@@ -462,7 +470,7 @@ impl SubtitleEngine {
         deck_gen: u64,
         catalog: Option<&MediaTrackCatalog>,
         audio_language: Option<&str>,
-        _media: Option<&blaze_decode::video::VideoInput>,
+        media: Option<&VideoInput>,
     ) {
         // Leaving a transcription for the file's own tracks starts from nothing.
         if self.transcribed.is_some() {
@@ -508,7 +516,7 @@ impl SubtitleEngine {
                 return;
             }
             self.clear_item();
-            let Some(input) = _media.cloned().or_else(|| {
+            let Some(input) = media.cloned().or_else(|| {
                 if let Some(t) = source.feature(item).and_then(|m| m.dvd.as_ref()) {
                     return Some(blaze_decode::video::VideoInput::Dvd(t.clone()));
                 }
@@ -538,8 +546,8 @@ impl SubtitleEngine {
 
         // Replacing the Option cancels any previous read (see `CueLoad::drop`) — a track
         // switch must not leave the old reader racing the new one.
-        let Some(load) = CueLoad::start(source, item, deck_gen, catalog, track) else {
-            self.trace(|| "the resolved track has no locator — cannot read it".into());
+        let Some(load) = CueLoad::start(source, item, deck_gen, catalog, track, media) else {
+            self.trace(|| "the resolved track can't be read (yet)".into());
             return;
         };
         let (name, codec) = (track.language.clone(), track.codec_raw.clone());
@@ -740,7 +748,7 @@ fn stream_cues(
     // Only the embedded tier reads these, and it only exists with `ffprobe`. A build
     // without it still serves sidecars — which is a real configuration (`--no-ffvideo`),
     // not a hypothetical.
-    #[cfg_attr(not(feature = "ffprobe"), allow(unused_variables))] path: Option<&std::path::Path>,
+    #[cfg_attr(not(feature = "ffprobe"), allow(unused_variables))] film: Option<VideoInput>,
     #[cfg_attr(not(feature = "ffprobe"), allow(unused_variables))] cancel: Arc<AtomicBool>,
     tx: &std::sync::mpsc::Sender<Vec<SubtitleCue>>,
 ) {
@@ -763,14 +771,11 @@ fn stream_cues(
         // Inside the container (#90.2).
         #[cfg(feature = "ffprobe")]
         TrackLocator::FfStream(index) => {
-            // A real path only. An archive'd video would mean decompressing the whole
-            // entry into RAM to demux it — the same reason archive videos already fall
-            // back elsewhere. Sidecars inside archives still work (above), so a `.srt` in
-            // a ZIP is not affected.
-            let Some(p) = path else {
+            // A path, or the bytes of a film in an archive that's playing. `CueLoad::start`
+            // never has one unpacked for this.
+            let Some(input) = film else {
                 return;
             };
-            let input = blaze_decode::video::VideoInput::Path(p.to_path_buf());
             let mut order = 0usize;
             let _ = blaze_decode::ff_stream_subtitle_cues(&input, *index, cancel, |batch| {
                 let mut cues = crate::cues::text_cues_to_cues(batch, order);
@@ -1400,6 +1405,52 @@ mod tests {
         e.ensure_loaded(&source, 0, 0, Some(&catalog), Some("en"), None);
         assert!(e.cues.is_none());
         assert_eq!(e.loaded_for, None);
+    }
+
+    /// Subtitles inside a film in an archive come from the bytes that play, once it plays. It's never unpacked
+    /// for them.
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn subtitles_inside_a_film_in_an_archive_come_from_what_plays() {
+        struct Packed;
+        impl ItemSource for Packed {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                "f.mkv"
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                panic!("unpacked once more")
+            }
+        }
+        const FILM: &[u8] =
+            include_bytes!("../../blaze-decode/tests/fixtures/video/multitrack.mkv");
+        let film = VideoInput::Bytes {
+            data: Arc::new(FILM.to_vec()),
+            name: "f.mkv".into(),
+        };
+        let catalog = blaze_decode::ff_probe_tracks(&film, 1).unwrap();
+        let source: Arc<dyn ItemSource> = Arc::new(Packed);
+        let text = catalog.subtitles.tracks.iter();
+        let mut text = text.filter(|t| t.capability.is_renderable_text());
+        let mut e = SubtitleEngine {
+            selection: SubtitleSelection::track(text.next().unwrap().id),
+            ..Default::default()
+        };
+        e.ensure_loaded(&source, 0, 1, Some(&catalog), None, None);
+        assert!(
+            e.load.is_none() && e.loaded_for.is_none(),
+            "not playing yet"
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while e.loaded_for.is_none() {
+            assert!(std::time::Instant::now() < end);
+            e.ensure_loaded(&source, 0, 1, Some(&catalog), None, Some(&film));
+            e.poll(1);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!e.cues.as_ref().unwrap().is_empty());
     }
 
     /// No catalog yet is a wait, not a decision: it must not clear cues that are already

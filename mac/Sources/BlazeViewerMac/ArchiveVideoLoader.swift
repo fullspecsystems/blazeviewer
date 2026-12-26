@@ -1,5 +1,17 @@
 import AVFoundation
+import BlazeMacFfi
 import UniformTypeIdentifiers
+
+extension VideoBytes {
+    /// The core's own bytes, not a copy: a film can be gigabytes. They stay for as long as the `Data` does.
+    var shared: Data {
+        let bytes = video_bytes()
+        guard let start = bytes.baseAddress, !bytes.isEmpty else { return Data() }
+        return Data(
+            bytesNoCopy: UnsafeMutableRawPointer(mutating: start), count: bytes.count,
+            deallocator: .custom { [self] _, _ in withExtendedLifetime(self) {} })
+    }
+}
 
 /// Serves an in-RAM archive (ZIP/7z) video's bytes to `AVPlayer` through a custom-scheme
 /// `AVURLAsset`, so an entry plays **without ever being written to disk** (privacy #2). The

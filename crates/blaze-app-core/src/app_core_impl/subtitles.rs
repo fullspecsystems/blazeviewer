@@ -263,13 +263,15 @@ impl AppCore {
             self.subtitles.hide();
             return;
         } else {
-            let media = self
-                .video
-                .as_ref()
-                .and_then(|v| v.as_session())
-                .and_then(|s| s.media.get());
-            self.subtitles
-                .ensure_loaded(&source, item, deck_gen, catalog, audio_lang, media);
+            let media = self.video.as_ref().and_then(|v| v.input());
+            self.subtitles.ensure_loaded(
+                &source,
+                item,
+                deck_gen,
+                catalog,
+                audio_lang,
+                media.as_ref(),
+            );
         }
 
         let Some((x, y, w, h, _rot)) = self.video_placement() else {
@@ -432,6 +434,7 @@ mod tests {
             &self,
             _source: &Arc<dyn ItemSource>,
             _item: usize,
+            _playing: Option<crate::video::VideoInput>,
         ) -> Result<Box<dyn crate::transcription::SoundSource>, String> {
             Err("not in these tests".into())
         }

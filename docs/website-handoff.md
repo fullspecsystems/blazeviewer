@@ -64,6 +64,8 @@ the published manual. Use the Git history of this file for earlier releases.
 - Videos and recordings have a fourth, or second, tab in the sidebar: **Transcript**. A video that has
   subtitles as text, inside or beside it, shows those, on any Mac. Everything else is written down by Apple's engine on the Mac itself,
   which needs macOS 26 or later. Nothing is sent anywhere, and nothing is saved. Songs and podcasts have the tabs Details and Transcript.
+- A video in an archive has to play first: until then the tab says **Play this video to see its transcript**. Text subtitles inside such a
+  video now show on screen as well, on every platform. In `archives.md`, drop any word that only separate subtitle files work there.
 - **W** opens and closes it (Playback ▸ Transcript). On a song, so does T. New in Shortcuts, under the playback keys.
 - Paragraphs with their times, chapters as headings. A click on a word goes there. The spoken sentence is marked and kept in sight.
   After scrolling away, **Back to 24:10** leads back.

@@ -49,6 +49,11 @@ pub enum VideoInput {
 }
 
 impl VideoInput {
+    /// A film out of an archive, all of it in RAM.
+    pub fn is_in_memory(&self) -> bool {
+        matches!(self, Self::Bytes { .. })
+    }
+
     #[cfg(feature = "ffmpeg")]
     pub(crate) fn disc_stream_languages(&self) -> Option<&std::collections::BTreeMap<u16, String>> {
         match self {
