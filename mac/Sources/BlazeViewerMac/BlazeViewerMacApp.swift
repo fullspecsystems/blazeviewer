@@ -381,14 +381,13 @@ struct ContentView: View {
             // A song's waveform and card are its content, so every panel goes over them.
             .overlay(alignment: .bottom) {
                 if let waveform = model.waveform {
-                    WaveformView(waveform: waveform, panelOpacity: model.panelOpacity)
+                    WaveformView(waveform: waveform, model: model, panelOpacity: model.panelOpacity)
                         .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottom) {
                 if let notes = model.moduleNotes, let card = model.songCard {
-                    ModuleNotesView(
-                        notes: notes, levels: model.moduleLevels, card: card, opacity: model.panelOpacity)
+                    ModuleNotesView(notes: notes, model: model, card: card, opacity: model.panelOpacity)
                         .allowsHitTesting(false)
                 } else if let card = model.songCard {
                     SongCardView(card: card, opacity: model.panelOpacity)

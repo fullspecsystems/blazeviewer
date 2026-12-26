@@ -269,7 +269,7 @@ mod player {
 
 /// A build without FFmpeg has no songs.
 #[cfg(not(feature = "ffprobe"))]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Notes;
 
 #[cfg(not(feature = "ffprobe"))]

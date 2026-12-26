@@ -1508,3 +1508,24 @@ measurements, §12's missing fixtures.
   and four slices, read against ea5fc3c4. The first slice (Play Folder with a new open per track) needs no
   engine change; gapless needs one engine per session, which today's `StartAudio` doesn't have. Five questions
   for JD at the end of §8.5. Nothing is built.
+
+### Rowan · 2026-12-25 · parked players, quicker notes for less, the spectrogram's order
+
+After JD tried it on the MacBook Air. Shared code, seen on macOS 15 (an MKV, an MP4 and a podcast).
+
+- **Parked** (`app_core_impl/parked.rs`): coming back to a film or recording that was left partway, it's shown paused there. JD:
+  "I kinda think we should show it as if it's paused in the playing state at that position", and "the change in space/right
+  behaviour shouldn't take effect until someone hits play". A film is opened for that after 0.4 s on screen, so its picture is
+  the real one and P starts at once. Not films in archives, photo libraries and on discs: they'd have to be unpacked, downloaded
+  or searched. A song has no decoder and no output until P. It's parked at 0:00 when it hasn't been played, so its controls are
+  always there. A click on its waveform or a chapter still starts it.
+- **Notes of modules** (JD: "very slow", and "let's hope we can fix this without cooking the CPU"): they followed the player's
+  reports, four a second in a song over five minutes. Now they carry on in between (`ActiveAudio::place_now`), and every row shows
+  up. They're there before Play and after the end, so nothing jumps.
+- **CPU on the Mac**, a 10-minute module with 4 channels on the macOS 15 VM: 8% of a core before, with the slow notes, 5% now. A 31-second one with 16
+  channels took 28% before. What cost: the text of all rows drawn again for each change of a level, the waveform's outline
+  for each step of its line, and the whole window's views gone through for both. Rows and level bars are Core Animation layers
+  now (`ModuleNotesView.swift`), and the waveform is drawn once and uncovered (`WaveformView.swift`).
+- **The spectrogram** showed the first seconds of a song over the whole width, then half of it, and so on. Its columns start out
+  fine and are merged when they run out, but they were drawn as if they were the whole song. Now each is where it belongs.
+- **Owed:** egui's CPU use with a module playing, and a look at parked films on Windows and Linux (Ember).

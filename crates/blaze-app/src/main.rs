@@ -3287,7 +3287,7 @@ impl App {
         );
         // File ▸ Export… (task #89): set here, like `space_toggles_video`.
         state.export_enabled = self.core.export_menu_enabled();
-        state.hide_panels_enabled |= self.core.song_bar_stays();
+        state.hide_panels_enabled |= self.core.bar_stays();
         state.reveal_last_export_enabled = self.core.export.last_export.is_some();
         // The docked toolbar (#61) is a shell-honored setting, not derived view state, so it's
         // set here (the choke point defaults it off). It rides `MenuState` so the View ▸ Show

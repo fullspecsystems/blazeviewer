@@ -50,6 +50,7 @@ mod module_notes;
 mod nav;
 mod open;
 mod panels;
+mod parked;
 mod pdf;
 mod pdf_text;
 mod playback_speed;
@@ -1749,12 +1750,13 @@ impl AppCore {
         // A Live Photo's motion holds the slideshow until its still is back, through the
         // linger after its end and the re-land (task #216); a prepared one never does.
         let video_playing = self.video.as_ref().is_some_and(|v| {
-            !matches!(
-                v.state(),
-                crate::video::VideoSessionState::Ended
-                    | crate::video::VideoSessionState::Failed
-                    | crate::video::VideoSessionState::Stopped
-            )
+            !v.parked()
+                && !matches!(
+                    v.state(),
+                    crate::video::VideoSessionState::Ended
+                        | crate::video::VideoSessionState::Failed
+                        | crate::video::VideoSessionState::Stopped
+                )
         }) || self.live_session_shown()
             || self.audio_engaged()
             || self.live_reland.is_some()
@@ -2235,10 +2237,12 @@ impl AppCore {
             None
         };
         let art_wake = self.tick_chapter_art(now);
+        let parked_wake = self.tick_parked(now, blazing);
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let wake = [
             art_wake,
+            parked_wake,
             waveform_wake,
             notes_wake,
             poster_wake,

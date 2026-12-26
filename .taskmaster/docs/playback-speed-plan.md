@@ -195,3 +195,5 @@ to 271 before. No underruns at 1x to 4x in a 4K HEVC film, a 5.1 film and the te
   it with 30 steps back. A change during a recovery is kept (`the_speed_and_a_seek_held_through_a_loss_are_kept`); the
   recovery itself goes on from the place heard, as a gone device can't play out what it was given.
 - **Owed:** JD's ears, over Bluetooth too.
+
+- **2.5x** is in the list since 2026-12-25. JD: "2 is just a hair slow for some content while 3x is almost hard to understand."

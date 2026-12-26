@@ -246,7 +246,14 @@ final class CoreModel {
     private(set) var songCard: SongCard?
     /// A tracker module's notes while it plays, and how loud each channel is.
     private(set) var moduleNotes: ModuleNotes?
-    private(set) var moduleLevels: [Float] = []
+    @ObservationIgnored private(set) var moduleRows: [ModuleNotes.Row] = []
+    @ObservationIgnored private var moduleRowsKey: UInt64 = 0
+    @ObservationIgnored private(set) var moduleLevels: [Float] = []
+    /// These show them without going through SwiftUI.
+    @ObservationIgnored weak var noteRows: NoteRowsView?
+    @ObservationIgnored weak var levelBars: LevelBarsView?
+    /// How much of the song on screen has been played, from 0 to 1.
+    private(set) var songPlayed: Double?
     /// Under the cover of a song, once it has been read.
     private(set) var waveform: Waveform?
     @ObservationIgnored private var waveformColumns = WaveformColumns()
@@ -2967,17 +2974,28 @@ final class CoreModel {
         if card != songCard { songCard = card }
         let notes = core.module_notes()
         if notes.key == 0 {
-            if moduleNotes != nil { moduleNotes = nil }
+            if moduleNotes != nil { (moduleNotes, moduleRowsKey) = (nil, 0) }
         } else {
-            if !(moduleNotes?.shows(notes) ?? false) {
+            if notes.key != moduleRowsKey {
+                moduleRowsKey = notes.key
+                let shown = ModuleNotes(
+                    notes, count: Int(core.module_row_numbers().len()), channels: Array(core.module_channels()),
+                    lines: core.module_card_lines().map { $0.as_str().toString() })
+                if shown != moduleNotes { moduleNotes = shown }
+                moduleRows = zip(core.module_row_numbers(), core.module_row_text()).map {
+                    ModuleNotes.Row(number: $0 < 0 ? nil : Int($0), text: $1.as_str().toString())
+                }
+                noteRows?.show(moduleRows)
+            } else if let shown = moduleNotes, !shown.isAt(notes) {
                 moduleNotes = ModuleNotes(
-                    notes, numbers: Array(core.module_row_numbers()),
-                    texts: core.module_row_text().map { $0.as_str().toString() },
-                    channels: Array(core.module_channels()),
+                    notes, count: Int(core.module_row_numbers().len()), channels: Array(core.module_channels()),
                     lines: core.module_card_lines().map { $0.as_str().toString() })
             }
             let levels = Array(core.module_levels())
-            if levels != moduleLevels { moduleLevels = levels }
+            if levels != moduleLevels {
+                moduleLevels = levels
+                levelBars?.show(levels)
+            }
         }
         let waveFrame = core.waveform_frame()
         let picture = core.spectrogram_key()
@@ -2992,23 +3010,28 @@ final class CoreModel {
         }
         let wave = waveFrame.valid ? Waveform(
             columns: waveformColumns, spectrogram: spectrogram, marks: Array(core.waveform_marks()),
-            played: songPlayed(),
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
             bottom: CGFloat(waveFrame.bottom),
             title: PlayingTitle(core.playing_title().map { $0.as_str().toString() }),
             titleBottom: CGFloat(waveFrame.title_bottom), overCover: waveFrame.over_cover
         ) : nil
         if wave != waveform { waveform = wave }
+        let played = playedOfSong()
+        if played != songPlayed { songPlayed = played }
         // The native one-line info readout.
         let infoVis = core.info_line_visible()
         if infoVis {
-            infoLineText = core.info_line_text().toString()
-            infoLineCodec = core.info_line_codec().toString()
-            infoLineIsLive = core.info_line_is_live()
-            infoLineIsAnimated = core.info_line_is_animated()
-            infoLineIsVideo = core.info_line_is_video()
-            infoLineIsAudio = core.info_line_is_audio()
-            infoLineAlign = Int(core.info_line_align())
+            // Setting one draws what shows it again, the same value or not.
+            func say<T: Equatable>(_ new: T, _ at: ReferenceWritableKeyPath<CoreModel, T>) {
+                if self[keyPath: at] != new { self[keyPath: at] = new }
+            }
+            say(core.info_line_text().toString(), \.infoLineText)
+            say(core.info_line_codec().toString(), \.infoLineCodec)
+            say(core.info_line_is_live(), \.infoLineIsLive)
+            say(core.info_line_is_animated(), \.infoLineIsAnimated)
+            say(core.info_line_is_video(), \.infoLineIsVideo)
+            say(core.info_line_is_audio(), \.infoLineIsAudio)
+            say(Int(core.info_line_align()), \.infoLineAlign)
         }
         let passing = core.date_passing().toString()
         if !passing.isEmpty {
@@ -4726,7 +4749,7 @@ final class CoreModel {
     }
 
     /// How much of the song on screen has been played, from 0 to 1, if it was started.
-    private func songPlayed() -> Double? {
+    private func playedOfSong() -> Double? {
         let length = core.song_showing() ? core.video_session_duration_secs() : 0
         return length > 0 ? min(core.video_session_elapsed_secs() / length, 1) : nil
     }

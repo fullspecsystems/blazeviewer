@@ -21,6 +21,8 @@ const STEP: Duration = Duration::from_secs(2);
 const SHIFT_STEP: Duration = Duration::from_secs(10);
 /// From this length on, a recording goes on where it was left, like a film. A song starts over.
 const LONG: Duration = Duration::from_secs(10 * 60);
+/// How long a report of the player's place can be carried on from.
+const FRESH: Duration = Duration::from_millis(400);
 
 /// `PB_AUDIO_TRACE=1`: one line per state change and key, beside the engine's own lines.
 fn trace(msg: impl FnOnce() -> String) {
@@ -47,10 +49,14 @@ pub struct ActiveAudio {
     pub(super) holds_waveform: bool,
     /// What a tracker module's channels play (task #294).
     pub(super) notes: crate::module_notes::Notes,
+    /// The place the player said last, when that was, and how fast it goes from there.
+    heard: Option<(Duration, Instant, f32)>,
     /// Whether it was said that it ended early.
     told_early: bool,
     /// Not a podcast or an audiobook, so it has a speed of its own (task #201).
     pub(super) is_song: bool,
+    /// Only shown, paused where it was left (see `parked.rs`). There's no player for it yet.
+    pub(super) parked: bool,
 }
 
 impl ActiveAudio {
@@ -59,6 +65,16 @@ impl ActiveAudio {
         let (least, most) = (Duration::from_millis(16), Duration::from_millis(250));
         let length = self.session.duration();
         length.map_or(most, |d| (d / 1280).div_f32(speed).clamp(least, most))
+    }
+
+    /// Where it is right now. The player only says so a few times a second, which is too coarse for
+    /// what moves with the music.
+    pub(super) fn place_now(&self, now: Instant) -> Duration {
+        let Some((place, at, speed)) = self.heard.filter(|_| self.knob.is_none()) else {
+            return self.position();
+        };
+        let since = now.saturating_duration_since(at).min(FRESH);
+        place + since.mul_f32(speed)
     }
 
     /// What the bar shows.
@@ -108,6 +124,10 @@ impl AppCore {
         if a.item != item {
             return self.start_audio(item);
         }
+        if a.parked {
+            let at = a.session.position();
+            return self.start_audio_at(item, at);
+        }
         match a.session.state() {
             State::Ended | State::Failed(_) => a.session.replay(now),
             State::Stopped => return self.start_audio(item),
@@ -132,8 +152,9 @@ impl AppCore {
             return;
         };
         let (item, place) = (a.item, a.session.position());
+        let parked = a.parked;
         match a.session.state() {
-            State::Opening => return, // it hasn't got anywhere, so what was kept stays
+            State::Opening if !parked => return, // it hasn't got anywhere, so what was kept stays
             State::Ended => {
                 self.video_resume.remove(&item);
                 return;
@@ -145,7 +166,12 @@ impl AppCore {
         };
         // Its tags may have been read only after it started.
         let song = a.is_song && self.is_song(item);
-        if !song || length >= LONG {
+        if parked {
+            // It may have been moved in the bar.
+            if !place.is_zero() && (!song || length >= LONG) {
+                self.video_resume.insert(item, place);
+            }
+        } else if !song || length >= LONG {
             // Past its end, the length was a guess.
             let length = if place > length {
                 Duration::MAX
@@ -159,7 +185,7 @@ impl AppCore {
     /// Go to a chapter, and start there if it doesn't play yet.
     pub(super) fn audio_go_to(&mut self, item: usize, to: Duration) {
         let now = self.audio_now().unwrap_or_default();
-        if self.audio_bar().is_none() {
+        if self.audio_bar().is_none() || self.audio_play.as_ref().is_some_and(|a| a.parked) {
             return self.start_audio_at(item, to);
         }
         if let Some(a) = self.audio_play.as_mut() {
@@ -173,8 +199,15 @@ impl AppCore {
     }
 
     fn start_audio_at(&mut self, item: usize, at: Duration) {
+        // Someone may have chosen a speed for it before pressing Play.
+        let waits = self.audio_play.as_ref();
+        let chosen = waits.filter(|a| a.parked && a.item == item);
+        let speed = chosen.map_or(1.0, |_| self.speeds.song);
+        // Read again, a module's notes would be gone for a moment.
+        let here = self.audio_play.as_mut().filter(|a| a.item == item);
+        let notes = here.map(|a| std::mem::take(&mut a.notes));
         self.stop_playback();
-        self.speeds.song = 1.0;
+        self.speeds.song = speed;
         let on_disk = self.source.path(item).is_some();
         let input = on_disk.then(|| SongFile::new(self.source.as_ref(), item).input().ok());
         let unpacking = (!on_disk).then(|| {
@@ -196,14 +229,42 @@ impl AppCore {
             epoch: self.now,
             knob: None,
             holds_waveform: false,
-            notes: self.open_module_notes(item),
+            notes: notes.unwrap_or_else(|| self.open_module_notes(item)),
+            heard: None,
             told_early: false,
             is_song: self.is_song(item),
+            parked: false,
         });
         self.anim_hint_shown_for = Some(item); // engaged: the play hint is done
         self.poster_probe = Some(item); // its chapters
         self.flush_audio();
         self.update_video_progress();
+        self.draw();
+    }
+
+    /// Show the recording paused where it was left, without a player.
+    pub(super) fn park_audio(&mut self, item: usize, at: Duration) {
+        self.video_seq += 1;
+        let id = VideoSessionId(self.video_seq);
+        self.speeds.song = 1.0;
+        let mut session = AudioSession::open(id, at, Intent::Pause, Duration::ZERO);
+        session.set_duration(self.unplayed_length());
+        self.audio_play = Some(ActiveAudio {
+            item,
+            input: None,
+            unpacking: None,
+            session,
+            epoch: self.now,
+            knob: None,
+            holds_waveform: false,
+            notes: self.open_module_notes(item),
+            heard: None,
+            told_early: false,
+            is_song: self.is_song(item),
+            parked: true,
+        });
+        self.update_video_progress();
+        self.emit_panels_changed();
         self.draw();
     }
 
@@ -258,6 +319,7 @@ impl AppCore {
         let Some(now) = self.audio_now() else {
             return false;
         };
+        let speed = self.playback_speed();
         let a = self
             .audio_play
             .as_mut()
@@ -272,6 +334,20 @@ impl AppCore {
         };
         let old = self.effects.iter().any(old);
         let id = sample.session_id;
+        let steady = sample.state == AudioClockState::Playing && !old;
+        a.heard = steady.then(|| {
+            let speed = sample.speed.unwrap_or(speed);
+            // Its reports waver by a little. Notes shouldn't go back for that.
+            let before = a.place_now(self.now);
+            let back = before.saturating_sub(sample.position);
+            let wavers = a.heard.is_some() && back < Duration::from_millis(60);
+            let place = if wavers {
+                before.max(sample.position)
+            } else {
+                sample.position
+            };
+            (place, self.now, speed)
+        });
         let s = &mut a.session;
         let before = s.state().clone();
         match sample.state {
@@ -448,6 +524,16 @@ impl AppCore {
             return self.stop_audio();
         }
         let before = self.audio_play.as_ref().map(|a| a.session.state().clone());
+        if self.audio_play.as_ref().is_some_and(|a| a.parked) {
+            // Its length may have been read only now.
+            let length = self.unplayed_length();
+            let a = self.audio_play.as_mut().expect("just seen");
+            if length.is_some() && a.session.duration() != length {
+                a.session.set_duration(length);
+                self.update_video_progress();
+            }
+            return;
+        }
         self.audio_unpacked(now);
         let a = self
             .audio_play
@@ -470,7 +556,7 @@ impl AppCore {
     /// wake the loop, and without this the end (or a failure) would go unnoticed until the
     /// next key, which would then act on a stale state. Quicker while opening or seeking.
     pub(super) fn audio_wake(&self, now: Instant) -> Option<Instant> {
-        let a = self.audio_play.as_ref()?;
+        let a = self.audio_play.as_ref().filter(|a| !a.parked)?;
         match a.session.state() {
             State::Opening | State::Seeking => Some(now + Duration::from_millis(20)),
             s if s.is_live() => Some(now + a.step(self.playback_speed())),
@@ -487,7 +573,7 @@ impl AppCore {
     /// it, and a slideshow waits.
     pub(super) fn audio_engaged(&self) -> bool {
         self.audio_here()
-            .is_some_and(|a| a.session.state().is_live())
+            .is_some_and(|a| a.session.state().is_live() && !a.parked)
     }
 
     /// Left/Right on a playing track: ±2 s, Shift ±10 s. `false` if there is no track here.

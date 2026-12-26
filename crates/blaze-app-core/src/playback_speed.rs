@@ -2,7 +2,7 @@
 //! gets. The plan is `.taskmaster/docs/playback-speed-plan.md`.
 
 /// The speeds on offer, slowest first.
-pub const SPEEDS: [f32; 9] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
+pub const SPEEDS: [f32; 10] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0];
 
 /// The next speed up or down, or the same one at the end of the list.
 pub fn step(speed: f32, faster: bool) -> f32 {
@@ -71,7 +71,7 @@ mod tests {
             assert_eq!(speed, *want);
         }
         assert_eq!(step(speed, true), 4.0);
-        for want in SPEEDS[..8].iter().rev() {
+        for want in SPEEDS[..9].iter().rev() {
             speed = step(speed, false);
             assert_eq!(speed, *want);
         }
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn labels_have_no_zeros_to_spare() {
         let all: Vec<_> = SPEEDS.iter().map(|s| label(*s)).collect();
-        let want = "0.5× 0.75× 1× 1.25× 1.5× 1.75× 2× 3× 4×";
+        let want = "0.5× 0.75× 1× 1.25× 1.5× 1.75× 2× 2.5× 3× 4×";
         assert_eq!(all.join(" "), want);
     }
 

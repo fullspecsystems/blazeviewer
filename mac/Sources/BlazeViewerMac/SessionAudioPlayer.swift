@@ -226,6 +226,7 @@ final class SessionAudioPlayer {
     private var speed: Float = 1
     /// Sound at a new speed is on its way, to replace what waits (see `turn`).
     private var turning = false
+    private var (latencyAsked, lastLatency) = (0.0, 0.0)
     /// How often it came too late.
     private var late = 0
     /// It's here, and goes into the node with the next buffer: at which frame, and what the decoder said.
@@ -382,6 +383,7 @@ final class SessionAudioPlayer {
     /// position (a seek to "here" re-anchors the clock and refills, so audio doesn't
     /// jump forward by the flushed lookahead). No-op if already running and idle.
     private func reprimeAudio(reason: String) {
+        latencyAsked = 0
         guard let engine = graph?.engine, !failed else { return }
         if !engine.isRunning, !resting {
             let err = BlazeCatchException { [engine] in try? engine.start() }
@@ -883,11 +885,20 @@ final class SessionAudioPlayer {
         return sample
     }
 
+    /// How long the output takes from here to the ear. Asking takes the system a while, so it's asked once
+    /// a second.
+    private var latency: Double {
+        let now = CACurrentMediaTime()
+        if now - latencyAsked > 1, let output = graph?.engine.outputNode {
+            (latencyAsked, lastLatency) = (now, output.presentationLatency)
+        }
+        return lastLatency
+    }
+
     /// How fast what's heard goes. A new speed takes a moment to get to the speakers.
     var heardSpeed: Float {
-        guard let engine = graph?.engine, let rendered = renderedFrames() else { return speed }
-        return Float(
-            timeline.speed(rendered: rendered, rate: rate, latency: engine.outputNode.presentationLatency))
+        guard let rendered = renderedFrames() else { return speed }
+        return Float(timeline.speed(rendered: rendered, rate: rate, latency: latency))
     }
 
     /// One clock sample: (state, played position, measured output latency in seconds). The position is the
@@ -897,14 +908,14 @@ final class SessionAudioPlayer {
     /// no audio output. A film just plays on without sound.
     func sample() -> (state: UInt8, positionSecs: Double, latencySecs: Double?) {
         if failed { return (isSong && noOutput ? 6 : 5, timeline.anchor, nil) }  // Failed
-        guard let engine = graph?.engine else { return (0, 0, nil) }  // Opening — the async open is still in flight
+        guard graph != nil else { return (0, 0, nil) }  // Opening — the async open is still in flight
         // A track switch in flight: Buffering at the captured playhead (the node is
         // stopped, so the live player time would read 0). The core applies no clock
         // corrections on a Buffering sample — video plays on, audio rejoins at the
         // playhead when the transaction commits (macos-video-smoothness §2).
         if switching { return (3, switchPlayhead, nil) }
         let rendered = renderedFrames()
-        let outputLatency = rendered.map { _ in engine.outputNode.presentationLatency }
+        let outputLatency = rendered.map { _ in latency }
         let position = timeline.position(rendered: rendered ?? 0, rate: rate, latency: outputLatency ?? 0)
         // A transient stall (slow network read): report Buffering at the frozen
         // position so the core doesn't treat the stalled clock as authoritative

@@ -4,7 +4,7 @@ use super::*;
 use crate::module_notes::{Notes, NotesFrame, Shown, CARD, GAP};
 use crate::song_file::SongFile;
 
-/// How often they move. A row lasts for a tenth of a second or less, and the levels fall faster.
+/// How often they move while it plays. A row lasts for about a tenth of a second.
 const STEP: Duration = Duration::from_millis(33);
 /// To the title bar, and to the line for the place in the waveform.
 const MARGIN: f32 = 18.0;
@@ -37,16 +37,20 @@ impl AppCore {
         Some((width, room, height - top + MARGIN))
     }
 
-    /// While the module on screen plays, or waits in the middle, its notes take the place of the card.
-    /// The shells look for a change by themselves, thirty times a second.
+    /// The notes of the module on screen take the place of the big card, from the first row on, whether it
+    /// plays or waits. So nothing moves when it starts or ends. The shells look for a change by
+    /// themselves, thirty times a second while it plays.
     pub(super) fn tick_module_notes(&mut self, now: Instant) -> Option<Instant> {
-        let engaged = self.audio_engaged() && self.song_card().is_some();
+        let works = |a: &audio_play::ActiveAudio| {
+            !matches!(a.session.state(), crate::audio_session::State::Failed(_))
+        };
+        let engaged = self.audio_here().is_some_and(works) && self.song_card().is_some();
         let room = self.notes_room().filter(|_| engaged);
         let playing = self.audio_playing();
         let a = self.audio_play.as_mut()?;
         match room {
             Some((width, height, _)) => {
-                let at = a.position();
+                let at = a.place_now(now);
                 a.notes.follow(at, width, height);
             }
             None => {
@@ -106,9 +110,8 @@ mod tests {
     use crate::app_core_impl::test_support::test_core;
     use crate::video::{AudioClockSample, AudioClockState, VideoSessionId};
 
-    #[test]
-    fn a_modules_notes_come_and_go() {
-        let _on = crate::audio::force(true);
+    fn module_core() -> (AppCore, crate::audio::Forced, tempfile::TempDir) {
+        let on = crate::audio::force(true);
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("mod.city lights");
         std::fs::write(&file, blaze_modules::greetings()).unwrap();
@@ -139,7 +142,13 @@ mod tests {
             taken: None,
             song: picture.song,
         });
-        assert_eq!(core.tick_module_notes(core.now), None, "nothing plays");
+        (core, on, dir)
+    }
+
+    #[test]
+    fn a_modules_notes_are_there_from_the_start() {
+        let (mut core, _on, _dir) = module_core();
+        assert_eq!(core.tick_module_notes(core.now), None);
         core.toggle_play_pause();
         let id = core.audio_bar().unwrap().session;
         let clock = |core: &mut AppCore, state, secs: f64| {
@@ -183,9 +192,77 @@ mod tests {
         let wave = crate::waveform::place(1280.0, content, false);
         assert!(frame.bottom > content - wave.unwrap()[1] + 8.0);
 
-        // After the end the card is back.
+        // After the end they stay, and nothing has to be drawn any more.
         clock(&mut core, AudioClockState::Ended, 7.68);
         assert_eq!(core.tick_module_notes(core.now), None);
+        assert!(core.module_notes().is_some());
+        // It can't be played: that's for the card to say.
+        core.toggle_play_pause();
+        let id = core.audio_bar().unwrap().session;
+        core.video_audio_clock(AudioClockSample {
+            session_id: VideoSessionId(id.0),
+            state: AudioClockState::Failed,
+            position: Duration::ZERO,
+            sampled_at_monotonic: Duration::ZERO,
+            output_latency: None,
+            speed: None,
+        });
+        core.tick_module_notes(core.now);
         assert!(core.module_notes().is_none() && core.song_card().is_some());
+    }
+
+    /// The player of a five-minute song says where it is four times a second. A row lasts less than half
+    /// of that.
+    #[test]
+    fn every_row_shows_up_however_seldom_the_player_speaks() {
+        let (mut core, _on, _dir) = module_core();
+        let start = core.now;
+        let now = core.now;
+        core.tick_parked(now, false);
+        for _ in 0..500 {
+            core.tick_module_notes(core.now);
+            if core.module_notes().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let row = |core: &AppCore| {
+            let rows = &core.module_notes().unwrap().rows;
+            rows[rows.len() / 2].number.unwrap()
+        };
+        assert_eq!(row(&core), 0, "it waits on the first");
+        assert_eq!(core.tick_module_notes(core.now), None, "and costs nothing");
+        core.toggle_play_pause();
+        let id = core.audio_bar().unwrap().session;
+        core.effects.clear(); // the player has heard of it
+        let mut seen = Vec::new();
+        for tick in 0..200u64 {
+            let at = STEP * tick as u32;
+            core.now = start + at;
+            if tick % 8 == 0 || tick == 1 {
+                // One as it starts, then seldom, and they waver by a few milliseconds.
+                let wavers = Duration::from_millis(tick / 8 * 7 % 20);
+                core.video_audio_clock(AudioClockSample {
+                    session_id: VideoSessionId(id.0),
+                    state: if tick == 0 {
+                        AudioClockState::Paused
+                    } else {
+                        AudioClockState::Playing
+                    },
+                    position: at.saturating_sub(wavers),
+                    sampled_at_monotonic: Duration::ZERO,
+                    output_latency: None,
+                    speed: Some(1.0),
+                });
+            }
+            core.tick_module_notes(core.now);
+            if core.module_notes().is_some() {
+                seen.push(row(&core));
+            }
+        }
+        seen.dedup();
+        assert!(seen.len() > 40, "{seen:?}");
+        let next = |w: &[usize]| w[1] == w[0] + 1 || w[1] == 0;
+        assert!(seen.windows(2).all(next), "{seen:?}");
     }
 }

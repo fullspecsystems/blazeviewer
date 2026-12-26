@@ -53,7 +53,13 @@ impl AppCore {
     /// Its length, from the player if there's one.
     pub(super) fn song_length(&self) -> Option<Duration> {
         let playing = self.audio_bar().and_then(|a| a.length);
-        playing.or_else(|| self.song_here()?.facts.as_ref()?.duration)
+        playing.or_else(|| self.unplayed_length())
+    }
+
+    /// What counting it says, or the file.
+    pub(super) fn unplayed_length(&self) -> Option<Duration> {
+        let said = || self.song_here()?.facts.as_ref()?.duration;
+        self.counted_length().or_else(said)
     }
 
     /// One wake per settled poster. A track picker, Details or Play can

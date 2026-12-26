@@ -56,6 +56,8 @@ final class NativeVideoPlayer {
     /// returning to a video lands where you left off, with no frame-0 flash (the poster
     /// holds until the seek lands). `0` = play from the start.
     private let startSecs: Double
+    /// Paused before its first picture: that one is shown, and nothing plays (task #179).
+    private var holds = false
     /// The core's scale mode (0 Fit / 1 Fill / 2 Original), mirrored onto the layer so
     /// video honors 8/9/0 like a still. Zoom/pan/rotation parity is a later increment.
     private var scaleMode: UInt8
@@ -295,8 +297,14 @@ final class NativeVideoPlayer {
         started = true
         firstPicture?.cancel()
         canvas?.revealVideoLayer()
-        player.play()
-        blazeTrace("native video \(sessionId): revealed + playing from "
+        if holds {
+            // The player was never told to play, so it says nothing about a pause.
+            model?.nativeVideoStateChanged(sessionId, state: 3)
+            publishProgress()
+        } else {
+            player.play()
+        }
+        blazeTrace("native video \(sessionId): revealed + \(holds ? "waiting at" : "playing from") "
             + String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))
     }
 
@@ -636,6 +644,7 @@ final class NativeVideoPlayer {
     }
 
     func pause() {
+        if !started { holds = true }
         player.pause()
         // Publish the paused playhead now: frame capture (Copy / Copy Text / Describe /
         // Export of the frame on screen, task #81) reads the core's mirror of it, which
@@ -648,6 +657,8 @@ final class NativeVideoPlayer {
     /// and on a clip whose only early I-frame sits in the edit list's trimmed lead-in that
     /// is 0.933 s in — every replay skipped the start (task #139, see `OpenStartPolicy`).
     func resume() {
+        holds = false
+        guard started else { return }  // then it plays from its first picture on
         if ended {
             ended = false
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)

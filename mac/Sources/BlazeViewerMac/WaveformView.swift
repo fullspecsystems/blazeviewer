@@ -60,8 +60,6 @@ struct Waveform: Equatable {
     var spectrogram: Spectrogram?
     /// Where chapters begin, from 0 to 1.
     var marks: [Float]
-    /// How far it has been played, in points. Halves, so it isn't drawn again for less.
-    var played: CGFloat?
     var size: CGSize
     /// How far it is above the bottom of the window.
     var bottom: CGFloat
@@ -69,14 +67,15 @@ struct Waveform: Equatable {
     var titleBottom: CGFloat
     var overCover: Bool
 
+    /// How far it has been played, in points. Halves, so it doesn't move for less.
+    func points(_ played: Double) -> CGFloat { (CGFloat(played) * size.width * 2).rounded() / 2 }
+
     init(
-        columns: WaveformColumns, spectrogram: Spectrogram?, marks: [Float], played: Double?, size: CGSize,
-        bottom: CGFloat, title: PlayingTitle?, titleBottom: CGFloat, overCover: Bool
+        columns: WaveformColumns, spectrogram: Spectrogram?, marks: [Float], size: CGSize, bottom: CGFloat, title: PlayingTitle?, titleBottom: CGFloat, overCover: Bool
     ) {
         self.columns = columns
         self.spectrogram = spectrogram
         self.marks = marks
-        self.played = played.map { (CGFloat($0) * size.width * 2).rounded() / 2 }
         self.size = size
         self.bottom = bottom
         self.title = title
@@ -108,8 +107,61 @@ struct Spectrogram: Equatable {
     static func == (a: Self, b: Self) -> Bool { a.key == b.key }
 }
 
+/// The song's outline in one color. Its thousands of corners are only drawn when the song or the place
+/// changes, not when it plays.
+private struct WaveformShape: View, Equatable {
+    let columns: WaveformColumns
+    let size: CGSize
+    let color: Color
+    let faint: Double
+    let strong: Double
+
+    var body: some View {
+        Canvas { context, canvas in
+            let start = CGPoint(x: 0, y: canvas.height / 2)
+            let outline = { WaveformColumns.outline($0, at: start, size) }
+            context.fill(outline(columns.peaks), with: .color(color.opacity(faint)))
+            context.fill(outline(columns.levels), with: .color(color.opacity(strong)))
+        }
+        .frame(width: size.width)
+    }
+}
+
+/// What's played and what isn't, and the line between them. The only part that looks at the place, which
+/// changes all the time.
+private struct WaveformProgress: View {
+    let waveform: Waveform
+    let model: CoreModel
+    let reach: CGFloat
+
+    var body: some View {
+        let (size, played) = (waveform.size, model.songPlayed.map(waveform.points))
+        ZStack(alignment: .leading) {
+            if waveform.spectrogram == nil {
+                let place = min(max(played ?? 0, 0), size.width)
+                shape(.accentColor, 0.45, 1).frame(width: place, alignment: .leading).clipped()
+                shape(.primary, 0.3, 0.45)
+                    .frame(width: size.width - place, alignment: .trailing).clipped()
+                    .offset(x: place)
+            }
+            if let played {
+                Capsule().fill(.primary)
+                    .frame(width: 2, height: size.height + 2 * reach)
+                    .offset(x: played - 1)
+            }
+        }
+        .frame(width: size.width, alignment: .leading)
+    }
+
+    private func shape(_ color: Color, _ faint: Double, _ strong: Double) -> some View {
+        WaveformShape(columns: waveform.columns, size: waveform.size, color: color, faint: faint, strong: strong)
+            .equatable()
+    }
+}
+
 struct WaveformView: View {
     let waveform: Waveform
+    let model: CoreModel
     let panelOpacity: Double
 
     private let padding = CGSize(width: 18, height: 14)
@@ -117,50 +169,23 @@ struct WaveformView: View {
     private let reach: CGFloat = 8
 
     var body: some View {
-        let picture = Canvas { context, canvas in
-            let size = waveform.size
-            let left = (canvas.width - size.width) / 2
-            let middle = canvas.height / 2
-            func fill(x: CGFloat, width: CGFloat, height: CGFloat, _ color: Color) {
-                let bar = CGRect(
-                    x: left + x, y: middle - height / 2, width: width, height: height)
-                context.fill(Path(roundedRect: bar, cornerRadius: width / 2), with: .color(color))
-            }
+        let size = waveform.size
+        let picture = ZStack(alignment: .leading) {
             if let spectrogram = waveform.spectrogram {
-                let place = CGRect(
-                    x: left, y: middle - size.height / 2, width: size.width, height: size.height)
-                context.drawLayer { layer in
-                    layer.clip(to: Path(roundedRect: place, cornerRadius: 4))
-                    layer.draw(Image(decorative: spectrogram.image, scale: 1), in: place)
-                }
+                Image(decorative: spectrogram.image, scale: 1)
+                    .resizable()
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
             }
-            if waveform.spectrogram == nil {
-                let start = CGPoint(x: left, y: middle)
-                let columns = waveform.columns
-                let peaks = WaveformColumns.outline(columns.peaks, at: start, size)
-                let levels = WaveformColumns.outline(columns.levels, at: start, size)
-                let place = left + (waveform.played ?? 0)
-                func draw(from: CGFloat, to: CGFloat, _ color: Color, peaks faint: Double, _ strong: Double) {
-                    context.drawLayer { layer in
-                        layer.clip(to: Path(CGRect(x: from, y: 0, width: to - from, height: canvas.height)))
-                        layer.fill(peaks, with: .color(color.opacity(faint)))
-                        layer.fill(levels, with: .color(color.opacity(strong)))
-                    }
-                }
-                if place > left { draw(from: left, to: place, .accentColor, peaks: 0.45, 1) }
-                draw(from: place, to: left + size.width, .primary, peaks: 0.3, 0.45)
-            }
-            for mark in waveform.marks {
-                let x = CGFloat(mark) * size.width - 0.5
-                fill(x: x, width: 1, height: size.height + reach, .primary.opacity(0.35))
-            }
-            if let played = waveform.played {
-                fill(x: played - 1, width: 2, height: size.height + 2 * reach, .primary)
+            WaveformProgress(waveform: waveform, model: model, reach: reach)
+            ForEach(Array(waveform.marks.enumerated()), id: \.offset) { _, mark in
+                Rectangle().fill(.primary.opacity(0.35))
+                    .frame(width: 1, height: size.height + reach)
+                    .offset(x: CGFloat(mark) * size.width - 0.5)
             }
         }
         // The line may be at either end.
-        .frame(width: waveform.size.width + 4, height: waveform.size.height + 2 * reach)
-        .padding(.horizontal, -2)
+        .frame(width: size.width, height: size.height + 2 * reach)
         .padding(.vertical, -reach)
         .accessibilityHidden(true)
         let bottom = waveform.title == nil ? waveform.bottom : waveform.titleBottom

@@ -349,7 +349,7 @@ impl AppCore {
             return self.audio_bar().map_or(0, |song| song.session.0);
         }
         self.displayed_movie()
-            .filter(|v| v.state() != crate::video::VideoSessionState::Ended)
+            .filter(|v| v.state() != crate::video::VideoSessionState::Ended && !v.parked())
             .map_or(0, |v| v.controls_id().0)
     }
 
@@ -387,6 +387,9 @@ impl AppCore {
             || crate::engine::proven_audio(self.source.as_ref(), item, &cancel)
         {
             return self.audio_play_pause(item);
+        }
+        if self.play_parked_film() {
+            return;
         }
         let existing = self.video.as_ref().map(|v| (v.item(), v.state()));
         match existing {
@@ -630,8 +633,14 @@ impl AppCore {
         // Stop + detach the failed AVPlayer either way.
         self.effects
             .push(contract::CoreEffect::StopVideo { session_id: sid });
+        let parked = self.film_is_parked();
         self.video = None;
         self.update_video_progress();
+        if parked {
+            // Nobody asked for it. P says what's wrong, or finds another way to play it.
+            self.video_resume.remove(&item);
+            return;
+        }
         #[cfg(all(target_os = "macos", feature = "ffvideo"))]
         if recoverable && Some(item) == self.displayed_item && !self.source.remote() {
             // §8a fallback: no toast before the FFmpeg attempt; the flag makes
@@ -696,6 +705,24 @@ impl AppCore {
         }
         let resume = self.video_resume.get(&item).copied();
         self.open_session_at(item, resume, true, false);
+    }
+
+    /// Open the film on screen to show it paused where it was left (task #179).
+    pub(super) fn park_film(&mut self, item: usize) {
+        #[cfg(all(target_os = "macos", feature = "ffvideo"))]
+        if self.macos_sample_buffer_route(item) && !self.macos_native_route(item) {
+            return; // a route for developers, which can't start paused
+        }
+        self.start_video_session(item);
+        let Some(film) = self.video.as_mut() else {
+            return;
+        };
+        film.park(true);
+        if let ActiveVideoBackend::Native(p) = film {
+            let session_id = p.session_id;
+            self.effects
+                .push(contract::CoreEffect::PauseVideo { session_id });
+        }
     }
 
     /// Replace only the clip-local decoder and audio session. The deck,
@@ -1453,7 +1480,13 @@ impl AppCore {
             .and_then(ActiveVideoBackend::as_native)
             .filter(|p| p.session_id == sid)
             .map(|p| p.item);
-        if let Some(item) = item {
+        if self.film_is_parked() {
+            // Until its picture is up it's on the way there.
+            if let Some(item) = item.filter(|_| self.parked_film_is_up() && position_secs > 0.0) {
+                let place = Duration::from_secs_f64(position_secs);
+                self.video_resume.insert(item, place);
+            }
+        } else if let Some(item) = item {
             if duration_secs > 0.0 && position_secs >= 0.0 {
                 self.note_video_position(
                     item,
@@ -1479,7 +1512,11 @@ impl AppCore {
                         .filter(|_| !s.clip.is_live_photo())
                     {
                         let pos = s.movie_position(now);
-                        self.note_video_position(s.item, pos, dur);
+                        if !s.parked {
+                            self.note_video_position(s.item, pos, dur);
+                        } else if s.session.state() == crate::video::VideoSessionState::Paused {
+                            self.video_resume.insert(s.item, pos);
+                        }
                     }
                     s.session.stop();
                     self.effects.push(contract::CoreEffect::StopVideoAudio);
@@ -1601,7 +1638,8 @@ impl AppCore {
         if v.resume_to.is_some() {
             if state != crate::video::VideoSessionState::Opening {
                 if let Some(target) = v.resume_to.take() {
-                    if v.session.seek_to(target, now, None).is_some() {
+                    let play = v.parked.then_some(false);
+                    if v.session.seek_to(target, now, play).is_some() {
                         v.pending_audio_commit = None;
                         resume_pause_audio = !v.scrub_audio_paused;
                         v.scrub_audio_paused = true;

@@ -29,7 +29,7 @@ impl AppCore {
             Action::PanRight => Action::Next,
             _ => return None,
         };
-        let taken = self.displayed_movie().is_some()
+        let taken = self.displayed_movie().is_some_and(|v| !v.parked())
             || self.audio_engaged()
             || self.arrows_turn_a_model()
             || self.pannable_horizontally();
@@ -55,7 +55,7 @@ impl AppCore {
         if sideways && self.audio_engaged() && !self.pannable_horizontally() {
             return true;
         }
-        if let Some(movie) = self.displayed_movie() {
+        if let Some(movie) = self.displayed_movie().filter(|v| !v.parked()) {
             if sideways && !self.pannable_horizontally() {
                 // At the end there's nothing ahead, only behind.
                 return action == Action::PanLeft

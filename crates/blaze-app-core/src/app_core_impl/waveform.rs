@@ -48,7 +48,7 @@ impl AppCore {
             self.emit_panels_changed();
         }
         if let (Some(item), Some(song)) = (here, song) {
-            if self.audio_here().is_some() {
+            if self.audio_here().is_some_and(|a| !a.parked) {
                 self.waveform.played(song);
             }
             let still = !blazing && self.held_nav().is_none() && self.target_caught_up();
@@ -143,7 +143,7 @@ impl AppCore {
         let Some((at, item)) = self.waveform_under_pointer().zip(self.displayed_item) else {
             return false;
         };
-        if self.audio_bar().is_none() {
+        if self.audio_bar().is_none() || self.is_parked() {
             let wave = self.waveform.wave((self.content_gen, item));
             let read = |w: &crate::waveform::Wave| w.total as f64 / f64::from(w.rate.max(1));
             let read = wave.map(|w| Duration::from_secs_f64(read(w)));

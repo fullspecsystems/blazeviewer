@@ -8,7 +8,7 @@ the published manual. Use the Git history of this file for earlier releases.
 
 **Unreleased · Rowan · Playback speed (all platforms)**
 
-- Films, podcasts and songs play at 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3 or 4 times their speed, and voices keep their pitch.
+- Films, podcasts and songs play at 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3 or 4 times their speed, and voices keep their pitch.
 - **In the playback bar**, right of the transport: the speed between two arrows. The number is in the accent color when it isn't 1×.
   A click on it opens the list, whose heading is "Speed (double-click for 1×)", and that's how to get back. In a narrow window the
   arrows go first, then the number. The keys and the menu still work then.
@@ -53,6 +53,11 @@ The largest news of the next release. It needs a guide of its own.
 - **Going on where you left off:** a podcast, an audiobook or any recording of 10 minutes or more starts again where it was left,
   2 seconds earlier, as films do. Shorter songs start at the beginning. The place is kept in memory until another folder is opened
   or Blaze quits, never on disk.
+- **A song's bar is there before it plays,** at 0:00 with a Play button. Space and the arrow keys go on to the next item until then.
+- **Back at something left partway,** a film or a recording is shown as if it were paused there: the bar with the place and a Play
+  button, the played part of the waveform, and a film's picture from that moment instead of its poster. Space and the arrow keys
+  still go on to the next item. **P** or the Play button goes on from there, and only then does Space pause it. Films in archives,
+  in a photo library and on discs still show their poster.
 - **Settings ▸ Playback ▸ Show audio as:** Waveform (default) or Spectrogram, never both.
 - **The current title:** in a file with several chapters or tracks, the one that's playing is named under the waveform, with its
   place: "3 of 9  Street Lamps Blur Into a Line". It follows the knob while you drag, and stays while it's paused. Chapters
@@ -66,10 +71,10 @@ The largest news of the next release. It needs a guide of its own.
 - **Formats:** the changelog has the list. FFmpeg's decoders do all of it, on every platform.
 - **Tracker modules** (MOD, XM, IT, S3M, MPTM, MO3 and about 20 rarer kinds) play like any other song. Details adds the author's
   message, the instrument and sample names with their greetings, the tracker, channels and patterns.
-  While one plays, the card gets small, with the title, format, length and file name, and **the notes go by** between it and the
-  waveform. The highlighted row is the one that's heard. Over each channel is a bar for how loud it is. With many channels, or in a
+  Its card is small, with the title, format, length and file name, and **the notes** are between it and the waveform. They wait on
+  the first row and go by while it plays. The highlighted row is the one that's heard. Over each channel is a bar for how loud it is. With many channels, or in a
   narrow window, each shows only note and instrument, or only the note. In a low window the small card goes, and then the notes.
-  After the end, the full card is back.
+  After the end they stay on the last row.
 - **A file's length** is a guess in some MP3 and AAC files. Details says "about 45:23" until Blaze has read all of it.
 - **Privacy:** nothing about what was played is kept, and nothing is looked up online.
 - **Opening from Finder, Explorer or a file manager:** Blaze offers itself for audio files and doesn't replace

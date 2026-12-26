@@ -60,6 +60,8 @@ pub struct NativeVideoProxy {
     pub(crate) motion: bool,
     /// Its file is still being read out of an archive, and nobody says when that's done.
     pub(crate) reading: bool,
+    /// Shown paused where it was left, and nobody has pressed Play (task #179).
+    parked: bool,
     /// Why the session failed, for the shell's error surface.
     pub error: Option<String>,
     pub(crate) chapters: Vec<blaze_decode::chapters::Chapter>,
@@ -82,6 +84,7 @@ impl NativeVideoProxy {
             muted,
             motion: false,
             reading: false,
+            parked: false,
             error: None,
             chapters: Vec::new(),
             chapter_target: None,
@@ -254,6 +257,21 @@ impl ActiveVideoBackend {
         match self {
             Self::Session(v) => v.item,
             Self::Native(p) => p.item,
+        }
+    }
+
+    /// Whether it's only shown, paused where it was left, and nobody has pressed Play yet.
+    pub fn parked(&self) -> bool {
+        match self {
+            ActiveVideoBackend::Session(v) => v.parked,
+            ActiveVideoBackend::Native(p) => p.parked,
+        }
+    }
+
+    pub(crate) fn park(&mut self, parked: bool) {
+        match self {
+            ActiveVideoBackend::Session(v) => v.parked = parked,
+            ActiveVideoBackend::Native(p) => p.parked = parked,
         }
     }
 

@@ -43,8 +43,12 @@ impl Spectrogram {
     /// For a song of `total` frames. What hasn't been read yet is clear.
     pub fn picture(&self, total: u64) -> Picture {
         let columns = self.levels.len() / BANDS;
-        let width =
-            (total.div_ceil(self.per_column.max(1)) as usize).clamp(columns.max(1), COLUMNS);
+        // At first a column is so short that the whole song would have far too many. Several share a
+        // pixel then, so that everything is where it belongs from the start.
+        let all = (total.div_ceil(self.per_column.max(1)) as usize).max(columns.max(1));
+        let width = all.min(COLUMNS);
+        let shown = self.shared(columns, all, width);
+        let levels = shown.as_deref().unwrap_or(&self.levels);
         // A quiet song uses all of the colours, but near silence stays dark.
         let loudest = self.levels.iter().copied().max().unwrap_or(0).max(150);
         let colors: Vec<[u8; 4]> = (0..=255_u8)
@@ -54,7 +58,7 @@ impl Spectrogram {
             })
             .collect();
         let mut rgba = vec![0; width * BANDS * 4];
-        for (x, column) in self.levels.chunks_exact(BANDS).enumerate() {
+        for (x, column) in levels.chunks_exact(BANDS).enumerate() {
             for (band, &level) in column.iter().enumerate() {
                 let at = ((BANDS - 1 - band) * width + x) * 4;
                 rgba[at..at + 4].copy_from_slice(&colors[usize::from(level)]);
@@ -65,6 +69,29 @@ impl Spectrogram {
             height: BANDS,
             rgba,
         }
+    }
+
+    /// The mean of those columns that share a pixel, when `all` of them would need more than `width`.
+    fn shared(&self, columns: usize, all: usize, width: usize) -> Option<Vec<u8>> {
+        if all <= width {
+            return None;
+        }
+        let power = |level: u8| 10f32.powf(f32::from(level) * STEP / 10.0);
+        let powers: Vec<f32> = (0..=255).map(power).collect();
+        let pixels = (columns * width).div_ceil(all);
+        let mut levels = Vec::with_capacity(pixels * BANDS);
+        for x in 0..pixels {
+            let from = (x * all).div_ceil(width);
+            let to = ((x + 1) * all).div_ceil(width).min(columns);
+            let share = &self.levels[from.min(columns) * BANDS..to * BANDS];
+            for band in 0..BANDS {
+                let loud = share.iter().skip(band).step_by(BANDS);
+                let sum: f32 = loud.map(|&l| powers[usize::from(l)]).sum();
+                let mean = sum / (to - from).max(1) as f32;
+                levels.push((mean.max(1.0).log10() * 10.0 / STEP).round() as u8);
+            }
+        }
+        Some(levels)
     }
 }
 
@@ -324,6 +351,47 @@ mod tests {
         // A song that turns out longer than was said.
         let more = half.picture(1000);
         assert_eq!(more.width, half.levels.len() / BANDS);
+    }
+
+    /// The columns are fine to begin with, far more than there's room for if the whole song had them.
+    #[test]
+    fn it_fills_from_left_to_right_and_nothing_moves() {
+        let rate = 44_100;
+        let seconds = 120.0;
+        let song = tone(rate, seconds, |t| 200.0 + 40.0 * t);
+        let total = song.len() as u64 / 2;
+        let mut maker = Maker::new(rate, 2).unwrap();
+        // Where each column's tone is, and how far the picture goes.
+        let look = |p: &Picture| -> Vec<Option<usize>> {
+            let row = |x: usize, y: usize| &p.rgba[(y * p.width + x) * 4..][..4];
+            let brightest = |x: usize| (0..BANDS).max_by_key(|&y| row(x, y)[0]);
+            (0..p.width)
+                .map(|x| brightest(x).filter(|_| row(x, 0)[3] > 0))
+                .collect()
+        };
+        let mut before = 0.0;
+        let mut pictures = Vec::new();
+        for (i, part) in song.chunks(song.len() / 60).enumerate() {
+            maker.add(part);
+            let seen = look(&maker.so_far().picture(total));
+            let filled = seen.iter().take_while(|s| s.is_some()).count();
+            assert!(seen[filled..].iter().all(|s| s.is_none()), "no holes");
+            let share = filled as f64 / seen.len() as f64;
+            let read = (i + 1) as f64 / 60.0;
+            assert!((share - read).abs() < 0.02, "{share} after {read}");
+            assert!(share >= before - 0.001, "it never goes back");
+            before = share;
+            pictures.push(seen);
+        }
+        // What's at a place early on is the same as in the end.
+        let last = pictures.last().unwrap();
+        for seen in &pictures {
+            let read = seen.iter().flatten().count();
+            for x in (8..read.saturating_sub(8)).step_by(37) {
+                let same = last[x * last.len() / seen.len()].unwrap();
+                assert!(seen[x].unwrap().abs_diff(same) <= 1, "at {x}");
+            }
+        }
     }
 
     #[test]

@@ -369,7 +369,7 @@ pub fn picker_popup(
             }
             // A disc can have dozens of tracks. All the speeds should show.
             let most = if tracks.kind == PickerKind::Speed {
-                400.
+                440.
             } else {
                 320.
             };

@@ -238,6 +238,8 @@ pub struct ActiveVideo {
     /// so returning to a video jumps straight to where you left off with no
     /// start-flash. `None` = play from the beginning.
     pub resume_to: Option<Duration>,
+    /// Shown paused where it was left, and nobody has pressed Play (task #179).
+    pub parked: bool,
     /// What this session plays: the item's own file, or a Live Photo's companion
     /// motion clip (task #216), which turns on the Live Photo profile.
     pub clip: SessionClip,
@@ -340,6 +342,7 @@ impl ActiveVideo {
             scrub_dragging: false,
             dbg_seek_land_at: None,
             resume_to: None,
+            parked: false,
             clip: SessionClip::Own,
             live_revert_at: None,
         }
