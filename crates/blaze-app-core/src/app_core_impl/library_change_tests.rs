@@ -220,6 +220,13 @@ impl Rig {
             self.core.now += Duration::from_millis(8);
             self.core.tick();
         }
+        // Pictures come from other threads, which need real time. On a busy computer they'd be late, and until a photo
+        // is up it can't be changed. Some never come, on purpose.
+        let end = std::time::Instant::now() + Duration::from_millis(500);
+        while self.core.target_pending() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_micros(200));
+            self.core.tick();
+        }
     }
 
     pub(crate) fn settle(&mut self) {
@@ -247,13 +254,6 @@ impl Rig {
         let at = self.deck().find(id).unwrap();
         self.core.thumb_jump(at);
         self.pass(50);
-        // The picture comes from another thread, and until it's here the photo can't be changed.
-        let end = std::time::Instant::now() + Duration::from_secs(10);
-        while self.core.displayed_item != Some(at) || self.core.redraw_pending {
-            assert!(std::time::Instant::now() < end, "it never came");
-            std::thread::sleep(Duration::from_micros(200));
-            self.pass(8);
-        }
     }
 
     /// The photos of the album on screen, without those that are gone.
@@ -1027,6 +1027,15 @@ impl Rig {
         (edge, ((w.max(h) - edge) / 4 + ours) as u8 % 4)
     }
 
+    /// Until the large picture is there, too.
+    fn sharp(&mut self) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while self.screen() != (2048, 0) {
+            self.pass(8);
+            assert!(std::time::Instant::now() < end, "it never came");
+        }
+    }
+
     /// Someone watches until the new picture is up. This is all they may see.
     fn watch(&mut self, only: (u32, u8)) {
         let end = std::time::Instant::now() + Duration::from_secs(10);
@@ -1057,11 +1066,7 @@ fn nobody_sees_the_new_picture_come() {
     let mut r = rig();
     r.lib.3.store(true, Ordering::SeqCst);
     r.go("c");
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while r.screen() != (2048, 0) {
-        r.pass(8);
-        assert!(std::time::Instant::now() < end, "it never came");
-    }
+    r.sharp();
     r.core.rotate(false);
     r.core.view.zoom = 1.5;
     r.core.save_rotation();
@@ -1666,6 +1671,7 @@ fn saving_a_rotation_says_so_until_its_done() {
     let up = |r: &Rig| r.core.toast_native.as_ref().map(|t| t.message.clone());
     r.lib.3.store(true, Ordering::SeqCst); // or there's more to say than that
     r.go("b");
+    r.sharp();
     r.mood(Mood::Slow);
     r.core.rotate(false);
     r.core.save_rotation();
