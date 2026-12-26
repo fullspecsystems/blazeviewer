@@ -7,7 +7,9 @@ use std::time::Duration;
 use blaze_decode::audio_input::AudioFacts;
 use blaze_decode::chapters::{self, Chapter};
 use blaze_decode::SongCard;
-use blaze_tags::{Field, Tags};
+#[cfg(feature = "ffprobe")]
+use blaze_tags::rate_control;
+use blaze_tags::{Field, RateControl, Tags};
 
 use crate::cue_sheet;
 use crate::panels::DetailRow;
@@ -133,6 +135,10 @@ pub fn facts(
     if facts.format == "PCM" {
         facts.format = container.into(); // "WAV" or "AIFF" says more
     }
+    if container == crate::audio::AudioContainer::Mpeg.name() {
+        let file = song.open(crate::metered::Budget::COVER_AND_TAGS, cancel);
+        facts.coding = file.ok().and_then(|mut f| rate_control(f.as_mut()));
+    }
     Some(facts)
 }
 
@@ -156,6 +162,7 @@ pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard 
         rows.insert(0, ("File", one_line(file)));
         format = vec![module.format.clone(), voices(module)];
     } else {
+        format.extend(bit_rate(tags, facts).filter(|_| !goes_without_saying(facts)));
         format.extend(rate(facts));
         format.extend(channels(facts).map(|c| c.to_lowercase()));
     }
@@ -227,6 +234,39 @@ fn rate(f: &AudioFacts) -> Option<String> {
         (kilohertz, "kHz")
     };
     (f.rate > 0).then(|| format!("{n} {unit}{bits}"))
+}
+
+/// "128 kbps CBR", "245 kbps VBR" for an average, or "about 160 kbps VBR" when the file doesn't say.
+fn bit_rate(tags: &Tags, f: &AudioFacts) -> Option<String> {
+    let seconds = f.duration.unwrap_or_default().as_secs_f64();
+    let pictures = if f.bitrate_of_file && seconds > 0.0 {
+        let bytes: u64 = tags.pictures.iter().map(|p| p.stored_len()).sum();
+        (bytes as f64 * 8.0 / seconds) as u64
+    } else {
+        0
+    };
+    let kilobits = (f.bitrate?.saturating_sub(pictures) + 500) / 1000;
+    let coding = match f.coding {
+        Some(RateControl::Constant) => " CBR",
+        Some(RateControl::Average) => " ABR",
+        Some(RateControl::Variable) => " VBR",
+        None => "",
+    };
+    let kilobits_said = blaze_hud::hud::format_thousands(kilobits);
+    // Without a header, FFmpeg takes the rate of the first frames, and the length from that. AC-3, DTS and AMR
+    // say their rate in every frame.
+    let varies = f.coding == Some(RateControl::Variable) || f.format == "AAC";
+    let guessed = f.estimated && varies;
+    let about = if guessed { "about " } else { "" };
+    (kilobits > 0).then(|| format!("{about}{kilobits_said} kbps{coding}"))
+}
+
+/// A WAV's bit rate only repeats its sample rate, bits and channels. On the card there's no room for that.
+fn goes_without_saying(f: &AudioFacts) -> bool {
+    let each_second = u64::from(f.rate) * u64::from(f.channels);
+    let plain = f.bits.map(|bits| each_second * u64::from(bits));
+    // A little more is the file's own structure.
+    plain.is_some_and(|plain| f.bitrate.is_some_and(|b| b.abs_diff(plain) * 100 <= plain))
 }
 
 fn channels(f: &AudioFacts) -> Option<String> {
@@ -349,11 +389,7 @@ fn audio(tags: &Tags, facts: Option<&AudioFacts>) -> Vec<(&'static str, String)>
         out.push(("Format", f.format.clone()));
         out.extend(rate(f).map(|r| ("Sample Rate", r)));
         out.extend(channels(f).map(|c| ("Channels", c)));
-        if let Some(b) = f.bitrate.filter(|b| *b > 0) {
-            let b = blaze_hud::hud::format_thousands((b + 500) / 1000);
-            let variable = if f.variable { ", variable" } else { "" };
-            out.push(("Bitrate", format!("{b} kbps{variable}")));
-        }
+        out.extend(bit_rate(tags, f).map(|b| ("Bitrate", b)));
         out.extend(length(f).map(|d| ("Duration", d)));
     }
     let gain = tags
@@ -546,6 +582,73 @@ mod tests {
         );
     }
 
+    /// The owner, 2026-12-25: "MP3 44.1 kHz stereo" says what they all are.
+    #[test]
+    fn the_card_says_how_a_song_is_encoded() {
+        let format = |facts: AudioFacts| {
+            let card = card(&Tags::default(), "song.x", 1, &facts);
+            let row = card.rows.into_iter().find(|r| r.0 == "Format");
+            row.unwrap().1
+        };
+        let facts = |format: &str, bitrate, coding, bits| AudioFacts {
+            format: format.into(),
+            rate: 44_100,
+            channels: 2,
+            bitrate,
+            coding,
+            bits,
+            ..Default::default()
+        };
+        use RateControl::*;
+        for (given, said) in [
+            (
+                facts("MP3", Some(128_000), Some(Constant), None),
+                "MP3, 128 kbps CBR, 44.1 kHz, stereo",
+            ),
+            (
+                facts("MP3", Some(192_400), Some(Average), None),
+                "MP3, 192 kbps ABR, 44.1 kHz, stereo",
+            ),
+            (
+                facts("Opus", Some(96_000), Some(Variable), None),
+                "Opus, 96 kbps VBR, 44.1 kHz, stereo",
+            ),
+            (
+                facts("AAC", Some(256_000), None, None),
+                "AAC, 256 kbps, 44.1 kHz, stereo",
+            ),
+            (
+                facts("FLAC", Some(912_000), None, Some(16)),
+                "FLAC, 912 kbps, 44.1 kHz, 16-bit, stereo",
+            ),
+            (
+                facts("WAV", Some(1_411_400), None, Some(16)),
+                "WAV, 44.1 kHz, 16-bit, stereo",
+            ),
+            (facts("AC-3", None, None, None), "AC-3, 44.1 kHz, stereo"),
+        ] {
+            assert_eq!(format(given), said);
+        }
+    }
+
+    /// FFmpeg divides the size of the file by its length, and a cover isn't sound.
+    #[test]
+    fn a_cover_is_not_part_of_the_bit_rate() {
+        let picture = [&b"\0image/jpeg\0\x03\0"[..], &[7; 100]].concat();
+        let file = id3(&[("APIC", &picture)]);
+        let tags = blaze_tags::tags(&mut &file[..]);
+        assert_eq!(tags.pictures.len(), 1);
+        let mut facts = AudioFacts {
+            bitrate: Some(300_000),
+            bitrate_of_file: true,
+            duration: Some(Duration::from_millis(4)),
+            ..Default::default()
+        };
+        assert_eq!(bit_rate(&tags, &facts).unwrap(), "100 kbps");
+        facts.bitrate_of_file = false;
+        assert_eq!(bit_rate(&tags, &facts).unwrap(), "300 kbps");
+    }
+
     #[test]
     fn only_what_is_known() {
         assert!(rows(&Tags::default(), None, &[]).is_empty());
@@ -554,7 +657,7 @@ mod tests {
             rate: 44_100,
             channels: 1,
             bitrate: Some(245_300),
-            variable: true,
+            coding: Some(RateControl::Variable),
             duration: Some(Duration::from_secs(3_723)),
             estimated: true,
             ..Default::default()
@@ -566,7 +669,7 @@ mod tests {
                 "Format: MP3",
                 "Sample Rate: 44.1 kHz",
                 "Channels: Mono",
-                "Bitrate: 245 kbps, variable",
+                "Bitrate: about 245 kbps VBR",
                 "Duration: about 1:02:03",
             ]
         );

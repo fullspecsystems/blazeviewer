@@ -16,12 +16,14 @@ mod avi;
 mod id3;
 mod matroska;
 mod mp4;
+mod mpeg;
 mod riff;
 mod text;
 mod view;
 mod vorbis;
 mod wide;
 
+pub use mpeg::{rate_control, RateControl};
 pub use view::{view, Format, View};
 
 /// Longer values are cut. Lyrics and show notes are the long ones.
@@ -132,6 +134,14 @@ impl Picture {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// How much of the file it takes up, more or less: Ogg writes pictures as text, a third longer.
+    pub fn stored_len(&self) -> u64 {
+        match &self.bytes {
+            Bytes::At(_, len) => *len,
+            Bytes::Owned(b) => b.len() as u64 / 3 * 4,
+        }
     }
 
     /// The encoded picture. What the file calls it isn't reported, since it's often wrong: look at

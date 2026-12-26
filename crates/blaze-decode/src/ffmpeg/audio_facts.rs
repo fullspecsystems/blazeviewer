@@ -137,6 +137,7 @@ pub(super) fn read(input: &mut FfInput<'_>, index: usize, _format: &str) -> Audi
         .or_else(|| (ctx_duration > 0).then(|| ctx_duration as f64 / f64::from(ffi::AV_TIME_BASE)))
         .filter(|s| s.is_finite() && *s >= 0.0)
         .map(Duration::from_secs_f64);
+    let bitrate_of_file = bitrate <= 0;
     let bitrate = [bitrate, ctx_bitrate]
         .into_iter()
         .find(|&b| b > 0)
@@ -155,7 +156,10 @@ pub(super) fn read(input: &mut FfInput<'_>, index: usize, _format: &str) -> Audi
         channels,
         layout_mask: mask,
         bitrate,
-        variable: matches!(id, VORBIS | OPUS | SPEEX),
+        bitrate_of_file,
+        // Variable by nature. An MP3 says it in a header of its own, which the caller reads.
+        coding: matches!(id, VORBIS | OPUS | SPEEX | MUSEPACK7 | MUSEPACK8)
+            .then_some(blaze_tags::RateControl::Variable),
         duration,
         estimated,
         chapters: super::tracks::read_chapters(ctx, tb, stream.start_time(), true),
@@ -197,7 +201,7 @@ mod tests {
         assert_eq!(f.bitrate, Some(1_536_000));
         let d = f.duration.expect("a WAV knows its length");
         assert!((d.as_secs_f64() - 1.0).abs() < 0.01, "{d:?}");
-        assert!(!f.variable);
+        assert_eq!(f.coding, None);
     }
 
     /// A track opened for playback decodes every sample, and says what it is from the same open.

@@ -1,7 +1,7 @@
 #![no_main]
 //! An audio file's tags and what FFmpeg gets to see of it (task #179). Seeds: the audio corpus'
 //! small files.
-use blaze_tags::{tags, view, ReadAt};
+use blaze_tags::{rate_control, tags, view, ReadAt};
 use libfuzzer_sys::fuzz_target;
 
 /// Counts what's read: a small file must never cost a lot.
@@ -26,6 +26,9 @@ fuzz_target!(|bytes: &[u8]| {
             assert_eq!(all.len() as u64, picture.len());
         }
     }
+    let mut src = Counted(bytes, 0);
+    rate_control(&mut src);
+    assert!(src.1 <= 64 * 1024 + 40);
     let mut src = Counted(bytes, 0);
     if let Ok(v) = view(&mut src) {
         assert!(v.len <= bytes.len() as u64);

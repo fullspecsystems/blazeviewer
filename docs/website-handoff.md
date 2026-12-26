@@ -23,6 +23,14 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Video, Audio, Shortcuts. **Every picture that shows the playback bar changes**, so wait for the audio pictures and take them
   together.
 
+**Unreleased · Rowan · Bit rate on the audio card (all platforms)**
+
+- The card's **Format** row has the bit rate now: "MP3, 128 kbps CBR, 44.1 kHz, stereo". CBR, ABR or VBR is said for MP3, and VBR for
+  Vorbis, Opus, Speex and Musepack. Others have the rate alone, and WAV and AIFF don't, since it says nothing there. "about" is for
+  files that don't say their rate.
+- Details ▸ Bitrate has the same words. It said "245 kbps, variable" before.
+- **Pictures of a card change**: take them again.
+
 **Unreleased · Rowan · Quick Look for music (Mac)**
 
 - Space on a song in Finder **plays it**, for the kinds macOS can't play itself. That's the tracker modules (MOD, XM, IT, S3M, MPTM,

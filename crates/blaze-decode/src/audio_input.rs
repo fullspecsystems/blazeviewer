@@ -98,8 +98,10 @@ pub struct AudioFacts {
     pub layout_mask: Option<u64>,
     /// In bits per second.
     pub bitrate: Option<u64>,
-    /// Best effort: true only for codecs that are variable by nature (Vorbis, Opus, Speex).
-    pub variable: bool,
+    /// The format doesn't say, so that's worked out from the size of the file, pictures and all.
+    pub bitrate_of_file: bool,
+    /// Whether that's steady or an average (task #304). `None` where it isn't certain.
+    pub coding: Option<blaze_tags::RateControl>,
     pub duration: Option<std::time::Duration>,
     /// The file doesn't say how long it is, so this is worked out from its size and bitrate.
     pub estimated: bool,

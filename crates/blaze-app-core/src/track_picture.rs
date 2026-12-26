@@ -494,6 +494,41 @@ mod tests {
         assert_eq!(stem("no extension"), "no extension");
     }
 
+    /// The Format row of every song in a folder, to compare with other programs (task #304).
+    /// `BLAZE_AUDIO_CORPUS=<folder> cargo test -p blaze-app-core --features ffvideo --lib -- --ignored
+    /// --nocapture formats_to_look_at`
+    #[test]
+    #[cfg(feature = "ffprobe")]
+    #[ignore = "prints what to look at"]
+    fn formats_to_look_at() {
+        let root = std::env::var("BLAZE_AUDIO_CORPUS").expect("BLAZE_AUDIO_CORPUS");
+        let mut folders = vec![PathBuf::from(root)];
+        while let Some(folder) = folders.pop() {
+            for f in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = f.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let source = blaze_source::FsSource::new(vec![path.clone()]);
+                let song = SongFile::new(&source, 0);
+                let Some(container) = crate::audio::container_of(song.name()) else {
+                    continue;
+                };
+                let fit = FitBox {
+                    max_width: 8,
+                    max_height: 8,
+                };
+                let cancel = AtomicBool::new(false);
+                let found = for_a_look(song, container.name(), fit, &cancel);
+                let rows = found.map(|(_, card, _)| card.rows).unwrap_or_default();
+                let format = rows.iter().find(|r| r.0 == "Format");
+                let format = format.map_or("can't be read", |r| &r.1);
+                println!("ROW\t{}\t{format}", path.display());
+            }
+        }
+    }
+
     /// `BLAZE_AUDIO_CORPUS=<corpus> BLAZE_CARDS=<folder> cargo test -p blaze-app-core --lib
     /// track_picture -- --ignored`
     #[test]

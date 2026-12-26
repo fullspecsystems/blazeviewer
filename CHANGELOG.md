@@ -26,6 +26,7 @@ with any pre-release suffix carried only by the tag.
 - Come back to a film or a podcast you left partway, and it's shown paused right there. Press P to go on. Space
   and the arrow keys take you to the next file, as anywhere else.
 - Details lists a song's tags, sound format and lyrics.
+- The card and Details say how a song is encoded: "MP3, 128 kbps CBR" or "Opus, 96 kbps VBR".
 - Blaze plays MP3, AAC, M4A, M4B, FLAC, WAV, AIFF, Ogg Vorbis, Opus, Speex, WMA, Apple Lossless, Monkey's
   Audio, WavPack, Musepack, TTA, TAK, Shorten, DSD, AC-3, DTS, TrueHD, AMR, GSM, CAF, AU, VOC and Matroska
   audio, in folders and in archives.
