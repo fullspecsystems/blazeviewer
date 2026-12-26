@@ -302,6 +302,23 @@ if ($dllSeen.Count -eq 0) {
 }
 Write-Host "==> staged $($dllSeen.Count) native DLLs: $($dllSeen.Keys -join ', ')"
 
+# ── 6a'. Transcription's engines (task #305), only when the build has `speech`: whisper.cpp's DLLs are
+#       not in the vcpkg tree, so the walk above skips them, and ggml loads its CPU backends
+#       (ggml-cpu-haswell.dll and the rest, ggml-vulkan.dll once built) by itself, so no import table
+#       names them. Stage the whole folder blaze-speech/build.rs linked, and whisper.cpp's MIT licence.
+$importsWhisper = (& dumpbin /nologo /dependents $Exe) -match '^\s{4}whisper\.dll\s*$'
+if ($importsWhisper) {
+    $WhisperRoot = if ($env:BLAZE_WHISPER_ROOT) { $env:BLAZE_WHISPER_ROOT } else { Join-Path $HOME "build-deps\whisper-1.9.6-$Arch" }
+    $WhisperBin = Join-Path $WhisperRoot "bin"
+    $engineDlls = Get-ChildItem $WhisperBin -Filter "*.dll" -ErrorAction SilentlyContinue
+    foreach ($need in "whisper.dll", "parakeet.dll", "ggml.dll", "ggml-base.dll") {
+        if (-not ($engineDlls | Where-Object Name -eq $need)) { throw "$need not found in $WhisperBin. Run scripts/setup-whisper.ps1." }
+    }
+    if (-not ($engineDlls | Where-Object Name -like "ggml-cpu-*.dll")) { throw "No ggml CPU backend in ${WhisperBin}, so transcription would find no device." }
+    $engineDlls | Copy-Item -Destination $Stage -Force
+    Write-Host "==> staged $($engineDlls.Count) speech engine DLLs from $WhisperBin"
+}
+
 # Third-party license notices ship next to the exe — dav1d's BSD-2 (and friends) require the
 # license text to accompany binary distributions (see THIRD-PARTY-NOTICES.md, task #76).
 Copy-Item (Join-Path $RepoRoot "THIRD-PARTY-NOTICES.md") $Stage -Force
@@ -316,6 +333,9 @@ New-Item -ItemType Directory -Force $LicDst | Out-Null
 Copy-Item (Join-Path $LicSrc "*") $LicDst -Recurse -Force
 foreach ($lic in "libheif-COPYING.txt", "libde265-COPYING.txt", "ffmpeg-COPYING.LGPLv2.1.txt", "dav1d-COPYING.txt") {
     if (-not (Test-Path (Join-Path $LicDst $lic))) { throw "licenses\$lic missing from the package — LGPL requires the license text to ship with the binary." }
+}
+if ($importsWhisper -and -not (Test-Path (Join-Path $LicDst "whisper.cpp-LICENSE.txt"))) {
+    throw "licenses\whisper.cpp-LICENSE.txt missing: whisper.cpp and ggml are MIT, whose notice must ship with them."
 }
 # The PDF text reader's data (task #182): Adobe's BSD-3 and AFM terms require their notices to travel
 # with a binary, and Apache-2.0 its license text.

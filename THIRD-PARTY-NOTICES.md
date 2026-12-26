@@ -191,6 +191,16 @@ BSD-3-Clause. It brings three small decoders for the compressed samples in some 
 **stb_vorbis** (used under its MIT licence, © 2017 Sean Barrett) and **minimp3** (CC0). The licence texts
 are in `licenses/`. Homepage: https://lib.openmpt.org
 
+## Speech to words (transcription, Windows and Linux) — MIT, and the models' own licences
+
+In builds with transcription (task #305; not in a release yet), speech is recognized by **whisper.cpp** 1.9.6 with
+**ggml** (© 2023-2026 The ggml authors, MIT), shipped as its own unmodified DLLs beside the app
+(`whisper.dll`, `parakeet.dll`, `ggml*.dll`) and called through a small C shim. The licence text is
+`licenses/whisper.cpp-LICENSE.txt`. Homepage: https://github.com/ggml-org/whisper.cpp
+
+The models are not shipped: a person downloads one from Hugging Face when they choose it in Settings.
+**Whisper** is OpenAI's (MIT); **Parakeet TDT 0.6B v3** is NVIDIA's (CC BY 4.0), credited where it's offered.
+
 ## STEP CAD kernel (3D models) — Apache-2.0
 
 STEP files (`.step` / `.stp`, CAD exchange) hold exact surfaces rather than triangles, so the app
