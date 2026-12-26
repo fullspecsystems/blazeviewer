@@ -39,7 +39,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
-use blaze_decode::tracks::{MediaTrack, MediaTrackCatalog, TrackLocator};
+use blaze_decode::tracks::{MediaTrack, MediaTrackCatalog, TrackId, TrackLocator};
 use blaze_hud::subtitle::{SubtitleBitmap, SubtitleRasterizer};
 use blaze_source::ItemSource;
 
@@ -127,7 +127,9 @@ impl CueLoad {
 
 /// All the text of one track, for the Transcript tab (task #293), whatever is on screen.
 pub struct TrackText {
-    key: TrackKey,
+    item: usize,
+    /// The whole id: a film's tracks can come from two catalogs, which count them the same way.
+    id: TrackId,
     gen: u64,
     load: Option<CueLoad>,
     cues: CueTrack,
@@ -142,15 +144,16 @@ impl TrackText {
         track: &MediaTrack,
     ) -> TrackText {
         TrackText {
-            key: (item, track.id.local_id),
+            item,
+            id: track.id,
             gen: deck_gen,
             load: CueLoad::start(source, item, deck_gen, catalog, track),
             cues: CueTrack::default(),
         }
     }
 
-    pub fn is_of(&self, item: usize, deck_gen: u64, track: u64) -> bool {
-        self.key == (item, track) && self.gen == deck_gen
+    pub fn is_of(&self, item: usize, deck_gen: u64, track: TrackId) -> bool {
+        (self.item, self.gen, self.id) == (item, deck_gen, track)
     }
 
     /// Pick up what the worker has read. The text so far, and whether that's all of it.
