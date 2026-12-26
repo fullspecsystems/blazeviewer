@@ -302,12 +302,19 @@ if ($dllSeen.Count -eq 0) {
 }
 Write-Host "==> staged $($dllSeen.Count) native DLLs: $($dllSeen.Keys -join ', ')"
 
-# ── 6a'. Transcription's engines (task #305), only when the build has `speech`: whisper.cpp's DLLs are
-#       not in the vcpkg tree, so the walk above skips them, and ggml loads its CPU backends
-#       (ggml-cpu-haswell.dll and the rest, ggml-vulkan.dll once built) by itself, so no import table
-#       names them. Stage the whole folder blaze-speech/build.rs linked, and whisper.cpp's MIT licence.
+# ── 6a'. Transcription's engine (tasks #305, #308), only when the build has `speech`. On x64 it isn't in the
+#       package: it downloads with the first speech model, from the folder scripts/publish-speech-engine.ps1
+#       uploaded, and the app loads only the files whose checksums it has compiled in
+#       (crates/blaze-app/src/speech_parts_x64.rs). So a release is refused unless the server serves exactly
+#       those files: an app whose engine can't be downloaded can't transcribe. ARM64 has no published engine
+#       yet and still carries it beside the exe (the graphics-card part excepted).
+#       whisper.cpp's MIT licence ships either way (below).
 $importsWhisper = (& dumpbin /nologo /dependents $Exe) -match '^\s{4}whisper\.dll\s*$'
-if ($importsWhisper) {
+if ($importsWhisper -and $Arch -eq "x64") {
+    Write-Host "==> Checking that the speech engine the app downloads is on the server"
+    & pwsh -NoProfile -File (Join-Path $RepoRoot "scripts\publish-speech-engine.ps1") -Arch $Arch -Verify
+    if ($LASTEXITCODE -ne 0) { throw "The compiled-in speech engine isn't served as built: publish it first (scripts/publish-speech-engine.ps1 -Upload)." }
+} elseif ($importsWhisper) {
     $WhisperRoot = if ($env:BLAZE_WHISPER_ROOT) { $env:BLAZE_WHISPER_ROOT } else { Join-Path $HOME "build-deps\whisper-1.9.6-$Arch" }
     $WhisperBin = Join-Path $WhisperRoot "bin"
     # The graphics-card backend is not in the package: it downloads with a GPU model (JD, 2026-12-26; 12.4 MB).

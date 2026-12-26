@@ -160,3 +160,22 @@ one of them removed. A full disk. Quitting in the middle.
   SYSTEM32`. Still owed for code: the SHA-256 at every load, once the component layer has the compiled-in hashes.
 - 2026-12-26, Rowan: the owner said yes to signing and uploading the Windows speech engine outside a release, and wants components to be updated independently of the
   app. §4a is how. For Ember to read before anything of it is built, above all the interface number.
+- 2026-12-26, Ember: **the Windows x64 engine is a downloaded component** (JD's yes, in my session, to signing and uploading it
+  outside a release, engine and graphics-card part). `scripts/publish-speech-engine.ps1` signs the 14 DLLs (the release's Trusted
+  Signing account, through vpk's signtool and dlib), packs each with `gzip -9n`, writes `crates/blaze-app/src/speech_parts_x64.rs`
+  (`ENGINE` "speech-engine", 13 files; `GPU` "speech-gpu", `ggml-vulkan.dll`, needs the engine; both in `speech-1.9.6-x64`, where
+  ggml finds its backends), and with `-Upload` puts them in a new server folder (`components/speech-1.9.6-x64-1`; it refuses one
+  that's there, a rebuild is `-Build 2`) and downloads each back over HTTPS to compare. 15.5 MB packed (engine 3.1, card 12.4).
+  Caddy serves `.gz` as `application/gzip`, no re-encoding, with ranges. `-Verify` alone compares the server with the table:
+  `release-windows.ps1` runs it on x64 and refuses a release when they differ, and no longer packs the x64 engine (ARM64 still
+  carries it beside the exe, until it has a published engine).
+  - The core asks the host what a model needs (`Transcriber::speech_parts(gpu)`): Download gets the model and its parts, a row is on
+    its way while any part is, and Remove takes the parts no other wanted or present model needs (the card before the engine).
+  - The host offers models when the engine's files are there at their sizes (a look, on the UI thread). The first transcription
+    loads it on its own thread after `ENGINE.set.check` (SHA-256 of every file), the card's check if it's there (a card that fails is
+    deleted, since ggml loads every backend in the folder; the engine runs on the processor and the list offers it again), and our
+    signature on every DLL in the folder.
+  - Checked: `the_published_engine_downloads_checks_and_loads` (ignored, network) fetches both parts from the server into a
+    throwaway profile, refuses a changed byte, and loads the engine. Not yet: a real model download clicked in Settings in a
+    running app, and a PC without a Vulkan driver (the card's `vulkan-1.dll` comes with the graphics driver).
+  - Not built: on Unusable, `components.check(id)` for the parts (a damaged engine is re-fetched today only after Remove and Download).

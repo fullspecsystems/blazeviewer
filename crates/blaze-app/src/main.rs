@@ -96,6 +96,11 @@ mod speech;
 mod toolbar;
 #[cfg(windows)]
 mod touchpad;
+// The speech engine's files as downloaded components (tasks #305, #308), written by scripts/publish-speech-engine.ps1.
+// x64 only so far: ARM64 has no published engine yet and keeps the one beside the program.
+#[cfg(all(windows, target_arch = "x86_64", feature = "speech"))]
+#[path = "speech_parts_x64.rs"]
+mod speech_parts;
 #[cfg(feature = "speech")]
 mod transcribe;
 mod video_audio;
@@ -1386,7 +1391,10 @@ impl App {
         #[cfg(feature = "speech")]
         if let Some(roots) = blaze_app_core::components::Roots::own() {
             let models = blaze_app_core::transcription::catalog::SPEECH_MODELS.iter();
-            let known = models.map(|m| m.component).collect();
+            #[allow(unused_mut)]
+            let mut known: Vec<_> = models.map(|m| m.component).collect();
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            known.extend([&speech_parts::ENGINE, &speech_parts::GPU]);
             core.components = blaze_app_core::components::Components::new(known, roots);
         }
         Self {

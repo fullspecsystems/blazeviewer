@@ -44,6 +44,12 @@ pub trait Transcriber: Send + Sync {
         &[]
     }
 
+    /// The components a downloaded model needs to be heard with, by id: the engine, and its graphics-card part for a
+    /// model that uses the card. Empty where the engine comes with the app.
+    fn speech_parts(&self, _gpu: bool) -> &'static [&'static str] {
+        &[]
+    }
+
     /// From the folder with that component's files.
     fn speaker_engine(&self, _folder: &Path) -> Result<SpeakerEngine, String> {
         Err("speakers can't be told apart here".into())
@@ -955,6 +961,8 @@ pub(super) mod tests {
         pub speakers: Option<&'static str>,
         /// The speech models it offers.
         pub downloads: &'static [crate::transcription::catalog::SpeechModel],
+        /// What they need: (for every model, for a model that uses the graphics card).
+        pub parts: (&'static [&'static str], &'static [&'static str]),
         pub talk: Vec<(Option<usize>, u64)>,
         /// How often somebody listened for that.
         pub listened: AtomicUsize,
@@ -1007,6 +1015,7 @@ pub(super) mod tests {
                 on_its_way: AtomicBool::new(false),
                 speakers: None,
                 downloads: &[],
+                parts: (&[], &[]),
                 talk: Vec::new(),
                 listened: AtomicUsize::new(0),
                 lost: Arc::default(),
@@ -1085,6 +1094,14 @@ pub(super) mod tests {
 
         fn speaker_models(&self) -> Option<&'static str> {
             self.speakers
+        }
+
+        fn speech_parts(&self, gpu: bool) -> &'static [&'static str] {
+            if gpu {
+                self.parts.1
+            } else {
+                self.parts.0
+            }
         }
 
         fn speech_downloads(&self) -> &'static [crate::transcription::catalog::SpeechModel] {

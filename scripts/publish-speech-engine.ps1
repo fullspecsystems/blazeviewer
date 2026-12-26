@@ -1,0 +1,199 @@
+<#
+.SYNOPSIS
+    Sign, pack and (with -Upload) publish the Windows speech engine as a downloadable component
+    (tasks #305, #308), and write the table of its files that the app compiles in.
+
+.DESCRIPTION
+    The engine is whisper.cpp's DLLs (scripts/setup-whisper.ps1 -Vulkan builds them): the engine itself
+    (whisper, parakeet, ggml, ggml-base and the ggml-cpu-* backends) and the graphics-card part
+    (ggml-vulkan.dll, 40 MB). Neither ships with the installer: they download with the first speech model,
+    the graphics-card part with a model that uses it (components-plan.md).
+
+    1. Copies the DLLs to dist\speech-engine\<arch>, and signs them (Azure Trusted Signing, the release's
+       account; credentials from .env.release or az login). Unsigned files are refused by the app.
+    2. Packs each with `gzip -9n` (no name or date, so the same file packs the same every time).
+    3. Writes crates\blaze-app\src\speech_parts_<arch>.rs: every file's path, size and SHA-256, plain and
+       packed. Nobody types a checksum.
+    4. -Upload: copies the packed files to a NEW folder on downloads.blazeviewer.app, refusing if it's there
+       already (nothing is ever overwritten: installed apps may be downloading from it), then downloads
+       every file back over HTTPS and compares it with the table.
+    -Verify alone does step 4's comparison against what's on the server, for the release script.
+
+    Signing and uploading happen outside a release, independently of it (JD, 2026-12-26). A new build of the
+    same whisper.cpp version goes to the next -Build number; the app takes it when its table is updated.
+
+.EXAMPLE
+    pwsh -NoProfile -File scripts/publish-speech-engine.ps1              # sign, pack, write the table
+    pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Upload      # ...and publish it
+    pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Verify      # is the compiled-in table served?
+#>
+param(
+    [ValidateSet("x64", "arm64")]
+    [string]$Arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }),
+    # The server folder's number for this whisper.cpp version: a rebuild is the next one.
+    [int]$Build = 1,
+    [string]$WhisperRoot = "",
+    [switch]$Upload,
+    [switch]$Verify,
+    [string]$Endpoint = "https://wus.codesigning.azure.net/",
+    [string]$AccountName = "jdlien-signing",
+    [string]$ProfileName = "jdlien-public-trust",
+    [string]$UploadHost = "jdlien.com",
+    [string]$WebRoot = "/var/www/downloads.blazeviewer.app"
+)
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $RepoRoot
+
+$Version = "1.9.6"     # scripts/setup-whisper.ps1's whisper.cpp release
+$Folder = "speech-$Version-$Arch"
+$ServerDir = "components/$Folder-$Build"
+$Address = "https://downloads.blazeviewer.app/$ServerDir"
+$Table = Join-Path $RepoRoot "crates\blaze-app\src\speech_parts_$Arch.rs"
+$Stage = Join-Path $RepoRoot "dist\speech-engine\$Arch"
+$Gpu = "ggml-vulkan.dll"
+
+function Get-Sha256([string]$Path) { (Get-FileHash -Algorithm SHA256 $Path).Hash.ToLower() }
+
+# What the compiled-in table says: (path, packed size, packed sha256) for each file.
+function Read-Table {
+    if (-not (Test-Path $Table)) { throw "$Table is missing: run without -Verify first." }
+    $text = Get-Content -Raw $Table
+    if ($text -notmatch [regex]::Escape($Address)) { throw "$Table is for another address than $Address (-Build?)." }
+    $rx = 'path: "([^"]+)",\s*size: [0-9_]+,\s*sha256: "[0-9a-f]{64}",\s*packed: Some\(Packed \{\s*size: ([0-9_]+),\s*sha256: "([0-9a-f]{64})"'
+    $found = [regex]::Matches($text, $rx) | ForEach-Object {
+        [pscustomobject]@{ Path = $_.Groups[1].Value; Size = [int64]($_.Groups[2].Value -replace '_', ''); Sha = $_.Groups[3].Value }
+    }
+    if (-not $found) { throw "No files found in $Table." }
+    $found
+}
+
+# Download every packed file from the server and compare it with the table.
+function Test-Served {
+    $tmp = Join-Path $env:TEMP "blaze-speech-verify"
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    New-Item -ItemType Directory $tmp | Out-Null
+    $bad = 0
+    foreach ($f in Read-Table) {
+        $out = Join-Path $tmp "$($f.Path).gz"
+        & curl.exe -sSf --proto '=https' -o $out "$Address/$($f.Path).gz"
+        if ($LASTEXITCODE -ne 0) { Write-Host "    MISSING  $($f.Path).gz" -ForegroundColor Red; $bad++; continue }
+        $len = (Get-Item $out).Length
+        $sha = Get-Sha256 $out
+        if ($len -ne $f.Size -or $sha -ne $f.Sha) { Write-Host "    DIFFERS  $($f.Path).gz ($len bytes)" -ForegroundColor Red; $bad++ }
+        else { Write-Host "    ok       $($f.Path).gz ($len bytes)" }
+    }
+    Remove-Item -Recurse -Force $tmp
+    if ($bad) { throw "$bad of the engine's files on the server don't match $Table." }
+    Write-Host "==> The server has exactly the compiled-in engine ($Address)." -ForegroundColor Green
+}
+
+if ($Verify -and -not $Upload) { Test-Served; exit 0 }
+
+# ── 1. Stage and sign.
+if (-not $WhisperRoot) {
+    $WhisperRoot = if ($env:BLAZE_WHISPER_ROOT) { $env:BLAZE_WHISPER_ROOT } else { Join-Path $HOME "build-deps\whisper-$Version-$Arch" }
+}
+$Bin = Join-Path $WhisperRoot "bin"
+$dlls = Get-ChildItem $Bin -Filter *.dll
+foreach ($need in "whisper.dll", "parakeet.dll", "ggml.dll", "ggml-base.dll", $Gpu) {
+    if (-not ($dlls | Where-Object Name -eq $need)) { throw "$need not found in $Bin. Run scripts/setup-whisper.ps1 -Vulkan." }
+}
+if (-not ($dlls | Where-Object Name -like "ggml-cpu-*.dll")) { throw "No ggml CPU backend in $Bin." }
+
+if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
+New-Item -ItemType Directory -Force $Stage | Out-Null
+$dlls | Copy-Item -Destination $Stage
+
+if (Test-Path .env.release) {
+    foreach ($line in Get-Content .env.release) {
+        if ($line -match '^\s*(?:export\s+)?(AZURE_[A-Za-z0-9_]*)=(.*)$') {
+            [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2].Trim().Trim('"').Trim("'"), "Process")
+        }
+    }
+}
+$vendor = Get-ChildItem "$HOME\.dotnet\tools\.store\vpk" -Recurse -Filter Azure.CodeSigning.Dlib.dll -ErrorAction SilentlyContinue |
+    Where-Object FullName -like "*\vendor\signing\*" | Select-Object -Last 1
+if (-not $vendor) { throw "Azure.CodeSigning.Dlib.dll not found: it comes with vpk (dotnet tool install -g vpk)." }
+$signtool = Join-Path $vendor.DirectoryName "signtool.exe"
+$meta = Join-Path $env:TEMP "blaze-trusted-signing.json"
+@{ Endpoint = $Endpoint; CodeSigningAccountName = $AccountName; CertificateProfileName = $ProfileName } |
+    ConvertTo-Json | Set-Content $meta -Encoding ascii
+$files = (Get-ChildItem $Stage -Filter *.dll).FullName
+Write-Host "==> Signing $($files.Count) DLLs ($AccountName/$ProfileName)" -ForegroundColor Cyan
+& $signtool sign /fd SHA256 /tr "http://timestamp.acs.microsoft.com" /td SHA256 /dlib $vendor.FullName /dmdf $meta @files
+if ($LASTEXITCODE -ne 0) { throw "Signing failed." }
+& $signtool verify /pa /q @files
+if ($LASTEXITCODE -ne 0) { throw "A signed DLL doesn't verify." }
+
+# ── 2. Pack.
+$gzip = (Get-Command gzip -ErrorAction SilentlyContinue).Source
+if (-not $gzip) { $gzip = "C:\Program Files\Git\usr\bin\gzip.exe" }
+foreach ($f in $files) { & $gzip -9 -n -k -f $f; if ($LASTEXITCODE -ne 0) { throw "gzip failed on $f" } }
+
+# ── 3. The table.
+function Write-Set([string]$Name, [string]$Id, [string]$Needs, $Picked) {
+    $rows = foreach ($f in $Picked | Sort-Object Name) {
+        $gz = "$($f.FullName).gz"
+        @"
+            ModelFile {
+                path: "$($f.Name)",
+                size: $('{0:N0}' -f $f.Length -replace ',', '_'),
+                sha256: "$(Get-Sha256 $f.FullName)",
+                packed: Some(Packed {
+                    size: $('{0:N0}' -f (Get-Item $gz).Length -replace ',', '_'),
+                    sha256: "$(Get-Sha256 $gz)",
+                }),
+            },
+"@
+    }
+    @"
+pub static ${Name}: Component = Component {
+    id: "$Id",
+    kind: Kind::Code,
+    needs: $Needs,
+    set: ModelSet {
+        folder: "$Folder",
+        address: "$Address",
+        files: &[
+$($rows -join "`n")
+        ],
+    },
+};
+"@
+}
+$signed = Get-ChildItem $Stage -Filter *.dll
+$engine = Write-Set "ENGINE" "speech-engine" "&[]" ($signed | Where-Object Name -ne $Gpu)
+$card = Write-Set "GPU" "speech-gpu" '&["speech-engine"]' ($signed | Where-Object Name -eq $Gpu)
+@"
+//! **The speech engine's files for Windows $Arch** (tasks #305, #308), written by
+//! ``scripts/publish-speech-engine.ps1``: don't edit by hand. whisper.cpp $Version, signed by us, packed with
+//! ``gzip -9n``, on our server in ``$ServerDir``. The app loads them only when every file matches this table and
+//! carries our signature.
+
+use blaze_app_core::components::{Component, Kind};
+use blaze_app_core::model_files::{ModelFile, ModelSet, Packed};
+
+/// whisper.cpp and ggml: the engine and its processor backends.
+$engine
+/// ggml's Vulkan backend, for the models that run on the graphics card. In the engine's folder, where ggml finds
+/// its backends.
+$card
+"@ | Set-Content -Encoding utf8NoBOM $Table
+& rustfmt --edition 2021 $Table
+Write-Host "==> Wrote $Table" -ForegroundColor Green
+$total = ($signed | ForEach-Object { (Get-Item "$($_.FullName).gz").Length } | Measure-Object -Sum).Sum
+Write-Host ("    {0} files, {1:N1} MB packed" -f $signed.Count, ($total / 1MB))
+
+# ── 4. Upload to a new folder, then check what the server serves.
+if ($Upload) {
+    $remote = "$WebRoot/$ServerDir"
+    & ssh -o BatchMode=yes $UploadHost "test ! -e '$remote' && mkdir -p '$remote'"
+    if ($LASTEXITCODE -ne 0) { throw "$remote is there already (or can't be made): a new build goes to the next -Build." }
+    $gz = (Get-ChildItem $Stage -Filter *.gz).FullName
+    & scp -o BatchMode=yes @gz "${UploadHost}:$remote/"
+    if ($LASTEXITCODE -ne 0) { throw "Upload failed: $remote is partly filled. Check it, then remove it before trying again." }
+    & ssh -o BatchMode=yes $UploadHost "chmod 755 '$remote' && chmod 644 '$remote'/*.gz"
+    Write-Host "==> Uploaded to $remote" -ForegroundColor Green
+    Test-Served
+}

@@ -57,15 +57,14 @@ impl GgmlSpeech {
         })
     }
 
-    /// The model files there are, once the engine is loaded: none without it. The engine is loaded the
-    /// first time there's a model to use it with, so a computer with no models never loads it.
+    /// The model files there are, when there's an engine to hear them with: none without it. The engine is loaded by the
+    /// first transcription, so a computer that never transcribes never loads it.
     fn files(&self) -> Vec<PathBuf> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         if seen.0.is_none_or(|at| at.elapsed() > RESCAN) {
             let files = self.dir.as_deref().map(scan).unwrap_or_default();
-            let engine = blaze_speech::installed()
-                || (!files.is_empty()
-                    && engine_dir().is_some_and(|d| blaze_speech::install_from(&d).is_ok()));
+            // Offered when the engine is there; it's loaded, and checked, by the first transcription.
+            let engine = blaze_speech::installed() || engine_dir().is_some();
             seen.1 = if engine { files } else { Vec::new() };
             seen.0 = Some(Instant::now());
         }
@@ -73,44 +72,78 @@ impl GgmlSpeech {
     }
 }
 
-/// Where the speech engine is: `PB_SPEECH_ENGINE` (tests), the folder it's downloaded to
-/// (`components/speech-<version>-<arch>` in the local data folder), or beside the program, where a
-/// development build puts it. Downloaded code loads only when every DLL there carries our signature
-/// (task #308): beside the program it's the build's own, unsigned in development.
-fn engine_dir() -> Option<PathBuf> {
-    let arch = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x64"
+/// The engine as downloaded components, where there is one: the engine and its graphics-card part, in one folder.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn parts() -> Option<[&'static blaze_app_core::components::Component; 2]> {
+    Some([&crate::speech_parts::ENGINE, &crate::speech_parts::GPU])
+}
+
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+fn parts() -> Option<[&'static blaze_app_core::components::Component; 2]> {
+    None
+}
+
+/// The downloaded engine's folder, when all its files are there at their sizes: a look, no reading, so the list of
+/// models can ask it often. What's in them is checked before they're loaded ([`verified`]).
+fn downloaded() -> Option<PathBuf> {
+    let [engine, _] = parts()?;
+    let root = blaze_app_core::components_dir()?;
+    let dir = root.join(engine.set.folder);
+    let sized = |f: &blaze_app_core::model_files::ModelFile| {
+        std::fs::metadata(dir.join(f.path)).is_ok_and(|m| m.len() == f.size)
     };
-    let downloaded = blaze_app_core::components_dir()
-        .map(|c| c.join(format!("speech-{ENGINE}-{arch}")))
-        .filter(|d| blaze_speech::found_in(d));
-    if let Some(dir) = downloaded {
-        // Refused once, refused until the folder changes (a new download): the check reads every DLL.
-        static REFUSED: Mutex<Option<(PathBuf, Option<std::time::SystemTime>)>> = Mutex::new(None);
-        let changed = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
-        let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
-        if refused.as_ref() != Some(&(dir.clone(), changed)) {
-            match ours(&dir) {
-                Ok(()) => return Some(dir),
-                Err(why) => {
-                    eprintln!("transcription: the downloaded engine isn't loaded: {why}");
-                    *refused = Some((dir, changed));
-                }
-            }
-        }
-    }
+    engine.set.files.iter().all(sized).then_some(dir)
+}
+
+/// Where the speech engine is: the folder it's downloaded to, `PB_SPEECH_ENGINE` (tests), or beside the program,
+/// where a development build puts it (and where ARM64 still has it).
+fn engine_dir() -> Option<PathBuf> {
     let local = [
         std::env::var_os("PB_SPEECH_ENGINE").map(PathBuf::from),
         std::env::current_exe()
             .ok()
             .and_then(|e| e.parent().map(Path::to_path_buf)),
     ];
-    local
-        .into_iter()
-        .flatten()
-        .find(|d| blaze_speech::found_in(d))
+    downloaded().or_else(|| {
+        local
+            .into_iter()
+            .flatten()
+            .find(|d| blaze_speech::found_in(d))
+    })
+}
+
+/// Load the engine, once. Downloaded code is loaded only when every file is the one compiled into this app (its
+/// SHA-256) and every DLL in the folder carries our signature (task #308). A graphics-card part that isn't right is
+/// deleted rather than loaded (ggml loads every backend in the folder), and the engine runs on the processor: the
+/// list then offers it again. Reads 44 MB, so on the transcription thread, never the UI's.
+fn install() -> Result<(), String> {
+    if blaze_speech::installed() {
+        return Ok(());
+    }
+    let dir = engine_dir().ok_or("the speech engine isn't installed")?;
+    if downloaded().as_deref() == Some(dir.as_path()) {
+        verified(&dir)?;
+    }
+    blaze_speech::install_from(&dir).map_err(|e| e.to_string())
+}
+
+fn verified(dir: &Path) -> Result<(), String> {
+    let Some([engine, gpu]) = parts() else {
+        return Ok(());
+    };
+    let root = blaze_app_core::components_dir().ok_or("no folder for components")?;
+    engine
+        .set
+        .check(&root)
+        .map_err(|why| format!("the downloaded speech engine isn't right: {why}"))?;
+    let card = dir.join(gpu.set.files[0].path);
+    if card.exists() {
+        if let Err(why) = gpu.set.check(&root) {
+            eprintln!("transcription: the graphics-card part isn't right, so it's deleted: {why}");
+            let _ = std::fs::remove_file(&card);
+        }
+    }
+    ours(dir)
 }
 
 /// Every DLL in `dir` is signed by us.
@@ -134,9 +167,6 @@ fn ours(dir: &Path) -> Result<(), String> {
         Ok(())
     }
 }
-
-/// The whisper.cpp release the engine is built from (`scripts/setup-whisper.ps1`).
-const ENGINE: &str = "1.9.6";
 
 /// The model files in `dir`, the suggested one first: Parakeet, which is quick on any computer, then
 /// the others by name.
@@ -182,6 +212,14 @@ impl Transcriber for GgmlSpeech {
         &blaze_app_core::transcription::catalog::SPEECH_MODELS
     }
 
+    fn speech_parts(&self, gpu: bool) -> &'static [&'static str] {
+        match (parts().is_some(), gpu) {
+            (false, _) => &[],
+            (true, false) => &["speech-engine"],
+            (true, true) => &["speech-engine", "speech-gpu"],
+        }
+    }
+
     fn models(&self) -> Vec<String> {
         self.files().iter().map(|p| name(p)).collect()
     }
@@ -197,6 +235,7 @@ impl Transcriber for GgmlSpeech {
             .ok_or_else(|| {
                 EngineError::Unusable(format!("{model} is no longer in the models folder"))
             })?;
+        install().map_err(EngineError::Unusable)?;
         let family = Family::from_name(&path);
         let engine = Engine::open(&path, family, wants_gpu(&path, family))
             .map_err(|e| EngineError::Unusable(e.to_string()))?;
@@ -286,6 +325,51 @@ impl SpeechEngine for GgmlEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine on our server, end to end: downloaded by the component layer into a throwaway profile, checked
+    /// against the compiled-in table and our signature, and loaded. Uses the network and changes this process's
+    /// `LOCALAPPDATA`, so it's run by itself: `cargo test -p blaze-app --features speech -- --ignored published`.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    #[ignore]
+    fn the_published_engine_downloads_checks_and_loads() {
+        use blaze_app_core::components::{Components, Roots, State};
+        let home = std::env::temp_dir().join(format!("blaze-engine-{}", std::process::id()));
+        // SAFETY: an ignored test run alone; nothing else reads the environment meanwhile.
+        unsafe { std::env::set_var("LOCALAPPDATA", &home) };
+        let known = vec![&crate::speech_parts::ENGINE, &crate::speech_parts::GPU];
+        let mut c = Components::new(known, Roots::own().unwrap());
+        c.get("speech-gpu", Instant::now());
+        let end = Instant::now() + Duration::from_secs(300);
+        while (c.state("speech-engine"), c.state("speech-gpu")) != (State::Ready, State::Ready) {
+            assert!(
+                Instant::now() < end,
+                "{:?}",
+                c.trouble("speech-gpu", Instant::now())
+            );
+            c.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let dir = downloaded().expect("all the engine's files, at their sizes");
+        assert!(dir.join("ggml-vulkan.dll").exists());
+        // A changed byte is refused before anything loads.
+        let engine = dir.join("whisper.dll");
+        let good = std::fs::read(&engine).unwrap();
+        let mut bad = good.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        std::fs::write(&engine, &bad).unwrap();
+        let refused = verified(&dir).unwrap_err();
+        assert!(refused.contains("whisper.dll"), "{refused}");
+        std::fs::write(&engine, &good).unwrap();
+        verified(&dir).unwrap();
+        let gpu = dir.join("ggml-vulkan.dll");
+        assert!(gpu.exists(), "the graphics-card part passed too");
+        install().unwrap();
+        assert!(blaze_speech::installed());
+        drop(c);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn parakeet_is_suggested_first_and_other_files_are_left_out() {

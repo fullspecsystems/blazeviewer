@@ -3,6 +3,10 @@
 //! host's ([`Transcriber::speech_downloads`]); each model is a component, fetched and kept up to date by
 //! [`crate::components`], which the host was given the same catalog for.
 //!
+//! A model needs the engine to be heard with, and Whisper Turbo its graphics-card part too, where the host downloads
+//! them ([`Transcriber::speech_parts`]): they come with it, their progress is in its row, and they go with the last
+//! model that needs them.
+//!
 //! A model that has come is chosen at once, from the place heard (the mockup JD approved, 2026-12-26). Nothing is
 //! downloaded without a click.
 
@@ -50,15 +54,59 @@ impl AppCore {
             .map_or(&[], |h| h.speech_downloads())
     }
 
+    /// What model `m` needs to be heard with, besides its own file.
+    fn parts(&self, m: &SpeechModel) -> &'static [&'static str] {
+        self.transcription
+            .host
+            .as_ref()
+            .map_or(&[], |h| h.speech_parts(m.gpu))
+    }
+
+    /// The model's file and what it needs, by id.
+    fn ids(&self, m: &SpeechModel) -> Vec<&'static str> {
+        let mut ids = vec![m.component.id];
+        ids.extend(self.parts(m));
+        ids
+    }
+
+    /// Model `m` with what it needs, as one: on its way while any of them is (as far as the least), wrong when one
+    /// went wrong, there when all are.
+    fn speech_model_state(&self, m: &SpeechModel) -> State {
+        let states: Vec<State> = (self.ids(m).iter())
+            .map(|id| self.components.state(id))
+            .collect();
+        let fetching = states.iter().filter_map(|s| match s {
+            State::Fetching(done) => Some(*done),
+            _ => None,
+        });
+        if let Some(least) = fetching.reduce(f64::min) {
+            State::Fetching(least)
+        } else if states.contains(&State::Waiting) {
+            State::Waiting
+        } else if states.contains(&State::Missing) {
+            State::Missing
+        } else {
+            State::Ready
+        }
+    }
+
+    /// Why model `m` or a part of it didn't come.
+    fn speech_model_trouble(&self, m: &SpeechModel) -> Option<String> {
+        let ids = self.ids(m);
+        let why = ids
+            .iter()
+            .find_map(|id| self.components.trouble(id, self.now));
+        why.map(str::to_string)
+    }
+
     /// The rows of the list. Empty where the host offers no downloads (the Mac's own engine).
     pub fn speech_model_rows(&self) -> Vec<ModelRow> {
         let in_use = self.transcription_models().1;
         self.speech_downloads()
             .iter()
             .map(|m| {
-                let id = m.component.id;
-                let trouble = self.components.trouble(id, self.now).map(str::to_string);
-                let state = match (self.components.state(id), trouble) {
+                let trouble = self.speech_model_trouble(m);
+                let state = match (self.speech_model_state(m), trouble) {
                     (State::Fetching(done), _) => ModelState::Fetching(done),
                     (State::Ready, _) if in_use.as_deref() == Some(m.model()) => ModelState::InUse,
                     (State::Ready, _) => ModelState::Here,
@@ -82,42 +130,67 @@ impl AppCore {
 
     /// Whether a model is downloading, so the list's progress can be redrawn.
     pub fn speech_downloading(&self) -> bool {
-        let fetching =
-            |m: &SpeechModel| matches!(self.components.state(m.component.id), State::Fetching(_));
+        let fetching = |m: &SpeechModel| matches!(self.speech_model_state(m), State::Fetching(_));
         self.speech_downloads().iter().any(fetching)
     }
 
-    /// Download row `i` (Download, or Try Again). It's chosen when it has come.
+    /// Download row `i` (Download, or Try Again), with what it needs. It's chosen when it has come.
     pub fn download_speech_model(&mut self, i: usize) {
         let Some(m) = self.speech_downloads().get(i) else {
             return;
         };
-        self.components.get(m.component.id, self.now);
+        for id in self.ids(m) {
+            self.components.get(id, self.now);
+        }
         let choose = &mut self.transcription.list.choose;
         if !choose.contains(&m.component.id) {
             choose.push(m.component.id);
         }
     }
 
-    /// Stop row `i`'s download. What has arrived stays, for the next time.
+    /// The parts of model `m` that no other model needs: one that's there or is wanted. The graphics-card part first,
+    /// before the engine it needs.
+    fn parts_only_for(&self, m: &SpeechModel) -> Vec<&'static str> {
+        let others: Vec<&SpeechModel> = (self.speech_downloads().iter())
+            .filter(|o| o.component.id != m.component.id)
+            .filter(|o| {
+                self.transcription.list.choose.contains(&o.component.id)
+                    || self.components.state(o.component.id) == State::Ready
+            })
+            .collect();
+        let needed = |part: &&str| others.iter().any(|o| self.parts(o).contains(part));
+        self.parts(m)
+            .iter()
+            .rev()
+            .filter(|p| !needed(p))
+            .copied()
+            .collect()
+    }
+
+    /// Stop row `i`'s download, and its parts' that no other model needs. What has arrived stays, for the next time.
     pub fn cancel_speech_model(&mut self, i: usize) {
         let Some(m) = self.speech_downloads().get(i) else {
             return;
         };
-        self.components.stop(m.component.id);
-        self.transcription
-            .list
-            .choose
-            .retain(|id| *id != m.component.id);
+        let id = m.component.id;
+        self.transcription.list.choose.retain(|w| *w != id);
+        self.components.stop(id);
+        for part in self.parts_only_for(m) {
+            self.components.stop(part);
+        }
     }
 
-    /// Delete row `i`'s file. If it was the one in use, the next one there takes over.
+    /// Delete row `i`'s file, and the parts no other model needs. If it was the one in use, the next one there takes
+    /// over.
     pub fn remove_speech_model(&mut self, i: usize) {
         let Some(m) = self.speech_downloads().get(i) else {
             return;
         };
         self.cancel_speech_model(i);
         self.components.remove(m.component.id, self.now);
+        for part in self.parts_only_for(m) {
+            self.components.remove(part, self.now);
+        }
         if self.transcription.model.as_deref() == Some(m.model()) {
             self.transcription.model = None;
         }
@@ -126,29 +199,31 @@ impl AppCore {
         }
     }
 
-    /// Transcribe with row `i`, from the place heard, if it's here.
+    /// Transcribe with row `i`, from the place heard, if it's here with what it needs.
     pub fn choose_speech_model(&mut self, i: usize) {
         let Some(m) = self.speech_downloads().get(i) else {
             return;
         };
-        if self.components.state(m.component.id) == State::Ready {
+        if self.speech_model_state(m) == State::Ready {
             self.set_transcription_model(m.model());
         }
     }
 
-    /// A model that has come is chosen. The component layer does the fetching and wakes the loop for it.
+    /// A model that has come, with what it needs, is chosen. The component layer does the fetching and wakes the loop
+    /// for it.
     pub(super) fn tick_model_list(&mut self) -> Option<Instant> {
         let waiting = self.transcription.list.choose.clone();
+        let models = self.speech_downloads();
         for id in waiting {
-            if self.components.state(id) != State::Ready {
+            let Some(i) = models.iter().position(|m| m.component.id == id) else {
+                continue;
+            };
+            if self.speech_model_state(&models[i]) != State::Ready {
                 continue;
             }
             self.transcription.list.choose.retain(|w| *w != id);
-            let models = self.speech_downloads();
-            if let Some(i) = models.iter().position(|m| m.component.id == id) {
-                self.choose_speech_model(i);
-                self.emit_panels_changed();
-            }
+            self.choose_speech_model(i);
+            self.emit_panels_changed();
         }
         None
     }
@@ -256,6 +331,94 @@ mod tests {
             "a removed model is forgotten"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two models, one on the graphics card, and the engine and its graphics-card part as the host's components.
+    fn core_with_parts(name: &str) -> (AppCore, PathBuf) {
+        let (address, _) = server(Does::Well);
+        let quick = component("quick", Kind::Data, set(address, &["quick.bin"]), &[]);
+        let big = component("big", Kind::Data, set(address, &["big.bin"]), &[]);
+        let engine = component("engine", Kind::Code, set(address, &["engine/e.dll"]), &[]);
+        let card = component(
+            "card",
+            Kind::Code,
+            set(address, &["engine/c.dll"]),
+            &["engine"],
+        );
+        let model = |name, gpu, component| SpeechModel {
+            name,
+            about: "",
+            credit: "",
+            gpu,
+            component,
+        };
+        let catalog: &'static [SpeechModel] = Box::leak(Box::new([
+            model("Quick", false, quick),
+            model("Big", true, big),
+        ]));
+        let dir = models(name);
+        let mut host = FakeHost::with_downloads(Behaviour::Answers, catalog);
+        let own = Arc::get_mut(&mut host).unwrap();
+        own.models.extend(["quick".into(), "big".into()]);
+        own.parts = (&["engine"], &["engine", "card"]);
+        let mut core = crate::app_core_impl::test_support::test_core();
+        core.components = Components::new(vec![quick, big, engine, card], roots(&dir));
+        core.set_transcriber(Some(host));
+        (core, dir)
+    }
+
+    #[test]
+    fn the_engine_comes_with_a_model_and_goes_with_the_last_that_needs_it() {
+        let (mut core, dir) = core_with_parts("list-parts");
+        let ready = |core: &AppCore, id| core.components.state(id) == State::Ready;
+        core.download_speech_model(1);
+        let rows = until(&mut core, |r| r[1].state == ModelState::InUse);
+        assert_eq!(rows[1].state, ModelState::InUse, "{rows:?}");
+        assert!(ready(&core, "engine") && ready(&core, "card"));
+        assert_eq!(
+            rows[0].state,
+            ModelState::Missing,
+            "the other model didn't come with them"
+        );
+        core.download_speech_model(0);
+        until(&mut core, |r| r[0].state == ModelState::InUse);
+        // The big one goes: its graphics-card part with it, the engine stays for the quick one.
+        core.remove_speech_model(1);
+        until(&mut core, |r| r[1].state == ModelState::Missing);
+        assert_eq!(core.components.state("card"), State::Missing);
+        assert!(ready(&core, "engine") && ready(&core, "quick"));
+        core.remove_speech_model(0);
+        until(&mut core, |r| r[0].state == ModelState::Missing);
+        assert_eq!(
+            core.components.state("engine"),
+            State::Missing,
+            "nothing needs it now"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_model_without_its_engine_isnt_there_yet() {
+        let (mut core, dir) = core_with_parts("list-no-engine");
+        core.components.get("quick", Instant::now());
+        let end = Instant::now() + Duration::from_secs(20);
+        while !core_ready(&core, "quick") && Instant::now() < end {
+            core.components.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(core.speech_model_rows()[0].state, ModelState::Missing);
+        core.download_speech_model(0);
+        let rows = until(&mut core, |r| r[0].state == ModelState::InUse);
+        assert_eq!(
+            rows[0].state,
+            ModelState::InUse,
+            "Download brought the engine"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn core_ready(core: &AppCore, id: &str) -> bool {
+        core.components.state(id) == State::Ready
     }
 
     #[test]
