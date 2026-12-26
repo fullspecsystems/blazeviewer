@@ -29,7 +29,8 @@ final class SpeechChainTests: XCTestCase {
         until("words", 20) { !core.transcript_paragraphs().isEmpty }
         print("CHAIN first words after \(Date().timeIntervalSince(start))")
         until("a minute of it", 20) { core.transcript_status().toString() != "Listening…" && core.transcript_paragraphs().count > 3 }
-        until("the rest", 3) { core.transcript_status().toString() == "All transcribed" }
+        // The second is for a video that has its own.
+        until("the rest", 3) { ["All transcribed", "From the video's subtitles"].contains(core.transcript_status().toString()) }
         print("CHAIN \(core.transcript_status().toString()) after \(Date().timeIntervalSince(start))")
         let headings = core.transcript_headings().map { $0.as_str().toString() }
         for (i, text) in core.transcript_paragraphs().enumerated() {

@@ -1,20 +1,53 @@
 //! **The Transcript tab** (task #293): which tabs the sidebar has for the file on screen, the transcript as
-//! something to read, and a click in it. The text itself is [`crate::transcription::text`], and what's heard
-//! comes from the job in [`super::transcription`].
+//! something to read, and a click in it. The text itself is [`crate::transcription::text`].
+//!
+//! It comes from the film's own subtitles when it has some in text, because somebody has written them with care
+//! and they cost nothing. Otherwise, and for every recording, it's what the job in [`super::transcription`] hears.
 
 use super::*;
+use crate::media_details::ProbeState;
 use crate::panels::{TranscriptPanel, TranscriptState};
+use crate::subtitle_engine::TrackText;
 use crate::transcription::text::Page;
 use crate::video::format_video_duration;
+use blaze_decode::tracks::{MediaTrack, MediaTrackCatalog, TrackId, TrackLocator};
+
+/// Where the text comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextFrom {
+    /// Nobody has looked yet whether the film has subtitles.
+    NotKnown,
+    /// One of the file's own subtitle tracks.
+    Track(TrackId),
+    /// What an engine hears.
+    Speech,
+}
 
 /// The text on screen, for as long as the tab is open.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Reading {
     page: Page,
-    /// What it was made from: the item, the transcript's own number, and how many chapters there were.
+    /// What it was made from: the item, where the text comes from, how much of that there was, and how many
+    /// chapters there were.
     of: Option<(usize, String, u64, usize)>,
     /// Another number with every change of the text.
     version: u64,
+    /// Another text than Blaze would take, chosen for this item of this folder.
+    chosen: Option<(usize, u64, TextFrom)>,
+    /// The file's own subtitles, while they're being read and after.
+    own: Option<TrackText>,
+    /// Up to where they've been read. `None`: all of them.
+    own_until: Option<Duration>,
+    /// When the page was last made, since they come in small bits.
+    made: Option<Instant>,
+}
+
+impl std::fmt::Debug for Reading {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reading")
+            .field("of", &self.of)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AppCore {
@@ -24,8 +57,10 @@ impl AppCore {
         let item = self.displayed_item;
         let sound = item.is_some_and(|i| self.item_is_audio(i));
         let film = item.is_some_and(|i| self.item_is_video(i));
-        // Without an engine that works here there's nothing it could show.
-        let words = (sound || film) && self.transcription_available();
+        // A shell that draws the tab has a host for the engines, even where none of them works.
+        let shell = self.transcription.host.is_some();
+        let own = item.is_some_and(|i| !self.own_texts(i).is_empty());
+        let words = shell && (sound || film) && (self.transcription_available() || own);
         let mut tabs = vec![Details];
         if !sound || !words {
             tabs.extend([Text, Describe]);
@@ -48,10 +83,17 @@ impl AppCore {
 
     /// `W`: open the Transcript tab, or close it when it's open.
     pub fn toggle_transcript(&mut self) {
-        if !self.transcription_available() {
-            self.show_toast("Transcripts aren't available on this computer");
-        } else if !self.inspector_tabs().contains(&InspectorTab::Transcript) {
-            self.show_toast("Only videos and recordings have a transcript");
+        // Whether a film has subtitles may take a moment to find out. Then the tab comes with them.
+        let item = self.displayed_item.filter(|&i| self.item_is_video(i));
+        let not_known = self.transcription.host.is_some()
+            && item.is_some_and(|i| self.text_from(i) == TextFrom::NotKnown);
+        if !not_known && !self.inspector_tabs().contains(&InspectorTab::Transcript) {
+            let media = |i| self.item_is_audio(i) || self.item_is_video(i);
+            let could = self.displayed_item.is_some_and(media);
+            self.show_toast(match could {
+                true => "Transcripts aren't available on this computer",
+                false => "Only videos and recordings have a transcript",
+            });
         } else {
             self.panels.toggle_inspector(InspectorTab::Transcript);
             self.refresh_slot();
@@ -71,31 +113,175 @@ impl AppCore {
             .or_else(|| Some((open.flatten()?, Duration::ZERO)))
     }
 
-    /// Keep the text up to date while it's on screen, and let go of it when it isn't.
-    pub(super) fn tick_transcript_tab(&mut self) {
+    /// The file's subtitles that can be read as text: not pictures, and not only the signs.
+    fn own_texts(&self, item: usize) -> Vec<&MediaTrack> {
+        let Some(catalog) = self.media_tracks(item) else {
+            return Vec::new();
+        };
+        let in_folder = self.source.media_path(item).is_some();
+        let readable = |t: &&MediaTrack| {
+            let here = match catalog.locator(t.id) {
+                Some(TrackLocator::Sidecar(_)) => true,
+                // It would have to be unpacked for that.
+                Some(TrackLocator::FfStream(_)) => cfg!(feature = "ffprobe") && in_folder,
+                _ => false,
+            };
+            here && t.capability.is_renderable_text() && !t.flags.forced
+        };
+        catalog.subtitles.tracks.iter().filter(readable).collect()
+    }
+
+    fn media_tracks(&self, item: usize) -> Option<&MediaTrackCatalog> {
+        self.exif_cache.get(&item)?.media.as_ref()
+    }
+
+    /// Where the text of `item` comes from.
+    fn text_from(&self, item: usize) -> TextFrom {
+        if let Some((of, gen, from)) = self.reading.chosen {
+            if (of, gen) == (item, self.details_gen) {
+                return from;
+            }
+        }
+        // The transcription is what's on screen: the same words here.
+        if self.item_is_audio(item) || self.transcription_shown(item) {
+            return TextFrom::Speech;
+        }
+        let probed = self.exif_cache.get(&item).map(|d| d.probe_state);
+        if matches!(probed, None | Some(ProbeState::Loading)) {
+            return TextFrom::NotKnown;
+        }
+        let own = self.own_texts(item);
+        let Some(first) = own.first() else {
+            return TextFrom::Speech;
+        };
+        let catalog = self.media_tracks(item);
+        let audio =
+            catalog.and_then(|c| crate::subtitle::selected_audio_language(c, self.audio_active));
+        // What somebody picked for the screen, then the language that's spoken, then what would be shown.
+        let mut on = self.subtitles.selection.clone();
+        let by_hand = on.preference.is_some();
+        on.enabled = true;
+        let shown = catalog.and_then(|c| on.resolve(c, audio));
+        let shown = shown
+            .filter(|t| own.iter().any(|o| o.id == t.id))
+            .map(|t| t.id);
+        let spoken = own
+            .iter()
+            .find(|t| audio.is_some_and(|audio| crate::subtitle::same_language(t, audio)));
+        let spoken = spoken.map(|t| t.id);
+        let id = match by_hand {
+            true => shown.or(spoken),
+            false => spoken.or(shown),
+        };
+        TextFrom::Track(id.unwrap_or(first.id))
+    }
+
+    /// Whether the open tab wants the speech recognized.
+    pub(super) fn wants_speech(&self) -> bool {
+        let item = self.displayed_item.filter(|_| self.transcript_open());
+        item.is_some_and(|i| self.text_from(i) == TextFrom::Speech)
+    }
+
+    /// The file's own texts to choose from, by name, and which one is shown, if one is.
+    pub fn transcript_tracks(&self) -> Vec<(TrackId, String, bool)> {
+        let Some(item) = self.displayed_item else {
+            return Vec::new();
+        };
+        let now = self.text_from(item);
+        let name = |t: &&MediaTrack| {
+            let shown = now == TextFrom::Track(t.id);
+            (t.id, crate::tracks::track_summary(t), shown)
+        };
+        self.own_texts(item).iter().map(name).collect()
+    }
+
+    /// Read this text of the file on screen, or have its speech recognized.
+    pub fn choose_transcript(&mut self, from: TextFrom) {
+        self.reading.chosen = self.displayed_item.map(|i| (i, self.details_gen, from));
+    }
+
+    /// Keep the text up to date while it's on screen, and let go of it when it isn't. Returns when to look
+    /// again.
+    pub(super) fn tick_transcript_tab(&mut self) -> Option<Instant> {
+        let chosen = self.panels.inspector == Some(InspectorTab::Transcript);
+        if chosen && self.inspector_panel_visible() && !self.transcription.passing_by {
+            // Without an engine, whether there's a tab at all depends on the film's subtitles.
+            let film = self.displayed_item.filter(|&i| self.item_is_video(i));
+            film.into_iter().for_each(|i| self.ensure_exif_cached(i));
+        }
+        let item = self.displayed_item.filter(|_| self.transcript_open());
+        let from = item.map(|i| self.text_from(i));
         // An open tab wants the whole file, not only the minute ahead (#293).
-        let open = self.transcript_open();
-        self.transcribe_whole(open);
-        let item = self.displayed_item.filter(|_| open);
-        let Some(item) = item else {
+        self.transcribe_whole(from == Some(TextFrom::Speech));
+        let (Some(item), Some(from)) = (item, from) else {
+            self.reading.own = None;
             if self.reading.of.take().is_some() {
                 self.reading.page = Page::default();
                 self.reading.version += 1;
             }
-            return;
+            return None;
         };
-        let chapters = self.video_chapters();
-        let model = self.transcription_models().1.unwrap_or_default();
-        let now = self.current_transcript().map_or(0, |t| t.version());
-        let of = Some((item, model, now, chapters.len()));
-        if self.reading.of == of {
-            return;
+        if let TextFrom::Track(track) = from {
+            return self.read_own(item, track);
         }
-        let page = self
+        (self.reading.own, self.reading.own_until) = (None, None);
+        let model = self.transcription_models().1.unwrap_or_default();
+        let heard = self
             .current_transcript()
-            .map(|t| Page::of_words(t.words(), t.done(), chapters));
-        self.reading.page = page.unwrap_or_default();
-        self.reading.of = of;
+            .filter(|_| from == TextFrom::Speech);
+        let now = heard.map_or(0, |t| t.version());
+        let of = (item, model, now, self.video_chapters().len());
+        if self.reading.of.as_ref() != Some(&of) {
+            let page = heard.map(|t| Page::of_words(t.words(), t.done(), self.video_chapters()));
+            self.show_page(page.unwrap_or_default(), of);
+        }
+        None
+    }
+
+    /// The film's own subtitles, as far as they've been read.
+    fn read_own(&mut self, item: usize, track: TrackId) -> Option<Instant> {
+        const LOOK: Duration = Duration::from_millis(100);
+        let gen = self.details_gen;
+        let (id, now) = (track.local_id, self.now);
+        // They may be on screen as well. A film can be big, and far away: it's read once.
+        let shared = self.subtitles.cues_of(item, id).is_some();
+        let mut own = self.reading.own.take();
+        own = own.filter(|o| !shared && o.is_of(item, gen, id));
+        if !shared && own.is_none() && !self.transcription.passing_by {
+            let catalog = self.media_tracks(item)?;
+            let found = catalog.subtitles.tracks.iter().find(|t| t.id == track)?;
+            own = Some(TrackText::read(&self.source, item, gen, catalog, found));
+        }
+        let read = match &mut own {
+            Some(own) => Some(own.poll()),
+            None => self.subtitles.cues_of(item, id),
+        };
+        let (cues, all) = read.map_or((&[][..], false), |(cues, all)| (cues.cues(), all));
+        let until = cues.last().map_or(Duration::ZERO, |c| c.end);
+        let count = 2 * cues.len() as u64 + u64::from(all);
+        let of = (
+            item,
+            format!("track {id}"),
+            count,
+            self.video_chapters().len(),
+        );
+        // They come in small bits, and a page is made in one go.
+        let soon = self.reading.made.is_some_and(|m| now < m + 3 * LOOK);
+        let another = self.reading.of.as_ref() != Some(&of);
+        let page = (another && (all || !soon || self.reading.page.is_empty()))
+            .then(|| Page::of_cues(cues, self.video_chapters()));
+        self.reading.own = own;
+        self.reading.own_until = (!all).then_some(until);
+        if let Some(page) = page {
+            self.reading.made = Some(now);
+            self.show_page(page, of);
+        }
+        (!all).then_some(now + LOOK)
+    }
+
+    fn show_page(&mut self, page: Page, of: (usize, String, u64, usize)) {
+        self.reading.page = page;
+        self.reading.of = Some(of);
         self.reading.version += 1;
     }
 
@@ -105,20 +291,24 @@ impl AppCore {
     }
 
     pub(super) fn transcript_panel(&self) -> TranscriptPanel {
-        let done = self.current_transcript().map(|t| t.done().as_slice());
-        let done = done
-            .unwrap_or_default()
-            .iter()
-            .map(|(from, to)| *to - *from)
-            .sum();
-        let (_, model) = self.transcription_models();
-        let trouble = self
-            .transcription
-            .unusable
-            .as_ref()
-            .map(|(_, why)| why.clone());
+        let from = self.displayed_item.map(|i| self.text_from(i));
+        let own = matches!(from, Some(TextFrom::Track(_)));
+        let length = self.transcript_length();
+        let done = if own {
+            let until = self.reading.own_until;
+            until.unwrap_or_else(|| length.unwrap_or(Duration::MAX))
+        } else {
+            let done = self.current_transcript().map(|t| t.done().as_slice());
+            let done = done.unwrap_or_default().iter();
+            done.map(|(from, to)| *to - *from).sum()
+        };
+        let here = |key: &crate::transcription::store::Key| {
+            (Some(key.item), key.deck_gen) == (self.displayed_item, self.details_gen)
+        };
+        let trouble = self.transcription.unusable.as_ref();
+        let trouble = trouble.filter(|(key, _)| !own && here(key));
         let state = match trouble {
-            Some(why) => TranscriptState::Failed(why),
+            Some((_, why)) => TranscriptState::Failed(why.clone()),
             None if !self.reading.page.is_empty() => TranscriptState::Text,
             None => TranscriptState::Listening,
         };
@@ -126,8 +316,9 @@ impl AppCore {
             state,
             version: self.reading.version,
             done,
-            length: self.transcript_length(),
-            model,
+            length,
+            model: self.transcription_models().1.filter(|_| !own),
+            own,
         }
     }
 
@@ -200,19 +391,27 @@ impl AppCore {
     pub fn transcript_progress(&self) -> Option<f64> {
         let panel = self.transcript_panel();
         let length = panel.length.filter(|l| !l.is_zero())?;
-        let all = panel.done + Duration::from_secs(1) >= length;
-        (!all).then(|| panel.done.as_secs_f64() / length.as_secs_f64())
+        (!panel.all()).then(|| panel.done.as_secs_f64() / length.as_secs_f64())
     }
 
     /// The line under the text: "46:20 of 1:17:52 transcribed".
     pub fn transcript_status(&self) -> String {
         let panel = self.transcript_panel();
+        if panel.own {
+            return match (
+                &panel.state,
+                panel.all() || self.reading.own_until.is_none(),
+            ) {
+                (TranscriptState::Text, true) => "From the video's subtitles",
+                (_, true) => "These subtitles have no text",
+                _ => "Reading the video's subtitles…",
+            }
+            .into();
+        }
+        let all = panel.all();
         match (panel.state, panel.length) {
             (TranscriptState::Failed(why), _) => why,
-            // The last words are rarely at the very end.
-            (_, Some(length)) if panel.done + Duration::from_secs(1) >= length => {
-                "All transcribed".into()
-            }
+            _ if all => "All transcribed".into(),
             (TranscriptState::Listening, _) if panel.done.is_zero() => "Listening…".into(),
             (_, Some(length)) => {
                 let length = format_video_duration(length); // as in the play controls
@@ -323,6 +522,123 @@ mod tests {
         assert_eq!(shown(&mut core, 0, Action::DescribeImage), None);
         core.set_transcriber(None);
         assert_eq!(shown(&mut core, 1, Action::ShowTranscript), None);
+    }
+
+    /// A folder with a film in it, up on screen with the tab open, and a host with or without an engine.
+    fn film_folder(name: &str, engine: bool, files: &[(&str, &[u8])]) -> (AppCore, Arc<FakeHost>) {
+        let dir =
+            std::env::temp_dir().join(format!("blaze-transcript-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in files {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let host = FakeHost::with_engine(Behaviour::Answers, engine);
+        let mut core = crate::app_core_impl::test_support::test_core();
+        core.native_inspector = true;
+        core.source = Arc::new(blaze_source::FsSource::new(vec![dir.join(files[0].0)]));
+        core.set_transcriber(Some(host.clone()));
+        core.displayed_item = Some(0);
+        core.target_item = Some(0);
+        core.panels.open_inspector(InspectorTab::Transcript);
+        (core, host)
+    }
+
+    fn read(core: &mut AppCore, done: impl Fn(&AppCore) -> bool) {
+        // Apple's reader takes its time on a busy Mac.
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done(core) {
+            assert!(Instant::now() < end, "{:?}", core.transcript_status());
+            core.tick();
+            core.now = Instant::now();
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    const FILM: &[u8] =
+        include_bytes!("../../../blaze-decode/tests/fixtures/video/color_with_tone.mp4");
+    const SAID: &[u8] =
+        b"1\n00:00:00,100 --> 00:00:00,900\nI told you the ferry\nwouldn't wait for us.\n\n\
+        2\n00:00:01,000 --> 00:00:01,500\nIt's still there.\n";
+    const DIT: &[u8] =
+        b"1\n00:00:00,100 --> 00:00:00,900\nJe t'avais dit que le bac\nn'attendrait pas.\n";
+
+    #[test]
+    fn a_film_with_subtitles_beside_it_needs_no_engine() {
+        for engine in [true, false] {
+            let files: &[(&str, &[u8])] = &[("f.mp4", FILM), ("f.fr.srt", DIT), ("f.en.srt", SAID)];
+            let (mut core, host) = film_folder(&format!("beside-{engine}"), engine, files);
+            read(&mut core, |c| {
+                c.transcript_status() == "From the video's subtitles"
+            });
+            let text = core.transcript_page().paragraphs[0].text();
+            let tracks = core.transcript_tracks();
+            assert_eq!(tracks.len(), 2, "{tracks:?}");
+            let shown = |core: &AppCore| core.transcript_tracks().iter().position(|t| t.2);
+            // The language that's spoken isn't known here, so it's what the subtitles would show.
+            let first = shown(&core).unwrap();
+            assert!(
+                text.contains(if tracks[first].1.contains("English") {
+                    "ferry"
+                } else {
+                    "bac"
+                }),
+                "{text}"
+            );
+            assert!(host.sounds_held() == 0 && core.transcript_progress().is_none());
+            // Another one, by hand.
+            core.choose_transcript(TextFrom::Track(tracks[1 - first].0));
+            read(&mut core, |c| {
+                c.transcript_page()
+                    .paragraphs
+                    .first()
+                    .is_some_and(|p| p.text() != text)
+            });
+            assert_eq!(shown(&core), Some(1 - first));
+            // Or the engine, where there is one.
+            core.choose_transcript(TextFrom::Speech);
+            core.tick();
+            assert_eq!(shown(&core), None);
+            if engine {
+                read(&mut core, |c| {
+                    c.current_transcript().is_some_and(|t| t.version() > 0)
+                });
+                assert_eq!(host.sounds_held(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_film_without_subtitles_is_heard_or_has_no_tab() {
+        let files: &[(&str, &[u8])] = &[("f.mp4", FILM)];
+        let (mut core, _) = film_folder("without", true, files);
+        read(&mut core, |c| !c.transcript_page().is_empty());
+        assert!(core.current_transcript().is_some());
+        let (mut core, _) = film_folder("nothing", false, files);
+        read(&mut core, |c| {
+            c.exif_cache
+                .get(&0)
+                .is_some_and(|d| d.probe_state == ProbeState::Ready)
+        });
+        assert_eq!(core.inspector_tab(), InspectorTab::Details);
+        assert!(!core.inspector_tabs().contains(&InspectorTab::Transcript));
+    }
+
+    /// Text inside the film itself, without the pictures and the signs.
+    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+    #[test]
+    fn a_film_with_subtitles_inside_is_read() {
+        const FILM: &[u8] =
+            include_bytes!("../../../blaze-decode/tests/fixtures/video/multitrack.mkv");
+        let (mut core, host) = film_folder("inside", true, &[("f.mkv", FILM)]);
+        read(&mut core, |c| {
+            c.transcript_status() == "From the video's subtitles"
+        });
+        assert!(!core.transcript_page().is_empty() && host.sounds_held() == 0);
+        assert!(core
+            .transcript_tracks()
+            .iter()
+            .all(|t| !t.1.contains("PGS")));
     }
 
     #[test]

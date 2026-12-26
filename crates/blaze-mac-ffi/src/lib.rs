@@ -612,6 +612,23 @@ impl AppCoreHandle {
         self.core.set_transcription_language(language);
     }
 
+    /// The file's own subtitles to read: two for each, its name, and "1" for the one that's shown.
+    fn transcript_tracks(&self) -> Vec<String> {
+        let tracks = self.core.transcript_tracks().into_iter();
+        let two = |(_, name, shown)| [name, if shown { "1".into() } else { String::new() }];
+        tracks.flat_map(two).collect()
+    }
+
+    /// Read one of those, or have the speech recognized: -1.
+    fn transcript_choose(&mut self, track: i32) {
+        use blaze_app_core::app_core_impl::transcript_tab::TextFrom;
+        self.core.now = Instant::now();
+        let tracks = self.core.transcript_tracks();
+        let track = usize::try_from(track).ok().and_then(|t| tracks.get(t));
+        let from = track.map_or(TextFrom::Speech, |t| TextFrom::Track(t.0));
+        self.core.choose_transcript(from);
+    }
+
     /// Why there's no text, if it can't be transcribed.
     fn transcript_trouble(&self) -> bool {
         use blaze_app_core::panels::{InspectorSnapshot, TranscriptState};
@@ -7014,6 +7031,8 @@ mod ffi {
         fn transcription_language_chosen(&self) -> String;
         fn set_transcription_language(&mut self, language: String);
         fn transcript_trouble(&self) -> bool;
+        fn transcript_tracks(&self) -> Vec<String>;
+        fn transcript_choose(&mut self, track: i32);
         fn inspector_show_tab(&mut self, tab: u8);
         fn inspector_close(&mut self);
         fn inspector_refresh(&mut self);

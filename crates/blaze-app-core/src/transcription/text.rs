@@ -364,8 +364,10 @@ pub fn ends_sentence(word: &str, next: Option<&str>) -> bool {
         return false;
     }
     let opening = ['"', '\'', '(', '“', '‘', '«', '¿', '¡'];
+    let aside = next.is_some_and(|n| n.trim_start().starts_with(['(', '[', '♪']));
     let next = next.map(|n| n.trim().trim_start_matches(opening));
-    if next.is_some_and(|n| n.starts_with(char::is_lowercase)) {
+    // "(door slams)" is something of its own, though it begins small.
+    if !aside && next.is_some_and(|n| n.starts_with(char::is_lowercase)) {
         return false;
     }
     const SHORTENED: &[&str] = &[
@@ -644,6 +646,7 @@ mod tests {
     fn where_a_sentence_ends() {
         let ends = |word: &str, next: &str| ends_sentence(word, Some(next));
         assert!(ends(" tired.", " Once") && ends("read?\"", " He") && ends("了。", "我"));
+        assert!(ends("sealed.", " (door slams)") && ends("sealed.", " [music]"));
         assert!(ends("…so…", " Then") && ends_sentence("Plan B.", None));
         assert!(!ends("Dr.", " Lee") && !ends("J.", " K.") && !ends("wait…", " what"));
         assert!(!ends("3.", " something") && !ends("tired,", " Once"));

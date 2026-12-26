@@ -147,7 +147,7 @@ struct TranscriptView: View {
             .monospacedDigit()
             .lineLimit(1)
             Spacer(minLength: 0)
-            if !model.speech.list.isEmpty { languages }
+            if !model.speech.list.isEmpty || !model.transcriptTracks.isEmpty { sources }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -164,28 +164,52 @@ struct TranscriptView: View {
         }
     }
 
-    private var languages: some View {
+    /// Where the text comes from: the film's own subtitles, or the speech in one of the languages.
+    private var sources: some View {
         Menu {
-            choice("Automatic", model.speechLanguageChosen.isEmpty) { model.chooseSpeechLanguage(nil) }
-            Divider()
-            ForEach(model.speech.list.filter(\.isHere)) { language in
-                choice(language.name, language.tag == model.speechLanguageChosen) { model.chooseSpeechLanguage(language) }
-            }
-            let others = model.speech.list.filter { !$0.isHere }
-            if !others.isEmpty {
-                Divider()
-                Menu("Download a Language") {
-                    ForEach(others) { language in Button(language.name) { model.chooseSpeechLanguage(language) } }
+            if !model.transcriptTracks.isEmpty {
+                Section("Subtitles") {
+                    ForEach(model.transcriptTracks.indices, id: \.self) { i in
+                        let track = model.transcriptTracks[i]
+                        choice(track.name, track.isShown) { model.chooseTranscriptTrack(i) }
+                    }
                 }
-                .disabled(model.speech.download != nil)
+            }
+            if model.transcriptTracks.isEmpty {
+                languages
+            } else if !model.speech.list.isEmpty {
+                Section("Transcribe") { languages }
             }
         } label: {
-            let language = SpeechLanguages.code(of: model.speechLanguage)
-            Text(language.isEmpty ? "Apple" : "\(SpeechLanguages.name(of: language)) · Apple")
+            if let track = model.transcriptTracks.first(where: \.isShown) {
+                // "English · SubRip": the kind of file is in the menu.
+                Text(track.name.components(separatedBy: " · ")[0])
+            } else {
+                let language = SpeechLanguages.code(of: model.speechLanguage)
+                Text(language.isEmpty ? "Apple" : "\(SpeechLanguages.name(of: language)) · Apple")
+            }
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .fixedSize()
-        .help("The language that's spoken")
+        .help("Where the text comes from, and its language")
+    }
+
+    @ViewBuilder private var languages: some View {
+        let speaks = !model.transcriptTracks.contains(where: \.isShown)
+        choice("Automatic", speaks && model.speechLanguageChosen.isEmpty) { model.chooseSpeechLanguage(nil) }
+        Divider()
+        ForEach(model.speech.list.filter(\.isHere)) { language in
+            choice(language.name, speaks && language.tag == model.speechLanguageChosen) { model.chooseSpeechLanguage(language) }
+        }
+        let others = model.speech.list.filter { !$0.isHere }
+        if !others.isEmpty {
+            Divider()
+            Menu("Download a Language") {
+                ForEach(others) { language in Button(language.name) { model.chooseSpeechLanguage(language) } }
+            }
+            .disabled(model.speech.download != nil)
+        }
     }
 
     private func choice(_ name: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {

@@ -2256,13 +2256,14 @@ impl AppCore {
         let art_wake = self.tick_chapter_art(now);
         let parked_wake = self.tick_parked(now, blazing);
         let transcription_wake = self.tick_transcription();
-        self.tick_transcript_tab();
+        let transcript_wake = self.tick_transcript_tab();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let wake = [
             art_wake,
             parked_wake,
             transcription_wake,
+            transcript_wake,
             waveform_wake,
             notes_wake,
             poster_wake,

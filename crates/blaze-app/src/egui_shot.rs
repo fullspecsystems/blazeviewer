@@ -803,6 +803,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 done: std::time::Duration::ZERO,
                 length: None,
                 model: None,
+                own: false,
             })
         }
         InspectorTab::Describe => InspectorSnapshot::Describe(DescribePanel {

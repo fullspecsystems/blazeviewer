@@ -438,7 +438,7 @@ impl AppCore {
             || self.transcription.whole
             || self.transcription.wanted_for == Some(item)
             || self.transcription_shown(item)
-            || (self.transcript_open() && !self.transcription.passing_by);
+            || (self.wants_speech() && !self.transcription.passing_by);
         if !wanted {
             return None;
         }
@@ -649,6 +649,15 @@ pub(super) mod tests {
     impl FakeHost {
         pub fn new(behaviour: Behaviour) -> Arc<FakeHost> {
             FakeHost::sized(behaviour, Duration::from_secs(600))
+        }
+
+        /// With no model at all, as on a computer where no engine works.
+        pub fn with_engine(behaviour: Behaviour, engine: bool) -> Arc<FakeHost> {
+            let mut host = FakeHost::new(behaviour);
+            if !engine {
+                Arc::get_mut(&mut host).unwrap().models.clear();
+            }
+            host
         }
 
         pub fn sized(behaviour: Behaviour, length: Duration) -> Arc<FakeHost> {

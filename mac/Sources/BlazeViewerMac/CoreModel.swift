@@ -454,6 +454,13 @@ final class CoreModel {
     private(set) var speechLanguage = ""
     private(set) var speechLanguageChosen = ""
     let speech = SpeechLanguages()
+    /// The film's own subtitles that can be read instead.
+    private(set) var transcriptTracks: [TranscriptTrack] = []
+
+    struct TranscriptTrack: Equatable {
+        let name: String
+        let isShown: Bool
+    }
     private(set) var transcriptHere: Transcript.Place?
     /// Its search field has the keyboard.
     @ObservationIgnored var transcriptTyping = false
@@ -1582,6 +1589,9 @@ final class CoreModel {
         if language != speechLanguage { speechLanguage = language }
         let chosen = core.transcription_language_chosen().toString()
         if chosen != speechLanguageChosen { speechLanguageChosen = chosen }
+        let parts = core.transcript_tracks().map { $0.as_str().toString() }
+        let tracks = stride(from: 0, to: parts.count - 1, by: 2).map { TranscriptTrack(name: parts[$0], isShown: !parts[$0 + 1].isEmpty) }
+        if tracks != transcriptTracks { transcriptTracks = tracks }
         followTranscript()
     }
 
@@ -1616,6 +1626,13 @@ final class CoreModel {
         drainEffects()
     }
 
+    /// One of `transcriptTracks`.
+    func chooseTranscriptTrack(_ track: Int) {
+        core.transcript_choose(Int32(track))
+        kick()
+        refreshTranscript()
+    }
+
     /// `nil`: as the file sounds.
     func chooseSpeechLanguage(_ language: SpeechLanguages.Language?) {
         guard let language, !language.isHere else { return setSpeechLanguage(language?.tag ?? "") }
@@ -1623,6 +1640,7 @@ final class CoreModel {
     }
 
     private func setSpeechLanguage(_ tag: String) {
+        core.transcript_choose(-1)
         core.set_transcription_language(tag)
         kick()
         refreshTranscript()

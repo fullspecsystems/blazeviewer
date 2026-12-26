@@ -28,7 +28,18 @@ pub struct TranscriptPanel {
     /// How much of it has been transcribed, and how long it is.
     pub done: std::time::Duration,
     pub length: Option<std::time::Duration>,
+    /// The engine that hears it. `None` for the file's own subtitles.
     pub model: Option<String>,
+    /// It's the file's own subtitles.
+    pub own: bool,
+}
+
+impl TranscriptPanel {
+    /// Whether there's no more to come. The last words are rarely at the very end.
+    pub fn all(&self) -> bool {
+        let end = self.done.saturating_add(std::time::Duration::from_secs(1));
+        self.length.is_some_and(|length| end >= length)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

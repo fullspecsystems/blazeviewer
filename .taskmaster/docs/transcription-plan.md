@@ -364,5 +364,9 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   with a key held transcribes nothing (`passing_by`). Films in archives and in the Photos library say that they can't yet: the Mac's
   stand-in for the sound would have unpacked them a second time. **For Ember's sound source:** a film that plays from an archive has
   its bytes in `ActiveVideo::media` already.
-- **Owed:** a film's own subtitles in the tab, films in archives and in the Photos library, the menu item in egui, names from the tags for the engine ("Night Ferries" was heard
+- **A film's own subtitles** come first (`text_from`): the track picked by hand, else the language that's spoken, else what would be on
+  screen. Pictures and forced signs aren't text to read. They're read by `TrackText` (`subtitle_engine.rs`), or taken from the subtitles
+  on screen when those are the same ones, so a big film is read once. The menu has them above the languages. With them the tab
+  works on Macs without Apple's engine too (seen in the macOS 27 VM). A shell without a `Transcriber` never gets the tab.
+- **Owed:** films in archives and in the Photos library, the menu item in egui, names from the tags for the engine ("Night Ferries" was heard
   as "Night Fairies"), the words on a song's card, downloading a language on a Mac that lacks it, and the tab in egui (Ember).

@@ -475,7 +475,7 @@ fn renderable(t: &MediaTrack) -> bool {
 /// Do the track and the audio speak the same language? Compared through the shared display
 /// map, so `"en"` and `"eng"` — which different backends report for the *same file* — are
 /// one language rather than two.
-fn same_language(track: &MediaTrack, audio: &str) -> bool {
+pub(crate) fn same_language(track: &MediaTrack, audio: &str) -> bool {
     match &track.language {
         Some(l) if l.eq_ignore_ascii_case(audio) => true,
         Some(l) => language_display(l).eq_ignore_ascii_case(&language_display(audio)),

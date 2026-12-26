@@ -39,7 +39,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
-use blaze_decode::tracks::{MediaTrackCatalog, TrackLocator};
+use blaze_decode::tracks::{MediaTrack, MediaTrackCatalog, TrackLocator};
 use blaze_hud::subtitle::{SubtitleBitmap, SubtitleRasterizer};
 use blaze_source::ItemSource;
 
@@ -68,6 +68,101 @@ struct CueLoad {
     gen: u64,
     rx: Receiver<Vec<SubtitleCue>>,
     cancel: Arc<AtomicBool>,
+}
+
+impl CueLoad {
+    /// Read `track` on a worker. `None` when there's nothing to find it by.
+    fn start(
+        source: &Arc<dyn ItemSource>,
+        item: usize,
+        deck_gen: u64,
+        catalog: &MediaTrackCatalog,
+        track: &MediaTrack,
+    ) -> Option<CueLoad> {
+        let locator = catalog.locator(track.id).cloned()?;
+        let codec_raw = track.codec_raw.clone();
+        let video_fps = catalog.video_fps();
+        let forced = track.flags.forced;
+        let path = source.media_path(item).map(|p| p.to_path_buf());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let source = Arc::clone(source);
+        let c2 = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            stream_cues(
+                source.as_ref(),
+                item,
+                &locator,
+                &codec_raw,
+                video_fps,
+                forced,
+                path.as_deref(),
+                c2,
+                &tx,
+            );
+        });
+        Some(CueLoad {
+            key: (item, track.id.local_id),
+            gen: deck_gen,
+            rx,
+            cancel,
+        })
+    }
+
+    /// What has come in since, and whether that was all.
+    fn take(&mut self) -> (Vec<Vec<SubtitleCue>>, bool) {
+        let mut batches = Vec::new();
+        loop {
+            match self.rx.try_recv() {
+                Ok(b) => batches.push(b),
+                Err(TryRecvError::Empty) => return (batches, false),
+                // The sender dropped: the read finished, was cancelled, or the worker
+                // died. Whichever — there is nothing more coming, and what already
+                // arrived is still good.
+                Err(TryRecvError::Disconnected) => return (batches, true),
+            }
+        }
+    }
+}
+
+/// All the text of one track, for the Transcript tab (task #293), whatever is on screen.
+pub struct TrackText {
+    key: TrackKey,
+    gen: u64,
+    load: Option<CueLoad>,
+    cues: CueTrack,
+}
+
+impl TrackText {
+    pub fn read(
+        source: &Arc<dyn ItemSource>,
+        item: usize,
+        deck_gen: u64,
+        catalog: &MediaTrackCatalog,
+        track: &MediaTrack,
+    ) -> TrackText {
+        TrackText {
+            key: (item, track.id.local_id),
+            gen: deck_gen,
+            load: CueLoad::start(source, item, deck_gen, catalog, track),
+            cues: CueTrack::default(),
+        }
+    }
+
+    pub fn is_of(&self, item: usize, deck_gen: u64, track: u64) -> bool {
+        self.key == (item, track) && self.gen == deck_gen
+    }
+
+    /// Pick up what the worker has read. The text so far, and whether that's all of it.
+    pub fn poll(&mut self) -> (&CueTrack, bool) {
+        if let Some((batches, all)) = self.load.as_mut().map(CueLoad::take) {
+            batches.into_iter().for_each(|b| self.cues.extend(b));
+            if all {
+                self.load = None;
+            }
+        }
+        (&self.cues, self.load.is_none())
+    }
 }
 
 impl Drop for CueLoad {
@@ -277,6 +372,16 @@ impl SubtitleEngine {
             .or(self.loaded_for.map(|k| k.1))
     }
 
+    /// A track's text as far as it has been read for the screen, and whether that's all of it. `None` for
+    /// another track.
+    pub fn cues_of(&self, item: usize, track: u64) -> Option<(&CueTrack, bool)> {
+        let key = Some((item, track));
+        let all = self.loaded_for == key;
+        (all || self.load.as_ref().map(|l| l.key) == key)
+            .then_some(self.cues.as_ref()?)
+            .map(|cues| (cues, all))
+    }
+
     pub(crate) fn showing_pictures(&self) -> bool {
         #[cfg(feature = "ffprobe")]
         {
@@ -424,51 +529,19 @@ impl SubtitleEngine {
             }
         }
 
-        let Some(locator) = catalog.locator(track.id).cloned() else {
+        // Replacing the Option cancels any previous read (see `CueLoad::drop`) — a track
+        // switch must not leave the old reader racing the new one.
+        let Some(load) = CueLoad::start(source, item, deck_gen, catalog, track) else {
             self.trace(|| "the resolved track has no locator — cannot read it".into());
             return;
         };
-        let codec_raw = track.codec_raw.clone();
-        let video_fps = catalog.video_fps();
-        let forced = track.flags.forced;
-        let path = source.media_path(item).map(|p| p.to_path_buf());
-        let name = track.language.clone().unwrap_or_else(|| "?".into());
-
-        // Replacing the Option cancels any previous read (see `CueLoad::drop`) — a track
-        // switch must not leave the old reader racing the new one.
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = std::sync::mpsc::channel();
-        let source = Arc::clone(source);
-        let c2 = Arc::clone(&cancel);
-        self.trace(|| {
-            format!(
-                "loading track {} ({name}, {codec_raw}) — {locator:?}",
-                key.1
-            )
-        });
-        std::thread::spawn(move || {
-            stream_cues(
-                source.as_ref(),
-                item,
-                &locator,
-                &codec_raw,
-                video_fps,
-                forced,
-                path.as_deref(),
-                c2,
-                &tx,
-            );
-        });
+        let (name, codec) = (track.language.clone(), track.codec_raw.clone());
+        self.trace(|| format!("loading track {} ({name:?}, {codec})", key.1));
         // Some, not None: a load that has started but delivered nothing yet is a real,
         // distinct state from "no track". `update` reads it as "no cue right now".
         self.cues = Some(CueTrack::default());
         self.loaded_for = None;
-        self.load = Some(CueLoad {
-            key,
-            gen: deck_gen,
-            rx,
-            cancel,
-        });
+        self.load = Some(load);
     }
 
     /// Pick up whatever the workers produced. Call each tick.
@@ -498,17 +571,7 @@ impl SubtitleEngine {
         // Drain everything waiting — a fast reader can deliver several batches between
         // two ticks, and leaving them queued would make cues lag the playhead for no
         // reason.
-        let mut batches = Vec::new();
-        let finished = loop {
-            match load.rx.try_recv() {
-                Ok(b) => batches.push(b),
-                Err(TryRecvError::Empty) => break false,
-                // The sender dropped: the read finished, was cancelled, or the worker
-                // died. Whichever — there is nothing more coming, and what already
-                // arrived is still good.
-                Err(TryRecvError::Disconnected) => break true,
-            }
-        };
+        let (batches, finished) = load.take();
 
         let key = load.key;
         if !batches.is_empty() {
