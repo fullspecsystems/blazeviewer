@@ -15,6 +15,8 @@ pub mod cues;
 pub mod cut;
 pub mod fake;
 pub mod plan;
+#[cfg(feature = "ffprobe")]
+pub mod sound;
 pub mod store;
 pub mod text;
 

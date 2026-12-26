@@ -368,6 +368,16 @@ impl FfAudioDecoder {
         self.facts.as_ref()
     }
 
+    /// How long the recording is: a track's facts, else what the container says (a film). `None`
+    /// when neither knows.
+    pub fn length(&mut self) -> Option<Duration> {
+        if let Some(d) = self.facts.as_ref().and_then(|f| f.duration) {
+            return Some(d);
+        }
+        let us = self.input.ctx().duration();
+        (us > 0).then(|| Duration::from_micros(us as u64))
+    }
+
     /// Whether an Ogg track stopped early because its pages would make FFmpeg hold too much:
     /// "the rest of this file can't be shown" (audio plan §5.4).
     pub fn ended_early(&self) -> bool {

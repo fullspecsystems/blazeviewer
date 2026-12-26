@@ -78,6 +78,14 @@ impl SoundDecoder {
         either!(self, d => d.facts())
     }
 
+    /// How long it is: [`FfAudioDecoder::length`], or a module's facts.
+    pub fn length(&mut self) -> Option<Duration> {
+        match self {
+            SoundDecoder::File(d) => d.length(),
+            SoundDecoder::Module(m) => m.facts().and_then(|f| f.duration),
+        }
+    }
+
     /// [`FfAudioDecoder::ended_early`].
     pub fn ended_early(&self) -> bool {
         either!(self, d => d.ended_early())

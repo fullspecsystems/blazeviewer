@@ -1,0 +1,17 @@
+[package]
+name = "blaze-speech"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Speech to words for Blaze Viewer: whisper.cpp's Whisper and Parakeet through a small C shim (task #305)."
+
+# No dependencies of its own: the app turns its words into `SpeechEngine` answers, so this crate stays
+# usable from any host (the winit app now, the Mac with Metal later).
+
+[features]
+# Link whisper.cpp 1.9.6 (MIT) and its ggml as shared libraries, built by `scripts/setup-whisper.ps1`.
+# Without it, `available()` is false and nothing is linked.
+ggml = []
+
+[build-dependencies]
+cc = "1"

@@ -388,3 +388,28 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   (`look_inside`, found by Giz).
 - **Checked** in the macOS 27 VM with the words replayed: a film with Automatic transcription, C on and off, a podcast with a cover and one
   with a card, light and dark. **Owed:** the same with Apple's engine in the real app, and egui (words, button, switch).
+
+### Ember · 2026-12-26 · slice 2: whisper.cpp on the CPU, Windows (x64)
+
+- **`crates/blaze-speech`** (feature `ggml`): whisper.cpp 1.9.6 (MIT) through a C shim (`csrc/speech_shim.c`) compiled against
+  the pinned headers, as `dav1d_shim.c` is: no struct crosses by hand. One `Engine` per model file, Whisper or Parakeet (both files
+  start the same way, so the name decides and the other loader is tried next). Tokens keep their bytes until a word is whole
+  (a Whisper token can be half a character), and a word keeps the space before it. Whisper decodes by **beam search**, as whisper-cli
+  does and as §2 measured: greedy decoding fell back to retries at higher temperatures on the Alice opening, 44 s instead of 10 s for
+  one 30 s piece with Turbo on 8 threads. Threads: half the cores, 1 to 8. `scripts/setup-whisper.ps1` builds the pinned commit
+  (shared libraries, one CPU backend DLL per instruction set, OpenMP as in the official build) into `~/build-deps/whisper-1.9.6-x64`;
+  the build script copies the DLLs beside what cargo builds. Matched the official build: Turbo 9.2 s for 30 s on 8 threads.
+- **The sound** (`transcription/sound.rs`, `ffprobe`): Rowan's Mac stand-in moved into the core, so every host shares it: a decoder
+  of its own (`SoundDecoder`), mono, his windowed-sinc resampler to 16 kHz. `SoundDecoder::length` gives a film's length from the
+  container. Films in archives are refused for now (`video_input` would unpack them a second time); the playing input needs handing over.
+- **The job:** a piece cancelled on the way (a jump) was answered with what the engine had, or nothing, and counted as heard, so that
+  stretch was never done again. Now a cancelled piece gets no answer (test: `a_jump_cancels…`, failed first). `PB_TRANSCRIBE_DIAG=1`
+  logs each piece's place, word count and time, never the words.
+- **Windows host** (`blaze-app/src/transcribe.rs`, feature `speech`, off in every build script for now): `GgmlSpeech` lists the model
+  files in `models_dir()` (`%LOCALAPPDATA%\BlazeViewer\models`; `PB_SPEECH_MODELS` for tests), Parakeet suggested first.
+- **Seen in the app** (synthetic film and the Alice WAV, disposable profile, muted; a Windows CI job was running, so times are rough):
+  Parakeet's first words 0.4–0.7 s after Play with the model loading, then a minute ahead in ~1.5 s pieces; captions in time on the film
+  and on the song. Turbo on the CPU: first words after 8.5 s, and one 28 s piece took 36 s, so it needs a graphics card (slice 4).
+- **Owed before `speech` goes in a build:** the Transcript tab and the words on a recording in egui (a shell with a `Transcriber` gets
+  the tab), whisper.cpp's MIT notice and the DLLs in `release-windows.ps1` (its import walk misses the backends ggml loads itself), the
+  models list (slice 3), Vulkan (slice 4), quiet-machine timings, Linux and ARM64.

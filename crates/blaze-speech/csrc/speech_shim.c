@@ -1,0 +1,206 @@
+// The only code that sees whisper.cpp's structs (task #305), compiled against the pinned headers, so
+// no struct crosses into Rust by hand: Rust gets an opaque engine, plain numbers and bytes.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ggml-backend.h"
+#include "parakeet.h"
+#include "whisper.h"
+
+enum { BS_WHISPER = 0, BS_PARAKEET = 1 };
+
+typedef bool (*bs_abort_fn)(void *);
+
+typedef struct {
+    char *text; // raw bytes: a Whisper token can be part of a UTF-8 character
+    int len;
+    int64_t t0, t1; // centiseconds from the start of the samples
+    int word_start;
+} bs_token;
+
+typedef struct {
+    int kind;
+    struct whisper_context *w;
+    struct parakeet_context *p;
+    bs_token *tokens;
+    int n_tokens, cap;
+} bs_engine;
+
+static void quiet(enum ggml_log_level level, const char *text, void *user) {
+    (void)level, (void)text, (void)user;
+}
+
+static int backends_loaded = 0;
+
+// Load ggml's backends (the CPU variants, and a GPU one if built) from `dir`, or from beside the
+// program when NULL. Once per process; later calls do nothing.
+void bs_load_backends(const char *dir) {
+    if (backends_loaded) return;
+    backends_loaded = 1;
+    whisper_log_set(quiet, NULL);
+    parakeet_log_set(quiet, NULL);
+    if (dir && dir[0]) {
+        ggml_backend_load_all_from_path(dir);
+    } else {
+        ggml_backend_load_all();
+    }
+}
+
+static void load_backends(void) { bs_load_backends(NULL); }
+
+static void clear_tokens(bs_engine *e) {
+    for (int i = 0; i < e->n_tokens; i++) free(e->tokens[i].text);
+    e->n_tokens = 0;
+}
+
+static void push_token(bs_engine *e, const char *text, int64_t t0, int64_t t1, int word_start) {
+    if (e->n_tokens == e->cap) {
+        int cap = e->cap ? e->cap * 2 : 256;
+        bs_token *grown = realloc(e->tokens, sizeof(bs_token) * cap);
+        if (!grown) return;
+        e->tokens = grown;
+        e->cap = cap;
+    }
+    int len = (int)strlen(text);
+    char *copy = malloc(len + 1);
+    if (!copy) return;
+    memcpy(copy, text, len + 1);
+    e->tokens[e->n_tokens++] = (bs_token){copy, len, t0, t1, word_start};
+}
+
+void *bs_open(const char *path, int kind, int use_gpu) {
+    load_backends();
+    bs_engine *e = calloc(1, sizeof(bs_engine));
+    if (!e) return NULL;
+    e->kind = kind;
+    if (kind == BS_WHISPER) {
+        struct whisper_context_params cp = whisper_context_default_params();
+        cp.use_gpu = use_gpu != 0;
+        e->w = whisper_init_from_file_with_params(path, cp);
+    } else {
+        struct parakeet_context_params cp = parakeet_context_default_params();
+        cp.use_gpu = use_gpu != 0;
+        e->p = parakeet_init_from_file_with_params(path, cp);
+    }
+    if (!e->w && !e->p) {
+        free(e);
+        return NULL;
+    }
+    return e;
+}
+
+void bs_close(void *engine) {
+    bs_engine *e = engine;
+    if (!e) return;
+    clear_tokens(e);
+    free(e->tokens);
+    if (e->w) whisper_free(e->w);
+    if (e->p) parakeet_free(e->p);
+    free(e);
+}
+
+// Whether the model knows more than one language (Parakeet v3 tells by itself, without being asked).
+int bs_multilingual(void *engine) {
+    bs_engine *e = engine;
+    return e->w ? whisper_is_multilingual(e->w) : 0;
+}
+
+// The language spoken, for a multilingual Whisper: its code into `code`, how sure into `p`. -1 if not.
+int bs_detect(void *engine, const float *samples, int n, int threads, char *code, int code_len, float *p) {
+    bs_engine *e = engine;
+    if (!e->w || !whisper_is_multilingual(e->w) || code_len < 1) return -1;
+    if (whisper_pcm_to_mel(e->w, samples, n, threads) != 0) return -1;
+    int max = whisper_lang_max_id();
+    float *probs = calloc(max + 1, sizeof(float));
+    if (!probs) return -1;
+    int id = whisper_lang_auto_detect(e->w, 0, threads, probs);
+    if (id >= 0) {
+        const char *s = whisper_lang_str(id);
+        strncpy(code, s ? s : "", code_len - 1);
+        code[code_len - 1] = 0;
+        *p = probs[id];
+    }
+    free(probs);
+    return id;
+}
+
+// Transcribe `samples` (16 kHz mono) in `language` ("" lets the model decide). 0 when done, 1 when
+// stopped by `stop`, negative on failure. The tokens are then read with bs_n_tokens and bs_token.
+int bs_run(void *engine, const float *samples, int n, const char *language, int threads, bs_abort_fn stop,
+           void *stop_data) {
+    bs_engine *e = engine;
+    clear_tokens(e);
+    if (e->w) {
+        // Beam search, as whisper-cli does by default and as the plan measured: greedy decoding falls back
+        // to retries at higher temperatures on repetitive speech, which took 44 s instead of 10 s for
+        // one 30 s piece with Turbo on 8 threads.
+        struct whisper_full_params fp = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
+        fp.beam_search.beam_size = 5;
+        fp.n_threads = threads;
+        fp.print_progress = false;
+        fp.print_realtime = false;
+        fp.print_timestamps = false;
+        fp.print_special = false;
+        fp.no_context = true; // each piece stands alone: a wrong guess mustn't carry into the next
+        fp.token_timestamps = true;
+        fp.language = (language && language[0]) ? language : "auto";
+        fp.abort_callback = stop;
+        fp.abort_callback_user_data = stop_data;
+        int r = whisper_full(e->w, fp, samples, n);
+        if (stop && stop(stop_data)) return 1;
+        if (r != 0) return -1;
+        whisper_token eot = whisper_token_eot(e->w);
+        int segments = whisper_full_n_segments(e->w);
+        for (int s = 0; s < segments; s++) {
+            int tokens = whisper_full_n_tokens(e->w, s);
+            for (int t = 0; t < tokens; t++) {
+                if (whisper_full_get_token_id(e->w, s, t) >= eot) continue; // special and time tokens
+                const char *text = whisper_full_get_token_text(e->w, s, t);
+                if (!text || !text[0]) continue;
+                push_token(e, text, whisper_full_get_token_t0(e->w, s, t), whisper_full_get_token_t1(e->w, s, t),
+                           text[0] == ' ');
+            }
+        }
+        return 0;
+    }
+    struct parakeet_full_params fp = parakeet_full_default_params(PARAKEET_SAMPLING_GREEDY);
+    fp.n_threads = threads;
+    fp.no_context = true;
+    fp.abort_callback = stop;
+    fp.abort_callback_user_data = stop_data;
+    int r = parakeet_full(e->p, fp, samples, n);
+    if (stop && stop(stop_data)) return 1;
+    if (r != 0) return -1;
+    char text[256];
+    int segments = parakeet_full_n_segments(e->p);
+    for (int s = 0; s < segments; s++) {
+        int tokens = parakeet_full_n_tokens(e->p, s);
+        for (int t = 0; t < tokens; t++) {
+            parakeet_token_data d = parakeet_full_get_token_data(e->p, s, t);
+            const char *piece = parakeet_token_to_str(e->p, d.id);
+            if (!piece) continue;
+            // Not the first piece: a word's mark becomes the space before it, as Whisper gives.
+            parakeet_token_to_text(piece, false, text, sizeof text);
+            if (!text[0]) continue;
+            push_token(e, text, d.t0, d.t1, d.is_word_start || text[0] == ' ');
+        }
+    }
+    return 0;
+}
+
+int bs_n_tokens(void *engine) { return ((bs_engine *)engine)->n_tokens; }
+
+// Token `i`: its bytes (not NUL-ended) and length, its times, and whether a word starts with it.
+const char *bs_token_at(void *engine, int i, int *len, int64_t *t0, int64_t *t1, int *word_start) {
+    bs_engine *e = engine;
+    if (i < 0 || i >= e->n_tokens) return NULL;
+    bs_token *t = &e->tokens[i];
+    *len = t->len;
+    *t0 = t->t0;
+    *t1 = t->t1;
+    *word_start = t->word_start;
+    return t->text;
+}

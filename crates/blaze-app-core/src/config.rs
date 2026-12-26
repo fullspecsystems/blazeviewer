@@ -36,6 +36,28 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
+/// Where speech models are kept (task #305): a `models` folder in the app's **local** data folder,
+/// since they're large and belong to this computer (`%LOCALAPPDATA%` on Windows, not the roaming
+/// `%APPDATA%` that [`config_dir`] uses). Nothing is put there without being asked.
+pub fn models_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|a| PathBuf::from(a).join(crate::APP_IDENT).join("models"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        config_dir().map(|d| d.join("Models"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .map(|d| d.join(crate::APP_SLUG).join("models"))
+    }
+}
+
 /// Merge `fresh` (a whole config as the app would write it) into `existing` (the file on disk),
 /// keeping what a person put there (task #231): comments, formatting and order, keys and
 /// tables the app doesn't know (written by a newer version, or by hand), and values that

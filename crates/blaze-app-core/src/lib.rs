@@ -191,7 +191,7 @@ pub use blaze_decode::{AudioError, AudioInput, FfAudioDecoder, Paced, Places, So
 #[cfg(feature = "ffvideo")]
 pub use blaze_decode::{DemuxPacket, DemuxStreamInfo, DoviConfig, VideoCodec, VideoDemuxer};
 pub use blaze_key::BlazeKey;
-pub use config::config_dir;
+pub use config::{config_dir, models_dir};
 pub use contract::{CoreEffect, CoreEvent, KeyResolution, MenuState, Modifiers};
 pub use follow::{FollowState, ScrollTo};
 pub use keymap::{KeyChord, Keymap};

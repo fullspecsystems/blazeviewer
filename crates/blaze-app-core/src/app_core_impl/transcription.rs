@@ -114,6 +114,14 @@ struct InFlight {
     from: Duration,
     to: Duration,
     cancel: Arc<AtomicBool>,
+    /// When it was asked for, for `PB_TRANSCRIBE_DIAG`.
+    asked: std::time::Instant,
+}
+
+/// `PB_TRANSCRIBE_DIAG=1`: each piece's place, size and time taken on stderr. Never the words.
+fn diag() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PB_TRANSCRIBE_DIAG").is_some())
 }
 
 /// An engine on its own thread, for one transcript.
@@ -211,6 +219,7 @@ impl Job {
                 from,
                 to,
                 cancel,
+                asked: std::time::Instant::now(),
             });
         }
     }
@@ -285,6 +294,11 @@ fn work(
         let result = engine.transcribe(&samples, from, &language, &cancel);
         if stop.load(Ordering::Acquire) {
             return;
+        }
+        // Cancelled on the way: the engine stopped part way (or heard only part of the sound), so
+        // what it says isn't the whole piece. Saying nothing leaves the place to be done again.
+        if cancel.load(Ordering::Acquire) {
+            continue;
         }
         let sent = match result {
             Ok(words) => answer.send(Answer::Words {
@@ -625,9 +639,17 @@ impl AppCore {
                     to,
                     words,
                 } => {
-                    // An answer to a piece that was cancelled is still good: it's what was said there.
-                    if job.in_flight.as_ref().is_some_and(|p| p.id == id) {
-                        job.in_flight = None;
+                    if let Some(piece) = job.in_flight.take_if(|p| p.id == id) {
+                        if diag() {
+                            eprintln!(
+                                "transcribe: {} {:.1}-{:.1} s: {} words in {} ms",
+                                key.model,
+                                from.as_secs_f64(),
+                                to.as_secs_f64(),
+                                words.len(),
+                                piece.asked.elapsed().as_millis()
+                            );
+                        }
                     }
                     let words = words
                         .into_iter()
@@ -909,6 +931,12 @@ pub(super) mod tests {
         // It has played on for a moment since.
         let from = piece.from.abs_diff(Duration::from_millis(298_500));
         assert!(from < Duration::from_millis(500), "{:?}", piece.from);
+        core.tick_transcription();
+        assert!(
+            covered(&core).is_empty(),
+            "a cancelled piece wasn't heard, so it isn't counted as done: {:?}",
+            covered(&core)
+        );
     }
 
     #[test]

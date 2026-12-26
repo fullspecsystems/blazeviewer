@@ -21,6 +21,8 @@ members = [
     "crates/blaze-source",
     "crates/blaze-dvd",
     "crates/blaze-tags",
+    # Speech to words (task #305): whisper.cpp through a C shim, behind the `ggml` feature.
+    "crates/blaze-speech",
     "crates/blaze-modules",
     "crates/blaze-render",
     "crates/blaze-fonts",

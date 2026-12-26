@@ -831,6 +831,7 @@ dependencies = [
  "blaze-hud",
  "blaze-render",
  "blaze-source",
+ "blaze-speech",
  "blaze-ui",
  "egui",
  "egui-wgpu",
@@ -1121,6 +1122,13 @@ dependencies = [
  "sha2 0.10.9",
  "tar",
  "zip 9.8.2",
+]
+
+[[package]]
+name = "blaze-speech"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

@@ -92,6 +92,8 @@ mod speech;
 mod toolbar;
 #[cfg(windows)]
 mod touchpad;
+#[cfg(feature = "speech")]
+mod transcribe;
 mod video_audio;
 // WASAPI shared-mode render engine for the Windows video-audio backend (MF Source
 // Reader → PCM → WASAPI); the video_audio.rs Windows imp is a thin front over it.
@@ -1355,6 +1357,12 @@ impl App {
         core.poster_sel.reset(core.content_gen);
         // Session-only CLI launch overrides → live state (never persisted); see the method.
         core.apply_launch_overrides(overrides);
+        // Transcription (task #305): offered only when the engines are built in. Nothing loads or
+        // reads until a film or song is transcribed.
+        #[cfg(feature = "speech")]
+        core.set_transcriber(
+            transcribe::GgmlSpeech::new().map(|s| std::sync::Arc::new(s) as std::sync::Arc<_>),
+        );
         Self {
             window: None,
             core,

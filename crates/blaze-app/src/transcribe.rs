@@ -1,0 +1,204 @@
+//! **Transcription on Windows and Linux** (task #305): whisper.cpp's Whisper and Parakeet from
+//! `blaze-speech`, as the core's [`Transcriber`]. The models are the ggml files in the models folder
+//! ([`blaze_app_core::models_dir`]); `PB_SPEECH_MODELS` names another folder for testing. Slice 3
+//! fills that folder from Settings; until then a file put there by hand is used.
+//!
+//! The sound comes from the shared [`transcription::sound`] source, the words stay in RAM, and nothing
+//! is sent anywhere.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use blaze_app_core::app_core_impl::transcription::Transcriber;
+use blaze_app_core::transcription::{self, EngineError, SoundSource, SpeechEngine, Word};
+use blaze_source::ItemSource;
+use blaze_speech::{Engine, Family};
+
+/// How often the models folder is looked at again: the list is asked for many times a second.
+const RESCAN: Duration = Duration::from_secs(3);
+
+/// Whisper's languages (`whisper_lang_str`), for a multilingual model.
+const WHISPER: &[&str] = &[
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
+    "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
+    "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn",
+    "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si",
+    "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
+    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln",
+    "ha", "ba", "jw", "su", "yue",
+];
+
+/// Parakeet TDT 0.6B v3's 25 European languages. It tells which by itself.
+const PARAKEET: &[&str] = &[
+    "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
+    "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+];
+
+/// The engines this computer has: one for each model file.
+pub struct GgmlSpeech {
+    dir: Option<PathBuf>,
+    seen: Mutex<(Option<Instant>, Vec<PathBuf>)>,
+}
+
+impl GgmlSpeech {
+    /// `None` when the engines aren't built in.
+    pub fn new() -> Option<GgmlSpeech> {
+        if !blaze_speech::available() {
+            return None;
+        }
+        let dir = std::env::var_os("PB_SPEECH_MODELS")
+            .map(PathBuf::from)
+            .or_else(blaze_app_core::models_dir);
+        Some(GgmlSpeech {
+            dir,
+            seen: Mutex::default(),
+        })
+    }
+
+    fn files(&self) -> Vec<PathBuf> {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.0.is_none_or(|at| at.elapsed() > RESCAN) {
+            seen.1 = self.dir.as_deref().map(scan).unwrap_or_default();
+            seen.0 = Some(Instant::now());
+        }
+        seen.1.clone()
+    }
+}
+
+/// The model files in `dir`, the suggested one first: Parakeet, which is quick on any computer, then
+/// the others by name.
+fn scan(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("bin") || e.eq_ignore_ascii_case("gguf")
+                })
+                && !name(p).contains("silero") // a voice detector, not a speech model
+        })
+        .collect();
+    files.sort_by_key(|p| (Family::from_name(p) != Family::Parakeet, name(p)));
+    files
+}
+
+fn name(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+impl Transcriber for GgmlSpeech {
+    fn models(&self) -> Vec<String> {
+        self.files().iter().map(|p| name(p)).collect()
+    }
+
+    fn engine(&self, model: &str) -> Result<Box<dyn SpeechEngine>, EngineError> {
+        let path = self
+            .files()
+            .into_iter()
+            .find(|p| name(p) == model)
+            .ok_or_else(|| {
+                EngineError::Unusable(format!("{model} is no longer in the models folder"))
+            })?;
+        let engine = Engine::open(&path, Family::from_name(&path), true)
+            .map_err(|e| EngineError::Unusable(e.to_string()))?;
+        Ok(Box::new(GgmlEngine {
+            model: model.to_string(),
+            english_only: name(&path).ends_with(".en"),
+            engine,
+        }))
+    }
+
+    fn sound(
+        &self,
+        source: &Arc<dyn ItemSource>,
+        item: usize,
+    ) -> Result<Box<dyn SoundSource>, String> {
+        transcription::sound::open(source.as_ref(), item)
+    }
+}
+
+struct GgmlEngine {
+    model: String,
+    english_only: bool,
+    engine: Engine,
+}
+
+impl SpeechEngine for GgmlEngine {
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn languages(&self) -> Vec<String> {
+        let all: &[&str] = match self.engine.family() {
+            Family::Parakeet => PARAKEET,
+            Family::Whisper if self.english_only || !self.engine.multilingual() => &["en"],
+            Family::Whisper => WHISPER,
+        };
+        all.iter().map(|l| l.to_string()).collect()
+    }
+
+    fn detect(&mut self, sound: &[f32]) -> Option<(String, f32)> {
+        self.engine
+            .multilingual()
+            .then(|| self.engine.detect(sound))?
+    }
+
+    fn transcribe(
+        &mut self,
+        sound: &[f32],
+        at: Duration,
+        language: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Word>, EngineError> {
+        // Whisper takes a language it knows, or decides itself; Parakeet decides itself.
+        let language = match self.engine.family() {
+            Family::Whisper if WHISPER.contains(&language) => language,
+            _ => "",
+        };
+        let words = self
+            .engine
+            .transcribe(sound, language, cancel)
+            .map_err(|e| match e {
+                blaze_speech::Error::Unusable(why) => EngineError::Unusable(why),
+                other => EngineError::Failed(other.to_string()),
+            })?;
+        Ok(words
+            .into_iter()
+            .map(|w| Word {
+                start: at + w.start,
+                end: at + w.end,
+                text: w.text,
+            })
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parakeet_is_suggested_first_and_other_files_are_left_out() {
+        let dir = std::env::temp_dir().join(format!("blaze-models-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "ggml-base.en.bin",
+            "ggml-parakeet-v3-q4_0.bin",
+            "ggml-silero-v6.2.0.bin",
+            "notes.txt",
+        ] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let names: Vec<String> = scan(&dir).iter().map(|p| name(p)).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, vec!["ggml-parakeet-v3-q4_0", "ggml-base.en"]);
+    }
+}

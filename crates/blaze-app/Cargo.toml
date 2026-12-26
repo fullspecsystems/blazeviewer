@@ -40,8 +40,12 @@ ffvideo = ["blaze-app-core/ffvideo", "blaze-decode/ffvideo", "ffprobe", "dep:lib
 export-codecs = ["blaze-app-core/export-codecs"]
 # rav1e's assembly for AVIF (nasm on x86-64, cc on ARM64): several times faster encodes.
 avif-asm = ["blaze-app-core/avif-asm"]
+# Transcription (task #305): whisper.cpp's Whisper and Parakeet through `blaze-speech`, linked as
+# shared libraries from `scripts/setup-whisper.ps1`'s folder. Needs `ffprobe` for the sound.
+speech = ["dep:blaze-speech", "blaze-speech/ggml", "ffprobe"]
 
 [dependencies]
+blaze-speech = { path = "../blaze-speech", optional = true }
 # Platform-neutral orchestration model (actions, key model, keymap) — shared with
 # the future macOS native shell; this binary is the winit shell over it (NS0).
 blaze-app-core = { workspace = true }
