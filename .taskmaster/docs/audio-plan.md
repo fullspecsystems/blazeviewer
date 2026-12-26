@@ -1537,8 +1537,12 @@ After JD tried it on the MacBook Air. Shared code, seen on macOS 15 (an MKV, an 
 - **The spectrogram** showed the first seconds of a song over the whole width, then half of it, and so on. Its columns start out
   fine and are merged when they run out, but they were drawn as if they were the whole song. Now each is where it belongs.
 - **Windows** (Ember, 3b49e40e): parked films work through Media Foundation and FFmpeg. Four returns to the same film didn't move its
-  place, P goes on from the picture shown, also within the first 400 ms, and a slideshow passes over it. A parked film costs 0.7%
-  of a core, against 0.1% for a photo: its clock is still asked four times a second. egui's CPU use is down in the same commit.
+  place, P goes on from the picture shown, also within the first 400 ms, and a slideshow passes over it. egui's CPU use
+  is down in the same commit.
+- **Standing still costs next to nothing** (Ember, 4b70e58d): a paused or parked film kept the loop at the frame rate. Now it sleeps
+  until something is asked of it (`VideoSession::needs_polling`). On Windows 0.1 to 0.2% of a core, as a photo. On the Mac, measured
+  from 16 s after the launch: a paused MKV 1.4% before and 0.4% now, an MP4 (AVPlayer) 0.8% and 0, a podcast 0.8% and 0.4%. For a few
+  seconds after a pause it's more, until the output rests.
 - **Owed:** whether a parked film's output, which is opened and never started, wakes a sleeping Bluetooth headset on Windows (JD, #168).
   If so, the sound can wait for P, for 20 to 50 ms more until the first sound. And a look at parked films on Linux.
 
