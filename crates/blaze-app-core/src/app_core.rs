@@ -1004,6 +1004,8 @@ pub struct AppCore {
     pub chapter_art: crate::chapter_art::ChapterArt,
     /// Where the shell last heard that it is.
     pub waveform_drawn: Option<crate::app_core_impl::WaveformFrame>,
+    /// The first notes of the tracker module on screen, until all of them have been read (task #294).
+    pub module_beginning: crate::module_notes::Beginning,
     /// Sharp zoom for vector pictures (task #169.5): the worker redrawing a zoomed SVG/DXF's
     /// visible part, the settle clock, and the redraw on screen. RAM/VRAM only.
     pub vector_detail: crate::vector_detail::DetailState,

@@ -272,7 +272,7 @@ impl Maker {
         let thread = std::thread::spawn(move || {
             crate::export_worker::lower_thread_priority();
             let file = SongFile::new(source.as_ref(), item);
-            read(file, &theirs, longest, spectrogram);
+            read(file, file.is_local(), &theirs, longest, spectrogram);
         });
         self.job = Some(Job {
             song,
@@ -319,15 +319,40 @@ impl Drop for Maker {
     }
 }
 
-#[cfg(not(feature = "ffprobe"))]
-fn read(_: SongFile<'_>, _: &Shared, _: Duration, _: bool) {}
+/// How a song is read, by what that costs.
+#[cfg(feature = "ffprobe")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pace {
+    AtOnce,
+    /// Reading a whole song over the network takes long, and it's somebody's battery. Not for a look.
+    OncePlayed,
+    /// And no faster than [`FROM_AFAR`], next to the player that reads the same file.
+    OncePlayedSlowly,
+}
 
 #[cfg(feature = "ffprobe")]
-fn read(file: SongFile<'_>, shared: &Shared, longest: Duration, spectrogram: bool) {
+impl Pace {
+    fn of(file: &SongFile<'_>, local: bool) -> Pace {
+        // A module is small, and its notes have read all of it already.
+        if local || file.is_module() {
+            Pace::AtOnce
+        } else if file.path().is_none() {
+            // Out of an archive it comes whole, into memory.
+            Pace::OncePlayed
+        } else {
+            Pace::OncePlayedSlowly
+        }
+    }
+}
+
+#[cfg(not(feature = "ffprobe"))]
+fn read(_: SongFile<'_>, _: bool, _: &Shared, _: Duration, _: bool) {}
+
+#[cfg(feature = "ffprobe")]
+fn read(file: SongFile<'_>, local: bool, shared: &Shared, longest: Duration, spectrogram: bool) {
     use std::time::Instant;
-    // Reading a whole song over the network takes long, and it's somebody's battery. Not for a look.
-    let local = file.is_local();
-    if !local && !shared.wait() {
+    let pace = Pace::of(&file, local);
+    if pace != Pace::AtOnce && !shared.wait() {
         return;
     }
     let began = Instant::now();
@@ -384,7 +409,7 @@ fn read(file: SongFile<'_>, shared: &Shared, longest: Duration, spectrogram: boo
                 break;
             }
         }
-        if !local {
+        if pace == Pace::OncePlayedSlowly {
             let read = wave.form.frames() as f64 / f64::from(song.rate().max(1));
             let due = began + Duration::from_secs_f64(read / FROM_AFAR);
             std::thread::sleep(due.saturating_duration_since(now));
@@ -656,6 +681,46 @@ pub(crate) mod tests {
         maker.leave(None, false);
         until(&mut maker, &|m| !m.is_working());
         assert!(maker.wave((1, 1)).is_none());
+    }
+
+    /// Only what still comes over the network while it's read is held back (Giz and the owner,
+    /// 2026-12-25: a module's waveform took a twentieth of its length on a share).
+    #[test]
+    #[cfg(feature = "ffprobe")]
+    fn a_song_from_afar() {
+        let _on = crate::audio::force(true);
+        let dir = tempfile::tempdir().unwrap();
+        let (song, module) = (dir.path().join("a.wav"), dir.path().join("a.mod"));
+        wav(&song, 8_000, |_| 0.5);
+        std::fs::write(&module, blaze_modules::greetings()).unwrap();
+        let album = crate::app_core_impl::song_archive_tests::album(dir.path());
+        let pace = |source: &Arc<dyn ItemSource>, item, local| {
+            Pace::of(&SongFile::new(source.as_ref(), item), local)
+        };
+        let (song, module) = (disk(&song), disk(&module));
+        for source in [&song, &module, &album] {
+            assert_eq!(pace(source, 0, true), Pace::AtOnce);
+        }
+        assert_eq!(pace(&song, 0, false), Pace::OncePlayedSlowly);
+        // Unpacked, it's in memory, but nobody unpacks it for a look.
+        assert_eq!(pace(&album, 1, false), Pace::OncePlayed);
+        // Its notes have read all of a module already.
+        assert_eq!(pace(&module, 0, false), Pace::AtOnce);
+
+        let shared = Arc::new(Shared::default());
+        let theirs = shared.clone();
+        let thread = std::thread::spawn(move || {
+            let file = SongFile::new(module.as_ref(), 0);
+            read(file, false, &theirs, LONGEST, false);
+        });
+        let waits = || shared.waiting.load(Ordering::SeqCst);
+        while !thread.is_finished() && !waits() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!waits(), "it needn't be played for that");
+        thread.join().unwrap();
+        let wave = shared.news.lock().unwrap().take().unwrap();
+        assert!(wave.length.is_some() && wave.form.frames() > 0);
     }
 
     #[test]

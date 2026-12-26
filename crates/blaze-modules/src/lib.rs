@@ -38,6 +38,18 @@ pub struct Facts {
     pub duration: Duration,
     /// Beats a minute at the beginning, as far as can be told.
     pub tempo: f64,
+    pub opening: std::sync::Arc<Opening>,
+}
+
+/// The beginning of a module's notes, to be shown before it plays.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Opening {
+    /// The channels with something in them anywhere in the song, from 0.
+    pub used: Vec<usize>,
+    /// The number of its first row.
+    pub first: usize,
+    /// That row and up to 20 more, with what each of those channels plays in it.
+    pub rows: Vec<Vec<String>>,
 }
 
 /// In bytes. Larger ones exist, but not among those people keep: a file claims memory as it's opened.

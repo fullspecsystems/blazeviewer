@@ -209,6 +209,22 @@ impl Module {
         unsafe { ffi::openmpt_module_get_num_channels(self.module) }.max(0) as usize
     }
 
+    /// From where it is now, so before it has been performed.
+    fn opening(&self) -> crate::Opening {
+        const ROWS: usize = 21;
+        let used = self.used_channels();
+        let Place { order, row: first } = self.place();
+        let (pattern, count) = self.pattern(order).unwrap_or_default();
+        let row = |r| {
+            let mut all = self.row(pattern, r, 13);
+            let used = used.iter();
+            used.map(|&c| all.get_mut(c).map(std::mem::take).unwrap_or_default())
+                .collect()
+        };
+        let rows = (first..count).take(ROWS).map(row).collect();
+        crate::Opening { used, first, rows }
+    }
+
     pub fn facts(&self) -> Facts {
         let m = self.module;
         let line = |text: String| text.trim_end().to_string();
@@ -224,6 +240,7 @@ impl Module {
             };
         unsafe {
             Facts {
+                opening: self.opening().into(),
                 title: line(self.said("title")),
                 artist: line(self.said("artist")),
                 format: self.said("type_long"),

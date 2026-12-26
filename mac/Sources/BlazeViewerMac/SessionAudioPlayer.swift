@@ -516,6 +516,7 @@ final class SessionAudioPlayer {
     /// Before open completes this just records intent; `finishOpen` starts the node.
     func resume() {
         paused = false
+        nextClockReport = 0
         guard opened, !failed else { return }
         startNode()
     }
@@ -564,6 +565,7 @@ final class SessionAudioPlayer {
         paused = true
         _ = renderedFrames()
         graph?.node.pause()
+        nextClockReport = 0  // where it stopped is known now
         restSoon()
     }
 
@@ -868,6 +870,7 @@ final class SessionAudioPlayer {
     }
 
     private var nextClockReport: TimeInterval = 0
+    private var lastReported = -1.0
 
     /// Preroll needs the result of the asynchronous open on the first available
     /// tick. Reporting Opening would consume the first 250 ms slot with no
@@ -879,8 +882,11 @@ final class SessionAudioPlayer {
         nextClockReport = now + (length > 0 ? min(max(step, 1 / 60), 0.25) : 0.25)
         topUp()
         let sample = sample()
-        // The picture changes its speed with the sound.
-        if !paused, sample.state == 1, heardSpeed != speed { nextClockReport = now }
+        // The picture changes its speed with the sound. And until it's heard after a start, what moves with
+        // the music waits.
+        let starts = sample.state == 3 || sample.state == 1 && sample.positionSecs == lastReported
+        if !paused, starts || sample.state == 1 && heardSpeed != speed { nextClockReport = now }
+        lastReported = sample.positionSecs
         if sample.state == 4 { restSoon() }
         return sample
     }

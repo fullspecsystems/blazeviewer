@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// An album as a shop sells it: two songs and a cover, stored and compressed.
-fn album(dir: &Path) -> Arc<dyn ItemSource> {
+pub(crate) fn album(dir: &Path) -> Arc<dyn ItemSource> {
     let wav = dir.join("song.wav");
     crate::waveform::tests::wav(&wav, 80_000, |i| (i / 100 % 2) as f32 * 0.5);
     let wav = std::fs::read(wav).unwrap();

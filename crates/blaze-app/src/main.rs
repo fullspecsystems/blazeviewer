@@ -1288,6 +1288,7 @@ impl App {
             waveform: Default::default(),
             chapter_art: Default::default(),
             waveform_drawn: None,
+            module_beginning: Default::default(),
             vector_detail: Default::default(),
             scad_watch: Default::default(),
             library: None,

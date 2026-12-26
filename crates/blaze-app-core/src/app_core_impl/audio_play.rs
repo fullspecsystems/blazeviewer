@@ -49,14 +49,25 @@ pub struct ActiveAudio {
     pub(super) holds_waveform: bool,
     /// What a tracker module's channels play (task #294).
     pub(super) notes: crate::module_notes::Notes,
-    /// The place the player said last, when that was, and how fast it goes from there.
-    heard: Option<(Duration, Instant, f32)>,
+    /// What the player said last, for what moves with the music.
+    heard: Option<Heard>,
     /// Whether it was said that it ended early.
     told_early: bool,
     /// Not a podcast or an audiobook, so it has a speed of its own (task #201).
     pub(super) is_song: bool,
     /// Only shown, paused where it was left (see `parked.rs`). There's no player for it yet.
     pub(super) parked: bool,
+}
+
+/// A place that the player reported.
+#[derive(Clone, Copy, Debug)]
+struct Heard {
+    place: Duration,
+    at: Instant,
+    /// How fast it goes from there. 0 while it's paused or waits for the file.
+    speed: f32,
+    /// The session's, which is another one after a jump.
+    generation: u64,
 }
 
 impl ActiveAudio {
@@ -70,11 +81,40 @@ impl ActiveAudio {
     /// Where it is right now. The player only says so a few times a second, which is too coarse for
     /// what moves with the music.
     pub(super) fn place_now(&self, now: Instant) -> Duration {
-        let Some((place, at, speed)) = self.heard.filter(|_| self.knob.is_none()) else {
+        let valid = |h: &Heard| self.knob.is_none() && h.generation == self.session.generation();
+        let Some(heard) = self.heard.filter(valid) else {
             return self.position();
         };
-        let since = now.saturating_duration_since(at).min(FRESH);
-        place + since.mul_f32(speed)
+        let since = now.saturating_duration_since(heard.at).min(FRESH);
+        heard.place + since.mul_f32(heard.speed)
+    }
+
+    /// Whether it should be moving, but isn't as far as is known. The player will say so any moment.
+    fn is_starting(&self) -> bool {
+        let stands = self.heard.is_none_or(|h| h.speed == 0.0);
+        stands && self.session.intent() == Intent::Play
+    }
+
+    /// The player says that it's at `place`, and goes on from there at `speed`.
+    fn hear(&mut self, place: Duration, speed: f32, now: Instant) {
+        /// Its reports waver by a little. Notes shouldn't go back for that, nor move at all for it while
+        /// it's paused.
+        const WAVERS: Duration = Duration::from_millis(60);
+        let generation = self.session.generation();
+        let before = self.heard.filter(|h| h.generation == generation);
+        let before = before.map(|_| self.place_now(now));
+        let near = before.filter(|b| b.abs_diff(place) < WAVERS);
+        let place = match near {
+            Some(before) if speed == 0.0 => before,
+            Some(before) => before.max(place),
+            None => place,
+        };
+        self.heard = Some(Heard {
+            place,
+            at: now,
+            speed,
+            generation,
+        });
     }
 
     /// What the bar shows.
@@ -132,6 +172,10 @@ impl AppCore {
             State::Ended | State::Failed(_) => a.session.replay(now),
             State::Stopped => return self.start_audio(item),
             _ => {
+                // Paused, it stops right here, before the player says so.
+                if a.heard.is_some() {
+                    a.hear(a.place_now(self.now), 0.0, self.now);
+                }
                 a.session.toggle(now);
                 self.arm_video_line_flash(); // as for a video
             }
@@ -334,20 +378,28 @@ impl AppCore {
         };
         let old = self.effects.iter().any(old);
         let id = sample.session_id;
-        let steady = sample.state == AudioClockState::Playing && !old;
-        a.heard = steady.then(|| {
-            let speed = sample.speed.unwrap_or(speed);
-            // Its reports waver by a little. Notes shouldn't go back for that.
-            let before = a.place_now(self.now);
-            let back = before.saturating_sub(sample.position);
-            let wavers = a.heard.is_some() && back < Duration::from_millis(60);
-            let place = if wavers {
-                before.max(sample.position)
-            } else {
-                sample.position
-            };
-            (place, self.now, speed)
-        });
+        let landed = a.session.state() != &State::Seeking
+            || sample.position.abs_diff(a.session.position()) <= LANDED;
+        let plays = a.session.intent() == Intent::Play;
+        match sample.state {
+            _ if old || !landed => {}
+            // From before the pause.
+            AudioClockState::Playing if !plays => {}
+            AudioClockState::Playing => {
+                // It has been told to, but nothing is heard yet.
+                let waits = a.is_starting() && sample.position == a.session.position();
+                let speed = if waits {
+                    0.0
+                } else {
+                    sample.speed.unwrap_or(speed)
+                };
+                a.hear(sample.position, speed, self.now);
+            }
+            AudioClockState::Paused | AudioClockState::Buffering => {
+                a.hear(sample.position, 0.0, self.now);
+            }
+            _ => a.heard = None,
+        }
         let s = &mut a.session;
         let before = s.state().clone();
         match sample.state {
@@ -559,6 +611,7 @@ impl AppCore {
         let a = self.audio_play.as_ref().filter(|a| !a.parked)?;
         match a.session.state() {
             State::Opening | State::Seeking => Some(now + Duration::from_millis(20)),
+            s if s.is_live() && a.is_starting() => Some(now + Duration::from_millis(20)),
             s if s.is_live() => Some(now + a.step(self.playback_speed())),
             _ => None,
         }
@@ -1115,6 +1168,7 @@ pub(super) mod tests {
             title: "Song".into(),
             artist: String::new(),
             rows: vec![],
+            opening: None,
         };
         core.current = Some(crate::meta::PhotoMeta {
             song: Some(card.into()),

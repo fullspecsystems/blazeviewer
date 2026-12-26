@@ -65,6 +65,13 @@ impl<'a> SongFile<'a> {
         self.source.sibling_bytes(self.item, name).ok()
     }
 
+    pub fn is_module(&self) -> bool {
+        matches!(
+            crate::video::item_kind(self.source, self.item),
+            crate::video::LibraryItemKind::Audio(crate::audio::AudioContainer::Module)
+        )
+    }
+
     /// Whether it's on a disk of this computer. Asks the system, so only on a worker.
     pub fn is_local(&self) -> bool {
         let file = self.path().or(self.source.container());

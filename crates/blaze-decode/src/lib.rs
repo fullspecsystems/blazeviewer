@@ -485,6 +485,8 @@ pub struct SongCard {
     pub artist: String,
     /// "Album" and "Night Drive".
     pub rows: Vec<(&'static str, String)>,
+    /// A tracker module's first notes, which are shown with it (task #294).
+    pub opening: Option<std::sync::Arc<blaze_modules::Opening>>,
 }
 
 /// A decoded image in CPU memory, ready to upload to a GPU texture.

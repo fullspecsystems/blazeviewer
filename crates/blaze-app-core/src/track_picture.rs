@@ -63,10 +63,12 @@ pub fn on_screen(
         }
         tags = found;
     }
-    // Neighbours are read in advance, and none of them is worth unpacking an archive's entry.
-    let facts = song
-        .path()
-        .and_then(|_| track_details::facts(song, codec, Some(cancel)));
+    // Neighbours are read in advance, and none of them is worth unpacking an archive's entry. But a module
+    // is small, and its layout goes by what's in it.
+    const SMALL: u64 = 16 << 20;
+    let read = song.path().is_some() || song.is_module() && size <= SMALL;
+    let facts = read.then(|| track_details::facts(song, codec, Some(cancel)));
+    let facts = facts.flatten();
     if cancel.load(Ordering::Relaxed) {
         return Err(cancelled());
     }

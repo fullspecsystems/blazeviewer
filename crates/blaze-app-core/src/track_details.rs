@@ -176,6 +176,7 @@ pub fn card(tags: &Tags, name: &str, size: u64, facts: &AudioFacts) -> SongCard 
         title: text(Field::Title).unwrap_or_else(|| one_line(stem)),
         artist: text(Field::Artist).unwrap_or_default(),
         rows,
+        opening: facts.module.as_ref().map(|m| m.opening.clone()),
     }
 }
 

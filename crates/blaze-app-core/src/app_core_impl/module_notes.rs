@@ -11,11 +11,7 @@ const MARGIN: f32 = 18.0;
 
 impl AppCore {
     pub(super) fn open_module_notes(&self, item: usize) -> Notes {
-        let module = matches!(
-            crate::video::item_kind(self.source.as_ref(), item),
-            crate::video::LibraryItemKind::Audio(crate::audio::AudioContainer::Module)
-        );
-        if !module {
+        if !SongFile::new(self.source.as_ref(), item).is_module() {
             return Notes::none();
         }
         let source = self.source.clone();
@@ -40,15 +36,21 @@ impl AppCore {
         Some((width, room, height - top + MARGIN))
     }
 
-    /// The notes of the module on screen take the place of the big card, from the first row on, whether it
-    /// plays or waits. So nothing moves when it starts or ends. The shells look for a change by
-    /// themselves, thirty times a second while it plays.
+    /// The notes of the module on screen take the place of the big card, from the first moment, whether it
+    /// plays, waits or goes by. So nothing moves when they've been read, when it starts or when it ends. The
+    /// shells look for a change by themselves, thirty times a second while it plays.
     pub(super) fn tick_module_notes(&mut self, now: Instant) -> Option<Instant> {
+        let room = self.notes_room().filter(|_| self.song_card().is_some());
+        let opening = self.song_card().and_then(|c| c.opening.clone());
+        let left = |i| self.video_resume.contains_key(&i);
+        let left_partway = self.displayed_item.is_some_and(left);
+        let of = opening.zip(room.map(|(width, height, _)| (width, height)));
+        self.module_beginning.show(of, left_partway);
         let works = |a: &audio_play::ActiveAudio| {
             !matches!(a.session.state(), crate::audio_session::State::Failed(_))
         };
-        let engaged = self.audio_here().is_some_and(works) && self.song_card().is_some();
-        let room = self.notes_room().filter(|_| engaged);
+        let engaged = room.is_some() && self.audio_here().is_some_and(works);
+        let room = room.filter(|_| engaged);
         let playing = self.audio_playing();
         let a = self.audio_play.as_mut()?;
         match room {
@@ -66,7 +68,8 @@ impl AppCore {
 
     /// The rows around the one that's heard.
     pub fn module_notes(&self) -> Option<&Shown> {
-        self.audio_here()?.notes.shown()
+        let read = self.audio_here().and_then(|a| a.notes.shown());
+        read.or_else(|| self.module_beginning.shown())
     }
 
     /// How loud each channel that's shown is, from 0 to 1.
@@ -166,14 +169,8 @@ mod tests {
         };
         clock(&mut core, AudioClockState::Paused, 0.0);
         clock(&mut core, AudioClockState::Playing, 2.0);
-        for _ in 0..500 {
-            let wake = core.tick_module_notes(core.now);
-            assert_eq!(wake, Some(core.now + STEP));
-            if core.module_notes().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        read(&mut core);
+        assert_eq!(core.tick_module_notes(core.now), Some(core.now + STEP));
         let shown = core.module_notes().unwrap();
         let middle = &shown.rows[shown.rows.len() / 2];
         assert_eq!(middle.number, Some(16), "two seconds in");
@@ -199,7 +196,7 @@ mod tests {
         clock(&mut core, AudioClockState::Ended, 7.68);
         assert_eq!(core.tick_module_notes(core.now), None);
         assert!(core.module_notes().is_some());
-        // It can't be played: that's for the card to say.
+        // It can't be played. A message says so, and nothing else changes.
         core.toggle_play_pause();
         let id = core.audio_bar().unwrap().session;
         core.video_audio_clock(AudioClockSample {
@@ -211,7 +208,7 @@ mod tests {
             speed: None,
         });
         core.tick_module_notes(core.now);
-        assert!(core.module_notes().is_none() && core.song_card().is_some());
+        assert_eq!(core.module_notes_frame().unwrap(), frame);
     }
 
     /// The player of a five-minute song says where it is four times a second. A row lasts less than half
@@ -222,13 +219,7 @@ mod tests {
         let start = core.now;
         let now = core.now;
         core.tick_parked(now, false);
-        for _ in 0..500 {
-            core.tick_module_notes(core.now);
-            if core.module_notes().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        read(&mut core);
         let row = |core: &AppCore| {
             let rows = &core.module_notes().unwrap().rows;
             rows[rows.len() / 2].number.unwrap()
@@ -267,5 +258,227 @@ mod tests {
         assert!(seen.len() > 40, "{seen:?}");
         let next = |w: &[usize]| w[1] == w[0] + 1 || w[1] == 0;
         assert!(seen.windows(2).all(next), "{seen:?}");
+    }
+
+    /// Wait for its notes.
+    fn read(core: &mut AppCore) {
+        for _ in 0..500 {
+            core.tick_module_notes(core.now);
+            if core.audio_here().unwrap().notes.shown().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("they never came");
+    }
+
+    /// The owner, 2026-12-25: "I don't like how the tracker music first shows a card, then shows a different
+    /// smaller card on a different part of the screen after it loads."
+    #[test]
+    fn the_layout_stands_from_the_first_moment() {
+        let (mut core, _on, _dir) = module_core();
+        let look = |core: &AppCore| {
+            let shown = core.module_notes().unwrap();
+            let what = (shown.layout, shown.channels.clone(), shown.rows.clone());
+            let lines = core.module_card_lines();
+            (what, core.module_notes_frame().unwrap(), lines, shown.key)
+        };
+        // Nothing has been opened for it: it may only be going by.
+        assert_eq!(core.tick_module_notes(core.now), None);
+        assert!(core.audio_here().is_none());
+        let first = look(&core);
+        let middle = &first.0 .2[first.0 .2.len() / 2];
+        assert!(middle.number == Some(0) && middle.text.contains(" 01"));
+        core.tick_module_notes(core.now);
+        assert_eq!(look(&core).3, first.3, "drawn once");
+
+        core.tick_parked(core.now, false);
+        assert_eq!(look(&core), first);
+        read(&mut core);
+        let read = look(&core);
+        assert!(read.0 == first.0 && read.1 == first.1 && read.2 == first.2);
+        assert_ne!(read.3, first.3);
+        // In another size it's another layout, at once.
+        core.fit = Some(FitBox {
+            max_width: 1000,
+            max_height: 1100,
+        });
+        core.viewport.width = 1000;
+        core.tick_module_notes(core.now);
+        assert!(core.module_notes().is_none_or(|n| n.layout != first.0 .0));
+        // It goes with the module.
+        core.current = None;
+        core.tick_module_notes(core.now);
+        assert!(core.module_notes().is_none());
+    }
+
+    /// Its card comes with them out of an archive, too. And notes that can't be read are given up.
+    #[test]
+    fn wherever_it_is() {
+        use std::io::Write;
+        let (mut core, _on, dir) = module_core();
+        let path = dir.path().join("songs.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("greetings.mod", options).unwrap();
+        zip.write_all(&blaze_modules::greetings()).unwrap();
+        zip.finish().unwrap();
+        let known = crate::scan::is_supported_archive_entry;
+        let source = blaze_source::ZipSource::open(path, None, known).unwrap();
+        let song = SongFile::new(&source, 0);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let picture = crate::track_picture::on_screen(song, "Module", None, &cancel).unwrap();
+        let opening = picture.song.as_ref().unwrap().opening.as_ref().unwrap();
+        assert_eq!((opening.used.clone(), opening.rows.len()), (vec![0], 21));
+
+        std::fs::write(dir.path().join("mod.city lights"), b"no module").unwrap();
+        core.tick_parked(core.now, false);
+        for _ in 0..500 {
+            if core.tick_module_notes(core.now).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            core.tick_module_notes(core.now),
+            None,
+            "it doesn't wait for ever"
+        );
+        assert!(
+            core.module_notes().is_some(),
+            "what the card came with stays"
+        );
+    }
+
+    /// The greetings, playing. A row takes 120 ms.
+    struct Player {
+        core: AppCore,
+        _on: crate::audio::Forced,
+        _dir: tempfile::TempDir,
+        start: Instant,
+    }
+
+    impl Player {
+        fn new() -> Player {
+            let (mut core, _on, _dir) = module_core();
+            let start = core.now;
+            core.tick_parked(start, false);
+            read(&mut core);
+            core.toggle_play_pause();
+            core.effects.clear(); // the player has heard of it
+            let mut player = Player {
+                core,
+                _on,
+                _dir,
+                start,
+            };
+            player.says(AudioClockState::Paused, 0);
+            player.says(AudioClockState::Playing, 0);
+            player
+        }
+
+        fn says(&mut self, state: AudioClockState, at: u64) {
+            let session_id = self.core.audio_bar().unwrap().session;
+            self.core.video_audio_clock(AudioClockSample {
+                session_id,
+                state,
+                position: Duration::from_millis(at),
+                sampled_at_monotonic: Duration::ZERO,
+                output_latency: None,
+                speed: Some(1.0),
+            });
+        }
+
+        /// The row that's shown, so many milliseconds after the start.
+        fn row(&mut self, at: u64) -> usize {
+            self.core.now = self.start + Duration::from_millis(at);
+            self.core.tick_module_notes(self.core.now);
+            let rows = &self.core.module_notes().unwrap().rows;
+            rows[rows.len() / 2].number.unwrap()
+        }
+    }
+
+    /// The owner, 2026-12-25: "The note scrolling takes half a second or so to stop when you hit pause".
+    #[test]
+    fn they_stop_with_the_music() {
+        let mut p = Player::new();
+        p.row(2000);
+        p.says(AudioClockState::Playing, 2000);
+        assert_eq!(p.row(2150), 17);
+        p.core.toggle_play_pause();
+        p.core.effects.clear();
+        for at in [2160, 2190, 2300, 2500] {
+            assert_eq!(p.row(at), 17, "{at}");
+        }
+        // The player got a little further, into the next row. That's no reason to move, now or later.
+        p.says(AudioClockState::Paused, 2165);
+        assert_eq!((p.row(2510), p.row(9000)), (17, 17));
+        p.core.toggle_play_pause();
+        p.core.effects.clear();
+        assert_eq!(p.row(9010), 17, "nothing has been heard yet");
+        p.says(AudioClockState::Playing, 2170);
+        assert_eq!((p.row(9010), p.row(9130)), (18, 19));
+        // A report from before the pause that comes after it.
+        p.core.toggle_play_pause();
+        p.core.effects.clear();
+        p.says(AudioClockState::Playing, 2280);
+        assert_eq!((p.row(9200), p.row(9500)), (19, 19));
+    }
+
+    /// A player says that it plays before anything is heard. So it's asked often until it has moved, and
+    /// the notes wait for that.
+    #[test]
+    fn they_start_with_the_music() {
+        let mut p = Player::new();
+        let wakes = |p: &Player| p.core.audio_wake(p.core.now).unwrap() - p.core.now;
+        let often = Duration::from_millis(20);
+        let long = p.core.audio_play.as_mut().unwrap();
+        long.session.set_duration(Some(Duration::from_secs(600)));
+        assert_eq!((p.row(110), p.row(130)), (0, 0));
+        assert_eq!(wakes(&p), often);
+        p.says(AudioClockState::Playing, 5);
+        assert_eq!((p.row(130), p.row(250)), (0, 1));
+        assert_eq!(wakes(&p), Duration::from_millis(250));
+
+        p.core.toggle_play_pause();
+        p.says(AudioClockState::Paused, 125);
+        assert_eq!(
+            wakes(&p),
+            Duration::from_millis(250),
+            "it isn't going anywhere"
+        );
+        p.core.toggle_play_pause();
+        p.core.effects.clear();
+        assert_eq!(wakes(&p), often);
+        for at in [1000, 1020, 1200] {
+            p.says(AudioClockState::Playing, 125);
+            assert_eq!((p.row(at), wakes(&p)), (1, often), "{at}");
+        }
+        p.says(AudioClockState::Playing, 130);
+        assert_eq!((p.row(1200), p.row(1320)), (1, 2));
+    }
+
+    #[test]
+    fn they_go_along_with_a_jump() {
+        let mut p = Player::new();
+        p.row(500);
+        p.says(AudioClockState::Playing, 500);
+        assert_eq!(p.row(610), 5);
+        p.core.audio_go_to(0, Duration::from_millis(3000));
+        assert_eq!(
+            (p.row(620), p.row(700)),
+            (25, 25),
+            "right there, and waiting"
+        );
+        // It has been told, but this is still from before.
+        p.core.effects.clear();
+        p.says(AudioClockState::Playing, 720);
+        assert_eq!((p.row(720), p.row(800)), (25, 25));
+        p.says(AudioClockState::Playing, 3000);
+        p.says(AudioClockState::Playing, 3005);
+        assert_eq!((p.row(800), p.row(930)), (25, 26));
+        // Waiting for the file, it stays where the music stopped.
+        p.says(AudioClockState::Buffering, 3130);
+        assert_eq!((p.row(940), p.row(1300)), (26, 26));
     }
 }

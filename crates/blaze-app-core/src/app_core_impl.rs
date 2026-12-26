@@ -75,7 +75,7 @@ mod waveform;
 pub use waveform::WaveformFrame;
 
 #[cfg(all(test, feature = "ffprobe"))]
-mod song_archive_tests;
+pub(crate) mod song_archive_tests;
 #[cfg(test)]
 mod test_support;
 
@@ -423,6 +423,7 @@ impl AppCore {
             waveform: Default::default(),
             chapter_art: Default::default(),
             waveform_drawn: None,
+            module_beginning: Default::default(),
             vector_detail: Default::default(),
             scad_watch: Default::default(),
             library: None,

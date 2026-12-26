@@ -1555,3 +1555,21 @@ option and not the default, together with a None "for a decluttered view".
   cover or card keeps its size and is in the middle above the bar (`Room::SONG_ALONE`), and a module's notes go down to the bar.
 - **Mac:** done, seen on macOS 15 in dark and light. **Owed:** the colours in egui (Ember). Until then a colored waveform is drawn
   like the plain one there.
+
+### Rowan · 2026-12-25 · modules: one layout, notes that stop and start with the music, no wait on a share (#294)
+
+JD tried bf43fbfb on the MacBook Air (built by Giz). "The display and notes feel way better than before, yes." Three things were
+left, and Giz found the cause of each. All in shared code, so it's the same in egui.
+
+- **One layout from the first moment.** JD: "I don't like how the tracker music first shows a card, then shows a different
+  smaller card on a different part of the screen after it loads." A module's facts bring its `Opening` along: the channels with
+  something in them and the first 21 rows. `SongCard::opening` carries it, and `module_notes::Beginning` makes the usual layout
+  of it until the notes have been read. It's there while modules go by, too, and stays when a file can't be played. The big card
+  is only for a window without room for notes, a module that can't be read, and one over 16 MB in an archive.
+- **Pause, Play and jumps.** The place was carried on for up to 0.4 s after the last report, whatever happened. Now it stops with
+  the key press (`ActiveAudio::hear`), a late report within 60 ms doesn't move it, and a report from before a pause or a jump is
+  ignored. After Play the player is asked every 20 ms until it has moved, so the notes start with the sound.
+- **The waveform on a share.** `waveform::Pace`: a module is read at once, as its notes read the whole file anyway. A song out of
+  an archive is in memory, so it waits for Play but isn't slowed down. Only a file that's still read over the network keeps to 20
+  times its speed. JD's slow ones were on the network. **Owed:** JD tries that share again.
+- The notes' reader was asked 30 times a second for ever when it couldn't read a module. It gives up now.

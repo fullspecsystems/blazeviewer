@@ -4,7 +4,11 @@
 //! The song that's heard is decoded ahead and somewhere else. So this has a player of its own, which
 //! comes along silently to wherever the song is. That takes a fraction of a millisecond each time.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+
+use blaze_modules::Opening;
 
 /// In points, as in the approved mockup. The shells draw to these.
 pub const ROW: f32 = 21.0;
@@ -95,6 +99,85 @@ pub struct Row {
     pub text: String,
 }
 
+fn next_key() -> u64 {
+    static KEY: AtomicU64 = AtomicU64::new(1);
+    KEY.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Those around `middle`. The first of `lines` is number `first`.
+fn rows(lines: &[Vec<String>], first: usize, middle: usize, layout: Layout) -> Vec<Row> {
+    let above = layout.rows / 2;
+    let row = |i: usize| {
+        let number = (middle + i).checked_sub(above)?;
+        let cells = lines.get(number.checked_sub(first)?)?;
+        Some(Row {
+            number: Some(number),
+            text: line(&cells[..layout.channels], layout),
+        })
+    };
+    (0..layout.rows)
+        .map(|i| row(i).unwrap_or_default())
+        .collect()
+}
+
+fn line(cells: &[String], layout: Layout) -> String {
+    let mut text = String::new();
+    for (i, cell) in cells.iter().enumerate() {
+        if i > 0 {
+            text.extend(std::iter::repeat_n(' ', layout.gap));
+        }
+        let full = if cell.is_empty() {
+            "... .. .. ..."
+        } else {
+            cell
+        };
+        let letters = full.chars().chain(std::iter::repeat(' '));
+        text.extend(letters.take(layout.cell));
+    }
+    text
+}
+
+/// The first rows of the module on screen, which came with its card. They're there until its notes have
+/// been read, in the same place, so nothing moves. While modules are going by, they're all there is.
+#[derive(Debug, Default)]
+pub struct Beginning {
+    of: Option<(Arc<Opening>, Layout, bool)>,
+    shown: Option<Shown>,
+}
+
+impl Beginning {
+    /// `room` is the width and the height above the waveform. A song that was left partway has other rows
+    /// than its first ones, so they're `blank` until they're known.
+    pub fn show(&mut self, of: Option<(Arc<Opening>, (f32, f32))>, blank: bool) {
+        let of = of.and_then(|(opening, (width, height))| {
+            let layout = Layout::new(width, height, opening.used.len())?;
+            Some((opening, layout, blank))
+        });
+        if of == self.of {
+            return;
+        }
+        self.shown = of.as_ref().map(|(opening, layout, blank)| {
+            let lines = if *blank { &[][..] } else { &opening.rows };
+            Shown {
+                layout: *layout,
+                channels: names(&opening.used[..layout.channels]),
+                rows: rows(lines, opening.first, opening.first, *layout),
+                key: next_key(),
+            }
+        });
+        self.of = of;
+    }
+
+    pub fn shown(&self) -> Option<&Shown> {
+        self.shown.as_ref()
+    }
+}
+
+/// Musicians count from 1.
+fn names(used: &[usize]) -> Vec<usize> {
+    used.iter().map(|c| c + 1).collect()
+}
+
 /// Where a shell draws them, in the middle, in points above the window's bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NotesFrame {
@@ -111,7 +194,7 @@ pub use player::Notes;
 mod player {
     use super::*;
     use blaze_modules::{Module, Place};
-    use std::sync::mpsc::Receiver;
+    use std::sync::mpsc::{Receiver, TryRecvError};
 
     /// One song's notes. Dropping it ends all of it.
     #[derive(Default)]
@@ -120,7 +203,6 @@ mod player {
         score: Option<Score>,
         shown: Option<Shown>,
         levels: Vec<f32>,
-        changes: u64,
     }
 
     struct Score {
@@ -168,9 +250,11 @@ mod player {
         /// Come to where the song is. `width` and `height` are the room above the waveform. Whether
         /// there's something else to draw.
         pub fn follow(&mut self, at: Duration, width: f32, height: f32) -> bool {
-            if let Some(score) = self.opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
-                self.score = Some(score);
-                self.opening = None;
+            match self.opening.as_ref().map(Receiver::try_recv) {
+                Some(Ok(score)) => (self.score, self.opening) = (Some(score), None),
+                // It can't be read.
+                Some(Err(TryRecvError::Disconnected)) => self.opening = None,
+                Some(Err(TryRecvError::Empty)) | None => {}
             }
             let Some(score) = self.score.as_mut() else {
                 return false;
@@ -187,12 +271,11 @@ mod player {
             let place = score.module.place();
             if score.place != Some((place, layout)) || self.shown.is_none() {
                 score.place = Some((place, layout));
-                self.changes += 1;
                 self.shown = Some(Shown {
                     layout,
-                    channels: used.iter().map(|c| c + 1).collect(),
+                    channels: names(used),
                     rows: score.rows(place, layout),
-                    key: self.changes,
+                    key: next_key(),
                 });
                 return true;
             }
@@ -234,36 +317,8 @@ mod player {
                 self.pattern = Some((pattern, (0..count).map(row).collect()));
             }
             let lines = self.pattern.as_ref().map_or(&[][..], |p| &p.1[..]);
-            let first = place.row as i64 - (layout.rows / 2) as i64;
-            let row = |i: usize| {
-                let number = usize::try_from(first + i as i64).ok();
-                let Some((number, cells)) = number.and_then(|n| Some((n, lines.get(n)?))) else {
-                    return Row::default();
-                };
-                Row {
-                    number: Some(number),
-                    text: line(&cells[..layout.channels], layout),
-                }
-            };
-            (0..layout.rows).map(row).collect()
+            rows(lines, 0, place.row, layout)
         }
-    }
-
-    fn line(cells: &[String], layout: Layout) -> String {
-        let mut text = String::new();
-        for (i, cell) in cells.iter().enumerate() {
-            if i > 0 {
-                text.extend(std::iter::repeat_n(' ', layout.gap));
-            }
-            let full = if cell.is_empty() {
-                "... .. .. ..."
-            } else {
-                cell
-            };
-            let letters = full.chars().chain(std::iter::repeat(' '));
-            text.extend(letters.take(layout.cell));
-        }
-        text
     }
 }
 
