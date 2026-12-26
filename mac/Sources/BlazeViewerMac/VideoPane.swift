@@ -84,7 +84,7 @@ struct VideoPane: View {
                 }
             }
 
-            Section("Appearance") {
+            Section("Subtitle Appearance") {
                 // Full width and short, per the owner. It shows the BOTTOM of a virtual
                 // 16:9 frame — see `render_preview` for why that is not just a squash.
                 SubtitlePreview(model: model, draft: draft)

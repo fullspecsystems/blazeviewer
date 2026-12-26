@@ -782,6 +782,11 @@ impl AppCore {
                 .is_some_and(|i| self.is_live_photo(i) || self.library_live_photo(i))
     }
 
+    /// Whether the current photo is in the Shared Library of Apple's Photos, which has a mark there.
+    pub fn info_line_is_shared(&self) -> bool {
+        self.current.is_some() && self.displayed_item.is_some_and(|i| self.library_shared(i))
+    }
+
     /// Whether the current photo is an animated image (GIF / APNG / animated WebP / AVIF / …) —
     /// the native shell shows a motion mark by the codec. Distinct from a Live Photo, which has
     /// its own mark (`info_line_is_live`).

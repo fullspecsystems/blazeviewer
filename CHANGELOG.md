@@ -41,11 +41,14 @@ with any pre-release suffix carried only by the tag.
 - **Play a folder of music.** Turn on Playback > Play Folder, and when a song or recording has played to its end,
   the next one in the folder starts, passing over photos and videos, and stopping at the end of the folder. Each
   song starts at normal speed, and a long recording where you left it. Blaze remembers the setting. For now
-  there's a moment of silence between songs.
+  there's a moment of silence between songs. The next and previous buttons and keys go from song to song and keep
+  the music playing, and so does clicking another song in Thumbnails.
 - **Quick Look for music on Mac.** Select a song in Finder and press Space to hear it, for the kinds that macOS
   can't play itself: tracker modules such as MOD, XM, IT and S3M, and Monkey's Audio, WavPack, Musepack, TTA, TAK,
   Shorten, DSD, DTS, TrueHD, GSM, VOC and Matroska audio. Modules show their notes and the names of their samples,
   and other songs their cover, artist and album. Click the waveform to go somewhere else.
+- **See which photos are shared, on Mac.** A photo in the Shared Library of Apple Photos has a mark with two people in
+  the info line, and Details says so.
 - On Windows, music and films keep playing when the sound moves to another output: unplug your headphones or
   plug in new ones, and they go on from where you were, at the same speed and volume. Paused, they stay
   paused.
@@ -55,7 +58,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
-- Settings > Video is called Settings > Playback now, since it's for music as well.
+- Settings > Video is called Settings > Playback now, since it's for music as well. The font, size and colors
+  of subtitles are under Subtitle Appearance there.
 
 ### Fixed
 

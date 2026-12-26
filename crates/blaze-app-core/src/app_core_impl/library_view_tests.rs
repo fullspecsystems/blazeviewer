@@ -51,6 +51,9 @@ pub(in crate::app_core_impl) struct Fake {
     in_order: std::sync::atomic::AtomicBool,
     /// The second and third photo have changed places.
     swapped: std::sync::atomic::AtomicBool,
+    /// The second photo is in the Shared Library, and how often it was asked about one.
+    shared: std::sync::atomic::AtomicBool,
+    shared_asked: std::sync::atomic::AtomicUsize,
     /// Someone has put the second photo's time right (1), and then its place (2).
     corrected: std::sync::atomic::AtomicUsize,
 }
@@ -172,6 +175,11 @@ impl PhotoLibrary for Fake {
             2 => (41.9028, 12.4964),
             _ => (49.3017, -123.1417),
         })
+    }
+
+    fn is_shared(&self, id: &str) -> bool {
+        self.shared_asked.fetch_add(1, Ordering::Relaxed);
+        id == "b" && self.shared.load(Ordering::Relaxed)
     }
 
     fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
@@ -1491,6 +1499,36 @@ fn the_info_line_and_details_say_where_a_photo_was_taken() {
     r.core.settings.info_show_filename = false;
     let line = r.core.info_line_content().unwrap();
     assert!(!line.contains("Vancouver"), "{line}");
+}
+
+/// The owner, 2026-12-25: a way to see that a photo is shared, in the info line and in Details.
+#[test]
+fn a_photo_in_the_shared_library_says_so() {
+    let mut r = opened();
+    let row = |r: &Rig| {
+        let rows = r.core.exif_rows();
+        rows.into_iter().find_map(|row| match row {
+            DetailRow::Pair { label, value } if label == "Library" => Some(value),
+            _ => None,
+        })
+    };
+    r.fake.shared.store(true, Ordering::Relaxed);
+    assert!(
+        !r.core.info_line_is_shared() && row(&r).is_none(),
+        "its neighbor is"
+    );
+    r.forward();
+    assert!(r.core.info_line_is_shared());
+    assert_eq!(row(&r).as_deref(), Some("Shared"));
+    // The window asks several times a second, and Photos only once.
+    let asked = r.fake.shared_asked.load(Ordering::Relaxed);
+    (0..100).for_each(|_| assert!(r.core.info_line_is_shared()));
+    assert_eq!(r.fake.shared_asked.load(Ordering::Relaxed), asked);
+    // Moved to the person's own library, and read again.
+    r.fake.shared.store(false, Ordering::Relaxed);
+    r.core.dispatch_action(Action::Refresh);
+    r.settle();
+    assert!(!r.core.info_line_is_shared() && row(&r).is_none());
 }
 
 #[test]

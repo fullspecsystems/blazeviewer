@@ -353,8 +353,11 @@ impl AppCore {
     /// Change photos with `action`, and keep going while `key` is held: what a navigation key
     /// does, and what ← and → do on a photo that fits (`arrows.rs`).
     pub(super) fn nav_start(&mut self, key: BlazeKey, action: Action) {
-        self.held.insert(key, action);
-        self.hold_start = Some(self.now);
+        // With a folder's music on, a key held down is still one song.
+        if !self.folder_plays() {
+            self.held.insert(key, action);
+            self.hold_start = Some(self.now);
+        }
         let Some(nav) = nav_of(action) else {
             return;
         };
@@ -397,6 +400,7 @@ impl AppCore {
                     .as_ref()
                     .is_some_and(|v| v.item() == i && v.is_live_photo())
         });
+        let plays_on = how == Step::Press && self.folder_plays();
         // Navigating away from an animated image stops playback and reverts to the
         // still (the frames are RAM-only — privacy #2). A no-op on a still.
         self.stop_playback();
@@ -410,12 +414,16 @@ impl AppCore {
         if how == Step::Slideshow {
             self.pass_over_songs(nav, at);
         }
+        let plays_on = plays_on && self.go_on_to_a_song(nav, at);
         let up = self.join_new(Some((nav, at))) || self.close_gaps(nav);
         self.say_went_round(nav, from, how);
         if up {
             return;
         }
         self.follow_playlist();
+        if plays_on {
+            self.play_song_here();
+        }
         if motion_shown.is_some() && self.playlist.current() == motion_shown {
             self.reland_current_still();
         }

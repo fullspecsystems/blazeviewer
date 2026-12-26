@@ -177,6 +177,26 @@ impl AppCore {
         spot.as_ref()?.1.clone()
     }
 
+    /// Whether a library's photo is in its shared part (task #302).
+    pub(super) fn library_shared(&self, item: usize) -> bool {
+        let Some((known, view)) = self
+            .source
+            .library_item(item)
+            .zip(self.library_view.as_ref())
+        else {
+            return false;
+        };
+        let mut shared = view.shared.borrow_mut();
+        match shared.as_ref() {
+            Some((of, yes)) if *of == known.id => *yes,
+            _ => {
+                let yes = view.library.is_shared(&known.id);
+                *shared = Some((known.id.clone(), yes));
+                yes
+            }
+        }
+    }
+
     /// What the library itself says about the photo, for Details. Nothing here needs its file.
     pub(super) fn library_rows(&self, item: usize) -> Vec<DetailRow> {
         let Some(known) = self.source.library_item(item) else {
@@ -199,6 +219,9 @@ impl AppCore {
         let taken = self.library_date_in_full(item);
         rows.extend(taken.map(|when| pair("Taken", when)));
         rows.extend(self.library_spot(item).map(|name| pair("Place", name)));
+        if self.library_shared(item) {
+            rows.push(pair("Library", "Shared".into()));
+        }
         if let LibraryKind::Video { seconds } = known.kind {
             let length = crate::export_panel::clock_label(seconds.into());
             rows.push(pair("Length", length));

@@ -3012,6 +3012,11 @@ impl AppCoreHandle {
         self.core.info_line_is_live()
     }
 
+    /// Whether the current photo is in the Shared Library of Apple's Photos (task #302).
+    fn info_line_is_shared(&self) -> bool {
+        self.core.info_line_is_shared()
+    }
+
     /// Whether the current photo is an animated image (GIF/APNG/…) — the host shows a motion
     /// mark by the codec. Mutually exclusive with `info_line_is_live`.
     fn info_line_is_animated(&self) -> bool {
@@ -7068,6 +7073,7 @@ mod ffi {
         fn current_note_title(&self) -> String;
         fn current_file_name(&self) -> String;
         fn info_line_is_live(&self) -> bool;
+        fn info_line_is_shared(&self) -> bool;
         fn info_line_is_animated(&self) -> bool;
         fn info_line_is_video(&self) -> bool;
         fn info_line_is_audio(&self) -> bool;

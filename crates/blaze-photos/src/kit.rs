@@ -27,7 +27,7 @@ use blaze_source::library::{
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2::{available, msg_send};
+use objc2::{available, msg_send, sel};
 use objc2_app_kit::NSImage;
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGImage;
@@ -399,6 +399,25 @@ impl PhotoLibrary for PhotosLibrary {
         // SAFETY: plain property reads.
         let at = unsafe { photo.0.location()?.coordinate() };
         Some((at.latitude, at.longitude))
+    }
+
+    /// Apple has no public way to ask this. Photos' own framework has one, which told the truth on macOS
+    /// 27.2 (task #302), and a macOS without it says that nothing is shared. An app in the App Store
+    /// couldn't use it.
+    fn is_shared(&self, id: &str) -> bool {
+        let s = self.state.lock().unwrap();
+        let photo = s.assets.iter().find_map(|a| a.get(id)).cloned();
+        drop(s);
+        let Some(photo) = photo else {
+            return false;
+        };
+        // SAFETY: the first is in NSObject's protocol. The second takes nothing and returns a BOOL, and is
+        // only asked of an object that has it.
+        unsafe {
+            let known: bool =
+                msg_send![&*photo.0, respondsToSelector: sel!(participatesInLibraryScope)];
+            known && msg_send![&*photo.0, participatesInLibraryScope]
+        }
     }
 
     /// In the order Photos shows them. Takes milliseconds, but asks the system's photo service.
@@ -1078,6 +1097,21 @@ mod tests {
     use super::*;
 
     /// What the system knows about clocks. Nothing here opens a photo library.
+    /// Asked of the class, so no library is touched. A macOS without it is fine, but one where it takes or
+    /// returns something else isn't.
+    #[test]
+    fn the_question_about_sharing_has_the_form_we_use() {
+        use objc2::{encode::Encode, runtime::Bool, sel, ClassType};
+        let ask = sel!(participatesInLibraryScope);
+        if let Some(method) = PHAsset::class().instance_method(ask) {
+            assert_eq!(method.arguments_count(), 2, "itself and its name");
+            let returns = method.return_type();
+            assert_eq!(returns.to_str().unwrap(), Bool::ENCODING.to_string());
+        } else {
+            println!("this macOS doesn't have it");
+        }
+    }
+
     #[test]
     fn the_system_knows_the_clocks_of_the_world() {
         let hours = |zone, at: f64| {

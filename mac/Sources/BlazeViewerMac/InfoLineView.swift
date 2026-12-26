@@ -71,6 +71,14 @@ struct InfoLineView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            // A photo in the Shared Library of Apple Photos (task #302), like the mark Photos has for it.
+            if model.infoLineIsShared {
+                Image(systemName: "person.2.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .help("In your Shared Library")
+                    .accessibilityLabel("In your Shared Library")
+            }
             // A Live Photo shows the livephoto mark by the codec (instead of the word "Live");
             // a video shows a film mark; any other animated image (GIF/APNG/…) shows the
             // motion mark (`animationMark`).

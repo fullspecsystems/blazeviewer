@@ -52,6 +52,11 @@ pub trait PhotoLibrary: PhotoProvider {
     fn taken_at(&self, _id: &str) -> Option<(f64, f64)> {
         None
     }
+    /// Whether it's in the iCloud Shared Photo Library, for everyone who's in that, as far as the system
+    /// tells. Asked on the main thread.
+    fn is_shared(&self, _id: &str) -> bool {
+        false
+    }
     /// Call `wake`, from any thread, when [`changes`](Self::changes) has gone up. The last one
     /// given counts.
     fn watch(&self, wake: Arc<dyn Fn() + Send + Sync>);
@@ -343,6 +348,8 @@ pub struct LibraryView {
     pub(crate) favorites: HashMap<Arc<str>, bool>,
     /// The name of the spot the last photo was taken at. The window asks several times a second.
     pub(crate) spot: RefCell<Option<(Arc<str>, Option<String>)>>,
+    /// Whether the last photo is shared, likewise.
+    pub(crate) shared: RefCell<Option<(Arc<str>, bool)>>,
     /// And its date.
     pub(crate) date: RefCell<Option<Written>>,
     pub(crate) newest: Cell<Option<Newest>>,
@@ -395,6 +402,7 @@ impl LibraryView {
             going_to: None,
             up_since: None,
             spot: RefCell::default(),
+            shared: RefCell::default(),
             date: RefCell::default(),
             newest: Cell::default(),
             arrow: 0,

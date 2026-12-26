@@ -353,6 +353,11 @@ impl PhotoLibrary for PretendLibrary {
         sights.get(sum % 5).copied()
     }
 
+    /// Every third one or so.
+    fn is_shared(&self, id: &str) -> bool {
+        id.bytes().map(usize::from).sum::<usize>() % 3 == 0
+    }
+
     fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
 
     fn changes(&self) -> u64 {

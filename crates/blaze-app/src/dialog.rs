@@ -3379,7 +3379,7 @@ fn video_tab(
 
     subtitle_preview_swatch(ui, p, d, preview);
 
-    pbui::group_card(ui, p, Some("Appearance"), |ui| {
+    pbui::group_card(ui, p, Some("Subtitle Appearance"), |ui| {
         pbui::card_row(ui, p, None, "Font", Some("System uses the OS sans"), |ui| {
             // The stored value is a font *name*, so growing this shortlist into a full
             // picker later never invalidates a saved setting.
@@ -4276,6 +4276,7 @@ mod tests {
         );
         assert!(video.contains("Subtitles") && video.contains("Always show forced subtitles"));
         assert!(video.contains("Picture size"));
+        assert!(video.contains("Subtitle Appearance"));
         assert!(!video.contains("Slideshow interval"));
     }
 

@@ -170,6 +170,7 @@ impl AppCore {
         // They may have been put somewhere else in Photos.
         view.zones.borrow_mut().clear();
         *view.spot.borrow_mut() = None;
+        *view.shared.borrow_mut() = None;
         self.remember_place(&mut view);
         let at = view.places.get(&what).cloned();
         self.load_collection(view, what, at);

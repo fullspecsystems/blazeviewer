@@ -3364,8 +3364,8 @@
       {
         "id": 302,
         "title": "Apple Photos: show which photos are in the Shared Library (Mac)",
-        "description": "The owner, 2026-12-25: \"What would be more useful in general is a way to indicate that things are shared, but... I thought we couldn't tell. Even if it's in the details or an icon in the info bar.\" No message about saved rotations: \"I kinda think it's not super necessary\". Apple gives apps no public way to tell (developer forums 833093 and 798440). PHAsset has a private property, participatesInLibraryScope, seen in the framework of macOS 27.2. TO DECIDE with the owner: whether to use it. It would be asked only if it exists, so a macOS without it shows nothing. Apple may change it any time, and the App Store wouldn't take an app that uses it. TRIED 2026-12-25 on macOS 27.2.1 (Giz, with the owner): it says \"in the Shared Library\", also for a photo the owner took themselves: \"so it works\". 25 ms for a thousand photos, so ask only about the one on screen. Not known: other versions of macOS, and whether it changes at once when a photo is moved. NEXT: a row in Details and an icon in the info line, mockup first.",
-        "status": "pending",
+        "description": "The owner, 2026-12-25: \"What would be more useful in general is a way to indicate that things are shared, but... I thought we couldn't tell. Even if it's in the details or an icon in the info bar.\" No message about saved rotations: \"I kinda think it's not super necessary\". Apple gives apps no public way to tell (developer forums 833093 and 798440). PHAsset has a private property, participatesInLibraryScope, seen in the framework of macOS 27.2. TO DECIDE with the owner: whether to use it. It would be asked only if it exists, so a macOS without it shows nothing. Apple may change it any time, and the App Store wouldn't take an app that uses it. TRIED 2026-12-25 on macOS 27.2.1 (Giz, with the owner): it says \"in the Shared Library\", also for a photo the owner took themselves: \"so it works\". 25 ms for a thousand photos, so ask only about the one on screen. Not known: other versions of macOS, and whether it changes at once when a photo is moved. NEXT: a row in Details and an icon in the info line, mockup first. The owner, 2026-12-26, about the mockup: \"like 2 little circular people, and that's probably pretty similar to the Apple Photos one, so I'm OK with that\". BUILT: PhotoLibrary::is_shared, info_line_is_shared, the mark person.2.fill and the row Library: Shared. Left: the owner looks at it with their own library.",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -3374,11 +3374,11 @@
         "id": 303,
         "title": "Quick Look for the audio files macOS can't show (Mac)",
         "description": "The owner, 2026-12-25: \"What are the odds we can integrate support into quickview for the audio formats blaze supports (that the OS doesn't already support)?\" STEP 1: a page like the videos' (PreviewProvider.swift): the cover or the card, the waveform, length and tags, and for tracker modules the message. The types macOS doesn't know are listed in audio-plan.md. TO TRY for STEP 2, playing: the extension is data-based (QLIsDataBasedPreview), so a play button needs either sound attached to the page or a view of its own with a player. Whether the sandbox lets it play, and how much memory it may use, isn't known. ANSWERED 2026-12-25 on macOS 15: yes. An extension with a view of its own (no QLIsDataBasedPreview, a view controller with preparePreviewOfFile) ran AVAudioEngine and drew 30 times a second with com.apple.security.app-sandbox alone. An extension is either data-based or has a view, so audio needs a second one beside BlazeQuickLook, linked to the same core. JD wants it in the next version, modules included. Two drawings (notes, or notes and sample names) are with JD, and the experiment is in .taskmaster/local/quicklook-audio. Not known: whether it can tell the Quick Look window from Finder's preview pane, where nothing should start by itself. Only types macOS doesn't preview itself. No thumbnails: Quick Look keeps those on disk (quicklook-plan.md).",
-        "status": "in-progress",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " Built 2026-12-25: BlazeQuickLookMusic, seen on macOS 15 (starts by itself in the Quick Look window, waits in Finder's columns and gallery). Seen on macOS 27 as well, and the privacy gate passed. Owed: a network share, the owner's look. See the audio plan."
+        "details": " Built 2026-12-25: BlazeQuickLookMusic, seen on macOS 15 (starts by itself in the Quick Look window, waits in Finder's columns and gallery). Seen on macOS 27 as well, and the privacy gate passed. The owner likes it, also from a network share. See the audio plan."
       },
       {
         "id": 304,

@@ -105,7 +105,9 @@ impl AppCore {
         if item >= self.source.len() {
             return;
         }
-        if self.displayed_item != Some(item) {
+        let plays_on = self.folder_plays();
+        let moves = self.displayed_item != Some(item);
+        if moves {
             self.stop_playback();
             self.leave_the_end();
             self.playlist.jump_to(item);
@@ -151,6 +153,9 @@ impl AppCore {
         }
         if let Some(cmd) = self.thumbs.follow.jump(item) {
             self.thumbs.pending_scroll = Some(cmd);
+        }
+        if moves && plays_on {
+            self.play_song_here();
         }
         self.emit_panels_changed();
     }

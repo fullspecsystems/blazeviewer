@@ -240,6 +240,7 @@ final class CoreModel {
     private(set) var infoLineText = ""
     private(set) var infoLineCodec = ""
     private(set) var infoLineIsLive = false
+    private(set) var infoLineIsShared = false
     private(set) var infoLineIsAnimated = false
     private(set) var infoLineIsVideo = false
     private(set) var infoLineIsAudio = false
@@ -3033,6 +3034,7 @@ final class CoreModel {
             say(core.info_line_text().toString(), \.infoLineText)
             say(core.info_line_codec().toString(), \.infoLineCodec)
             say(core.info_line_is_live(), \.infoLineIsLive)
+            say(core.info_line_is_shared(), \.infoLineIsShared)
             say(core.info_line_is_animated(), \.infoLineIsAnimated)
             say(core.info_line_is_video(), \.infoLineIsVideo)
             say(core.info_line_is_audio(), \.infoLineIsAudio)

@@ -1662,4 +1662,16 @@ The first slice of Play Folder is Ember's. Moving on by hand still stops the mus
   black on Quick Look's black full screen in light mode. They also held on to their view, one for each module opened in the app.
 - **After the end** the sound is released within some seconds, so the Mac can go to sleep.
 - **Play Folder:** Playback ▸ Play Folder under Play/Pause, hidden in Apple Photos.
-- **Owed:** a file on a network share, and a look by JD.
+- **JD, on macOS 27:** "mods in quickview? Brilliant and this is such a nice implementation", and from a network share "it takes under a
+  second to start playing". A large APE or WavPack from a share hasn't been tried.
+
+### Rowan · 2026-12-26 · Moving on by hand while a folder plays; JD's answers (#179)
+
+- **JD:** "when you are playing a folder, the music should keep going like clicking the next track button on a CD player". So with Play
+  Folder on and a song playing, Next, Previous and Random go to the next **song** that way and play it (`folder_plays`,
+  `go_on_to_a_song` in `app_core_impl/play_folder.rs`), and a click on a song in Thumbnails plays that. A key held down is still one song.
+  With no other song around, a step is a step, so photos can be reached. Paused, ended, or on a photo: as before.
+- Next Folder and Previous Folder stop the music, as before.
+- **The speeds** sound good to them. 3x and 4x are hard to understand, but stay "for kind of fast forwarding". The **chapter title** under
+  the waveform is right.
+- The group of subtitle settings is called **Subtitle Appearance**, on all systems.

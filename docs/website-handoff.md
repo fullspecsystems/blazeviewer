@@ -23,6 +23,13 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Video, Audio, Shortcuts. **Every picture that shows the playback bar changes**, so wait for the audio pictures and take them
   together.
 
+**Unreleased · Rowan · Which photos are shared (Mac)**
+
+- With the Apple Photos library open, a photo in the iCloud **Shared Library** has two small people in the info line, before the Live
+  Photo mark, and Details ▸ Photo has a row **Library: Shared**. The person's own photos have neither.
+- Tried on macOS 27.2. Apple has no official way for an app to ask, so another version of macOS may show nothing.
+- Guide: Apple Photos, one sentence. A picture isn't needed.
+
 **Unreleased · Rowan · Bit rate on the audio card (all platforms)**
 
 - The card's **Format** row has the bit rate now: "MP3, 128 kbps CBR, 44.1 kHz, stereo". CBR, ABR or VBR is said for MP3, and VBR for
@@ -51,7 +58,9 @@ the published manual. Use the Git history of this file for earlier releases.
 - With it on, when a song or recording has **played to its end**, the next audio file in the folder starts and the view moves to
   it, as if Right had been pressed. Photos, videos and hidden files are passed over. After a random step (X) it follows the random
   order. It stops at the end of the folder; it doesn't start over, unlike a slideshow.
-- A seek to the very end, a failure or moving on by hand doesn't start the next one. Moving on by hand still stops the music.
+- A seek to the very end, a failure or moving on by hand doesn't start the next one. While it
+  plays, **moving on by hand keeps the music going**: Next, Previous and Random (keys, menu and the bar's buttons) go to a song, past
+  photos and videos, and a click on a song in Thumbnails plays it. A click on a photo, or moving on while it's paused, is as before.
 - Each song starts at normal speed. A long recording, a podcast or an audiobook starts where it was left.
 - A moment of silence between songs for now; songs that run into each other (gapless) come later.
 - Guide: Audio. A picture of the Playback menu changes.
@@ -69,7 +78,7 @@ the published manual. Use the Git history of this file for earlier releases.
 
 - The tab has a new name and keeps its film icon and its place. Everything that was in it is still there.
 - Its first group, which was called Playback, is **Video** now (deinterlacing, Night mode, next episode). **Show audio as** has a group
-  of its own, **Audio**. Subtitles and their appearance are as they were.
+  of its own, **Audio**. The subtitle group **Appearance** is called **Subtitle Appearance** now.
 - Every mention of "Settings ▸ Video" in the guides changes, and so do pictures that show the row of tabs. Keep the address of the
   help page or redirect it, since Blaze 0.10 and older link to it.
 
