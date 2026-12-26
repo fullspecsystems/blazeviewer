@@ -544,73 +544,92 @@ pub fn language_display(tag: &str) -> String {
     }
 }
 
-/// ISO-639-1 / -2/T / -2/B primary subtag → English display name. Covers the languages
-/// that actually show up on subtitle/audio tracks; everything else passes through
-/// [`language_display`] verbatim.
+/// The languages that actually show up on subtitle and audio tracks: their ISO 639-1, -2/T and -2/B codes, the
+/// usual one first, and the English name.
+const LANGUAGES: &[(&[&str], &str)] = &[
+    (&["en", "eng"], "English"),
+    (&["fr", "fra", "fre"], "French"),
+    (&["es", "spa"], "Spanish"),
+    (&["de", "deu", "ger"], "German"),
+    (&["it", "ita"], "Italian"),
+    (&["pt", "por"], "Portuguese"),
+    (&["nl", "nld", "dut"], "Dutch"),
+    (&["ru", "rus"], "Russian"),
+    (&["ja", "jpn"], "Japanese"),
+    (&["zh", "zho", "chi"], "Chinese"),
+    (&["ko", "kor"], "Korean"),
+    (&["ar", "ara"], "Arabic"),
+    (&["hi", "hin"], "Hindi"),
+    (&["bn", "ben"], "Bengali"),
+    (&["pa", "pan"], "Punjabi"),
+    (&["ta", "tam"], "Tamil"),
+    (&["te", "tel"], "Telugu"),
+    (&["th", "tha"], "Thai"),
+    (&["vi", "vie"], "Vietnamese"),
+    (&["id", "ind"], "Indonesian"),
+    (&["ms", "msa", "may"], "Malay"),
+    (&["tr", "tur"], "Turkish"),
+    (&["pl", "pol"], "Polish"),
+    (&["uk", "ukr"], "Ukrainian"),
+    (&["cs", "ces", "cze"], "Czech"),
+    (&["sk", "slk", "slo"], "Slovak"),
+    (&["hu", "hun"], "Hungarian"),
+    (&["ro", "ron", "rum"], "Romanian"),
+    (&["bg", "bul"], "Bulgarian"),
+    (&["el", "ell", "gre"], "Greek"),
+    (&["he", "heb"], "Hebrew"),
+    (&["fa", "fas", "per"], "Persian"),
+    (&["sv", "swe"], "Swedish"),
+    (&["no", "nor", "nb", "nob"], "Norwegian"),
+    (&["da", "dan"], "Danish"),
+    (&["fi", "fin"], "Finnish"),
+    (&["is", "isl", "ice"], "Icelandic"),
+    (&["et", "est"], "Estonian"),
+    (&["lv", "lav"], "Latvian"),
+    (&["lt", "lit"], "Lithuanian"),
+    (&["sl", "slv"], "Slovenian"),
+    (&["hr", "hrv"], "Croatian"),
+    (&["sr", "srp"], "Serbian"),
+    (&["bs", "bos"], "Bosnian"),
+    (&["mk", "mkd", "mac"], "Macedonian"),
+    (&["sq", "sqi", "alb"], "Albanian"),
+    (&["ca", "cat"], "Catalan"),
+    (&["eu", "eus", "baq"], "Basque"),
+    (&["gl", "glg"], "Galician"),
+    (&["cy", "cym", "wel"], "Welsh"),
+    (&["ga", "gle"], "Irish"),
+    (&["sw", "swa"], "Swahili"),
+    (&["af", "afr"], "Afrikaans"),
+    (&["ur", "urd"], "Urdu"),
+    (&["ml", "mal"], "Malayalam"),
+    (&["kn", "kan"], "Kannada"),
+    (&["mr", "mar"], "Marathi"),
+    (&["gu", "guj"], "Gujarati"),
+    (&["fil", "tl", "tgl"], "Filipino"),
+    (&["la", "lat"], "Latin"),
+];
+
+fn language(primary: &str) -> Option<&'static (&'static [&'static str], &'static str)> {
+    LANGUAGES.iter().find(|l| l.0.contains(&primary))
+}
+
+/// The English name. Everything that isn't in the table passes through [`language_display`] verbatim.
 fn language_name(primary: &str) -> Option<&'static str> {
-    Some(match primary {
-        "en" | "eng" => "English",
-        "fr" | "fra" | "fre" => "French",
-        "es" | "spa" => "Spanish",
-        "de" | "deu" | "ger" => "German",
-        "it" | "ita" => "Italian",
-        "pt" | "por" => "Portuguese",
-        "nl" | "nld" | "dut" => "Dutch",
-        "ru" | "rus" => "Russian",
-        "ja" | "jpn" => "Japanese",
-        "zh" | "zho" | "chi" => "Chinese",
-        "ko" | "kor" => "Korean",
-        "ar" | "ara" => "Arabic",
-        "hi" | "hin" => "Hindi",
-        "bn" | "ben" => "Bengali",
-        "pa" | "pan" => "Punjabi",
-        "ta" | "tam" => "Tamil",
-        "te" | "tel" => "Telugu",
-        "th" | "tha" => "Thai",
-        "vi" | "vie" => "Vietnamese",
-        "id" | "ind" => "Indonesian",
-        "ms" | "msa" | "may" => "Malay",
-        "tr" | "tur" => "Turkish",
-        "pl" | "pol" => "Polish",
-        "uk" | "ukr" => "Ukrainian",
-        "cs" | "ces" | "cze" => "Czech",
-        "sk" | "slk" | "slo" => "Slovak",
-        "hu" | "hun" => "Hungarian",
-        "ro" | "ron" | "rum" => "Romanian",
-        "bg" | "bul" => "Bulgarian",
-        "el" | "ell" | "gre" => "Greek",
-        "he" | "heb" => "Hebrew",
-        "fa" | "fas" | "per" => "Persian",
-        "sv" | "swe" => "Swedish",
-        "no" | "nor" | "nb" | "nob" => "Norwegian",
-        "da" | "dan" => "Danish",
-        "fi" | "fin" => "Finnish",
-        "is" | "isl" | "ice" => "Icelandic",
-        "et" | "est" => "Estonian",
-        "lv" | "lav" => "Latvian",
-        "lt" | "lit" => "Lithuanian",
-        "sl" | "slv" => "Slovenian",
-        "hr" | "hrv" => "Croatian",
-        "sr" | "srp" => "Serbian",
-        "bs" | "bos" => "Bosnian",
-        "mk" | "mkd" | "mac" => "Macedonian",
-        "sq" | "sqi" | "alb" => "Albanian",
-        "ca" | "cat" => "Catalan",
-        "eu" | "eus" | "baq" => "Basque",
-        "gl" | "glg" => "Galician",
-        "cy" | "cym" | "wel" => "Welsh",
-        "ga" | "gle" => "Irish",
-        "sw" | "swa" => "Swahili",
-        "af" | "afr" => "Afrikaans",
-        "ur" | "urd" => "Urdu",
-        "ml" | "mal" => "Malayalam",
-        "kn" | "kan" => "Kannada",
-        "mr" | "mar" => "Marathi",
-        "gu" | "guj" => "Gujarati",
-        "fil" | "tl" | "tgl" => "Filipino",
-        "la" | "lat" => "Latin",
-        _ => return None,
-    })
+    language(primary).map(|l| l.1)
+}
+
+/// A file's tag as other programs expect it: Matroska says "fre" and "ger" where macOS only knows "fr" and "de".
+/// `None` for one that names no language.
+pub fn language_tag(tag: &str) -> Option<String> {
+    let tag = tag.trim().replace('_', "-");
+    let (primary, rest) = tag.split_at(tag.find('-').unwrap_or(tag.len()));
+    let primary = primary.to_ascii_lowercase();
+    if matches!(primary.as_str(), "" | "und" | "mul" | "zxx" | "mis" | "unk") {
+        return None;
+    }
+    let known = language(&primary).filter(|_| primary.len() > 2);
+    let code = known.map_or(primary.as_str(), |l| l.0[0]);
+    Some(format!("{code}{rest}"))
 }
 
 #[cfg(test)]
@@ -756,6 +775,18 @@ mod tests {
         assert_eq!(language_display("deu"), "German");
         assert_eq!(language_display("jpn"), "Japanese");
         assert_eq!(language_display("ja"), "Japanese");
+    }
+
+    #[test]
+    fn tags_as_other_programs_expect_them() {
+        let tag = |t: &str| language_tag(t).unwrap_or_default();
+        assert_eq!([tag("fre"), tag("ger"), tag("chi")], ["fr", "de", "zh"]);
+        assert_eq!(
+            [tag("en"), tag("en-CA"), tag("pt_BR")],
+            ["en", "en-CA", "pt-BR"]
+        );
+        assert_eq!([tag("nb"), tag("xyz"), tag("FRA")], ["nb", "xyz", "fr"]);
+        assert_eq!([tag("und"), tag(""), tag("zxx")], ["", "", ""]);
     }
 
     #[test]

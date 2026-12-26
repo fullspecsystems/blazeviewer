@@ -51,6 +51,16 @@ the published manual. Use the Git history of this file for earlier releases.
   switches it on once the new version of Blaze has been opened.
 - Guides: Quick Look, Audio. Pictures: a module and a song with a cover, on macOS 27.
 
+**Unreleased · Rowan · The Transcript tab (Mac with macOS 26 or later for now)**
+
+- Videos and recordings have a fourth, or second, tab in the sidebar: **Transcript**. Opening it writes down what's said, with Apple's
+  engine on the Mac itself. Nothing is sent anywhere, and nothing is saved. Songs and podcasts have the tabs Details and Transcript.
+- Paragraphs with their times, chapters as headings. A click on a word goes there. The spoken sentence is marked and kept in sight.
+  After scrolling away, **Back to 24:10** leads back.
+- **⌘F** searches: a list of the places by chapter, ↑ and ↓ to choose, Return to go there, Esc to leave.
+- The menu at the bottom right has the languages. macOS downloads another one only when it's chosen there.
+- Still changing: subtitles from speech, other engines, and Windows and Linux come next. Please wait with pictures and guides.
+
 **Unreleased · Ember and Rowan · Play Folder (all platforms)**
 
 - **Playback ▸ Play Folder**, a checked item under Play/Pause, off by default and remembered. Nothing on the playback controls.

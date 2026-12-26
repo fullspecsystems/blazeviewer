@@ -84,6 +84,8 @@ enum Answer {
     Opened {
         length: Option<Duration>,
     },
+    /// Where the sound turned out to end.
+    Ends(Duration),
     Words {
         id: u64,
         from: Duration,
@@ -249,11 +251,19 @@ fn work(
         };
         // It ends where nobody speaks, and the next one begins there.
         let whole = samples.len();
-        samples.truncate(crate::transcription::cut::end(&samples));
-        let to = match whole == samples.len() {
+        // Less sound than there should be: this is the end, whatever the file said about its length, if it did.
+        let wanted = crate::transcription::samples(to.saturating_sub(from));
+        let ended = whole + RATE as usize / 10 < wanted && !cancel.load(Ordering::Acquire);
+        if !ended {
+            samples.truncate(crate::transcription::cut::end(&samples));
+        }
+        let to = match whole == samples.len() && !ended {
             true => to,
             false => from + Duration::from_secs_f64(samples.len() as f64 / f64::from(RATE)),
         };
+        if ended && answer.send(Answer::Ends(to)).is_err() {
+            return;
+        }
         // Decided once, on the first piece: the menu, the sound, the tag (see `transcription::language`).
         if !decided {
             let detected = if chosen.is_none() && !engine.languages().is_empty() {
@@ -355,21 +365,21 @@ impl AppCore {
 
     /// The picker row's name: "Transcribed (English)" once the language is known.
     pub fn transcribed_label(&self) -> String {
+        match self.transcription_language() {
+            Some(l) => format!("Transcribed ({})", language_name(&l)),
+            None => "Transcribed".into(),
+        }
+    }
+
+    /// The language it's transcribed in, or would be: the job's, else the menu's, else the tag's.
+    pub fn transcription_language(&self) -> Option<String> {
         let t = &self.transcription;
-        let language = t
-            .job
+        t.job
             .as_ref()
             .and_then(|j| j.language.clone())
             .or_else(|| t.language.clone())
             .or_else(|| self.displayed_item.and_then(|i| self.audio_tag(i)))
-            .filter(|l| !l.is_empty());
-        match language {
-            Some(l) => format!(
-                "Transcribed ({})",
-                blaze_decode::tracks::language_display(&l)
-            ),
-            None => "Transcribed".into(),
-        }
+            .filter(|l| !l.is_empty())
     }
 
     /// Pick the Transcribed row: subtitles on, from the transcription.
@@ -387,13 +397,21 @@ impl AppCore {
     /// The audio track's language tag, as the file says.
     fn audio_tag(&self, item: usize) -> Option<String> {
         let catalog = self.exif_cache.get(&item)?.media.as_ref()?;
-        crate::subtitle::selected_audio_language(catalog, self.audio_active).map(str::to_string)
+        let tag = crate::subtitle::selected_audio_language(catalog, self.audio_active)?;
+        blaze_decode::tracks::language_tag(tag)
     }
 
     /// Transcribe in this language from now on, whatever the sound or the tag say; `None` lets them
     /// decide again.
     pub fn set_transcription_language(&mut self, language: Option<&str>) {
         self.transcription.language = language.map(str::to_string);
+        // Another one may work, and so may the same one, now that it's been downloaded.
+        self.transcription.unusable = None;
+    }
+
+    /// The language chosen in the menu, if any.
+    pub fn transcription_language_chosen(&self) -> Option<&str> {
+        self.transcription.language.as_deref()
     }
 
     /// The item being heard, and where: a film's session or a song's.
@@ -554,6 +572,7 @@ impl AppCore {
             };
             match answer {
                 Answer::Language(language) => job.language = Some(language),
+                Answer::Ends(at) => job.length = Some(at),
                 Answer::Opened { length } => {
                     job.length = length;
                     job.opened = true;
@@ -588,12 +607,21 @@ impl AppCore {
                 Answer::Unusable(why) => {
                     self.transcription.job = None;
                     self.transcription.unusable = Some((key.clone(), why.clone()));
-                    self.show_toast(&format!("Can't transcribe: {why}"));
+                    // The open tab says it itself.
+                    if !self.transcript_open() {
+                        self.show_toast(&format!("Can't transcribe: {why}"));
+                    }
                     return;
                 }
             }
         }
     }
+}
+
+/// "English" for "en-US": where it's spoken doesn't matter to someone who hears it.
+pub fn language_name(tag: &str) -> String {
+    let language = tag.split(['-', '_']).next().unwrap_or(tag);
+    blaze_decode::tracks::language_display(language)
 }
 
 #[cfg(test)]
@@ -610,6 +638,7 @@ pub(super) mod tests {
         behaviour: Behaviour,
         models: Vec<String>,
         length: Duration,
+        keeps_it_quiet: AtomicBool,
         asked: Arc<AtomicUsize>,
         cancelled: Arc<AtomicUsize>,
         sounds: Mutex<Vec<Arc<()>>>,
@@ -625,6 +654,7 @@ pub(super) mod tests {
                 behaviour,
                 models: vec!["fast".into(), "good".into()],
                 length,
+                keeps_it_quiet: AtomicBool::new(false),
                 asked: Arc::default(),
                 cancelled: Arc::default(),
                 sounds: Mutex::default(),
@@ -659,7 +689,8 @@ pub(super) mod tests {
             _source: &Arc<dyn ItemSource>,
             _item: usize,
         ) -> Result<Box<dyn SoundSource>, String> {
-            let s = FakeSound::new(self.length);
+            let mut s = FakeSound::new(self.length);
+            s.keeps_it_quiet = self.keeps_it_quiet.load(Ordering::Relaxed);
             self.sounds.lock().unwrap().push(Arc::clone(&s.alive));
             Ok(Box::new(s))
         }
@@ -784,6 +815,30 @@ pub(super) mod tests {
         let (spans, length) = core.transcribed_spans();
         assert_eq!(length, Some(Duration::from_secs(150)));
         assert!(spans.covers(Duration::ZERO, Duration::from_secs(150)));
+    }
+
+    #[test]
+    fn a_film_that_doesnt_say_how_long_it_is_ends_where_its_sound_ends() {
+        for (seconds, asks) in [(100, 5), (68, 4)] {
+            let host = FakeHost::sized(Behaviour::Answers, Duration::from_secs(seconds));
+            host.keeps_it_quiet.store(true, Ordering::Relaxed);
+            let (mut core, _on, _) = playing(&host, 1.0);
+            core.transcribe_whole(true);
+            assert!(
+                until(&mut core, |c| c.transcribed_spans().1.is_some()),
+                "{:?}",
+                covered(&core)
+            );
+            for _ in 0..20 {
+                core.tick_transcription();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(covered(&core), [(0, seconds)]);
+            let (_, length) = core.transcribed_spans();
+            assert_eq!(length, Some(Duration::from_secs(seconds)));
+            let asked = host.asked.load(Ordering::Relaxed);
+            assert!(asked <= asks, "{asked} pieces for {seconds} s");
+        }
     }
 
     #[test]

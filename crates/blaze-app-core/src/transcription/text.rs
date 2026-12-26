@@ -86,6 +86,21 @@ pub struct Place {
     pub at: Duration,
 }
 
+/// A place in a list of them, with a little of what's said around it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Excerpt {
+    /// The chapter it's in, unless the one before is in there too.
+    pub chapter: Option<usize>,
+    pub at: Duration,
+    pub before: String,
+    pub hit: String,
+    pub after: String,
+}
+
+/// How many letters of a sentence an excerpt has before the place, and after it.
+const BEFORE: usize = 24;
+const AFTER: usize = 80;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Page {
     pub paragraphs: Vec<Paragraph>,
@@ -275,6 +290,49 @@ impl Page {
             }
         }
         places
+    }
+
+    /// The places as a list to choose from.
+    pub fn excerpts(&self, places: &[Place]) -> Vec<Excerpt> {
+        let mut chapter = None;
+        let mut next = 0;
+        let mut excerpts = Vec::with_capacity(places.len());
+        for place in places {
+            let begun = self.paragraphs[next..=place.paragraph].iter();
+            let another = begun.filter_map(|p| p.chapter).next_back();
+            next = place.paragraph + 1;
+            // The first place in a chapter has its heading.
+            let heading = another.filter(|c| Some(*c) != chapter);
+            chapter = another.or(chapter);
+            let paragraph = &self.paragraphs[place.paragraph];
+            let (mut from, mut to) = (0, 0);
+            for sentence in &paragraph.sentences {
+                (from, to) = (to, to + sentence.text.len());
+                if place.from < to {
+                    break;
+                }
+            }
+            let text = paragraph.text();
+            let before = text[from..place.from].trim_start();
+            // From the beginning of a word, unless that's far.
+            let before = match before.char_indices().rev().nth(BEFORE) {
+                Some((i, _)) => {
+                    let short = &before[i..];
+                    let word = short.find(' ').map_or(0, |space| space + 1);
+                    format!("…{}", &short[word..])
+                }
+                None => before.to_string(),
+            };
+            let after = &text[place.to..to.max(place.to)];
+            excerpts.push(Excerpt {
+                chapter: heading,
+                at: place.at,
+                before,
+                hit: text[place.from..place.to].to_string(),
+                after: after.chars().take(AFTER).collect(),
+            });
+        }
+        excerpts
     }
 
     /// All of it as plain text, for Copy: headings and times on lines of their own.
@@ -553,6 +611,33 @@ mod tests {
         let turkish = page("İstanbul is far");
         let place = &turkish.find("far")[0];
         assert_eq!(&turkish.paragraphs[0].text()[place.from..place.to], "far");
+    }
+
+    #[test]
+    fn places_make_a_list_by_chapter() {
+        let chapters = [(0, "Welcome"), (4_000, "The Manual"), (90_000, "Letters")];
+        let chapters = chapters.map(|(at, title)| Chapter::new(ms(at), title));
+        let words = said(
+            "Nobody read the manual. The manual was sealed. ~ We opened it, and then half of it was about \
+             the manual itself.",
+        );
+        let p = Page::of_words(&words, &all(), &chapters);
+        let list = p.excerpts(&p.find("manual"));
+        let rows: Vec<_> = list
+            .iter()
+            .map(|e| (e.chapter, format!("{}[{}]{}", e.before, e.hit, e.after)))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (Some(0), "Nobody read the [manual].".to_string()),
+                (None, "The [manual] was sealed.".to_string()),
+                (Some(1), "…of it was about the [manual] itself.".to_string()),
+            ]
+        );
+        assert!(p.excerpts(&[]).is_empty());
+        let without = page("Nobody read the manual.");
+        assert_eq!(without.excerpts(&without.find("read"))[0].chapter, None);
     }
 
     #[test]

@@ -341,3 +341,24 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - Owed: the song card drawing `transcribed_cue()` in egui and on the Mac; the subtitle button for songs in egui. Nothing
   shows on Windows until slice 2's engine.
 
+### Rowan · 2026-12-26 · the Transcript tab on the Mac, with Apple's engine (#293, §8 slice 5)
+
+- **The text** (`transcription/text.rs`): sentences in paragraphs from words (`Page::of_words`) or from a film's own text
+  subtitles (`Page::of_cues`, not connected yet). A pause of 1.2 s after a sentence begins a paragraph, a long one ends earlier,
+  and a chapter begins with the sentence that's about there. Every word knows its time. `find` and `excerpts` are the search.
+- **The tab** (`app_core_impl/transcript_tab.rs`): `inspector_tabs()` and `inspector_tab()` say which tabs a file has. The choice
+  stays when a file hasn't got it. An open tab is a request: the file needn't play, and the text stays after the end. For egui:
+  `transcript_page`, `_headings`, `_here`, `_go`, `_find`, `_go_to`, `_status`, `_progress`, `copy_transcript`.
+- **On the Mac** (`TranscriptView.swift`): one NSTextView that lays out only what's in sight (ten hours of an audiobook: 16 ms
+  instead of 813), follows the sentence until it's scrolled out of sight, and holds its place when text comes in above. ⌘F, the
+  arrow keys, Return and Esc in the search. The language menu gets a language from Apple only on a click (`SpeechLanguages.swift`).
+- **Apple's engine** (`apple_speech.rs` and `SpeechShim.swift`): called by name through the Objective-C runtime on the job's thread.
+  Its `Sound` is a stand-in until Ember's is there. It isn't available in a virtual Mac, and then there's no tab.
+- **Rules for every engine, found with real speech:** a piece ends in a pause (`transcription/cut.rs`): cut at a fixed time, "We left it
+  in, because" became "We left it." Sound that ends early tells the length of a film that doesn't say. "fre" and "ger" from Matroska
+  become "fr" and "de" (`tracks::language_tag`), which macOS needs.
+- **Checked:** the whole chain with real speech in a test without a window (`SpeechChainTests`, with `BLAZE_SPEECH_FILE` and a throwaway
+  `HOME`): first words after 0.4 s, 80 s of a recording and of a video in 1.9 s. The view in a macOS 27 VM with the words replayed:
+  light, dark, narrow, search, scrolling, clicks.
+- **Owed:** a film's own subtitles in the tab, a command with a key for it, names from the tags for the engine ("Night Ferries" was heard
+  as "Night Fairies"), the words on a song's card, downloading a language on a Mac that lacks it, and the tab in egui (Ember).

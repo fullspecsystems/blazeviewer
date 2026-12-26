@@ -446,6 +446,14 @@ final class CoreModel {
     // The Transcript tab (task #293).
     private(set) var transcript = Transcript()
     private(set) var transcriptStatus = ""
+    /// How much of it there is, from 0 to 1, until all of it is there.
+    private(set) var transcriptProgress: Double?
+    /// It can't be transcribed. The status says why.
+    private(set) var transcriptTrouble = false
+    /// The language it's in, as a tag, and the one that was chosen in the menu, if any.
+    private(set) var speechLanguage = ""
+    private(set) var speechLanguageChosen = ""
+    let speech = SpeechLanguages()
     private(set) var transcriptHere: Transcript.Place?
     /// Its search field has the keyboard.
     @ObservationIgnored var transcriptTyping = false
@@ -454,7 +462,7 @@ final class CoreModel {
     private(set) var transcriptKey: TranscriptKey?
 
     struct TranscriptKey: Equatable {
-        enum Kind { case next, previous, leave }
+        enum Kind { case next, previous, go, leave }
         let kind: Kind
         let number: Int
     }
@@ -726,12 +734,22 @@ final class CoreModel {
                     return nil
                 }
             }
+            // ⌘F with the transcript open.
+            if event.type == .keyDown, name.uppercased() == "F", self.inspectorVisible, self.inspectorTab == 3,
+                f.intersection([.command, .control, .option, .shift]) == .command,
+                !self.core.key_is_bound(name, false, false, false, true)
+            {
+                self.transcriptSearchAsked += 1
+                return nil
+            }
             // Typing in the transcript's search field.
             if self.transcriptTyping, event.type == .keyDown, !f.contains(.command) {
                 let kind: TranscriptKey.Kind? =
                     switch name {
                     case "Escape": .leave
-                    case "Enter": f.contains(.shift) ? .previous : .next
+                    case "Return", "NumpadEnter": .go
+                    case "Down": .next
+                    case "Up": .previous
                     default: nil
                     }
                 guard let kind else { return event }
@@ -1555,6 +1573,15 @@ final class CoreModel {
         }
         let status = core.transcript_status().toString()
         if status != transcriptStatus { transcriptStatus = status }
+        let done = core.transcript_progress()
+        let progress = done <= 1 ? done : nil
+        if progress != transcriptProgress { transcriptProgress = progress }
+        let trouble = core.transcript_trouble()
+        if trouble != transcriptTrouble { transcriptTrouble = trouble }
+        let language = core.transcription_language().toString()
+        if language != speechLanguage { speechLanguage = language }
+        let chosen = core.transcription_language_chosen().toString()
+        if chosen != speechLanguageChosen { speechLanguageChosen = chosen }
         followTranscript()
     }
 
@@ -1572,11 +1599,33 @@ final class CoreModel {
         drainEffects()
     }
 
-    func findInTranscript(_ text: String) -> [Transcript.Place] {
-        let found = Array(core.transcript_find(text)).map(Int.init)
-        return stride(from: 0, to: found.count - 2, by: 3).map {
-            Transcript.Place(paragraph: found[$0], range: NSRange(location: found[$0 + 1], length: found[$0 + 2] - found[$0 + 1]))
+    /// How often `text` is said, and the first places as a list.
+    func findInTranscript(_ text: String) -> (total: Int, places: [TranscriptSearch.Place]) {
+        let total = Int(core.transcript_find(text))
+        let parts = core.transcript_places().map { $0.as_str().toString() }
+        let places = stride(from: 0, to: parts.count - 4, by: 5).map {
+            TranscriptSearch.Place(
+                heading: parts[$0], time: parts[$0 + 1], before: parts[$0 + 2], hit: parts[$0 + 3], after: parts[$0 + 4])
         }
+        return (total, places)
+    }
+
+    func goToTranscriptPlace(_ place: Int) {
+        core.transcript_go_to_place(UInt(place))
+        kick()
+        drainEffects()
+    }
+
+    /// `nil`: as the file sounds.
+    func chooseSpeechLanguage(_ language: SpeechLanguages.Language?) {
+        guard let language, !language.isHere else { return setSpeechLanguage(language?.tag ?? "") }
+        Task { if await speech.fetch(language) { setSpeechLanguage(language.tag) } }
+    }
+
+    private func setSpeechLanguage(_ tag: String) {
+        core.set_transcription_language(tag)
+        kick()
+        refreshTranscript()
     }
 
     private func copyTranscript() {

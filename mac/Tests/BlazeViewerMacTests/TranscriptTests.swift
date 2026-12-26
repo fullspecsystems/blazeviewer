@@ -31,7 +31,7 @@ final class TranscriptTests: XCTestCase {
     func testMoreTextLeavesTheRestAlone() {
         let view = view(2)
         let all = self.view(4)
-        XCTAssertTrue(text(all).string.hasPrefix("1 · Welcome\n0:00\nWelcome back."))
+        XCTAssertTrue(text(all).string.hasPrefix("1 · Welcome\t0:00\nWelcome back."))
         view.show(Transcript(version: 2, paragraphs: paragraphs))
         XCTAssertEqual(text(view).string, text(all).string)
         // The last one grows as more of it is heard.
@@ -47,19 +47,16 @@ final class TranscriptTests: XCTestCase {
 
     func testMarksAreOnTheirWords() {
         let view = view(4)
-        let here = place(2, "It was still sealed.")
-        view.mark(here: here, found: [place(2, "manual")], current: nil)
+        view.mark(here: place(2, "It was still sealed."))
         let marked = { (words: String) in
             let all = self.text(view)
             let at = (all.string as NSString).range(of: words)
             return all.layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: at.location, effectiveRange: nil) as? NSColor
         }
         XCTAssertNotNil(marked("still sealed"))
-        XCTAssertNotNil(marked("manual"))
         XCTAssertNil(marked("The first thing"))
-        view.mark(here: place(3, "The other half took three weeks."), found: [], current: nil)
+        view.mark(here: place(3, "The other half took three weeks."))
         XCTAssertNil(marked("still sealed"))
-        XCTAssertNil(marked("manual"))
         XCTAssertNotNil(marked("three weeks"))
     }
 
@@ -95,11 +92,11 @@ final class TranscriptTests: XCTestCase {
         let clock = ContinuousClock()
         let open = clock.measure {
             view.show(Transcript(version: 1, paragraphs: Array(long.dropLast())))
-            view.mark(here: .init(paragraph: 1_500, range: NSRange(location: 0, length: 80)), found: [], current: nil)
+            view.mark(here: .init(paragraph: 1_500, range: NSRange(location: 0, length: 80)))
         }
         let more = clock.measure { view.show(Transcript(version: 2, paragraphs: long)) }
         let step = clock.measure {
-            view.mark(here: .init(paragraph: 1_500, range: NSRange(location: 84, length: 80)), found: [], current: nil)
+            view.mark(here: .init(paragraph: 1_500, range: NSRange(location: 84, length: 80)))
         }
         let wider = clock.measure {
             view.setFrameSize(NSSize(width: 380, height: 700))
@@ -110,18 +107,87 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testSearching() {
-        let places = [place(0, "Welcome"), place(2, "manual"), place(3, "half")]
+        let places = ["Welcome", "manual", "half"].map { TranscriptSearch.Place(time: "0:0\($0.count)", before: "the ", hit: $0) }
         var search = TranscriptSearch(text: "x")
-        XCTAssertEqual(search.count, "None")
-        search.look(places)
-        XCTAssertEqual(search.count, "1 of 3")
+        XCTAssertNil(search.number)
+        search.look((3, places))
+        XCTAssertEqual(search.number, "1 of 3")
         search.step(-1)
-        XCTAssertEqual(search.current, places[2])
+        XCTAssertEqual(search.at, 2)
         // One more was found before it since.
-        search.look([places[0], place(1, "letters"), places[1], places[2]], stay: true)
-        XCTAssertEqual(search.count, "4 of 4")
+        search.look((4, [places[0], .init(time: "0:03", hit: "letters"), places[1], places[2]]), stay: true)
+        XCTAssertEqual(search.number, "4 of 4")
         search.step(1)
-        XCTAssertEqual(search.count, "1 of 4")
+        XCTAssertEqual(search.number, "1 of 4")
+        // Only the first thousand are listed.
+        search.look((60_213, places))
+        XCTAssertEqual(search.number, "1 of 60213")
+    }
+
+    func testSomebodyWhoScrollsAwayIsLeftAloneUntilTheyComeBack() {
+        let view = view(4, height: 90)
+        text(view).layoutManager!.ensureLayout(for: text(view).textContainer!)
+        var follows: [Bool] = []
+        view.followed = { follows.append($0) }
+        let scrolled = { (y: CGFloat) in
+            view.contentView.scroll(to: NSPoint(x: 0, y: y))
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: view)
+        }
+        view.mark(here: place(0, "Welcome back."))
+        scrolled(10)
+        XCTAssertEqual(follows, [], "it's still in sight")
+        scrolled(170)
+        XCTAssertEqual(follows, [false])
+        view.mark(here: place(0, "Today it's about ferries at night."))
+        XCTAssertEqual(view.contentView.bounds.minY, 170)
+        scrolled(20)
+        XCTAssertEqual(follows, [false, true])
+    }
+
+    /// A chapter's time is at the right of its heading, also when a scroll bar comes in and takes room.
+    func testTheTimeStaysBesideTheHeading() {
+        let view = TranscriptScroll(frame: NSRect(x: 0, y: 0, width: 360, height: 150))
+        (view.scrollerStyle, view.autohidesScrollers, view.hasVerticalScroller) = (.legacy, false, false)
+        let line = { (words: String) -> CGFloat in
+            let text = self.text(view)
+            let layout = text.layoutManager!
+            let glyph = layout.glyphIndexForCharacter(at: (text.string as NSString).range(of: words).location)
+            return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+        }
+        for count in 1...4 {
+            view.show(Transcript(version: UInt64(count), paragraphs: Array(paragraphs.prefix(count))))
+            text(view).layoutManager!.ensureLayout(for: text(view).textContainer!)
+            view.hasVerticalScroller = count > 1
+            view.tile()
+            view.mark(here: place(count - 1, "The").range.location == NSNotFound ? place(0, "Welcome") : place(count - 1, "The"))
+            XCTAssertEqual(line("1 · Welcome"), line("0:00"), "with \(count)")
+            if count > 2 { XCTAssertEqual(line("2 · The Manual"), line("1:04"), "with \(count)") }
+        }
+        XCTAssertLessThan(text(view).frame.width, 350, "there's a scroll bar")
+        view.setFrameSize(NSSize(width: 300, height: 150))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(line("2 · The Manual"), line("1:04"))
+    }
+
+    func testLanguagesOfATag() async {
+        XCTAssertEqual(SpeechLanguages.name(of: "fr"), "French")
+        XCTAssertEqual(SpeechLanguages.name(of: "pt-BR"), "Portuguese (Brazil)")
+        for tag in ["fr", "fr-CA"] { XCTAssertEqual(SpeechLanguages.code(of: tag), "fr", tag) }
+        XCTAssertEqual(SpeechLanguages.code(of: ""), "")
+    }
+
+    /// Asking which languages there are downloads none.
+    func testLanguagesOfThisMac() async throws {
+        guard SpeechShim.isAvailable() else { throw XCTSkip("no speech engine on this Mac") }
+        let speech = SpeechLanguages()
+        await speech.load()
+        print("LANGUAGES here: \(speech.list.filter(\.isHere).map(\.name)), others: \(speech.list.filter { !$0.isHere }.map(\.name))")
+        XCTAssertGreaterThan(speech.list.count, 5)
+        XCTAssertEqual(speech.list, SpeechLanguages.sorted(speech.list))
+        let french = try XCTUnwrap(speech.language(for: "fr"))
+        XCTAssertTrue(french.isHere || french.tag == "fr-FR", french.tag)
+        XCTAssertNil(speech.language(for: "xx"))
+        XCTAssertNil(speech.download)
     }
 
     /// `BLAZE_TRANSCRIPT=<folder>` leaves two pictures there.
@@ -130,7 +196,7 @@ final class TranscriptTests: XCTestCase {
         for look in [NSAppearance.Name.darkAqua, .aqua] {
             let view = view(4, height: 420)
             view.appearance = NSAppearance(named: look)
-            view.mark(here: place(2, "It was still sealed."), found: [place(2, "the manual"), place(1, "letters")], current: place(1, "letters"))
+            view.mark(here: place(2, "It was still sealed."))
             let bitmap = try XCTUnwrap(
                 NSBitmapImageRep(
                     bitmapDataPlanes: nil, pixelsWide: 720, pixelsHigh: 840, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,

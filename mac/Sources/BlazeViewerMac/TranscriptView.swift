@@ -35,48 +35,64 @@ struct TranscriptView: View {
     @State private var follows = true
     @FocusState private var typing: Bool
 
+    private var hasText: Bool { !model.transcript.paragraphs.isEmpty }
+
     var body: some View {
         VStack(spacing: 0) {
-            if !model.transcript.paragraphs.isEmpty { field }
+            if hasText { field }
             ZStack(alignment: .bottom) {
-                if model.transcript.paragraphs.isEmpty {
-                    Text(model.transcriptStatus)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    TranscriptText(model: model, search: search, follows: $follows)
-                    if !follows, let here = model.transcriptHereTime {
-                        Button {
-                            follows = true
-                        } label: {
-                            Label("Back to \(here)", systemImage: "location.fill")
-                                .font(.callout)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .foregroundStyle(.white)
-                                .background(Color.accentColor, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 10)
-                    }
+                // It stays where it is behind the list.
+                TranscriptText(model: model, follows: $follows)
+                    .opacity(search.text.isEmpty ? 1 : 0)
+                    .accessibilityHidden(!search.text.isEmpty)
+                if !hasText {
+                    nothingYet
+                } else if !search.text.isEmpty {
+                    TranscriptList(search: search, go: go)
+                } else if !follows, let here = model.transcriptHereTime {
+                    back(to: here)
                 }
             }
-            if !model.transcript.paragraphs.isEmpty {
-                PanelDivider()
-                Text(model.transcriptStatus)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .frame(height: 28)
-            }
+            footer
         }
         .frame(height: height)
+        .task { await model.speech.load() }
         .onChange(of: typing) { _, now in model.transcriptTyping = now }
         .onChange(of: model.transcriptSearchAsked) { typing = true }
         .onChange(of: model.transcriptKey) { _, key in act(on: key) }
         .onDisappear { model.transcriptTyping = false }
+    }
+
+    private var nothingYet: some View {
+        VStack(spacing: 10) {
+            Text(model.transcriptStatus).multilineTextAlignment(.center)
+            // The file is in a language that macOS hasn't got yet.
+            if model.transcriptTrouble, model.speech.download == nil,
+                let language = model.speech.language(for: model.speechLanguage), !language.isHere
+            {
+                Button("Download \(language.name)") { model.chooseSpeechLanguage(language) }
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func back(to time: String) -> some View {
+        Button {
+            follows = true
+        } label: {
+            Text("Back to \(time)")
+                .font(.callout)
+                .monospacedDigit()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .foregroundStyle(.white)
+                .background(Color.accentColor, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 10)
     }
 
     private var field: some View {
@@ -85,11 +101,12 @@ struct TranscriptView: View {
             TextField("Search", text: $search.text)
                 .textFieldStyle(.plain)
                 .focused($typing)
+                .help("Search (⌘F)")
                 .onChange(of: search.text) { _, text in search.look(model.findInTranscript(text)) }
                 // More has been transcribed since.
                 .onChange(of: model.transcript.version) { search.look(model.findInTranscript(search.text), stay: true) }
             if !search.text.isEmpty {
-                Text(search.count).monospacedDigit().foregroundStyle(.secondary)
+                if let number = search.number { Text(number).monospacedDigit().foregroundStyle(.secondary) }
                 button("chevron.up", "Previous", { search.step(-1) })
                 button("chevron.down", "Next", { search.step(1) })
                 button("xmark.circle.fill", "Clear", { search.clear() })
@@ -108,9 +125,77 @@ struct TranscriptView: View {
         Button(action: act) { Image(systemName: symbol) }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .disabled(search.places.isEmpty && symbol != "xmark.circle.fill")
+            .disabled(search.places.isEmpty && name != "Clear")
             .help(name)
             .accessibilityLabel(name)
+    }
+
+    /// How far it is, and in which language, with which engine.
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let download = model.speech.download {
+                    Text("Downloading \(download.name)… \(Int(download.done * 100))%")
+                } else if let trouble = model.speech.trouble {
+                    Text(trouble)
+                } else if !search.text.isEmpty {
+                    Text(search.total == 0 ? "Not found" : search.total == 1 ? "1 place" : "\(search.total) places")
+                } else if hasText {
+                    Text(model.transcriptStatus)
+                }
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            if !model.speech.list.isEmpty { languages }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .frame(height: 30)
+        .overlay(alignment: .top) {
+            GeometryReader { room in
+                PanelDivider()
+                if let done = model.speech.download?.done ?? model.transcriptProgress {
+                    Color.accentColor.frame(width: room.size.width * done, height: 2)
+                }
+            }
+            .frame(height: 2)
+        }
+    }
+
+    private var languages: some View {
+        Menu {
+            choice("Automatic", model.speechLanguageChosen.isEmpty) { model.chooseSpeechLanguage(nil) }
+            Divider()
+            ForEach(model.speech.list.filter(\.isHere)) { language in
+                choice(language.name, language.tag == model.speechLanguageChosen) { model.chooseSpeechLanguage(language) }
+            }
+            let others = model.speech.list.filter { !$0.isHere }
+            if !others.isEmpty {
+                Divider()
+                Menu("Download a Language") {
+                    ForEach(others) { language in Button(language.name) { model.chooseSpeechLanguage(language) } }
+                }
+                .disabled(model.speech.download != nil)
+            }
+        } label: {
+            let language = SpeechLanguages.code(of: model.speechLanguage)
+            Text(language.isEmpty ? "Apple" : "\(SpeechLanguages.name(of: language)) · Apple")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("The language that's spoken")
+    }
+
+    private func choice(_ name: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
+        Toggle(name, isOn: Binding(get: { on }, set: { _ in act() }))
+    }
+
+    private func go(_ place: Int) {
+        search.at = place
+        model.goToTranscriptPlace(place)
+        follows = true
     }
 
     /// Keys that the search field has while it's typed in.
@@ -118,6 +203,7 @@ struct TranscriptView: View {
         switch key?.kind {
         case .next: search.step(1)
         case .previous: search.step(-1)
+        case .go: if search.places.indices.contains(search.at) { go(search.at) }
         case .leave:
             if search.text.isEmpty { model.focusPhoto() } else { search.clear() }
         case nil: break
@@ -127,17 +213,28 @@ struct TranscriptView: View {
 
 /// What was looked for, and where it is.
 struct TranscriptSearch: Equatable {
+    struct Place: Equatable {
+        /// The chapter that begins here in the list.
+        var heading = ""
+        var time = ""
+        var before = ""
+        var hit = ""
+        var after = ""
+    }
+
     var text = ""
-    private(set) var places: [Transcript.Place] = []
-    private(set) var at = 0
+    var at = 0
+    private(set) var places: [Place] = []
+    private(set) var total = 0
 
-    var current: Transcript.Place? { places.indices.contains(at) ? places[at] : nil }
-    var count: String { places.isEmpty ? "None" : "\(at + 1) of \(places.count)" }
+    var number: String? { places.isEmpty ? nil : "\(at + 1) of \(total)" }
 
-    mutating func look(_ found: [Transcript.Place], stay: Bool = false) {
-        let before = current
-        places = found
-        at = stay ? found.firstIndex { $0 == before } ?? min(at, max(found.count - 1, 0)) : 0
+    /// With `stay`, more of the text has come in, and the place that's chosen should stay that.
+    mutating func look(_ found: (total: Int, places: [Place]), stay: Bool = false) {
+        let before = places.indices.contains(at) ? places[at] : nil
+        (total, places) = found
+        let same = { (a: Place) in a.time == before?.time && a.before == before?.before && a.after == before?.after }
+        at = stay ? places.firstIndex(where: same) ?? min(at, max(places.count - 1, 0)) : 0
     }
 
     mutating func step(_ by: Int) {
@@ -148,21 +245,72 @@ struct TranscriptSearch: Equatable {
     mutating func clear() { self = Self() }
 }
 
+/// The places by chapter. A click or Return goes there, and the list stays for the next one.
+private struct TranscriptList: View {
+    let search: TranscriptSearch
+    let go: (Int) -> Void
+
+    @Environment(\.colorScheme) private var look
+
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(search.places.indices, id: \.self) { i in
+                        if !search.places[i].heading.isEmpty {
+                            Text(search.places[i].heading)
+                                .font(.headline)
+                                .padding(.leading, 6)
+                                .padding(.top, i == 0 ? 4 : 14)
+                                .padding(.bottom, 3)
+                        }
+                        row(i).id(i)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+            .onChange(of: search.at) { _, at in scroll.scrollTo(at) }
+        }
+    }
+
+    private func row(_ i: Int) -> some View {
+        let place = search.places[i]
+        // Yellow can't be read on white.
+        let bright = look == .dark ? Color.yellow : Color(red: 0.62, green: 0.38, blue: 0)
+        let hit = Text(place.hit).bold().foregroundStyle(bright)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(place.time)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 36, alignment: .trailing)
+            Text("\(Text(place.before))\(hit)\(Text(place.after))").lineLimit(1)
+        }
+        .font(.callout)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(i == search.at ? 0.3 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onTapGesture { go(i) }
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 private struct TranscriptText: NSViewRepresentable {
     let model: CoreModel
-    let search: TranscriptSearch
     @Binding var follows: Bool
 
     func makeNSView(context: Context) -> TranscriptScroll {
         let view = TranscriptScroll()
         view.clicked = { [weak model] in model?.goInTranscript($0, $1) }
-        view.scrolledAway = { follows = false }
+        view.followed = { follows = $0 }
         return view
     }
 
     func updateNSView(_ view: TranscriptScroll, context: Context) {
         view.show(model.transcript)
-        view.mark(here: model.transcriptHere, found: search.places, current: search.current)
+        view.mark(here: model.transcriptHere)
         view.follow(follows)
     }
 }
@@ -170,7 +318,8 @@ private struct TranscriptText: NSViewRepresentable {
 /// The scrolling text. What it's given is compared with what it has, so only new paragraphs are laid out.
 final class TranscriptScroll: NSScrollView {
     var clicked: ((Int, Int) -> Void)?
-    var scrolledAway: (() -> Void)?
+    /// The sentence that's heard has gone out of sight, or has come back.
+    var followed: ((Bool) -> Void)?
 
     private let text = ClickText()
     private var shown = Transcript()
@@ -179,10 +328,11 @@ final class TranscriptScroll: NSScrollView {
     /// And where all of it begins.
     private var tops: [Int] = []
     private var here: Transcript.Place?
-    private var found: [Transcript.Place] = []
-    private var current: Transcript.Place?
     private var follows = true
     private var moving = false
+    private var changing = false
+    /// What the headings are made for.
+    private var width: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -190,14 +340,27 @@ final class TranscriptScroll: NSScrollView {
         hasVerticalScroller = true
         autohidesScrollers = true
         scrollerStyle = .overlay
+        automaticallyAdjustsContentInsets = false
         documentView = text
         text.clicked = { [weak self] in self?.click($0) }
+        text.widthChanged = { [weak self] in self?.fitHeadings() }
         for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: name, object: self)
         }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// The times at the right of the headings go along with the width.
+    private func fitHeadings() {
+        // Not while text comes in, which may bring the scroll bar with it.
+        guard !changing, text.lineWidth != width else { return }
+        width = text.lineWidth
+        for (i, paragraph) in shown.paragraphs.enumerated() where !paragraph.heading.isEmpty {
+            let head = NSRange(location: tops[i], length: starts[i] - tops[i])
+            text.textStorage?.addAttribute(.paragraphStyle, value: Self.heading(first: i == 0, width: width), range: head)
+        }
+    }
 
     override func setFrameSize(_ size: NSSize) {
         let wider = size.width != frame.width
@@ -212,10 +375,24 @@ final class TranscriptScroll: NSScrollView {
     }
 
     @objc private func scrolled() {
-        guard follows, !moving else { return }
-        follows = false
-        scrolledAway?()
+        if !moving { setFollows(isInSight) }
     }
+
+    /// Whoever scrolls the sentence out of sight reads elsewhere, until it's back.
+    private func setFollows(_ now: Bool) {
+        guard now != follows else { return }
+        follows = now
+        makeRoom()
+        followed?(now)
+    }
+
+    private var isInSight: Bool {
+        guard let range = range(here), let rect = text.place(of: range) else { return true }
+        return rect.intersects(contentView.bounds)
+    }
+
+    /// For the button that leads back.
+    private func makeRoom() { contentInsets.bottom = follows ? 0 : 40 }
 
     func show(_ transcript: Transcript) {
         guard transcript != shown else { return }
@@ -226,57 +403,46 @@ final class TranscriptScroll: NSScrollView {
         same = min(same, max(old.count - 1, 0))
         let anchor = follows ? nil : anchor()
         let from = same < tops.count ? tops[same] : storage.length
+        changing = true
         storage.beginEditing()
         storage.deleteCharacters(in: NSRange(location: from, length: storage.length - from))
         starts.removeSubrange(min(same, starts.count)...)
         tops.removeSubrange(min(same, tops.count)...)
         for paragraph in new[same...] {
             tops.append(storage.length)
-            storage.append(Self.head(paragraph, first: tops.count == 1))
+            storage.append(Self.head(paragraph, first: tops.count == 1, width: width))
             starts.append(storage.length)
             storage.append(Self.body(paragraph.text + "\n"))
         }
         storage.endEditing()
         shown = transcript
-        (here, found, current) = (nil, [], nil)
+        here = nil
+        changing = false
+        fitHeadings()
         if let anchor { hold(anchor) }
     }
 
-    /// The sentence that's heard, and what was looked for.
-    func mark(here: Transcript.Place?, found: [Transcript.Place], current: Transcript.Place?) {
+    /// The sentence that's heard.
+    func mark(here: Transcript.Place?) {
+        guard here != self.here else { return }
         let layout = text.layoutManager
-        if here != self.here {
-            range(self.here).map { layout?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: $0) }
-            self.here = here
-            repaint()
-            if follows { bringIntoView(animated: true) }
-        }
-        if found != self.found || current != self.current {
-            for place in self.found { range(place).map { layout?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: $0) } }
-            let moved = current != self.current
-            (self.found, self.current) = (found, current)
-            repaint()
-            if moved, let current {
-                if follows { follows = false; DispatchQueue.main.async { [weak self] in self?.scrolledAway?() } }
-                bring(current, animated: true)
-            }
+        range(self.here).map { layout?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: $0) }
+        self.here = here
+        let color = NSColor.controlAccentColor.withAlphaComponent(0.3)
+        range(here).map { layout?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: $0) }
+        if follows {
+            bringIntoView(animated: true)
+        } else if isInSight, here != nil {
+            // This comes in the middle of SwiftUI's update.
+            DispatchQueue.main.async { [weak self] in self?.setFollows(true) }
         }
     }
 
     func follow(_ follow: Bool) {
         guard follow != follows else { return }
         follows = follow
+        makeRoom()
         if follow { bringIntoView(animated: true) }
-    }
-
-    private func repaint() {
-        let layout = text.layoutManager
-        let paint = { (place: Transcript.Place, color: NSColor) in
-            guard let range = self.range(place) else { return }
-            layout?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
-        }
-        if let here { paint(here, .controlAccentColor.withAlphaComponent(0.3)) }
-        for place in found { paint(place, .systemYellow.withAlphaComponent(place == current ? 0.65 : 0.3)) }
     }
 
     private func range(_ place: Transcript.Place?) -> NSRange? {
@@ -289,7 +455,7 @@ final class TranscriptScroll: NSScrollView {
         guard let paragraph = tops.lastIndex(where: { $0 <= index }) else { return }
         // Its heading and its time lead to its beginning.
         clicked?(paragraph, max(index - starts[paragraph], 0))
-        follows = true
+        setFollows(true)
     }
 
     private func bringIntoView(animated: Bool) {
@@ -344,7 +510,7 @@ final class TranscriptScroll: NSScrollView {
 
     private static let bodyFont = NSFont.preferredFont(forTextStyle: .callout)
 
-    private static func head(_ paragraph: Transcript.Paragraph, first: Bool) -> NSAttributedString {
+    private static func head(_ paragraph: Transcript.Paragraph, first: Bool, width: CGFloat) -> NSAttributedString {
         let time: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: bodyFont.pointSize - 1, weight: .regular),
             .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style(before: first ? 0 : 10, after: 1),
@@ -352,16 +518,20 @@ final class TranscriptScroll: NSScrollView {
         guard !paragraph.heading.isEmpty else {
             return NSAttributedString(string: paragraph.time + "\n", attributes: time)
         }
-        let heading = NSMutableAttributedString(
-            string: paragraph.heading + "\n",
-            attributes: [
-                .font: NSFont.preferredFont(forTextStyle: .headline), .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: style(before: first ? 0 : 18, after: 1),
-            ])
-        var below = time
-        below[.paragraphStyle] = style(before: 0, after: 1)
-        heading.append(NSAttributedString(string: paragraph.time + "\n", attributes: below))
-        return heading
+        let head = NSMutableAttributedString(
+            string: paragraph.heading,
+            attributes: [.font: NSFont.preferredFont(forTextStyle: .headline), .foregroundColor: NSColor.labelColor])
+        head.append(NSAttributedString(string: "\t" + paragraph.time + "\n", attributes: time))
+        head.addAttribute(
+            .paragraphStyle, value: heading(first: first, width: width), range: NSRange(location: 0, length: head.length))
+        return head
+    }
+
+    /// With the time at the right.
+    private static func heading(first: Bool, width: CGFloat) -> NSParagraphStyle {
+        let style = style(before: first ? 0 : 18, after: 3)
+        style.tabStops = [NSTextTab(textAlignment: .right, location: max(width, 60))]
+        return style
     }
 
     private static func body(_ text: String) -> NSAttributedString {
@@ -370,7 +540,7 @@ final class TranscriptScroll: NSScrollView {
             attributes: [.font: bodyFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: style(before: 0, after: 0, lines: 3)])
     }
 
-    private static func style(before: CGFloat, after: CGFloat, lines: CGFloat = 0) -> NSParagraphStyle {
+    private static func style(before: CGFloat, after: CGFloat, lines: CGFloat = 0) -> NSMutableParagraphStyle {
         let style = NSMutableParagraphStyle()
         (style.paragraphSpacingBefore, style.paragraphSpacing, style.lineSpacing) = (before, after, lines)
         return style
@@ -380,6 +550,14 @@ final class TranscriptScroll: NSScrollView {
 /// Text that isn't changed, but clicked. A drag still selects.
 private final class ClickText: NSTextView {
     var clicked: ((Int) -> Void)?
+    /// By the panel, or by a scroll bar that takes room.
+    var widthChanged: (() -> Void)?
+
+    override func setFrameSize(_ size: NSSize) {
+        let another = size.width != frame.width
+        super.setFrameSize(size)
+        if another { widthChanged?() }
+    }
 
     convenience init() {
         let (storage, layout) = (NSTextStorage(), RoundMarks())
@@ -406,6 +584,12 @@ private final class ClickText: NSTextView {
             let index = index(at: convert(event.locationInWindow, from: nil))
         else { return }
         clicked?(index)
+    }
+
+    /// How long a line can be.
+    var lineWidth: CGFloat {
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        return frame.width - 2 * (textContainerInset.width + padding)
     }
 
     override func resetCursorRects() { addCursorRect(visibleRect, cursor: .pointingHand) }

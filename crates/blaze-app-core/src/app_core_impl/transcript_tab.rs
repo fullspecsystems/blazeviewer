@@ -124,6 +124,7 @@ impl AppCore {
     fn transcript_length(&self) -> Option<Duration> {
         let song = self.audio_bar().and_then(|a| a.length);
         song.or_else(|| self.displayed_movie()?.duration())
+            .or_else(|| self.transcribed_spans().1)
     }
 
     /// The sentence that's heard now: its paragraph, and from where to where in that, in bytes.
@@ -146,22 +147,51 @@ impl AppCore {
         self.go_to_time(at);
     }
 
-    /// Every place where `what` is said.
-    pub fn transcript_find(&self, what: &str) -> Vec<crate::transcription::text::Place> {
-        self.reading.page.find(what)
+    /// Where `what` is said: how often, and the first places as a list, each with a heading where a chapter
+    /// begins in it, and its time.
+    pub fn transcript_find(&self, what: &str) -> (usize, Vec<TranscriptPlace>) {
+        let places = self.reading.page.find(what);
+        // A single letter is said tens of thousands of times in a book.
+        let first = &places[..places.len().min(LISTED)];
+        let excerpts = self.reading.page.excerpts(first).into_iter();
+        let list = excerpts.map(|e| TranscriptPlace {
+            heading: e.chapter.map(|c| self.chapter_heading(c)),
+            time: clock(e.at),
+            excerpt: e,
+        });
+        (places.len(), list.collect())
+    }
+
+    /// Go to a place in the film or the recording on screen, such as one from the list.
+    pub fn transcript_go_to(&mut self, at: Duration) {
+        self.go_to_time(at);
+    }
+
+    fn chapter_heading(&self, chapter: usize) -> String {
+        let chapters = self.video_chapters();
+        match chapters.get(chapter).map(|c| c.title.trim()) {
+            Some(title) if !title.is_empty() => format!("{} · {title}", chapter + 1),
+            _ => format!("Chapter {}", chapter + 1),
+        }
     }
 
     /// For each paragraph: the heading above it ("3 · The Manual"), if a chapter begins there, and its time.
     pub fn transcript_headings(&self) -> Vec<(Option<String>, String)> {
-        let chapters = self.video_chapters();
         let paragraphs = self.reading.page.paragraphs.iter();
-        let heading = |i: usize| match chapters.get(i).map(|c| c.title.trim()) {
-            Some(title) if !title.is_empty() => format!("{} · {title}", i + 1),
-            _ => format!("Chapter {}", i + 1),
-        };
         paragraphs
-            .map(|p| (p.chapter.map(heading), clock(p.start())))
+            .map(|p| {
+                let heading = p.chapter.map(|c| self.chapter_heading(c));
+                (heading, clock(p.start()))
+            })
             .collect()
+    }
+
+    /// How much of it is transcribed, from 0 to 1. `None` when all of it is, or when nobody knows its length.
+    pub fn transcript_progress(&self) -> Option<f64> {
+        let panel = self.transcript_panel();
+        let length = panel.length.filter(|l| !l.is_zero())?;
+        let all = panel.done + Duration::from_secs(1) >= length;
+        (!all).then(|| panel.done.as_secs_f64() / length.as_secs_f64())
     }
 
     /// The line under the text: "46:20 of 1:17:52 transcribed".
@@ -174,7 +204,10 @@ impl AppCore {
                 "All transcribed".into()
             }
             (TranscriptState::Listening, _) if panel.done.is_zero() => "Listening…".into(),
-            (_, Some(length)) => format!("{} of {} transcribed", clock(panel.done), clock(length)),
+            (_, Some(length)) => {
+                let length = format_video_duration(length); // as in the play controls
+                format!("{} of {length} transcribed", clock(panel.done))
+            }
             (_, None) => format!("{} transcribed", clock(panel.done)),
         }
     }
@@ -191,6 +224,17 @@ impl AppCore {
         self.effects
             .push(contract::CoreEffect::WriteClipboard(text));
     }
+}
+
+/// How many places a search lists.
+const LISTED: usize = 1_000;
+
+/// A place that was found, for the list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranscriptPlace {
+    pub heading: Option<String>,
+    pub time: String,
+    pub excerpt: crate::transcription::text::Excerpt,
 }
 
 /// "24:02", and never a second ahead of what's said there.
@@ -267,14 +311,10 @@ mod tests {
             _ => None,
         });
         assert!(copied.is_some_and(|c| c.contains(&text)));
-        assert_eq!(
-            core.transcript_find("word").len(),
-            core.transcript_page()
-                .paragraphs
-                .iter()
-                .map(|p| p.text().matches("word").count())
-                .sum::<usize>()
-        );
+        let (count, list) = core.transcript_find("w");
+        assert!(count > 10 && list.len() == count, "{count}");
+        core.transcript_go_to(list[3].excerpt.at);
+        assert_eq!(core.heard_now().map(|h| h.1), Some(list[3].excerpt.at));
         let status = core.transcript_status();
         assert!(status.ends_with("transcribed"), "{status}");
         let headings = core.transcript_headings();

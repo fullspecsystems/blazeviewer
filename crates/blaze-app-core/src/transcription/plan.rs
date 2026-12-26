@@ -108,8 +108,8 @@ pub fn next_piece(
 }
 
 /// With the whole file wanted (the Transcript tab, #293): the minute ahead first, as always; then on
-/// to the end; then the gaps before the place heard, from the start. `None` once it's all done, or
-/// while the length isn't known.
+/// to the end; then the gaps before the place heard, from the start. `None` once it's all done. A
+/// film that doesn't say how long it is goes on until its sound ends, and then the length is known.
 pub fn next_piece_whole(
     done: &Spans,
     heard: Duration,
@@ -119,7 +119,7 @@ pub fn next_piece_whole(
     if let Some(piece) = next_piece(done, heard, length, plan) {
         return Some(piece);
     }
-    let end = length?;
+    let end = length.unwrap_or(Duration::MAX);
     let gap_from = |at: Duration| -> Option<(Duration, Duration)> {
         let from = done.holding(at).map_or(at, |(_, b)| b);
         if from >= end {
@@ -189,7 +189,10 @@ mod tests {
             "all of it: {:?}",
             done.as_slice()
         );
-        assert!(next_piece_whole(&done, s(100), None, &plan).is_none());
+        // Nobody knows how long it is: on from the end of what's done, until the sound ends.
+        let (from, to) = next_piece_whole(&done, s(100), None, &plan).unwrap();
+        assert_eq!(Some(from), done.holding(s(100)).map(|(_, end)| end));
+        assert_eq!(to, from + plan.piece);
     }
 
     fn run(done: &mut Spans, heard: Duration, length: Option<Duration>) -> Vec<(u64, u64)> {

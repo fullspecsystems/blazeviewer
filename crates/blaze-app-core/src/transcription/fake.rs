@@ -143,6 +143,8 @@ impl SpeechEngine for FakeEngine {
 /// A fake recording of silence, `length` long.
 pub struct FakeSound {
     pub length: Option<Duration>,
+    /// It ends there, but doesn't say so beforehand, as some films.
+    pub keeps_it_quiet: bool,
     /// Reads so far.
     pub reads: Arc<AtomicUsize>,
     /// Alive as long as this source is: `Arc::strong_count` shows whether a job still holds it.
@@ -153,6 +155,7 @@ impl FakeSound {
     pub fn new(length: Duration) -> FakeSound {
         FakeSound {
             length: Some(length),
+            keeps_it_quiet: false,
             reads: Arc::default(),
             alive: Arc::new(()),
         }
@@ -161,7 +164,7 @@ impl FakeSound {
 
 impl SoundSource for FakeSound {
     fn length(&self) -> Option<Duration> {
-        self.length
+        self.length.filter(|_| !self.keeps_it_quiet)
     }
 
     fn read(

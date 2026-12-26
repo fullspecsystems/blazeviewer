@@ -136,6 +136,8 @@ pub struct AppCoreHandle {
     /// room for them, so they ride here and are read by the `inspector_row_action_*` accessors.
     /// Rebuilt with the snapshot each `inspector_refresh`.
     inspector_actions: Vec<(usize, String, String)>,
+    /// The places that were last searched for in the transcript.
+    transcript_found: Vec<blaze_app_core::app_core_impl::transcript_tab::TranscriptPlace>,
     /// Export mode's panel model (task #89, rung 2), snapshotted by `export_refresh` on a
     /// `PanelsChanged` marker so the getters below read one consistent view.
     export_snapshot: Option<blaze_app_core::export_panel::ExportPanel>,
@@ -252,6 +254,7 @@ impl AppCoreHandle {
             audio_picker_snapshot: Vec::new(),
             inspector_snapshot: Vec::new(),
             inspector_actions: Vec::new(),
+            transcript_found: Vec::new(),
             export_snapshot: None,
             tree_snapshot: Vec::new(),
             pending_launch_paths: Vec::new(),
@@ -555,12 +558,67 @@ impl AppCoreHandle {
             .transcript_go(paragraph, byte.unwrap_or(text.len()));
     }
 
-    /// Three for each place where `what` is said: the paragraph, and from where to where.
-    fn transcript_find(&self, what: String) -> Vec<u32> {
-        let places = self.core.transcript_find(&what).into_iter();
-        places
-            .flat_map(|p| self.in_utf16(p.paragraph, p.from, p.to))
-            .collect()
+    /// How often `what` is said. The first places are in `transcript_places` then.
+    fn transcript_find(&mut self, what: String) -> usize {
+        let (count, places) = self.core.transcript_find(&what);
+        self.transcript_found = places;
+        count
+    }
+
+    /// Five for each place in the list: the heading above it, empty for none, its time, and what's said before the
+    /// words, the words and what's after them.
+    fn transcript_places(&self) -> Vec<String> {
+        let places = self.transcript_found.iter();
+        let five = places.flat_map(|p| {
+            let e = &p.excerpt;
+            let heading = p.heading.clone().unwrap_or_default();
+            [
+                heading,
+                p.time.clone(),
+                e.before.clone(),
+                e.hit.clone(),
+                e.after.clone(),
+            ]
+        });
+        five.collect()
+    }
+
+    fn transcript_go_to_place(&mut self, place: usize) {
+        self.core.now = Instant::now();
+        if let Some(at) = self.transcript_found.get(place).map(|p| p.excerpt.at) {
+            self.core.transcript_go_to(at);
+        }
+    }
+
+    /// From 0 to 1, and 2 when there's no more to wait for.
+    fn transcript_progress(&self) -> f64 {
+        self.core.transcript_progress().unwrap_or(2.0)
+    }
+
+    /// The language it's transcribed in, as a tag, or nothing yet; and the one chosen in the menu, or nothing.
+    fn transcription_language(&self) -> String {
+        self.core.transcription_language().unwrap_or_default()
+    }
+
+    fn transcription_language_chosen(&self) -> String {
+        let chosen = self.core.transcription_language_chosen();
+        chosen.unwrap_or_default().to_string()
+    }
+
+    /// Nothing: as the file sounds.
+    fn set_transcription_language(&mut self, language: String) {
+        self.core.now = Instant::now();
+        let language = Some(language.as_str()).filter(|l| !l.is_empty());
+        self.core.set_transcription_language(language);
+    }
+
+    /// Why there's no text, if it can't be transcribed.
+    fn transcript_trouble(&self) -> bool {
+        use blaze_app_core::panels::{InspectorSnapshot, TranscriptState};
+        match self.core.inspector_snapshot() {
+            InspectorSnapshot::Transcript(t) => matches!(t.state, TranscriptState::Failed(_)),
+            _ => false,
+        }
     }
 
     fn in_utf16(&self, paragraph: usize, from: usize, to: usize) -> Vec<u32> {
@@ -6948,7 +7006,14 @@ mod ffi {
         fn transcript_copy(&mut self);
         fn transcript_here(&self) -> Vec<u32>;
         fn transcript_go(&mut self, paragraph: u32, offset: u32);
-        fn transcript_find(&self, what: String) -> Vec<u32>;
+        fn transcript_find(&mut self, what: String) -> usize;
+        fn transcript_places(&self) -> Vec<String>;
+        fn transcript_go_to_place(&mut self, place: usize);
+        fn transcript_progress(&self) -> f64;
+        fn transcription_language(&self) -> String;
+        fn transcription_language_chosen(&self) -> String;
+        fn set_transcription_language(&mut self, language: String);
+        fn transcript_trouble(&self) -> bool;
         fn inspector_show_tab(&mut self, tab: u8);
         fn inspector_close(&mut self);
         fn inspector_refresh(&mut self);

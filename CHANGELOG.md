@@ -37,6 +37,10 @@ with any pre-release suffix carried only by the tag.
   getting higher or lower. Press < and >, use the arrows in the playback bar, or click the number between them
   to pick a speed. A double-click on it goes back to 1×. The sound changes without a break. The speed stays for the next film or podcast until you
   change it or quit. Songs start at normal speed.
+- **Read what's said in a video, a podcast or any recording** (Mac, macOS 26 or later). The new Transcript tab in the
+  sidebar writes it down in paragraphs, with the chapters as headings, and marks the sentence you're hearing. Click
+  any word to go there. Press ⌘F to search, and pick a place from the list. It all happens on your Mac, nothing is
+  sent anywhere, and the text is gone when you leave the folder.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Play a folder of music.** Turn on Playback > Play Folder, and when a song or recording has played to its end,
   the next one in the folder starts, passing over photos and videos, and stopping at the end of the folder. Each
