@@ -47,6 +47,7 @@ mod live_model;
 mod live_photo;
 mod menu;
 mod meta;
+pub mod model_list;
 mod module_notes;
 mod nav;
 mod open;
@@ -2252,10 +2253,12 @@ impl AppCore {
         let transcript_wake = self.tick_transcript_tab();
         let components_wake = self.components.tick(now);
         let speakers_wake = self.tick_speakers();
+        let model_list_wake = self.tick_model_list();
         let words_wake = self.tick_song_words();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let wake = [
+            model_list_wake,
             art_wake,
             parked_wake,
             transcription_wake,

@@ -38,6 +38,12 @@ pub trait Transcriber: Send + Sync {
         None
     }
 
+    /// The speech models it offers to download, for the list in Settings (task #305), as components. Empty: none
+    /// (the Mac's own engine needs none).
+    fn speech_downloads(&self) -> &'static [crate::transcription::catalog::SpeechModel] {
+        &[]
+    }
+
     /// From the folder with that component's files.
     fn speaker_engine(&self, _folder: &Path) -> Result<SpeakerEngine, String> {
         Err("speakers can't be told apart here".into())
@@ -114,6 +120,8 @@ pub struct Transcription {
     /// The whole file is wanted (the Transcript tab is open, #293): after the minute ahead, the job
     /// goes on to the end and then fills what's before.
     pub(crate) whole: bool,
+    /// The speech models' downloads, for the list in Settings.
+    pub(crate) list: super::model_list::ModelList,
     pub(crate) plan: Plan,
     /// A key is held to race through the files: none of them is transcribed on the way.
     pub(crate) passing_by: bool,
@@ -929,6 +937,8 @@ pub(super) mod tests {
         pub on_its_way: AtomicBool,
         /// What it needs to tell speakers apart, and who speaks for how many seconds.
         pub speakers: Option<&'static str>,
+        /// The speech models it offers.
+        pub downloads: &'static [crate::transcription::catalog::SpeechModel],
         pub talk: Vec<(Option<usize>, u64)>,
         /// How often somebody listened for that.
         pub listened: AtomicUsize,
@@ -951,6 +961,16 @@ pub(super) mod tests {
             FakeHost::sized(behaviour, Duration::from_secs(600))
         }
 
+        /// Offering `catalog` for download.
+        pub fn with_downloads(
+            behaviour: Behaviour,
+            catalog: &'static [crate::transcription::catalog::SpeechModel],
+        ) -> Arc<FakeHost> {
+            let mut host = FakeHost::new(behaviour);
+            Arc::get_mut(&mut host).unwrap().downloads = catalog;
+            host
+        }
+
         /// With no model at all, as on a computer where no engine works.
         pub fn with_engine(behaviour: Behaviour, engine: bool) -> Arc<FakeHost> {
             let mut host = FakeHost::new(behaviour);
@@ -970,6 +990,7 @@ pub(super) mod tests {
                 in_cloud: AtomicBool::new(false),
                 on_its_way: AtomicBool::new(false),
                 speakers: None,
+                downloads: &[],
                 talk: Vec::new(),
                 listened: AtomicUsize::new(0),
                 lost: Arc::default(),
@@ -1048,6 +1069,10 @@ pub(super) mod tests {
 
         fn speaker_models(&self) -> Option<&'static str> {
             self.speakers
+        }
+
+        fn speech_downloads(&self) -> &'static [crate::transcription::catalog::SpeechModel] {
+            self.downloads
         }
 
         fn speaker_engine(&self, folder: &Path) -> Result<SpeakerEngine, String> {

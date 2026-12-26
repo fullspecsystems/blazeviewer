@@ -1382,6 +1382,13 @@ impl App {
         core.set_transcriber(
             transcribe::GgmlSpeech::new().map(|s| std::sync::Arc::new(s) as std::sync::Arc<_>),
         );
+        // The speech models it may download, and keeps up to date (tasks #305, #308).
+        #[cfg(feature = "speech")]
+        if let Some(roots) = blaze_app_core::components::Roots::own() {
+            let models = blaze_app_core::transcription::catalog::SPEECH_MODELS.iter();
+            let known = models.map(|m| m.component).collect();
+            core.components = blaze_app_core::components::Components::new(known, roots);
+        }
         Self {
             window: None,
             core,
@@ -3945,7 +3952,21 @@ impl App {
                     // Lend the app's one rasterizer to the Video tab's live swatch.
                     // Asking for it here is also what *starts* the 261 ms font worker, so
                     // opening Settings pays that cost rather than a film's first cue.
+                    // The speech models' list as it is now (task #305), and what was clicked in it.
+                    if d.kind() == dialog::DialogKind::Settings {
+                        d.speech_rows = core.speech_model_rows();
+                    }
                     d.render(core.subtitles.rasterizer_mut());
+                    for action in d.take_speech_actions() {
+                        use dialog::SpeechAction as S;
+                        match action {
+                            S::Download(i) => core.download_speech_model(i),
+                            S::Cancel(i) => core.cancel_speech_model(i),
+                            S::Remove(i) => core.remove_speech_model(i),
+                            S::Choose(i) => core.choose_speech_model(i),
+                        }
+                        d.request_redraw();
+                    }
                     answer = d.take_confirm_result();
                     live_edit = d.take_settings_edit();
                     optout_change = d.take_hide_archives_change();
@@ -5937,6 +5958,13 @@ impl ApplicationHandler for App {
         // instead of calling `Instant::now()`, so all timing this tick is consistent.
         self.core.now = Instant::now();
         let now = self.core.now;
+        // A speech model downloading (task #305): its row in Settings moves on. The core's tick wakes the loop
+        // for it, a few times a second.
+        if self.core.speech_downloading() {
+            if let Some(d) = self.dialog.as_ref() {
+                d.request_redraw();
+            }
+        }
         // Fire a queued toast (the toolbar's delayed fullscreen "Press F to exit" hint) once its
         // delay elapses — but only if we're still in fullscreen (a quick exit within the delay
         // would make it stale). The core tick below then owns its fade via `toast_active`.

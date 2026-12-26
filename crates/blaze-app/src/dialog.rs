@@ -187,6 +187,9 @@ struct SettingsDraft {
     /// Settings ▸ Playback ▸ Subtitles ▸ "Always show forced subtitles" (task #99). Behaviour, not
     /// style, so it sits beside `subtitle` rather than inside it.
     forced_subtitles: bool,
+    /// Settings ▸ Playback ▸ Subtitles ▸ "Automatic transcription" (task #305). Turning it on turns subtitles on too
+    /// (the core's settings path).
+    automatic_transcription: bool,
     /// The drop shadow, held **apart** from `subtitle.shadow` (which is an `Option`).
     ///
     /// Toggling the shadow off must not throw away the blur/offset/colour you just tuned —
@@ -286,6 +289,7 @@ impl SettingsDraft {
             speak_descriptions: s.speak_descriptions,
             subtitle: s.subtitle_style.clone(),
             forced_subtitles: s.forced_subtitles,
+            automatic_transcription: s.automatic_transcription,
             shadow_on: s.subtitle_style.shadow.is_some(),
             // With no shadow saved, offer the owner-tuned "on" preset — a shadow that
             // switches on invisible reads as a broken toggle.
@@ -385,6 +389,7 @@ impl SettingsDraft {
         s.speak_descriptions = self.speak_descriptions;
         s.subtitle_style = self.subtitle.clone();
         s.forced_subtitles = self.forced_subtitles;
+        s.automatic_transcription = self.automatic_transcription;
         // The toggle owns the `Option`; the params ride along in the draft either way.
         s.subtitle_style.shadow = self.shadow_on.then_some(self.shadow);
         s.clamp();
@@ -502,6 +507,11 @@ pub struct DialogWindow {
     conn_test: ConnTest,
     /// Models the last probe listed (vision-capable first) — fills the Model picker.
     describe_models: Vec<String>,
+    /// The speech models' list (task #305), as the core sees it now; refreshed by the shell before each frame.
+    /// Empty: this build has no engines, and the list and the switch aren't shown.
+    pub speech_rows: Vec<blaze_app_core::app_core_impl::model_list::ModelRow>,
+    /// Clicks on that list this frame, for the shell to hand to the core.
+    speech_actions: Vec<SpeechAction>,
     /// The Video tab's live subtitle swatch: its uploaded texture plus what it was drawn for,
     /// so an idle frame re-uploads nothing. `None` until the tab is first shown.
     subtitle_preview: Option<PreviewCache>,
@@ -847,6 +857,8 @@ impl DialogWindow {
             reset_confirm: false,
             conn_test: ConnTest::default(),
             describe_models: Vec::new(),
+            speech_rows: Vec::new(),
+            speech_actions: Vec::new(),
             subtitle_preview: None,
             pending_keymap_edit: None,
             confirm_msg: message.to_string(),
@@ -979,6 +991,11 @@ impl DialogWindow {
     ///
     /// [`render`]: DialogWindow::render
     #[allow(clippy::type_complexity)]
+    /// Take this frame's clicks on the speech models' list (task #305), for the shell to hand to the core.
+    pub fn take_speech_actions(&mut self) -> Vec<SpeechAction> {
+        std::mem::take(&mut self.speech_actions)
+    }
+
     pub fn take_settings_edit(
         &mut self,
     ) -> Option<(Option<Box<settings::Settings>>, Option<Keymap>)> {
@@ -1162,6 +1179,8 @@ impl DialogWindow {
         let reset_confirm = &mut self.reset_confirm;
         let conn_test = &mut self.conn_test;
         let describe_models = &mut self.describe_models;
+        let speech_rows = &self.speech_rows;
+        let speech_actions = &mut self.speech_actions;
         let mut preview = PreviewCtx {
             raster,
             cache: &mut self.subtitle_preview,
@@ -1191,6 +1210,10 @@ impl DialogWindow {
                             settings_tab,
                             conn_test,
                             describe_models,
+                            Speech {
+                                rows: speech_rows,
+                                actions: &mut *speech_actions,
+                            },
                             &mut preview,
                             qs_confirm_clear,
                             reset_confirm,
@@ -2222,6 +2245,7 @@ fn settings_ui(
     tab: &mut SettingsTab,
     conn_test: &mut ConnTest,
     models: &mut Vec<String>,
+    speech: Speech,
     preview: &mut PreviewCtx,
     qs_confirm_clear: &mut bool,
     reset_confirm: &mut bool,
@@ -2252,7 +2276,7 @@ fn settings_ui(
                     match *tab {
                         SettingsTab::General => general_tab(ui, &p, d, reset_confirm),
                         SettingsTab::Display => display_tab(ui, &p, d),
-                        SettingsTab::Video => video_tab(ui, &p, d, preview),
+                        SettingsTab::Video => video_tab(ui, &p, d, preview, speech),
                         SettingsTab::Ai => ai_tab(ui, &p, d, conn_test, models),
                         SettingsTab::QuickSort => {
                             quick_sort_tab(ui, &p, d, kb.keymap, qs_confirm_clear)
@@ -2280,7 +2304,7 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
     let mut tab = match tab_name {
         "appearance" => SettingsTab::Display,
         "shortcuts" => SettingsTab::Shortcuts,
-        "video" | "subtitles" => SettingsTab::Video,
+        "video" | "subtitles" | "transcription" => SettingsTab::Video,
         "quicksort" => SettingsTab::QuickSort,
         _ => SettingsTab::General,
     };
@@ -2303,7 +2327,14 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
                         raster: Some(&mut raster),
                         cache: &mut None,
                     };
-                    video_tab(ui, &p, &mut draft, &mut preview);
+                    // `--tab=transcription`: the models' list too, with Parakeet in use and Turbo coming.
+                    let sample = sample_speech_rows(tab_name == "transcription");
+                    let mut none = Vec::new();
+                    let speech = Speech {
+                        rows: &sample,
+                        actions: &mut none,
+                    };
+                    video_tab(ui, &p, &mut draft, &mut preview, speech);
                 }
                 SettingsTab::Shortcuts => {
                     // A default keymap shows both bound chords and the empty "Set"/"Add"
@@ -3285,11 +3316,103 @@ struct PreviewCtx<'a> {
 /// through `×100` and `÷100` is not bit-exact (`0.04` comes back `0.040000001`), and the
 /// settings fold saves on any diff — so writing back unconditionally would spew a config
 /// write every frame the tab was merely *open*.
+/// The rows `--settings-shot --tab=transcription` shows: the catalog, one in use and one downloading.
+fn sample_speech_rows(wanted: bool) -> Vec<blaze_app_core::app_core_impl::model_list::ModelRow> {
+    use blaze_app_core::app_core_impl::model_list::{ModelRow, ModelState};
+    use blaze_app_core::transcription::catalog::SPEECH_MODELS;
+    if !wanted {
+        return Vec::new();
+    }
+    let states = [ModelState::InUse, ModelState::Fetching(0.37)];
+    SPEECH_MODELS
+        .iter()
+        .zip(states)
+        .map(|(m, state)| ModelRow {
+            name: m.name,
+            about: m.about,
+            credit: m.credit,
+            size: m.size(),
+            gpu: m.gpu,
+            state,
+        })
+        .collect()
+}
+
+/// The speech models' list and what was clicked in it, lent to the Settings page for a frame.
+pub(crate) struct Speech<'a> {
+    rows: &'a [blaze_app_core::app_core_impl::model_list::ModelRow],
+    actions: &'a mut Vec<SpeechAction>,
+}
+
+/// A click in the speech models' list, for the shell to hand to the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeechAction {
+    Download(usize),
+    Cancel(usize),
+    Remove(usize),
+    Choose(usize),
+}
+
+/// Settings ▸ Playback ▸ Transcription Models (task #305), as in the mockup JD approved on 2026-12-26: each model
+/// with what it's good at and its size, and Download, Cancel, Use or Remove; a download's progress under it.
+fn speech_models_card(ui: &mut egui::Ui, p: &pbui::Palette, speech: Speech) {
+    use blaze_app_core::app_core_impl::model_list::ModelState;
+    let mb = |bytes: u64| format!("{} MB", (bytes as f64 / 1e6).round() as u64);
+    pbui::group_card(ui, p, Some("Transcription Models"), |ui| {
+        for (i, row) in speech.rows.iter().enumerate() {
+            let title = match row.state {
+                ModelState::InUse => format!("{} · in use", row.name),
+                _ => row.name.to_string(),
+            };
+            let desc = match &row.state {
+                ModelState::Fetching(done) => format!(
+                    "Downloading from Hugging Face… {} of {}",
+                    mb((done * row.size as f64) as u64),
+                    mb(row.size)
+                ),
+                ModelState::Failed(why) => format!("{why}."),
+                _ => format!("{} {}", row.about, mb(row.size)),
+            };
+            pbui::card_row(ui, p, None, &title, Some(&desc), |ui| {
+                let (label, action) = match row.state {
+                    ModelState::Missing => ("Download", SpeechAction::Download(i)),
+                    ModelState::Failed(_) => ("Try Again", SpeechAction::Download(i)),
+                    ModelState::Fetching(_) => ("Cancel", SpeechAction::Cancel(i)),
+                    ModelState::InUse => ("Remove", SpeechAction::Remove(i)),
+                    ModelState::Here => ("Use", SpeechAction::Choose(i)),
+                };
+                if matches!(row.state, ModelState::Here)
+                    && pbui::secondary_button(ui, "Remove").clicked()
+                {
+                    speech.actions.push(SpeechAction::Remove(i));
+                }
+                if pbui::secondary_button(ui, label).clicked() {
+                    speech.actions.push(action);
+                }
+            });
+            if let ModelState::Fetching(done) = row.state {
+                pbui::progress_bar(ui, p, done as f32);
+            }
+        }
+    });
+    ui.add_space(pbui::SPACE_2);
+    let small = |ui: &mut egui::Ui, text: &str| {
+        ui.label(egui::RichText::new(text).size(12.5).color(p.text_secondary));
+    };
+    small(
+        ui,
+        "Models download from Hugging Face only when you click Download, and are checked before they're used. Speech is recognized on this computer: the sound and the words are never sent anywhere.",
+    );
+    let credits: Vec<&str> = speech.rows.iter().map(|r| r.credit).collect();
+    small(ui, &format!("{}.", credits.join(". ")));
+}
+
 fn video_tab(
     ui: &mut egui::Ui,
     p: &pbui::Palette,
     d: &mut SettingsDraft,
     preview: &mut PreviewCtx,
+    speech: Speech,
 ) {
     use blaze_app_core::subtitle as sub;
 
@@ -3370,12 +3493,26 @@ fn video_tab(
             Some("Show signs and foreign dialogue even when subtitles are off"),
             |ui| pbui::toggle(ui, p, &mut d.forced_subtitles),
         );
+        if !speech.rows.is_empty() {
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                "Automatic transcription",
+                Some("Subtitles from what's said, for videos without their own, podcasts and other long recordings. Turned on here, subtitles come on too."),
+                |ui| pbui::toggle(ui, p, &mut d.automatic_transcription),
+            );
+        }
         ui.hyperlink_to(
             "How automatic subtitles work ↗",
             blaze_app_core::documentation::SUBTITLES,
         );
     });
     ui.add_space(pbui::SECTION_GAP);
+    if !speech.rows.is_empty() {
+        speech_models_card(ui, p, speech);
+        ui.add_space(pbui::SECTION_GAP);
+    }
 
     subtitle_preview_swatch(ui, p, d, preview);
 

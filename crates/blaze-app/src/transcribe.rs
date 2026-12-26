@@ -178,15 +178,22 @@ fn name(path: &Path) -> String {
 }
 
 impl Transcriber for GgmlSpeech {
+    fn speech_downloads(&self) -> &'static [blaze_app_core::transcription::catalog::SpeechModel] {
+        &blaze_app_core::transcription::catalog::SPEECH_MODELS
+    }
+
     fn models(&self) -> Vec<String> {
         self.files().iter().map(|p| name(p)).collect()
     }
 
     fn engine(&self, model: &str) -> Result<Box<dyn SpeechEngine>, EngineError> {
-        let path = self
-            .files()
-            .into_iter()
-            .find(|p| name(p) == model)
+        // A model that has just come may not be in the last look at the folder: look again before giving up.
+        let find = || self.files().into_iter().find(|p| name(p) == model);
+        let path = find()
+            .or_else(|| {
+                self.seen.lock().unwrap_or_else(|e| e.into_inner()).0 = None;
+                find()
+            })
             .ok_or_else(|| {
                 EngineError::Unusable(format!("{model} is no longer in the models folder"))
             })?;
