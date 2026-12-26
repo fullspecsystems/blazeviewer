@@ -46,6 +46,10 @@ removed. Subtitles come from reading the sound ahead of what's heard, so they're
   implement this feature end to end."
 - **The Transcript tab** (#293) comes with it, before the release, after mockups. It needs the words of the whole file, so the job also goes
   on to the end and fills what's before, at the lowest priority, while the tab is open.
+  **Its looks** (drawn 2026-12-26, "this looks pretty good"): one layout for recordings and films alike, paragraphs with their times and
+  chapters as headings. Any sentence is clicked to go there, the one that's spoken is marked and the text follows it, until somebody
+  scrolls away; then a button leads back. A search lists the places by chapter. At the bottom: how far it is, the language and the model.
+  Songs and recordings have the tabs Details and Transcript, videos all four, photos and Live Photos none of it.
 - **Translation** waits: "a nice win if we can find a reliable way to do it - maybe we can hook into the LLM we use for image
   descriptions" (task #306).
 - **Decided by Rowan,** not JD: the list has Parakeet v3 q4_0 and Whisper turbo; the CPU first, and the Vulkan SDK only if the numbers from
