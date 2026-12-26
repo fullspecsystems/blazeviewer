@@ -1580,5 +1580,6 @@ left, and Giz found the cause of each. All in shared code, so it's the same in e
   ignored. After Play the player is asked every 20 ms until it has moved, so the notes start with the sound.
 - **The waveform on a share.** `waveform::Pace`: a module is read at once, as its notes read the whole file anyway. A song out of
   an archive is in memory, so it waits for Play but isn't slowed down. Only a file that's still read over the network keeps to 20
-  times its speed. JD's slow ones were on the network. **Owed:** JD tries that share again.
+  times its speed. JD's slow ones were on the network. JD tried them there again
+  with 91ed1993: "tracker files load basically instantly now, no more slow waveform generation. Sweet!"
 - The notes' reader was asked 30 times a second for ever when it couldn't read a module. It gives up now.
