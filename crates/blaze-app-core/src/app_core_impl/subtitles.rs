@@ -7,8 +7,35 @@
 //! maintain their own bounded display state on the same playback clock.
 
 use super::*;
+use blaze_decode::tracks::{MediaBackend, MediaTrackCatalog, TrackSet};
+use std::sync::OnceLock;
+
+/// The tracks of `item`, once they're known. A video in Apple Photos has no list, because nobody can look into its
+/// file. They come from cameras and phones, so it has no subtitles.
+fn catalog_of(
+    known: &std::collections::HashMap<usize, crate::app_core::ItemDetails>,
+    item: usize,
+    in_photos: bool,
+) -> Option<&MediaTrackCatalog> {
+    static NONE: OnceLock<MediaTrackCatalog> = OnceLock::new();
+    let none = || {
+        let set = || TrackSet::complete(Vec::new());
+        MediaTrackCatalog::new(0, MediaBackend::AVFoundation, set(), set())
+    };
+    let found = known.get(&item).and_then(|d| d.media.as_ref());
+    found.or_else(|| in_photos.then(|| NONE.get_or_init(none)))
+}
 
 impl AppCore {
+    /// What there is to choose from for subtitles. `None`: nobody knows yet.
+    pub(super) fn subtitle_catalog(&self, item: usize) -> Option<&MediaTrackCatalog> {
+        catalog_of(&self.exif_cache, item, self.is_photos_video(item))
+    }
+
+    pub(super) fn is_photos_video(&self, item: usize) -> bool {
+        self.source.remote() && self.item_is_video(item)
+    }
+
     /// Rebuild the subtitle overlay against the playhead (task #90) — the one call that
     /// joins discovery, the cue track, placement, and the rasterizer to the screen. Runs
     /// every tick; both shells then read [`AppCore::subtitles`] and composite.
@@ -34,7 +61,7 @@ impl AppCore {
             return; // not a video: `Shift+C` says nothing rather than lying
         };
         self.ensure_exif_cached(item);
-        let Some(catalog) = self.exif_cache.get(&item).and_then(|d| d.media.as_ref()) else {
+        let Some(catalog) = self.subtitle_catalog(item) else {
             self.show_toast_icon("Reading tracks…", ToastIcon::Captions);
             return;
         };
@@ -68,11 +95,11 @@ impl AppCore {
     fn apply_subtitle_choice(&mut self, choice: crate::subtitle::SubtitleChoice) {
         use crate::subtitle::SubtitleChoice;
 
-        let Some(catalog) = self
-            .displayed_item
-            .and_then(|item| self.exif_cache.get(&item))
-            .and_then(|d| d.media.as_ref())
-        else {
+        let Some(item) = self.displayed_item else {
+            return;
+        };
+        let in_photos = self.is_photos_video(item);
+        let Some(catalog) = catalog_of(&self.exif_cache, item, in_photos) else {
             return; // nothing to choose from, and no catalog to read a preference out of
         };
         // Use the exact menu label so cycling between duplicate languages
@@ -122,7 +149,7 @@ impl AppCore {
             return Vec::new();
         };
         self.ensure_exif_cached(item);
-        let Some(catalog) = self.exif_cache.get(&item).and_then(|d| d.media.as_ref()) else {
+        let Some(catalog) = self.subtitle_catalog(item) else {
             return Vec::new();
         };
         let mut rows = crate::tracks::subtitle_picker_rows(
@@ -163,8 +190,7 @@ impl AppCore {
     pub fn subtitle_tracks_known(&self) -> bool {
         self.displayed_item
             .filter(|_| self.video_showing())
-            .and_then(|item| self.exif_cache.get(&item))
-            .is_some_and(|d| d.media.is_some())
+            .is_some_and(|item| self.subtitle_catalog(item).is_some())
     }
 
     /// Apply picker row `row` — an index into the very list
@@ -177,7 +203,7 @@ impl AppCore {
         let Some(item) = self.displayed_item.filter(|_| self.video_showing()) else {
             return;
         };
-        let Some(catalog) = self.exif_cache.get(&item).and_then(|d| d.media.as_ref()) else {
+        let Some(catalog) = self.subtitle_catalog(item) else {
             return;
         };
         let choices = crate::subtitle::picker_choices(catalog);
@@ -235,7 +261,7 @@ impl AppCore {
         let deck_gen = self.details_gen;
         // `ensure_loaded` needs `&mut self.subtitles` while it reads the catalog out of
         // `self.exif_cache`: disjoint fields.
-        let catalog = self.exif_cache.get(&item).and_then(|d| d.media.as_ref());
+        let catalog = catalog_of(&self.exif_cache, item, self.is_photos_video(item));
         let audio_lang =
             catalog.and_then(|c| crate::subtitle::selected_audio_language(c, self.audio_active));
         let part = self

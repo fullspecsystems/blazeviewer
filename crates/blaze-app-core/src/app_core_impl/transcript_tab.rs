@@ -133,7 +133,7 @@ impl AppCore {
     }
 
     fn media_tracks(&self, item: usize) -> Option<&MediaTrackCatalog> {
-        self.exif_cache.get(&item)?.media.as_ref()
+        self.subtitle_catalog(item)
     }
 
     /// Where the text of `item` comes from.
@@ -148,7 +148,8 @@ impl AppCore {
             return TextFrom::Speech;
         }
         let probed = self.exif_cache.get(&item).map(|d| d.probe_state);
-        if matches!(probed, None | Some(ProbeState::Loading)) {
+        let unknown = matches!(probed, None | Some(ProbeState::Loading));
+        if unknown && !self.is_photos_video(item) {
             return TextFrom::NotKnown;
         }
         let own = self.own_texts(item);
@@ -856,6 +857,74 @@ mod tests {
         };
         assert!(Arc::ptr_eq(&data, &source.film));
         seen("its player", 1);
+    }
+
+    /// Nobody can look into its file, and it has no subtitles. It's heard in the tab without being played, and
+    /// while it plays there's the Transcribed row, with C or by itself.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_video_from_apple_photos_is_transcribed() {
+        use crate::app_core_impl::library_view::tests::{films, opened};
+        let mut r = opened();
+        let host = FakeHost::new(Behaviour::Answers);
+        r.core.native_inspector = true;
+        r.core.set_transcriber(Some(host.clone()));
+        r.jump("c");
+        r.pass(100);
+        assert!(r.core.inspector_tabs().contains(&InspectorTab::Transcript));
+        assert!(!r.core.is_packed_film(r.core.displayed_item.unwrap()));
+        r.core.panels.open_inspector(InspectorTab::Transcript);
+        read(&mut r.core, |c| !c.transcript_page().is_empty());
+        assert!(matches!(host.inputs()[..], [None]));
+        // Closed again and played, with subtitles off and on.
+        r.core.panels.toggle_inspector(InspectorTab::Transcript);
+        films(&mut r);
+        r.core.toggle_play_pause();
+        let id = films(&mut r)[0].2;
+        r.core.native_video_opened(id, 75_000, true);
+        r.core.native_video_state_changed(id, 2);
+        let item = r.core.displayed_item.unwrap();
+        read(&mut r.core, |c| c.subtitle_tracks_known());
+        let rows = r.core.subtitle_picker_rows();
+        assert!(rows.last().unwrap().label.starts_with("Transcribed"));
+        assert!(!r.core.transcription_shown(item));
+        r.core.select_subtitle_row(rows.len() - 1);
+        assert!(r.core.transcription_shown(item) && r.core.subtitles_on());
+        r.core.transcription.showing = false;
+        assert!(!r.core.transcription_shown(item));
+        r.core.settings.automatic_transcription = true;
+        assert!(r.core.transcription_shown(item));
+    }
+
+    /// One that's only in iCloud says so to someone who asked, and not to someone who only has it on for everything.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_cant_be_heard_is_said_when_somebody_asked() {
+        use crate::app_core_impl::library_view::tests::{films, opened};
+        for asked in [false, true] {
+            let mut r = opened();
+            let host = FakeHost::new(Behaviour::Answers);
+            host.no_sound
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            r.core.native_toast = true;
+            r.core.set_transcriber(Some(host.clone()));
+            r.core.settings.automatic_transcription = true;
+            r.core.subtitles.selection.enabled = true;
+            r.jump("c");
+            r.pass(100);
+            films(&mut r);
+            r.core.toggle_play_pause();
+            let id = films(&mut r)[0].2;
+            r.core.native_video_opened(id, 75_000, true);
+            r.core.native_video_state_changed(id, 2);
+            r.core.native_video_progress(id, 1.0, 75.0);
+            r.core.transcription.showing = asked;
+            r.core.toast_native = None;
+            read(&mut r.core, |c| c.transcription.unusable.is_some());
+            let said = asked.then_some("Can't transcribe: This video is only in iCloud");
+            assert_eq!(r.said(), said);
+            assert_eq!(host.inputs().len(), 1, "it isn't tried again and again");
+        }
     }
 
     /// A film in a folder is opened on its own, whatever plays.

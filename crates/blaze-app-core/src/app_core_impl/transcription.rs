@@ -107,6 +107,8 @@ enum Answer {
         why: String,
     },
     Unusable(String),
+    /// This file can't be heard, and why. Another one may.
+    NoSound(String),
     /// The language the job settled on: the menu's, the sound's or the tag's.
     Language(String),
 }
@@ -172,17 +174,16 @@ impl Job {
         let spawned = std::thread::Builder::new()
             .name("blaze-transcribe".into())
             .spawn(move || {
-                let opened = host
-                    .engine(&model)
-                    .map_err(|e| e.to_string())
-                    .and_then(|engine| {
-                        host.sound(&source, item, playing)
-                            .map(|sound| (engine, sound))
-                    });
+                let engine = host.engine(&model);
+                let engine = engine.map_err(|e| Answer::Unusable(e.to_string()));
+                let opened = engine.and_then(|engine| {
+                    let sound = host.sound(&source, item, playing);
+                    sound.map(|s| (engine, s)).map_err(Answer::NoSound)
+                });
                 let (mut engine, mut sound) = match opened {
                     Ok(both) => both,
                     Err(why) => {
-                        let _ = answer.send(Answer::Unusable(why));
+                        let _ = answer.send(why);
                         return;
                     }
                 };
@@ -391,7 +392,7 @@ impl AppCore {
             return true;
         }
         self.settings.automatic_transcription && {
-            let catalog = self.exif_cache.get(&item).and_then(|d| d.media.as_ref());
+            let catalog = self.subtitle_catalog(item);
             catalog.is_some_and(|c| {
                 let audio = crate::subtitle::selected_audio_language(c, self.audio_active);
                 self.subtitles.selection.resolve(c, audio).is_none()
@@ -714,11 +715,15 @@ impl AppCore {
                         .entry(key)
                         .add(from, to, Vec::new());
                 }
-                Answer::Unusable(why) => {
+                Answer::Unusable(ref why) | Answer::NoSound(ref why) => {
+                    let of_this_file = matches!(answer, Answer::NoSound(_));
                     self.transcription.job = None;
                     self.transcription.unusable = Some((key.clone(), why.clone()));
-                    // The open tab says it itself.
-                    if !self.transcript_open() {
+                    // The open tab says it itself. With Automatic transcription nobody has asked about this file,
+                    // and there may be many like it.
+                    let t = &self.transcription;
+                    let asked = t.showing || t.wanted_for == Some(key.item);
+                    if !self.transcript_open() && (asked || !of_this_file) {
                         self.show_toast(&format!("Can't transcribe: {why}"));
                     }
                     return;
@@ -757,6 +762,8 @@ pub(super) mod tests {
         models: Vec<String>,
         length: Duration,
         keeps_it_quiet: AtomicBool,
+        /// Its files can't be heard.
+        pub no_sound: AtomicBool,
         asked: Arc<AtomicUsize>,
         cancelled: Arc<AtomicUsize>,
         sounds: Mutex<Vec<Arc<()>>>,
@@ -783,6 +790,7 @@ pub(super) mod tests {
                 models: vec!["fast".into(), "good".into()],
                 length,
                 keeps_it_quiet: AtomicBool::new(false),
+                no_sound: AtomicBool::new(false),
                 asked: Arc::default(),
                 cancelled: Arc::default(),
                 sounds: Mutex::default(),
@@ -825,6 +833,9 @@ pub(super) mod tests {
             playing: Option<VideoInput>,
         ) -> Result<Box<dyn SoundSource>, String> {
             self.inputs.lock().unwrap().push(playing);
+            if self.no_sound.load(Ordering::Relaxed) {
+                return Err("This video is only in iCloud".into());
+            }
             let mut s = FakeSound::new(self.length);
             s.keeps_it_quiet = self.keeps_it_quiet.load(Ordering::Relaxed);
             self.sounds.lock().unwrap().push(Arc::clone(&s.alive));

@@ -27,6 +27,8 @@
 
 #[cfg(feature = "ffvideo")]
 mod apple_speech;
+#[cfg(feature = "ffvideo")]
+mod library_sound;
 mod on_device;
 mod pdf_text;
 mod photos;

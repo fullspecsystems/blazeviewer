@@ -479,3 +479,16 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - `ArchiveVideoLoader` hands AVPlayer slices. `subdata` copied, and AVPlayer asks for hundreds of megabytes at a time.
 - Measured here with an 820 MB film (180 Mbit/s) and Apple's engine: 885 MB before Play and while it transcribes, and at most 973 MB while
   AVPlayer reads, where it was 1,737 MB with copies. Tests: `nobody_makes_a_copy_of_a_film_in_an_archive`, and three in `shared.rs`.
+
+### Rowan · 2026-12-26 · videos in Apple Photos (#293, #305)
+
+- **The sound** comes from Apple's own reader (`LibrarySound.swift`, called from `library_sound.rs`): Photos hands its videos to AVFoundation and
+  to nobody else, and one in slow motion is put together from pieces. Mono at 16 kHz, from any place, 8 s in 7 ms. Against FFmpeg every
+  piece is within a thousandth of a second of where it belongs, without gaps.
+- **Only what's on this Mac.** Nothing is downloaded for a transcript (`isNetworkAccessAllowed = false`). An iCloud-only one says "This video is only in
+  iCloud". Downloading one that someone plays anyway would be possible, but it's the owner's decision.
+- **Such a video has no list of tracks**, since nobody can look into its file, so `subtitle_catalog` gives it an empty one: the menu has the
+  Transcribed row, and Automatic transcription counts it as a video without subtitles.
+- `Answer::NoSound`: a reason that concerns only this file is said when somebody asked for it, and not when Automatic transcription met it.
+- Seen here with Apple's engine and the pretend library (`BLAZE_PRETEND_LIBRARY` with `SpeechChainTests`): first words after 0.4 s, 80 s in 1.3 s.
+  **Owed:** the request to Photos itself, in the real app with a real library: one that's on the Mac, one in slow motion, one that's only in iCloud.

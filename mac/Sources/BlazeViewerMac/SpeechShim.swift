@@ -57,7 +57,7 @@ final class SpeechShim: NSObject {
     private final class Box<T>: @unchecked Sendable { var value: T? }
 
     /// The caller's thread has nothing else to do.
-    private static func wait<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T {
+    static func wait<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T {
         let (box, done) = (Box<T>(), DispatchSemaphore(value: 0))
         Task.detached(priority: .utility) {
             box.value = await work()

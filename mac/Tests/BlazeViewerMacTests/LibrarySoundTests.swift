@@ -1,0 +1,64 @@
+import AVFoundation
+import XCTest
+
+@testable import BlazeViewerMac
+
+/// The sound of a video as Photos hands it over, for the speech engine.
+final class LibrarySoundTests: XCTestCase {
+    private let film = AVURLAsset(
+        url: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../crates/blaze-decode/tests/fixtures/video/color_with_tone.mp4").standardized)
+
+    private func samples(_ data: Data) -> [Float] {
+        data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    }
+
+    private func loudness(_ sound: ArraySlice<Float>) -> Float {
+        (sound.reduce(0) { $0 + $1 * $1 } / Float(max(sound.count, 1))).squareRoot()
+    }
+
+    func testAPieceIsAsLongAsItShouldBe() throws {
+        let sound = try LibrarySound(film)
+        XCTAssertGreaterThan(sound.seconds, 0.9)
+        let all = samples(try sound.read(from: 0, length: sound.seconds))
+        XCTAssertEqual(Double(all.count), sound.seconds * 16_000, accuracy: 1_600)
+        XCTAssertGreaterThan(loudness(all[4_000..<12_000]), 0.01)
+        XCTAssertEqual(samples(try sound.read(from: 0.5, length: 0.4)).count, 6_400)
+        XCTAssertTrue(try sound.read(from: sound.seconds + 1, length: 5).isEmpty)
+        let end = samples(try sound.read(from: sound.seconds - 0.25, length: 5))
+        XCTAssertLessThanOrEqual(end.count, 4_800)
+    }
+
+    /// One in slow motion comes in pieces, some of them stretched.
+    func testAVideoMadeOfPieces() async throws {
+        let from = try await film.loadTracks(withMediaType: .audio)[0]
+        let made = AVMutableComposition()
+        let track = try XCTUnwrap(made.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let half = CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 2))
+        try track.insertTimeRange(half, of: from, at: .zero)
+        track.insertEmptyTimeRange(CMTimeRange(start: half.end, duration: half.duration))
+        try track.insertTimeRange(half, of: from, at: CMTime(value: 1, timescale: 1))
+        track.scaleTimeRange(CMTimeRange(start: CMTime(value: 1, timescale: 1), duration: half.duration), toDuration: CMTime(value: 1, timescale: 1))
+        let asset = made
+        let sound = try LibrarySound(asset)
+        XCTAssertEqual(sound.seconds, 2, accuracy: 0.05)
+        let all = samples(try sound.read(from: 0, length: 2))
+        XCTAssertGreaterThan(loudness(all[2_000..<6_000]), 0.01)
+        XCTAssertLessThan(loudness(all[10_000..<14_000]), 0.001)
+        XCTAssertGreaterThan(loudness(all[20_000..<28_000]), 0.01)
+        // Wherever a piece begins, the tone comes back after one second.
+        for from in [0.5, 0.75, 0.9] {
+            let piece = samples(try sound.read(from: from, length: 0.6))
+            let back = try XCTUnwrap(piece.indices.first { $0 > 1_600 || from > 0.6 ? abs(piece[$0]) > 0.01 : false })
+            XCTAssertEqual(from + Double(back) / 16_000, 1, accuracy: 0.02)
+        }
+    }
+
+    func testOneWithoutSoundSaysSo() {
+        let silent = AVURLAsset(
+            url: film.url.deletingLastPathComponent().appendingPathComponent("does-not-exist.mp4"))
+        XCTAssertThrowsError(try LibrarySound(silent)) {
+            XCTAssertEqual($0.localizedDescription, "This video has no sound")
+        }
+    }
+}

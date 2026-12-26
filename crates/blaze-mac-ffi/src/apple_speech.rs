@@ -48,6 +48,9 @@ impl Transcriber for MacSpeech {
         item: usize,
         playing: Option<VideoInput>,
     ) -> Result<Box<dyn SoundSource>, String> {
+        if let Some(photo) = source.stable_id(item).filter(|_| source.remote()) {
+            return Ok(Box::new(crate::library_sound::LibrarySound::open(photo)?));
+        }
         blaze_app_core::transcription::sound::open(source.as_ref(), item, playing)
     }
 }

@@ -5,7 +5,8 @@ import XCTest
 @testable import BlazeViewerMac
 
 /// The whole way from a file to the Transcript tab, with macOS's own engine: `BLAZE_SPEECH_FILE=<recording or
-/// video>`, and a `HOME` of its own, since opening a file remembers its folder.
+/// video>`, and a `HOME` of its own, since opening a file remembers its folder. With `BLAZE_PRETEND_LIBRARY=<folder>` as
+/// well, it's a video in Apple Photos.
 final class SpeechChainTests: XCTestCase {
     func testAFileIsTranscribedInTheTab() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -14,7 +15,13 @@ final class SpeechChainTests: XCTestCase {
         }
         guard SpeechShim.isAvailable() else { throw XCTSkip("no speech engine on this Mac") }
         let core = AppCoreHandle(800, 600, 2)
-        core.open_path(file)
+        if environment["BLAZE_PRETEND_LIBRARY"] != nil {
+            // The folder plays a photo library. Never the real one: this asks whether it's there first.
+            guard !core.pretend_film("x", false).toString().isEmpty else { throw XCTSkip("no pretend library") }
+            core.menu_action("open_library")
+        } else {
+            core.open_path(file)
+        }
         let until = { (what: String, seconds: Double, done: () -> Bool) in
             let end = Date(timeIntervalSinceNow: seconds)
             while !done(), Date() < end {
