@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model_files::{part, Fetch, ModelSet};
+use crate::model_files::{new, part, Fetch, ModelSet};
 
 /// The first pictures go before it.
 const AFTER_START: Duration = Duration::from_secs(3);
@@ -114,7 +114,7 @@ impl Roots {
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
             Ok(()) => true,
         };
-        if !gone(&part(&path)) | !gone(&path) {
+        if !gone(&new(&path)) | !gone(&part(&path)) | !gone(&path) {
             return false;
         }
         for folder in path.ancestors().skip(1) {
@@ -325,6 +325,12 @@ impl Components {
         let all = self.with_needs(id).into_iter();
         let missing = all.filter(|c| !self.is_ready(c.id));
         missing.map(|c| c.set.size()).sum()
+    }
+
+    /// How much room it takes, with what it needs.
+    pub fn size_on_disk(&self, id: &str) -> u64 {
+        let all = self.with_needs(id).into_iter();
+        all.map(|c| c.set.size_on_disk()).sum()
     }
 
     /// The folder its files are in.
@@ -604,6 +610,7 @@ fn look(known: &[Known], shelf: &Shelf) -> Vec<&'static str> {
                 None => {
                     for path in k.component.files().iter().filter_map(|f| roots.path(f)) {
                         let _ = std::fs::remove_file(part(&path));
+                        let _ = std::fs::remove_file(new(&path));
                     }
                 }
                 // Somebody has deleted it.

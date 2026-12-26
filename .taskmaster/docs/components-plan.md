@@ -108,8 +108,9 @@ one of them removed. A full disk. Quitting in the middle.
   - **Before each load of code:** `component.set.check(root)` reads every file and compares its SHA-256. The signature check goes beside it (Ember). When
     something doesn't open: `components.check(id)` looks at every file and fetches the damaged ones, once per run.
   - Two copies of Blaze at the same time: the second waits for the first (a lock on the `.part` file).
-  - Downloads ask for the plain file when they go on after a break, and otherwise accept gzip. So the server can keep a packed copy beside each file and
-    `ggml-vulkan` needn't travel at 40 MB. Not set up yet, and the size that's shown would still be the unpacked one.
+  - **Packed files:** `ModelFile::packed` has the size and SHA-256 of a copy made with `gzip -9n`, at the same address with `.gz` at its end. That's
+    downloaded and checked, unpacked here, and the result is checked against the file's own SHA-256. `size` is what travels, which is what people are told, and
+    `size_on_disk` is the room it takes. Packing a file anew doesn't make another version of it. Hugging Face's files stay `packed: None`.
   - **Known:** two versions of Blaze that share a folder (a development build and the installed one) each fetch their own when they're started in turn.
   - Not built: the list in Settings, waiting on metered connections, and getting the next version's components together with the update.
 - 2026-12-26, Ember: **the signature check on Windows** (`blaze-app/src/code_trust.rs`): `WinVerifyTrust` with no revocation check over the

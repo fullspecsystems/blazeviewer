@@ -875,6 +875,7 @@ dependencies = [
  "blaze-render",
  "blaze-source",
  "blaze-tags",
+ "flate2",
  "half",
  "image 0.25.10",
  "kamadak-exif",

@@ -28,6 +28,24 @@ pub struct ModelFile {
     pub size: u64,
     /// In hexadecimal, small letters.
     pub sha256: &'static str,
+    /// It's downloaded packed, and unpacked here.
+    pub packed: Option<Packed>,
+}
+
+/// A file as `gzip -9n` makes it, beside the plain one's address with `.gz` at the end. For our own server: code is a
+/// third of its size then.
+#[derive(Debug, Clone, Copy)]
+pub struct Packed {
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+impl ModelFile {
+    /// What's downloaded: its size and checksum.
+    fn travels(&self) -> (u64, &'static str) {
+        let packed = self.packed.map(|p| (p.size, p.sha256));
+        packed.unwrap_or((self.size, self.sha256))
+    }
 }
 
 #[derive(Debug)]
@@ -40,7 +58,13 @@ pub struct ModelSet {
 }
 
 impl ModelSet {
+    /// How much is downloaded for it.
     pub fn size(&self) -> u64 {
+        self.files.iter().map(|f| f.travels().0).sum()
+    }
+
+    /// How much room it takes when it's here.
+    pub fn size_on_disk(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
 
@@ -95,7 +119,7 @@ impl ModelSet {
         let dir = self.dir(models);
         for file in self.files {
             let path = dir.join(file.path);
-            for path in [part(&path), path] {
+            for path in [new(&path), part(&path), path] {
                 match fs::remove_file(&path) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
                     _ => {}
@@ -141,10 +165,20 @@ impl ModelFile {
     }
 }
 
-pub(crate) fn part(path: &Path) -> PathBuf {
+fn with_end(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
-    name.push(".part");
+    name.push(end);
     name.into()
+}
+
+/// What has arrived of a file.
+pub(crate) fn part(path: &Path) -> PathBuf {
+    with_end(path, ".part")
+}
+
+/// A packed one, while it's being unpacked.
+pub(crate) fn new(path: &Path) -> PathBuf {
+    with_end(path, ".new")
 }
 
 /// A download in progress. Dropping it stops it, and what has arrived stays for the next time.
@@ -287,7 +321,7 @@ fn get_all(
                 false => why,
             })?;
         }
-        before += file.size;
+        before += file.travels().0;
         done.store(before, Ordering::Relaxed);
     }
     Ok(())
@@ -301,7 +335,9 @@ fn get(
     stop: &AtomicBool,
     arrived: &dyn Fn(u64),
 ) -> Result<(), String> {
-    let address = format!("{}/{}", set.address, file.path);
+    let end = if file.packed.is_some() { ".gz" } else { "" };
+    let address = format!("{}/{}{end}", set.address, file.path);
+    let (size, sha256) = file.travels();
     let from_where = set.from();
     let disk = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::StorageFull => "There isn't enough space on the disk".to_string(),
@@ -320,7 +356,7 @@ fn get(
     let mut sum = Sha256::new();
     let mut have = to.metadata().map_err(disk)?.len();
     let empty = |to: &mut File| to.set_len(0).and_then(|()| to.rewind()).map_err(disk);
-    if have > file.size {
+    if have > size {
         empty(&mut to)?;
         have = 0;
     }
@@ -329,11 +365,13 @@ fn get(
         std::io::copy(&mut to, &mut sum).map_err(disk)?;
         arrived(have);
     }
-    if have < file.size {
+    if have < size {
         let mut ask = web.get(&address);
         if have > 0 {
-            // The rest of the file, not of a packed one.
             ask = ask.header("Range", format!("bytes={have}-"));
+        }
+        if have > 0 || file.packed.is_some() {
+            // Exactly these bytes, not packed on the way.
             ask = ask.header("Accept-Encoding", "identity");
         }
         let mut answer = ask.call().map_err(|e| {
@@ -359,7 +397,7 @@ fn get(
         }
         let mut from = answer.body_mut().as_reader();
         let mut some = vec![0; 1 << 16];
-        while have < file.size {
+        while have < size {
             let n = from.read(&mut some).unwrap_or(0);
             if n == 0 {
                 return Err(not_reached(from_where)); // it broke off, and goes on from here the next time
@@ -367,16 +405,42 @@ fn get(
             to.write_all(&some[..n]).map_err(disk)?;
             sum.update(&some[..n]);
             have += n as u64;
-            arrived(have.min(file.size));
+            arrived(have.min(size));
         }
     }
     to.sync_all().map_err(disk)?;
+    let right = have == size && hex(sum) == sha256;
+    if right && file.packed.is_some() {
+        // Another Blaze keeps out until it's there under its name.
+        let new = new(path);
+        to.rewind().map_err(disk)?;
+        let unpacked = unpack(&to, &new).map_err(disk);
+        let right = unpacked.is_ok() && file.is_right(&new, stop);
+        let placed = match right {
+            true => fs::rename(&new, path).map_err(disk),
+            false => fs::remove_file(&new).map_err(disk),
+        };
+        drop(to);
+        // What was asked for is here, or it can't become right. Only for want of room it's worth keeping.
+        if unpacked.is_ok() {
+            fs::remove_file(&part).map_err(disk)?;
+        }
+        unpacked.and(placed)?;
+        return if right { Ok(()) } else { Err(DAMAGED.into()) };
+    }
     drop(to);
-    if have != file.size || hex(sum) != file.sha256 {
+    if !right {
         fs::remove_file(&part).map_err(disk)?;
         return Err(DAMAGED.into());
     }
     fs::rename(&part, path).map_err(disk)
+}
+
+fn unpack(packed: &File, to: &Path) -> std::io::Result<()> {
+    let mut from = flate2::read::GzDecoder::new(packed);
+    let mut to = File::create(to)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.sync_all()
 }
 
 #[cfg(test)]
@@ -399,6 +463,37 @@ pub(crate) mod tests {
         let long = if path.contains("big") { BIG } else { 10 };
         let first = path.len() as u8;
         (0..long).map(|i| (i % 251) as u8 ^ first).collect()
+    }
+
+    fn gzip(plain: &[u8]) -> Vec<u8> {
+        let mut to = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        to.write_all(plain).unwrap();
+        to.finish().unwrap()
+    }
+
+    fn sum(of: &[u8]) -> &'static str {
+        hex(Sha256::new_with_prefix(of)).leak()
+    }
+
+    /// The same files, but they travel packed.
+    fn packed(set: &ModelSet) -> &'static ModelSet {
+        let pack = |f: &ModelFile| {
+            let gz = gzip(&content(f.path));
+            let packed = Packed {
+                size: gz.len() as u64,
+                sha256: sum(&gz),
+            };
+            ModelFile {
+                packed: Some(packed),
+                ..*f
+            }
+        };
+        let files: Vec<ModelFile> = set.files.iter().map(pack).collect();
+        Box::leak(Box::new(ModelSet {
+            folder: set.folder,
+            address: set.address,
+            files: files.leak(),
+        }))
     }
 
     /// What the server does with a request, given which one it is.
@@ -436,7 +531,10 @@ pub(crate) mod tests {
                 }
                 log.lock().unwrap().push(format!("{path} {from}"));
                 let name = path.rsplit("abc/").next().unwrap();
-                let mut all = content(name);
+                let mut all = match name.strip_suffix(".gz") {
+                    Some(plain) => gzip(&content(plain)),
+                    None => content(name),
+                };
                 match does {
                     Does::Lies => all[0] ^= 1,
                     Does::Sleeps => std::thread::sleep(Duration::from_secs(5)),
@@ -471,12 +569,11 @@ pub(crate) mod tests {
     pub fn set(address: &'static str, paths: &[&'static str]) -> &'static ModelSet {
         let file = |path: &&'static str| {
             let content = content(path);
-            let sum = Sha256::digest(&content);
-            let sum: String = sum.iter().map(|b| format!("{b:02x}")).collect();
             ModelFile {
                 path,
                 size: content.len() as u64,
-                sha256: sum.leak(),
+                sha256: sum(&content),
+                packed: None,
             }
         };
         let files: Vec<ModelFile> = paths.iter().map(file).collect();
@@ -621,6 +718,54 @@ pub(crate) mod tests {
             assert_eq!(wait(set, &dir), Ok(()));
             fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_packed_one_is_unpacked_here() {
+        let (address, asked) = server(Does::Well);
+        let plain = set(address, &["big.bin", "b.json"]);
+        let (packed, dir) = (packed(plain), models("packed"));
+        assert!(packed.size() < plain.size() / 3, "that's what's said");
+        assert_eq!(packed.size_on_disk(), plain.size());
+        assert_eq!(packed.print(), plain.print(), "the same version");
+        assert_eq!(wait(packed, &dir), Ok(()));
+        assert_eq!(there(&dir), ["voices/b.json", "voices/big.bin"]);
+        assert!(plain.is_here(&dir) && plain.check(&dir).is_ok());
+        let first = asked.lock().unwrap()[0].clone();
+        assert_eq!(first, "/repo/resolve/abc/big.bin.gz 0");
+        fs::remove_dir_all(&dir).unwrap();
+        // It breaks off, and goes on in the packed one.
+        let (address, asked) = server(Does::BreaksOff);
+        let packed = self::packed(set(address, &["big.bin"]));
+        assert_eq!(wait(packed, &dir).unwrap_err(), about(NOT_REACHED, packed));
+        assert_eq!(there(&dir), ["voices/big.bin.part"]);
+        assert_eq!(wait(packed, &dir), Ok(()));
+        let half = packed.size() / 2;
+        let last = asked.lock().unwrap().last().unwrap().clone();
+        assert_eq!(last, format!("/repo/resolve/abc/big.bin.gz {half}"));
+        packed.remove(&dir).unwrap();
+        assert!(there(&dir).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The packed one is what it should be, and something else is in it.
+    #[test]
+    fn whats_unpacked_has_to_be_right_too() {
+        let (address, _) = server(Does::Well);
+        let packed = packed(set(address, &["big.bin"]));
+        let file = ModelFile {
+            sha256: sum(b"another"),
+            ..packed.files[0]
+        };
+        let wrong = Box::leak(Box::new(ModelSet {
+            folder: "voices",
+            address,
+            files: vec![file].leak(),
+        }));
+        let dir = models("wrong-inside");
+        assert_eq!(wait(wrong, &dir).unwrap_err(), DAMAGED);
+        assert!(there(&dir).is_empty(), "{:?}", there(&dir));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Two copies of Blaze want the same thing at the same time.
