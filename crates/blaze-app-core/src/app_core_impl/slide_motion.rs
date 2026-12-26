@@ -42,7 +42,6 @@ impl AppCore {
 
     /// Whether a video may still come from iCloud: always for someone who asks for it, also by pressing P
     /// on one that a slideshow couldn't play.
-    #[cfg(target_os = "macos")]
     pub(super) fn video_may_download(&self) -> bool {
         !self.slides.by_itself || self.slide_may_download()
     }

@@ -42,7 +42,8 @@ with any pre-release suffix carried only by the tag.
   marks the sentence you're hearing. Click any word to go there. Press ⌘F to search, and pick a place from the list. A video's
   own subtitles are used when it has some. Otherwise Apple's speech engine listens, on macOS 26 or later. It all
   happens on your Mac, nothing is sent anywhere, and the text is gone when you leave the folder. For a video in an
-  archive, press Play first. Videos in Apple Photos work when they're on your Mac and not only in iCloud.
+  archive, or a video in Apple Photos that's only in iCloud, press Play first. For one in iCloud, Blaze streams a small
+  version, and the words are still found on your Mac.
 - **Subtitles for videos and podcasts that have none** (Mac, macOS 26 or later). Turn on Settings > Playback >
   Automatic transcription, and Blaze shows what's said while it plays. For a single video, choose Transcribed in the
   subtitle menu. On a podcast or another recording, press C, and the words appear under the cover. Apple's speech

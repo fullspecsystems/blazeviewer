@@ -7,9 +7,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use blaze_app_core::app_core_impl::transcription::Transcriber;
+use blaze_app_core::app_core_impl::transcription::{NoSound, SoundAccess, Transcriber};
 use blaze_app_core::transcription::{EngineError, SoundSource, SpeechEngine, Word};
-use blaze_app_core::video::VideoInput;
 use blaze_source::ItemSource;
 use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
@@ -46,12 +45,17 @@ impl Transcriber for MacSpeech {
         &self,
         source: &Arc<dyn ItemSource>,
         item: usize,
-        playing: Option<VideoInput>,
-    ) -> Result<Box<dyn SoundSource>, String> {
+        how: SoundAccess,
+    ) -> Result<Box<dyn SoundSource>, NoSound> {
         if let Some(photo) = source.stable_id(item).filter(|_| source.remote()) {
-            return Ok(Box::new(crate::library_sound::LibrarySound::open(photo)?));
+            return crate::library_sound::open(photo, &how);
         }
-        blaze_app_core::transcription::sound::open(source.as_ref(), item, playing)
+        let playing = how.playing;
+        Ok(blaze_app_core::transcription::sound::open(
+            source.as_ref(),
+            item,
+            playing,
+        )?)
     }
 }
 
@@ -182,8 +186,14 @@ mod tests {
             }
         }
         let source: Arc<dyn ItemSource> = Arc::new(Archive);
-        let sound = MacSpeech.sound(&source, 0, None);
-        assert_eq!(sound.err().unwrap(), "This video isn't playing");
+        let how = SoundAccess {
+            playing: None,
+            fetch: false,
+            fetching: &|| (),
+            stop: &AtomicBool::new(false),
+        };
+        let sound = MacSpeech.sound(&source, 0, how);
+        assert_eq!(sound.err().unwrap().to_string(), "This video isn't playing");
     }
 
     #[test]

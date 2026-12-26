@@ -321,12 +321,14 @@ impl AppCore {
             (Some(key.item), key.deck_gen) == (self.displayed_item, self.details_gen)
         };
         let trouble = self.transcription.unusable.as_ref();
-        let trouble = trouble.filter(|(key, _)| !own && here(key));
+        let trouble = trouble.filter(|u| !own && here(&u.key) && !self.will_fetch(u));
+        // One that's only in iCloud is fetched once it plays.
+        let away = trouble.is_some_and(|u| u.in_cloud) && self.video.is_none();
         let state = match trouble {
-            Some((_, why)) => TranscriptState::Failed(why.clone()),
-            None if self.waits_for_play() => {
+            _ if away || self.waits_for_play() => {
                 TranscriptState::Failed("Play this video to see its transcript".into())
             }
+            Some(u) => TranscriptState::Failed(u.why.clone()),
             None if !self.reading.page.is_empty() => TranscriptState::Text,
             None => TranscriptState::Listening,
         };
@@ -449,6 +451,9 @@ impl AppCore {
         match (panel.state, panel.length) {
             (TranscriptState::Failed(why), _) => why,
             _ if all => "All transcribed".into(),
+            (TranscriptState::Listening, _) if self.fetches_sound() => {
+                "Getting this video from iCloud…".into()
+            }
             (TranscriptState::Listening, _) if panel.done.is_zero() => "Listening…".into(),
             (_, Some(length)) => {
                 let length = format_video_duration(length); // as in the play controls
@@ -497,6 +502,8 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::photos_named;
     use crate::transcription::fake::Behaviour;
+    #[cfg(target_os = "macos")]
+    use std::sync::atomic::Ordering::Relaxed;
 
     fn tabs(core: &AppCore) -> (Vec<InspectorTab>, InspectorTab) {
         (core.inspector_tabs(), core.inspector_tab())
@@ -896,7 +903,7 @@ mod tests {
         assert!(r.core.transcription_shown(item));
     }
 
-    /// One that's only in iCloud says so to someone who asked, and not to someone who only has it on for everything.
+    /// One that can't be heard says so to someone who asked, and not to someone who only has it on for everything.
     #[cfg(target_os = "macos")]
     #[test]
     fn what_cant_be_heard_is_said_when_somebody_asked() {
@@ -904,8 +911,7 @@ mod tests {
         for asked in [false, true] {
             let mut r = opened();
             let host = FakeHost::new(Behaviour::Answers);
-            host.no_sound
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            host.no_sound.store(true, Relaxed);
             r.core.native_toast = true;
             r.core.set_transcriber(Some(host.clone()));
             r.core.settings.automatic_transcription = true;
@@ -921,9 +927,128 @@ mod tests {
             r.core.transcription.showing = asked;
             r.core.toast_native = None;
             read(&mut r.core, |c| c.transcription.unusable.is_some());
-            let said = asked.then_some("Can't transcribe: This video is only in iCloud");
+            let said = asked.then_some("Can't transcribe: This video has no sound");
             assert_eq!(r.said(), said);
             assert_eq!(host.inputs().len(), 1, "it isn't tried again and again");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn a_video_in_icloud() -> (
+        crate::app_core_impl::library_view::tests::Rig,
+        Arc<FakeHost>,
+    ) {
+        let mut r = crate::app_core_impl::library_view::tests::opened();
+        let host = FakeHost::new(Behaviour::Answers);
+        host.in_cloud.store(true, Relaxed);
+        r.core.native_inspector = true;
+        r.core.native_toast = true;
+        r.core.set_transcriber(Some(host.clone()));
+        r.jump("c");
+        r.pass(100);
+        r.core.toast_native = None;
+        (r, host)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn play_it(r: &mut crate::app_core_impl::library_view::tests::Rig) {
+        use crate::app_core_impl::library_view::tests::films;
+        films(r);
+        r.core.toggle_play_pause();
+        let id = films(r)[0].2;
+        r.core.native_video_opened(id, 75_000, true);
+        r.core.native_video_state_changed(id, 2);
+        r.core.native_video_progress(id, 1.0, 75.0);
+    }
+
+    /// Looking through the library fetches no videos. Playing one does, and says so, and leaving it calls that off.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_video_in_icloud_is_fetched_once_it_plays() {
+        let (mut r, host) = a_video_in_icloud();
+        host.on_its_way.store(true, Relaxed);
+        r.core.panels.open_inspector(InspectorTab::Transcript);
+        read(&mut r.core, |c| c.transcript_status() == PLAY_IT);
+        r.core.tick_transcription();
+        assert_eq!(host.inputs().len(), 1, "it isn't tried again and again");
+        play_it(&mut r);
+        let coming = "Getting this video from iCloud…";
+        assert_eq!(r.core.transcript_status(), coming, "from the first moment");
+        read(&mut r.core, |c| {
+            assert_eq!(c.transcript_status(), coming);
+            host.inputs().len() == 2
+        });
+        // Leaving calls it off.
+        r.jump("a");
+        r.core.tick_transcription();
+        read(&mut r.core, |_| host.called_off.load(Relaxed) == 1);
+        // Back again, it comes.
+        r.jump("c");
+        r.pass(100);
+        host.on_its_way.store(false, Relaxed);
+        play_it(&mut r);
+        read(&mut r.core, |c| !c.transcript_page().is_empty());
+        assert!(r.core.transcript_status().contains("transcribed"));
+        assert_eq!(r.said(), None);
+    }
+
+    /// The network goes away for a while. There's no gap in the words after that.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_piece_that_didnt_come_is_asked_for_again() {
+        let (mut r, host) = a_video_in_icloud();
+        host.lost.store(2, Relaxed);
+        r.core.panels.open_inspector(InspectorTab::Transcript);
+        play_it(&mut r);
+        let mut waited = Duration::ZERO;
+        let end = Instant::now() + Duration::from_secs(20);
+        while r.core.transcript_page().is_empty() {
+            assert!(Instant::now() < end, "{}", r.core.transcript_status());
+            let next = r.core.tick_transcription();
+            r.core.tick_transcript_tab();
+            if let Some(rest) = next.map(|t| t - r.core.now).filter(|t| t.as_secs() > 1) {
+                assert!(!r.core.transcript_status().contains("All"));
+                waited += rest;
+                r.core.now += rest;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(waited.as_secs(), 20, "twice, and not at once");
+        let first = &r.core.transcript_page().paragraphs[0];
+        assert!(
+            first.start() < Duration::from_secs(1),
+            "{:?}",
+            first.start()
+        );
+    }
+
+    /// Nobody asked about this video with Automatic transcription. So it's as careful as with photos.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn automatic_transcription_fetches_sparingly() {
+        for (sparing, slides, asked, fetched) in [
+            (false, false, false, true),
+            (true, false, false, false),
+            (false, true, false, false),
+            (true, false, true, true),
+            (false, true, true, true),
+        ] {
+            let (mut r, _host) = a_video_in_icloud();
+            r.core.settings.automatic_transcription = true;
+            r.core.subtitles.selection.enabled = true;
+            r.fake.full.store(sparing, Relaxed);
+            play_it(&mut r);
+            r.core.slides.by_itself = slides;
+            r.core.transcription.showing = asked;
+            let done = |c: &AppCore| c.current_transcript().is_some_and(|t| t.version() > 0);
+            read(&mut r.core, |c| {
+                done(c) || c.transcription.unusable.is_some()
+            });
+            let what = format!("{sparing} {slides} {asked}");
+            assert_eq!(done(&r.core), fetched, "{what}");
+            // The library has its own word about a full disk.
+            let said = r.said().unwrap_or_default();
+            assert!(!said.contains("transcribe"), "{what}: {said}");
         }
     }
 

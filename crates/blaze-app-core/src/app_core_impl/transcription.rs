@@ -25,17 +25,61 @@ pub trait Transcriber: Send + Sync {
     /// The models that can be used now, the suggested one first.
     fn models(&self) -> Vec<String>;
     fn engine(&self, model: &str) -> Result<Box<dyn SpeechEngine>, EngineError>;
-    /// `playing`: what a film in an archive plays from. `None` for everything that can be opened by itself.
     fn sound(
         &self,
         source: &Arc<dyn ItemSource>,
         item: usize,
-        playing: Option<VideoInput>,
-    ) -> Result<Box<dyn SoundSource>, String>;
+        how: SoundAccess,
+    ) -> Result<Box<dyn SoundSource>, NoSound>;
+}
+
+/// How the sound of an item may be opened.
+pub struct SoundAccess<'a> {
+    /// What a film in an archive plays from. `None` for everything that can be opened by itself.
+    pub playing: Option<VideoInput>,
+    /// A video that's only in iCloud may be fetched from there. If not, it's [`NoSound::InCloud`].
+    pub fetch: bool,
+    /// Called when that begins: it can take a while.
+    pub fetching: &'a dyn Fn(),
+    /// Set when nobody wants the sound any more. Whatever waits has to look at it.
+    pub stop: &'a AtomicBool,
+}
+
+/// Why a file can't be heard. Another one may.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoSound {
+    /// It's in Apple Photos and only in iCloud, and wasn't to be fetched.
+    InCloud,
+    Because(String),
+}
+
+impl From<String> for NoSound {
+    fn from(why: String) -> NoSound {
+        NoSound::Because(why)
+    }
+}
+
+impl std::fmt::Display for NoSound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            NoSound::InCloud => "This video is only in iCloud",
+            NoSound::Because(why) => why,
+        })
+    }
+}
+
+/// What couldn't be transcribed, and why.
+pub(crate) struct Unusable {
+    pub key: Key,
+    pub why: String,
+    /// It's only in iCloud. Once it may be fetched, it's worth another try.
+    pub in_cloud: bool,
 }
 
 /// How often the core looks for an answer while a piece is in progress.
 const POLL: Duration = Duration::from_millis(100);
+/// When a piece of a video that comes from iCloud didn't come, how long until it's asked for again.
+const REST: Duration = Duration::from_secs(10);
 
 /// The core's transcription state.
 #[derive(Default)]
@@ -63,7 +107,7 @@ pub struct Transcription {
     /// The folder the store belongs to.
     deck_gen: u64,
     /// The engine couldn't be used: said once, and not tried again on this item.
-    pub(crate) unusable: Option<(Key, String)>,
+    pub(crate) unusable: Option<Unusable>,
 }
 
 impl std::fmt::Debug for Transcription {
@@ -100,15 +144,18 @@ enum Answer {
         to: Duration,
         words: Vec<Word>,
     },
+    /// `unheard`: the sound couldn't be read. Otherwise the engine failed.
     Failed {
         id: u64,
         from: Duration,
         to: Duration,
         why: String,
+        unheard: bool,
     },
     Unusable(String),
-    /// This file can't be heard, and why. Another one may.
-    NoSound(String),
+    /// The sound is on its way from iCloud.
+    Fetching,
+    NoSound(NoSound),
     /// The language the job settled on: the menu's, the sound's or the tag's.
     Language(String),
 }
@@ -142,6 +189,10 @@ struct Job {
     /// What it's transcribing in, once it has decided.
     language: Option<String>,
     opened: bool,
+    /// It comes from iCloud.
+    fetched: bool,
+    /// The last piece didn't come: no other before this.
+    rests_until: Option<Instant>,
     in_flight: Option<InFlight>,
     next_id: u64,
 }
@@ -164,6 +215,7 @@ impl Job {
         source: Arc<dyn ItemSource>,
         languages: (Option<String>, Option<String>),
         film: Option<VideoInput>,
+        fetch: bool,
     ) -> Job {
         let playing = film.clone();
         let (asks, asked) = std::sync::mpsc::channel::<Ask>();
@@ -177,7 +229,15 @@ impl Job {
                 let engine = host.engine(&model);
                 let engine = engine.map_err(|e| Answer::Unusable(e.to_string()));
                 let opened = engine.and_then(|engine| {
-                    let sound = host.sound(&source, item, playing);
+                    let how = SoundAccess {
+                        playing,
+                        fetch,
+                        fetching: &|| {
+                            let _ = answer.send(Answer::Fetching);
+                        },
+                        stop: &stopped,
+                    };
+                    let sound = host.sound(&source, item, how);
                     sound.map(|s| (engine, s)).map_err(Answer::NoSound)
                 });
                 let (mut engine, mut sound) = match opened {
@@ -211,6 +271,8 @@ impl Job {
             length: None,
             language: None,
             opened: false,
+            fetched: false,
+            rests_until: None,
             in_flight: None,
             next_id: 0,
         }
@@ -268,10 +330,21 @@ fn work(
         if cancel.load(Ordering::Acquire) {
             continue;
         }
-        let mut samples = match sound.read(from, to.saturating_sub(from), &cancel) {
+        let read = sound.read(from, to.saturating_sub(from), &cancel);
+        if cancel.load(Ordering::Acquire) {
+            continue; // part of it at most
+        }
+        let mut samples = match read {
             Ok(s) => s,
             Err(why) => {
-                let _ = answer.send(Answer::Failed { id, from, to, why });
+                let unheard = true;
+                let _ = answer.send(Answer::Failed {
+                    id,
+                    from,
+                    to,
+                    why,
+                    unheard,
+                });
                 continue;
             }
         };
@@ -319,7 +392,13 @@ fn work(
                 to,
                 words,
             }),
-            Err(EngineError::Failed(why)) => answer.send(Answer::Failed { id, from, to, why }),
+            Err(EngineError::Failed(why)) => answer.send(Answer::Failed {
+                id,
+                from,
+                to,
+                why,
+                unheard: false,
+            }),
             Err(EngineError::Unusable(why)) => {
                 let _ = answer.send(Answer::Unusable(why));
                 return;
@@ -569,6 +648,31 @@ impl AppCore {
             && self.source.feature(item).is_none_or(|f| f.dvd.is_none())
     }
 
+    /// Whether this video may be fetched from iCloud for its words: only one that plays. If nobody asked for them
+    /// and they'd come by themselves, then as with a photo on screen, and not for a slideshow (the owner, 2026-12-26).
+    fn may_fetch_sound(&self, item: usize) -> bool {
+        if !self.is_photos_video(item) || self.video.as_ref().is_none_or(|v| v.item() != item) {
+            return false;
+        }
+        let t = &self.transcription;
+        let asked = t.showing || t.wanted_for == Some(item) || self.transcript_open();
+        let sparing = |l: &crate::library_fetch::LibraryFetch| !l.may_download();
+        let unasked = !self.slides.by_itself && !self.library.as_ref().is_some_and(sparing);
+        self.video_may_download() && (asked || unasked)
+    }
+
+    /// It's on its way from iCloud.
+    pub(super) fn fetches_sound(&self) -> bool {
+        let t = &self.transcription;
+        t.job.as_ref().is_some_and(|j| j.fetched && !j.opened)
+            || t.unusable.as_ref().is_some_and(|u| self.will_fetch(u))
+    }
+
+    /// It's only in iCloud, and plays now: that's worth another try.
+    pub(super) fn will_fetch(&self, u: &Unusable) -> bool {
+        u.in_cloud && self.may_fetch_sound(u.key.item)
+    }
+
     /// The bytes of the film in an archive that's playing, if it's this one.
     pub(super) fn film_in_memory(&self, item: usize) -> Option<VideoInput> {
         let playing = self.video.as_ref().filter(|v| v.item() == item)?;
@@ -589,13 +693,15 @@ impl AppCore {
             self.transcription.job = None;
             return None;
         };
-        if self
-            .transcription
-            .unusable
-            .as_ref()
-            .is_some_and(|(k, _)| *k == key)
-        {
-            return None;
+        let fetch = self.may_fetch_sound(key.item);
+        let mut once_more = false;
+        let unusable = self.transcription.unusable.as_ref();
+        if let Some(u) = unusable.filter(|u| u.key == key) {
+            if !self.will_fetch(u) {
+                return None;
+            }
+            self.transcription.unusable = None;
+            once_more = true;
         }
         if self.transcription.job.as_ref().map(|j| &j.key) != Some(&key) {
             self.transcription.job = None;
@@ -614,7 +720,7 @@ impl AppCore {
         }
         if self.transcription.job.is_none() {
             let host = self.transcription.host.clone()?;
-            self.transcription.job = Some(Job::start(
+            let mut job = Job::start(
                 key.clone(),
                 host,
                 Arc::clone(&self.source),
@@ -623,7 +729,10 @@ impl AppCore {
                     self.audio_tag(key.item),
                 ),
                 film,
-            ));
+                fetch,
+            );
+            job.fetched = once_more; // that's known already
+            self.transcription.job = Some(job);
         }
         self.take_transcription_answers(&key);
         let job = self.transcription.job.as_mut()?;
@@ -647,7 +756,11 @@ impl AppCore {
                 job.cancel_piece();
             }
         }
+        if let Some(until) = job.rests_until.filter(|&t| self.now < t) {
+            return Some(until);
+        }
         if job.in_flight.is_none() {
+            job.rests_until = None;
             let next = if whole {
                 next_piece_whole(&done, heard, job.length, &plan)
             } else {
@@ -675,6 +788,7 @@ impl AppCore {
             };
             match answer {
                 Answer::Language(language) => job.language = Some(language),
+                Answer::Fetching => job.fetched = true,
                 Answer::Ends(at) => job.length = Some(at),
                 Answer::Opened { length } => {
                     job.length = length;
@@ -704,21 +818,40 @@ impl AppCore {
                         .collect();
                     self.transcription.store.entry(key).add(from, to, words);
                 }
-                Answer::Failed { id, from, to, why } => {
+                Answer::Failed {
+                    id,
+                    from,
+                    to,
+                    why,
+                    unheard,
+                } => {
                     if job.in_flight.as_ref().is_some_and(|p| p.id == id) {
                         job.in_flight = None;
                     }
                     eprintln!("transcription: a piece failed: {why}");
+                    if unheard && job.fetched {
+                        // The network may be back soon. Until then it's not transcribed, and says so.
+                        job.rests_until = Some(self.now + REST);
+                        continue;
+                    }
                     // Marked done, empty, so it isn't asked for again and again.
                     self.transcription
                         .store
                         .entry(key)
                         .add(from, to, Vec::new());
                 }
-                Answer::Unusable(ref why) | Answer::NoSound(ref why) => {
-                    let of_this_file = matches!(answer, Answer::NoSound(_));
+                Answer::Unusable(_) | Answer::NoSound(_) => {
+                    let (why, of_this_file, in_cloud) = match answer {
+                        Answer::NoSound(why) => (why.to_string(), true, why == NoSound::InCloud),
+                        Answer::Unusable(why) => (why, false, false),
+                        _ => unreachable!(),
+                    };
                     self.transcription.job = None;
-                    self.transcription.unusable = Some((key.clone(), why.clone()));
+                    self.transcription.unusable = Some(Unusable {
+                        key: key.clone(),
+                        why: why.clone(),
+                        in_cloud,
+                    });
                     // The open tab says it itself. With Automatic transcription nobody has asked about this file,
                     // and there may be many like it.
                     let t = &self.transcription;
@@ -764,6 +897,13 @@ pub(super) mod tests {
         keeps_it_quiet: AtomicBool,
         /// Its files can't be heard.
         pub no_sound: AtomicBool,
+        /// They're only in iCloud, and don't get here before this is `false`.
+        pub in_cloud: AtomicBool,
+        pub on_its_way: AtomicBool,
+        /// How many pieces don't come.
+        pub lost: Arc<AtomicUsize>,
+        /// Fetches that were called off.
+        pub called_off: AtomicUsize,
         asked: Arc<AtomicUsize>,
         cancelled: Arc<AtomicUsize>,
         sounds: Mutex<Vec<Arc<()>>>,
@@ -791,6 +931,10 @@ pub(super) mod tests {
                 length,
                 keeps_it_quiet: AtomicBool::new(false),
                 no_sound: AtomicBool::new(false),
+                in_cloud: AtomicBool::new(false),
+                on_its_way: AtomicBool::new(false),
+                lost: Arc::default(),
+                called_off: AtomicUsize::new(0),
                 asked: Arc::default(),
                 cancelled: Arc::default(),
                 sounds: Mutex::default(),
@@ -830,14 +974,28 @@ pub(super) mod tests {
             &self,
             _source: &Arc<dyn ItemSource>,
             _item: usize,
-            playing: Option<VideoInput>,
-        ) -> Result<Box<dyn SoundSource>, String> {
-            self.inputs.lock().unwrap().push(playing);
+            how: SoundAccess,
+        ) -> Result<Box<dyn SoundSource>, NoSound> {
+            self.inputs.lock().unwrap().push(how.playing);
             if self.no_sound.load(Ordering::Relaxed) {
-                return Err("This video is only in iCloud".into());
+                return Err("This video has no sound".to_string().into());
+            }
+            if self.in_cloud.load(Ordering::Relaxed) {
+                if !how.fetch {
+                    return Err(NoSound::InCloud);
+                }
+                (how.fetching)();
+                while self.on_its_way.load(Ordering::Relaxed) {
+                    if how.stop.load(Ordering::Relaxed) {
+                        self.called_off.fetch_add(1, Ordering::Relaxed);
+                        return Err("called off".to_string().into());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
             let mut s = FakeSound::new(self.length);
             s.keeps_it_quiet = self.keeps_it_quiet.load(Ordering::Relaxed);
+            s.lost = Arc::clone(&self.lost);
             self.sounds.lock().unwrap().push(Arc::clone(&s.alive));
             Ok(Box::new(s))
         }
@@ -1150,7 +1308,7 @@ pub(super) mod tests {
             core.tick_transcription();
         }
         assert_eq!(host.asked.load(Ordering::Acquire), asked);
-        let why = &core.transcription.unusable.as_ref().unwrap().1;
+        let why = &core.transcription.unusable.as_ref().unwrap().why;
         assert_eq!(why, "no model");
     }
 

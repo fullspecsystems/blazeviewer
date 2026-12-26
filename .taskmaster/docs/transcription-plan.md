@@ -485,10 +485,23 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - **The sound** comes from Apple's own reader (`LibrarySound.swift`, called from `library_sound.rs`): Photos hands its videos to AVFoundation and
   to nobody else, and one in slow motion is put together from pieces. Mono at 16 kHz, from any place, 8 s in 7 ms. Against FFmpeg every
   piece is within a thousandth of a second of where it belongs, without gaps.
-- **Only what's on this Mac.** Nothing is downloaded for a transcript (`isNetworkAccessAllowed = false`). An iCloud-only one says "This video is only in
-  iCloud". Downloading one that someone plays anyway would be possible, but it's the owner's decision.
+- **Only what's on this Mac**, at first. See the next entry for iCloud.
 - **Such a video has no list of tracks**, since nobody can look into its file, so `subtitle_catalog` gives it an empty one: the menu has the
   Transcribed row, and Automatic transcription counts it as a video without subtitles.
 - `Answer::NoSound`: a reason that concerns only this file is said when somebody asked for it, and not when Automatic transcription met it.
 - Seen here with Apple's engine and the pretend library (`BLAZE_PRETEND_LIBRARY` with `SpeechChainTests`): first words after 0.4 s, 80 s in 1.3 s.
   **Owed:** the request to Photos itself, in the real app with a real library: one that's on the Mac, one in slow motion, one that's only in iCloud.
+
+### Rowan · 2026-12-26 · videos that are only in iCloud, once they play (#293, #305)
+
+- **The owner's word**, on whether Blaze may download one that's being played: "wouldn't we have it anyways if we're about to play it? So... yeah,
+  I'd say so." We don't have it: playing streams a smaller version, and Photos keeps nothing of it. So the transcript has a stream of its own,
+  in the smallest size (`.fastFormat`, about 360p). Giz's notes from 2026-12-23 have one such clip: 31.8 MB for 221 s.
+- **Photos' streams have an address of their own** (`photos-avasset`, 4 of 4 with `requestPlayerItem`). `AVAssetReader` reads an asset behind a private
+  scheme, and refuses http with -11838, but takes even that as a piece of an `AVMutableComposition` (tried here with a local server).
+- **When:** only while the video plays (`may_fetch_sound`). If nobody asked for its words, then only when browsing may download too (Conserve, metered
+  connections, less than 16 GB free), and never for a slideshow. Before Play the tab says "Play this video to see its transcript".
+- **Leaving stops it.** Apple's reader must not be cancelled while it waits for samples, so `LibraryWork` leaves a stuck read to itself, and
+  the job goes on. After 30 s without anything, a piece counts as lost. It's asked for again 10 s later and isn't marked as transcribed.
+- **Owed:** all of it with a real iCloud library. `blazeTrace` says how the video came ("a video from iCloud comes as photos-avasset"). In slow motion,
+  whether the small version runs at the same times as the one that plays isn't known.

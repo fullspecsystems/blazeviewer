@@ -11,9 +11,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use blaze_app_core::app_core_impl::transcription::Transcriber;
+use blaze_app_core::app_core_impl::transcription::{NoSound, SoundAccess, Transcriber};
 use blaze_app_core::transcription::{self, EngineError, SoundSource, SpeechEngine, Word};
-use blaze_app_core::video::VideoInput;
 use blaze_source::ItemSource;
 use blaze_speech::{Engine, Family};
 
@@ -121,9 +120,13 @@ impl Transcriber for GgmlSpeech {
         &self,
         source: &Arc<dyn ItemSource>,
         item: usize,
-        playing: Option<VideoInput>,
-    ) -> Result<Box<dyn SoundSource>, String> {
-        transcription::sound::open(source.as_ref(), item, playing)
+        how: SoundAccess,
+    ) -> Result<Box<dyn SoundSource>, NoSound> {
+        Ok(transcription::sound::open(
+            source.as_ref(),
+            item,
+            how.playing,
+        )?)
     }
 }
 

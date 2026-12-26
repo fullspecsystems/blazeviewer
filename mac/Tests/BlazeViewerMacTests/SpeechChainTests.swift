@@ -6,7 +6,7 @@ import XCTest
 
 /// The whole way from a file to the Transcript tab, with macOS's own engine: `BLAZE_SPEECH_FILE=<recording or
 /// video>`, and a `HOME` of its own, since opening a file remembers its folder. With `BLAZE_PRETEND_LIBRARY=<folder>` as
-/// well, it's a video in Apple Photos.
+/// well, it's a video in Apple Photos, and one named "cloud" is only in iCloud.
 final class SpeechChainTests: XCTestCase {
     func testAFileIsTranscribedInTheTab() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -38,19 +38,21 @@ final class SpeechChainTests: XCTestCase {
         var film: Data?
         let waits = { core.transcript_status().toString().hasPrefix("Play this video") }
         until("words, or a reason", 20) { waits() || !core.transcript_paragraphs().isEmpty }
-        if waits() {
+        let streams = waits()
+        if streams {
             core.menu_action("play_pause")
             let end = Date(timeIntervalSinceNow: 20)
-            while film == nil, Date() < end {
+            while film == nil, waits(), Date() < end {
                 core.tick()
                 while let effect = core.next_effect() {
                     if case .PlayVideoBytes = effect { film = core.take_pending_video_bytes().shared }
                 }
                 Thread.sleep(forTimeInterval: 0.01)
             }
-            print("CHAIN in memory: \(try XCTUnwrap(film, "the film").count) bytes")
+            print("CHAIN played: \(film?.count ?? 0) bytes in memory, \(core.transcript_status().toString())")
+            XCTAssertFalse(film == nil && waits(), "it plays")
         }
-        let start = film == nil ? opened : Date()
+        let start = film == nil && !streams ? opened : Date()
         until("words", 20) { !core.transcript_paragraphs().isEmpty }
         print("CHAIN first words after \(Date().timeIntervalSince(start))")
         until("a minute of it", 20) { core.transcript_status().toString() != "Listening…" && core.transcript_paragraphs().count > 3 }

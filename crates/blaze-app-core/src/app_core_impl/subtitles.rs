@@ -460,9 +460,12 @@ mod tests {
             &self,
             _source: &Arc<dyn ItemSource>,
             _item: usize,
-            _playing: Option<crate::video::VideoInput>,
-        ) -> Result<Box<dyn crate::transcription::SoundSource>, String> {
-            Err("not in these tests".into())
+            _how: crate::app_core_impl::transcription::SoundAccess,
+        ) -> Result<
+            Box<dyn crate::transcription::SoundSource>,
+            crate::app_core_impl::transcription::NoSound,
+        > {
+            Err("not in these tests".to_string().into())
         }
     }
 

@@ -35,7 +35,7 @@ pub(in crate::app_core_impl) struct Fake {
     /// Someone has made one more album.
     one_more: std::sync::atomic::AtomicBool,
     /// There's hardly any room on the disk.
-    full: std::sync::atomic::AtomicBool,
+    pub(in crate::app_core_impl) full: std::sync::atomic::AtomicBool,
     connection: Mutex<Connection>,
     /// A photo that wasn't there when the library was opened.
     arrived: std::sync::atomic::AtomicBool,

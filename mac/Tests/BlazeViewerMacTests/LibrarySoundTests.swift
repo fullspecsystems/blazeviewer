@@ -56,15 +56,50 @@ final class LibrarySoundTests: XCTestCase {
     }
 
     func testICloudIsOnlyBlamedWhenPhotosSaysSo() {
-        let cloud = "This video is only in iCloud"
-        XCTAssertEqual(LibrarySound.reason([PHImageResultIsInCloudKey: true]), cloud)
         let network = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.networkAccessRequired.rawValue)
-        XCTAssertEqual(LibrarySound.reason([PHImageErrorKey: network]), cloud)
-        let other = NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "It's damaged."])
-        let said = LibrarySound.reason([PHImageErrorKey: other, PHImageResultIsInCloudKey: false])
-        XCTAssertEqual(said, "Photos didn't hand over this video: It's damaged.")
-        XCTAssertEqual(LibrarySound.reason(nil), "Photos didn't hand over this video")
+        for info in [[PHImageResultIsInCloudKey: true], [PHImageErrorKey: network]] as [[AnyHashable: Any]] {
+            XCTAssertEqual(LibrarySound.reason(info, asked: false).code, LibrarySound.inCloud)
+            // With the network allowed, that's no reason any more.
+            XCTAssertNotEqual(LibrarySound.reason(info, asked: true).code, LibrarySound.inCloud)
+        }
+        let other = NSError(domain: "x", code: 2, userInfo: [NSLocalizedDescriptionKey: "It's damaged."])
+        let said = LibrarySound.reason([PHImageErrorKey: other, PHImageResultIsInCloudKey: false], asked: false)
+        XCTAssertEqual(said.localizedDescription, "Photos didn't hand over this video: It's damaged.")
+        XCTAssertNotEqual(said.code, LibrarySound.inCloud)
+        let nothing = LibrarySound.reason(nil, asked: false).localizedDescription
+        XCTAssertEqual(nothing, "Photos didn't hand over this video")
     }
+
+    /// Photos streams from an address of its own, which it answers itself.
+    func testAStreamIsReadInPieces() throws {
+        let loader = ArchiveVideoLoader(data: try Data(contentsOf: film.url), name: "film.mp4")
+        let sound = try LibrarySound(loader.makeAsset())
+        XCTAssertGreaterThan(sound.seconds, 0.9)
+        let work = sound.read(from: 0.25, length: 0.5)
+        XCTAssertTrue(work.wait(10))
+        let piece = samples(try XCTUnwrap(try work.result() as? Data))
+        XCTAssertEqual(piece.count, 8_000)
+        XCTAssertGreaterThan(loudness(piece[1_000..<7_000]), 0.01)
+        XCTAssertGreaterThan(work.signs, 0)
+    }
+
+    /// iCloud may never send anything. Nobody has to wait for that.
+    func testWhoeverWaitsCanLeave() {
+        let silent = PretendStream.item("/stuck.mov", again: false).asset
+        let asset = Unchecked(value: silent)
+        let work = LibraryWork { _ in try LibrarySound(asset.value) }
+        XCTAssertFalse(work.wait(0.2))
+        let left = expectation(description: "left")
+        work.whenLeft { left.fulfill() }
+        work.leave()
+        wait(for: [left], timeout: 1)
+        XCTAssertTrue(work.isLeft)
+        let late = expectation(description: "late")
+        work.whenLeft { late.fulfill() }
+        wait(for: [late], timeout: 1)
+    }
+
+    private struct Unchecked<T>: @unchecked Sendable { let value: T }
 
     func testOneWithoutSoundSaysSo() {
         let silent = AVURLAsset(

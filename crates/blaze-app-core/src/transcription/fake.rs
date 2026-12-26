@@ -145,6 +145,8 @@ pub struct FakeSound {
     pub length: Option<Duration>,
     /// It ends there, but doesn't say so beforehand, as some films.
     pub keeps_it_quiet: bool,
+    /// So many reads fail before one works.
+    pub lost: Arc<AtomicUsize>,
     /// Reads so far.
     pub reads: Arc<AtomicUsize>,
     /// Alive as long as this source is: `Arc::strong_count` shows whether a job still holds it.
@@ -156,6 +158,7 @@ impl FakeSound {
         FakeSound {
             length: Some(length),
             keeps_it_quiet: false,
+            lost: Arc::default(),
             reads: Arc::default(),
             alive: Arc::new(()),
         }
@@ -174,6 +177,11 @@ impl SoundSource for FakeSound {
         _cancel: &AtomicBool,
     ) -> Result<Vec<f32>, String> {
         self.reads.fetch_add(1, Ordering::AcqRel);
+        let less = |n: usize| n.checked_sub(1);
+        let lost = (self.lost).fetch_update(Ordering::AcqRel, Ordering::Acquire, less);
+        if lost.is_ok() {
+            return Err("nothing came".into());
+        }
         let end = self.length.unwrap_or(Duration::MAX);
         let to = (from + length).min(end);
         Ok(vec![0.0; super::samples(to.saturating_sub(from))])
