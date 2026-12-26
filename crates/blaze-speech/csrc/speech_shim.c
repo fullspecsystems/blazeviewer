@@ -129,8 +129,8 @@ int bs_detect(void *engine, const float *samples, int n, int threads, char *code
 
 // Transcribe `samples` (16 kHz mono) in `language` ("" lets the model decide). 0 when done, 1 when
 // stopped by `stop`, negative on failure. The tokens are then read with bs_n_tokens and bs_token.
-int bs_run(void *engine, const float *samples, int n, const char *language, int threads, bs_abort_fn stop,
-           void *stop_data) {
+int bs_run(void *engine, const float *samples, int n, const char *language, const char *prompt, int threads,
+           bs_abort_fn stop, void *stop_data) {
     bs_engine *e = engine;
     clear_tokens(e);
     if (e->w) {
@@ -147,6 +147,8 @@ int bs_run(void *engine, const float *samples, int n, const char *language, int 
         fp.no_context = true; // each piece stands alone: a wrong guess mustn't carry into the next
         fp.token_timestamps = true;
         fp.language = (language && language[0]) ? language : "auto";
+        // Names the recording's tags give (title, artist), so they're spelled as written. Whisper only.
+        if (prompt && prompt[0]) fp.initial_prompt = prompt;
         fp.abort_callback = stop;
         fp.abort_callback_user_data = stop_data;
         int r = whisper_full(e->w, fp, samples, n);

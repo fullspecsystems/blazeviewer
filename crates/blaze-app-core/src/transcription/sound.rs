@@ -22,6 +22,19 @@ pub fn open(
     playing: Option<VideoInput>,
 ) -> Result<Box<dyn SoundSource>, String> {
     let song = matches!(item_kind(source, item), LibraryItemKind::Audio(_));
+    // A song's title and artist, from its tags: the file's name would only mislead.
+    let names = song
+        .then(|| {
+            let file = crate::song_file::SongFile::new(source, item);
+            let mut file = file.open(crate::metered::Budget::DETAILS, None).ok()?;
+            let tags = blaze_tags::tags(file.as_mut());
+            let field = |f| tags.joined(f);
+            super::names(
+                field(blaze_tags::Field::Title).as_deref(),
+                field(blaze_tags::Field::Artist).as_deref(),
+            )
+        })
+        .flatten();
     let mut decoder = if song {
         let input = crate::song_file::SongFile::new(source, item).input();
         let input = input.map_err(|e| e.to_string())?;
@@ -44,17 +57,23 @@ pub fn open(
     Ok(Box::new(Sound {
         length: decoder.length(),
         decoder,
+        names,
     }))
 }
 
 struct Sound {
     decoder: SoundDecoder,
     length: Option<Duration>,
+    names: Option<String>,
 }
 
 impl SoundSource for Sound {
     fn length(&self) -> Option<Duration> {
         self.length
+    }
+
+    fn names(&self) -> Option<String> {
+        self.names.clone()
     }
 
     fn read(

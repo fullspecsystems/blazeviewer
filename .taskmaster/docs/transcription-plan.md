@@ -531,3 +531,16 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   first speak. Voice prints stay in RAM. Windows and Linux need something to run the networks, and ONNX Runtime is bigger than all of ggml (Ember).
 - **Not tried:** films with music, other languages, people talking over each other all the time, and the 17% to 20% that's published for meetings recorded from afar.
 - The scripts and the mockup are in `.taskmaster/local/transcription/speakers`. The mockup is with the owner.
+
+### Ember · 2026-12-26 · names from the tags, for Whisper (Windows x64)
+
+- **Measured first** (synthetic voice, `blaze-speech` test `a_prompt_with_and_without`): a podcast opening with made-up names, and
+  speech with 15 s of silence between. Whisper base, small and Turbo all wrote "Night Fairies"/"Knight Ferries" and "Syubin" or
+  "Syobhan Quigley" without a prompt, and spelled both as written with one. Names not in the prompt didn't change for the worse. No
+  model wrote a word into the silence, with or without. A bare list ("Night Ferries, Siobhan Quigley") cost Whisper small its
+  punctuation ("Welcome Back Tonight Ferries"), since Whisper writes the way its prompt is written; a sentence ("Night Ferries, by
+  Siobhan Quigley.") did not, so that's the form (`transcription::names`).
+- **How:** `SoundSource::names` (the song's title and artist from its tags, never the file's name) and `SpeechEngine::hint`, both with
+  defaults, so Apple's engine is unchanged; the job hints once after opening. Whisper puts it in `initial_prompt`; Parakeet ignores it.
+  Seen in the app: a tagged MP3 with Whisper base shows "I'm your host, Siobhan Quigley." (without: "Syubin").
+- Films take no names yet (their tags rarely have more than the file's name).

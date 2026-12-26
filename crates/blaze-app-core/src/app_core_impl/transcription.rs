@@ -247,6 +247,10 @@ impl Job {
                         return;
                     }
                 };
+                // Names from its tags, so the engine spells them as written.
+                if let Some(names) = sound.names() {
+                    engine.hint(&names);
+                }
                 let _ = answer.send(Answer::Opened {
                     length: sound.length(),
                 });
@@ -908,6 +912,10 @@ pub(super) mod tests {
         cancelled: Arc<AtomicUsize>,
         sounds: Mutex<Vec<Arc<()>>>,
         inputs: Mutex<Vec<Option<VideoInput>>>,
+        /// What its recordings' tags say.
+        pub names: Mutex<Option<String>>,
+        /// What its engines were told.
+        pub hinted: Arc<Mutex<Option<String>>>,
     }
 
     impl FakeHost {
@@ -939,6 +947,8 @@ pub(super) mod tests {
                 cancelled: Arc::default(),
                 sounds: Mutex::default(),
                 inputs: Mutex::default(),
+                names: Mutex::default(),
+                hinted: Arc::default(),
             })
         }
 
@@ -967,6 +977,7 @@ pub(super) mod tests {
             let mut e = FakeEngine::new(model, self.behaviour.clone());
             e.asked = Arc::clone(&self.asked);
             e.cancelled = Arc::clone(&self.cancelled);
+            e.hinted = Arc::clone(&self.hinted);
             Ok(Box::new(e))
         }
 
@@ -996,6 +1007,7 @@ pub(super) mod tests {
             let mut s = FakeSound::new(self.length);
             s.keeps_it_quiet = self.keeps_it_quiet.load(Ordering::Relaxed);
             s.lost = Arc::clone(&self.lost);
+            s.names = self.names.lock().unwrap().clone();
             self.sounds.lock().unwrap().push(Arc::clone(&s.alive));
             Ok(Box::new(s))
         }
@@ -1217,6 +1229,19 @@ pub(super) mod tests {
             let asked = host.asked.load(Ordering::Relaxed);
             assert!(asked <= asks, "{asked} pieces for {seconds} s");
         }
+    }
+
+    #[test]
+    fn the_names_its_tags_give_go_to_the_engine() {
+        let host = FakeHost::new(Behaviour::Answers);
+        *host.names.lock().unwrap() = Some("Night Ferries, by Siobhan Quigley.".into());
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+        assert_eq!(
+            host.hinted.lock().unwrap().as_deref(),
+            Some("Night Ferries, by Siobhan Quigley.")
+        );
     }
 
     #[test]

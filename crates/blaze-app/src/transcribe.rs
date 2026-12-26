@@ -150,6 +150,12 @@ impl SpeechEngine for GgmlEngine {
         all.iter().map(|l| l.to_string()).collect()
     }
 
+    fn hint(&mut self, names: &str) {
+        // Whisper takes them as its prompt: measured, it spells them as written, and wrote no words into
+        // 15 s of silence (2026-12-26). Parakeet has nothing to take them with.
+        self.engine.set_prompt(Some(names));
+    }
+
     fn detect(&mut self, sound: &[f32]) -> Option<(String, f32)> {
         self.engine
             .multilingual()

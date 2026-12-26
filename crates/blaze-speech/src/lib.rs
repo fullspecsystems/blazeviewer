@@ -148,6 +148,7 @@ mod ffi {
             samples: *const c_float,
             n: c_int,
             language: *const c_char,
+            prompt: *const c_char,
             threads: c_int,
             stop: Option<StopFn>,
             stop_data: *mut c_void,
@@ -168,6 +169,8 @@ mod ffi {
 pub struct Engine {
     family: Family,
     threads: usize,
+    /// Words to expect (names from the tags), for Whisper's initial prompt.
+    prompt: Option<std::ffi::CString>,
     #[cfg(speech_ggml)]
     raw: std::ptr::NonNull<std::ffi::c_void>,
 }
@@ -220,6 +223,7 @@ impl Engine {
                     return Ok(Engine {
                         family,
                         threads: threads(),
+                        prompt: None,
                         raw,
                     });
                 }
@@ -239,6 +243,15 @@ impl Engine {
 
     pub fn family(&self) -> Family {
         self.family
+    }
+
+    /// Words the recording is likely to have, such as its title and artist, so Whisper spells them as
+    /// written. Parakeet takes no such hint.
+    pub fn set_prompt(&mut self, words: Option<&str>) {
+        self.prompt = words
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .and_then(|w| std::ffi::CString::new(w).ok());
     }
 
     pub fn set_threads(&mut self, threads: usize) {
@@ -301,6 +314,10 @@ impl Engine {
             let n = i32::try_from(samples.len())
                 .map_err(|_| Error::Failed("too long a piece".into()))?;
             let language = std::ffi::CString::new(language).unwrap_or_default();
+            let prompt = self
+                .prompt
+                .as_ref()
+                .map_or(std::ptr::null(), |p| p.as_ptr());
             // SAFETY: a live engine; `cancel` outlives the call, which is all the callback reads.
             let r = unsafe {
                 ffi::bs_run(
@@ -308,6 +325,7 @@ impl Engine {
                     samples.as_ptr(),
                     n,
                     language.as_ptr(),
+                    prompt,
                     self.threads as i32,
                     Some(stop_requested),
                     cancel as *const AtomicBool as *mut std::ffi::c_void,
@@ -333,7 +351,7 @@ impl Engine {
                 if p.is_null() || len <= 0 {
                     continue;
                 }
-                let bytes = unsafe { std::slice::from_raw_parts(p as *const u8, len as usize) };
+                let bytes = unsafe { std::slice::from_raw_parts(p.cast::<u8>(), len as usize) };
                 out.push(Token {
                     bytes: bytes.to_vec(),
                     t0,
@@ -429,6 +447,7 @@ mod tests {
             .collect();
         let path = Path::new(&model);
         let mut engine = Engine::open(path, Family::from_name(path), false).unwrap();
+        engine.set_prompt(std::env::var("BLAZE_SPEECH_PROMPT").ok().as_deref());
         let piece = &samples[..samples.len().min(30 * RATE as usize)];
         let started = std::time::Instant::now();
         let words = engine
@@ -452,6 +471,45 @@ mod tests {
             let (code, p) = engine.detect(piece).unwrap();
             eprintln!("detected {code} at {p:.2}");
             assert_eq!(code, "en");
+        }
+    }
+
+    /// Whether a prompt with names helps, and whether it makes up words where nobody speaks:
+    /// `BLAZE_SPEECH_MODEL`, `BLAZE_SPEECH_WAV`, `BLAZE_SPEECH_PROMPT`, and `BLAZE_SPEECH_QUIET` as
+    /// "from-to" seconds. Synthetic or freely licensed speech only. Prints; asserts nothing about quality.
+    #[test]
+    #[ignore = "needs a model file and a recording"]
+    fn a_prompt_with_and_without() {
+        let model = std::env::var("BLAZE_SPEECH_MODEL").expect("BLAZE_SPEECH_MODEL");
+        let wav =
+            std::fs::read(std::env::var("BLAZE_SPEECH_WAV").expect("BLAZE_SPEECH_WAV")).unwrap();
+        let samples: Vec<f32> = wav[44..]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+            .collect();
+        let piece = &samples[..samples.len().min(30 * RATE as usize)];
+        let quiet = std::env::var("BLAZE_SPEECH_QUIET").ok().and_then(|q| {
+            let (a, b) = q.split_once('-')?;
+            Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))
+        });
+        let path = Path::new(&model);
+        let mut engine = Engine::open(path, Family::from_name(path), false).unwrap();
+        let prompt = std::env::var("BLAZE_SPEECH_PROMPT").unwrap_or_default();
+        for with in [false, true] {
+            engine.set_prompt(with.then_some(prompt.as_str()));
+            let words = engine
+                .transcribe(piece, "en", &AtomicBool::new(false))
+                .unwrap();
+            let text: String = words.iter().map(|w| w.text.as_str()).collect();
+            eprintln!("{} prompt:{text}", if with { "with" } else { "without" });
+            if let Some((a, b)) = quiet {
+                let inside: Vec<_> = words
+                    .iter()
+                    .filter(|w| (a..b).contains(&w.start.as_secs_f64()))
+                    .map(|w| format!("{}@{:.1}", w.text.trim(), w.start.as_secs_f64()))
+                    .collect();
+                eprintln!("  words in the quiet {a}-{b} s: {inside:?}");
+            }
         }
     }
 }

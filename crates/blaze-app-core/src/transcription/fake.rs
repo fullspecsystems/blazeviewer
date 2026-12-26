@@ -33,6 +33,8 @@ pub struct FakeEngine {
     pub asked: Arc<AtomicUsize>,
     /// Pieces it saw cancelled.
     pub cancelled: Arc<AtomicUsize>,
+    /// The names it was given.
+    pub hinted: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl FakeEngine {
@@ -42,6 +44,7 @@ impl FakeEngine {
             behaviour,
             asked: Arc::default(),
             cancelled: Arc::default(),
+            hinted: Arc::default(),
         }
     }
 
@@ -78,6 +81,10 @@ impl FakeEngine {
 impl SpeechEngine for FakeEngine {
     fn model(&self) -> &str {
         &self.model
+    }
+
+    fn hint(&mut self, names: &str) {
+        *self.hinted.lock().unwrap_or_else(|e| e.into_inner()) = Some(names.to_string());
     }
 
     fn languages(&self) -> Vec<String> {
@@ -151,6 +158,8 @@ pub struct FakeSound {
     pub reads: Arc<AtomicUsize>,
     /// Alive as long as this source is: `Arc::strong_count` shows whether a job still holds it.
     pub alive: Arc<()>,
+    /// What its tags would say.
+    pub names: Option<String>,
 }
 
 impl FakeSound {
@@ -161,6 +170,7 @@ impl FakeSound {
             lost: Arc::default(),
             reads: Arc::default(),
             alive: Arc::new(()),
+            names: None,
         }
     }
 }
@@ -168,6 +178,10 @@ impl FakeSound {
 impl SoundSource for FakeSound {
     fn length(&self) -> Option<Duration> {
         self.length.filter(|_| !self.keeps_it_quiet)
+    }
+
+    fn names(&self) -> Option<String> {
+        self.names.clone()
     }
 
     fn read(

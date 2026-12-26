@@ -74,6 +74,10 @@ pub trait SpeechEngine: Send {
         language: &str,
         cancel: &AtomicBool,
     ) -> Result<Vec<Word>, EngineError>;
+
+    /// Names the recording is likely to have, as a sentence ("Night Ferries, by Siobhan Quigley."), so they're
+    /// spelled as written. Whisper takes them as its prompt; an engine that can't use them ignores them.
+    fn hint(&mut self, _names: &str) {}
 }
 
 /// Where a job gets its sound: a decoder of its own, apart from the one that plays, so it can read
@@ -89,6 +93,31 @@ pub trait SoundSource: Send {
         length: Duration,
         cancel: &AtomicBool,
     ) -> Result<Vec<f32>, String>;
+
+    /// The names its tags give, for [`SpeechEngine::hint`].
+    fn names(&self) -> Option<String> {
+        None
+    }
+}
+
+/// A recording's title and artist as a sentence, for an engine's hint: "Night Ferries, by Siobhan Quigley."
+/// A sentence, not a list: Whisper writes the way its prompt is written, and a bare list cost it its
+/// punctuation in a test (2026-12-26).
+pub fn names(title: Option<&str>, artist: Option<&str>) -> Option<String> {
+    fn clean(s: Option<&str>) -> Option<&str> {
+        s.map(str::trim).filter(|s| !s.is_empty())
+    }
+    let sentence = match (clean(title), clean(artist)) {
+        (Some(t), Some(a)) => format!("{t}, by {a}"),
+        (Some(one), None) | (None, Some(one)) => one.to_string(),
+        (None, None) => return None,
+    };
+    let ends = sentence.ends_with(['.', '!', '?']);
+    Some(if ends {
+        sentence
+    } else {
+        format!("{sentence}.")
+    })
 }
 
 /// How sure an engine has to be before the sound wins over the file's language tag.
@@ -121,6 +150,21 @@ pub fn samples(time: Duration) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_one_sentence() {
+        let n = |t, a| names(t, a);
+        assert_eq!(
+            n(Some("Night Ferries"), Some("Siobhan Quigley")).as_deref(),
+            Some("Night Ferries, by Siobhan Quigley.")
+        );
+        assert_eq!(
+            n(Some("Who's There?"), None).as_deref(),
+            Some("Who's There?")
+        );
+        assert_eq!(n(None, Some(" Siobhan ")).as_deref(), Some("Siobhan."));
+        assert_eq!(n(Some(""), None), None);
+    }
 
     #[test]
     fn the_menu_wins_then_a_sure_ear_then_the_tag() {
