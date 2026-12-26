@@ -48,6 +48,8 @@ pub struct FsTreeIo {
     pub tx: std::sync::mpsc::Sender<(PathBuf, Vec<crate::folder_tree::DiskTarget>)>,
     pub rx: Receiver<(PathBuf, Vec<crate::folder_tree::DiskTarget>)>,
     pub pending: HashSet<PathBuf>,
+    /// When the last one was asked for.
+    pub asked: Option<Instant>,
 }
 
 /// An archive deck's scoping state: the full source as opened, and the

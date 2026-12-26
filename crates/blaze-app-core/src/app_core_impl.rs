@@ -615,12 +615,6 @@ impl AppCore {
             // A tree-io job (the folder tree's read_dir derivation / a Go sibling
             // lookup) keeps the loop polling so `tick` installs it when it lands.
             || self.tree_io.is_some()
-            // An off-thread Finder-tree read_dir (expand / reveal) keeps the loop
-            // polling so `drive_fs_tree` installs its children promptly.
-            || self
-                .fs_tree_io
-                .as_ref()
-                .is_some_and(|io| !io.pending.is_empty())
             // An off-thread text scan (OCR + QR, task #45) keeps polling so
             // `poll_text_scan` picks up the result promptly.
             || self.text_scan.is_some()
@@ -2251,6 +2245,7 @@ impl AppCore {
         let parked_wake = self.tick_parked(now, blazing);
         let transcription_wake = self.tick_transcription();
         let transcript_wake = self.tick_transcript_tab();
+        let tree_wake = self.fs_tree_wake();
         let components_wake = self.components.tick(now);
         let speakers_wake = self.tick_speakers();
         let model_list_wake = self.tick_model_list();
@@ -2263,6 +2258,7 @@ impl AppCore {
             parked_wake,
             transcription_wake,
             transcript_wake,
+            tree_wake,
             components_wake,
             speakers_wake,
             words_wake,

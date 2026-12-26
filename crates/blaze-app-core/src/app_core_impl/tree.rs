@@ -515,6 +515,7 @@ impl AppCore {
                 tx,
                 rx,
                 pending: std::collections::HashSet::new(),
+                asked: None,
             });
         }
     }
@@ -579,6 +580,7 @@ impl AppCore {
             }
             if let Some(io) = self.fs_tree_io.as_mut() {
                 io.pending.insert(path.clone());
+                io.asked = Some(self.now);
                 let tx = io.tx.clone();
                 // Read subfolders always, and archive files too when Show Archives is on
                 // (task #108) — an archive shows as a leaf zipper row inside the folder.
@@ -599,6 +601,18 @@ impl AppCore {
             }
             self.emit_panels_changed();
         }
+    }
+
+    /// When to look for folders that are being read, while somebody sees the tree: with the next frame, and less often
+    /// when it takes long. **A hidden tree asks for nothing** (task #310). What comes meanwhile waits in the channel,
+    /// one answer for each folder asked for, and is taken in when the tree is shown again.
+    pub(super) fn fs_tree_wake(&self) -> Option<Instant> {
+        const SOON: Duration = Duration::from_millis(250);
+        const LATER: Duration = Duration::from_millis(100);
+        let io = self.fs_tree_io.as_ref();
+        let io = io.filter(|io| !io.pending.is_empty() && self.tree_panel_visible())?;
+        let new = io.asked.is_some_and(|at| self.now < at + SOON);
+        Some(self.now + if new { self.frame_interval } else { LATER })
     }
 
     /// Toggle a folder's expansion (the chevron) — browsing only, never loads photos.
@@ -834,6 +848,173 @@ mod tests {
         // Winit (native_tree off) is never native-visible.
         core.native_tree = false;
         assert!(!core.tree_panel_visible());
+    }
+
+    /// A core with a photo in `/A/B`, Folders open, and one read of `/A` on its way that this answers when it's told to.
+    fn reading() -> (AppCore, impl Fn(&str, &[&str])) {
+        let mut core = test_core();
+        core.native_tree = true;
+        core.native_thumbs = true;
+        core.folder_tree_open = true;
+        core.source = Arc::new(FsSource::new(vec![PathBuf::from("/A/B/one.jpg")]));
+        core.playlist = Playlist::new(1, 0).with_cursor(0);
+        (core.displayed_item, core.root) = (Some(0), PathBuf::from("/A/B"));
+        // No thread looks at the disk: everything that would be read counts as asked for.
+        core.ensure_fs_tree();
+        let io = core.fs_tree_io.as_mut().unwrap();
+        io.pending = ["/A", "/A/B"].map(PathBuf::from).into();
+        io.asked = Some(core.now);
+        let tx = io.tx.clone();
+        let answer = move |path: &str, folders: &[&str]| {
+            let folders = folders.iter().map(|f| Path::new(path).join(f));
+            let folders = folders.map(crate::folder_tree::DiskTarget::Directory);
+            let _ = tx.send((path.into(), folders.collect()));
+        };
+        (core, answer)
+    }
+
+    /// Tick for a second at 120 Hz, and count how often the core wants to be back for the very next frame.
+    fn frames(core: &mut AppCore) -> usize {
+        let mut soon = 0;
+        for _ in 0..120 {
+            core.effects.clear();
+            core.now += core.frame_interval;
+            core.tick();
+            let next = core.now + core.frame_interval;
+            let wants = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::SetWake(Some(at)) if *at <= next);
+            soon += usize::from(core.effects.iter().any(wants) || core.work_pending());
+        }
+        soon
+    }
+
+    fn names(core: &AppCore) -> Vec<String> {
+        let rows = core.fs_tree_rows().into_iter();
+        rows.map(|r| format!("{}{}", r.name, if r.loading { "…" } else { "" }))
+            .collect()
+    }
+
+    type Command = fn(&mut AppCore);
+    const WAYS_TO_HIDE: [(&str, Command, Command); 3] = [
+        ("Tab", AppCore::toggle_panels, AppCore::toggle_panels),
+        (
+            "close",
+            AppCore::toggle_folder_tree,
+            AppCore::toggle_folder_tree,
+        ),
+        (
+            "Thumbnails",
+            AppCore::toggle_thumbnails,
+            AppCore::toggle_folder_tree,
+        ),
+    ];
+
+    /// Rafael's finding (task #310): an answer that came for a hidden tree was never taken in, and the app never slept
+    /// again.
+    #[test]
+    fn a_hidden_tree_lets_the_app_sleep() {
+        for (how, hide, show) in WAYS_TO_HIDE {
+            for answered in [true, false] {
+                let (mut core, answer) = reading();
+                hide(&mut core);
+                assert!(!core.tree_panel_visible(), "{how}");
+                // The strip has its own work at first.
+                frames(&mut core);
+                if answered {
+                    answer("/A", &["B", "C"]);
+                    answer("/A/B", &[]);
+                }
+                assert_eq!(frames(&mut core), 0, "{how}, answered: {answered}");
+                assert!(!core.work_pending());
+                // Shown again, what has come is there, once.
+                show(&mut core);
+                assert!(core.tree_panel_visible(), "{how}");
+                core.tick();
+                let there: &[_] = match answered {
+                    true => &["A", "B", "C"],
+                    false => &["A…"],
+                };
+                assert_eq!(names(&core), there, "{how}");
+            }
+        }
+    }
+
+    /// Somebody looks at a tree that's being read: it's there at once, without touching anything. But a share that never
+    /// answers doesn't keep the computer busy.
+    #[test]
+    fn a_tree_on_screen_waits_for_its_folders() {
+        let (mut core, answer) = reading();
+        core.tick();
+        assert_eq!(names(&core), ["A…"]);
+        core.effects.clear();
+        core.now += core.frame_interval;
+        core.tick();
+        let wake = |core: &AppCore| {
+            let wakes = core.effects.iter().filter_map(|e| match e {
+                contract::CoreEffect::SetWake(at) => *at,
+                _ => None,
+            });
+            wakes.max().map(|at| at - core.now)
+        };
+        assert!(wake(&core).unwrap() <= core.frame_interval, "at once");
+        // It takes long, and is looked at less often.
+        frames(&mut core);
+        assert_eq!(frames(&mut core), 0);
+        let pause = wake(&core).expect("it's still looked at");
+        assert!(pause <= Duration::from_millis(100), "{pause:?}");
+        answer("/A", &["B"]);
+        core.effects.clear();
+        core.now += pause;
+        core.tick();
+        assert_eq!(names(&core), ["A", "B…"]);
+        let told = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        assert!(core.effects.iter().any(told));
+        answer("/A/B", &[]);
+        core.now += pause;
+        core.tick();
+        assert_eq!(names(&core), ["A", "B"]);
+        core.effects.clear();
+        core.now += pause;
+        core.tick();
+        assert_eq!(wake(&core), None, "nothing to wait for");
+    }
+
+    /// While the tree is hidden another folder is opened. An answer for the old tree doesn't get into the new one, and
+    /// neither does it keep anything awake.
+    #[test]
+    fn an_old_trees_answer_goes_nowhere() {
+        let (mut core, answer) = reading();
+        core.toggle_panels();
+        core.source = Arc::new(FsSource::new(vec![PathBuf::from("/X/Y/two.jpg")]));
+        core.root = PathBuf::from("/X/Y");
+        answer("/A", &["B", "C"]);
+        assert_eq!(frames(&mut core), 0);
+        core.toggle_panels();
+        core.ensure_fs_tree();
+        let io = core.fs_tree_io.as_mut().unwrap();
+        assert!(io.pending.is_empty(), "the old reads aren't waited for");
+        io.pending = ["/X", "/X/Y"].map(PathBuf::from).into();
+        answer("/A", &["B", "C"]);
+        core.tick();
+        assert_eq!(names(&core), ["X…"]);
+    }
+
+    /// What somebody opened with a chevron stays open, whether its folders come before or after it's hidden.
+    #[test]
+    fn whats_open_stays_open_while_its_hidden() {
+        for (how, hide, show) in WAYS_TO_HIDE {
+            let (mut core, answer) = reading();
+            answer("/A", &["B", "C"]);
+            answer("/A/B", &[]);
+            core.tick();
+            core.fs_tree_io.as_mut().unwrap().pending = [PathBuf::from("/A/C")].into();
+            core.fs_tree_toggle(Path::new("/A/C"));
+            hide(&mut core);
+            answer("/A/C", &["D"]);
+            frames(&mut core);
+            show(&mut core);
+            core.tick();
+            assert_eq!(names(&core), ["A", "B", "C", "D"], "{how}");
+        }
     }
 
     /// Regression (task #129): opening an ancestor ABOVE the resident tree root must re-root the
