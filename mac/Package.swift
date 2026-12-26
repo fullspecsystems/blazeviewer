@@ -31,6 +31,8 @@ let package = Package(
         // BlazeQuickLookPages: the Quick Look extension's pure half (task #172) — which files it
         // takes and the HTML pages for OpenSCAD source and videos; `swift test`s alone.
         .package(path: "BlazeQuickLookPages"),
+        // BlazeSong: how a song looks, shared by the app and the Quick Look extension for music (task #303).
+        .package(path: "BlazeSong"),
         // Sparkle: the Mac-native auto-updater (task #65). Binary-target XCFramework — a
         // *link* dependency only; `swift build` produces a bare executable and does NOT
         // embed Sparkle.framework into the .app (no Xcode "Embed Frameworks" phase), so
@@ -51,6 +53,7 @@ let package = Package(
                 .product(name: "BlazeSeek", package: "BlazeSeek"),
                 .product(name: "BlazeBreadcrumb", package: "BlazeBreadcrumb"),
                 .product(name: "BlazePDFText", package: "BlazePDFText"),
+                .product(name: "BlazeSong", package: "BlazeSong"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             // A staticlib carries no framework references, so the frameworks the Rust
@@ -94,6 +97,25 @@ let package = Package(
             dependencies: [
                 .product(name: "BlazeCore", package: "BlazeMacFfi"),
                 .product(name: "BlazeQuickLookPages", package: "BlazeQuickLookPages"),
+            ],
+            swiftSettings: [.unsafeFlags(["-application-extension"])],
+            linkerSettings: [
+                .linkedFramework("QuickLookUI"),
+                .linkedFramework("AVFoundation"),
+                .unsafeFlags([
+                    "-Xlinker", "-application_extension",
+                    "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../../../Frameworks",
+                ]),
+            ]
+        ),
+        // The Quick Look extension for music (task #303). It has a view of its own, to play in, and an
+        // extension is either that or data-based as the other one, so there are two. Built the same way.
+        .executableTarget(
+            name: "BlazeQuickLookMusic",
+            dependencies: [
+                "BlazeCatch",
+                .product(name: "BlazeCore", package: "BlazeMacFfi"),
+                .product(name: "BlazeSong", package: "BlazeSong"),
             ],
             swiftSettings: [.unsafeFlags(["-application-extension"])],
             linkerSettings: [

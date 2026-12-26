@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Blaze Viewer's Quick Look extension for music (task #303), assembled into
+     Contents/PlugIns/BlazeQuickLookMusic.appex by scripts/build-swift-host.sh, with the app's version.
+     Plan: .taskmaster/docs/audio-plan.md. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Blaze Viewer</string>
+	<key>CFBundleExecutable</key>
+	<string>BlazeQuickLookMusic</string>
+	<key>CFBundleIdentifier</key>
+	<string>ca.fullspec.BlazeViewer.QuickLookMusic</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>BlazeQuickLookMusic</string>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__SHORT_VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__VERSION__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<!-- Only what macOS shows nothing for, as in Info-quicklook.plist: what Blaze declares, IINA's
+			     names for the same files, and the types macOS derives for rarer tracker modules, which no app
+			     declares. MP3, AAC, FLAC, WAV and AIFF are macOS's own.
+			     Where macOS says it plays a type itself, its viewer goes first whatever is claimed here: Ogg,
+			     Opus, AWB and MPA on macOS 15 and 27. They're listed for a macOS that doesn't. Kept in step by a test in mac/BlazeSong. -->
+			<key>QLSupportedContentTypes</key>
+			<array>
+				<string>org.openmpt.mod</string>
+				<string>org.openmpt.xm</string>
+				<string>org.openmpt.it</string>
+				<string>org.openmpt.s3m</string>
+				<string>org.openmpt.mptm</string>
+				<string>org.openmpt.mo3</string>
+				<string>org.xiph.ogg-audio</string>
+				<string>org.xiph.opus</string>
+				<string>com.monkeysaudio.ape</string>
+				<string>org.musepack.mpc</string>
+				<string>com.wavpack.wv</string>
+				<string>org.true-audio.tta</string>
+				<string>org.thbeck.tak</string>
+				<string>com.softsound.shn</string>
+				<string>com.sony.dsf</string>
+				<string>com.philips.dff</string>
+				<string>org.matroska.mka</string>
+				<string>org.webmproject.weba</string>
+				<string>com.dts.dts</string>
+				<string>com.dolby.truehd</string>
+				<string>org.3gpp.amr-wb</string>
+				<string>org.etsi.gsm</string>
+				<string>com.creative.voc</string>
+				<string>ch.ebu.rf64</string>
+				<string>org.iso.mpeg-audio</string>
+				<string>io.iina.ape</string>
+				<string>io.iina.wv</string>
+				<string>io.iina.xm</string>
+				<string>io.iina.opus</string>
+				<string>io.iina.mka</string>
+				<string>io.iina.dsf</string>
+				<string>io.iina.dff</string>
+				<string>io.iina.ogg-audio</string>
+				<string>dyn.ah62d4rv4ge8047dr</string>
+				<string>dyn.ah62d4rv4ge8xqrv3</string>
+				<string>dyn.ah62d4rv4ge8043pe</string>
+				<string>dyn.ah62d4rv4ge80845y</string>
+				<string>dyn.ah62d4rv4ge81n5dy</string>
+				<string>dyn.ah62d4rv4ge81g7dr</string>
+				<string>dyn.ah62d4rv4ge80q2pw</string>
+				<string>dyn.ah62d4rv4ge80c5px</string>
+				<string>dyn.ah62d4rv4ge80k2xr</string>
+				<string>dyn.ah62d4rv4ge80k4phre</string>
+				<string>dyn.ah62d4rv4ge80k5pg</string>
+				<string>dyn.ah62d4rv4ge80k65r</string>
+				<string>dyn.ah62d4rv4ge80s3dr</string>
+				<string>dyn.ah62d4rv4ge80w5pg</string>
+				<string>dyn.ah62d4rv4ge80yqxc</string>
+				<string>dyn.ah62d4rv4ge8043dq</string>
+				<string>dyn.ah62d4rv4ge8047bw</string>
+				<string>dyn.ah62d4rv4ge81a65r</string>
+				<string>dyn.ah62d4rv4ge81a7dr</string>
+				<string>dyn.ah62d4rv4ge81n5p2</string>
+			</array>
+			<key>QLSupportsSearchableItems</key>
+			<false/>
+		</dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.quicklook.preview</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>BlazeQuickLookMusicPreview</string>
+	</dict>
+</dict>
+</plist>

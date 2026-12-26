@@ -232,6 +232,14 @@ def pnm_comment(src, out, text):
     magic, rest = data.split(b'\n', 1)
     open(out, 'wb').write(magic + b'\n# ' + text.encode() + b'\n' + rest)
 
+def silent_mod(out, text):
+    """A ProTracker module without a note, with the text in its title and its sample names."""
+    mod = text.encode()[:20].ljust(20, b'\0')
+    for i in range(31):
+        mod += (b'%s %d' % (text.encode(), i + 1))[:22].ljust(22, b'\0') + struct.pack('>HBBHH', 0, 0, 0, 0, 1)
+    mod += bytes([2, 127]) + bytes(128) + b'M.K.' + bytes(1024)
+    open(out, 'wb').write(mod)
+
 def mkv_header_only(src, out):
     """Keep everything before the first Cluster, zero the rest (same length)."""
     data = open(src, 'rb').read()
@@ -991,6 +999,18 @@ has_text "$out/$P/cbz-$NAME_TOK.cbz" "$T"
 row "$P/cbz-$NAME_TOK.cbz" "$CT_NOTE in the first page's file name and the ZIP comment" "ours: Page 1"
 cp "$fixtures_rar/rar4_lz_nonsolid.rar" "$out/$P/cbr-$NAME_TOK.cbr"
 row "$P/cbr-$NAME_TOK.cbr" "name only (no RAR writer here; rar4_lz_nonsolid.rar)" "ours: gradient.bmp"
+
+# Music plays by itself in Quick Look (task #303), so these two are silent.
+py silent_mod "$out/$P/mod-$NAME_TOK.mod" "$T"
+has_text "$out/$P/mod-$NAME_TOK.mod" "$T"
+row "$P/mod-$NAME_TOK.mod" "$CT_NOTE in the title and the sample names; silent" "ours: notes and names"
+if [ -z "$(missing_enc libopus)" ]; then
+  ff -f lavfi -i "anullsrc=r=48000:cl=stereo" -t $DUR -c:a libopus -metadata title="$T title" -metadata artist="$T artist" "$out/$P/mka-$NAME_TOK.mka"
+  has_text "$out/$P/mka-$NAME_TOK.mka" "$T"
+  row "$P/mka-$NAME_TOK.mka" "$CT_NOTE in the title and artist tags; silent" "ours: facts and a player"
+else
+  skip "$P/mka-$NAME_TOK.mka" "this ffmpeg has no encoder: libopus"
+fi
 
 miss=$(missing_enc libx264 aac srt)
 if [ -z "$miss" ]; then

@@ -23,6 +23,19 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Video, Audio, Shortcuts. **Every picture that shows the playback bar changes**, so wait for the audio pictures and take them
   together.
 
+**Unreleased · Rowan · Quick Look for music (Mac)**
+
+- Space on a song in Finder **plays it**, for the kinds macOS can't play itself. That's the tracker modules (MOD, XM, IT, S3M, MPTM,
+  MO3, MTM, 669, MED, OKT, STM, ULT and rarer ones), APE, WavPack, Musepack, TTA, TAK, Shorten, DSD, DTS, TrueHD, GSM, VOC, RF64, MKA
+  and WebA. MP3, AAC, FLAC, WAV, AIFF, WMA, AC-3, Ogg and Opus stay with macOS's own preview.
+- It starts by itself in the Quick Look window, as macOS does it. In Finder's column and gallery views it waits for the Play button.
+- Modules: notes, channel levels, sample and instrument names, the author's message. Other songs: cover or card, facts. Both have a
+  waveform that can be clicked. No speed control, no volume.
+- A cover that's a separate file in the folder isn't shown there: macOS lets a preview read only the file itself.
+- It's a **second extension** in System Settings ▸ General ▸ Login Items & Extensions ▸ Quick Look, also called Blaze Viewer. macOS
+  switches it on once the new version of Blaze has been opened.
+- Guides: Quick Look, Audio. Pictures: a module and a song with a cover, on macOS 27.
+
 **Unreleased · Ember and Rowan · Play Folder (all platforms)**
 
 - **Playback ▸ Play Folder**, a checked item under Play/Pause, off by default and remembered. Nothing on the playback controls.

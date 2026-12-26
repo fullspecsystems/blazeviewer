@@ -26,6 +26,8 @@ OUT="$REPO/target/quicklook-gate"
 APP="$REPO/target/swift-host/release/Blaze Viewer.app"
 CORPUS="$REPO/target/ql-corpus/privacy"
 EXT_ID="ca.fullspec.BlazeViewer.QuickLook"
+# The extension for music (task #303). It logs nothing, so the trace shows whether it ran.
+MUSIC_ID="ca.fullspec.BlazeViewer.QuickLookMusic"
 NTOK="pgQ7corpus"
 BTOK="pgQ7basel"
 CTOK="pgQ7""content"
@@ -33,6 +35,8 @@ SPACE=57
 # One file per new path through the extension: .scad source, video pages (poster + facts),
 # comics, the new rasters, and a drawing.
 FILES="scad-$NTOK.scad mkv-$NTOK.mkv webm-$NTOK.webm avi-$NTOK.avi wmv-$NTOK.wmv cbz-$NTOK.cbz cbr-$NTOK.cbr qoi-$NTOK.qoi pam-$NTOK.pam pnm-$NTOK.pnm ff-$NTOK.ff dxf-$NTOK.dxf"
+# Silent, because they play by themselves.
+MUSIC="mod-$NTOK.mod mka-$NTOK.mka"
 
 root() { prlctl exec "$VM" /bin/bash -s; }
 # prlctl fails now and then with "PrlJob_GetRetCode: Invalid argument"; a key press is retried.
@@ -68,7 +72,10 @@ fetch() {
 }
 
 push() {
-	[[ -d "$APP/Contents/PlugIns/BlazeQuickLook.appex" ]] || { echo "error: no extension in $APP" >&2; exit 1; }
+	local one
+	for one in BlazeQuickLook BlazeQuickLookMusic; do
+		[[ -d "$APP/Contents/PlugIns/$one.appex" ]] || { echo "error: no $one in $APP" >&2; exit 1; }
+	done
 	if otool -L "$APP/Contents/Frameworks/libblaze_mac_ffi.dylib" | grep -q /opt/homebrew; then
 		echo "error: $APP links Homebrew FFmpeg; build it with --bundle-ffmpeg for the VM" >&2
 		exit 1
@@ -86,19 +93,22 @@ EOF
 	root <<EOF
 LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 launchctl asuser 501 sudo -u test "\$LSREG" -f "/Applications/Blaze Viewer.app"
-launchctl asuser 501 sudo -u test pluginkit -a "/Applications/Blaze Viewer.app/Contents/PlugIns/BlazeQuickLook.appex"
+for one in BlazeQuickLook BlazeQuickLookMusic; do
+	launchctl asuser 501 sudo -u test pluginkit -a "/Applications/Blaze Viewer.app/Contents/PlugIns/\$one.appex"
+done
 # Until the app has run once, macOS keeps its extension off.
 launchctl asuser 501 sudo -u test open -g "/Applications/Blaze Viewer.app"
 sleep 6
 launchctl asuser 501 sudo -u test osascript -e 'quit app id "ca.fullspec.BlazeViewer"' 2>/dev/null || true
 launchctl asuser 501 sudo -u test pluginkit -m -A -D -v -i $EXT_ID
+launchctl asuser 501 sudo -u test pluginkit -m -A -D -v -i $MUSIC_ID
 launchctl asuser 501 sudo -u test qlmanage -r >/dev/null 2>&1 || true
 EOF
 }
 
 files() {
 	local f
-	for f in $FILES; do [[ -f "$CORPUS/$f" ]] || { echo "error: $CORPUS/$f missing; run scripts/ql-corpus.sh" >&2; exit 1; }; done
+	for f in $FILES $MUSIC; do [[ -f "$CORPUS/$f" ]] || { echo "error: $CORPUS/$f missing; run scripts/ql-corpus.sh" >&2; exit 1; }; done
 	# shellcheck disable=SC2086
 	# prlctl re-splits a `bash -c` command line, so the folder is made by a script on stdin and
 	# the files arrive through a bare tar.
@@ -107,7 +117,7 @@ files() {
 	# is safe to repeat.
 	local i
 	for i in 1 2 3; do
-		tar -C "$CORPUS" -cf - $FILES | prlctl exec "$VM" /usr/bin/tar -C /tmp/qlgate-in -xf - && break
+		tar -C "$CORPUS" -cf - $FILES $MUSIC | prlctl exec "$VM" /usr/bin/tar -C /tmp/qlgate-in -xf - && break
 		if (( i == 3 )); then echo "error: the corpus files could not be copied into the VM" >&2; exit 1; fi
 		sleep 3
 	done
@@ -133,6 +143,7 @@ run() {
 	echo "==> run $label: extension $election, token $tok"
 	root <<EOF
 launchctl asuser 501 sudo -u test pluginkit -e $election -i $EXT_ID
+launchctl asuser 501 sudo -u test pluginkit -e $election -i $MUSIC_ID
 pkill -9 -f BlazeQuickLook 2>/dev/null; pkill -f QuickLookUIService 2>/dev/null; sleep 2
 date +"%Y-%m-%d %H:%M:%S" > /tmp/gate-$label.start
 touch /tmp/gate-$label.mark; sleep 1
@@ -192,6 +203,8 @@ while IFS= read -r f; do grep -l -a -F "$tok" "\$f" >> /tmp/token-$label.txt 2>/
 # Write-type operations from the trace, as "process  call  path".
 grep -a -E '(WrData|WrMeta| write | pwrite|writev|rename|unlink|mkdir|ftruncate|fsync|open +F=[0-9]+ +\([^)]*[WC])' /tmp/fsu-$label.txt \
 	| grep -vE 'fs_usage|/private/tmp/(fsu-|gate-|collect-|qlspike|qlgate)' > /tmp/writes-$label.txt || true
+# Whether the extension for music ran. fs_usage cuts names at 16 letters.
+grep -a -c BlazeQuickLookMu /tmp/fsu-$label.txt > /tmp/music-$label.txt || true
 # The token in the unified log for this run (redacted paths would not match).
 log show --info --debug --start "\$(cat /tmp/gate-$label.start)" --style compact 2>/dev/null > /tmp/gatelog-$label.txt
 { grep -c -F "$tok" /tmp/gatelog-$label.txt; grep -c -F "$CTOK" /tmp/gatelog-$label.txt; } | tr '\n' ' ' > /tmp/logtoken-$label.txt || true
@@ -205,7 +218,7 @@ C=\$(sudo -u test getconf DARWIN_USER_CACHE_DIR)
 	echo "== \$db"; sqlite3 "\$db" "select name from sqlite_master where type='table';" 2>&1
 	for t in \$(sqlite3 "\$db" "select name from sqlite_master where type='table';" 2>/dev/null); do
 		echo "\$t: \$(sqlite3 "\$db" "select count(*) from \$t;" 2>&1)"; done; done
-  echo "== extension container"; find /Users/test/Library/Containers/$EXT_ID -type f 2>/dev/null -exec ls -lT {} \;
+  echo "== extension container"; find /Users/test/Library/Containers/$EXT_ID /Users/test/Library/Containers/$MUSIC_ID -type f 2>/dev/null -exec ls -lT {} \;
 } > /tmp/cache-$label.txt 2>&1
 touch /tmp/collect-$label.done
 COLLECT
@@ -232,7 +245,7 @@ EOF
 		echo "error: run $label's fs_usage trace is missing or empty; the gate can't vouch for it" >&2
 		exit 1
 	fi
-	for f in changed token contenttoken writes logtoken cache; do fetch "/tmp/$f-$label.txt" "$OUT/$f-$label.txt"; done
+	for f in changed token contenttoken writes logtoken cache music; do fetch "/tmp/$f-$label.txt" "$OUT/$f-$label.txt"; done
 	echo "    run $label: $(wc -l < "$OUT/changed-$label.txt") files changed, $(wc -l < "$OUT/token-$label.txt") contain $tok ($(wc -l < "$OUT/contenttoken-$label.txt") its in-content marker), log mentions (token, in-content): $(cat "$OUT/logtoken-$label.txt")"
 }
 
@@ -249,14 +262,14 @@ case "$cmd" in
 			sleep 30
 		fi
 		# shellcheck disable=SC2046
-		case "$RUNS" in *A*) run "$BTOK" ignore A $(for f in $FILES; do echo "${f//$NTOK/$BTOK}"; done) ;; esac
+		case "$RUNS" in *A*) run "$BTOK" ignore A $(for f in $FILES $MUSIC; do echo "${f//$NTOK/$BTOK}"; done) ;; esac
 		# The extension logs at debug level only, which macOS keeps nowhere by default: turn it
 		# on for this subsystem, in the VM, for the run, so the gate can count what it served.
 		root <<EOF
 log config --subsystem $EXT_ID --mode "level:debug,persist:debug"
 EOF
 		# shellcheck disable=SC2086
-		case "$RUNS" in *D*) run "$NTOK" use D $FILES ;; esac
+		case "$RUNS" in *D*) run "$NTOK" use D $FILES $MUSIC ;; esac
 		root <<EOF
 log config --subsystem $EXT_ID --reset
 EOF
@@ -289,6 +302,10 @@ EOF
 			nfiles=$(echo $FILES | wc -w)
 			if (( renders < nfiles - 1 || ok != renders )); then
 				echo "FAIL: run D didn't exercise the extension on every file (renders $renders, ok $ok, files $nfiles)" >&2
+				fail=1
+			fi
+			if (( $(tr -d ' \n' < "$OUT/music-D.txt") == 0 )); then
+				echo "FAIL: run D didn't exercise the extension for music" >&2
 				fail=1
 			fi
 			;;

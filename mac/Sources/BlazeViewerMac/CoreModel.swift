@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Observation
 import BlazeMacFfi
+import BlazeSong
 import BlazePDFText
 import QuartzCore
 import SwiftUI
@@ -246,7 +247,7 @@ final class CoreModel {
     private(set) var songCard: SongCard?
     /// A tracker module's notes while it plays, and how loud each channel is.
     private(set) var moduleNotes: ModuleNotes?
-    @ObservationIgnored private(set) var moduleRows: [ModuleNotes.Row] = []
+    @ObservationIgnored private(set) var moduleRows: [NoteRow] = []
     @ObservationIgnored private var moduleRowsKey: UInt64 = 0
     @ObservationIgnored private(set) var moduleLevels: [Float] = []
     /// These show them without going through SwiftUI.
@@ -2984,7 +2985,7 @@ final class CoreModel {
                     lines: core.module_card_lines().map { $0.as_str().toString() })
                 if shown != moduleNotes { moduleNotes = shown }
                 moduleRows = zip(core.module_row_numbers(), core.module_row_text()).map {
-                    ModuleNotes.Row(number: $0 < 0 ? nil : Int($0), text: $1.as_str().toString())
+                    NoteRow(number: $0 < 0 ? nil : Int($0), text: $1.as_str().toString())
                 }
                 noteRows?.show(moduleRows)
             } else if let shown = moduleNotes, !shown.isAt(notes) {

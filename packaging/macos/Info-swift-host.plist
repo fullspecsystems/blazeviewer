@@ -318,6 +318,9 @@
 	     that one and this declaration is only the fallback. -->
 	<key>UTImportedTypeDeclarations</key>
 	<array>
+		<!-- Not public.audio, unlike the others (task #303). macOS believes it plays .mod, the ending of old
+		     camcorders' films, so as audio Quick Look would give modules to macOS's own viewer, which can't
+		     play them. Measured on macOS 15. A test in mac/BlazeSong keeps it. -->
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>org.openmpt.mod</string>
@@ -325,7 +328,8 @@
 			<string>Tracker Module (MOD)</string>
 			<key>UTTypeConformsTo</key>
 			<array>
-				<string>public.audio</string>
+				<string>public.data</string>
+				<string>public.content</string>
 			</array>
 			<key>UTTypeTagSpecification</key>
 			<dict>

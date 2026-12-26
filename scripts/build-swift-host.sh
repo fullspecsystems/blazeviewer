@@ -222,6 +222,7 @@ HOST_VERSIONS="$(otool -l "$BIN" | awk '/^ *minos / {min=$2} /^ *sdk / {print mi
 	{ echo "error: expected host minimum 14.0 and SDK $MAC_SDK, got $HOST_VERSIONS" >&2; exit 1; }
 if [[ "$STATIC_CORE" != "1" ]]; then
 	[[ -x "$BIN_DIR/BlazeQuickLook" ]] || { echo "error: $BIN_DIR/BlazeQuickLook not found" >&2; exit 1; }
+	[[ -x "$BIN_DIR/BlazeQuickLookMusic" ]] || { echo "error: $BIN_DIR/BlazeQuickLookMusic not found" >&2; exit 1; }
 fi
 
 # Version in lockstep with the app crate (crates/blaze-app/Cargo.toml).
@@ -286,17 +287,25 @@ cp -R "$SPARKLE_FW" "$APP_DIR/Contents/Frameworks/"
 # The shared core and the Quick Look extension (task #172). The executable loads the core as
 # @rpath/libblaze_mac_ffi.dylib from Contents/Frameworks (Package.swift's rpath); the extension's
 # executable reaches the same file through its own rpath, four levels up.
-APPEX_DIR="$APP_DIR/Contents/PlugIns/BlazeQuickLook.appex"
+# There are two extensions: BlazeQuickLook answers with pictures and pages, and BlazeQuickLookMusic (task
+# #303) has a view that plays. A core without FFmpeg has no songs, so the second isn't in that app.
+EXTENSIONS=()
 if [[ "$STATIC_CORE" != "1" ]]; then
-	echo "==> Embedding the core (libblaze_mac_ffi.dylib) and BlazeQuickLook.appex"
+	EXTENSIONS=("BlazeQuickLook:Info-quicklook.plist")
+	[[ "$FEATURE_ARGS" == *ffvideo* ]] && EXTENSIONS+=("BlazeQuickLookMusic:Info-quicklook-music.plist")
+	echo "==> Embedding the core (libblaze_mac_ffi.dylib) and ${#EXTENSIONS[@]} Quick Look extension(s)"
 	cp "$CORE_LIB" "$APP_DIR/Contents/Frameworks/"
-	mkdir -p "$APPEX_DIR/Contents/MacOS"
-	sed -e "s/__SHORT_VERSION__/$SHORT_VERSION/g" \
-		-e "s/__VERSION__/$SHORT_VERSION/g" \
-		packaging/macos/Info-quicklook.plist > "$APPEX_DIR/Contents/Info.plist"
-	printf 'XPC!????' > "$APPEX_DIR/Contents/PkgInfo"
-	cp "$BIN_DIR/BlazeQuickLook" "$APPEX_DIR/Contents/MacOS/BlazeQuickLook"
-	chmod +x "$APPEX_DIR/Contents/MacOS/BlazeQuickLook"
+	for one in "${EXTENSIONS[@]}"; do
+		name="${one%%:*}"
+		appex="$APP_DIR/Contents/PlugIns/$name.appex"
+		mkdir -p "$appex/Contents/MacOS"
+		sed -e "s/__SHORT_VERSION__/$SHORT_VERSION/g" \
+			-e "s/__VERSION__/$SHORT_VERSION/g" \
+			"packaging/macos/${one#*:}" > "$appex/Contents/Info.plist"
+		printf 'XPC!????' > "$appex/Contents/PkgInfo"
+		cp "$BIN_DIR/$name" "$appex/Contents/MacOS/$name"
+		chmod +x "$appex/Contents/MacOS/$name"
+	done
 fi
 
 # Sparkle's license text (task #77). MIT: "The above copyright notice and this permission
@@ -376,8 +385,11 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 	# Each tool's output is captured first and grepped after: under `pipefail`, `tool | grep -q`
 	# fails whenever grep matches early, because the tool then dies writing into a closed pipe.
 	CORE_IN_APP="$APP_DIR/Contents/Frameworks/libblaze_mac_ffi.dylib"
-	APPEX_BIN="$APPEX_DIR/Contents/MacOS/BlazeQuickLook"
-	for exe in "$APP_DIR/Contents/MacOS/$APP_NAME" "$APPEX_BIN"; do
+	EXTENSION_BINS=()
+	for one in "${EXTENSIONS[@]}"; do
+		EXTENSION_BINS+=("$APP_DIR/Contents/PlugIns/${one%%:*}.appex/Contents/MacOS/${one%%:*}")
+	done
+	for exe in "$APP_DIR/Contents/MacOS/$APP_NAME" "${EXTENSION_BINS[@]}"; do
 		LOADS="$(otool -L "$exe")"
 		grep -q '@rpath/libblaze_mac_ffi.dylib' <<<"$LOADS" ||
 			{ echo "error: $(basename "$exe") does not load @rpath/libblaze_mac_ffi.dylib" >&2; exit 1; }
@@ -390,7 +402,7 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 		fi
 	done
 	EXPORTS="$(nm -gU "$CORE_IN_APP")"
-	for sym in '_blaze_preview_render' '_blaze_preview_render_file' '_blaze_preview_video_facts' '___swift_bridge__$AppCoreHandle$_free'; do
+	for sym in '_blaze_preview_render' '_blaze_preview_render_file' '_blaze_preview_video_facts' '_blaze_song_open' '___swift_bridge__$AppCoreHandle$_free'; do
 		grep -qF " $sym" <<<"$EXPORTS" ||
 			{ echo "error: the core does not export $sym" >&2; exit 1; }
 	done
@@ -398,9 +410,11 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 	CORE_LC="$(otool -l "$CORE_IN_APP")"
 	[[ "$CORE_LC" == *"minos 14.0"* ]] ||
 		{ echo "error: the core is not built for macOS 14.0 (LC_BUILD_VERSION)" >&2; exit 1; }
-	APPEX_BYTES="$(stat -f %z "$APPEX_BIN")"
-	[[ "$APPEX_BYTES" -lt 2097152 ]] ||
-		{ echo "error: BlazeQuickLook is $APPEX_BYTES bytes; the extension should be a thin shell (< 2 MB)" >&2; exit 1; }
+	for exe in "${EXTENSION_BINS[@]}"; do
+		BYTES="$(stat -f %z "$exe")"
+		[[ "$BYTES" -lt 2097152 ]] ||
+			{ echo "error: $(basename "$exe") is $BYTES bytes; an extension should be a thin shell (< 2 MB)" >&2; exit 1; }
+	done
 	# FFmpeg lives in the core exactly when the video backend is built in.
 	if [[ "$FEATURE_ARGS" == *ffvideo* ]]; then
 		grep -q libavcodec <<<"$CORE_LOADS" && grep -q libavfilter <<<"$CORE_LOADS" ||
@@ -416,7 +430,10 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 	SIGN_IDENTITY="${BLAZE_SIGN_IDENTITY:--}"
 	echo "==> Signing (core, extension with its sandbox, app), $([[ "$SIGN_IDENTITY" == - ]] && echo ad-hoc || echo "with BLAZE_SIGN_IDENTITY")"
 	codesign --force --sign "$SIGN_IDENTITY" "$CORE_IN_APP"
-	codesign --force --sign "$SIGN_IDENTITY" --entitlements packaging/macos/BlazeQuickLook.entitlements "$APPEX_DIR"
+	for one in "${EXTENSIONS[@]}"; do
+		codesign --force --sign "$SIGN_IDENTITY" --entitlements packaging/macos/BlazeQuickLook.entitlements \
+			"$APP_DIR/Contents/PlugIns/${one%%:*}.appex"
+	done
 	codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR"
 	codesign --verify --deep --strict "$APP_DIR"
 fi

@@ -3377,7 +3377,30 @@
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " Built 2026-12-25: BlazeQuickLookMusic, seen on macOS 15 (starts by itself in the Quick Look window, waits in Finder's columns and gallery). Owed: macOS 27, a network share, the owner's look. See the audio plan."
+      },
+      {
+        "id": 304,
+        "title": "Bit rate and kind of encoding in the audio card's Format row",
+        "description": "BEFORE THE NEXT RELEASE (the owner, 2026-12-25). \"Could we show the bitrate and encoding type like... 128kb/s CBR or whatever? I don't need, like, an exhaustive account of the parameters used, but an idea of the encoding type and bitrate would be pretty nice there, because 'MP3 44.1 kHz stereo' is kinda like... well duh, what isn't?\"",
+        "details": "The Format row on the card (track_details::card), and Details, the same words in both. Lossy: \"MP3, 128 kbps CBR, 44.1 kHz, stereo\", \"MP3, about 245 kbps VBR\", and for LAME its preset (V0, V2) or ABR where the first frame says so. AAC, Opus, Vorbis, WMA, Musepack: the bit rate, and VBR only where it's certain. Lossless: bits and rate (\"FLAC, 16-bit, 44.1 kHz\"), and perhaps its average bit rate. MP3's kind is in the Xing/Info/VBRI header of the first frame, which blaze-tags already gets past; without one, compare the first frames' rates. AudioFacts has bitrate and variable, but variable is only a guess by codec. The same row is in Quick Look (song_preview).",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [],
+        "testStrategy": "The audio corpus has CBR, ABR and VBR files of LAME and others: compare with what mediainfo or ffprobe say."
+      },
+      {
+        "id": 305,
+        "title": "Transcribing sound, and automatic subtitles while a film or recording plays: a first pass",
+        "description": "BEFORE THE NEXT RELEASE (the owner, 2026-12-25): \"I think I wanna see if we can do a first pass of audio transcriptions and realtime automatic subtitles. That'd be really neat to get working, and should be feasible to both use apple's built in transcription engine and allow loading a whisper or Parakeet model or something.\" This replaces the owner's earlier word that transcription can wait for another release.",
+        "details": "Two engines behind one interface: Apple's own on the Mac (SpeechAnalyzer and SpeechTranscriber, which macOS and languages, to be found out), and a model that the person loads (Whisper, Parakeet), on every system. Sound comes from the decoders Blaze has. Results are cues with times, so the subtitle engine can show them while it plays, and the Transcript tab (#293) can list them later. Privacy: on this computer only, in RAM, nothing kept unless somebody exports it. A model is downloaded only when asked for, from a place that's named. To find out first: speed ahead of real time on the M5, the Mac Studio, Windows x64 and ARM64; memory; what a first word costs; how text that's still changing is shown; licences of engines and models; what it adds to the download. New UI gets a mockup first.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [],
+        "testStrategy": "Synthetic speech with a known text (word error rate), a film with its own subtitles to compare times, and the owner's ears and eyes."
       }
     ],
     "metadata": {

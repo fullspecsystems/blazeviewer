@@ -167,7 +167,7 @@ final class MenuBar: NSObject {
     ]
     /// Commands that make no sense in a photo library, or don't work there yet.
     static let notInLibrary: Set<String> = [
-        "recursive", "show_archives", "show_audio", "copy_path", "describe", "ask_image", "copy_description",
+        "recursive", "show_archives", "show_audio", "play_folder", "copy_path", "describe", "ask_image", "copy_description",
     ]
     private var inLibrary = false
     private static let noOrder: UInt8 = 2
@@ -303,6 +303,8 @@ final class MenuBar: NSObject {
         check("show_archives", s.show_archives)
         check("show_audio", s.show_audio)
         items["show_audio"]?.isHidden = !s.has_audio
+        check("play_folder", s.play_folder)
+        items["play_folder"]?.isHidden = !s.has_audio
         check("fullscreen", s.fullscreen)
         check("slideshow", s.slideshow)
         check("export_mode", s.export_mode)
@@ -778,6 +780,8 @@ final class MenuBar: NSObject {
         // transport items moved here from Image, which keeps the still-image verbs.
         main.addItem(submenu("Playback", [
             item("play_pause", "Play/Pause"),
+            // When a song has played to its end, the next one in the folder starts (task #179).
+            item("play_folder", "Play Folder"),
             // Skip to the next item while a video is up (task #94) — the menu twin of
             // ⇧Space and the scrubber's skip button. Hidden unless playback is live
             // (`SetMenuState.space_toggles_video`): with no video, Image ▸ Next covers it.

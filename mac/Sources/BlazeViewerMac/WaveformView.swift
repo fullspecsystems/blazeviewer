@@ -3,6 +3,7 @@
 // thin line is what hasn't been read yet.
 
 import BlazeMacFfi
+import BlazeSong
 import SwiftUI
 
 /// The outlines of the peaks and of the loudness, a column for every pixel.
@@ -21,25 +22,6 @@ struct WaveformColumns: Equatable {
     }
 
     static func == (a: Self, b: Self) -> Bool { a.key == b.key }
-
-    /// All around it, in a `size` whose left edge is at `origin` and its middle in the middle.
-    static func outline(_ heights: [Float], at origin: CGPoint, _ size: CGSize) -> Path {
-        let step = size.width / CGFloat(max(heights.count, 1))
-        // Half a pixel up and down at least, so silence is a line.
-        let half = heights.map { max(CGFloat($0) * size.height / 2, 0.5) }
-        return Path { path in
-            path.move(to: origin)
-            for (i, h) in half.enumerated() {
-                path.addLine(to: CGPoint(x: origin.x + CGFloat(i) * step, y: origin.y - h))
-                path.addLine(to: CGPoint(x: origin.x + CGFloat(i + 1) * step, y: origin.y - h))
-            }
-            for (i, h) in half.enumerated().reversed() {
-                path.addLine(to: CGPoint(x: origin.x + CGFloat(i + 1) * step, y: origin.y + h))
-                path.addLine(to: CGPoint(x: origin.x + CGFloat(i) * step, y: origin.y + h))
-            }
-            path.closeSubpath()
-        }
-    }
 }
 
 /// The chapter or track that's playing.
@@ -150,7 +132,7 @@ private struct WaveformShape: View, Equatable {
     var body: some View {
         Canvas { context, canvas in
             let start = CGPoint(x: 0, y: canvas.height / 2)
-            let outline = { WaveformColumns.outline($0, at: start, size) }
+            let outline = { waveformOutline($0, at: start, size) }
             var shading = GraphicsContext.Shading.color(color)
             if let colors {
                 shading = .linearGradient(

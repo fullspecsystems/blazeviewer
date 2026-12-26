@@ -35,6 +35,8 @@ use pdf_text::PdfTextInput;
 pub mod preview;
 #[cfg(feature = "ffvideo")]
 pub mod preview_song;
+#[cfg(not(feature = "ffvideo"))]
+mod preview_song_none;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -2014,6 +2016,7 @@ impl AppCoreHandle {
             show_archives: s.show_archives,
             show_audio: s.show_audio,
             has_audio: blaze_app_core::audio::enabled(),
+            play_folder: s.play_folder,
             fullscreen: s.fullscreen,
             slideshow: s.slideshow,
             mute_live_audio: s.mute_live_audio,
@@ -4058,6 +4061,7 @@ impl AppCoreHandle {
         let next = contract::MenuState {
             show_archives: self.core.settings.show_archives,
             show_audio: self.core.settings.show_audio,
+            play_folder: self.core.settings.play_folder,
             go_to_page_enabled: self.core.pdf_page_count() > 1 || self.core.can_go_to_date(),
             // Live video owns the Next keys (task #94): shows Playback ▸ Skip to Next Item
             // and swaps the Next / Play/Pause shortcut badges (task #142).
@@ -6542,6 +6546,7 @@ mod ffi {
         show_audio: bool,
         // Whether there are audio files at all (task #179): they're still being built.
         has_audio: bool,
+        play_folder: bool,
         fullscreen: bool,
         slideshow: bool,
         mute_live_audio: bool,

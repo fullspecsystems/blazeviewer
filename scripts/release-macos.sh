@@ -203,15 +203,15 @@ if [[ -n "$IDENTITY" ]]; then
 		echo "==> Signing the core (libblaze_mac_ffi.dylib)"
 		codesign --force --options runtime --timestamp --sign "$IDENTITY" "$CORE"
 	fi
-	# The Quick Look extension (task #172), with its entitlements: an app extension must be
-	# sandboxed, and the sandbox is an entitlement. Signed as a bundle, inside the app's PlugIns.
-	APPEX="$APP/Contents/PlugIns/BlazeQuickLook.appex"
-	if [[ -d "$APPEX" ]]; then
-		echo "==> Signing BlazeQuickLook.appex (sandboxed)"
+	# The Quick Look extensions (tasks #172 and #303), with their entitlements: an app extension must
+	# be sandboxed, and the sandbox is an entitlement. Signed as bundles, inside the app's PlugIns.
+	for APPEX in "$APP/Contents/PlugIns/"*.appex; do
+		[[ -d "$APPEX" ]] || continue
+		echo "==> Signing $(basename "$APPEX") (sandboxed)"
 		codesign --force --options runtime --timestamp \
 			--entitlements packaging/macos/BlazeQuickLook.entitlements \
 			--sign "$IDENTITY" "$APPEX"
-	fi
+	done
 
 	# Sign the executable, then the bundle (inside-out; the app holds the one app binary plus
 	# non-code resources — Assets.car / .icns — Sparkle.framework, the FFmpeg dylibs, the core
