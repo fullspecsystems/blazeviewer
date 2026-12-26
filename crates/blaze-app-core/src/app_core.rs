@@ -50,6 +50,8 @@ pub struct FsTreeIo {
     pub pending: HashSet<PathBuf>,
     /// When the last one was asked for.
     pub asked: Option<Instant>,
+    /// The tree's version when it was last looked through for folders to read. 0: never.
+    pub looked_at: u64,
 }
 
 /// An archive deck's scoping state: the full source as opened, and the

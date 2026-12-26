@@ -461,9 +461,15 @@ impl AppCore {
         self.native_tree && self.current_folder_abs().is_some()
     }
 
-    /// The Finder tree's visible rows (empty when not built).
-    pub fn fs_tree_rows(&self) -> Vec<crate::fs_tree::Row> {
+    /// The Finder tree's visible rows (empty when not built). Shared, and the same ones until the tree changes.
+    pub fn fs_tree_rows(&self) -> Arc<Vec<crate::fs_tree::Row>> {
         self.fs_tree.as_ref().map(|t| t.rows()).unwrap_or_default()
+    }
+
+    /// Another number with every change of [`fs_tree_rows`](Self::fs_tree_rows) and
+    /// [`fs_tree_parent_name`](Self::fs_tree_parent_name). 0: there's no tree.
+    pub fn fs_tree_version(&self) -> u64 {
+        self.fs_tree.as_ref().map_or(0, |t| t.version())
     }
 
     /// The name of the Finder tree root's parent — the label for the "up to parent" row
@@ -516,6 +522,7 @@ impl AppCore {
                 rx,
                 pending: std::collections::HashSet::new(),
                 asked: None,
+                looked_at: 0,
             });
         }
     }
@@ -540,7 +547,7 @@ impl AppCore {
                 io.pending.remove(&path);
             }
             if let Some(t) = self.fs_tree.as_mut() {
-                t.set_children(&path, subdirs);
+                t.set_sorted_children(&path, subdirs);
             }
             changed = true;
         }
@@ -558,39 +565,8 @@ impl AppCore {
                 changed = true;
             }
         }
-        // 3. Kick an off-thread read for each expanded-but-unread visible folder.
-        let to_read: Vec<PathBuf> = self
-            .fs_tree
-            .as_ref()
-            .map(|t| {
-                t.rows()
-                    .into_iter()
-                    .filter(|r| r.loading)
-                    .map(|r| r.path)
-                    .collect()
-            })
-            .unwrap_or_default();
-        for path in to_read {
-            let in_flight = self
-                .fs_tree_io
-                .as_ref()
-                .is_some_and(|io| io.pending.contains(&path));
-            if in_flight {
-                continue;
-            }
-            if let Some(io) = self.fs_tree_io.as_mut() {
-                io.pending.insert(path.clone());
-                io.asked = Some(self.now);
-                let tx = io.tx.clone();
-                // Read subfolders always, and archive files too when Show Archives is on
-                // (task #108) — an archive shows as a leaf zipper row inside the folder.
-                let show_archives = self.settings.show_archives;
-                std::thread::spawn(move || {
-                    let children = crate::folder_tree::dir_children(&path, show_archives);
-                    let _ = tx.send((path, children));
-                });
-            }
-        }
+        // 3. Kick an off-thread read for each expanded-but-unread visible folder. Only another tree has others.
+        self.read_open_folders();
         // 4. Refresh count badges from the deck's folder-counts (cheap when cached).
         if changed {
             let counts = self.folder_counts();
@@ -600,6 +576,29 @@ impl AppCore {
                 }
             }
             self.emit_panels_changed();
+        }
+    }
+
+    fn read_open_folders(&mut self) {
+        let (Some(tree), Some(io)) = (self.fs_tree.as_ref(), self.fs_tree_io.as_mut()) else {
+            return;
+        };
+        if std::mem::replace(&mut io.looked_at, tree.version()) == tree.version() {
+            return;
+        }
+        for path in tree.unread() {
+            if !io.pending.insert(path.clone()) {
+                continue; // on its way
+            }
+            io.asked = Some(self.now);
+            let tx = io.tx.clone();
+            // Read subfolders always, and archive files too when Show Archives is on
+            // (task #108) — an archive shows as a leaf zipper row inside the folder.
+            let show_archives = self.settings.show_archives;
+            std::thread::spawn(move || {
+                let children = crate::folder_tree::dir_children(&path, show_archives);
+                let _ = tx.send((path, children));
+            });
         }
     }
 
@@ -888,8 +887,9 @@ mod tests {
     }
 
     fn names(core: &AppCore) -> Vec<String> {
-        let rows = core.fs_tree_rows().into_iter();
-        rows.map(|r| format!("{}{}", r.name, if r.loading { "…" } else { "" }))
+        let rows = core.fs_tree_rows();
+        rows.iter()
+            .map(|r| format!("{}{}", r.name, if r.loading { "…" } else { "" }))
             .collect()
     }
 
@@ -996,6 +996,34 @@ mod tests {
         answer("/A", &["B", "C"]);
         core.tick();
         assert_eq!(names(&core), ["X…"]);
+    }
+
+    /// Rafael's second finding (task #311): with 50,000 folders in sight each tick took 3.5 ms, for nothing.
+    #[test]
+    fn a_tick_without_a_change_makes_no_rows() {
+        let (mut core, answer) = reading();
+        answer("/A", &["B", "C"]);
+        answer("/A/B", &[]);
+        frames(&mut core);
+        let made = |core: &AppCore| core.fs_tree.as_ref().unwrap().rows_are_made();
+        assert!(!made(&core), "nobody has looked");
+        let version = core.fs_tree_version();
+        let rows = core.fs_tree_rows();
+        core.effects.clear();
+        for _ in 0..50 {
+            core.now += core.frame_interval;
+            core.tick();
+        }
+        assert_eq!(core.fs_tree_version(), version);
+        assert!(Arc::ptr_eq(&rows, &core.fs_tree_rows()));
+        let told = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        assert!(!core.effects.iter().any(told));
+        // Another one is another version, and it's read by itself.
+        core.fs_tree_toggle(Path::new("/A/C"));
+        assert_ne!(core.fs_tree_version(), version);
+        core.tick();
+        let pending = &core.fs_tree_io.as_ref().unwrap().pending;
+        assert!(pending.contains(Path::new("/A/C")), "{pending:?}");
     }
 
     /// What somebody opened with a chevron stays open, whether its folders come before or after it's hidden.

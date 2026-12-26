@@ -433,7 +433,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         inspector: None,
         export: None,
         tree: frame.tree.as_ref().map(|t| TreeFrame {
-            rows: t.rows.iter().take(4).cloned().collect(),
+            rows: std::sync::Arc::new(t.rows.iter().take(4).cloned().collect()),
             parent_name: t.parent_name.clone(),
             archive: Vec::new(),
             tabs: t.tabs,
@@ -852,7 +852,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
     // current folder — enough rows to overflow so scroll/height show.
     let tree = TreeFrame {
         parent_name: Some("jdlien".into()),
-        rows: vec![
+        rows: std::sync::Arc::new(vec![
             row("Pictures", 0, false, true, true, None),
             row("$RECYCLE.BIN", 1, false, false, true, None),
             row("1990s", 1, false, true, true, None),
@@ -895,7 +895,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             row("2012", 1, false, false, true, Some(1580)),
             row("2013", 1, false, false, true, Some(3989)),
             row("Screenshots", 1, false, false, false, Some(27)),
-        ],
+        ]),
         archive: Vec::new(),
         tabs: true,
     };

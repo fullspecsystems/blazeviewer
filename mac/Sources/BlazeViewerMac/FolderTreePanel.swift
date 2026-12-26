@@ -68,10 +68,11 @@ struct FolderTreePanelView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(model.treeRows) { row in
-                            rowView(row)
-                                .id(row.id)
+                    // Only the rows in sight are made. With all of them, 60,000 folders froze the app and then
+                    // brought it down (task #311).
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(0..<model.treeRowCount, id: \.self) { i in
+                            rowView(model.treeRow(i))
                         }
                     }
                     .padding(.vertical, 6)
@@ -90,11 +91,9 @@ struct FolderTreePanelView: View {
                 // unrelated expand/collapse never yanks the scroll. Nil anchor = the minimal
                 // scroll to reveal it, so an already-visible current row doesn't jump.
                 .onChange(of: model.currentTreePath, initial: true) { _, _ in
-                    guard let current = model.treeRows.first(where: { $0.isCurrent }) else {
-                        return
-                    }
+                    guard let current = model.treeCurrentRow else { return }
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        proxy.scrollTo(current.id)
+                        proxy.scrollTo(current)
                     }
                 }
                 .onChange(of: model.treeReveals) { _, _ in

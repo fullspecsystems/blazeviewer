@@ -501,7 +501,13 @@ final class CoreModel {
     /// as a flat, depth-indented row list, refreshed on `PanelsChanged` (`refreshTree`).
     /// A native list scrolls, so every derived row shows (no HUD paging).
     private(set) var treeVisible = false
-    private(set) var treeRows: [FolderTreeRow] = []
+    /// The rows stay in the core, which can have many thousands. The panel asks for those in sight (`treeRow`, task #311).
+    private(set) var treeRowCount = 0
+    private(set) var treeCurrentRow: Int?
+    /// Changes with the rows.
+    private var treeStamp: UInt64 = 0
+    /// The core's number for the rows it was last asked for.
+    @ObservationIgnored private var treeVersion: UInt64 = 0
     /// The current photo's folder path — the tree view scrolls the current row into view
     /// when this changes (so advancing to an off-screen folder pulls it back into view),
     /// keyed off the folder itself so an unrelated expand/collapse doesn't yank the scroll.
@@ -1699,34 +1705,21 @@ final class CoreModel {
             // on the next reveal before it paints — no stale flash.
             return
         }
-        treeUsesFs = core.tree_uses_fs()
-        newestArrow = core.newest_arrow()
-        currentTreePath = core.tree_current_path().toString()
-        core.tree_refresh()
-        let n = Int(core.tree_row_count())
-        var rows: [FolderTreeRow] = []
-        rows.reserveCapacity(n)
-        for i in 0..<n {
-            let idx = UInt(i)
-            rows.append(
-                FolderTreeRow(
-                    id: i,
-                    depth: Int(core.tree_row_depth(idx)),
-                    name: core.tree_row_name(idx).toString(),
-                    isCurrent: core.tree_row_is_current(idx),
-                    isUp: core.tree_row_is_up(idx),
-                    hasChildren: core.tree_row_has_children(idx),
-                    expanded: core.tree_row_expanded(idx),
-                    loading: core.tree_row_loading(idx),
-                    count: Int(core.tree_row_count_badge(idx)),
-                    hasTarget: core.tree_row_has_target(idx),
-                    isArchive: core.tree_row_is_archive(idx),
-                    album: Int(core.tree_row_album(idx)),
-                    ownAlbum: core.tree_row_own_album(idx).toString(),
-                    folder: core.tree_row_folder(idx).toString()
-                ))
+        // Other panels' news come here, too, and most of them leave the tree as it is. Setting something to what it is
+        // would still have the panel drawn anew.
+        let (usesFs, arrow, path) = (core.tree_uses_fs(), core.newest_arrow(), core.tree_current_path().toString())
+        if usesFs != treeUsesFs { treeUsesFs = usesFs }
+        if arrow != newestArrow { newestArrow = arrow }
+        let version = core.tree_version()
+        if version == 0 || version != treeVersion {
+            treeVersion = version
+            core.tree_refresh()
+            treeRowCount = Int(core.tree_row_count())
+            let current = Int(core.tree_current_row())
+            treeCurrentRow = current < 0 ? nil : current
+            treeStamp &+= 1
         }
-        treeRows = rows
+        if path != currentTreePath { currentTreePath = path }
         let keys = core.keys_of_places_stamp()
         if keys != placeKeys { placeKeys = keys }
         let reveal = core.tree_take_reveal()
@@ -1734,6 +1727,28 @@ final class CoreModel {
             treeReveal = Int(reveal)
             treeReveals += 1
         }
+    }
+
+    /// One row of the tree. One that's gone meanwhile is empty.
+    func treeRow(_ i: Int) -> FolderTreeRow {
+        _ = treeStamp
+        let idx = UInt(i)
+        return FolderTreeRow(
+            id: i,
+            depth: Int(core.tree_row_depth(idx)),
+            name: core.tree_row_name(idx).toString(),
+            isCurrent: core.tree_row_is_current(idx),
+            isUp: core.tree_row_is_up(idx),
+            hasChildren: core.tree_row_has_children(idx),
+            expanded: core.tree_row_expanded(idx),
+            loading: core.tree_row_loading(idx),
+            count: Int(core.tree_row_count_badge(idx)),
+            hasTarget: core.tree_row_has_target(idx),
+            isArchive: core.tree_row_is_archive(idx),
+            album: Int(core.tree_row_album(idx)),
+            ownAlbum: core.tree_row_own_album(idx).toString(),
+            folder: core.tree_row_folder(idx).toString()
+        )
     }
 
     /// A row to scroll to, such as a new album's, and how often there's been one.

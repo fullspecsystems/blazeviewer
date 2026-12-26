@@ -395,7 +395,9 @@ pub(crate) fn dir_children(dir: &Path, show_archives: bool) -> Vec<DiskTarget> {
         }
     }
     // The same order as `sort_names`, over folders + archives together.
-    items.sort_unstable_by(|a, b| blaze_source::order::name_cmp(&a.0, &b.0));
+    items.sort_unstable_by(|a, b| {
+        blaze_source::order::name_cmp(&a.0, &b.0).then_with(|| a.1.path().cmp(b.1.path()))
+    });
     items.into_iter().map(|(_, t)| t).collect()
 }
 

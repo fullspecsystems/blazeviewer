@@ -272,7 +272,7 @@ pub struct InspectorFrame {
 #[derive(Clone)]
 pub struct TreeFrame {
     /// Disk-deck rows (the Finder-style [`fs_tree::FsTree`]); empty for archive/empty decks.
-    pub rows: Vec<fs_tree::Row>,
+    pub rows: std::sync::Arc<Vec<fs_tree::Row>>,
     /// The disk deck's "up to parent" label; `None` for archive/empty decks (whose exit
     /// affordance rides inside [`archive`](Self::archive) as an `up`-flagged row).
     pub parent_name: Option<String>,
@@ -567,7 +567,7 @@ impl PanelFrame {
                 }
             } else {
                 TreeFrame {
-                    rows: Vec::new(),
+                    rows: Default::default(),
                     parent_name: None,
                     archive: core
                         .folder_tree_panel
@@ -3430,6 +3430,30 @@ fn scroll_body<R>(
     out.inner
 }
 
+/// `count` rows of one height in a scroll area. Only those in sight are laid out and painted, and the others get their
+/// room (task #311): a folder can have many thousands.
+fn rows_in_sight(
+    ui: &mut egui::Ui,
+    count: usize,
+    height: f32,
+    mut row: impl FnMut(&mut egui::Ui, usize),
+) {
+    let gap = ui.spacing().item_spacing.y;
+    let (top, sight) = (ui.cursor().top(), ui.clip_rect());
+    let row_at = |y: f32| ((y - top) / (height + gap)).max(0.0) as usize;
+    let first = row_at(sight.top()).min(count);
+    let end = (row_at(sight.bottom()) + 1).clamp(first, count);
+    let room = |ui: &mut egui::Ui, rows: usize| {
+        if rows > 0 {
+            let all = rows as f32 * (height + gap) - gap;
+            ui.allocate_space(egui::vec2(ui.available_width(), all));
+        }
+    };
+    room(ui, first);
+    (first..end).for_each(|i| row(ui, i));
+    room(ui, count - end);
+}
+
 // ── Help panel ───────────────────────────────────────────────────────────────
 
 fn help_panel(
@@ -4769,9 +4793,9 @@ fn tree_panel(
                             if let Some(parent) = &tree.parent_name {
                                 up_row(ui, p, parent, actions);
                             }
-                            for row in &tree.rows {
-                                tree_row(ui, p, row, actions);
-                            }
+                            rows_in_sight(ui, tree.rows.len(), TREE_ROW_H, |ui, i| {
+                                tree_row(ui, p, &tree.rows[i], actions);
+                            });
                         } else {
                             // Archive/empty deck: flat, click-to-activate rows (task #66).
                             for row in &tree.archive {
@@ -6075,6 +6099,59 @@ mod tests {
             align,
             progress: None,
         }
+    }
+
+    /// Wherever it's scrolled to, the rows are where they'd be if all of them were laid out, and nobody else's are
+    /// touched (task #311).
+    #[test]
+    fn only_the_rows_in_sight_are_laid_out() {
+        const HEIGHT: f32 = 300.0;
+        let show = |count: usize, offset: f32, all: bool| {
+            let ctx = egui::Context::default();
+            let (mut rows, mut size) = (Vec::new(), 0.0);
+            // Twice: the first time there's no offset yet.
+            for _ in 0..2 {
+                rows.clear();
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        let area = egui::ScrollArea::vertical()
+                            .max_height(HEIGHT)
+                            .vertical_scroll_offset(offset);
+                        let out = area.show(ui, |ui| {
+                            let mut row = |ui: &mut egui::Ui, i: usize| {
+                                let size = egui::vec2(100.0, TREE_ROW_H);
+                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                if rect.intersects(ui.clip_rect()) {
+                                    rows.push((i, rect.top()));
+                                }
+                            };
+                            match all {
+                                true => (0..count).for_each(|i| row(ui, i)),
+                                false => rows_in_sight(ui, count, TREE_ROW_H, |ui, i| {
+                                    row(ui, i);
+                                }),
+                            }
+                        });
+                        size = out.content_size.y;
+                    });
+                });
+            }
+            (rows, size)
+        };
+        for count in [0, 1, 5, 12, 2_000] {
+            for offset in [0.0, 13.0, 26.0, 1_000.5, 51_700.0, 90_000.0] {
+                let (seen, size) = show(count, offset, false);
+                assert_eq!(
+                    (seen.clone(), size),
+                    show(count, offset, true),
+                    "{count} {offset}"
+                );
+                assert!(seen.len() <= 13, "{count} {offset}: {}", seen.len());
+            }
+        }
+        // Many more than anybody would lay out.
+        assert!(!show(300_000, 1_000_000.0, false).0.is_empty());
     }
 
     /// A `.zip`/`.7z` deck derives its tree into the core's v1 `folder_tree_panel`, not the

@@ -148,7 +148,7 @@ pub struct AppCoreHandle {
     /// Flattened folder-tree rows (task #54): the Finder tree ([`FsTree`]) for disk decks,
     /// or the v1 `folder_tree_panel` for archive/empty decks — snapshotted by `tree_refresh`
     /// on a `PanelsChanged` marker so the indexed accessors + actions share one stable view.
-    tree_snapshot: Vec<TreeRowFfi>,
+    tree_snapshot: TreeRows,
     /// The CLI's positional paths (task #78), stashed by [`apply_launch_args`]
     /// (Self::apply_launch_args) and consumed exactly once by
     /// [`open_launch_paths`](Self::open_launch_paths) after the canvas exists — the
@@ -165,6 +165,7 @@ pub struct AppCoreHandle {
 
 /// One flattened folder-tree row for the native list. `path` is the disk path (Finder
 /// tree) used by the toggle/open actions; empty for v1 archive rows, which act by index.
+#[derive(Clone)]
 struct TreeRowFfi {
     name: String,
     depth: u32,
@@ -181,6 +182,81 @@ struct TreeRowFfi {
     path: std::path::PathBuf,
     /// An album, or a folder of them (task #88).
     album: Option<blaze_source::library::CollectionId>,
+}
+
+/// The rows of the folder tree's panel. Folders on a disk can be many thousands, so those are the core's own list, shared
+/// and not copied, and a row is only made when somebody looks at it (task #311).
+enum TreeRows {
+    Listed(Vec<TreeRowFfi>),
+    /// The folder above comes first, if there's one, and leads up a level. All the others are one deeper then.
+    Folders(
+        Option<String>,
+        std::sync::Arc<Vec<blaze_app_core::fs_tree::Row>>,
+    ),
+}
+
+impl TreeRows {
+    fn len(&self) -> usize {
+        match self {
+            TreeRows::Listed(rows) => rows.len(),
+            TreeRows::Folders(above, rows) => rows.len() + usize::from(above.is_some()),
+        }
+    }
+
+    fn get(&self, i: usize) -> Option<std::borrow::Cow<'_, TreeRowFfi>> {
+        use std::borrow::Cow;
+        let (above, rows) = match self {
+            TreeRows::Listed(rows) => return rows.get(i).map(Cow::Borrowed),
+            TreeRows::Folders(above, rows) => (above, rows),
+        };
+        let shift = usize::from(above.is_some());
+        if let (0, Some(name)) = (i, above) {
+            return Some(Cow::Owned(TreeRowFfi {
+                name: name.clone(),
+                depth: 0,
+                is_current: false,
+                count: -1,
+                has_children: false,
+                expanded: false,
+                loading: false,
+                is_up: true,
+                has_target: true,
+                is_archive: false,
+                path: std::path::PathBuf::new(),
+                album: None,
+            }));
+        }
+        let r = rows.get(i - shift)?;
+        Some(Cow::Owned(TreeRowFfi {
+            name: r.name.clone(),
+            depth: r.depth + shift as u32,
+            is_current: r.is_current,
+            count: r.count.map_or(-1, |c| c as i64),
+            has_children: r.has_children,
+            expanded: r.expanded,
+            loading: r.loading,
+            is_up: false,
+            has_target: true,
+            is_archive: r.is_archive,
+            path: r.path.clone(),
+            album: None,
+        }))
+    }
+
+    /// The row of the folder or album on screen.
+    fn current(&self) -> Option<usize> {
+        match self {
+            TreeRows::Listed(rows) => rows.iter().position(|r| r.is_current),
+            TreeRows::Folders(above, rows) => {
+                let at = rows.iter().position(|r| r.is_current);
+                at.map(|i| i + usize::from(above.is_some()))
+            }
+        }
+    }
+
+    fn album(&self, i: usize) -> Option<blaze_source::library::CollectionId> {
+        self.get(i).and_then(|r| r.album.clone())
+    }
 }
 
 struct ChapterInput(Vec<blaze_decode::chapters::Chapter>);
@@ -275,7 +351,7 @@ impl AppCoreHandle {
             inspector_actions: Vec::new(),
             transcript_found: Vec::new(),
             export_snapshot: None,
-            tree_snapshot: Vec::new(),
+            tree_snapshot: TreeRows::Listed(Vec::new()),
             pending_launch_paths: Vec::new(),
             launch_paths_record: Vec::new(),
             waker: Default::default(),
@@ -924,7 +1000,7 @@ impl AppCoreHandle {
     /// types, in the order of `MediaKind::ALL`.
     fn tree_row_album(&self, i: usize) -> u8 {
         use blaze_source::library::{CollectionId as C, MediaKind};
-        match self.tree_snapshot.get(i).and_then(|r| r.album.as_ref()) {
+        match self.tree_snapshot.album(i) {
             None | Some(C::Burst(_)) => 0,
             Some(C::All) => 1,
             Some(C::Favorites) => 2,
@@ -933,7 +1009,7 @@ impl AppCoreHandle {
             Some(C::Albums) if self.core.library_can_change() => 6,
             Some(C::Albums | C::MediaTypes) => 5,
             Some(C::Media(kind)) => {
-                let at = MediaKind::ALL.iter().position(|k| k == kind);
+                let at = MediaKind::ALL.iter().position(|k| *k == kind);
                 10 + at.unwrap_or_default() as u8
             }
         }
@@ -953,8 +1029,8 @@ impl AppCoreHandle {
     ///
     /// [`name_album`]: Self::name_album
     fn tree_row_own_album(&self, i: usize) -> String {
-        let album = self.tree_snapshot.get(i).and_then(|r| r.album.as_ref());
-        let own = |a: &&blaze_source::library::CollectionId| {
+        let album = self.tree_snapshot.album(i);
+        let own = |a: &blaze_source::library::CollectionId| {
             self.core.library_can_change() && self.core.album_takes_photos(a)
         };
         match album.filter(own) {
@@ -971,7 +1047,10 @@ impl AppCoreHandle {
 
     /// The row the panel should scroll to, or -1. Said once.
     fn tree_take_reveal(&mut self) -> i64 {
-        let rows = self.tree_snapshot.iter().map(|r| r.album.clone());
+        let TreeRows::Listed(rows) = &self.tree_snapshot else {
+            return -1; // no albums there
+        };
+        let rows = rows.iter().map(|r| r.album.clone());
         let row = self.core.take_album_to_reveal(rows);
         row.map_or(-1, |r| r as i64)
     }
@@ -1137,40 +1216,9 @@ impl AppCoreHandle {
             // filesystem root — the in-list affordance replacing a header button. It sits
             // at depth 0 (a level *above* the root), so the root + its subtree shift one
             // indent right, reflecting the hierarchy.
-            let parent = self.core.fs_tree_parent_name();
-            let shift = if parent.is_some() { 1 } else { 0 };
-            if let Some(parent) = parent {
-                rows.push(TreeRowFfi {
-                    name: parent,
-                    depth: 0,
-                    is_current: false,
-                    count: -1,
-                    has_children: false,
-                    expanded: false,
-                    loading: false,
-                    is_up: true,
-                    has_target: true,
-                    is_archive: false,
-                    path: std::path::PathBuf::new(),
-                    album: None,
-                });
-            }
-            for r in self.core.fs_tree_rows() {
-                rows.push(TreeRowFfi {
-                    name: r.name,
-                    depth: r.depth + shift,
-                    is_current: r.is_current,
-                    count: r.count.map(|c| c as i64).unwrap_or(-1),
-                    has_children: r.has_children,
-                    expanded: r.expanded,
-                    loading: r.loading,
-                    is_up: false,
-                    has_target: true,
-                    is_archive: r.is_archive,
-                    path: r.path,
-                    album: None,
-                });
-            }
+            let above = self.core.fs_tree_parent_name();
+            self.tree_snapshot = TreeRows::Folders(above, self.core.fs_tree_rows());
+            return;
         } else if let Some(p) = self.core.folder_tree_panel.as_ref() {
             for (i, row) in p.rows.iter().enumerate() {
                 rows.push(TreeRowFfi {
@@ -1189,11 +1237,24 @@ impl AppCoreHandle {
                 });
             }
         }
-        self.tree_snapshot = rows;
+        self.tree_snapshot = TreeRows::Listed(rows);
     }
 
     fn tree_row_count(&self) -> usize {
         self.tree_snapshot.len()
+    }
+
+    /// Another number when a new [`tree_refresh`](Self::tree_refresh) would bring other rows. 0: nobody knows.
+    fn tree_version(&self) -> u64 {
+        match self.core.tree_is_fs() && !self.core.library_open() {
+            true => self.core.fs_tree_version(),
+            false => 0,
+        }
+    }
+
+    /// The row of the folder or album on screen, or -1.
+    fn tree_current_row(&self) -> i64 {
+        self.tree_snapshot.current().map_or(-1, |i| i as i64)
     }
 
     /// A row's indent depth in the hierarchy (0 = root).
@@ -1528,10 +1589,10 @@ impl AppCoreHandle {
     /// (loads its photos); a v1 archive row re-scopes/opens.
     fn tree_activate(&mut self, i: usize) {
         self.core.now = Instant::now();
-        let Some(row) = self.tree_snapshot.get(i) else {
+        let Some(row) = self.tree_snapshot.get(i).map(|r| r.into_owned()) else {
             return;
         };
-        if let Some(album) = row.album.clone() {
+        if let Some(album) = row.album {
             if album.holds_photos() {
                 self.core.click_collection(album);
             } else {
@@ -1541,8 +1602,7 @@ impl AppCoreHandle {
             if row.is_up {
                 self.core.fs_tree_extend_up();
             } else {
-                let path = row.path.clone();
-                self.core.fs_tree_open(path);
+                self.core.fs_tree_open(row.path);
             }
         } else {
             self.core.tree_activate(i);
@@ -1572,7 +1632,7 @@ impl AppCoreHandle {
     /// Toggle a row's expansion (the chevron) — Finder tree only; browsing, no load.
     fn tree_toggle(&mut self, i: usize) {
         self.core.now = Instant::now();
-        if let Some(album) = self.tree_snapshot.get(i).and_then(|r| r.album.clone()) {
+        if let Some(album) = self.tree_snapshot.album(i) {
             self.core.library_toggle(&album);
         } else if self.core.tree_is_fs() {
             if let Some(row) = self.tree_snapshot.get(i) {
@@ -7187,6 +7247,8 @@ mod ffi {
         fn set_waker(&mut self, call: usize);
         fn pretend_film(&self, id: &str, motion: bool) -> String;
         fn tree_row_count(&self) -> usize;
+        fn tree_version(&self) -> u64;
+        fn tree_current_row(&self) -> i64;
         fn tree_row_depth(&self, i: usize) -> u32;
         fn tree_row_name(&self, i: usize) -> String;
         fn tree_row_is_current(&self, i: usize) -> bool;

@@ -24,10 +24,17 @@
 //! the current marker, and per-folder counts, and flattens to display [`Row`]s. That keeps
 //! it unit-testable with no disk, and RAM-only (privacy #2 — folder paths + counts live in
 //! memory like `meta_cache`, dropped on exit, never serialized).
+//!
+//! ## An unchanged tree costs nothing (task #311)
+//! Whoever changes the tree calls [`changed`](FsTree::changed). That gives it another
+//! [`version`](FsTree::version), and lets go of the rows. They're made once for each version, when somebody looks, and
+//! shared from then on. So the core and both hosts compare a number instead of thousands of rows.
 
 use crate::folder_tree::DiskTarget;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 /// Per-folder resident state. Absent from the map ⇒ never touched (an unread, collapsed
 /// leaf); `Node::default()` models that.
@@ -79,6 +86,14 @@ pub struct FsTree {
     /// Whether this tree's reads include archive files (task #108). The shell rebuilds the tree
     /// when the Show Archives setting no longer matches this, so a live toggle refreshes rows.
     show_archives: bool,
+    version: u64,
+    rows: OnceLock<Arc<Vec<Row>>>,
+}
+
+/// No two trees ever have the same version, so a new one is never taken for the last.
+fn next_version() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// The display name of a folder path: its file name, or the whole path for a root like `/`.
@@ -289,7 +304,25 @@ impl FsTree {
             nodes,
             current: None,
             show_archives: false,
+            version: next_version(),
+            rows: OnceLock::new(),
         }
+    }
+
+    /// Another number with every change of what [`rows`](Self::rows) says. Never 0.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Whether somebody has had the rows of this version made.
+    #[cfg(test)]
+    pub(crate) fn rows_are_made(&self) -> bool {
+        self.rows.get().is_some()
+    }
+
+    fn changed(&mut self) {
+        self.version = next_version();
+        self.rows = OnceLock::new();
     }
 
     pub fn root(&self) -> &Path {
@@ -345,18 +378,28 @@ impl FsTree {
             let (an, bn) = (display_name(a.path()), display_name(b.path()));
             blaze_source::order::name_cmp(&an, &bn).then_with(|| a.path().cmp(b.path()))
         });
+        self.set_sorted_children(path, children);
+    }
+
+    /// The same, for children that are in that order already: whoever read them sorted them, away from the UI's thread.
+    pub fn set_sorted_children(&mut self, path: &Path, children: Vec<DiskTarget>) {
         self.nodes.entry(path.to_path_buf()).or_default().children = Some(children);
+        self.changed();
     }
 
     /// Set (or clear) a folder's photo-count badge.
     pub fn set_count(&mut self, path: &Path, count: Option<u64>) {
-        self.nodes.entry(path.to_path_buf()).or_default().count = count;
+        if self.nodes.get(path).and_then(|n| n.count) != count {
+            self.nodes.entry(path.to_path_buf()).or_default().count = count;
+            self.changed();
+        }
     }
 
     /// Expand a folder (idempotent). Its children load lazily — [`needs_children`](Self::needs_children)
     /// then reports it until [`set_children`](Self::set_children) lands.
     pub fn expand(&mut self, path: &Path) {
         self.nodes.entry(path.to_path_buf()).or_default().expanded = true;
+        self.changed();
     }
 
     /// Collapse a folder (keeps its already-read children cached for a cheap re-expand).
@@ -364,6 +407,7 @@ impl FsTree {
         if let Some(n) = self.nodes.get_mut(path) {
             n.expanded = false;
         }
+        self.changed();
     }
 
     /// Toggle a folder's expansion — the **chevron action**, so it pins/unpins the folder:
@@ -373,6 +417,7 @@ impl FsTree {
         let n = self.nodes.entry(path.to_path_buf()).or_default();
         n.expanded = !n.expanded;
         n.user_expanded = n.expanded;
+        self.changed();
     }
 
     /// Mark `folder` as the current photo's folder and reveal it, tidily: expand the root →
@@ -383,6 +428,7 @@ impl FsTree {
     /// not revealed — the shell re-roots (or extends up) first.
     pub fn set_current(&mut self, folder: PathBuf) {
         self.current = Some(folder.clone());
+        self.changed();
         let Ok(rel) = folder.strip_prefix(&self.root) else {
             return;
         };
@@ -424,15 +470,48 @@ impl FsTree {
         }
         self.nodes.entry(parent.clone()).or_default().expanded = true;
         self.root = parent;
+        self.changed();
         true
     }
 
-    /// Flatten the expanded structure into display rows (depth-first, root first). The root is
-    /// always a directory.
-    pub fn rows(&self) -> Vec<Row> {
-        let mut out = Vec::new();
-        self.push_dir_rows(&self.root, 0, &mut out);
-        out
+    /// The expanded structure as display rows (depth-first, root first). The root is always a directory. Made once for
+    /// each version.
+    pub fn rows(&self) -> Arc<Vec<Row>> {
+        let made = self.rows.get_or_init(|| {
+            let mut out = Vec::new();
+            self.push_dir_rows(&self.root, 0, &mut out);
+            Arc::new(out)
+        });
+        Arc::clone(made)
+    }
+
+    /// The folders whose rows are `loading`: open, in sight, and unread. Only looks at folders that somebody has opened
+    /// or counted, not at every row.
+    pub fn unread(&self) -> Vec<PathBuf> {
+        let waits = |(path, node): (&PathBuf, &Node)| {
+            (node.expanded && node.children.is_none() && self.is_in_sight(path))
+                .then(|| path.clone())
+        };
+        self.nodes.iter().filter_map(waits).collect()
+    }
+
+    /// Every folder above it is open, up to the root, and each is one that its parent has.
+    fn is_in_sight(&self, path: &Path) -> bool {
+        let mut at = path;
+        while at != self.root {
+            let Some(parent) = at.parent() else {
+                return false;
+            };
+            let Some(node) = self.nodes.get(parent).filter(|n| n.expanded) else {
+                return false;
+            };
+            let its = |c: &DiskTarget| matches!(c, DiskTarget::Directory(p) if p == at);
+            if !node.children.as_ref().is_some_and(|c| c.iter().any(its)) {
+                return false;
+            }
+            at = parent;
+        }
+        true
     }
 
     /// Emit the row for a directory `path` (and, if expanded, its children — folders recursing,
@@ -489,6 +568,68 @@ mod tests {
     /// A directory child, for `set_children` (task #108 typed children).
     fn d(s: &str) -> DiskTarget {
         DiskTarget::Directory(PathBuf::from(s))
+    }
+
+    /// Whatever happens to a tree, its shared rows are what a fresh look would give, another version means they may be
+    /// others, the same one means they aren't, and `unread` names just the rows that are loading.
+    #[test]
+    fn rows_and_unread_folders_keep_up_with_every_change() {
+        let mut seed = 7u64;
+        let mut roll = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % n
+        };
+        // Three levels of three folders each, `x` of which no parent ever knows, and one archive.
+        let folder = |a: usize, b: usize, depth: usize| {
+            let mut path = p("/r");
+            for (n, name) in [a, b].into_iter().enumerate().take(depth) {
+                path.push(["a", "b", "c", "x"][name].to_string() + &n.to_string());
+            }
+            path
+        };
+        for _ in 0..60 {
+            let mut t = FsTree::new(folder(0, 0, roll(2)));
+            let (mut version, mut before) = (0, Arc::new(Vec::new()));
+            for step in 0..120 {
+                let path = folder(roll(4), roll(4), roll(3));
+                match roll(8) {
+                    0 | 1 => {
+                        let depth = path.components().count() - 1;
+                        let end = format!("{}", depth - 1);
+                        let of = |n: &str| DiskTarget::Directory(path.join(n.to_string() + &end));
+                        let mut its: Vec<_> = ["c", "a", "b"].into_iter().map(of).collect();
+                        its.truncate(roll(4));
+                        its.push(DiskTarget::Archive(path.join("z.zip")));
+                        t.set_children(&path, its);
+                    }
+                    2 => t.expand(&path),
+                    3 => t.collapse(&path),
+                    4 => t.toggle(&path),
+                    5 => t.set_current(path),
+                    6 => t.set_count(&path, Some(roll(2) as u64)),
+                    _ => drop(t.extend_root_up()),
+                }
+                let mut fresh = Vec::new();
+                t.push_dir_rows(&t.root, 0, &mut fresh);
+                let rows = t.rows();
+                assert_eq!(*rows, fresh, "step {step}");
+                assert!(Arc::ptr_eq(&rows, &t.rows()), "made once");
+                if t.version() == version {
+                    assert_eq!(rows, before, "step {step}: it said nothing had changed");
+                }
+                let loading = rows.iter().filter(|r| r.loading);
+                let mut loading: Vec<_> = loading.map(|r| r.path.clone()).collect();
+                let mut unread = t.unread();
+                loading.sort();
+                unread.sort();
+                assert_eq!(unread, loading, "step {step}");
+                (version, before) = (t.version(), rows);
+            }
+        }
+        assert_ne!(
+            FsTree::new(p("/r")).version(),
+            FsTree::new(p("/r")).version()
+        );
     }
 
     #[test]
