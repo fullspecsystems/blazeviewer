@@ -188,6 +188,12 @@ windows = { version = "0.62", features = [
     # Win32_Security: RegCreateKeyExW's SECURITY_ATTRIBUTES parameter lives there.
     "Win32_System_Registry",
     "Win32_Security",
+    # Whether a downloaded component's DLL is ours (task #308, src/code_trust.rs): WinVerifyTrust, and the
+    # signer's chain read with CertGetNameStringW.
+    "Win32_Security_WinTrust",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
     # UISettings.GetColorValue(Accent): the user's Windows accent color, for the
     # System accent-source option (src/accent.rs). UIColorType + Color live under UI.
     "UI",

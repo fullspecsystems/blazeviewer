@@ -85,6 +85,9 @@ mod sdf_rect;
 mod shaped_text;
 // Windows single-instance: elect one primary process, forward later launches
 // (Explorer double-click / multi-select) to it via WM_COPYDATA (task #14).
+// Only the speech engine downloads code so far (task #308); widen with the next code component.
+#[cfg(all(windows, feature = "speech"))]
+mod code_trust;
 mod search_keys;
 #[cfg(windows)]
 mod single_instance;

@@ -117,9 +117,10 @@ fn load(dir: &Path) -> Result<(), Error> {
         use std::os::windows::ffi::OsStrExt;
         let path = dir.join(format!("{name}.dll"));
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: a NUL-ended path. LOAD_WITH_ALTERED_SEARCH_PATH: its own dependencies come from its folder.
+        // SAFETY: a NUL-ended path. Its own dependencies come from its folder or System32, never from
+        // anywhere else on the search path (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).
         let module =
-            unsafe { ffi::LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x0000_0008) };
+            unsafe { ffi::LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x0000_0900) };
         if module.is_null() {
             return Err(Error::Unusable(format!(
                 "the speech engine's {name}.dll couldn't be loaded"

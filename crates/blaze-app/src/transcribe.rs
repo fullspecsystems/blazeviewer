@@ -75,24 +75,64 @@ impl GgmlSpeech {
 
 /// Where the speech engine is: `PB_SPEECH_ENGINE` (tests), the folder it's downloaded to
 /// (`components/speech-<version>-<arch>` in the local data folder), or beside the program, where a
-/// development build puts it.
+/// development build puts it. Downloaded code loads only when every DLL there carries our signature
+/// (task #308): beside the program it's the build's own, unsigned in development.
 fn engine_dir() -> Option<PathBuf> {
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {
         "x64"
     };
-    let candidates = [
+    let downloaded = blaze_app_core::components_dir()
+        .map(|c| c.join(format!("speech-{ENGINE}-{arch}")))
+        .filter(|d| blaze_speech::found_in(d));
+    if let Some(dir) = downloaded {
+        // Refused once, refused until the folder changes (a new download): the check reads every DLL.
+        static REFUSED: Mutex<Option<(PathBuf, Option<std::time::SystemTime>)>> = Mutex::new(None);
+        let changed = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+        let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+        if refused.as_ref() != Some(&(dir.clone(), changed)) {
+            match ours(&dir) {
+                Ok(()) => return Some(dir),
+                Err(why) => {
+                    eprintln!("transcription: the downloaded engine isn't loaded: {why}");
+                    *refused = Some((dir, changed));
+                }
+            }
+        }
+    }
+    let local = [
         std::env::var_os("PB_SPEECH_ENGINE").map(PathBuf::from),
-        blaze_app_core::components_dir().map(|c| c.join(format!("speech-{ENGINE}-{arch}"))),
         std::env::current_exe()
             .ok()
             .and_then(|e| e.parent().map(Path::to_path_buf)),
     ];
-    candidates
+    local
         .into_iter()
         .flatten()
         .find(|d| blaze_speech::found_in(d))
+}
+
+/// Every DLL in `dir` is signed by us.
+fn ours(dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+        for path in entries.flatten().map(|e| e.path()) {
+            if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
+            {
+                crate::code_trust::signed_by_us(&path)?;
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 /// The whisper.cpp release the engine is built from (`scripts/setup-whisper.ps1`).

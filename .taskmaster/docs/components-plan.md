@@ -112,3 +112,11 @@ one of them removed. A full disk. Quitting in the middle.
     `ggml-vulkan` needn't travel at 40 MB. Not set up yet, and the size that's shown would still be the unpacked one.
   - **Known:** two versions of Blaze that share a folder (a development build and the installed one) each fetch their own when they're started in turn.
   - Not built: the list in Settings, waiting on metered connections, and getting the next version's components together with the update.
+- 2026-12-26, Ember: **the signature check on Windows** (`blaze-app/src/code_trust.rs`): `WinVerifyTrust` with no revocation check over the
+  network, then the signer's chain: `CN=FullSpec Systems`, through "Microsoft ID Verified Code Signing PCA 2021" and "Microsoft Identity
+  Verification Root Certificate Authority 2020" (the issuing CA in between changes, "AOC CA 03" on 0.8.0's). Our released DLLs pass with
+  their three-day certificate long expired, thanks to the timestamp. Tests: an unsigned file and another publisher's signature are refused,
+  an installed release's DLL passes. The engine in `components/` loads only when every DLL there passes; a refusal is said once, until the
+  folder changes. Seen in the app: an unsigned engine there is refused ("ggml-base.dll has no valid signature (0x800b0100)") and the app runs
+  on; a development build's engine beside its exe loads as before. The engine's DLLs load with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+  SYSTEM32`. Still owed for code: the SHA-256 at every load, once the component layer has the compiled-in hashes.
