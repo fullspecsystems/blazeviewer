@@ -377,6 +377,9 @@ final class CoreModel {
     /// on this, so it must be observable rather than read through on each draw. Refreshed in
     /// `pump()` while the controls are up.
     private(set) var subtitlesOn = false
+    /// A recording's words can be shown, so the bar has the button (task #305).
+    private(set) var offersSongWords = false
+    private(set) var songWords: SongWords?
 
     /// The subtitle overlay (task #90): the core rasterizes the cue — shaping, outline,
     /// shadow, background, placement — and hands us a bitmap and a rect. The whole Swift
@@ -2827,6 +2830,17 @@ final class CoreModel {
         core.set_forced_subtitles(on)
     }
 
+    /// The same way, for what's said where there are no subtitles. `nil`: this Mac has no engine for it.
+    func automaticTranscription() -> Bool? {
+        core.transcription_offered() ? core.automatic_transcription() : nil
+    }
+
+    func setAutomaticTranscription(_ on: Bool) {
+        core.set_automatic_transcription(on)
+        kick()
+        drainEffects()
+    }
+
     /// The preview swatch as an `NSImage`, drawn by Rust with the **same** rasterizer and
     /// placement math the real overlay uses — so it cannot drift from what a film shows.
     ///
@@ -3156,6 +3170,10 @@ final class CoreModel {
             }
         }
         followTranscript()
+        let place = Array(core.song_words_place()).map { CGFloat($0) }
+        let words = place.count == 3
+            ? SongWords(text: core.song_words().toString(), height: place[0], bottom: place[1], font: place[2]) : nil
+        if words != songWords { songWords = words }
         let waveFrame = core.waveform_frame()
         let picture = core.spectrogram_key()
         if picture != spectrogram?.key ?? 0 {
@@ -3283,6 +3301,8 @@ final class CoreModel {
             if movieSession != session { movieSession = session }
             let on = core.subtitles_on()
             if on != subtitlesOn { subtitlesOn = on }
+            let offers = song && core.offers_song_words()
+            if offers != offersSongWords { offersSongWords = offers }
         }
         syncSubtitle()
         // The native play hint: kind 0 = playing / a still (hide), 1/2 = a motion item, 4 = a 3D

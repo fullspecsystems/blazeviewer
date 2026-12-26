@@ -232,7 +232,13 @@ impl AppCore {
     pub(super) fn is_recording(&self, item: usize) -> bool {
         let playing = self.audio_play.as_ref().filter(|a| a.item == item);
         let long = playing.and_then(|a| a.session.duration());
+        let here = self.displayed_item == Some(item);
+        let long = long.or_else(|| self.song_length().filter(|_| here));
         long.is_some_and(|l| l >= LONG) || !self.is_song(item)
+    }
+
+    pub(super) fn is_module(&self, item: usize) -> bool {
+        crate::song_file::SongFile::new(self.source.as_ref(), item).is_module()
     }
 
     /// Go to a chapter, and start there if it doesn't play yet.

@@ -42,6 +42,10 @@ with any pre-release suffix carried only by the tag.
   marks the sentence you're hearing. Click any word to go there. Press ⌘F to search, and pick a place from the list. A video's
   own subtitles are used when it has some. Otherwise Apple's speech engine listens, on macOS 26 or later. It all
   happens on your Mac, nothing is sent anywhere, and the text is gone when you leave the folder.
+- **Subtitles for videos and podcasts that have none** (Mac, macOS 26 or later). Turn on Settings > Playback >
+  Automatic transcription, and Blaze shows what's said while it plays. For a single video, choose Transcribed in the
+  subtitle menu. On a podcast or another recording, press C, and the words appear under the cover. Apple's speech
+  engine does it on your Mac, and nothing is sent anywhere.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Play a folder of music.** Turn on Playback > Play Folder, and when a song or recording has played to its end,
   the next one in the folder starts, passing over photos and videos, and stopping at the end of the folder. Each

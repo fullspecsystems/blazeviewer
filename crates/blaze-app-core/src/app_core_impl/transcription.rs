@@ -377,16 +377,21 @@ impl AppCore {
     /// Whether the words of a recording are shown while it plays. Podcasts, audiobooks and long recordings follow
     /// the last C, or Automatic transcription. A song never has its words recognized without being asked, since
     /// that takes a lot of work for something hardly anyone wants to see.
-    fn words_shown(&self, item: usize) -> bool {
+    pub(super) fn words_shown(&self, item: usize) -> bool {
         let t = &self.transcription;
         let by_itself = t
             .recordings
             .unwrap_or(self.settings.automatic_transcription);
-        t.wanted_for == Some(item) || (by_itself && self.is_recording(item))
+        let asked = t.wanted_for == Some(item) || (by_itself && self.is_recording(item));
+        asked && !self.is_module(item)
     }
 
     /// `C` on a recording. It leaves films' subtitles alone.
     pub(super) fn toggle_words(&mut self, item: usize) {
+        if self.is_module(item) {
+            self.show_toast("Tracker music has no subtitles");
+            return;
+        }
         let on = !self.words_shown(item);
         self.transcription.wanted_for = on.then_some(item);
         if !on || self.is_recording(item) {
@@ -455,7 +460,7 @@ impl AppCore {
         let item = self.displayed_item?;
         if let Some(a) = self.audio_here() {
             if a.session.state().is_live() {
-                return Some((a.item, a.position()));
+                return Some((a.item, a.place_now(self.now)));
             }
         }
         let film = self.displayed_movie()?;
@@ -901,7 +906,9 @@ pub(super) mod tests {
         assert!(until(&mut core, |_| host.asked.load(Ordering::Acquire) == 2));
         let job = core.transcription.job.as_ref().unwrap();
         let piece = job.in_flight.as_ref().unwrap();
-        assert_eq!(piece.from, Duration::from_millis(298_500));
+        // It has played on for a moment since.
+        let from = piece.from.abs_diff(Duration::from_millis(298_500));
+        assert!(from < Duration::from_millis(500), "{:?}", piece.from);
     }
 
     #[test]

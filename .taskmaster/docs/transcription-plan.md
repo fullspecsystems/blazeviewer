@@ -379,3 +379,12 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
 - **Automatic transcription** covers those recordings and films without subtitles. Turning it on in Settings turns subtitles on, since
   they're off for most people and nothing would be seen. C still hides them. The job runs only for what's shown, or for the open tab.
 - The cues are made once for each version of a transcript (`Transcript::cue_track`), since a song's card asks with every frame.
+- **The words on a recording's cover** (`app_core_impl/song_words.rs`): the cover or card gives up 11 % of the window's height for them.
+  `song_words()` has the lines, their place and the size of the letters, for every shell; the Mac draws them in `SongWordsView.swift`.
+  `offers_song_words()` is for the button in the bar. The app wakes when the next line or sentence begins (`tick_song_words`), since the
+  player reports its place only a few times a second. Tracker modules have neither words nor the tab.
+- **The Mac's switch** is in Settings ▸ Playback ▸ Subtitles, where there's an engine. The list of models comes with Ember's.
+- **Subtitles inside MP4 and MOV** are read on the Mac too: AVFoundation doesn't hand over their text, so FFmpeg looks up the tracks
+  (`look_inside`, found by Giz).
+- **Checked** in the macOS 27 VM with the words replayed: a film with Automatic transcription, C on and off, a podcast with a cover and one
+  with a card, light and dark. **Owed:** the same with Apple's engine in the real app, and egui (words, button, switch).

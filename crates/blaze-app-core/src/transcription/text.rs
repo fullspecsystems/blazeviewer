@@ -251,6 +251,14 @@ impl Page {
         Some((paragraph, sentence.saturating_sub(1)))
     }
 
+    /// When the sentence after `time` begins.
+    pub fn next_after(&self, time: Duration) -> Option<Duration> {
+        let next = self.paragraphs.partition_point(|p| p.start() <= time);
+        let here = next.checked_sub(1).map(|p| &self.paragraphs[p].sentences);
+        let sentence = here.and_then(|s| s.iter().map(|s| s.start).find(|s| *s > time));
+        sentence.or_else(|| Some(self.paragraphs.get(next)?.start()))
+    }
+
     /// Every place where `what` is said. Capitals and the kind of apostrophe don't matter.
     pub fn find(&self, what: &str) -> Vec<Place> {
         let same = |c: char| match c {
@@ -475,6 +483,12 @@ mod tests {
             "in the pause, it's the last one"
         );
         assert_eq!(p.at(ms(90_000)), Some((1, 0)));
+        assert_eq!(
+            p.next_after(ms(100)),
+            Some(p.paragraphs[0].sentences[1].start)
+        );
+        assert_eq!(p.next_after(ms(1_500)), Some(p.paragraphs[1].start()));
+        assert_eq!(p.next_after(ms(90_000)), None);
         assert_eq!(
             Page::of_words(&said("~ Late."), &all(), &[]).at(ms(100)),
             None

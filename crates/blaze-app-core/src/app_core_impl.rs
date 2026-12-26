@@ -65,6 +65,7 @@ mod secret;
 mod selection;
 mod slide_motion;
 mod slideshow;
+pub mod song_words;
 mod subtitles;
 mod thumbs;
 mod toast;
@@ -2266,6 +2267,7 @@ impl AppCore {
         let parked_wake = self.tick_parked(now, blazing);
         let transcription_wake = self.tick_transcription();
         let transcript_wake = self.tick_transcript_tab();
+        let words_wake = self.tick_song_words();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let wake = [
@@ -2273,6 +2275,7 @@ impl AppCore {
             parked_wake,
             transcription_wake,
             transcript_wake,
+            words_wake,
             waveform_wake,
             notes_wake,
             poster_wake,

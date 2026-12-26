@@ -341,6 +341,23 @@ impl AppCoreHandle {
         self.core.subtitles_on()
     }
 
+    /// Whether the bar has a button for a recording's words.
+    fn offers_song_words(&self) -> bool {
+        self.core.offers_song_words()
+    }
+
+    /// The words under a recording's cover: how high their place is, how far above the window's bottom, and the
+    /// size of the letters, in points. Empty when they're off.
+    fn song_words_place(&self) -> Vec<f32> {
+        let words = self.core.song_words();
+        words.map_or_else(Vec::new, |w| vec![w.height, w.bottom, w.font])
+    }
+
+    fn song_words(&self) -> String {
+        let words = self.core.song_words();
+        words.map_or_else(String::new, |w| w.lines.join("\n"))
+    }
+
     // ── The audio track picker (task #99) ─────────────────────────────────
     //
     // Same snapshot-then-read shape as the subtitle picker. The difference is the tick: the
@@ -3802,9 +3819,30 @@ impl AppCoreHandle {
         if on == self.core.settings.forced_subtitles {
             return;
         }
+        self.edit_settings(|s| s.forced_subtitles = on);
+    }
+
+    /// What's said is shown by itself where there are no subtitles (task #305). `transcription_offered`: there's an
+    /// engine for it on this Mac.
+    fn automatic_transcription(&self) -> bool {
+        self.core.settings.automatic_transcription
+    }
+
+    fn transcription_offered(&self) -> bool {
+        self.core.transcription_available()
+    }
+
+    /// As with the forced ones: the pane's echo of the same value changes nothing.
+    fn set_automatic_transcription(&mut self, on: bool) {
+        if on != self.core.settings.automatic_transcription {
+            self.edit_settings(|s| s.automatic_transcription = on);
+        }
+    }
+
+    fn edit_settings(&mut self, edit: impl FnOnce(&mut blaze_app_core::settings::Settings)) {
         self.core.now = Instant::now();
         let mut s = self.core.settings.clone();
-        s.forced_subtitles = on;
+        edit(&mut s);
         self.core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::SettingsEdited {
                 settings: Some(Box::new(s)),
@@ -4211,7 +4249,7 @@ impl AppCoreHandle {
             // Effective, not raw: a `--mute` launch override must show as a checked
             // menu item (the winit shell passes `effective_mute()` here too).
             self.core.effective_mute(),
-            self.core.settings.subtitles,
+            self.core.subtitles_on(),
             self.core.can_save_rotation(),
             self.core.can_reveal(),
             self.core.can_modify_file(),
@@ -6989,6 +7027,9 @@ mod ffi {
         fn subtitle_track_active(&self, i: usize) -> bool;
         fn subtitle_tracks_known(&self) -> bool;
         fn subtitles_on(&self) -> bool;
+        fn offers_song_words(&self) -> bool;
+        fn song_words_place(&self) -> Vec<f32>;
+        fn song_words(&self) -> String;
         fn select_subtitle_track(&mut self, i: usize);
 
         // The audio track picker (task #99). Same snapshot-then-read shape, but the TICK is
@@ -7371,6 +7412,9 @@ mod ffi {
         // preview swatch (task #99).
         fn forced_subtitles(&self) -> bool;
         fn set_forced_subtitles(&mut self, on: bool);
+        fn automatic_transcription(&self) -> bool;
+        fn transcription_offered(&self) -> bool;
+        fn set_automatic_transcription(&mut self, on: bool);
         // The curated font list the picker shows. Indexed accessors, not a Vec<String>:
         // that does not cross back to Swift (same reason the keymap editor is indexed).
         fn subtitle_font_count() -> usize;

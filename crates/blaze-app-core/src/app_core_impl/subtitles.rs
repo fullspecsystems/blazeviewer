@@ -151,6 +151,10 @@ impl AppCore {
     /// own state the way play/pause does. Not the same question as "is a cue on screen":
     /// subtitles are on through every silent gap between cues.
     pub fn subtitles_on(&self) -> bool {
+        let song = self.displayed_item.filter(|&i| self.item_is_audio(i));
+        if song.is_some() && self.transcription_available() {
+            return self.has_song_words();
+        }
         self.subtitles.selection.enabled
     }
 

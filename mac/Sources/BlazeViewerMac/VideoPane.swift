@@ -39,6 +39,7 @@ struct VideoPane: View {
     /// write. Kept in sync by the binding below rather than `.onChange`, which would also
     /// fire on the load in `onAppear`.
     @State private var forcedSubtitles = true
+    @State private var automaticTranscription: Bool?
 
     var body: some View {
         Form {
@@ -81,6 +82,15 @@ struct VideoPane: View {
                         Text("Show signs and foreign dialogue even when subtitles are off")
                     }
                     GuideLink(title: "How automatic subtitles work", destination: Documentation.subtitles)
+                }
+                if let automaticTranscription {
+                    Toggle(isOn: Binding(
+                        get: { automaticTranscription },
+                        set: { self.automaticTranscription = $0; model.setAutomaticTranscription($0) }
+                    )) {
+                        Text("Automatic transcription")
+                        Text("Show what's said in podcasts, long recordings and videos that have no subtitles. Press C to hide it. Your Mac does this by itself, and nothing is sent anywhere.")
+                    }
                 }
             }
 
@@ -171,6 +181,7 @@ struct VideoPane: View {
             if !loaded {
                 draft = SubtitleStyleDraft(form: model.subtitleStyleForm())
                 forcedSubtitles = model.forcedSubtitles()
+                automaticTranscription = model.automaticTranscription()
                 loaded = true
             }
         }

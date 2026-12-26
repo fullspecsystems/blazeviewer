@@ -12,8 +12,8 @@ struct PlaybackLayout {
     var fitsTitles: Bool { side >= 78 }
 
     /// What the buttons for a film's tracks take, and the speed next to them.
-    func tracks(titles: Bool, song: Bool) -> CGFloat {
-        song ? 0 : titles && fitsTitles ? 78 : 52
+    func tracks(titles: Bool, song: Bool, words: Bool = false) -> CGFloat {
+        song ? (words && side >= 48 ? 28 : 0) : titles && fitsTitles ? 78 : 52
     }
     func fitsSpeed(beside tracks: CGFloat) -> Bool { side >= tracks + SpeedControl.number + 4 }
     func fitsArrows(beside tracks: CGFloat) -> Bool { side >= tracks + SpeedControl.withArrows + 4 }
@@ -72,7 +72,7 @@ struct VideoPlaybackRow: View {
                         .help("Volume \(model.movieLevel)%")
                     }
                     Spacer(minLength: 0)
-                    let tracks = layout.tracks(titles: model.hasTitlePicker, song: model.songPlaying)
+                    let tracks = layout.tracks(titles: model.hasTitlePicker, song: model.songPlaying, words: model.offersSongWords)
                     if layout.fitsSpeed(beside: tracks) {
                         SpeedControl(model: model, arrows: layout.fitsArrows(beside: tracks))
                     }
@@ -85,6 +85,11 @@ struct VideoPlaybackRow: View {
                             TrackPickerButton(model: model, kind: .audio)
                         }
                         TrackPickerButton(model: model, kind: .subtitles)
+                    } else if model.offersSongWords && layout.side >= 48 {
+                        // There's one kind for a recording, so it only goes on and off.
+                        control(model.subtitlesOn ? "captions.bubble.fill" : "captions.bubble", "Subtitles",
+                                "toggle_subtitles", size: 14)
+                            .accessibilityValue(model.subtitlesOn ? "On" : "Off")
                     }
                 }
                 control(model.movieShowsPause ? "pause.fill" : "play.fill",

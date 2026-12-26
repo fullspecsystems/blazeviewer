@@ -51,6 +51,14 @@ the published manual. Use the Git history of this file for earlier releases.
   switches it on once the new version of Blaze has been opened.
 - Guides: Quick Look, Audio. Pictures: a module and a song with a cover, on macOS 27.
 
+**Unreleased · Rowan and Ember · Subtitles from speech (Mac with macOS 26 or later for now)**
+
+- **Settings ▸ Playback ▸ Automatic transcription**, off at first. It covers videos without subtitles, podcasts, audiobooks and recordings
+  of 10 minutes or more. Turning it on also turns subtitles on. Songs are left alone.
+- For one video: **Transcribed (English)** at the end of the subtitle menu. For one recording: **C**, or the subtitle button in the bar,
+  which only podcasts and long recordings have. The words are between the cover and the waveform.
+- Windows and Linux follow with engines that are downloaded. Please wait with pictures and guides.
+
 **Unreleased · Rowan · The Transcript tab (Mac for now)**
 
 - Videos and recordings have a fourth, or second, tab in the sidebar: **Transcript**. A video that has

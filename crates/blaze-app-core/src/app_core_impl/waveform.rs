@@ -192,14 +192,6 @@ impl AppCore {
         self.current.as_ref()?.song.as_deref().filter(|_| !picture)
     }
 
-    /// Where a song's cover or card goes: above the waveform, or in the middle if none is wanted.
-    pub(super) fn song_room(&self) -> blaze_render::Room {
-        match self.settings.sound_picture {
-            SoundPicture::None => blaze_render::Room::SONG_ALONE,
-            _ => blaze_render::Room::SONG,
-        }
-    }
-
     /// Another choice of what's drawn for a song's sound: the cover on screen moves at once.
     pub(super) fn sound_picture_changed(&mut self) {
         if self.displayed_item.is_some_and(|i| self.item_is_audio(i)) {

@@ -68,11 +68,12 @@ impl AppCore {
         use InspectorTab::*;
         let item = self.displayed_item;
         let sound = item.is_some_and(|i| self.item_is_audio(i));
+        let silent = sound && item.is_some_and(|i| self.is_module(i)); // nobody speaks in a tracker module
         let film = item.is_some_and(|i| self.item_is_video(i));
         // A shell that draws the tab has a host for the engines, even where none of them works.
         let shell = self.transcription.host.is_some();
         let own = item.is_some_and(|i| !self.own_texts(i).is_empty());
-        let words = shell && (sound || film) && (self.transcription_available() || own);
+        let words = shell && !silent && (sound || film) && (self.transcription_available() || own);
         let mut tabs = vec![Details];
         if !sound || !words {
             tabs.extend([Text, Describe]);
@@ -290,7 +291,7 @@ impl AppCore {
         if chosen && self.inspector_panel_visible() && !self.transcription.passing_by {
             // Without an engine, whether there's a tab at all depends on the film's subtitles.
             let film = self.displayed_item.filter(|&i| self.item_is_video(i));
-            for i in film {
+            if let Some(i) = film {
                 self.ensure_exif_cached(i);
                 self.look_inside(i);
             }
