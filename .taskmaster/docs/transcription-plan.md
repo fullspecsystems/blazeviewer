@@ -252,3 +252,15 @@ Slices 1 and 2 are what I'd build first, after JD's answers to §1.
   ONNX Runtime, Parakeet v2 and v3, Moonshine, Silero VAD, whisper-rs). The ggml-org Parakeet repository says MIT, but
   the model is NVIDIA's CC-BY-4.0, and that's what applies.
 - Not measured: sherpa-onnx, Vulkan, Windows ARM64, Linux. Apple's engine: Rowan's figures.
+
+### Rowan · 2026-12-26 · Apple's engine, the Swift half (§8 slice 5)
+
+- **`mac/BlazeSpeech`** is a package of its own: `AppleSpeech.words(in:language:)` takes 16 kHz mono samples and gives words with their
+  times in the piece, `state(of:)` says whether macOS has a language, and `fetch` has macOS download one, for a click only. macOS 26 and
+  later. Its tests use a voice that macOS writes to a file, and are skipped without the engine or its English.
+- **In pieces**, as it will run (a short first one, then up to 30 s, cut at the quietest moment of the last 5 s), on the Mac Studio: the
+  first 4 s took 0.1 s, all 421 s took 8.7 s (48 times real time), the slowest piece 0.76 s. Wrong words 0.8% (12 of 1,524), and 1.0%
+  with noise (4 of 381), so the cuts cost nothing. `testInPieces` measures it again with any recording.
+- **Words keep the space before them** (" was"), so a line is only its words put together. In Chinese and Japanese there are no spaces,
+  and Whisper's tokens come the same way. The shared part shouldn't add any.
+- **Next:** the class that the Rust side calls by name, as `on_device.rs` does it, once `SpeechEngine` is on main.
