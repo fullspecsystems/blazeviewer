@@ -3,6 +3,10 @@
 Things that look like bugs in Blaze Viewer but come from the test setup. Each has cost someone an hour or more. Check
 here before chasing a strange result from a screen capture, a timing or a test window.
 
+**Add to it.** When something strange turns out to come from the environment, a tool or a quirk, or a stubborn bug has a cause
+others would want to know, write it down here: the symptom as it looked, the real cause, the quick check that tells them
+apart, and the date it bit. Keep it general (no paths, names or private details): the repository is public.
+
 ## Screen captures
 
 - **A white strip along the bottom of a capture is usually the window going off the screen.** Windows captured with the

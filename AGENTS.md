@@ -192,6 +192,10 @@ See the [PDF](.taskmaster/docs/pdf-plan.md), [disc](.taskmaster/docs/bluray-plan
   cross-platform UI changes, keep a way to restore the old behaviour. Document the
   fallback, how to compare it and when to remove it.
   Use direct coordination for blockers. A queued message does not establish receipt.
+- When a strange result turns out to come from the environment, a tool or a quirk rather than
+  the code (or a stubborn bug has a cause worth knowing), add it to
+  [testing pitfalls](docs/testing-pitfalls.md): the symptom as it looked, the real cause and
+  the quick check that tells them apart. Keep it general; the repository is public.
 - Taskmaster uses `master.tasks[]` with numeric task, subtask and dependency IDs. Check both
   [active tasks](.taskmaster/tasks/tasks.json) and the [completion archive](.taskmaster/archive.json)
   before assigning IDs. Preserve history, descriptions, status, priority and dependencies.

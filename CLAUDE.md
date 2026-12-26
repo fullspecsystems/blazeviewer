@@ -7,7 +7,7 @@ read it before starting. Edit shared rules there so Ember and Rowan stay in sync
 
 - [Where code goes](docs/where-code-goes.md) maps changes to subsystems and shells.
 - [Testing pitfalls](docs/testing-pitfalls.md): results that come from the test setup, not the app
-  (a white strip in a capture, a CI build spoiling a timing).
+  (a white strip in a capture, a CI build spoiling a timing). Add each new one you find and solve.
 - [Build and test](AGENTS.md#build-and-test) covers the Mac host, Windows codecs,
   Linux container and media checks.
 - [Active tasks](.taskmaster/tasks/tasks.json) and the relevant plan's Handoff in
