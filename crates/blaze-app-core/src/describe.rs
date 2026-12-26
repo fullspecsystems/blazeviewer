@@ -17,7 +17,7 @@
 //! **Testability:** the request building, response parsing, URL joining, and error
 //! mapping are pure functions. Loopback tests exercise cancellation and slow replies.
 
-mod transport;
+pub(crate) mod transport;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::Receiver,

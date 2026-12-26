@@ -71,6 +71,14 @@ the published manual. Use the Git history of this file for earlier releases.
   that begins. With Automatic transcription, that follows Photos from iCloud in Settings, and slideshows never do it.
 - **Fixed on the Mac:** subtitles inside an MP4 or MOV follow **C**, the subtitle menu and Subtitle Appearance, like those in an MKV. With
   subtitles off, only the ones for signs and foreign words remain. If a guide says that macOS draws them, please correct it.
+- **Tell Speakers Apart**, in the menu at the bottom right: each paragraph has its speaker above it in color, "Speaker 1", "Speaker 2",
+  numbered as they first speak. A click on a name, or on the pencil beside it, changes it in the whole recording (the pencil is always there
+  while it's a number, and later when the pointer is on the name): Return keeps it, Esc doesn't, and an empty one is the
+  number again. Names are forgotten with the transcript when the folder is left. Off until it's switched on, then on for every recording.
+  A recording with one voice has no names. Copy has the names too.
+  - The first time the menu says **Tell Speakers Apart (20 MB)…** and downloads two models from Hugging Face. That's the only thing it uses the
+    internet for. For the Privacy guide: the sound and the voices never leave the Mac, and nothing about a voice is saved.
+  - It's good with a podcast of three, and can be wrong when people talk over each other or say very little. Please don't promise more.
 - **W** opens and closes it (Playback ▸ Transcript). On a song, so does T. New in Shortcuts, under the playback keys.
 - Paragraphs with their times, chapters as headings. A click on a word goes there. The spoken sentence is marked and kept in sight.
   After scrolling away, **Back to 24:10** leads back.

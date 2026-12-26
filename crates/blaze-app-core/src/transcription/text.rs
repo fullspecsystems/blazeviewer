@@ -11,6 +11,7 @@ use blaze_decode::chapters::Chapter;
 use super::plan::Spans;
 use super::Word;
 use crate::cues::SubtitleCue;
+use crate::speakers::Turn;
 
 /// After a sentence, someone who's silent for this long begins a new paragraph.
 const BREATH: Duration = Duration::from_millis(1200);
@@ -49,6 +50,8 @@ pub struct Sentence {
 pub struct Paragraph {
     /// The chapter that begins here, as its place in the list.
     pub chapter: Option<usize>,
+    /// Who says it, when speakers are told apart ([`crate::speakers`]).
+    pub voice: Option<usize>,
     pub sentences: Vec<Sentence>,
 }
 
@@ -113,6 +116,7 @@ struct Piece {
     text: String,
     /// Someone else speaks from here on, as the subtitles say.
     other_voice: bool,
+    voice: Option<usize>,
     /// What's between it and the one before hasn't been transcribed.
     after_gap: bool,
 }
@@ -121,9 +125,17 @@ impl Page {
     /// From what an engine heard. `done` is what has been transcribed so far: what's missing in between
     /// divides paragraphs.
     pub fn of_words(words: &[Word], done: &Spans, chapters: &[Chapter]) -> Page {
+        Page::of_talk(words, done, chapters, &[])
+    }
+
+    /// The same, with a new paragraph when somebody else speaks. `turns`: who speaks when.
+    pub fn of_talk(words: &[Word], done: &Spans, chapters: &[Chapter], turns: &[Turn]) -> Page {
         let mut before = None;
-        let pieces = words.iter().filter(|w| !w.text.trim().is_empty());
-        let pieces = pieces.map(|w| {
+        let voices = crate::speakers::of_words(words, turns);
+        let pieces = words.iter().zip(voices);
+        let pieces = pieces.filter(|(w, _)| !w.text.trim().is_empty());
+        let mut spoke = None;
+        let pieces = pieces.map(|(w, voice)| {
             let after_gap = before
                 .replace(w.end)
                 .is_some_and(|b| b < w.start && !done.covers(b, w.start));
@@ -131,7 +143,8 @@ impl Page {
                 start: w.start,
                 end: w.end.max(w.start),
                 text: w.text.clone(),
-                other_voice: false,
+                other_voice: std::mem::replace(&mut spoke, voice) != voice,
+                voice,
                 after_gap,
             }
         });
@@ -161,6 +174,7 @@ impl Page {
                         end: time(done + letters),
                         text: format!(" {word}"),
                         other_voice: voice && i == 0,
+                        voice: None,
                         after_gap: false,
                     });
                     done += letters;
@@ -205,6 +219,7 @@ impl Page {
             if new_paragraph {
                 paragraphs.push(Paragraph {
                     chapter,
+                    voice: piece.voice,
                     sentences: Vec::new(),
                 });
                 letters = 0;
@@ -343,8 +358,8 @@ impl Page {
         excerpts
     }
 
-    /// All of it as plain text, for Copy: headings and times on lines of their own.
-    pub fn to_text(&self, chapters: &[Chapter]) -> String {
+    /// All of it as plain text, for Copy: headings, names and times on lines of their own.
+    pub fn to_text(&self, chapters: &[Chapter], name: &dyn Fn(usize) -> String) -> String {
         let mut all = String::new();
         for p in &self.paragraphs {
             if !all.is_empty() {
@@ -354,7 +369,8 @@ impl Page {
                 all += &format!("{}\n", chapter.title);
             }
             let time = crate::video::format_video_duration(p.start());
-            all += &format!("{time}\n{}\n", p.text());
+            let who = p.voice.map_or(String::new(), |v| format!("{}, ", name(v)));
+            all += &format!("{who}{time}\n{}\n", p.text());
         }
         all
     }
@@ -514,7 +530,7 @@ mod tests {
             "nothing is said in the second, and the last isn't there yet"
         );
         assert_eq!(
-            p.to_text(&chapters),
+            p.to_text(&chapters, &|_| unreachable!()),
             "Welcome\n0:00\nHello and welcome.\n\nThe Manual\n0:01\nIt was still sealed.\n"
         );
         // Marked in the middle of a sentence: it waits for the next one, unless that's far away.

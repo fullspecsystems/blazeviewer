@@ -13,7 +13,7 @@ use ureq::unversioned::transport::{
 use ureq::Error;
 
 #[derive(Debug)]
-pub(super) struct Cancellable(pub Arc<AtomicBool>);
+pub(crate) struct Cancellable(pub Arc<AtomicBool>);
 
 impl Cancellable {
     fn check(&self) -> Result<(), Error> {
@@ -42,7 +42,7 @@ impl Connector for Cancellable {
 }
 
 #[derive(Debug)]
-pub(super) struct Connection {
+pub(crate) struct Connection {
     inner: Box<dyn Transport>,
     cancel: Cancellable,
 }

@@ -118,35 +118,63 @@ pub fn resampled(sound: &[f32], rate: f64) -> Vec<f32> {
     if (step - 1.0).abs() < 1e-9 {
         return sound.to_vec();
     }
-    const HALF: i64 = 16;
-    let width = step.max(1.0);
+    // Between two samples there are only so many places where one of the new ones can be: 160 for 44.1 kHz. What each
+    // of them takes from the samples around it is worked out once.
+    let whole = rate.round() as u32;
+    let places = RATE / gcd(whole, RATE);
+    let reach = (HALF as f64 * step.max(1.0)) as usize;
+    let tables: Vec<Vec<f32>> = (0..places)
+        .map(|p| shares(f64::from(p) / f64::from(places), step.max(1.0), reach))
+        .collect();
     let count = (sound.len() as f64 / step) as usize;
-    let reach = (HALF as f64 * width) as i64;
-    let one = |i: usize| {
-        let at = i as f64 * step;
-        let (mut sum, mut weights) = (0.0, 0.0);
-        for k in at as i64 - reach..=at as i64 + reach + 1 {
-            let Some(sample) = usize::try_from(k).ok().and_then(|k| sound.get(k)) else {
-                continue;
-            };
-            let x = (k as f64 - at) / width;
-            let y = x / (HALF + 1) as f64;
-            if y.abs() >= 1.0 {
-                continue;
-            }
-            let x = std::f64::consts::PI * x * 0.94;
-            let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
-            let weight = sinc * (0.5 + 0.5 * (std::f64::consts::PI * y).cos());
-            sum += f64::from(*sample) * weight;
-            weights += weight;
-        }
-        if weights == 0.0 {
-            0.0
+    let mut out = Vec::with_capacity(count);
+    let (jump, by) = (u64::from(whole / gcd(whole, RATE)), u64::from(places));
+    for i in 0..count as u64 {
+        let at = i * jump;
+        let (first, table) = ((at / by) as usize, &tables[(at % by) as usize]);
+        // From `reach` before it to one more after it.
+        let last = first + reach + 2;
+        if first >= reach && last <= sound.len() {
+            let near = &sound[first - reach..last];
+            out.push(near.iter().zip(table).map(|(s, t)| s * t).sum());
         } else {
-            (sum / weights) as f32
+            // At the beginning and the end some are missing.
+            let there = |k: usize| (first + k).checked_sub(reach).and_then(|k| sound.get(k));
+            let near = table.iter().enumerate();
+            let near = near.filter_map(|(k, t)| Some((there(k)?, t)));
+            let (sum, weights) = near.fold((0.0, 0.0), |(s, w), (x, t)| (s + x * t, w + t));
+            out.push(if weights == 0.0 { 0.0 } else { sum / weights });
         }
+    }
+    out
+}
+
+/// How far it looks to each side, in samples of the lower rate.
+const HALF: i64 = 16;
+
+fn gcd(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
+
+/// What a new sample at `at`, between two old ones, takes from those around it. Together they're 1.
+fn shares(at: f64, width: f64, reach: usize) -> Vec<f32> {
+    let share = |k: usize| {
+        let x = (k as f64 - reach as f64 - at) / width;
+        let y = x / (HALF + 1) as f64;
+        if y.abs() >= 1.0 {
+            return 0.0;
+        }
+        let x = std::f64::consts::PI * x * 0.94;
+        let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
+        sinc * (0.5 + 0.5 * (std::f64::consts::PI * y).cos())
     };
-    (0..count).map(one).collect()
+    let all: Vec<f64> = (0..2 * reach + 2).map(share).collect();
+    let sum: f64 = all.iter().sum();
+    all.iter().map(|s| (s / sum) as f32).collect()
 }
 
 #[cfg(test)]

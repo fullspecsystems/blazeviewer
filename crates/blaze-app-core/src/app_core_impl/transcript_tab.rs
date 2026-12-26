@@ -30,8 +30,8 @@ pub enum TextFrom {
 pub struct Reading {
     page: Page,
     /// What it was made from: the item, where the text comes from, how much of that there was, and how many
-    /// chapters there were.
-    of: Option<(usize, String, u64, usize)>,
+    /// chapters there were. And what was known about who speaks.
+    of: Option<(usize, String, u64, usize, u64)>,
     /// Another number with every change of the text.
     version: u64,
     /// Another text than Blaze would take, chosen for this item of this folder.
@@ -204,6 +204,14 @@ impl AppCore {
     /// Keep the text up to date while it's on screen, and let go of it when it isn't. Returns when to look
     /// again.
     pub(super) fn tick_transcript_tab(&mut self) -> Option<Instant> {
+        let before = self.reading.version;
+        let next = self.renew_transcript();
+        // The core has already looked at the panel in this tick, so another text is only seen with the next one.
+        let news = self.reading.version != before;
+        news.then_some(self.now).or(next)
+    }
+
+    fn renew_transcript(&mut self) -> Option<Instant> {
         let chosen = self.panels.inspector == Some(InspectorTab::Transcript);
         if chosen && self.inspector_panel_visible() && !self.transcription.passing_by {
             // Without an engine, whether there's a tab at all depends on the film's subtitles.
@@ -233,9 +241,12 @@ impl AppCore {
             .current_transcript()
             .filter(|_| from == TextFrom::Speech);
         let now = heard.map_or(0, |t| t.version());
-        let of = (item, model, now, self.video_chapters().len());
+        let chapters = self.video_chapters();
+        let who = self.transcription.speakers.version();
+        let of = (item, model, now, chapters.len(), who);
         if self.reading.of.as_ref() != Some(&of) {
-            let page = heard.map(|t| Page::of_words(t.words(), t.done(), self.video_chapters()));
+            let turns = self.speaker_turns(item);
+            let page = heard.map(|t| Page::of_talk(t.words(), t.done(), chapters, turns));
             self.show_page(page.unwrap_or_default(), of);
         }
         (from == TextFrom::NotKnown).then(|| self.now + LOOK)
@@ -279,6 +290,7 @@ impl AppCore {
             format!("track {}.{id}", track.catalog_generation),
             count,
             self.video_chapters().len(),
+            0,
         );
         // They come in small bits, and a page is made in one go.
         let soon = self.reading.made.is_some_and(|m| now < m + 3 * LOOK);
@@ -294,7 +306,7 @@ impl AppCore {
         (!all).then_some(now + LOOK)
     }
 
-    fn show_page(&mut self, page: Page, of: (usize, String, u64, usize)) {
+    fn show_page(&mut self, page: Page, of: (usize, String, u64, usize, u64)) {
         self.reading.page = page;
         self.reading.of = Some(of);
         self.reading.version += 1;
@@ -339,6 +351,7 @@ impl AppCore {
             length,
             model: self.transcription_models().1.filter(|_| !own),
             own,
+            models: self.speakers_status(),
         }
     }
 
@@ -425,6 +438,9 @@ impl AppCore {
 
     /// How much of it is transcribed, from 0 to 1. `None` when all of it is, or when nobody knows its length.
     pub fn transcript_progress(&self) -> Option<f64> {
+        if let Some(models) = self.speakers_progress() {
+            return Some(models);
+        }
         let panel = self.transcript_panel();
         let length = panel.length.filter(|l| !l.is_zero())?;
         (!panel.all()).then(|| panel.done.as_secs_f64() / length.as_secs_f64())
@@ -446,6 +462,9 @@ impl AppCore {
                 _ => "Reading the video's subtitles…",
             }
             .into();
+        }
+        if let (TranscriptState::Text, Some(models)) = (&panel.state, &panel.models) {
+            return models.clone();
         }
         let all = panel.all();
         match (panel.state, panel.length) {
@@ -469,7 +488,8 @@ impl AppCore {
             self.show_toast("Nothing to copy");
             return;
         }
-        let text = self.reading.page.to_text(self.video_chapters());
+        let name = |voice| self.speaker(voice).name;
+        let text = self.reading.page.to_text(self.video_chapters(), &name);
         let toast = Some("Copied transcript".to_string());
         let text = contract::ClipboardPayload::Text { text, toast };
         self.effects
@@ -1142,7 +1162,7 @@ mod tests {
         core.stop_audio();
         assert!(core.heard_now().is_none());
         core.tick();
-        let page = core.transcript_page().to_text(&[]);
+        let page = core.transcript_page().to_text(&[], &|_| unreachable!());
         assert!(page.contains(&text), "{:?}", core.transcript_panel());
         // It's let go of when it's closed.
         let version = core.transcript_panel().version;

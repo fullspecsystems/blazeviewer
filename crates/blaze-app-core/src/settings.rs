@@ -281,6 +281,9 @@ pub struct Settings {
     /// Automatic transcription (task #305): a film or recording is transcribed while it plays without
     /// being asked each time. Off unless chosen; it needs a model (an engine from the host).
     pub automatic_transcription: bool,
+    /// Tell the speakers of a recording apart in its transcript (task #307). Off unless chosen; it needs models
+    /// that are downloaded then.
+    pub tell_speakers_apart: bool,
     /// Hold-to-blaze: starting advance rate in photos/sec — the ramp's floor (#19).
     pub start_speed: f32,
     /// Hold-to-blaze: seconds to ramp from `start_speed` up to the ceiling (#19).
@@ -504,6 +507,7 @@ impl Default for Settings {
             show_audio: true,
             play_folder: false,
             automatic_transcription: false,
+            tell_speakers_apart: false,
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze
             // shows off its acceleration by default rather than starting at full tilt.
             start_speed: 2.0,    // photos/sec the ramp starts from (#19)

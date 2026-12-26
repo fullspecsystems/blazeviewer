@@ -45,6 +45,121 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(text(view).string, "")
     }
 
+    private var talk: [Transcript.Paragraph] {
+        var talk = paragraphs
+        for (i, (voice, name)) in [(0, "Speaker 1"), (1, "Ada"), (0, "Speaker 1"), (1, "Ada")].enumerated() {
+            talk[i].speaker = .init(voice: voice, color: voice, name: name, named: name == "Ada")
+        }
+        return talk
+    }
+
+    func testSpeakersAreOverTheirWords() throws {
+        let view = view(4)
+        view.show(Transcript(version: 2, paragraphs: talk))
+        let all = text(view)
+        XCTAssertTrue(all.string.hasPrefix("1 · Welcome\t0:00\nSpeaker 1\nWelcome back."))
+        XCTAssertTrue(all.string.contains("at night.\nAda\t0:21\nFirst, though"))
+        let color = { (words: String) in
+            all.textStorage?.attribute(.foregroundColor, at: (all.string as NSString).range(of: words).location, effectiveRange: nil) as? NSColor
+        }
+        XCTAssertNotNil(color("Ada"))
+        XCTAssertNotEqual(color("Ada"), color("Speaker 1"))
+        XCTAssertEqual(color("First"), .labelColor)
+        // The marks are still on their words.
+        view.mark(here: place(1, "There were a lot of them this week."))
+        let at = (all.string as NSString).range(of: "There were").location
+        XCTAssertNotNil(all.layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: at, effectiveRange: nil))
+        // A wider panel takes the times along, with and without a heading.
+        view.setFrameSize(NSSize(width: 500, height: 600))
+        for words in ["1 · Welcome", "Ada"] {
+            let at = (all.string as NSString).range(of: words).location
+            let style = all.textStorage?.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle
+            XCTAssertGreaterThan(try XCTUnwrap(style?.tabStops.first?.location), 400, words)
+        }
+        // And without speakers it's as it was.
+        view.show(Transcript(version: 3, paragraphs: paragraphs))
+        XCTAssertEqual(all.string, text(self.view(4)).string)
+    }
+
+    /// The owner found a name that can be clicked too hard to discover (2026-12-26).
+    func testAPencilSaysThatANameCanBeChanged() throws {
+        let view = view(4)
+        view.show(Transcript(version: 2, paragraphs: talk))
+        let all = text(view)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = view
+        all.layoutManager?.ensureLayout(for: all.textContainer!)
+        let pencils = { view.pencils(in: all.bounds).map(\.0) }
+        XCTAssertEqual(pencils(), [0, 2].compactMap(view.pencil), "only beside those who are a number")
+        XCTAssertEqual(pencils().count, 2)
+        // It's drawn there, and not beside Ada.
+        let picture = try XCTUnwrap(all.bitmapImageRepForCachingDisplay(in: all.bounds))
+        all.cacheDisplay(in: all.bounds, to: picture)
+        let ink = { (place: NSRect) -> Bool in
+            let scale = CGFloat(picture.pixelsWide) / all.bounds.width
+            return stride(from: place.minX, to: place.maxX, by: 1).contains { x in
+                stride(from: place.minY, to: place.maxY, by: 1).contains { y in
+                    (picture.colorAt(x: Int(x * scale), y: Int(y * scale))?.alphaComponent ?? 0) > 0.3
+                }
+            }
+        }
+        XCTAssertTrue(ink(try XCTUnwrap(view.pencil(0))))
+        XCTAssertFalse(ink(try XCTUnwrap(view.pencil(1))))
+        // Until the pointer is there.
+        let event = { (kind: NSEvent.EventType, place: NSRect) -> NSEvent in
+            let at = all.convert(NSPoint(x: place.midX, y: place.midY), to: nil)
+            return NSEvent.mouseEvent(
+                with: kind, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let ada = try XCTUnwrap(view.pencil(1))
+        all.mouseMoved(with: event(.mouseMoved, ada.offsetBy(dx: -20, dy: 0)))
+        XCTAssertEqual(pencils().count, 3)
+        all.mouseMoved(with: event(.mouseMoved, ada.offsetBy(dx: 0, dy: 40)))
+        XCTAssertEqual(pencils().count, 2)
+        // A click on the pencil is one on the name.
+        var gone = false
+        view.clicked = { _, _ in gone = true }
+        NSApplication.shared.postEvent(event(.leftMouseUp, ada), atStart: false)
+        all.mouseDown(with: event(.leftMouseDown, ada))
+        let field = all.subviews.compactMap { $0 as? NameField }.first
+        XCTAssertEqual(field?.stringValue, "Ada")
+        XCTAssertFalse(gone)
+        field?.leave()
+    }
+
+    func testASpeakerGetsAName() throws {
+        let view = view(4)
+        view.show(Transcript(version: 2, paragraphs: talk))
+        var (given, typing, gone): ([String], [Bool], [Int]) = ([], [], [])
+        view.named = { given.append("\($0) \($1)") }
+        view.naming = { typing.append($0) }
+        view.clicked = { paragraph, _ in gone.append(paragraph) }
+        let field = { self.text(view).subviews.compactMap { $0 as? NameField }.first }
+        let press = { (key: Selector) in _ = field().map { $0.control($0, textView: NSTextView(), doCommandBy: key) } }
+        view.rename(in: 1)
+        XCTAssertEqual(field()?.stringValue, "Ada")
+        field()?.stringValue = "Ben"
+        // More text comes in meanwhile.
+        var more = talk
+        more[3].text += " And then some."
+        view.show(Transcript(version: 3, paragraphs: more))
+        XCTAssertEqual(field()?.stringValue, "Ben")
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertNil(field())
+        view.rename(in: 2)
+        field()?.stringValue = "Nobody"
+        press(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertNil(field())
+        // The text goes away under it.
+        view.rename(in: 0)
+        view.show(Transcript(version: 4))
+        XCTAssertNil(field())
+        XCTAssertEqual(given, ["1 Ben"])
+        XCTAssertEqual(typing, [true, false, true, false, true, false])
+        XCTAssertEqual(gone, [])
+    }
+
     func testMarksAreOnTheirWords() {
         let view = view(4)
         view.mark(here: place(2, "It was still sealed."))

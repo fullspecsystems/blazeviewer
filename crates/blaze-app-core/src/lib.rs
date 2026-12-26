@@ -105,6 +105,7 @@ pub mod media_details;
 pub mod meta;
 pub mod metered;
 pub mod metrics;
+pub mod model_files;
 pub mod perf;
 // Double-encoded-UTF-8 repair (task #90.2). Subtitles are the worst-encoded text on a
 // computer; this undoes the `â™ª`-for-`♪` transform when — and only when — it can prove
@@ -163,6 +164,7 @@ pub mod scad_watch;
 pub mod song_file;
 #[cfg(feature = "ffprobe")]
 pub mod song_preview;
+pub mod speakers;
 pub mod spectrogram;
 /// What Details says about an audio file (task #179).
 pub mod track_details;

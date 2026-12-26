@@ -34,6 +34,8 @@ mod pdf_text;
 mod photos;
 #[cfg(any(debug_assertions, feature = "pretend-library"))]
 mod pretend_library;
+#[cfg(feature = "ffvideo")]
+mod voice_networks;
 use pdf_text::PdfTextInput;
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
@@ -549,6 +551,52 @@ impl AppCoreHandle {
         let headings = self.core.transcript_headings().into_iter();
         let pairs = headings.flat_map(|(heading, time)| [heading.unwrap_or_default(), time]);
         pairs.collect()
+    }
+
+    /// Four for each paragraph, if speakers are told apart (task #307): the voice, its color as a number, its name, and
+    /// something if somebody gave it that name. Empty where nobody is known.
+    fn transcript_speakers(&self) -> Vec<String> {
+        let speakers = self.core.transcript_speakers().into_iter();
+        let four = |s: Option<blaze_app_core::app_core_impl::speakers::Speaker>| {
+            s.map_or_else(Default::default, |s| {
+                let named = if s.named { "named" } else { "" };
+                let (voice, color) = (s.voice.to_string(), s.color.to_string());
+                [voice, color, s.name, named.into()]
+            })
+        };
+        speakers.flat_map(four).collect()
+    }
+
+    /// What the menu has for it: 0 nothing, 1 the models have to be downloaded, 2 they're on their way, 3 off, 4 on.
+    fn speakers_offer(&self) -> u8 {
+        use blaze_app_core::app_core_impl::speakers::SpeakersOffer as Offer;
+        match self.core.speakers_offer() {
+            Offer::No => 0,
+            Offer::Missing(_) => 1,
+            Offer::Fetching(_) => 2,
+            Offer::Off => 3,
+            Offer::On => 4,
+        }
+    }
+
+    /// In bytes, when they have to be downloaded.
+    fn speakers_size(&self) -> u64 {
+        use blaze_app_core::app_core_impl::speakers::SpeakersOffer;
+        match self.core.speakers_offer() {
+            SpeakersOffer::Missing(bytes) => bytes,
+            _ => 0,
+        }
+    }
+
+    fn toggle_speakers(&mut self) {
+        self.core.now = Instant::now();
+        self.core.toggle_speakers();
+    }
+
+    /// Everywhere in the recording on screen. Nothing: its number again.
+    fn name_speaker(&mut self, voice: u32, name: String) {
+        self.core.now = Instant::now();
+        self.core.name_speaker(voice as usize, &name);
     }
 
     fn transcript_status(&self) -> String {
@@ -7082,6 +7130,11 @@ mod ffi {
         fn transcript_version(&self) -> u64;
         fn transcript_paragraphs(&self) -> Vec<String>;
         fn transcript_headings(&self) -> Vec<String>;
+        fn transcript_speakers(&self) -> Vec<String>;
+        fn speakers_offer(&self) -> u8;
+        fn speakers_size(&self) -> u64;
+        fn toggle_speakers(&mut self);
+        fn name_speaker(&mut self, voice: u32, name: String);
         fn transcript_status(&self) -> String;
         fn transcript_copy(&mut self);
         fn transcript_here(&self) -> Vec<u32>;

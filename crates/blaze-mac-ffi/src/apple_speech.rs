@@ -3,11 +3,15 @@
 //! Objective-C runtime, as in [`crate::on_device`], on the job's own thread, which waits for the answer. ⚠ The
 //! class name and the selectors must match the Swift file.
 
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use blaze_app_core::app_core_impl::speakers::SpeakerEngine;
 use blaze_app_core::app_core_impl::transcription::{NoSound, SoundAccess, Transcriber};
+use blaze_app_core::model_files::ModelSet;
+use blaze_app_core::speakers::Plda;
 use blaze_app_core::transcription::{EngineError, SoundSource, SpeechEngine, Word};
 use blaze_source::ItemSource;
 use objc2::msg_send;
@@ -56,6 +60,20 @@ impl Transcriber for MacSpeech {
             item,
             playing,
         )?)
+    }
+
+    fn speaker_models(&self) -> Option<&'static ModelSet> {
+        Some(&crate::voice_networks::MODELS)
+    }
+
+    fn speaker_engine(&self, folder: &Path) -> Result<SpeakerEngine, String> {
+        let file = |name: &str| folder.join(name);
+        let plda = Plda::load(
+            &file("xvector-transform.json"),
+            &file("plda-parameters.json"),
+        )?;
+        let networks = crate::voice_networks::CoreMl::open(folder)?;
+        Ok((Box::new(networks), plda))
     }
 }
 

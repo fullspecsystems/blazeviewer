@@ -44,6 +44,10 @@ with any pre-release suffix carried only by the tag.
   happens on your Mac, nothing is sent anywhere, and the text is gone when you leave the folder. For a video in an
   archive, or a video in Apple Photos that's only in iCloud, press Play first. For one in iCloud, Blaze streams a small
   version, and the words are still found on your Mac.
+- **See who says what in a transcript** (Mac, macOS 26 or later). Choose Tell Speakers Apart in the menu at the bottom of the
+  Transcript tab, and each paragraph has its speaker above it, in a color of their own: Speaker 1, Speaker 2. Click a
+  name, or the pencil beside it, to change it in the whole recording. The first time, Blaze downloads two small models
+  (20 MB) from Hugging Face. After that it all happens on your Mac. With only one voice there are no names.
 - **Subtitles for videos and podcasts that have none** (Mac, macOS 26 or later). Turn on Settings > Playback >
   Automatic transcription, and Blaze shows what's said while it plays. For a single video, choose Transcribed in the
   subtitle menu. On a podcast or another recording, press C, and the words appear under the cover. Apple's speech

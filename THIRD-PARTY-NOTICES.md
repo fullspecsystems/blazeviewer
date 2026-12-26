@@ -374,6 +374,23 @@ if a GPL or nonfree part is enabled. Because the libraries are shared files in `
 replace them, which satisfies the relink condition above. The GTK libraries come from the build
 distro, Ubuntu 22.04.
 
+## Speaker models (not bundled, downloaded on request)
+
+Telling speakers apart in a transcript uses models that Blaze Viewer downloads from
+[Hugging Face](https://huggingface.co/FluidInference/speaker-diarization-coreml) when somebody asks for it. They are
+pyannote's [speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1),
+converted to Core ML and modified by Fluid Inference, used under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The segmentation model is by pyannote (Hervé Bredin, CNRS and
+pyannoteAI), the voice prints are from [WeSpeaker](https://github.com/wenet-e2e/wespeaker), and the PLDA parameters are from
+BUT Speech@FIT, Brno University of Technology. Blaze Viewer's own code groups the voices by the VBx method that BUT Speech@FIT
+published.
+
+- Alexis Plaquet and Hervé Bredin, "Powerset multi-class cross entropy loss for neural speaker diarization", INTERSPEECH 2023.
+- Hongji Wang, Chengdong Liang, Shuai Wang, Zhengyang Chen, Binbin Zhang, Xu Xiang, Yanlei Deng and Yanmin Qian, "Wespeaker: A
+  research and production oriented speaker embedding learning toolkit", ICASSP 2023.
+- Federico Landini, Ján Profant, Mireia Diez and Lukáš Burget, "Bayesian HMM clustering of x-vector sequences (VBx) in speaker
+  diarization: theory, implementation and analysis on standard tasks", Computer Speech & Language, 2022.
+
 ## Operating-system codecs (not bundled)
 
 Windows AVIF/HEIC still decode uses the user-installed Microsoft Store AV1/HEVC/HEIF extensions

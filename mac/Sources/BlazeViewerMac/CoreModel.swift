@@ -460,6 +460,12 @@ final class CoreModel {
     /// The film's own subtitles that can be read instead.
     private(set) var transcriptTracks: [TranscriptTrack] = []
 
+    /// Whether speakers can be told apart, and are.
+    enum SpeakersOffer: UInt8 { case no, missing, fetching, off, on }
+    private(set) var speakersOffer = SpeakersOffer.no
+    /// Somebody types a speaker's name.
+    @ObservationIgnored var speakerNaming = false
+
     struct TranscriptTrack: Equatable {
         let name: String
         let isShown: Bool
@@ -752,6 +758,8 @@ final class CoreModel {
                 self.transcriptSearchAsked += 1
                 return nil
             }
+            // Typing a speaker's name. Return and Esc are the field's own.
+            if self.speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }
             // Typing in the transcript's search field.
             if self.transcriptTyping, event.type == .keyDown, !f.contains(.command) {
                 let kind: TranscriptKey.Kind? =
@@ -1575,12 +1583,20 @@ final class CoreModel {
         if version != transcript.version {
             let headings = core.transcript_headings().map { $0.as_str().toString() }
             let texts = core.transcript_paragraphs().map { $0.as_str().toString() }
+            let speakers = core.transcript_speakers().map { $0.as_str().toString() }
             transcript = Transcript(
                 version: version,
-                paragraphs: texts.enumerated().map {
-                    .init(heading: headings[$0.offset * 2], time: headings[$0.offset * 2 + 1], text: $0.element)
+                paragraphs: texts.enumerated().map { i, text in
+                    let speaker = Int(speakers[i * 4]).map {
+                        Transcript.Speaker(
+                            voice: $0, color: Int(speakers[i * 4 + 1]) ?? $0, name: speakers[i * 4 + 2],
+                            named: !speakers[i * 4 + 3].isEmpty)
+                    }
+                    return .init(heading: headings[i * 2], time: headings[i * 2 + 1], text: text, speaker: speaker)
                 })
         }
+        let offer = SpeakersOffer(rawValue: core.speakers_offer()) ?? .no
+        if offer != speakersOffer { speakersOffer = offer }
         let status = core.transcript_status().toString()
         if status != transcriptStatus { transcriptStatus = status }
         let done = core.transcript_progress()
@@ -1645,6 +1661,21 @@ final class CoreModel {
     private func setSpeechLanguage(_ tag: String) {
         core.transcript_choose(-1)
         core.set_transcription_language(tag)
+        kick()
+        refreshTranscript()
+    }
+
+    /// "22 MB"
+    var speakersSize: String { "\(Int((Double(core.speakers_size()) / 1e6).rounded())) MB" }
+
+    func toggleSpeakers() {
+        core.toggle_speakers()
+        kick()
+        refreshTranscript()
+    }
+
+    func nameSpeaker(_ voice: Int, _ name: String) {
+        core.name_speaker(UInt32(voice), name)
         kick()
         refreshTranscript()
     }

@@ -702,6 +702,7 @@ mod tests {
                 length: Some(Duration::from_secs(200)),
                 model: Some("model".into()),
                 own: false,
+                models: None,
             },
             here: Some((0, 0, 10)),
             here_time: Some("0:04".into()),

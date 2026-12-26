@@ -545,50 +545,37 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   Seen in the app: a tagged MP3 with Whisper base shows "I'm your host, Siobhan Quigley." (without: "Syubin").
 - Films take no names yet (their tags rarely have more than the file's name).
 
-### Ember · 2026-12-26 · Vulkan (slice 4), Windows x64, measured
 
-- **Built without the Vulkan SDK** (JD, 2026-12-26: "build via vcpkg"): `setup-whisper.ps1 -Vulkan` installs vcpkg's
-  vulkan-headers, vulkan-loader and shaderc (for glslc) into the codec tree (`~/vcpkg`, never `C:\vcpkg-pb`), 2.2 min from the binary
-  cache, and points CMake at them (and at SPIRV-Headers' config). No installer, no admin rights, nothing system-wide. The app ships no
-  Vulkan loader: `ggml-vulkan.dll` imports the driver's `vulkan-1.dll`. Not yet checked: a PC without a Vulkan driver (ggml should
-  skip the backend and use the CPU), the AMD iGPU, ARM64, Linux.
-- **Size: `ggml-vulkan.dll` is 40.6 MB, 12.4 MB deflated** (the nupkg's zip; 3.9 MB with xz), nearly all precompiled shaders. §7's
-  "+~3 MB" was wrong. JD's call whether it ships with every install or comes with a GPU model's download.
-- **Speed, quiet machine** (no CI; `blaze-speech` ignored test on `alice_mid30.wav`, and the app on the synthetic film):
 
-  | | open | first 30 s piece | the next |
-  |---|---|---|---|
-  | Parakeet q4_0, CPU (8 threads) | 0.38 s | 0.67 s | 0.65 s |
-  | Turbo q5_0, CPU (8 threads) | 0.50 s | 8.6 s | 8.6 s |
-  | Parakeet q4_0, RTX 5090 | 0.50 s | 6.0 s the first time | 0.14 s |
-  | Turbo q5_0, RTX 5090 | 0.61 s | 8.1 s the first time | 0.39 s |
+### Rowan · 2026-12-26 · speakers, on the Mac (#307)
 
-  The first time is ggml building its GPU programs; the NVIDIA driver caches them, and later runs of the app had Turbo's first words
-  in 0.3 s and a 29 s piece in 0.86 s. **Policy** (`transcribe.rs`, `wants_gpu`): the graphics card for Whisper files over 400 MB
-  (Turbo, medium, large), the CPU for Parakeet and the small Whispers, which are quick there and would only start late on the card.
-- The two earlier sets of app timings today overlapped CI builds and are superseded by these.
 
-### Ember · 2026-12-26 · how the graphics-card part ships (JD's decision)
 
-- **JD, 2026-12-26:** "I don't think we can ship transcription without GPU support", and, of the choices, the graphics-card part
-  **downloads with a GPU model**. Installs carry only the CPU engine: **+3.8 MB** deflated (whisper, parakeet, ggml and its nine CPU
-  variants). `ggml-vulkan.dll` (12.4 MB deflated) comes when someone downloads Whisper Turbo (or another model that wants the card).
-- **How, planned:** the DLL is built with the release (same whisper.cpp commit as the app, so the ABI matches), signed with our
-  certificate like the app's DLLs, and hosted on `downloads.blazeviewer.app` beside the release, named for its version and arch
-  (`ggml-vulkan-1.9.6-x64.dll`). The app carries its SHA-256; after download it checks that and the signature, keeps it in the local
-  data folder beside the models, and loads it with `ggml_backend_load` before opening a GPU model. Remove takes it away with the last
-  model that wants it. Without it, or without a Vulkan driver, GPU models run on the CPU and the list says that they need a graphics
-  card to keep up. The download machinery is Rowan's shared `model_files.rs`.
-- The release script stages `ggml-vulkan.dll` today when present; it must leave it out of the package and upload it beside it instead.
-
-### Ember · 2026-12-26 · the engine itself is a download too (JD: "may as well be a download")
-
-- The app starts without the engine: on Windows `blaze-app/build.rs` delay-loads `whisper.dll`, `parakeet.dll` and `ggml.dll`
-  (`/DELAYLOAD`, `delayimp.lib`), and `blaze_speech::install_from(dir)` loads them by their full path the first time there's a model
-  to use them with, then ggml's backends from the same folder. Until then no engine opens. The host looks in `PB_SPEECH_ENGINE`, then
-  `components/speech-1.9.6-x64` in the local data folder (`components_dir()`, beside `models`), then beside the program (development).
-- Checked: a copy of the release build with every DLL but the engine's starts in 0.6 s and plays a film with Automatic transcription on,
-  without transcribing; the build with the engine beside it transcribes as before.
-- Owed: the download of the engine (Rowan's `model_files.rs`) and the release uploading it beside the package instead of staging it
-  (`release-windows.ps1` still stages it for now); Linux (the AppImage still links it).
-
+- **Shared** (`blaze-app-core`): `speakers.rs` leads two networks through the recording, `speakers/bands.rs` is WeSpeaker's filter bank, `speakers/group.rs`
+  groups the voice prints, `speakers/turns.rs` says who speaks when, and `speakers::of_words` gives each word its speaker, with changes moved to the end
+  of a sentence. `app_core_impl/speakers.rs` has the switch, the download, the job and the names. `Paragraph::voice` is who says it, and
+  `AppCore::transcript_speakers()` has the name and a color's number for each paragraph.
+- **A host** gives `Transcriber::speaker_models` (what to download) and `speaker_engine` (a `VoiceNetworks` and the PLDA). Without those there's no switch. On
+  the Mac that's Core ML: `voice_networks.rs` and `VoiceNetworks.swift`. Another host needs the segmentation network (sound in, a class for each moment
+  out) and the embedding network (80 bands by 998 steps and 589 marks in, 256 numbers out), and nothing else.
+- **The same as the reference:** all 5,931 voice prints of three recordings landed in the same groups as with FluidAudio's tool, and the filter bank agrees
+  with the Core ML one to five decimals. That one isn't downloaded, so it's 20 MB. In Blaze's paragraphs 3.0% and 4.8% of what one person says alone is
+  under the wrong name (IS1009b, TS3003a), short words in between included.
+- **`model_files.rs`** downloads any set of files with a pinned address, size and SHA-256: `.part` until it's right, goes on after a break, stops at once, and
+  `remove`. Ember's models list and the graphics-card part can use it (#308 is the wider plan).
+- **`transcription::sound::resampled`** worked out its sinc anew for every sample, 0.27 s for 30 s of 44.1 kHz. Now it has a table for the 160 places there are
+  (8 ms, the same to seven decimals). Every recording that isn't at 16 kHz is transcribed faster for it.
+- **Short clips:** with the reference's setting (Fa 0.1) one minute of a conversation often had too few voices. Tried on 588 clips of a minute, 167 of
+  them from two meetings that weren't used for choosing: with **Fa 0.15** the number is right in 94% (85% before) and 89% (77%), and prints under the wrong voice
+  fell from 6.5% to 4.2% and from 8.6% to 5.5%. All four whole recordings have the right number in the trial
+  program now. In Blaze TS3003a gets a fifth voice for one paragraph. A voice that speaks for less than three seconds in all doesn't count. Two readers' books were never split. With
+  0.2 clips are a little better still, but one whole meeting gets a fifth voice.
+- **On the Neural Engine, eight windows at once:** 17 MB for the networks, where the graphics chip took 950 MB for 32 at a time and was about twice as fast.
+- **Changing a name:** a click on it, or on the pencil beside it. The pencil is there as long as the name is a number (`Speaker::named` is false), and
+  for the others when the pointer is on the name. The owner asked for it (2026-12-26): a name that can be clicked was too hard to discover. It's painted
+  over the text, so search, selection and copying don't know about it.
+- **In a virtual Mac** there's no Neural Engine, and a close decision can turn out otherwise: `talk.m4a` (three computer voices) has two voices there.
+- **Seen in the macOS 27 test Mac:** the menu, the real download, the names appearing by themselves (they first waited for a click: `tick_transcript_tab`
+  has to ask for one more look), renaming with Return, Esc and letters that are shortcuts, both themes. Not seen yet: long films, and a real video in iCloud.
+- Voice prints are only in memory and only while it listens. The names and the turns go with the transcripts.
+- With a video that's only in iCloud it streams once more, for the speakers.

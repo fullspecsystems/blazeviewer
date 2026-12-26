@@ -32,6 +32,9 @@ pub struct TranscriptPanel {
     pub model: Option<String>,
     /// It's the file's own subtitles.
     pub own: bool,
+    /// A line about the models that tell speakers apart, while they come or when they didn't. It takes the place of
+    /// the one about the transcript.
+    pub models: Option<String>,
 }
 
 impl TranscriptPanel {

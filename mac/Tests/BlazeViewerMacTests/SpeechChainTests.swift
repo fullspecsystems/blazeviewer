@@ -77,6 +77,20 @@ final class SpeechChainTests: XCTestCase {
             player.pause()
             print("CHAIN played to \(player.currentTime().seconds)")
         }
+        // With the models in place, who says it: `BLAZE_SPEAKERS=<where to write who speaks when>`.
+        if let list = environment["BLAZE_SPEAKERS"] {
+            until("the switch", 3) { core.speakers_offer() == 3 || core.speakers_offer() == 4 }
+            let start = Date()
+            if core.speakers_offer() == 3 { core.toggle_speakers() }
+            let speakers = { core.transcript_speakers().map { $0.as_str().toString() } }
+            until("the names", 60) { speakers().first?.isEmpty == false }
+            print("CHAIN speakers after \(Date().timeIntervalSince(start))")
+            until("the rest", 400) { core.transcript_status().toString() == "All transcribed" }
+            let who = speakers()
+            let times = core.transcript_headings().map { $0.as_str().toString() }
+            let lines = stride(from: 0, to: who.count, by: 3).map { "\(times[$0 / 3 * 2 + 1])\t\(who[$0])\t\(who[$0 + 2])" }
+            try lines.joined(separator: "\n").write(toFile: list, atomically: true, encoding: .utf8)
+        }
         let headings = core.transcript_headings().map { $0.as_str().toString() }
         for (i, text) in core.transcript_paragraphs().enumerated() {
             print("CHAIN \(headings[i * 2]) | \(headings[i * 2 + 1]) | \(text.as_str().toString())")

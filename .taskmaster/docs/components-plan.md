@@ -1,0 +1,77 @@
+# Components: a small download, and the heavy parts when they're wanted (#308)
+
+The owner, 2026-12-26: keep Blaze "a lightweight, small download, even in the future when we add lots of new features that could be rather
+heavy", with parts that download "on demand when they are first needed or used", in "a more general infrastructure". On the first answer:
+"A plugin system is probably over-engineering, but what we do need is something that can automatically detect an update is needed and download
+it as soon as an update installs. And we need to be able to validate the integrity of things."
+
+Downloads of 0.10.0: Mac 36 MB, Windows 32 MB, Linux 44 MB. The first components: the speaker models (20 MB, Mac, #307), the graphics-card part of
+transcription (12 MB, Windows, #305), and Whisper and Parakeet (356 and 574 MB, #305).
+
+## 1. What may be a component
+
+- **Never what opens a file.** Every supported format works right after installing, and offline. A component is an extra that somebody switches on.
+- **Worth it from about 5 MB in the download,** or when most people will never use it. Below that the extra step costs more than it saves. Syntax
+  highlighting for text files, for example, should be small enough to be built in. Measure it when it comes.
+- **Ours, or a file we have pinned.** No third-party plugins, no interface for them, and no list that a server could change (§3).
+
+## 2. What one is
+
+A name, a version, a size, where it comes from, its licence, and its files with their sizes and SHA-256, for each platform. All of that is **compiled
+into the app** (`ModelSet` in `blaze-app-core/src/model_files.rs`). So each Blaze knows exactly which files it works with, and nothing
+has to be asked of a server to know whether they're right or out of date.
+
+Two kinds:
+
+- **Data** (models). They work with any Blaze that knows their format, so an app update usually leaves them alone.
+- **Code** (`ggml-vulkan`). It has to come from the same build as the app that loads it, so its version is the app's.
+
+Components can share files. A file goes when the last one that needs it is removed.
+
+## 3. Integrity
+
+- The SHA-256 is checked before a file gets its real name. Until then it's `.part` and nobody loads it. Built.
+- **Code also has our signature**, checked each time before it's loaded: Authenticode with our certificate on Windows. On the Mac the hardened runtime
+  only loads what our team or Apple has signed. Linux has no signature in the AppImage, so there it's the checksum, each time.
+- **Data is checked again when it can't be loaded**, not at every start: 574 MB take a while. If it's damaged, it's downloaded again, after saying so.
+- The files are where only this user can write, and never next to the app.
+- Only `https`, only addresses that are compiled in. Ours are on `downloads.blazeviewer.app`, others on Hugging Face at a pinned commit.
+
+## 4. Staying up to date
+
+- **At the first start of a new version** Blaze compares what's installed with what it has compiled in. That takes no network. What's out of date is
+  downloaded right away in the background, without asking again: whoever switched it on wants it to work. Data that's still the same is kept.
+- **Until it's there,** the feature falls back if it can (Whisper on the processor) or says "Updating…" with how far it is. It never loads the
+  old code. Offline, it says what it needs, and tries again when it's wanted.
+- The old version's files go once the new ones are right. After going back to an older Blaze it works the same way round.
+- **Later, if it's worth it:** the updater gets the next version's components together with the update, before it installs.
+- Files for older versions stay on our server for as long as those versions are used. Names have the version in them and never change their content.
+
+## 5. What people see
+
+- **Asked once, where it's wanted:** the switch says how big it is ("Tell Speakers Apart (20 MB)…"), and its help says where it's from.
+- **One list in Settings** for all of them, with sizes, how far a download is, and Remove. Ember's list of models is that list's first part.
+- Metered connections: an update of a component over 50 MB waits until it's needed. To be decided with the owner.
+- Privacy: a download tells the server an address and which file, as any does. It has nothing about what's viewed. The Privacy guide says when Blaze goes
+  online for one.
+
+## 6. Work
+
+1. `model_files.rs`: download, checksum, going on after a break, stop, remove. **Done** (#307).
+2. A `component` layer over it: version and kind, what's out of date, shared files, updating at the first start. Shared, with tests.
+3. The signature check for code (Ember on Windows, Rowan on the Mac).
+4. The release scripts upload our own components beside the release, and refuse to publish a build whose components aren't there with the right
+   checksum (Ember, Rowan).
+5. The list in Settings: a mockup first (Ember's is with the owner).
+
+**Tests:** update the app with a component installed, online and offline. A damaged, an unsigned and an older one are refused. Two that share a file, and
+one of them removed. A full disk. Quitting in the middle.
+
+## 7. For the owner
+
+- Is 5 MB about right as the line between built in and separate?
+- May updates of components come without asking again, as in §4, also the big ones (Whisper Turbo is 574 MB, but its file hardly ever changes)?
+
+## Handoff
+
+- 2026-12-26, Rowan: first version, for Ember to read and for the owner's answers to §7. Nothing beyond step 1 is built.

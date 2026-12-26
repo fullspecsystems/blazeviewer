@@ -13,7 +13,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
+use super::speakers::{SpeakerEngine, Speakers};
 use super::*;
+use crate::model_files::ModelSet;
 use crate::transcription::plan::{next_piece, next_piece_whole, Plan, Spans};
 use crate::transcription::store::{Key, Store, Transcript};
 use crate::transcription::{EngineError, SoundSource, SpeechEngine, Word, RATE};
@@ -31,6 +33,21 @@ pub trait Transcriber: Send + Sync {
         item: usize,
         how: SoundAccess,
     ) -> Result<Box<dyn SoundSource>, NoSound>;
+
+    /// The files it needs to tell speakers apart (task #307). `None`: it can't.
+    fn speaker_models(&self) -> Option<&'static ModelSet> {
+        None
+    }
+
+    /// Where downloaded models are.
+    fn models_dir(&self) -> Option<PathBuf> {
+        crate::models_dir()
+    }
+
+    /// From the folder with those files.
+    fn speaker_engine(&self, _folder: &Path) -> Result<SpeakerEngine, String> {
+        Err("speakers can't be told apart here".into())
+    }
 }
 
 /// How the sound of an item may be opened.
@@ -108,6 +125,15 @@ pub struct Transcription {
     deck_gen: u64,
     /// The engine couldn't be used: said once, and not tried again on this item.
     pub(crate) unusable: Option<Unusable>,
+    pub(super) speakers: Speakers,
+}
+
+impl Transcription {
+    /// The item that's transcribed from beginning to end, once its sound can be had.
+    pub(super) fn heard_whole(&self) -> Option<usize> {
+        let job = self.job.as_ref().filter(|j| self.whole && j.opened);
+        job.map(|j| j.key.item)
+    }
 }
 
 impl std::fmt::Debug for Transcription {
@@ -672,6 +698,11 @@ impl AppCore {
             || t.unusable.as_ref().is_some_and(|u| self.will_fetch(u))
     }
 
+    /// What's transcribed comes from there.
+    pub(super) fn fetches_from_icloud(&self) -> bool {
+        self.transcription.job.as_ref().is_some_and(|j| j.fetched)
+    }
+
     /// It's only in iCloud, and plays now: that's worth another try.
     pub(super) fn will_fetch(&self, u: &Unusable) -> bool {
         u.in_cloud && self.may_fetch_sound(u.key.item)
@@ -689,6 +720,7 @@ impl AppCore {
         if self.transcription.deck_gen != self.details_gen {
             self.transcription.deck_gen = self.details_gen;
             self.transcription.store.clear();
+            self.transcription.speakers.forget();
             self.transcription.wanted_for = None;
             self.transcription.job = None;
         }
@@ -904,6 +936,11 @@ pub(super) mod tests {
         /// They're only in iCloud, and don't get here before this is `false`.
         pub in_cloud: AtomicBool,
         pub on_its_way: AtomicBool,
+        /// What it needs to tell speakers apart, and who speaks for how many seconds.
+        pub speakers: Option<(&'static ModelSet, PathBuf)>,
+        pub talk: Vec<(Option<usize>, u64)>,
+        /// How often somebody listened for that.
+        pub listened: AtomicUsize,
         /// How many pieces don't come.
         pub lost: Arc<AtomicUsize>,
         /// Fetches that were called off.
@@ -941,6 +978,9 @@ pub(super) mod tests {
                 no_sound: AtomicBool::new(false),
                 in_cloud: AtomicBool::new(false),
                 on_its_way: AtomicBool::new(false),
+                speakers: None,
+                talk: Vec::new(),
+                listened: AtomicUsize::new(0),
                 lost: Arc::default(),
                 called_off: AtomicUsize::new(0),
                 asked: Arc::default(),
@@ -1004,12 +1044,30 @@ pub(super) mod tests {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
+            if !self.talk.is_empty() {
+                return Ok(Box::new(crate::speakers::tests::talk(&self.talk)));
+            }
             let mut s = FakeSound::new(self.length);
             s.keeps_it_quiet = self.keeps_it_quiet.load(Ordering::Relaxed);
             s.lost = Arc::clone(&self.lost);
             s.names = self.names.lock().unwrap().clone();
             self.sounds.lock().unwrap().push(Arc::clone(&s.alive));
             Ok(Box::new(s))
+        }
+
+        fn speaker_models(&self) -> Option<&'static ModelSet> {
+            self.speakers.as_ref().map(|s| s.0)
+        }
+
+        fn models_dir(&self) -> Option<PathBuf> {
+            self.speakers.as_ref().map(|s| s.1.clone())
+        }
+
+        fn speaker_engine(&self, folder: &Path) -> Result<SpeakerEngine, String> {
+            use crate::speakers::tests::{plda, FakeNetworks};
+            assert!(folder.join("b.json").exists());
+            self.listened.fetch_add(1, Ordering::Relaxed);
+            Ok((Box::new(FakeNetworks::default()), plda()))
         }
     }
 
