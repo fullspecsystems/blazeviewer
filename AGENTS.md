@@ -106,6 +106,7 @@ Check empty, loading, error, paused, resized and fullscreen states where applica
 ## Build and test
 
 Run from the repository root. Use the pinned Rust toolchain and `--locked` for verification.
+Before chasing a strange capture, timing or test window, read [testing pitfalls](docs/testing-pitfalls.md).
 Select tests for the actual code paths changed. See [CI](.github/workflows/ci.yml) for exact
 jobs and [runner notes](.taskmaster/docs/self-hosted-runners.md) for machine setup.
 
