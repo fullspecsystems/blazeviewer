@@ -244,10 +244,11 @@ impl AppCore {
         if transcribed {
             // The transcription's cues, as far as it's heard (task #305); none yet reads as "no cue".
             match self.current_transcript().map(|t| (t.version(), t)) {
-                Some((version, t)) => {
-                    let cues = t.cue_track();
+                Some((version, t)) if !self.subtitles.shows_transcribed(item, version) => {
+                    let cues = t.cue_track().clone();
                     self.subtitles.show_transcribed(item, version, || cues);
                 }
+                Some(_) => {}
                 None => self.subtitles.clear_item(),
             }
         } else if part.is_some_and(|p| !p.has_pgs)

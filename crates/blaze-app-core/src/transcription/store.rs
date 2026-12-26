@@ -6,11 +6,12 @@
 //! folder is left, and the oldest go first when there are too many.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::plan::Spans;
 use super::Word;
-use crate::cues::{CueTrack, SubtitleCue};
+use crate::cues::CueTrack;
 
 /// Which transcript: the recording (its place in the deck, in that deck), its audio track, the
 /// language and the model.
@@ -31,6 +32,8 @@ pub struct Transcript {
     done: Spans,
     /// Bumped with every change, so the cues are rebuilt only when needed.
     version: u64,
+    /// Made when somebody asks, and again after a change: a song's card asks with every frame.
+    cues: OnceLock<CueTrack>,
 }
 
 impl Transcript {
@@ -45,6 +48,7 @@ impl Transcript {
         self.words.sort_by_key(|w| w.start);
         self.done.add(from, to);
         self.version += 1;
+        self.cues = OnceLock::new();
     }
 
     pub fn words(&self) -> &[Word] {
@@ -60,12 +64,9 @@ impl Transcript {
     }
 
     /// The cues, for the subtitle engine and for a song's card.
-    pub fn cues(&self) -> Vec<SubtitleCue> {
-        super::cues::cues(&self.words)
-    }
-
-    pub fn cue_track(&self) -> CueTrack {
-        CueTrack::from_cues(self.cues())
+    pub fn cue_track(&self) -> &CueTrack {
+        let make = || CueTrack::from_cues(super::cues::cues(&self.words));
+        self.cues.get_or_init(make)
     }
 }
 
@@ -162,7 +163,7 @@ mod tests {
         t.add(s(0), s(10), vec![word(2, "two")]);
         let texts: Vec<&str> = t.words().iter().map(|w| w.text.as_str()).collect();
         assert_eq!(texts, ["two", "eleven"]);
-        assert!(!t.cues().is_empty());
+        assert!(!t.cue_track().is_empty());
     }
 
     #[test]

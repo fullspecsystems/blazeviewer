@@ -44,6 +44,9 @@ pub struct Transcription {
     pub(crate) model: Option<String>,
     /// Someone asked for it on this item (the Transcribed row, or C on a song).
     pub(crate) wanted_for: Option<usize>,
+    /// What C said last on a podcast or another long recording, until Blaze quits. `None`: nothing, so it's as in
+    /// Settings.
+    pub(crate) recordings: Option<bool>,
     /// A language chosen in the menu: it wins over the sound and the tag.
     pub(crate) language: Option<String>,
     /// The Transcribed row was picked in Subtitle Track: its cues show in place of the file's.
@@ -346,14 +349,20 @@ impl AppCore {
             .or_else(|| t.host.as_ref()?.models().into_iter().next())
     }
 
-    /// Whether the transcription's cues are what's shown for `item` with subtitles on: the Transcribed
-    /// row was picked; or it's a recording (C turns them on); or Automatic transcription is on and the
-    /// file has no subtitles of its own to show.
+    /// Whether what an engine hears is shown for `item` while it plays. For a film, with subtitles on: the
+    /// Transcribed row was picked, or Automatic transcription is on and the film has no subtitles to show. For a
+    /// recording, see [`words_shown`](Self::words_shown).
     pub fn transcription_shown(&self, item: usize) -> bool {
-        if !self.subtitles.selection.enabled || !self.transcription_available() {
+        if !self.transcription_available() {
             return false;
         }
-        if self.transcription.showing || self.audio_here().is_some_and(|a| a.item == item) {
+        if self.item_is_audio(item) {
+            return self.audio_here().is_some_and(|a| a.item == item) && self.words_shown(item);
+        }
+        if !self.subtitles.selection.enabled {
+            return false;
+        }
+        if self.transcription.showing {
             return true;
         }
         self.settings.automatic_transcription && {
@@ -363,6 +372,31 @@ impl AppCore {
                 self.subtitles.selection.resolve(c, audio).is_none()
             })
         }
+    }
+
+    /// Whether the words of a recording are shown while it plays. Podcasts, audiobooks and long recordings follow
+    /// the last C, or Automatic transcription. A song never has its words recognized without being asked, since
+    /// that takes a lot of work for something hardly anyone wants to see.
+    fn words_shown(&self, item: usize) -> bool {
+        let t = &self.transcription;
+        let by_itself = t
+            .recordings
+            .unwrap_or(self.settings.automatic_transcription);
+        t.wanted_for == Some(item) || (by_itself && self.is_recording(item))
+    }
+
+    /// `C` on a recording. It leaves films' subtitles alone.
+    pub(super) fn toggle_words(&mut self, item: usize) {
+        let on = !self.words_shown(item);
+        self.transcription.wanted_for = on.then_some(item);
+        if !on || self.is_recording(item) {
+            self.transcription.recordings = Some(on);
+        }
+        let (label, icon) = match on {
+            true => (self.transcribed_label(), ToastIcon::Captions),
+            false => ("Subtitles off".into(), ToastIcon::CaptionsOff),
+        };
+        self.show_toast_icon(&label, icon);
     }
 
     /// The picker row's name: "Transcribed (English)" once the language is known.
@@ -434,8 +468,7 @@ impl AppCore {
             return None;
         }
         let (item, heard) = self.read_now()?;
-        let wanted = self.settings.automatic_transcription
-            || self.transcription.whole
+        let wanted = self.transcription.whole
             || self.transcription.wanted_for == Some(item)
             || self.transcription_shown(item)
             || (self.wants_speech() && !self.transcription.passing_by);
@@ -485,10 +518,11 @@ impl AppCore {
     /// The cue being said now, for a song's card (task #305).
     pub fn transcribed_cue(&self) -> Option<crate::cues::SubtitleCue> {
         let (key, heard) = self.transcript_key()?;
+        if !self.transcription_shown(key.item) {
+            return None; // it's only read in the Transcript tab
+        }
         let t = self.transcription.store.get(&key)?;
-        t.cues()
-            .into_iter()
-            .find(|c| c.start <= heard && heard < c.end)
+        t.cue_track().active_at(heard).next().cloned()
     }
 
     /// Run the job: start or drop it, take its answers, ask for the next piece. Returns when to look
@@ -497,6 +531,7 @@ impl AppCore {
         if self.transcription.deck_gen != self.details_gen {
             self.transcription.deck_gen = self.details_gen;
             self.transcription.store.clear();
+            self.transcription.wanted_for = None;
             self.transcription.job = None;
         }
         let Some((key, heard)) = self.transcript_key() else {
@@ -775,7 +810,7 @@ pub(super) mod tests {
         assert_eq!(covered(&core)[0].0, 0, "from just before the place heard");
         let t = core.current_transcript().unwrap();
         assert!(t.words().iter().any(|w| w.text == " w1000"));
-        assert!(!t.cues().is_empty());
+        assert!(!t.cue_track().is_empty());
         assert!(
             core.transcribed_cue().is_some(),
             "something is being said at 1 s"
@@ -788,6 +823,71 @@ pub(super) mod tests {
         let (mut core, _on, _) = playing(&host, 1.0);
         core.settings.automatic_transcription = true;
         assert!(until(&mut core, |c| !covered(c).is_empty()));
+    }
+
+    /// Music plays while someone has subtitles on for films, or transcription on for podcasts.
+    #[test]
+    fn a_song_is_never_transcribed_unasked() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, id) = playing(&host, 1.0);
+        core.native_toast = true;
+        core.audio_track_duration(id.0, Some(Duration::from_secs(240)));
+        core.subtitles.selection.enabled = true;
+        core.settings.automatic_transcription = true;
+        core.tick_transcription();
+        assert!(core.transcript_key().is_none() && host.sounds_held() == 0);
+        // C asks for this one. It says so, and films' subtitles stay as they were.
+        core.dispatch_action(Action::ToggleSubtitles);
+        assert_eq!(core.toast_native.as_ref().unwrap().message, "Transcribed");
+        assert!(until(&mut core, |c| c.transcribed_cue().is_some()));
+        assert!(core.subtitles.selection.enabled);
+        assert_eq!(core.transcription.recordings, None, "podcasts aren't meant");
+        core.dispatch_action(Action::ToggleSubtitles);
+        assert_eq!(core.toast_native.as_ref().unwrap().message, "Subtitles off");
+        assert!(core.transcribed_cue().is_none() && core.subtitles.selection.enabled);
+    }
+
+    #[test]
+    fn c_on_a_podcast_holds_for_the_next_one() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.tick_transcription();
+        assert!(core.transcript_key().is_none(), "nobody asked");
+        core.dispatch_action(Action::ToggleSubtitles);
+        assert!(core.transcription_shown(0));
+        core.transcription.wanted_for = None; // as on the next one
+        assert!(core.transcription_shown(0));
+        // Off is off, also when Settings say it should happen by itself.
+        core.settings.automatic_transcription = true;
+        core.dispatch_action(Action::ToggleSubtitles);
+        assert!(!core.transcription_shown(0));
+        // The tab reads it all the same, without words on the card.
+        core.native_inspector = true;
+        core.panels.open_inspector(InspectorTab::Transcript);
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+        assert!(core.transcribed_cue().is_none());
+    }
+
+    /// Whoever turns it on expects to see something, and subtitles are off for most people.
+    #[test]
+    fn turning_automatic_transcription_on_turns_subtitles_on() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.subtitles.selection.enabled = false;
+        core.settings.subtitles = false;
+        core.transcription.recordings = Some(false);
+        let mut new = core.settings.clone();
+        new.automatic_transcription = true;
+        core.apply_settings(new.clone());
+        assert!(core.subtitles.selection.enabled && core.settings.subtitles);
+        assert!(core.transcription_shown(0));
+        // Later changes leave C's choice alone.
+        core.subtitles.selection.enabled = false;
+        core.settings.subtitles = false;
+        new = core.settings.clone();
+        new.show_image_info = !new.show_image_info;
+        core.apply_settings(new);
+        assert!(!core.subtitles.selection.enabled);
     }
 
     #[test]

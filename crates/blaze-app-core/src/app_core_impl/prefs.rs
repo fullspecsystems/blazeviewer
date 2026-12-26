@@ -121,6 +121,12 @@ impl AppCore {
         // tick re-resolves through `resolve_display`, so turning it off drops the signs
         // immediately (`tick_subtitles`'s single clearing exit) rather than at next launch.
         self.subtitles.selection.always_forced = self.settings.forced_subtitles;
+        // Whoever turns it on wants to see it (task #305), and subtitles are off at first. C still hides them.
+        if self.settings.automatic_transcription && !old.automatic_transcription {
+            self.settings.subtitles = true;
+            self.subtitles.selection.enabled = true;
+            self.transcription.recordings = None;
+        }
 
         // Persist the whole model (atomic write; best-effort). Not from a test: one of those once left
         // its own album in the settings of whoever ran it.

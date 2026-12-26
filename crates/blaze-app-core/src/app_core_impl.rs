@@ -803,6 +803,15 @@ impl AppCore {
             // it records that the user likes subtitles, never which video or which track.
             // The engine picks the change up on the next tick — no reload, because the cue
             // track stays loaded while it's off; only drawing stops.
+            // On a recording it's about what's said there.
+            Action::ToggleSubtitles
+                if self.transcription_available()
+                    && self.displayed_item.is_some_and(|i| self.item_is_audio(i)) =>
+            {
+                self.displayed_item
+                    .into_iter()
+                    .for_each(|i| self.toggle_words(i));
+            }
             Action::ToggleSubtitles => {
                 // Flips on/off ONLY. It must not touch which track you picked — that was
                 // the defect: `C` used to set the mode to Automatic on the way back on, so

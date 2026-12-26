@@ -370,3 +370,12 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   works on Macs without Apple's engine too (seen in the macOS 27 VM). A shell without a `Transcriber` never gets the tab.
 - **Owed:** films in archives and in the Photos library, the menu item in egui, names from the tags for the engine ("Night Ferries" was heard
   as "Night Fairies"), the words on a song's card, downloading a language on a Mac that lacks it, and the tab in egui (Ember).
+
+### Rowan · 2026-12-26 · when a recording's words are recognized
+
+- **A song is never transcribed unasked.** With subtitles on for films, every song that played was sent through the engine. Now
+  C on a recording has a state of its own and leaves films' subtitles alone. On a podcast, an audiobook or something of 10 minutes and more
+  it holds for the next ones too, until Blaze quits (`Transcription::recordings`); on a song only for that song (`wanted_for`).
+- **Automatic transcription** covers those recordings and films without subtitles. Turning it on in Settings turns subtitles on, since
+  they're off for most people and nothing would be seen. C still hides them. The job runs only for what's shown, or for the open tab.
+- The cues are made once for each version of a transcript (`Transcript::cue_track`), since a song's card asks with every frame.

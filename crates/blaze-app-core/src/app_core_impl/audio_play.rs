@@ -228,6 +228,13 @@ impl AppCore {
         }
     }
 
+    /// A podcast, an audiobook or something long, which is more likely to be speech than a song is.
+    pub(super) fn is_recording(&self, item: usize) -> bool {
+        let playing = self.audio_play.as_ref().filter(|a| a.item == item);
+        let long = playing.and_then(|a| a.session.duration());
+        long.is_some_and(|l| l >= LONG) || !self.is_song(item)
+    }
+
     /// Go to a chapter, and start there if it doesn't play yet.
     pub(super) fn audio_go_to(&mut self, item: usize, to: Duration) {
         let now = self.audio_now().unwrap_or_default();

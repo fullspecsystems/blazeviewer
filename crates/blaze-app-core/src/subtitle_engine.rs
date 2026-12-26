@@ -403,6 +403,10 @@ impl SubtitleEngine {
         self.hide();
     }
 
+    pub fn shows_transcribed(&self, item: usize, version: u64) -> bool {
+        self.transcribed == Some((item, version))
+    }
+
     /// Show cues made here rather than read from the file: a transcription (task #305). `version`
     /// is its transcript's, so the cues are rebuilt only when it has grown.
     pub fn show_transcribed(&mut self, item: usize, version: u64, cues: impl FnOnce() -> CueTrack) {
