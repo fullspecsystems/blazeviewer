@@ -209,21 +209,24 @@ fn get(
         fs::create_dir_all(folder).map_err(disk)?;
     }
     let part = part(path);
+    // Not for appending: Windows doesn't let such a file be emptied.
     let mut to = File::options()
         .create(true)
+        .truncate(false)
         .read(true)
-        .append(true)
+        .write(true)
         .open(&part)
         .map_err(disk)?;
     // What's there from the last time counts, unless it can't be right.
     let mut sum = Sha256::new();
     let mut have = to.metadata().map_err(disk)?.len();
+    let empty = |to: &mut File| to.set_len(0).and_then(|()| to.rewind()).map_err(disk);
     if have > file.size {
-        to.set_len(0).map_err(disk)?;
+        empty(&mut to)?;
         have = 0;
     }
     if have > 0 {
-        to.rewind().map_err(disk)?;
+        // Reading it leads to its end, where the rest goes.
         std::io::copy(&mut to, &mut sum).map_err(disk)?;
         arrived(have);
     }
@@ -240,7 +243,7 @@ fn get(
             206 if have > 0 => {}
             // All of it, whatever was asked for.
             200 => {
-                to.set_len(0).map_err(disk)?;
+                empty(&mut to)?;
                 (sum, have) = (Sha256::new(), 0);
             }
             429 | 502 | 503 | 504 => return Err(BUSY.into()),
