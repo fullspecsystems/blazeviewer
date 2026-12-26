@@ -60,6 +60,7 @@ impl AppCore {
             // it off here and let each shell override it from `settings.show_archives`.
             show_archives: false,
             show_audio: false,
+            play_folder: false,
             mute_live_audio,
             subtitles,
             // Compare (task #43): both raw states cross so the derivation lives HERE,

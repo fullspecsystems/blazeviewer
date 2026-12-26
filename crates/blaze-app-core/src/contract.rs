@@ -197,6 +197,8 @@ pub struct MenuState {
     pub show_archives: bool,
     /// View ▸ Show Audio Files, the same way.
     pub show_audio: bool,
+    /// Playback ▸ Play Folder (task #179), the same way.
+    pub play_folder: bool,
     /// Image ▸ Mute Live Photo Audio — checked when Live Photo audio is muted (#38).
     pub mute_live_audio: bool,
     /// View ▸ Subtitles — checked when captions are on (task #90). Always *enabled*,

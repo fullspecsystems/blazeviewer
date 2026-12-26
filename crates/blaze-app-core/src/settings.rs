@@ -275,6 +275,9 @@ pub struct Settings {
     pub show_archives: bool,
     /// Show audio files among the photos and videos of a folder (View ▸ Show Audio Files).
     pub show_audio: bool,
+    /// Playback ▸ Play Folder (task #179): when a song or recording has played to its end, the next
+    /// one in the folder starts. Off unless chosen.
+    pub play_folder: bool,
     /// Hold-to-blaze: starting advance rate in photos/sec — the ramp's floor (#19).
     pub start_speed: f32,
     /// Hold-to-blaze: seconds to ramp from `start_speed` up to the ceiling (#19).
@@ -496,6 +499,7 @@ impl Default for Settings {
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
             show_audio: true,
+            play_folder: false,
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze
             // shows off its acceleration by default rather than starting at full tilt.
             start_speed: 2.0,    // photos/sec the ramp starts from (#19)

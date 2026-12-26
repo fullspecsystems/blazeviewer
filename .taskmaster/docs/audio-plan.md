@@ -1622,3 +1622,21 @@ The first slice of Play Folder is Ember's. Moving on by hand still stops the mus
 - **Next:** JD's choice between the drawings, and whether music starts by itself (Rowan suggests a Play button). Then the extension:
   its view, a player on `blaze_song_sound`, signing (`release-macos.sh`), the checks of `build-swift-host.sh` for a second .appex, and
   the privacy gate (`quicklook-gate.sh`) with a module and an Opus file.
+
+### Ember · 2026-12-25 · Play Folder, slice 1 (§8.5)
+
+- JD, through Rowan: in this version, a Playback menu item and nothing on the controls; off by default and remembered;
+  the view goes along; it stops at the end of the folder ("more like a playlist than a slideshow"); each song at 1x
+  (podcasts, audiobooks and films keep their speed until quit, as before). Shift+Space and the media keys going to the
+  next track with the music on are left out until JD has tried this.
+- Shared: `settings.play_folder`, `Action::PlayFolder` ("play_folder", no default key, in the Animation group of
+  Shortcuts), `MenuState::play_folder`. `play_folder::next_track` is the pure rule: the next audio item after the
+  cursor, or in the random walk after a random step, with no wrap. `AudioSession::played_to_end` is true only for an
+  end reached by draining with the intent to play (or an empty track), not a seek to the end, a failure or Stop.
+  `app_core_impl/play_folder.rs` starts the next one from `audio_clock` when a session reaches such an end: it steps
+  the playlist (through the walk if random), `follow_playlist`, then `start_audio` (so a remembered place and the
+  song's 1x hold). Tests for each rule and for the whole run on a fake engine.
+- Windows and Linux: Playback ▸ Play Folder under Play/Pause (muda check item; the egui bar's check row). Mac: Rowan.
+- Seen on Gremlin: three 3 s tones with a photo between them, Play Folder turned on from the menu. Each started
+  22–30 ms after the one before ended, the photo was passed over, the view went 1 of 4, 2 of 4, 4 of 4, and it
+  stopped after the last.

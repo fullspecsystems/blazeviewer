@@ -68,6 +68,8 @@ pub mod ids {
     pub const SHOW_ARCHIVES: &str = "show_archives";
     /// Matches `Action::ShowAudio.id()` (task #179).
     pub const SHOW_AUDIO: &str = "show_audio";
+    /// Matches `Action::PlayFolder.id()` (task #179).
+    pub const PLAY_FOLDER: &str = "play_folder";
     pub const REFRESH: &str = "refresh";
     pub const SLIDESHOW: &str = "slideshow";
     pub const SLIDESHOW_FASTER: &str = "slideshow_faster";
@@ -372,6 +374,7 @@ pub enum MenuAction {
     Recursive,
     ShowArchives,
     ShowAudio,
+    PlayFolder,
     Refresh,
     Slideshow,
     SlideshowFaster,
@@ -457,6 +460,7 @@ impl MenuAction {
             MenuAction::Recursive => Action::Recursive,
             MenuAction::ShowArchives => Action::ShowArchives,
             MenuAction::ShowAudio => Action::ShowAudio,
+            MenuAction::PlayFolder => Action::PlayFolder,
             MenuAction::Refresh => Action::Refresh,
             MenuAction::Slideshow => Action::SlideshowToggle,
             MenuAction::SlideshowFaster => Action::SlideshowFaster,
@@ -539,6 +543,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         RECURSIVE => MenuAction::Recursive,
         SHOW_ARCHIVES => MenuAction::ShowArchives,
         SHOW_AUDIO => MenuAction::ShowAudio,
+        PLAY_FOLDER => MenuAction::PlayFolder,
         REFRESH => MenuAction::Refresh,
         SLIDESHOW => MenuAction::Slideshow,
         SLIDESHOW_FASTER => MenuAction::SlideshowFaster,
@@ -708,6 +713,8 @@ pub struct ViewChecks {
     pub show_archives: CheckMenuItem,
     /// View ▸ Show ▸ Audio Files (task #179), only while audio is switched on.
     pub show_audio: Option<CheckMenuItem>,
+    /// Playback ▸ Play Folder (task #179), likewise.
+    pub play_folder: Option<CheckMenuItem>,
     pub fullscreen: CheckMenuItem,
     pub slideshow: CheckMenuItem,
     /// View ▸ Show Toolbar (#61): checked while the docked windowed toolbar is on.
@@ -1263,6 +1270,13 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let chapters = Submenu::new("Chapters", true);
     let audio_tracks = Submenu::new("Audio Track", true);
     let speeds = SpeedMenu::new(keymap);
+    // When a song has played to its end, the next one in the folder starts (task #179).
+    let play_folder = blaze_app_core::audio::enabled().then(|| {
+        check_item(
+            ids::PLAY_FOLDER,
+            &labeled(keymap, "Play Folder", Action::PlayFolder),
+        )
+    });
     let playback = Submenu::new("&Playback", true);
     let _ = playback.append_items(&[
         &play_pause,
@@ -1289,6 +1303,9 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &sep(),
         &mute_live_audio,
     ]);
+    if let Some(p) = &play_folder {
+        let _ = playback.insert(p, 1); // under Play/Pause
+    }
 
     let help = Submenu::new("&Help", true);
     let _ = help.append_items(&[
@@ -1339,6 +1356,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
             recursive,
             show_archives,
             show_audio,
+            play_folder,
             fullscreen,
             slideshow,
             toolbar,
@@ -1716,6 +1734,12 @@ pub fn menu_bar_spec(
                     &l(PLAY_PAUSE_LABEL, Action::PlayPause),
                     true,
                 ),
+                check(
+                    MenuAction::PlayFolder,
+                    &l("Play Folder", Action::PlayFolder),
+                    true,
+                    s.play_folder,
+                ),
                 item(MenuAction::DiscTitles, "Titles…", has_titles),
                 item(
                     MenuAction::ChapterPrev,
@@ -1799,7 +1823,7 @@ pub fn menu_bar_spec(
                 !matches!(
                     r,
                     MenuRow::Item {
-                        action: MenuAction::ShowAudio,
+                        action: MenuAction::ShowAudio | MenuAction::PlayFolder,
                         ..
                     }
                 )

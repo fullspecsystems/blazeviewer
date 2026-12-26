@@ -3302,6 +3302,7 @@ impl App {
         // tracks it through the same per-tick MenuState diff.
         state.show_archives = self.core.settings.show_archives;
         state.show_audio = self.core.settings.show_audio;
+        state.play_folder = self.core.settings.play_folder;
         state.go_to_page_enabled = self.core.pdf_page_count() > 1;
         // A live video owns Space (task #94), so the menu's Next / Play/Pause hints swap
         // (task #142). Riding `MenuState` puts the flip through the same per-tick diff.
@@ -3333,6 +3334,9 @@ impl App {
             c.show_archives.set_checked(state.show_archives);
             if let Some(a) = &c.show_audio {
                 a.set_checked(state.show_audio);
+            }
+            if let Some(p) = &c.play_folder {
+                p.set_checked(state.play_folder);
             }
             c.mute_live_audio.set_checked(state.mute_live_audio);
             c.subtitles.set_checked(state.subtitles);

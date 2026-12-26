@@ -365,6 +365,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::SpeedSlower,
             Action::SpeedFaster,
             Action::SpeedNormal,
+            Action::PlayFolder,
             Action::MuteLiveAudio,
             Action::ToggleSubtitles,
             Action::SubtitleCycle,
@@ -938,6 +939,7 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::SpeedSlower, "Shift+,"),
         one(Action::SpeedFaster, "Shift+."),
         (Action::SpeedNormal, vec![]),
+        (Action::PlayFolder, vec![]),
         one(Action::MuteLiveAudio, "M"),
         // Captions/subtitles on a video (task #90). `C` is free — Copy is Ctrl+C.
         one(Action::ToggleSubtitles, "C"),

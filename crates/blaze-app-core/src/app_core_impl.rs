@@ -54,6 +54,7 @@ mod panels;
 mod parked;
 mod pdf;
 mod pdf_text;
+mod play_folder;
 mod playback_speed;
 mod prefs;
 mod quick_sort;
@@ -788,6 +789,7 @@ impl AppCore {
             Action::SpeedSlower => self.step_playback_speed(false),
             Action::SpeedFaster => self.step_playback_speed(true),
             Action::SpeedNormal => self.set_playback_speed(1.0),
+            Action::PlayFolder => self.toggle_play_folder(),
             // Mute / unmute the Live Photo audio (NS0 5.6, inverted): the mute *state* + its
             // toast are core; only the ObjC audio player is the shell's (Stop/StartLiveAudio
             // effects). The native menu's mute check re-asserts on the next per-tick

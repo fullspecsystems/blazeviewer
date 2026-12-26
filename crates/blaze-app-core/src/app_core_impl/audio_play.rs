@@ -184,7 +184,7 @@ impl AppCore {
         self.draw();
     }
 
-    fn start_audio(&mut self, item: usize) {
+    pub(super) fn start_audio(&mut self, item: usize) {
         let left = self.place_of(item);
         self.start_audio_at(item, left.unwrap_or_default());
     }
@@ -512,6 +512,14 @@ impl AppCore {
             }
             self.update_video_progress();
             self.draw();
+        }
+        // Played to its end: with Play Folder, the next one (task #179).
+        let played = self
+            .audio_play
+            .as_ref()
+            .is_some_and(|a| a.session.played_to_end());
+        if before != after && played {
+            self.play_next_track();
         }
         true
     }

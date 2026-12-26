@@ -206,6 +206,9 @@ pub enum Action {
     SpeedSlower,
     SpeedFaster,
     SpeedNormal,
+    /// Playback ▸ Play Folder: the next song or recording in the folder starts when one has played to
+    /// its end (task #179). No default key.
+    PlayFolder,
     // Live Photo audio (mute toggle; #38).
     MuteLiveAudio,
     // Subtitles/captions on a video (toggle; task #90).
@@ -325,6 +328,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::SpeedSlower,
     Action::SpeedFaster,
     Action::SpeedNormal,
+    Action::PlayFolder,
     Action::MuteLiveAudio,
     Action::ToggleSubtitles,
     Action::SubtitleCycle,
@@ -503,6 +507,7 @@ impl Action {
             Action::SpeedSlower => "speed_slower",
             Action::SpeedFaster => "speed_faster",
             Action::SpeedNormal => "speed_normal",
+            Action::PlayFolder => "play_folder",
             Action::MuteLiveAudio => "mute_live_audio",
             Action::ToggleSubtitles => "toggle_subtitles",
             Action::SubtitleCycle => "subtitle_cycle",
@@ -644,6 +649,7 @@ impl Action {
             Action::SpeedSlower => "Play slower",
             Action::SpeedFaster => "Play faster",
             Action::SpeedNormal => "Play at normal speed",
+            Action::PlayFolder => "Play folder",
             Action::MuteLiveAudio => "Mute video and Live Photo audio",
             Action::ToggleSubtitles => "Subtitles",
             Action::SubtitleCycle => "Next Subtitle Track",

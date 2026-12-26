@@ -37,6 +37,10 @@ with any pre-release suffix carried only by the tag.
   to pick a speed. A double-click on it goes back to 1×. The sound changes without a break. The speed stays for the next film or podcast until you
   change it or quit. Songs start at normal speed.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
+- **Play a folder of music.** Turn on Playback > Play Folder, and when a song or recording has played to its end,
+  the next one in the folder starts, passing over photos and videos, and stopping at the end of the folder. Each
+  song starts at normal speed, and a long recording where you left it. Blaze remembers the setting. For now
+  there's a moment of silence between songs.
 - On Windows, music and films keep playing when the sound moves to another output: unplug your headphones or
   plug in new ones, and they go on from where you were, at the same speed and volume. Paused, they stay
   paused.

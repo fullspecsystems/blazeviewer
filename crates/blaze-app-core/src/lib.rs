@@ -157,6 +157,7 @@ pub mod undo;
 pub mod chapter_art;
 pub mod cue_sheet;
 pub mod module_notes;
+pub mod play_folder;
 pub mod playback_speed;
 pub mod scad_watch;
 pub mod song_file;

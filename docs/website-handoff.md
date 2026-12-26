@@ -23,6 +23,18 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Video, Audio, Shortcuts. **Every picture that shows the playback bar changes**, so wait for the audio pictures and take them
   together.
 
+**Unreleased · Ember and Rowan · Play Folder (all platforms)**
+
+- **Playback ▸ Play Folder**, a checked item under Play/Pause, off by default and remembered. Nothing on the playback controls.
+  No default key; one can be given in Settings ▸ Shortcuts ("Play folder").
+- With it on, when a song or recording has **played to its end**, the next audio file in the folder starts and the view moves to
+  it, as if Right had been pressed. Photos, videos and hidden files are passed over. After a random step (X) it follows the random
+  order. It stops at the end of the folder; it doesn't start over, unlike a slideshow.
+- A seek to the very end, a failure or moving on by hand doesn't start the next one. Moving on by hand still stops the music.
+- Each song starts at normal speed. A long recording, a podcast or an audiobook starts where it was left.
+- A moment of silence between songs for now; songs that run into each other (gapless) come later.
+- Guide: Audio. A picture of the Playback menu changes.
+
 **Unreleased · Ember · The sound follows the output (Windows)**
 
 - When the output goes away (headphones unplugged, a USB or Bluetooth device turned off) or Windows makes another one the default

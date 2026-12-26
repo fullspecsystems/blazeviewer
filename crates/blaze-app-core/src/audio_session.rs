@@ -119,6 +119,9 @@ pub struct AudioSession {
     /// When the clock last moved, or when watching began.
     moved_at: Duration,
     buffering_since: Option<Duration>,
+    /// It ended by playing to its end with the intent to play, not by a seek to the end, a failure
+    /// or Stop: Play Folder goes on from such an end (task #179).
+    played_to_end: bool,
     out: Vec<Command>,
 }
 
@@ -136,6 +139,7 @@ impl AudioSession {
             decoder_done: false,
             moved_at: now,
             buffering_since: None,
+            played_to_end: false,
             out: Vec::new(),
         };
         s.out.push(Command::Open { generation: 0, at });
@@ -248,6 +252,11 @@ impl AudioSession {
         }
     }
 
+    /// It ended by playing to its end, with the intent to play (task #179).
+    pub fn played_to_end(&self) -> bool {
+        self.state == State::Ended && self.played_to_end
+    }
+
     /// Replay from the start after Ended, or retry after Failed.
     pub fn replay(&mut self, now: Duration) {
         if matches!(self.state, State::Ended | State::Failed(_)) {
@@ -257,6 +266,7 @@ impl AudioSession {
     }
 
     fn reopen(&mut self, at: Duration, now: Duration) {
+        self.played_to_end = false;
         self.generation += 1;
         self.state = State::Opening;
         self.position = at;
@@ -304,7 +314,9 @@ impl AudioSession {
                     return;
                 }
                 if !queued {
+                    // Nothing in it: as good as played, so a run of songs doesn't stop here.
                     self.state = State::Ended;
+                    self.played_to_end = self.intent == Intent::Play;
                     return;
                 }
                 self.state = State::Ready;
@@ -359,6 +371,7 @@ impl AudioSession {
             Report::Drained => {
                 if matches!(self.state, State::Draining | State::Playing) && self.decoder_done {
                     self.state = State::Ended;
+                    self.played_to_end = self.intent == Intent::Play;
                     if let Some(d) = self.duration {
                         self.position = d;
                     }
@@ -480,6 +493,55 @@ mod tests {
         );
         assert_eq!(b.state(), &State::Paused);
         assert_eq!(b.take_commands(), vec![Command::Pause]);
+    }
+
+    #[test]
+    fn only_an_end_that_was_played_to_counts_as_played_to() {
+        let mut a = playing();
+        a.report(ID, Report::DecoderFinished, s(5));
+        assert!(!a.played_to_end(), "not yet heard");
+        a.report(ID, Report::Drained, s(6));
+        assert!(a.played_to_end());
+        // Played again, it starts over.
+        a.replay(s(7));
+        assert!(!a.played_to_end());
+
+        // A seek to the end is not.
+        let mut b = playing();
+        b.set_duration(Some(s(10)));
+        b.seek(s(10), s(1));
+        let generation = b.generation();
+        b.report(
+            ID,
+            Report::SeekLanded {
+                generation,
+                queued: false,
+            },
+            s(1),
+        );
+        assert_eq!(b.state(), &State::Ended);
+        assert!(!b.played_to_end());
+
+        // Nor a failure.
+        let mut c = playing();
+        c.report(
+            ID,
+            Report::Error {
+                reason: "broken".into(),
+            },
+            s(1),
+        );
+        assert!(!c.played_to_end());
+
+        // A track with nothing in it goes by as played.
+        let mut d = AudioSession::open(ID, s(0), Intent::Play, s(0));
+        let empty = Report::Prerolled {
+            generation: 0,
+            queued: false,
+            finished: true,
+        };
+        d.report(ID, empty, ms(10));
+        assert!(d.played_to_end());
     }
 
     #[test]
