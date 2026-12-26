@@ -98,8 +98,11 @@ one of them removed. A full disk. Quitting in the middle.
   - A host says what it knows: `core.components = Components::new(vec![&ENGINE, &CARD, ...], Roots::own()?)`. A `Component` has an `id` that never
     changes, a `kind` (`Data` in the models folder, `Code` in the components folder), its `ModelSet`, and what it `needs`. What's needed comes and goes with it.
   - A feature asks `state(id)`: `Missing`, `Waiting` (wanted, but it couldn't be fetched), `Fetching(part)` or `Ready`. **Only touch the files when it's `Ready`.**
-    `get` when somebody wants it, `wait_for` while a feature needs it (tries again every five minutes), `stop`, `remove`, `trouble` for a sentence that says what
+    `get` when somebody wants it, `wait_for` while a feature needs it, `stop`, `remove`, `trouble` for a sentence that says what
     went wrong, and `dir`. The core ticks it.
+  - **What couldn't be reached is tried again by itself**, after 5, 10, 20 minutes and so on up to about five hours, for as long as Blaze runs, and at each start. A
+    damaged download isn't, since all of it would come again each time. While a feature waits for it, it's every five minutes.
+  - Calling one off leaves alone what another one needs, whether that's there or on its way.
   - **Nobody keeps version numbers.** `ModelSet::print()` is made of the paths, sizes and checksums, so another file is another version. Folders of code
     still need the version in their name, since a DLL that's loaded can't be replaced.
   - `components/installed.json` has what somebody asked for, its version and its files. Three seconds after a start, on a thread, it's compared with

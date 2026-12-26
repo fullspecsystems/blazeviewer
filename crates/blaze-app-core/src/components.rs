@@ -27,8 +27,10 @@ const AFTER_START: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(200);
 /// How long it's said why a download failed.
 pub(crate) const SAID: Duration = Duration::from_secs(12);
-/// A feature that waits for its component tries again after this.
+/// What couldn't be reached is tried again after this, and then after twice as long each time.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
+/// So many times twice as long: more than five hours.
+const LONGEST: u32 = 6;
 
 /// Where a component goes, and how it's treated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,8 +240,20 @@ pub enum State {
 struct Trouble {
     why: String,
     at: Instant,
-    /// It has been said for long enough.
+    /// It has been said for long enough, or nobody was waiting for it.
     old: bool,
+    /// It goes away by itself, like having no internet.
+    passes: bool,
+    /// How often it went wrong before, since somebody asked.
+    before: u32,
+}
+
+impl Trouble {
+    /// When it's tried again.
+    fn again(&self) -> Option<Instant> {
+        let pause = AGAIN * 2u32.pow(self.before.min(LONGEST));
+        self.passes.then(|| self.at + pause)
+    }
 }
 
 #[derive(Default)]
@@ -304,20 +318,21 @@ impl Components {
         if !all.is_empty() && all.iter().all(|c| self.is_ready(c.id)) {
             return State::Ready;
         }
-        if all.iter().any(|c| self.fetches.contains_key(c.id)) {
-            let part = |c: &&Component| match self.fetches.get(c.id) {
-                Some(fetch) => fetch.progress() * c.set.size() as f64,
-                None if self.is_ready(c.id) => c.set.size() as f64,
-                None => 0.0,
-            };
-            let size: u64 = all.iter().map(|c| c.set.size()).sum();
-            return State::Fetching(all.iter().map(part).sum::<f64>() / size.max(1) as f64);
-        }
         let record = self.shelf.as_ref().map(|s| s.record());
-        match record.is_some_and(|r| r.components.contains_key(id)) {
-            true => State::Waiting,
-            false => State::Missing,
+        let recorded = record.is_some_and(|r| r.components.contains_key(id));
+        if !recorded && !self.fetches.contains_key(id) {
+            return State::Missing; // what it needs may come for another one
         }
+        if !all.iter().any(|c| self.fetches.contains_key(c.id)) {
+            return State::Waiting;
+        }
+        let part = |c: &&Component| match self.fetches.get(c.id) {
+            Some(fetch) => fetch.progress() * c.set.size() as f64,
+            None if self.is_ready(c.id) => c.set.size() as f64,
+            None => 0.0,
+        };
+        let size: u64 = all.iter().map(|c| c.set.size()).sum();
+        State::Fetching(all.iter().map(part).sum::<f64>() / size.max(1) as f64)
     }
 
     /// How much has to be downloaded for it: without what's there already.
@@ -375,8 +390,8 @@ impl Components {
         self.version += 1;
     }
 
-    /// A feature is waiting for it. One that didn't come, for want of internet perhaps, is tried again from time to time.
-    /// One that nobody asked for stays where it is.
+    /// A feature is waiting for it, so one that didn't come is tried again sooner than it would be by itself. One that
+    /// nobody asked for stays where it is.
     pub fn wait_for(&mut self, id: &'static str, now: Instant) {
         self.look_now(now);
         let rests = |c: &'static Component| {
@@ -388,29 +403,40 @@ impl Components {
         }
     }
 
+    /// It, and what nobody else needs, whether that's there already or on its way.
+    fn only_for(&self, id: &str) -> Vec<&'static str> {
+        let mut record = self.shelf.as_ref().map(|s| s.record().clone());
+        let record = record.get_or_insert_default();
+        record.components.remove(id);
+        let all = self.with_needs(id).into_iter().map(|c| c.id);
+        all.filter(|c| {
+            let coming = self.fetches.keys().filter(|f| **f != *c && **f != id);
+            let mut coming = coming.flat_map(|f| self.with_needs(f));
+            *c == id || !(needed(&self.known, record, c) || coming.any(|n| n.id == *c))
+        })
+        .collect()
+    }
+
     /// Call the download off. An update goes on after the next start.
     pub fn stop(&mut self, id: &str) {
-        let mut stopped = Vec::new();
-        for component in self.with_needs(id) {
-            if self.fetches.remove(component.id).is_some() {
-                stopped.push(component.id);
-            }
+        let ids = self.only_for(id);
+        for id in &ids {
+            self.fetches.remove(id);
+            self.trouble.remove(id);
         }
-        if let (false, Some(shelf)) = (stopped.is_empty(), &self.shelf) {
+        if let Some(shelf) = &self.shelf {
             // What has arrived stays until the next start, in case somebody changes their mind.
-            let _ = shelf.change(|r| {
-                r.components
-                    .retain(|id, e| e.done || !stopped.contains(&&**id))
-            });
-            self.version += 1;
+            let _ = shelf.change(|r| r.components.retain(|id, e| e.done || !ids.contains(&&**id)));
         }
+        self.version += 1;
     }
 
     /// Delete it, and what only it needed. Not while another one needs it.
     pub fn remove(&mut self, id: &'static str, now: Instant) {
         self.look_now(now);
-        for component in self.with_needs(id) {
-            self.fetches.remove(component.id);
+        for id in self.only_for(id) {
+            self.fetches.remove(id);
+            self.trouble.remove(id);
         }
         if let Some(shelf) = self.shelf.clone() {
             let known = Arc::clone(&self.known);
@@ -533,16 +559,43 @@ impl Components {
         }
         let ids: Vec<&'static str> = self.fetches.keys().copied().collect();
         for id in ids {
-            if let Some(result) = self.fetches.get_mut(id).and_then(|f| f.poll(now)) {
-                self.fetches.remove(id);
-                self.version += 1;
-                if let Err(why) = result {
-                    eprintln!("components: {id}: {why}");
-                    let (at, old) = (now, false);
-                    self.trouble.insert(id, Trouble { why, at, old });
+            let Some(result) = self.fetches.get_mut(id).and_then(|f| f.poll(now)) else {
+                continue;
+            };
+            let passes = |why: &str| self.fetches[id].set.will_pass(why);
+            let trouble = result.err().map(|why| {
+                eprintln!("components: {id}: {why}");
+                let last = self.trouble.get(id);
+                Trouble {
+                    passes: passes(&why),
+                    why,
+                    at: now,
+                    // It's said to somebody who asked, not each time it's tried again.
+                    old: last.is_some(),
+                    before: last.map_or(0, |t| t.before + 1),
                 }
+            });
+            match trouble {
+                Some(trouble) => self.trouble.insert(id, trouble),
+                None => self.trouble.remove(id),
+            };
+            self.fetches.remove(id);
+            self.version += 1;
+        }
+        // What's wanted and couldn't be reached.
+        let resting = |(id, t): (&&'static str, &Trouble)| {
+            let at = t.again().filter(|_| !self.fetches.contains_key(id))?;
+            Some((*id, at))
+        };
+        let resting: Vec<_> = self.trouble.iter().filter_map(resting).collect();
+        for (id, _) in resting.iter().filter(|(_, at)| now >= *at) {
+            if let Some(component) = self.known(id).map(|k| k.component) {
+                self.fetch(component, false, now);
+                self.version += 1;
             }
         }
+        let again = resting.iter().map(|(_, at)| *at);
+        let again = again.filter(|at| now < *at).min();
         // What's said about a failure goes away again.
         for trouble in self.trouble.values_mut().filter(|t| !t.old) {
             trouble.old = now >= trouble.at + SAID;
@@ -550,7 +603,8 @@ impl Components {
         }
         let said = self.trouble.values().filter(|t| !t.old);
         let said = said.map(|t| t.at + SAID).min();
-        (!self.fetches.is_empty()).then(|| now + LOOK).or(said)
+        let busy = (!self.fetches.is_empty()).then(|| now + LOOK);
+        [busy, said, again].into_iter().flatten().min()
     }
 }
 
@@ -835,7 +889,7 @@ pub(crate) mod tests {
         assert!(c.trouble("voices", now).unwrap().contains("is busy"));
         assert!(c.tick(now).is_some_and(|at| at > now), "that goes away");
         assert_eq!(c.trouble("voices", now + SAID), None);
-        assert_eq!(c.tick(now + SAID), None);
+        assert!(c.tick(now + SAID).is_some_and(|at| at > now + AGAIN / 2));
         // The feature is used, now and in a while.
         c.wait_for("voices", now + AGAIN / 2);
         assert_eq!(c.state("voices"), State::Waiting);
@@ -847,6 +901,49 @@ pub(crate) mod tests {
         wait(&mut c);
         assert_eq!(c.state("voices"), State::Ready);
         assert!(!room.has("models/voices/old"));
+    }
+
+    /// Nobody has to come back for it. But a server that's down isn't asked all the time, and nothing is
+    /// downloaded over and over.
+    #[test]
+    fn what_couldnt_be_reached_is_tried_again_by_itself() {
+        let room = Room::new("again");
+        let (address, log) = server(Does::Status(503));
+        let mut c = room.start(&[voices(address, &["b.json"])]);
+        c.get("voices", Instant::now());
+        wait(&mut c);
+        let mut now = Instant::now();
+        assert!(c.trouble("voices", now).is_some());
+        for pause in [1, 2, 4, 8, 16, 32, 64, 64] {
+            let tries = asked(&log);
+            c.tick(now + SAID);
+            let at = c.tick(now + SAID).expect("it would never try again");
+            assert!(at > now + AGAIN * pause - SAID, "too soon: {pause}");
+            assert!(at < now + AGAIN * pause + SAID, "too late: {pause}");
+            assert_eq!(c.state("voices"), State::Waiting);
+            c.tick(at);
+            assert!(matches!(c.state("voices"), State::Fetching(_)));
+            // Its thread needs real time, and the clock stays there.
+            let end = Instant::now() + Duration::from_secs(20);
+            while !c.fetches.is_empty() {
+                assert!(Instant::now() < end, "it never ended");
+                c.tick(at);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(asked(&log), tries + 1);
+            assert_eq!(c.trouble("voices", at), None, "it was said once");
+            now = at;
+        }
+        // Called off, it's over.
+        c.stop("voices");
+        assert_eq!(c.tick(now + AGAIN * 1000), None);
+        // A damaged one is downloaded once.
+        let (address, log) = server(Does::Lies);
+        let mut c = room.start(&[voices(address, &["b.json"])]);
+        c.get("voices", Instant::now());
+        wait(&mut c);
+        assert_eq!(c.tick(Instant::now() + AGAIN * 1000), None);
+        assert_eq!(asked(&log), 1);
     }
 
     #[test]
@@ -971,6 +1068,51 @@ pub(crate) mod tests {
             (State::Ready, State::Missing)
         );
         assert!(!room.has("components/card-1/b.dll"));
+    }
+
+    /// Somebody gets two models that need the same engine, and calls one of them off.
+    #[test]
+    fn what_another_one_needs_goes_on() {
+        let (room, (slow, _)) = (Room::new("shared"), server(Does::Sleeps));
+        let (address, _) = server(Does::Well);
+        let part = |address, folder, file| {
+            let files = set(address, &[file]).files;
+            let set = ModelSet {
+                folder,
+                address,
+                files,
+            };
+            &*Box::leak(Box::new(set))
+        };
+        let engine = component("engine", Kind::Code, part(slow, "engine-1", "a.dll"), &[]);
+        let one = component("one", Kind::Data, part(slow, "", "one.bin"), &["engine"]);
+        let two = component("two", Kind::Data, part(address, "", "two.bin"), &["engine"]);
+        for remove in [false, true] {
+            let mut c = room.start(&[one, two, engine]);
+            c.get("one", Instant::now());
+            c.get("two", Instant::now());
+            match remove {
+                true => c.remove("one", Instant::now()),
+                false => c.stop("one"),
+            }
+            assert_eq!(c.state("one"), State::Missing);
+            assert!(c.fetches.contains_key("engine"), "two needs it");
+            // Also when two itself has come.
+            let end = Instant::now() + Duration::from_secs(4);
+            while c.fetches.contains_key("two") {
+                assert!(Instant::now() < end);
+                c.tick(Instant::now());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            c.get("one", Instant::now());
+            c.stop("one");
+            assert!(c.fetches.contains_key("engine"), "two needs it still");
+            // And with the last one it goes.
+            c.stop("two");
+            assert!(!c.fetches.contains_key("engine"));
+            c.remove("two", Instant::now());
+            assert!(room.record().components.is_empty());
+        }
     }
 
     #[test]

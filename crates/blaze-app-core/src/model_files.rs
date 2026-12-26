@@ -97,6 +97,13 @@ impl ModelSet {
         }
     }
 
+    /// Whether that's a reason that goes away by itself: no internet, or a busy server. Then it's worth trying again. A
+    /// damaged file isn't, since all of it would be downloaded each time.
+    pub(crate) fn will_pass(&self, why: &str) -> bool {
+        let from = self.from();
+        why == not_reached(from) || why == busy(from)
+    }
+
     /// Read all of it, and say what's wrong with the first file that isn't right. For code, before each load.
     pub fn check(&self, root: &Path) -> Result<(), String> {
         let dir = self.dir(root);
@@ -266,6 +273,10 @@ fn not_reached(from: &str) -> String {
     format!("Can't reach {from}. Check your internet connection")
 }
 
+fn busy(from: &str) -> String {
+    format!("{from} is busy. Try again in a few minutes")
+}
+
 /// Opens the file that's downloaded to. When another Blaze is at it, this one waits until that's done: true.
 fn begin(part: &Path, stop: &AtomicBool, arrived: &dyn Fn(u64)) -> std::io::Result<(File, bool)> {
     let mut waited = false;
@@ -385,10 +396,7 @@ fn get(
                 empty(&mut to)?;
                 (sum, have) = (Sha256::new(), 0);
             }
-            429 | 502 | 503 | 504 => {
-                let busy = format!("{from_where} is busy. Try again in a few minutes");
-                return Err(busy);
-            }
+            429 | 502 | 503 | 504 => return Err(busy(from_where)),
             status => {
                 return Err(format!(
                     "{from_where} didn't send the download (error {status})"
