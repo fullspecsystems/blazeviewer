@@ -3378,7 +3378,7 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": " Built 2026-12-25: BlazeQuickLookMusic, seen on macOS 15 (starts by itself in the Quick Look window, waits in Finder's columns and gallery). Owed: macOS 27, a network share, the owner's look. See the audio plan."
+        "details": " Built 2026-12-25: BlazeQuickLookMusic, seen on macOS 15 (starts by itself in the Quick Look window, waits in Finder's columns and gallery). Seen on macOS 27 as well, and the privacy gate passed. Owed: a network share, the owner's look. See the audio plan."
       },
       {
         "id": 304,

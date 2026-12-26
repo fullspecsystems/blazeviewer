@@ -123,21 +123,22 @@ public final class NoteRowsView: NSView {
         let scale = window?.backingScaleFactor ?? 2
         let size = CGSize(width: max(bounds.width, 1), height: NoteLayout.row)
         line.contentsScale = scale
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            // Never flipped: a layer's contents aren't either.
-            let image = NSImage(size: size, flipped: false) { place in
-                let number = row.number ?? 0
+        let (look, number) = (effectiveAppearance, row.number ?? 0)
+        let text = written(row, number: number)
+        // Never flipped: a layer's contents aren't either. It's drawn later, when another look may be current,
+        // and it may not hold on to this view, which has it.
+        let image = NSImage(size: size, flipped: false) { place in
+            look.performAsCurrentDrawingAppearance {
                 if number % 4 == 0 {
                     NSColor.labelColor.withAlphaComponent(number % 16 == 0 ? 0.08 : 0.04).setFill()
                     NSBezierPath(roundedRect: place, xRadius: 5, yRadius: 5).fill()
                 }
-                let text = self.written(row, number: number)
                 let high = text.size().height
                 text.draw(at: CGPoint(x: NoteLayout.side, y: (place.height - high) / 2))
-                return true
             }
-            line.contents = image.layerContents(forContentsScale: scale)
+            return true
         }
+        line.contents = image.layerContents(forContentsScale: scale)
         layer?.addSublayer(line)
         return line
     }

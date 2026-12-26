@@ -1649,13 +1649,17 @@ The first slice of Play Folder is Ember's. Moving on by hand still stops the mus
   second read ahead), `MusicModel`, `MusicView`, `MusicPreview`. What it shares with the app is in the package **`mac/BlazeSong`**: a
   module's rows, the channels' levels and the waveform's outline.
 - **When it starts by itself:** the Quick Look window floats (level 3), Finder's columns and gallery don't (level 0). There, it waits
-  for the Play button. Seen on macOS 15; **still to be seen on 27**.
+  for the Play button. Seen on macOS 15 and 27.3, in full screen (Option-Space) as well.
 - **Who shows what:** macOS keeps every type whose extension is in `AVURLAsset.audiovisualTypes()`, whatever an extension claims. On 15
   and 27 that's ogg, oga, opus, awb, mpa and **mod**, the ending of old camcorders' films. It can't play a module, so `org.openmpt.mod`
   is no longer declared as `public.audio`, and then it's ours. A test in `mac/BlazeSong` keeps that and the list of types in step.
   A side effect: Finder shows Blaze's icon for MOD files and not the note. An old copy of Blaze that's still registered can hold the
   old declaration (`lsregister -dump`).
 - **An app without FFmpeg** has no songs: `preview_song_none.rs` lets the extension link, and it isn't put into the app.
-- **The privacy gate** covers it now: `ql-corpus.sh` makes a silent module and a silent MKA with the marker words.
+- **The privacy gate** covers it now: `ql-corpus.sh` makes a silent module and a silent MKA with the marker words. **Passed** on macOS 15:
+  the extension for music wrote no file, and nothing of the songs is in the log.
+- **Colours in layers:** `NSImage.layerContents` draws later, with whatever look is current then. The rows name their own now, or they'd be
+  black on Quick Look's black full screen in light mode. They also held on to their view, one for each module opened in the app.
+- **After the end** the sound is released within some seconds, so the Mac can go to sleep.
 - **Play Folder:** Playback ▸ Play Folder under Play/Pause, hidden in Apple Photos.
-- **Owed:** macOS 27, a file on a network share, and a look by JD.
+- **Owed:** a file on a network share, and a look by JD.

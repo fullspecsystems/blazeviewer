@@ -168,9 +168,15 @@ private struct Notes: View {
     }
 }
 
+/// Quick Look's full screen is dark in light mode too, which SwiftUI knows and the views' window doesn't say.
+private func appearance(_ scheme: ColorScheme) -> NSAppearance? {
+    NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+}
+
 private struct Rows: NSViewRepresentable {
     let model: MusicModel
     let layout: NoteLayout
+    @Environment(\.colorScheme) private var scheme
 
     func makeNSView(context: Context) -> NoteRowsView {
         let view = NoteRowsView()
@@ -179,6 +185,7 @@ private struct Rows: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NoteRowsView, context: Context) {
+        if view.appearance?.name != appearance(scheme)?.name { view.appearance = appearance(scheme) }
         view.arrange(cell: layout.cell, gap: layout.gap)
         view.show(model.rows)
     }
@@ -187,6 +194,7 @@ private struct Rows: NSViewRepresentable {
 private struct Bars: NSViewRepresentable {
     let model: MusicModel
     let layout: NoteLayout
+    @Environment(\.colorScheme) private var scheme
 
     func makeNSView(context: Context) -> LevelBarsView {
         let view = LevelBarsView()
@@ -195,6 +203,7 @@ private struct Bars: NSViewRepresentable {
     }
 
     func updateNSView(_ view: LevelBarsView, context: Context) {
+        if view.appearance?.name != appearance(scheme)?.name { view.appearance = appearance(scheme) }
         view.arrange((0..<layout.channels).map(layout.x), width: CGFloat(layout.cell) * NoteLayout.letter)
         view.show(model.loud)
     }
