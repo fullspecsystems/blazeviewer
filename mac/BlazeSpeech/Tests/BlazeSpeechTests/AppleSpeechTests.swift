@@ -55,12 +55,12 @@ final class AppleSpeechTests: XCTestCase {
         return Array(UnsafeBufferPointer(start: buffer.floatChannelData?[0], count: Int(buffer.frameLength)))
     }
 
-    private func spoken(_ text: String) throws -> [Float] {
+    private func spoken(_ text: String, by voice: String = "Samantha") throws -> [Float] {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("blaze-speech-\(UUID()).wav")
         defer { try? FileManager.default.removeItem(at: file) }
         let say = Process()
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        say.arguments = ["-v", "Samantha", "-o", file.path, "--data-format=LEI16@16000", text]
+        say.arguments = ["-v", voice, "-o", file.path, "--data-format=LEI16@16000", text]
         try say.run()
         say.waitUntilExit()
         return try samples(of: file)
@@ -81,6 +81,25 @@ final class AppleSpeechTests: XCTestCase {
         }
         XCTAssertGreaterThan(try XCTUnwrap(words.last).start, length / 2)
         XCTAssertLessThanOrEqual(try XCTUnwrap(words.last).end, length + 0.1)
+    }
+
+    func testWhichLanguage() async throws {
+        let english = try await AppleSpeech.language(of: try spoken(Self.text), guess: "en-US")
+        XCTAssertEqual(english?.language, "en-US")
+        XCTAssertGreaterThan(try XCTUnwrap(english).sure, 0.8)
+        let french = try spoken("Le premier jour, personne n'avait vraiment lu le mode d'emploi.", by: "Thomas")
+        try XCTSkipIf(french.count < 16_000, "no French voice on this Mac")
+        let heard = try await AppleSpeech.language(of: french, guess: "en-US")
+        let result = try XCTUnwrap(heard)
+        // Without macOS's French it can't be heard again, but nobody takes it for English.
+        let hasFrench = await AppleSpeech.state(of: "fr") == .ready
+        if hasFrench {
+            XCTAssertTrue(result.language.hasPrefix("fr") && result.sure > 0.8, "\(result)")
+        } else {
+            XCTAssertLessThan(result.sure, 0.6)
+        }
+        let nothing = try await AppleSpeech.language(of: [Float](repeating: 0, count: 48_000), guess: "en-US")
+        XCTAssertNil(nothing)
     }
 
     func testNothingToHear() async throws {

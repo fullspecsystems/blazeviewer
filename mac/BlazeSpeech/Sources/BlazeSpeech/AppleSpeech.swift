@@ -3,6 +3,7 @@
 // It runs on this Mac, and macOS keeps its language models. Nothing here downloads one unless `fetch` is
 // called, which is for a person's click. Sound comes in pieces, cut by whoever calls.
 import AVFoundation
+import NaturalLanguage
 import Speech
 
 /// A word, with its place in the piece it was heard in, in seconds.
@@ -12,9 +13,11 @@ public struct HeardWord: Equatable, Sendable {
     /// As it's written, with the space before it in a language that has them, so a line is only these put
     /// together.
     public var text: String
+    /// How sure the engine is of it, from 0 to 1.
+    public var sure: Double
 
-    public init(start: Double, end: Double, text: String) {
-        (self.start, self.end, self.text) = (start, end, text)
+    public init(start: Double, end: Double, text: String, sure: Double = 1) {
+        (self.start, self.end, self.text, self.sure) = (start, end, text, sure)
     }
 }
 
@@ -108,12 +111,35 @@ public enum AppleSpeech {
         return try await heard.value
     }
 
+    /// The language that's spoken, and how sure that is, from 0 to 1. `nil` for silence.
+    ///
+    /// The engine has to be told a language. In the right one it's sure of nearly every word (0.93 and more
+    /// with clear voices), and in a wrong one of less than half. What it writes then still looks like the language that was
+    /// spoken ("El primer dia nos dimos cuenta"), and macOS can tell the language of a text. So it's heard in
+    /// `guess` first, and again in what the text looks like. Only languages that macOS has already are tried.
+    public static func language(of sound: [Float], guess: String) async throws -> (language: String, sure: Double)? {
+        let known = await closest(to: guess) ?? "en-US"
+        let first = try await words(in: sound, language: known)
+        guard !first.isEmpty else { return nil }
+        let sure = first.map(\.sure).reduce(0, +) / Double(first.count)
+        if sure >= 0.8 { return (known, sure) }
+        let reader = NLLanguageRecognizer()
+        reader.processString(first.map(\.text).joined())
+        let looks = reader.languageHypotheses(withMaximum: 1).first
+        guard let looks, looks.value >= 0.5, let other = await closest(to: looks.key.rawValue), other != known,
+            await state(of: other) == .ready
+        else { return (known, sure) }
+        let second = try await words(in: sound, language: other)
+        let surer = second.isEmpty ? 0 : second.map(\.sure).reduce(0, +) / Double(second.count)
+        return surer > sure ? (other, surer) : (known, sure)
+    }
+
     /// Let macOS have the model's memory back.
     public static func rest() async { await SpeechModels.endRetention() }
 
     private static func transcriber(_ locale: Locale) -> SpeechTranscriber {
         SpeechTranscriber(
-            locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+            locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     }
 
     /// Each run of the text with a time is a word.
@@ -122,7 +148,9 @@ public enum AppleSpeech {
         for run in text.runs {
             let part = String(text[run.range].characters)
             if let time = run.audioTimeRange {
-                words.append(HeardWord(start: time.start.seconds, end: time.end.seconds, text: part))
+                words.append(
+                    HeardWord(
+                        start: time.start.seconds, end: time.end.seconds, text: part, sure: run.transcriptionConfidence ?? 1))
             } else if words.isEmpty == false {
                 words[words.count - 1].text += part  // a mark after it
             }
