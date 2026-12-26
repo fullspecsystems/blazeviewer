@@ -85,6 +85,7 @@ mod sdf_rect;
 mod shaped_text;
 // Windows single-instance: elect one primary process, forward later launches
 // (Explorer double-click / multi-select) to it via WM_COPYDATA (task #14).
+mod search_keys;
 #[cfg(windows)]
 mod single_instance;
 #[cfg(windows)]
@@ -786,6 +787,10 @@ struct App {
     notes_sig: Option<(u64, u64)>,
     /// The Transcript tab keeps the heard sentence in view, until someone scrolls away (task #293).
     transcript_follows: bool,
+    /// Its search field: what's looked for, whether it has the keys, the places found, the chosen one.
+    search: panels_ui::transcript::Search,
+    /// The input method is on for the search field (a window allows it only while someone types there).
+    ime_allowed: bool,
     /// What the Transcript tab shows: how many paragraphs, sentences in the last, and the heard sentence.
     transcript_sig: Option<TranscriptSig>,
     /// When the notes' level bars were last drawn.
@@ -1441,6 +1446,8 @@ impl App {
             door_sig: None,
             song_place: None,
             transcript_follows: true,
+            search: Default::default(),
+            ime_allowed: false,
             transcript_sig: None,
             notes_sig: None,
             notes_drawn_at: None,
@@ -1866,6 +1873,110 @@ impl App {
             && self.core.video_progress_row().is_some()
     }
 
+    /// Typing in the transcript's search field (task #293): whether this key press was the field's. Ctrl+F
+    /// leads there while the tab is open. While the field has the keys, its presses stay with it (egui has
+    /// them already) and Esc, Return, Up and Down do what they do in a search; a release never comes here,
+    /// so the core always hears it.
+    fn search_takes(&mut self, code: KeyCode, event_loop: &ActiveEventLoop) -> bool {
+        use search_keys::SearchKey;
+        let tab_open = self.core.inspector_panel_visible()
+            && self.core.inspector_tab() == blaze_app_core::InspectorTab::Transcript
+            && !self.core.transcript_page().paragraphs.is_empty();
+        let mods = self.core.mods;
+        if !self.search.focused {
+            if tab_open && code == KeyCode::KeyF && mods.ctrl && !mods.alt && !mods.shift {
+                self.focus_search(true);
+                return true;
+            }
+            return false;
+        }
+        let has_text = !self.search.text.is_empty();
+        // The chords that aren't the text's go on to the core, as releases always do.
+        if search_keys::for_core(true, true, code, mods, has_text) {
+            return false;
+        }
+        let taken = match search_keys::route(true, code, mods.ctrl, mods.alt, has_text) {
+            SearchKey::App => false,
+            SearchKey::Field => true,
+            SearchKey::Clear => {
+                self.search.text.clear();
+                self.search.found = None;
+                self.search.at = 0;
+                true
+            }
+            SearchKey::Leave => {
+                self.focus_search(false);
+                true
+            }
+            SearchKey::Go => {
+                self.go_to_place(self.search.at);
+                true
+            }
+            SearchKey::Next => {
+                let n = self.search.found.as_ref().map_or(0, |(_, p)| p.len());
+                self.search.at = (self.search.at + 1).min(n.saturating_sub(1));
+                true
+            }
+            SearchKey::Previous => {
+                self.search.at = self.search.at.saturating_sub(1);
+                true
+            }
+        };
+        self.overlay_dirty = true;
+        if let Some(w) = self.window.as_ref() {
+            w.request_redraw();
+        }
+        self.drain_effects(event_loop);
+        taken
+    }
+
+    /// Give the search field the keys, or take them back. The input method is allowed only while it has them.
+    fn focus_search(&mut self, on: bool) {
+        if self.search.focused == on {
+            return;
+        }
+        self.search.focused = on;
+        if self.ime_allowed != on {
+            self.ime_allowed = on;
+            if let Some(w) = self.window.as_ref() {
+                w.set_ime_allowed(on);
+            }
+        }
+        self.overlay_dirty = true;
+        if let Some(w) = self.window.as_ref() {
+            w.request_redraw();
+        }
+    }
+
+    /// Where the search's text is said, again: when it changes, and when more has been heard.
+    fn find_in_transcript(&mut self) {
+        if self.search.text.trim().is_empty() {
+            self.search.found = None;
+            return;
+        }
+        let (count, places) = self.core.transcript_find(&self.search.text);
+        self.search.at = self.search.at.min(places.len().saturating_sub(1));
+        self.search.found = Some((count, std::sync::Arc::new(places)));
+        self.overlay_dirty = true;
+    }
+
+    /// Go to the `i`th place found, and follow what's heard from there.
+    fn go_to_place(&mut self, i: usize) {
+        let Some(at) = self
+            .search
+            .found
+            .as_ref()
+            .and_then(|(_, p)| p.get(i))
+            .map(|p| p.excerpt.at)
+        else {
+            return;
+        };
+        self.search.at = i;
+        self.core.transcript_go_to(at);
+        self.transcript_follows = true;
+        self.overlay_dirty = true;
+    }
+
     /// Whether the windowed menu bar should show — **Linux only** (the egui stand-in for the
     /// native muda bar, which can't attach to winit's non-GTK window). Windowed mode only; the
     /// fullscreen speed mode stays chrome-free, matching the native bar's windowed-only rule.
@@ -2176,6 +2287,7 @@ impl App {
         let mut frame = panels_ui::PanelFrame::snapshot(&self.core);
         if let Some(t) = frame.inspector.as_mut().and_then(|i| i.transcript.as_mut()) {
             t.follows = self.transcript_follows;
+            t.search = self.search.clone();
         }
         // PB_DOOR_DIAG: every time the overlay texture is actually rebuilt, whether the door card
         // is in it. If the card is stuck on screen but these lines STOP (no rebuild) while the
@@ -2523,6 +2635,13 @@ impl App {
                 self.transcript_follows = true;
             }
             A::TranscriptFollow(on) => self.transcript_follows = on,
+            A::TranscriptSearch(text) => {
+                self.search.text = text;
+                self.search.at = 0;
+                self.find_in_transcript();
+            }
+            A::TranscriptSearchFocus(on) => self.focus_search(on),
+            A::TranscriptPlace(i) => self.go_to_place(i),
             A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
             // (`DialogKind::AskImage`) — fully wired on winit (multi-line question field).
@@ -5035,6 +5154,36 @@ impl ApplicationHandler for App {
                     | WindowEvent::Touch(..)
             );
             let track = overlay_tracks(&event);
+            // Typing in the transcript's search field (task #293, the exception to ADR-023): the presses
+            // that are the field's, every release (so egui's own key state stays right; the core gets
+            // them too, below), and the input method's text.
+            let typing = self.search.focused
+                && match &event {
+                    WindowEvent::KeyboardInput {
+                        event:
+                            KeyEvent {
+                                physical_key: PhysicalKey::Code(code),
+                                state,
+                                ..
+                            },
+                        ..
+                    } => {
+                        let has_text = !self.search.text.is_empty();
+                        let (ctrl, alt) = (self.core.mods.ctrl, self.core.mods.alt);
+                        let pressed = *state == ElementState::Pressed;
+                        !pressed
+                            || search_keys::route(true, *code, ctrl, alt, has_text)
+                                == search_keys::SearchKey::Field
+                    }
+                    WindowEvent::Ime(_) | WindowEvent::ModifiersChanged(_) => true,
+                    _ => false,
+                };
+            if typing {
+                let resp = ov.on_window_event(&win, &event);
+                if resp.repaint {
+                    self.overlay_dirty = true;
+                }
+            }
             if (panel_open && pointer) || track {
                 let resp = ov.on_window_event(&win, &event);
                 if resp.repaint {
@@ -5125,6 +5274,18 @@ impl ApplicationHandler for App {
             self.drain_effects(event_loop);
             return;
         }
+        // A click on the picture gives the keys back (task #293).
+        if self.search.focused
+            && matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                }
+            )
+        {
+            self.focus_search(false);
+        }
         match event {
             WindowEvent::CloseRequested => self.begin_exit(),
 
@@ -5194,6 +5355,7 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => match state {
+                ElementState::Pressed if self.search_takes(code, event_loop) => {}
                 ElementState::Pressed => {
                     // Linux windowed menu bar: the keyboard drives the menus GTK-style —
                     // Alt+mnemonic (Alt+F → File) or F10 opens, arrows navigate, Enter
@@ -5385,6 +5547,8 @@ impl ApplicationHandler for App {
             // navigation never gets stuck auto-advancing (a known winit repeat /
             // lost-key-up hazard, called out in CLAUDE.md).
             WindowEvent::Focused(false) => {
+                // The search field lets go of the keys too (task #293).
+                self.focus_search(false);
                 // The core clears the held set + gesture accumulators + any stuck drag (the
                 // focus-loss release net) — same entry point the Swift host uses (NS0 Phase C2).
                 self.core.handle(contract::CoreEvent::FocusLost);
@@ -6095,7 +6259,15 @@ impl ApplicationHandler for App {
                 let last = page.last().map_or(0, |p| p.sentences.len());
                 (page.len(), last, self.core.transcript_here())
             });
+        // The tab closed: its field lets go of the keys.
+        if transcript_sig.is_none() && self.search.focused {
+            self.focus_search(false);
+        }
         if transcript_sig != self.transcript_sig {
+            // More was heard: look again.
+            if !self.search.text.is_empty() {
+                self.find_in_transcript();
+            }
             self.transcript_sig = transcript_sig;
             self.overlay_dirty = true;
             if let Some(w) = self.window.as_ref() {

@@ -427,8 +427,14 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   measured height, or one guessed from their length. The page is shared from one overlay frame to the next while its version
   stays. The tab strip shows the tabs the core offers (`inspector_tabs`). Headless tests: a click on a word goes to it, a wheel stops
   following, "Back to" follows again.
-- **Not yet: the search field.** The overlay takes no keyboard input, deliberately (ADR-023: keys stay with the app, and a key's
-  release must never be swallowed). Search needs either an exception for a focused text field, or a small find window. JD's call.
+- **The search field** (JD chose typing in the panel, 2026-12-26; recorded as the one exception in ADR-023): presses that are
+  the field's go to it, Esc empties it and a second Esc gives the keys back, Return goes, Up/Down choose, other Ctrl/Alt chords
+  keep their meaning, Ctrl+F leads there while the tab is open, and releases always reach the core
+  (`blaze-app/src/search_keys.rs`, tested with an arrow held while the focus moves). A click on the picture, the tab closing or
+  the window losing the focus end it; the input method is allowed only while it has the keys. While it has text, the places
+  replace the text, each with its time and the word in bold, "3 of 6" in the field and "6 places" in the footer. Seen in the app:
+  "rabbit", Down twice, Return went to 0:55, two Esc, then Right reached the film. Up/down chevrons adapted from Font Awesome
+  Free's chevron-left.
 - **A recording's words** between its cover and its waveform, from `song_words()`, with a soft edge in the window's color like the
   Mac's shadow; a recording's bar has a subtitle button that turns them on and off (`offers_song_words()`), and C does it for a song.
   The song's redraw signature includes the start of the line being said.
@@ -436,4 +442,4 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   transcripts aren't available.
 - Seen in the app on the synthetic film and the Alice WAV (dark theme, disposable profile, muted): the tab fills as it's heard,
   follows, and a click went to the sentence clicked; the words change on the song. **Owed:** the light theme, a recording of 10 minutes
-  or more for its button, names for the model files (slice 3), search.
+  or more for its button, names for the model files (slice 3).

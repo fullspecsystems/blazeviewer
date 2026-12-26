@@ -7,12 +7,13 @@
 //! The text can be as long as a book, so only the paragraphs in sight are laid out; the others are as tall
 //! as they were last time, or as their length suggests until then.
 //!
-//! No search field yet: the overlay takes no keyboard input (ADR-023).
+//! The search field at the top is the one place the overlay takes keys (`search_keys.rs`, the exception to
+//! ADR-023). While it has text, the places found replace the text, by chapter, each with its time.
 
 use std::sync::Arc;
 
 use super::*;
-use blaze_app_core::app_core_impl::transcript_tab::TextFrom;
+use blaze_app_core::app_core_impl::transcript_tab::{TextFrom, TranscriptPlace};
 use blaze_app_core::panels::{TranscriptPanel, TranscriptState};
 use blaze_app_core::transcription::text::Page;
 use blaze_decode::TrackId;
@@ -43,7 +44,23 @@ pub struct TranscriptView {
     pub speech: Option<String>,
     /// The heard sentence is kept in view (the shell's, since the overlay is rebuilt each time).
     pub follows: bool,
+    /// What's looked for, and where it's said: how often, and the first places. The shell's.
+    pub search: Search,
 }
+
+/// The search field's state, kept by the shell.
+#[derive(Clone, Default)]
+pub struct Search {
+    pub text: String,
+    /// It has the keys.
+    pub focused: bool,
+    pub found: Option<(usize, Arc<Vec<TranscriptPlace>>)>,
+    /// The chosen place.
+    pub at: usize,
+}
+
+/// The field's row.
+const FIELD_H: f32 = 40.0;
 
 /// A paragraph's heading, if a chapter begins there, and its time.
 type Headings = Arc<Vec<(Option<String>, String)>>;
@@ -91,6 +108,7 @@ impl TranscriptView {
             page,
             headings,
             panel,
+            search: Search::default(),
         }
     }
 }
@@ -104,15 +122,26 @@ pub fn body(
     height: f32,
     actions: &mut Vec<PanelAction>,
 ) {
-    let text_h = (height - FOOTER_H).max(60.0);
+    let has_text = !view.page.paragraphs.is_empty();
+    if has_text {
+        field(ui, p, view, width, actions);
+    }
+    let text_h = (height - FOOTER_H - if has_text { FIELD_H } else { 0.0 }).max(60.0);
     let (room, _) = ui.allocate_exact_size(egui::vec2(width, text_h), egui::Sense::hover());
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(room)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    if view.page.paragraphs.is_empty() {
+    if !has_text {
         nothing_yet(&mut child, p, view, room);
+    } else if let Some((_, places)) = view
+        .search
+        .found
+        .as_ref()
+        .filter(|_| !view.search.text.is_empty())
+    {
+        list(&mut child, p, places, view.search.at, room, actions);
     } else {
         text(&mut child, p, view, room, actions);
         if !view.follows {
@@ -122,6 +151,184 @@ pub fn body(
         }
     }
     footer(ui, p, view, width, actions);
+}
+
+/// The search field: its text, how many places, the way through them, and a way to empty it.
+fn field(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    view: &TranscriptView,
+    width: f32,
+    actions: &mut Vec<PanelAction>,
+) {
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, FIELD_H), egui::Sense::hover());
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(row.shrink2(egui::vec2(12.0, 6.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let search = &view.search;
+    let mut text = search.text.clone();
+    let count = search.found.as_ref().map_or(0, |(n, _)| *n);
+    let extra = if text.is_empty() { 0.0 } else { 112.0 };
+    let edit = blaze_ui::text_field(&ui, &mut text, "Search")
+        .id(egui::Id::new("blaze_transcript_search"))
+        .desired_width((ui.available_width() - extra).max(60.0));
+    let r = ui.add(edit);
+    if search.focused && !r.has_focus() {
+        r.request_focus();
+    }
+    // The keys went back to the app (Esc, a click on the picture): no caret left behind. A click that just
+    // gave it the focus is told to the shell below.
+    if !search.focused && r.has_focus() && !r.gained_focus() {
+        r.surrender_focus();
+    }
+    if r.changed() {
+        actions.push(PanelAction::TranscriptSearch(text.clone()));
+    }
+    if r.gained_focus() && !search.focused {
+        actions.push(PanelAction::TranscriptSearchFocus(true));
+    }
+    if r.lost_focus() && search.focused {
+        actions.push(PanelAction::TranscriptSearchFocus(false));
+    }
+    if !text.is_empty() {
+        let small = FontId::new(11.5, FontFamily::Proportional);
+        let number = if count == 0 {
+            String::new()
+        } else {
+            format!("{} of {count}", search.at + 1)
+        };
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(number)
+                .font(small)
+                .color(p.text_secondary),
+        );
+        for (icon, label, action) in [
+            (
+                Icon::ChevronUp,
+                "Previous",
+                PanelAction::TranscriptPlace(search.at.saturating_sub(1)),
+            ),
+            (
+                Icon::ChevronDown,
+                "Next",
+                PanelAction::TranscriptPlace((search.at + 1).min(count.saturating_sub(1))),
+            ),
+            (
+                Icon::Xmark,
+                "Clear",
+                PanelAction::TranscriptSearch(String::new()),
+            ),
+        ] {
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+            let tint = if resp.hovered() {
+                p.text
+            } else {
+                p.text_secondary
+            };
+            blaze_ui::icon::paint_tinted(
+                &ui,
+                sq(rect.center().x, rect.center().y, 11.0),
+                icon,
+                tint,
+            );
+            if resp.on_hover_text(label).clicked() && (count > 0 || label == "Clear") {
+                actions.push(action);
+            }
+        }
+    }
+}
+
+/// The places found, by chapter, each with its time and a little of what's said around it.
+fn list(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    places: &[TranscriptPlace],
+    at: usize,
+    room: egui::Rect,
+    actions: &mut Vec<PanelAction>,
+) {
+    let font = FontId::new(13.0, FontFamily::Proportional);
+    let small = FontId::new(11.5, FontFamily::Proportional);
+    let bold = FontId::new(13.0, FontFamily::Name(blaze_ui::SEMIBOLD.into()));
+    let wrap = room.width() - 2.0 * SIDE - 8.0;
+    ui.visuals_mut().clip_rect_margin = 0.0;
+    egui::ScrollArea::vertical()
+        .id_salt("blaze_transcript_places")
+        .auto_shrink([false, false])
+        .max_height(room.height())
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if places.is_empty() {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new("Not found").color(p.text_secondary));
+                });
+                return;
+            }
+            for (i, place) in places.iter().enumerate() {
+                if let Some(h) = &place.heading {
+                    ui.add_space(8.0);
+                    let g = galley(ui, h, bold.clone(), p.text, wrap);
+                    let (r, _) = ui.allocate_exact_size(
+                        egui::vec2(room.width(), g.size().y + 6.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter()
+                        .galley(egui::pos2(r.left() + SIDE, r.top() + 3.0), g, p.text);
+                }
+                let mut job = egui::text::LayoutJob::default();
+                job.wrap.max_width = wrap;
+                let plain = egui::TextFormat {
+                    font_id: font.clone(),
+                    color: p.text_secondary,
+                    ..Default::default()
+                };
+                let e = &place.excerpt;
+                job.append(
+                    &format!("{}  ", place.time),
+                    0.0,
+                    egui::TextFormat {
+                        font_id: small.clone(),
+                        ..plain.clone()
+                    },
+                );
+                job.append(&e.before, 0.0, plain.clone());
+                job.append(
+                    &e.hit,
+                    0.0,
+                    egui::TextFormat {
+                        font_id: bold.clone(),
+                        color: p.text,
+                        ..plain.clone()
+                    },
+                );
+                job.append(&e.after, 0.0, plain);
+                let g = ui.fonts(|f| f.layout_job(job));
+                let (r, resp) = ui.allocate_exact_size(
+                    egui::vec2(room.width(), g.size().y + 10.0),
+                    egui::Sense::click(),
+                );
+                if i == at {
+                    ui.painter().rect_filled(
+                        r.shrink2(egui::vec2(6.0, 0.0)),
+                        6.0,
+                        p.accent.gamma_multiply(0.35),
+                    );
+                    resp.scroll_to_me(None);
+                } else if resp.hovered() {
+                    ui.painter()
+                        .rect_filled(r.shrink2(egui::vec2(6.0, 0.0)), 6.0, p.control_hover);
+                }
+                ui.painter()
+                    .galley(egui::pos2(r.left() + SIDE, r.top() + 5.0), g, p.text);
+                if resp.clicked() {
+                    actions.push(PanelAction::TranscriptPlace(i));
+                }
+            }
+        });
 }
 
 fn nothing_yet(ui: &mut egui::Ui, p: &Palette, view: &TranscriptView, room: egui::Rect) {
@@ -368,10 +575,17 @@ fn footer(
         );
     }
     let small = FontId::new(11.5, FontFamily::Proportional);
-    let status = if view.page.paragraphs.is_empty() {
-        String::new()
-    } else {
-        view.status.clone()
+    let found = view
+        .search
+        .found
+        .as_ref()
+        .filter(|_| !view.search.text.is_empty());
+    let status = match found {
+        Some((0, _)) => "Not found".to_string(),
+        Some((1, _)) => "1 place".to_string(),
+        Some((n, _)) => format!("{n} places"),
+        None if view.page.paragraphs.is_empty() => String::new(),
+        None => view.status.clone(),
     };
     let source = match view.tracks.iter().find(|t| t.2) {
         // "English · SubRip": the kind of file is in the menu.
@@ -498,6 +712,7 @@ mod tests {
             follows,
             page: Arc::new(page),
             headings: Arc::new(headings),
+            search: Search::default(),
         }
     }
 
@@ -566,8 +781,8 @@ mod tests {
 
     #[test]
     fn a_click_on_a_word_goes_to_it() {
-        // The first paragraph's text starts under its time, at the left.
-        let at = egui::pos2(SIDE + 30.0, 30.0);
+        // The first paragraph's text starts under the search field and its time, at the left.
+        let at = egui::pos2(SIDE + 30.0, FIELD_H + 30.0);
         let click = vec![
             egui::Event::PointerMoved(at),
             egui::Event::PointerButton {

@@ -316,6 +316,14 @@ flattened model over FFI); the ephemeral layer is never suppressed. Windows keep
 panels until the egui phase. Phase 0 + the info-line decouple are implemented and green (542
 tests); see [`hud-panels-plan.md`](hud-panels-plan.md).
 
+**One exception (2026-12-26, owner): the Transcript tab's search field** (task #293). While it has the focus,
+key **presses** that are the field's go to it (letters, editing, Ctrl+A/C/V/X/Z); Esc empties it and a second
+Esc gives the keys back, Return and Up/Down go through the places found, and other Ctrl or Alt chords keep
+their meaning. Key **releases always reach the core as well**, so a key held when the focus moved can never
+stay held, which was this rule's reason. A click on the picture, the tab closing or the window losing the
+focus end it. Windows/Linux: `blaze-app/src/search_keys.rs`, tested with an arrow held while the focus moves;
+the Mac: `CoreModel.swift`, "Typing in the transcript's search field".
+
 ---
 
 ### ADR-024 — Two viewing modes, one residency invariant: previews are blazing-only; interaction serves from a resident, display-capped Original pyramid

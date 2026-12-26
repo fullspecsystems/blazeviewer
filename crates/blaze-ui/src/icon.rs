@@ -104,6 +104,10 @@ pub enum Icon {
     ChevronLeft,
     /// Toolbar: next photo (matches SF `chevron.right`).
     ChevronRight,
+    /// The previous place found in a transcript (SF `chevron.up`): chevron-left, turned.
+    ChevronUp,
+    /// The next place found (SF `chevron.down`).
+    ChevronDown,
     /// Toolbar: previous folder (matches SF `chevron.left.2`).
     AnglesLeft,
     /// Toolbar: next folder (matches SF `chevron.right.2`).
@@ -204,6 +208,8 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Spin => glyph!("cube-turntable"),
         Icon::ChevronLeft => glyph!("chevron-left"),
         Icon::ChevronRight => glyph!("chevron-right"),
+        Icon::ChevronUp => glyph!("chevron-up"),
+        Icon::ChevronDown => glyph!("chevron-down"),
         Icon::AnglesLeft => glyph!("angles-left"),
         Icon::AnglesRight => glyph!("angles-right"),
         Icon::Shuffle => glyph!("shuffle"),
@@ -487,6 +493,8 @@ mod tests {
             Icon::Spin,
             Icon::ChevronLeft,
             Icon::ChevronRight,
+            Icon::ChevronUp,
+            Icon::ChevronDown,
             Icon::AnglesLeft,
             Icon::AnglesRight,
             Icon::Shuffle,

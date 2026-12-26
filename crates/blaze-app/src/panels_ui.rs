@@ -154,6 +154,12 @@ pub enum PanelAction {
     },
     /// Keep the heard sentence in view, or stop (someone scrolled away).
     TranscriptFollow(bool),
+    /// What's looked for in the transcript changed.
+    TranscriptSearch(String),
+    /// The search field took the keys (a click in it), or let them go.
+    TranscriptSearchFocus(bool),
+    /// Choose a place found and go there.
+    TranscriptPlace(usize),
     /// Read the file's own subtitles, or what's heard.
     TranscriptFrom(blaze_app_core::app_core_impl::transcript_tab::TextFrom),
     Ask,

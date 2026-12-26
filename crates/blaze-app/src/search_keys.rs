@@ -1,0 +1,203 @@
+//! **Typing in the transcript's search field** (task #293): the one place the overlay takes keys. The
+//! exception to ADR-023, and the rule that keeps its reason: only key **presses** go to the field while it
+//! has the focus; key **releases** always go on to the core as well, so a key held when the focus moved can
+//! never stay held. The Mac does the same (`CoreModel.swift`, "Typing in the transcript's search field").
+//!
+//! - Esc clears the text, and a second Esc gives the keyboard back to the app.
+//! - Return goes to the chosen place; Up and Down choose.
+//! - Chords with Ctrl or Alt keep their meaning, except Ctrl+A, C, V, X and Z, which belong to the text.
+//! - Ctrl+F leads to the field while the tab is open (decided by the shell, before this).
+//! - A click on the picture, the tab closing or the window losing the focus end it (the shell).
+
+use winit::keyboard::KeyCode;
+
+/// Where a key goes while the field has the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKey {
+    /// To the field: a letter, a deletion, a move in the text, a text chord.
+    Field,
+    /// To the app as usual: every release, and chords that aren't the text's.
+    App,
+    /// Esc with text: empty the field.
+    Clear,
+    /// Esc on an empty field: the keyboard goes back to the app.
+    Leave,
+    /// Return: go to the chosen place.
+    Go,
+    Next,
+    Previous,
+}
+
+/// What the core is told about a key: everything when the field hasn't the focus, and while it has, only
+/// releases and the chords that aren't the text's. The shell sends the rest to the field.
+pub fn for_core(
+    focused: bool,
+    pressed: bool,
+    code: KeyCode,
+    mods: blaze_app_core::contract::Modifiers,
+    has_text: bool,
+) -> bool {
+    !focused || route(pressed, code, mods.ctrl, mods.alt, has_text) == SearchKey::App
+}
+
+/// Where `code` goes while the search field has the focus.
+pub fn route(pressed: bool, code: KeyCode, ctrl: bool, alt: bool, has_text: bool) -> SearchKey {
+    if !pressed {
+        // Always on to the core, whatever the field did with the press: a held key must be let go.
+        return SearchKey::App;
+    }
+    match code {
+        KeyCode::Escape if has_text => SearchKey::Clear,
+        KeyCode::Escape => SearchKey::Leave,
+        KeyCode::Enter | KeyCode::NumpadEnter => SearchKey::Go,
+        KeyCode::ArrowDown => SearchKey::Next,
+        KeyCode::ArrowUp => SearchKey::Previous,
+        KeyCode::KeyA | KeyCode::KeyC | KeyCode::KeyV | KeyCode::KeyX | KeyCode::KeyZ
+            if ctrl && !alt =>
+        {
+            SearchKey::Field
+        }
+        _ if ctrl || alt => SearchKey::App,
+        // Function keys and the media keys aren't text.
+        KeyCode::F1
+        | KeyCode::F2
+        | KeyCode::F3
+        | KeyCode::F4
+        | KeyCode::F5
+        | KeyCode::F6
+        | KeyCode::F7
+        | KeyCode::F8
+        | KeyCode::F9
+        | KeyCode::F10
+        | KeyCode::F11
+        | KeyCode::F12
+        | KeyCode::MediaPlayPause
+        | KeyCode::MediaTrackNext
+        | KeyCode::MediaTrackPrevious
+        | KeyCode::MediaStop => SearchKey::App,
+        _ => SearchKey::Field,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_go_to_the_field_and_esc_clears_then_leaves() {
+        assert_eq!(
+            route(true, KeyCode::KeyR, false, false, false),
+            SearchKey::Field
+        );
+        assert_eq!(
+            route(true, KeyCode::Space, false, false, true),
+            SearchKey::Field
+        );
+        assert_eq!(
+            route(true, KeyCode::ArrowLeft, false, false, true),
+            SearchKey::Field
+        );
+        assert_eq!(
+            route(true, KeyCode::Backspace, false, false, true),
+            SearchKey::Field
+        );
+        assert_eq!(
+            route(true, KeyCode::Escape, false, false, true),
+            SearchKey::Clear
+        );
+        assert_eq!(
+            route(true, KeyCode::Escape, false, false, false),
+            SearchKey::Leave
+        );
+        assert_eq!(
+            route(true, KeyCode::Enter, false, false, true),
+            SearchKey::Go
+        );
+        assert_eq!(
+            route(true, KeyCode::ArrowDown, false, false, true),
+            SearchKey::Next
+        );
+        assert_eq!(
+            route(true, KeyCode::ArrowUp, false, false, true),
+            SearchKey::Previous
+        );
+    }
+
+    #[test]
+    fn chords_keep_their_meaning_except_the_texts() {
+        for code in [
+            KeyCode::KeyA,
+            KeyCode::KeyC,
+            KeyCode::KeyV,
+            KeyCode::KeyX,
+            KeyCode::KeyZ,
+        ] {
+            assert_eq!(
+                route(true, code, true, false, true),
+                SearchKey::Field,
+                "{code:?}"
+            );
+        }
+        assert_eq!(
+            route(true, KeyCode::KeyO, true, false, true),
+            SearchKey::App,
+            "Ctrl+O opens"
+        );
+        assert_eq!(
+            route(true, KeyCode::KeyF, false, true, true),
+            SearchKey::App,
+            "Alt+F, the menu"
+        );
+        assert_eq!(
+            route(true, KeyCode::F11, false, false, true),
+            SearchKey::App
+        );
+    }
+
+    /// ADR-023's reason, kept: an arrow held while the focus goes to the field is let go when it's released.
+    #[test]
+    fn an_arrow_held_while_the_focus_moves_to_the_field_is_let_go() {
+        use blaze_app_core::contract::{CoreEvent, Modifiers};
+        use blaze_app_core::BlazeKey;
+        let mut core = blaze_app_core::AppCore::headless(blaze_app_core::Viewport {
+            width: 800,
+            height: 600,
+            scale_factor: 1.0,
+        });
+        let mods = Modifiers::default();
+        // Pressed before the field has the focus: the core holds it.
+        assert!(for_core(false, true, KeyCode::ArrowRight, mods, false));
+        core.handle(CoreEvent::KeyDown {
+            key: BlazeKey::ArrowRight,
+            mods,
+            repeat: false,
+        });
+        assert!(core.held_nav().is_some(), "held");
+        // Ctrl+F: now the field has the focus. Its repeats are the field's...
+        assert!(!for_core(true, true, KeyCode::ArrowRight, mods, false));
+        // ...but the release goes on to the core.
+        assert!(for_core(true, false, KeyCode::ArrowRight, mods, false));
+        core.handle(CoreEvent::KeyUp {
+            key: BlazeKey::ArrowRight,
+        });
+        assert_eq!(core.held_nav(), None, "nothing stays held");
+    }
+
+    #[test]
+    fn every_release_goes_on_to_the_app() {
+        for code in [
+            KeyCode::ArrowRight,
+            KeyCode::KeyR,
+            KeyCode::Escape,
+            KeyCode::Enter,
+        ] {
+            for (ctrl, text) in [(false, false), (true, true)] {
+                assert_eq!(
+                    route(false, code, ctrl, false, text),
+                    SearchKey::App,
+                    "{code:?}"
+                );
+            }
+        }
+    }
+}
