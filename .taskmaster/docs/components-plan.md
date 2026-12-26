@@ -5,8 +5,9 @@ heavy", with parts that download "on demand when they are first needed or used",
 "A plugin system is probably over-engineering, but what we do need is something that can automatically detect an update is needed and download
 it as soon as an update installs. And we need to be able to validate the integrity of things."
 
-Downloads of 0.10.0: Mac 36 MB, Windows 32 MB, Linux 44 MB. The first components: the speaker models (20 MB, Mac, #307), the graphics-card part of
-transcription (12 MB, Windows, #305), and Whisper and Parakeet (356 and 574 MB, #305).
+Downloads of 0.10.0: Mac 36 MB, Windows 32 MB, Linux 44 MB. The first components: the speaker models (20 MB, Mac, #307), the speech
+engine and its graphics-card part (12 MB for the latter, Windows, #305; the engine too since the owner told Ember so on 2026-12-26), and Whisper
+and Parakeet (356 and 574 MB, #305).
 
 ## 1. What may be a component
 
@@ -24,7 +25,8 @@ has to be asked of a server to know whether they're right or out of date.
 Two kinds:
 
 - **Data** (models). They work with any Blaze that knows their format, so an app update usually leaves them alone.
-- **Code** (`ggml-vulkan`). It has to come from the same build as the app that loads it, so its version is the app's.
+- **Code** (the speech engine, `ggml-vulkan`). It has to fit the app that loads it, so its version is compiled into the app: `components/speech-1.9.6-x64`. An
+  app update that keeps the engine's version needs no download.
 
 Components can share files. A file goes when the last one that needs it is removed.
 
@@ -41,7 +43,7 @@ Components can share files. A file goes when the last one that needs it is remov
 
 - **At the first start of a new version** Blaze compares what's installed with what it has compiled in. That takes no network. What's out of date is
   downloaded right away in the background, without asking again: whoever switched it on wants it to work. Data that's still the same is kept.
-- **Until it's there,** the feature falls back if it can (Whisper on the processor) or says "Updating…" with how far it is. It never loads the
+- **Until it's there,** the feature falls back if it can (the processor while the graphics-card part comes) or says "Updating…" with how far it is. It never loads the
   old code. Offline, it says what it needs, and tries again when it's wanted.
 - The old version's files go once the new ones are right. After going back to an older Blaze it works the same way round.
 - **Later, if it's worth it:** the updater gets the next version's components together with the update, before it installs.
@@ -57,7 +59,8 @@ Components can share files. A file goes when the last one that needs it is remov
 
 ## 6. Work
 
-1. `model_files.rs`: download, checksum, going on after a break, stop, remove. **Done** (#307).
+1. `model_files.rs`: download, checksum, going on after a break, stop, remove. **Done** (#307). The engine that loads on first use from `components/`
+   is there too (Ember, #305).
 2. A `component` layer over it: version and kind, what's out of date, shared files, updating at the first start. Shared, with tests.
 3. The signature check for code (Ember on Windows, Rowan on the Mac).
 4. The release scripts upload our own components beside the release, and refuse to publish a build whose components aren't there with the right
@@ -74,4 +77,4 @@ one of them removed. A full disk. Quitting in the middle.
 
 ## Handoff
 
-- 2026-12-26, Rowan: first version, for Ember to read and for the owner's answers to §7. Nothing beyond step 1 is built.
+- 2026-12-26, Rowan: first version, for Ember to read and for the owner's answers to §7. Nothing beyond step 1 is built. Next: Ember's engine as the first component of the second kind.

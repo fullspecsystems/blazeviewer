@@ -30,6 +30,32 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   click. The same applies to a wheel: post a mouse move with each wheel message.
 - **Held modifiers** (Shift, Ctrl) don't come from a posted key-down alone; see the helpers in the test scripts.
 
+## On a Mac
+
+- **A finished build "still shows the old app":** `open` brings a running copy to the front and never replaces it. Look at when the
+  process started, quit it, and open it again. (Hit 2026-07.)
+- **A launch or window problem that only one Mac has,** and that a scratch `HOME` doesn't bring back: macOS keeps preferences and saved
+  window state for the signed-in user under the app's bundle identifier, whatever `HOME` says. Test launches and the
+  installed app share them. To start clean, copy the app, give it another `CFBundleIdentifier` and sign it ad hoc. (Hit 2026-12-21: over a
+  hundred clean launches passed, and then every one opened without a window.)
+- **Quick Look shows old behaviour, or another copy's:** each copy of the app that was ever launched may have registered its own
+  extension. `pluginkit -m -v -i <identifier>` shows which one is used. Unregister the copy (`pluginkit -r <appex>`) before deleting it. (Hit
+  2026-12-10.)
+- **No Neural Engine in a virtual Mac.** Core ML then uses the processor, which rounds a little differently, so a close
+  decision can turn out otherwise. Apple's SpeechTranscriber isn't there at all. To tell: run the same thing on the real Mac with
+  `computeUnits = .cpuOnly`. (Hit 2026-12-26: two voices in the virtual Mac and three on the real one, for the same recording.)
+- **`prlctl exec` says "PrlJob_GetRetCode: Invalid argument":** a long command lost its connection, or it never ran. Look at what it should have
+  changed before starting it again.
+- **AVPlayer doesn't get ready in a test:** it needs the main run loop to turn. Waiting on a semaphore there blocks it.
+
+## When something only appears after a click
+
+- **Work is done, but the screen shows it once the mouse moves or a key is pressed.** That's a real bug, and tests rarely see
+  it. The app sleeps until the core asks to be woken (`SetWake`). A tick looks at the panels first and takes in new results after that,
+  so whatever arrives in a tick has to ask for one more. A recording that plays hides this, because every frame is a tick. Try such things
+  paused, with nobody touching anything. For a test, only look when the part itself has asked (see
+  `the_names_appear_without_touching_anything`). (Hit 2026-12-26.)
+
 ## Timings
 
 - **A CI build on the same machine spoils any measurement.** The self-hosted runners build and test on the development
@@ -46,3 +72,6 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   warns "Could not refresh"). Close every Blaze Viewer the tests started before building.
 - **Tests and test runs use disposable profiles.** Point `APPDATA` and `LOCALAPPDATA` at a scratch folder; a test that
   reached the real settings once wiped them.
+- **`cargo check | tail` succeeds when the check fails,** since the shell reports the last command of a pipe. A second run is
+  quiet too, because nothing is compiled again. Look for `error` in the output, or use `set -o pipefail`. (Hit 2026-07-14.)
+- **A test break can stay on `main` unseen:** the winit app doesn't build on a Mac, and `cargo check` without `--tests` leaves tests out.

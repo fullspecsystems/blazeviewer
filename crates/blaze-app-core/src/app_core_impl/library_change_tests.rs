@@ -247,6 +247,13 @@ impl Rig {
         let at = self.deck().find(id).unwrap();
         self.core.thumb_jump(at);
         self.pass(50);
+        // The picture comes from another thread, and until it's here the photo can't be changed.
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while self.core.displayed_item != Some(at) || self.core.redraw_pending {
+            assert!(std::time::Instant::now() < end, "it never came");
+            std::thread::sleep(Duration::from_micros(200));
+            self.pass(8);
+        }
     }
 
     /// The photos of the album on screen, without those that are gone.
