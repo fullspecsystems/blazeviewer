@@ -83,6 +83,28 @@ final class AppleSpeechTests: XCTestCase {
         XCTAssertLessThanOrEqual(try XCTUnwrap(words.last).end, length + 0.1)
     }
 
+    /// In American English the space comes before a word, in Canadian and British English mostly after it. Everyone
+    /// after this relies on it being before.
+    func testTheSpaceIsBeforeTheWordInEveryEnglish() async throws {
+        let sound = try spoken(Self.text)
+        for language in ["en-US", "en-CA", "en-GB", "en-AU"] {
+            guard await AppleSpeech.state(of: language) == .ready else { continue }
+            let words = try await AppleSpeech.words(in: sound, language: language).map(\.text)
+            XCTAssertGreaterThan(words.count, 5, language)
+            let wrong = words.dropFirst().filter { !$0.hasPrefix(" ") || $0.hasSuffix(" ") || $0.dropFirst().hasPrefix(" ") }
+            XCTAssertEqual(wrong, [], language)
+        }
+    }
+
+    func testSpaces() {
+        let spaced = { (words: [String]) in
+            AppleSpeech.spaced(words.map { HeardWord(start: 0, end: 1, text: $0) }).map(\.text)
+        }
+        XCTAssertEqual(spaced(["There ", "was", " nothing ", " so", " very"]), ["There", " was", " nothing", " so", " very"])
+        XCTAssertEqual(spaced(["今日", "は", "晴れ。"]), ["今日", "は", "晴れ。"])
+        XCTAssertEqual(spaced([" a", " ", "b", "\n", "c"]), [" a", " b", " c"])
+    }
+
     func testWhichLanguage() async throws {
         let english = try await AppleSpeech.language(of: try spoken(Self.text), guess: "en-US")
         XCTAssertEqual(english?.language, "en-US")

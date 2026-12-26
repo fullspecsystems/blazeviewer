@@ -108,7 +108,7 @@ public enum AppleSpeech {
             await analyzer.cancelAndFinishNow()
             throw error
         }
-        return try await heard.value
+        return Self.spaced(try await heard.value)
     }
 
     /// The language that's spoken, and how sure that is, from 0 to 1. `nil` for silence.
@@ -156,6 +156,21 @@ public enum AppleSpeech {
             }
         }
         return words
+    }
+
+    /// Every space goes before a word. Apple puts it there in American English, but mostly after the word in
+    /// Canadian and British English (macOS 27.2.1, found by Giz).
+    static func spaced(_ words: [HeardWord]) -> [HeardWord] {
+        var space = false
+        return words.compactMap { word in
+            let bare = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let before = space || word.text.first?.isWhitespace == true
+            space = bare.isEmpty ? before || space : word.text.last?.isWhitespace == true
+            guard !bare.isEmpty else { return nil }
+            var word = word
+            word.text = (before ? " " : "") + bare
+            return word
+        }
     }
 
     private static func buffer(of sound: [Float]) -> AVAudioPCMBuffer? {
