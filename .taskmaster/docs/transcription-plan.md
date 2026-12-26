@@ -1,0 +1,236 @@
+# Transcription and automatic subtitles (task #305)
+
+Words spoken in a film, a podcast or a song, recognized on this computer: shown as subtitles while it plays, and
+later listed in the Transcript tab (#293). The owner, 2026-12-25: "a first pass of audio transcriptions and
+realtime automatic subtitles... both use apple's built in transcription engine and allow loading a whisper or
+Parakeet model or something." Before the next release.
+
+Nothing is built yet. This plan is for JD to read first; the questions are in §1.
+
+## 1. For JD
+
+**Recommendation.** One engine library for Windows, Linux and loaded models on the Mac: **ggml** (whisper.cpp's
+library), which runs both **Whisper** (OpenAI, about 99 languages) and **Parakeet TDT 0.6B v3** (NVIDIA, 25
+European languages, much faster on a CPU). On the Mac, **Apple's own engine** (SpeechAnalyzer) on macOS 26 and later,
+with nothing to download from us. Models are downloaded only when someone asks, from a named place, and can be
+removed. Subtitles come from reading the sound ahead of what's heard, so they're on time and never change once shown.
+
+**Questions:**
+
+1. **The model to suggest** on Windows and Linux. My suggestion: Parakeet v3 (356 MB) when the film's language is one
+   of its 25, otherwise Whisper large-v3-turbo (574 MB), and Whisper base (148 MB) for slow computers. Or offer just one?
+2. **Downloads** from Hugging Face, after asking, with the size and the source named, a checksum we pin, and a way to
+   remove them: is that the right shape? (The request itself tells Hugging Face this computer's address.)
+3. **When subtitles appear by themselves:** only when someone picks "Transcribed" in Playback ▸ Subtitle Track, or
+   automatically for a film or podcast that has no subtitles in their language?
+4. **Translation:** Whisper can write English subtitles for a film in another language. Wanted in the first pass?
+5. **The GPU** on Windows and Linux needs ggml's Vulkan backend: about 3 MB more in the download, and the Vulkan SDK
+   on the machines that build releases and run CI (Gremlin and the Mac). Install it, or CPU only for now?
+6. **While paused**, keep transcribing ahead (costs CPU and battery), and how far: a minute?
+7. **The name** in the menu and the tab: "Transcribed (English)"? "Automatic (English)"?
+
+## 2. What was measured (Gremlin, 2026-12-25)
+
+**Hardware:** AMD Ryzen 9 9950X (16 cores), NVIDIA RTX 5090, Windows 11 x64. A typical laptop is several times slower,
+so the 4-thread CPU runs stand in for a modest computer.
+
+**Engines:** the official whisper.cpp build b5907 (v1.9.6), whose `whisper-cli` and `parakeet-cli` share ggml: the CPU
+build, and the CUDA 12.4 build as a stand-in for any GPU backend (Vulkan to be measured, §7). Models from
+huggingface.co/ggerganov/whisper.cpp and huggingface.co/ggml-org/parakeet-GGUF.
+
+**Sound:** no owner media. The opening of *Alice's Adventures in Wonderland* (Project Gutenberg #11, public domain;
+from "Alice was beginning to get very tired" to "maps and pictures hung upon pegs", 405 words by our count), read by
+Windows' "Microsoft David" voice to 16 kHz mono, 127.75 s; the same with pink noise and two tones under it; and 147.6 s
+of a passage written for the test, read the same way. Rowan measured Apple's engine with the same Alice text.
+
+**How:** each run is a fresh process, so model loading and starting are included. Whole files are given at once
+unless it says pieces. CI wasn't running (an earlier set overlapped a CI build and was thrown away).
+
+### Speed, times real time (higher is better), whole Alice passage
+
+| Model (file) | Size | CPU 8 threads | CPU 4 threads | GPU (CUDA) |
+|---|---|---|---|---|
+| Whisper base.en | 148 MB | 32× | 25× | 49× |
+| Whisper small | 488 MB | 14× | 10× | 34× |
+| Whisper large-v3-turbo q5_0 | 574 MB | 4.6× | 2.5× | 50× |
+| Parakeet TDT 0.6B v3 q8_0 | 669 MB | 15× | 5.1× | 88× |
+| Parakeet TDT 0.6B v3 q4_0 | 356 MB | 19× | 11× | 132× |
+| Apple SpeechAnalyzer (Mac Studio, Rowan) | system | 57× (421 s in 7.35 s) | | |
+
+The GPU column includes starting and loading the model, about half a second; over 10 minutes the GPU reaches 61×
+(turbo) and 177× (Parakeet q4_0).
+
+### A piece of 30 s, as after a jump (model loading included)
+
+| Model | CPU 8 threads | CPU 4 threads | GPU |
+|---|---|---|---|
+| Whisper base.en | 1.15 s | 1.63 s | 1.00 s |
+| Whisper small | 2.72 s | 3.79 s | 1.44 s |
+| Whisper turbo q5_0 | 9.0 s | 16.3 s | 1.21 s |
+| Parakeet v3 q8_0 | 1.58 s | 7.08 s | 1.13 s |
+| Parakeet v3 q4_0 | 1.17 s | 1.70 s | 0.70 s |
+
+A 1 s clip takes 0.37 s (Parakeet q4_0, CPU) to 4.4 s (turbo, CPU): mostly loading, and for Whisper a full 30 s
+window even for one second of sound. Kept loaded in Blaze, a 10 s first piece would be about a third of the 30 s
+figure. Apple: first sentence 0.11 s after the start, a jump's next 30 s in 0.64 s (Rowan).
+
+### Memory
+
+| Model | RAM, CPU | RAM, 30 s piece | GPU memory |
+|---|---|---|---|
+| Whisper base.en | 0.42 GB | 0.31 GB | 0.95 GB |
+| Whisper small | 0.89 GB | 0.78 GB | 1.4 GB |
+| Whisper turbo q5_0 | 0.94 GB | 0.83 GB | 1.45 GB |
+| Parakeet v3 q8_0 | 1.5 GB (128 s) | 0.85 GB | 1.5 GB (30 s), 2.3 GB (128 s) |
+| Parakeet v3 q4_0 | 1.2 GB (128 s) | 0.56 GB | 0.8 GB (30 s), 2.0 GB (128 s) |
+
+**Parakeet must be given pieces.** Ten minutes at once took 9.4 GB of RAM and 149 s on the CPU (4× real time, against
+19× for two minutes), and 11 GB on the GPU: its attention grows with the square of the length. Whisper works in 30 s
+windows by itself. Pieces of 30 s or less keep every model under about 1 GB.
+
+### Wrong words (a wrong, missing or extra word each count as one)
+
+Every model got 0.5% to 2.0% on the clean Alice (base.en worst at 2.0%) and 0.5% to 1.5% with the noise and tones
+under it; Apple 0.8% and 2.1% (Rowan, his count). **A synthetic voice is too easy to tell the models apart.** Real
+recordings will be worse; NVIDIA and OpenAI publish their own figures for that. Speed and memory are what decide here.
+
+## 3. The engines
+
+| | ggml (whisper.cpp) | sherpa-onnx + ONNX Runtime | Apple SpeechAnalyzer | Windows' own |
+|---|---|---|---|---|
+| Models | Whisper (all sizes), Parakeet v3 | Whisper, Parakeet v2 and v3, Moonshine | Apple's, from macOS | — |
+| Licence | MIT | Apache-2.0, ORT MIT | system API | — |
+| Added to the download | ~1 MB compressed (one CPU build), 3.7 MB (all CPU variants) | ORT libraries, several times that | nothing | — |
+| GPU | Vulkan (Win, Linux, ARM64), Metal (Mac), CUDA, HIP | CUDA (hundreds of MB), DirectML (old, in maintenance), CoreML | Apple's own | — |
+| Notes | One C library for both model families; the same Parakeet files as above | Not measured here; its GPU paths are large or ageing | macOS 26+, 45 language variants, on device | Microphone only, or experimental and kept out of the Store |
+
+**Choice: ggml** on Windows, Linux and for loaded models on the Mac; **Apple's engine** on macOS 26 and later as the
+default there. Windows' speech APIs can't take a file or a buffer, or are experimental (`Microsoft.Windows.AI.Speech`,
+"not supported for use in production"), so they're out.
+
+**How Blaze links it.** whisper.cpp's C API (`whisper.h`) and Parakeet's (`parakeet.h`), through a small C shim
+compiled against pinned headers, the way `dav1d_shim.c` is, with ggml as shared libraries beside the app. The
+`whisper-rs` crate (Unlicense) covers Whisper only, not Parakeet, so it would be the second choice.
+
+## 4. Subtitles while it plays
+
+**Read ahead, never guess.** A transcription job has its own decoder, apart from the one that plays (the same input:
+the restricted input for songs, the film's for films), so it can run ahead. Its sound is turned into 16 kHz mono with
+swresample (already in the Windows FFmpeg), cut at pauses by Silero's voice-activity model (MIT, 0.9 MB, in ggml), into
+pieces of 30 s at most (Whisper's window; Parakeet's memory), and each piece gives words with their times. Text
+that's still changing (Apple's volatile results) isn't needed: a cue is shown only once it's final, and it's ready
+before its time comes.
+
+- **How far ahead:** it starts with a short first piece of about 8 s, so the first words come within about a second
+  on a CPU with Parakeet, then goes on in pieces of up to 30 s until it's a minute ahead of what's heard, and keeps it
+  so. Paused, it fills that minute and stops (§1 question 6).
+- **A jump** to a place already transcribed costs nothing. Elsewhere the piece in progress is cancelled (whisper.cpp
+  has an abort callback, checked between steps; for Parakeet, whose pieces take about a second on a CPU, the job
+  drops the piece's result if the API has no such hook), and the job starts at the new place, a second or two back so the
+  first sentence is whole. Places transcribed before stay in RAM by their time in the recording, so going back is free.
+- **At 2×** the job needs twice the speed, plus room: at least 3× real time. On a modest CPU that rules out Whisper
+  turbo (2.5× at 4 threads) unless there's a GPU; Parakeet q4_0 (11×) and Whisper base (25×) are fine. When the job
+  falls behind, the subtitles that aren't ready are left out rather than shown late, and the bar can say so.
+- **Yielding to playback:** one job in the whole app at a time, at below-normal thread priority, with at most half the
+  cores (4 by default). If playback reports underruns or dropped frames, the job waits a moment.
+- **A film with subtitles keeps them.** The transcription is an extra row in Playback ▸ Subtitle Track
+  ("Transcribed (English)"), and Automatic picks a real track in the person's language first (§1 question 3).
+
+## 5. The shared part
+
+**Where:** a `transcription` subsystem in `blaze-app-core` (the rules, testable on their own), the job's orchestration
+in `app_core_impl/transcription.rs`, and the engines behind one boundary.
+
+**The boundary**, which both ggml and Apple's engine fit behind:
+
+```rust
+/// Words recognized in a piece of sound (task #305). Times are from the start of the recording.
+pub struct Word {
+    pub start: Duration,
+    pub end: Duration,
+    pub text: String,
+}
+
+pub trait SpeechEngine: Send {
+    /// The languages it can take, as BCP 47 tags; `None` from `detect` when it can't tell.
+    fn languages(&self) -> Vec<String>;
+    fn detect(&mut self, sound: &[f32]) -> Option<String>;
+    /// The words in `sound` (16 kHz mono, at `at` in the recording). Returns early, empty, when `cancel` is set.
+    fn transcribe(
+        &mut self,
+        sound: &[f32],
+        at: Duration,
+        language: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Word>, EngineError>;
+}
+```
+
+On the Mac, Apple's engine is Swift: the Mac bridge registers it as a `SpeechEngine` whose calls go to Swift and wait
+for its answer on the job's thread (never the main one). One scheduler, in Rust, for every engine.
+
+**From words to cues** (pure, tested): a cue ends at a sentence's end, a pause of 0.6 s or more, two lines of 42
+characters, or 7 seconds, whichever comes first, and lasts at least a second; its end is its last word's plus 0.3 s,
+never past the next cue. Apple's sentences can be 25 s long, so this matters for every engine. The cues are
+`SubtitleCue`s, and they reach the subtitle engine the way an embedded stream's do: batches through a channel into a
+`CueTrack`, as they're made.
+
+**The transcript** of an item, its audio track and its language: the words by time, and which spans are covered.
+In RAM only, dropped when the folder is left or memory gets tight; never written. The Transcript tab (#293) reads the
+same words, and its Copy and Export are the only ways anything is kept.
+
+**The language:** the audio track's tag; else, for Whisper, its own detection on the first piece with speech (taken
+only if it's confident); else the system's language; and always a choice in the menu. Parakeet v3 needs none within
+its 25 languages. Apple's engine needs it beforehand (its locales from `supportedLocales`).
+
+## 6. Models
+
+- **Where they come from:** Whisper from huggingface.co/ggerganov/whisper.cpp (MIT), Parakeet v3 from
+  huggingface.co/ggml-org/parakeet-GGUF (NVIDIA's CC-BY-4.0: the credit goes in the notices and About). Blaze keeps a
+  list of the ones it offers, each with its size, languages, licence, address and SHA-256.
+- **Getting one:** Settings shows the list; Download fetches one after saying what and from where, checks it, and
+  keeps it in a `models` folder in the app's local data folder (`%LOCALAPPDATA%\BlazeViewer` on Windows; the matching
+  local data folders on Linux and the Mac, named like the app's others). Remove deletes it. "Use a model file…" takes a ggml file the
+  person already has. Nothing is downloaded without being asked.
+- **On the Mac,** Apple's engine needs nothing from us: macOS keeps its language models and fetches one when asked.
+- **Privacy:** the only network use is a download that was asked for. The sound, the words and the cues stay in RAM.
+
+## 7. Platforms and the download
+
+| | Engine | GPU | Added |
+|---|---|---|---|
+| Windows x64 | ggml CPU (AVX2/AVX-512 chosen at run time) | Vulkan | 1–4 MB, +~3 MB with Vulkan |
+| Windows ARM64 | ggml CPU (NEON) | Vulkan or OpenCL (Adreno), to be tried | about the same |
+| Linux (AppImage) | ggml CPU | Vulkan | about the same |
+| macOS | Apple's engine; ggml with Metal for loaded models | Metal | ggml ~1–2 MB |
+
+CUDA isn't shipped: the official build is 700 MB, nearly all of it NVIDIA's libraries. Vulkan needs the Vulkan SDK
+when building, and only the GPU driver when running; the numbers above used CUDA because no Vulkan build was at hand,
+so Vulkan's own are owed, on Gremlin (RTX 5090 and the AMD iGPU) once the SDK is allowed.
+
+## 8. The first slice, and after
+
+1. **Shared, with a fake engine:** words to cues, the transcript in RAM, the job (pieces, a minute ahead, jumps,
+   pause, 2×, cancel, one at a time), and a "Transcribed" row in Subtitle Track. Tested on a fake clock and engine.
+2. **ggml on Windows and Linux, CPU:** the C shim, Whisper and Parakeet, a model file chosen by the person (no download
+   yet): subtitles for a film or a podcast while it plays. Measured in the app: first words, keeping ahead at 1× and
+   2×, playback undisturbed.
+3. **Models in Settings:** the list, download, checksum, remove. A mockup first.
+4. **Vulkan** on Windows x64, ARM64 and Linux, measured.
+5. **The Mac:** Apple's engine (Rowan), and ggml with Metal for loaded models.
+6. **The Transcript tab** (#293), from the same words.
+
+Slices 1 and 2 are what I'd build first, after JD's answers to §1.
+
+## Handoff
+
+### Ember · 2026-12-25 · the plan, and the measurements (Windows x64)
+
+- Measured on Gremlin with whisper.cpp b5907's official CPU and CUDA builds and the models above, in a scratch folder
+  outside the repo (its path is in `.taskmaster/local/notes.md`): `run.py` runs one engine and reports time, RAM and GPU memory;
+  `wer.py` counts wrong words; `audio/` has the synthetic speech, made with `System.Speech` from `speech.txt` and the
+  Gutenberg text. A first set overlapped a CI build and was discarded; the tables are from a quiet machine.
+- Licences checked against the projects' own files and model cards (whisper.cpp, ggml, Whisper weights, sherpa-onnx,
+  ONNX Runtime, Parakeet v2 and v3, Moonshine, Silero VAD, whisper-rs). The ggml-org Parakeet repository says MIT, but
+  the model is NVIDIA's CC-BY-4.0, and that's what applies.
+- Not measured: sherpa-onnx, Vulkan, Windows ARM64, Linux. Apple's engine: Rowan's figures.
