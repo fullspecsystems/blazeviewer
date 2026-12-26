@@ -243,6 +243,11 @@ impl AppCore {
         let Some(position) = self.video_chapters().get(row).map(|m| m.start) else {
             return;
         };
+        self.go_to_time(position);
+    }
+
+    /// Go to a place in the film or the recording on screen, and start there if it doesn't play yet.
+    pub(super) fn go_to_time(&mut self, position: Duration) {
         if let Some(item) = self.displayed_item.filter(|&i| self.item_is_audio(i)) {
             self.audio_go_to(item, position);
         } else if self.video.is_none() {

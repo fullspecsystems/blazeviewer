@@ -71,7 +71,13 @@ struct InspectorPanelView: View {
     /// shrink to the 260pt floor cleanly. (Threshold sits just above the ~294pt where
     /// icon+label starts to clip.)
     private var compactTabs: Bool {
-        min(model.inspectorWidth, maxWidth) < 300
+        // Four need the room of their icons for their words (task #293).
+        min(model.inspectorWidth, maxWidth) < (model.inspectorTabs.count > 3 ? 440 : 300)
+    }
+
+    /// Narrower still, four words don't fit either: icons, and the open tab says its name.
+    private var iconTabs: Bool {
+        model.inspectorTabs.count > 3 && min(model.inspectorWidth, maxWidth) < 325
     }
 
     /// The segmented control is inset from the header's top, bottom, and leading edges by one
@@ -93,9 +99,14 @@ struct InspectorPanelView: View {
                 // selected one filled solid-accent with white text (the idiomatic macOS
                 // selected-segment look — high contrast, and the fill can't wash out).
                 HStack(spacing: 2) {
-                    tab(0, "Details", "info.circle")
-                    tab(1, "Text", "text.viewfinder")
-                    tab(2, "Describe", "sparkles")
+                    ForEach(model.inspectorTabs, id: \.self) { which in
+                        switch which {
+                        case 0: tab(0, "Details", "info.circle")
+                        case 1: tab(1, "Text", "text.viewfinder")
+                        case 2: tab(2, "Describe", "sparkles")
+                        default: tab(3, "Transcript", "text.bubble")
+                        }
+                    }
                 }
                 // Force the track to `segTrackHeight` (tabs + inner padding), so the vertical
                 // margin equals `segMargin` — matching the leading inset below.
@@ -127,6 +138,27 @@ struct InspectorPanelView: View {
 
             PanelDivider()
 
+            if model.inspectorTab == 3 {
+                TranscriptView(model: model, height: max(140, maxHeight - chromeHeight))
+            } else {
+                rows
+            }
+        }
+        .frame(width: min(model.inspectorWidth, maxWidth))
+        .panelBackground(opacity: model.panelOpacity)
+        // Drag the leading edge to resize (260pt floor — the text-only tab labels
+        // still fit there).
+        .overlay(alignment: .leading) {
+            ResizeHandle(
+                model: model,
+                width: Binding(
+                    get: { model.inspectorWidth }, set: { model.inspectorWidth = $0 }),
+                minWidth: 260, maxWidth: maxWidth, sign: -1)
+        }
+        .arrowCursorOnHover()
+    }
+
+    private var rows: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if let guide = model.contextGuide,
@@ -186,19 +218,6 @@ struct InspectorPanelView: View {
             }
             .frame(height: scrollHeight)
             .onPreferenceChange(InspectorContentHeight.self) { contentHeight = $0 }
-        }
-        .frame(width: min(model.inspectorWidth, maxWidth))
-        .panelBackground(opacity: model.panelOpacity)
-        // Drag the leading edge to resize (260pt floor — the text-only tab labels
-        // still fit there).
-        .overlay(alignment: .leading) {
-            ResizeHandle(
-                model: model,
-                width: Binding(
-                    get: { model.inspectorWidth }, set: { model.inspectorWidth = $0 }),
-                minWidth: 260, maxWidth: maxWidth, sign: -1)
-        }
-        .arrowCursorOnHover()
     }
 
     /// One segment: icon + label, equal-width. Selected → solid-accent fill + white text
@@ -209,15 +228,18 @@ struct InspectorPanelView: View {
         let selected = model.inspectorTab == index
         return Button(action: { model.showInspectorTab(index) }) {
             HStack(spacing: 4) {
-                if !compactTabs {
+                if !compactTabs || iconTabs {
                     Image(systemName: icon)
                 }
-                Text(label)
+                if !iconTabs || selected {
+                    Text(label).lineLimit(1).fixedSize()
+                }
             }
             .font(.callout)
             .foregroundStyle(selected ? Color.white : Color.panelSecondary)
             // Fill the track (its fixed height sizes the segments now), so the selected pill
             // fills it; the pill radius is concentric with the track.
+            .padding(.horizontal, model.inspectorTabs.count > 3 ? 7 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if selected {
@@ -227,6 +249,8 @@ struct InspectorPanelView: View {
             .contentShape(RoundedRectangle(cornerRadius: pillRadius))
         }
         .buttonStyle(.plain)
+        .help(iconTabs ? label : "")
+        .accessibilityLabel(label)
     }
 
     /// Copy the active tab, then briefly flip the button to a checkmark as confirmation.

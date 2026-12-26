@@ -1031,6 +1031,8 @@ pub struct AppCore {
     pub audio_play: Option<crate::app_core_impl::audio_play::ActiveAudio>,
     /// Transcription (task #305): the host's engines, the job and what each model heard.
     pub transcription: crate::app_core_impl::transcription::Transcription,
+    /// The Transcript tab's text (task #293).
+    pub reading: crate::app_core_impl::transcript_tab::Reading,
     /// Last audible movie level, 1–100. Shared across movies for this launch only.
     pub movie_volume: u8,
     /// Last measured by the shell. Only used while the movie bar is visible.

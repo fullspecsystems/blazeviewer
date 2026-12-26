@@ -35,6 +35,8 @@ pub enum InspectorTab {
     Details,
     Text,
     Describe,
+    /// What's said in a film or a recording (task #293).
+    Transcript,
 }
 
 /// Which tab of the **left pane** (task #83): the folder tree (`Shift+F`) or the

@@ -28,6 +28,8 @@ let package = Package(
         // its unit tests with zero native deps (the BlazeSeek pattern).
         .package(path: "BlazeBreadcrumb"),
         .package(path: "BlazePDFText"),
+        // BlazeSpeech: words from sound with macOS's own engine (task #305).
+        .package(path: "BlazeSpeech"),
         // BlazeQuickLookPages: the Quick Look extension's pure half (task #172) — which files it
         // takes and the HTML pages for OpenSCAD source and videos; `swift test`s alone.
         .package(path: "BlazeQuickLookPages"),
@@ -53,6 +55,7 @@ let package = Package(
                 .product(name: "BlazeSeek", package: "BlazeSeek"),
                 .product(name: "BlazeBreadcrumb", package: "BlazeBreadcrumb"),
                 .product(name: "BlazePDFText", package: "BlazePDFText"),
+                .product(name: "BlazeSpeech", package: "BlazeSpeech"),
                 .product(name: "BlazeSong", package: "BlazeSong"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],

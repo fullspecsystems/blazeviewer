@@ -1299,6 +1299,7 @@ impl App {
             video: None,
             audio_play: None,
             transcription: Default::default(),
+            reading: Default::default(),
             video_seq: 0,
             // The macOS FFmpeg dual-backend fallback session (inert on the winit shell).
             video_ffmpeg_fallback: None,
@@ -2493,6 +2494,7 @@ impl App {
             A::CopyText => self.core.dispatch_action(Action::CopyImageText),
             A::CopyPageText => self.core.copy_pdf_page_text(),
             A::CopyDescribe => self.core.dispatch_action(Action::CopyDescription),
+            A::CopyTranscript => self.core.copy_transcript(),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
             // (`DialogKind::AskImage`) — fully wired on winit (multi-line question field).
             A::Ask => self.core.dispatch_action(Action::AskImage),

@@ -441,6 +441,28 @@ final class CoreModel {
     /// (`refreshInspector`). The core re-signals on async OCR / describe results too.
     private(set) var inspectorVisible = false
     private(set) var inspectorTab = 0
+    /// The ones that the file on screen has.
+    private(set) var inspectorTabs = [0, 1, 2]
+    // The Transcript tab (task #293).
+    private(set) var transcript = Transcript()
+    private(set) var transcriptStatus = ""
+    private(set) var transcriptHere: Transcript.Place?
+    /// Its search field has the keyboard.
+    @ObservationIgnored var transcriptTyping = false
+    /// Counts the times that somebody asked for the field.
+    private(set) var transcriptSearchAsked = 0
+    private(set) var transcriptKey: TranscriptKey?
+
+    struct TranscriptKey: Equatable {
+        enum Kind { case next, previous, leave }
+        let kind: Kind
+        let number: Int
+    }
+
+    /// The time over the paragraph that's heard.
+    var transcriptHereTime: String? {
+        transcriptHere.flatMap { transcript.paragraphs.indices.contains($0.paragraph) ? transcript.paragraphs[$0.paragraph].time : nil }
+    }
     private(set) var inspectorRows: [InspectorRow] = []
     /// Export mode's panel (task #89, rung 2) — it takes the Inspector's slot. Visibility and
     /// the model, refreshed on `PanelsChanged` (`refreshExportPanel`).
@@ -703,6 +725,18 @@ final class CoreModel {
                     self.exportFocusRequest += 1
                     return nil
                 }
+            }
+            // Typing in the transcript's search field.
+            if self.transcriptTyping, event.type == .keyDown, !f.contains(.command) {
+                let kind: TranscriptKey.Kind? =
+                    switch name {
+                    case "Escape": .leave
+                    case "Enter": f.contains(.shift) ? .previous : .next
+                    default: nil
+                    }
+                guard let kind else { return event }
+                self.transcriptKey = TranscriptKey(kind: kind, number: (self.transcriptKey?.number ?? 0) + 1)
+                return nil
             }
             // ⌘ chords in a text field belong to the text (`TextFocus`). Those that export still do.
             if event.type == .keyDown, f.contains(.command),
@@ -1279,6 +1313,9 @@ final class CoreModel {
             return
         }
         inspectorTab = Int(core.inspector_tab())
+        let tabs = core.inspector_tabs().map(Int.init)
+        if tabs != inspectorTabs { inspectorTabs = tabs }
+        refreshTranscript()
         core.inspector_refresh()
         let n = Int(core.inspector_row_count())
         var rows: [InspectorRow] = []
@@ -1484,6 +1521,7 @@ final class CoreModel {
         switch inspectorTab {
         case 1: menuAction("copy_text")  // Action::CopyImageText's id is "copy_text"
         case 2: menuAction("copy_description")
+        case 3: copyTranscript()
         default: menuAction("copy_image_details")
         }
     }
@@ -1493,8 +1531,58 @@ final class CoreModel {
         switch inspectorTab {
         case 1: return pdfText.documentText == nil ? "Copy all text" : "Copy recognized text and QR codes"
         case 2: return "Copy description"
+        case 3: return "Copy transcript"
         default: return "Copy details"
         }
+    }
+
+    /// The transcript's text when it's another one, and its line about how far it is.
+    private func refreshTranscript() {
+        guard inspectorTab == 3 else {
+            if !transcript.paragraphs.isEmpty { transcript = Transcript() }
+            if transcriptHere != nil { transcriptHere = nil }
+            return
+        }
+        let version = core.transcript_version()
+        if version != transcript.version {
+            let headings = core.transcript_headings().map { $0.as_str().toString() }
+            let texts = core.transcript_paragraphs().map { $0.as_str().toString() }
+            transcript = Transcript(
+                version: version,
+                paragraphs: texts.enumerated().map {
+                    .init(heading: headings[$0.offset * 2], time: headings[$0.offset * 2 + 1], text: $0.element)
+                })
+        }
+        let status = core.transcript_status().toString()
+        if status != transcriptStatus { transcriptStatus = status }
+        followTranscript()
+    }
+
+    /// The sentence that's heard. With every frame while it plays, so it only says what's new.
+    private func followTranscript() {
+        guard inspectorVisible, inspectorTab == 3 else { return }
+        let place = Array(core.transcript_here()).map(Int.init)
+        let here = place.count == 3 ? Transcript.Place(paragraph: place[0], range: NSRange(location: place[1], length: place[2] - place[1])) : nil
+        if here != transcriptHere { transcriptHere = here }
+    }
+
+    func goInTranscript(_ paragraph: Int, _ offset: Int) {
+        core.transcript_go(UInt32(paragraph), UInt32(offset))
+        kick()
+        drainEffects()
+    }
+
+    func findInTranscript(_ text: String) -> [Transcript.Place] {
+        let found = Array(core.transcript_find(text)).map(Int.init)
+        return stride(from: 0, to: found.count - 2, by: 3).map {
+            Transcript.Place(paragraph: found[$0], range: NSRange(location: found[$0 + 1], length: found[$0 + 2] - found[$0 + 1]))
+        }
+    }
+
+    private func copyTranscript() {
+        core.transcript_copy()
+        kick()
+        drainEffects()
     }
 
     /// Re-pull the native folder tree after a `PanelsChanged` marker: visibility and (when
@@ -3000,6 +3088,7 @@ final class CoreModel {
                 levelBars?.show(levels)
             }
         }
+        followTranscript()
         let waveFrame = core.waveform_frame()
         let picture = core.spectrogram_key()
         if picture != spectrogram?.key ?? 0 {

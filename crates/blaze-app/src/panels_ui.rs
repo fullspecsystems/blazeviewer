@@ -146,6 +146,7 @@ pub enum PanelAction {
     /// The Text tab's PDF section: copy the page's own text (task #182).
     CopyPageText,
     CopyDescribe,
+    CopyTranscript,
     Ask,
     /// A button on a [`DetailRow::Section`] heading was clicked (task #137) — run
     /// its `Action` verbatim. Generic on purpose: a section button is already
@@ -514,7 +515,7 @@ impl PanelFrame {
         let help = core.help_panel_visible().then(|| core.help_panel());
         let inspector = core.inspector_panel_visible().then(|| InspectorFrame {
             guide: core.context_guide(),
-            tab: core.panels.inspector.unwrap_or(InspectorTab::Details),
+            tab: core.inspector_tab(),
             snapshot: core.inspector_snapshot(),
         });
         // The folder tree has two data sources, mirroring the macOS FFI (`tree_refresh`): a
@@ -3649,6 +3650,7 @@ fn inspector_panel(
                 InspectorTab::Details => "insp_details",
                 InspectorTab::Text => "insp_text",
                 InspectorTab::Describe => "insp_describe",
+                InspectorTab::Transcript => "insp_transcript",
             };
             scroll_body(ui, id, max_h - HEADER_H, |ui| {
                 egui::Frame::none()
@@ -3672,6 +3674,9 @@ fn inspector_panel(
                             InspectorSnapshot::Describe(d) => {
                                 describe_body(ui, p, d, content_w, actions)
                             }
+                            // Drawn when this app has an engine (task #305, slice 2). Until then
+                            // `AppCore::inspector_tabs` never offers it.
+                            InspectorSnapshot::Transcript(_) => {}
                         }
                     });
             });
@@ -4205,6 +4210,7 @@ fn copy_label(tab: InspectorTab, pdf_text: bool) -> &'static str {
         InspectorTab::Text if pdf_text => "Copy recognized text and QR codes",
         InspectorTab::Text => "Copy all text",
         InspectorTab::Describe => "Copy description",
+        InspectorTab::Transcript => "Copy transcript",
     }
 }
 
@@ -4213,6 +4219,7 @@ fn copy_action(tab: InspectorTab) -> PanelAction {
         InspectorTab::Details => PanelAction::CopyDetails,
         InspectorTab::Text => PanelAction::CopyText,
         InspectorTab::Describe => PanelAction::CopyDescribe,
+        InspectorTab::Transcript => PanelAction::CopyTranscript,
     }
 }
 

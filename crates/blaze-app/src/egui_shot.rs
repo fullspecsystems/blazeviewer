@@ -796,6 +796,15 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             page_text: None,
             page_text_note: None,
         }),
+        InspectorTab::Transcript => {
+            InspectorSnapshot::Transcript(blaze_app_core::panels::TranscriptPanel {
+                state: blaze_app_core::panels::TranscriptState::Listening,
+                version: 0,
+                done: std::time::Duration::ZERO,
+                length: None,
+                model: None,
+            })
+        }
         InspectorTab::Describe => InspectorSnapshot::Describe(DescribePanel {
             body: DescribeBody::Ready(
                 "Here are some interesting details from the image:\n\n\

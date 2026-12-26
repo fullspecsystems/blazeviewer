@@ -327,7 +327,7 @@ impl AppCore {
     }
 
     /// The item being heard, and where: a film's session or a song's.
-    fn heard_now(&self) -> Option<(usize, Duration)> {
+    pub(super) fn heard_now(&self) -> Option<(usize, Duration)> {
         let item = self.displayed_item?;
         if let Some(a) = self.audio_here() {
             if a.session.state().is_live() {
@@ -344,8 +344,9 @@ impl AppCore {
             return None;
         }
         let (item, heard) = self.heard_now()?;
-        let wanted =
-            self.settings.automatic_transcription || self.transcription.wanted_for == Some(item);
+        let wanted = self.settings.automatic_transcription
+            || self.transcription.wanted_for == Some(item)
+            || self.transcript_open();
         if !wanted {
             return None;
         }
@@ -499,7 +500,7 @@ impl AppCore {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::audio_play::tests::{effects, sample, song_core};
     use super::*;
     use crate::transcription::fake::{Behaviour, FakeEngine, FakeSound};
@@ -508,7 +509,7 @@ mod tests {
     use std::sync::Mutex;
 
     /// A host with fake engines: one per model, all behaving the same.
-    struct FakeHost {
+    pub(in crate::app_core_impl) struct FakeHost {
         behaviour: Behaviour,
         models: Vec<String>,
         length: Duration,
@@ -518,7 +519,7 @@ mod tests {
     }
 
     impl FakeHost {
-        fn new(behaviour: Behaviour) -> Arc<FakeHost> {
+        pub fn new(behaviour: Behaviour) -> Arc<FakeHost> {
             Arc::new(FakeHost {
                 behaviour,
                 models: vec!["fast".into(), "good".into()],
@@ -564,7 +565,10 @@ mod tests {
     }
 
     /// A song playing at `at`, with a fake host.
-    fn playing(host: &Arc<FakeHost>, at: f64) -> (AppCore, crate::audio::Forced, VideoSessionId) {
+    pub(in crate::app_core_impl) fn playing(
+        host: &Arc<FakeHost>,
+        at: f64,
+    ) -> (AppCore, crate::audio::Forced, VideoSessionId) {
         let (mut core, on) = song_core();
         core.set_transcriber(Some(host.clone()));
         core.toggle_play_pause();
@@ -576,7 +580,10 @@ mod tests {
     }
 
     /// Tick until `done` or 3 s go by.
-    fn until(core: &mut AppCore, done: impl Fn(&AppCore) -> bool) -> bool {
+    pub(in crate::app_core_impl) fn until(
+        core: &mut AppCore,
+        done: impl Fn(&AppCore) -> bool,
+    ) -> bool {
         let end = Instant::now() + Duration::from_secs(3);
         while Instant::now() < end {
             core.now = Instant::now();

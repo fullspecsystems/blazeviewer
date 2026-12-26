@@ -68,6 +68,7 @@ mod slideshow;
 mod subtitles;
 mod thumbs;
 mod toast;
+pub mod transcript_tab;
 pub mod transcription;
 mod tree;
 mod undo;
@@ -437,6 +438,7 @@ impl AppCore {
             video: None,
             audio_play: None,
             transcription: Default::default(),
+            reading: Default::default(),
             movie_volume: 100,
             movie_bar: None,
             video_seq: 0,
@@ -1906,7 +1908,7 @@ impl AppCore {
             // decodes until OOM. Deferring (vs. superseding) keeps at most one auto job alive;
             // the explicit Copy Text / D commands still supersede for responsiveness.
             if self.inspector_panel_visible() && self.current.is_some() && !blazing {
-                match self.panels.inspector {
+                match self.panels.inspector.map(|_| self.inspector_tab()) {
                     // Warm the Details EXIF for the *displayed* photo. Cheap and safe (unlike
                     // the OCR/describe scans below): for a still `ensure_exif_cached` is a
                     // synchronous metadata parse — bytes read + `read_exif_fields`, bytes
@@ -2252,6 +2254,7 @@ impl AppCore {
         let art_wake = self.tick_chapter_art(now);
         let parked_wake = self.tick_parked(now, blazing);
         let transcription_wake = self.tick_transcription();
+        self.tick_transcript_tab();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let wake = [

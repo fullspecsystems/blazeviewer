@@ -25,6 +25,8 @@
 // the lint crate-wide rather than fail `clippy -D warnings`.
 #![allow(clippy::unnecessary_cast)]
 
+#[cfg(feature = "ffvideo")]
+mod apple_speech;
 mod on_device;
 mod pdf_text;
 mod photos;
@@ -192,6 +194,17 @@ impl ChapterInput {
     }
 }
 
+/// As the Mac counts the sidebar's tabs.
+fn tab_number(tab: blaze_app_core::overlay::InspectorTab) -> u8 {
+    use blaze_app_core::overlay::InspectorTab::*;
+    match tab {
+        Details => 0,
+        Text => 1,
+        Describe => 2,
+        Transcript => 3,
+    }
+}
+
 impl AppCoreHandle {
     /// Construct the real engine (decode pool, user settings + keymap, HUD compositor) at
     /// the given drawable size (`width`×`height` in physical pixels, `scale` = backing
@@ -219,6 +232,9 @@ impl AppCoreHandle {
         // AI describe / Ask can use Apple's on-device model (macOS 27+, task #44.5); the
         // core's policy asks it whether it's available each time.
         core.host_describer = Some(std::sync::Arc::new(on_device::AppleOnDevice));
+        // Transcription with macOS's own engine (task #305), where there is one.
+        #[cfg(feature = "ffvideo")]
+        core.set_transcriber(Some(std::sync::Arc::new(apple_speech::MacSpeech)));
         AppCoreHandle {
             core,
             pending_clipboard: None,
@@ -471,13 +487,86 @@ impl AppCoreHandle {
         self.core.inspector_panel_visible()
     }
 
-    /// The active tab: 0 = Details, 1 = Text, 2 = Describe (Details when closed).
+    /// The active tab: 0 = Details, 1 = Text, 2 = Describe, 3 = Transcript (Details when closed).
     fn inspector_tab(&self) -> u8 {
-        match self.core.panels.inspector {
-            Some(blaze_app_core::overlay::InspectorTab::Text) => 1,
-            Some(blaze_app_core::overlay::InspectorTab::Describe) => 2,
+        tab_number(self.core.inspector_tab())
+    }
+
+    /// The ones that the file on screen has.
+    fn inspector_tabs(&self) -> Vec<u8> {
+        let tabs = self.core.inspector_tabs();
+        tabs.into_iter().map(tab_number).collect()
+    }
+
+    // ---- The Transcript tab (task #293). Its text can be as long as a book, so it's only fetched when
+    // `transcript_version` is another one. Places in a paragraph are in UTF-16, as Swift's text views count.
+
+    fn transcript_version(&self) -> u64 {
+        match self.core.inspector_snapshot() {
+            blaze_app_core::panels::InspectorSnapshot::Transcript(t) => t.version,
             _ => 0,
         }
+    }
+
+    fn transcript_paragraphs(&self) -> Vec<String> {
+        let paragraphs = &self.core.transcript_page().paragraphs;
+        paragraphs.iter().map(|p| p.text()).collect()
+    }
+
+    /// Two for each paragraph: the heading above it, empty for none, and its time.
+    fn transcript_headings(&self) -> Vec<String> {
+        let headings = self.core.transcript_headings().into_iter();
+        let pairs = headings.flat_map(|(heading, time)| [heading.unwrap_or_default(), time]);
+        pairs.collect()
+    }
+
+    fn transcript_status(&self) -> String {
+        self.core.transcript_status()
+    }
+
+    /// All of it, to the clipboard.
+    fn transcript_copy(&mut self) {
+        self.core.now = Instant::now();
+        self.core.copy_transcript();
+    }
+
+    /// The sentence that's heard: its paragraph, and from where to where. Empty for none.
+    fn transcript_here(&self) -> Vec<u32> {
+        let here = self.core.transcript_here();
+        here.map_or_else(Vec::new, |(p, from, to)| self.in_utf16(p, from, to))
+    }
+
+    /// Go to the word there.
+    fn transcript_go(&mut self, paragraph: u32, offset: u32) {
+        self.core.now = Instant::now();
+        let paragraph = paragraph as usize;
+        let text = self.core.transcript_page().paragraphs.get(paragraph);
+        let Some(text) = text.map(|p| p.text()) else {
+            return;
+        };
+        let mut left = offset as usize;
+        let mut letters = text.char_indices();
+        let byte = letters.find_map(|(i, c)| {
+            let here = left < c.len_utf16();
+            left = left.saturating_sub(c.len_utf16());
+            here.then_some(i)
+        });
+        self.core
+            .transcript_go(paragraph, byte.unwrap_or(text.len()));
+    }
+
+    /// Three for each place where `what` is said: the paragraph, and from where to where.
+    fn transcript_find(&self, what: String) -> Vec<u32> {
+        let places = self.core.transcript_find(&what).into_iter();
+        places
+            .flat_map(|p| self.in_utf16(p.paragraph, p.from, p.to))
+            .collect()
+    }
+
+    fn in_utf16(&self, paragraph: usize, from: usize, to: usize) -> Vec<u32> {
+        let text = self.core.transcript_page().paragraphs[paragraph].text();
+        let count = |to: usize| text[..to].encode_utf16().count() as u32;
+        vec![paragraph as u32, count(from), count(to)]
     }
 
     /// Switch the Inspector to a tab (tab-bar click) — *opens* it there, never toggles
@@ -488,6 +577,7 @@ impl AppCoreHandle {
         let t = match tab {
             1 => blaze_app_core::overlay::InspectorTab::Text,
             2 => blaze_app_core::overlay::InspectorTab::Describe,
+            3 => blaze_app_core::overlay::InspectorTab::Transcript,
             _ => blaze_app_core::overlay::InspectorTab::Details,
         };
         self.core.panels.open_inspector(t);
@@ -505,7 +595,9 @@ impl AppCoreHandle {
         use blaze_app_core::panels::{DescribeBody, DetailRow, TextBody};
         let mut rows: Vec<(u8, String, String)> = Vec::new();
         self.inspector_actions.clear();
-        match self.core.panels.inspector {
+        match Some(self.core.inspector_tab()) {
+            // It has a view of its own.
+            Some(InspectorTab::Transcript) => {}
             // Text / Describe don't repeat a title row — the tab bar already labels them;
             // Details leads with the filename (its first Span).
             Some(InspectorTab::Text) => match self.core.text_panel().body {
@@ -6848,6 +6940,15 @@ mod ffi {
         // The native Inspector (Details / Text / Describe tabs, task #54).
         fn inspector_visible(&self) -> bool;
         fn inspector_tab(&self) -> u8;
+        fn inspector_tabs(&self) -> Vec<u8>;
+        fn transcript_version(&self) -> u64;
+        fn transcript_paragraphs(&self) -> Vec<String>;
+        fn transcript_headings(&self) -> Vec<String>;
+        fn transcript_status(&self) -> String;
+        fn transcript_copy(&mut self);
+        fn transcript_here(&self) -> Vec<u32>;
+        fn transcript_go(&mut self, paragraph: u32, offset: u32);
+        fn transcript_find(&self, what: String) -> Vec<u32>;
         fn inspector_show_tab(&mut self, tab: u8);
         fn inspector_close(&mut self);
         fn inspector_refresh(&mut self);

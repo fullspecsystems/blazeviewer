@@ -16,6 +16,31 @@ pub enum InspectorSnapshot {
     Details(DetailsPanel),
     Text(TextPanel),
     Describe(DescribePanel),
+    Transcript(TranscriptPanel),
+}
+
+/// The Transcript tab around its text, which the shells ask for when `version` is another one: it can be as
+/// long as a book.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TranscriptPanel {
+    pub state: TranscriptState,
+    pub version: u64,
+    /// How much of it has been transcribed, and how long it is.
+    pub done: std::time::Duration,
+    pub length: Option<std::time::Duration>,
+    pub model: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TranscriptState {
+    /// There's an engine that could, but no model for it yet.
+    NoModel,
+    /// It begins when the file plays.
+    NotPlayed,
+    /// Nothing has been heard yet.
+    Listening,
+    Text,
+    Failed(String),
 }
 
 /// One row of the Details (full-EXIF) table — mirrors the HUD's table shapes so the

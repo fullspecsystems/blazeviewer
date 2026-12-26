@@ -328,7 +328,10 @@ impl AppCore {
         match self.panels.content() {
             Some(PanelContent::Help) => Some(SlotContent::Help),
             Some(PanelContent::Export) => Some(SlotContent::Export),
-            Some(PanelContent::Tab(InspectorTab::Details)) => Some(SlotContent::Details),
+            // Both shells draw the transcript themselves, so the HUD has nothing of its own for it.
+            Some(PanelContent::Tab(InspectorTab::Details | InspectorTab::Transcript)) => {
+                Some(SlotContent::Details)
+            }
             Some(PanelContent::Tab(InspectorTab::Text)) => Some(SlotContent::Text),
             Some(PanelContent::Tab(InspectorTab::Describe)) => Some(SlotContent::Describe),
             None => None,
@@ -368,10 +371,11 @@ impl AppCore {
     /// closed (only read while visible, i.e. on some tab).
     pub fn inspector_snapshot(&self) -> crate::panels::InspectorSnapshot {
         use crate::panels::InspectorSnapshot;
-        match self.panels.inspector {
-            Some(InspectorTab::Text) => InspectorSnapshot::Text(self.text_panel()),
-            Some(InspectorTab::Describe) => InspectorSnapshot::Describe(self.describe_panel()),
-            _ => InspectorSnapshot::Details(self.details_panel()),
+        match self.inspector_tab() {
+            InspectorTab::Text => InspectorSnapshot::Text(self.text_panel()),
+            InspectorTab::Describe => InspectorSnapshot::Describe(self.describe_panel()),
+            InspectorTab::Transcript => InspectorSnapshot::Transcript(self.transcript_panel()),
+            InspectorTab::Details => InspectorSnapshot::Details(self.details_panel()),
         }
     }
 

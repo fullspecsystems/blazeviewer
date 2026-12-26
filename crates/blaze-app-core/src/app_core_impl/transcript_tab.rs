@@ -1,0 +1,283 @@
+//! **The Transcript tab** (task #293): which tabs the sidebar has for the file on screen, the transcript as
+//! something to read, and a click in it. The text itself is [`crate::transcription::text`], and what's heard
+//! comes from the job in [`super::transcription`].
+
+use super::*;
+use crate::panels::{TranscriptPanel, TranscriptState};
+use crate::transcription::text::Page;
+use crate::video::format_video_duration;
+
+/// The text on screen, for as long as the tab is open.
+#[derive(Debug, Default)]
+pub struct Reading {
+    page: Page,
+    /// What it was made from: the item, the transcript's own number, and how many chapters there were.
+    of: Option<(usize, String, u64, usize)>,
+    /// Another number with every change of the text.
+    version: u64,
+}
+
+impl AppCore {
+    /// The tabs for the file on screen. Text and Describe are about pictures, and Transcript is about sound.
+    pub fn inspector_tabs(&self) -> Vec<InspectorTab> {
+        use InspectorTab::*;
+        let item = self.displayed_item;
+        let sound = item.is_some_and(|i| self.item_is_audio(i));
+        let film = item.is_some_and(|i| self.item_is_video(i));
+        // Without any engine there's nothing it could show.
+        let words = (sound || film) && self.transcription.host.is_some();
+        let mut tabs = vec![Details];
+        if !sound || !words {
+            tabs.extend([Text, Describe]);
+        }
+        if words {
+            tabs.push(Transcript);
+        }
+        tabs
+    }
+
+    /// The one that's shown. The choice stays when a file hasn't got it, for the next one that has.
+    pub fn inspector_tab(&self) -> InspectorTab {
+        let chosen = self.panels.inspector.unwrap_or(InspectorTab::Details);
+        let tabs = self.inspector_tabs();
+        match chosen {
+            chosen if tabs.contains(&chosen) => chosen,
+            // A song has no picture to read or describe, but words.
+            InspectorTab::Text | InspectorTab::Describe => InspectorTab::Transcript,
+            _ => InspectorTab::Details,
+        }
+    }
+
+    /// Whether someone is looking at the transcript.
+    pub(super) fn transcript_open(&self) -> bool {
+        self.inspector_panel_visible() && self.inspector_tab() == InspectorTab::Transcript
+    }
+
+    /// Keep the text up to date while it's on screen, and let go of it when it isn't.
+    pub(super) fn tick_transcript_tab(&mut self) {
+        let item = self.displayed_item.filter(|_| self.transcript_open());
+        let Some(item) = item else {
+            if self.reading.of.take().is_some() {
+                self.reading.page = Page::default();
+                self.reading.version += 1;
+            }
+            return;
+        };
+        let chapters = self.video_chapters();
+        let model = self.transcription_models().1.unwrap_or_default();
+        let now = self.current_transcript().map_or(0, |t| t.version());
+        let of = Some((item, model, now, chapters.len()));
+        if self.reading.of == of {
+            return;
+        }
+        let page = self
+            .current_transcript()
+            .map(|t| Page::of_words(t.words(), t.done(), chapters));
+        self.reading.page = page.unwrap_or_default();
+        self.reading.of = of;
+        self.reading.version += 1;
+    }
+
+    /// The text, in paragraphs.
+    pub fn transcript_page(&self) -> &Page {
+        &self.reading.page
+    }
+
+    pub(super) fn transcript_panel(&self) -> TranscriptPanel {
+        let done = self.current_transcript().map(|t| t.done().as_slice());
+        let done = done
+            .unwrap_or_default()
+            .iter()
+            .map(|(from, to)| *to - *from)
+            .sum();
+        let (models, model) = self.transcription_models();
+        let trouble = self
+            .transcription
+            .unusable
+            .as_ref()
+            .map(|(_, why)| why.clone());
+        let state = match trouble {
+            Some(why) => TranscriptState::Failed(why),
+            None if models.is_empty() => TranscriptState::NoModel,
+            None if !self.reading.page.is_empty() => TranscriptState::Text,
+            None if self.current_transcript().is_none() => TranscriptState::NotPlayed,
+            None => TranscriptState::Listening,
+        };
+        TranscriptPanel {
+            state,
+            version: self.reading.version,
+            done,
+            length: self.transcript_length(),
+            model,
+        }
+    }
+
+    fn transcript_length(&self) -> Option<Duration> {
+        let song = self.audio_bar().and_then(|a| a.length);
+        song.or_else(|| self.displayed_movie()?.duration())
+    }
+
+    /// The sentence that's heard now: its paragraph, and from where to where in that, in bytes.
+    pub fn transcript_here(&self) -> Option<(usize, usize, usize)> {
+        let (_, heard) = self.heard_now()?;
+        let (paragraph, sentence) = self.reading.page.at(heard)?;
+        let sentences = &self.reading.page.paragraphs[paragraph].sentences;
+        let from: usize = sentences[..sentence].iter().map(|s| s.text.len()).sum();
+        let text = &sentences[sentence].text;
+        let space = text.len() - text.trim_start().len();
+        Some((paragraph, from + space, from + text.len()))
+    }
+
+    /// Go to the word at `offset` bytes into a paragraph.
+    pub fn transcript_go(&mut self, paragraph: usize, offset: usize) {
+        let Some(p) = self.reading.page.paragraphs.get(paragraph) else {
+            return;
+        };
+        let at = p.time_at(offset);
+        self.go_to_time(at);
+    }
+
+    /// Every place where `what` is said.
+    pub fn transcript_find(&self, what: &str) -> Vec<crate::transcription::text::Place> {
+        self.reading.page.find(what)
+    }
+
+    /// For each paragraph: the heading above it ("3 · The Manual"), if a chapter begins there, and its time.
+    pub fn transcript_headings(&self) -> Vec<(Option<String>, String)> {
+        let chapters = self.video_chapters();
+        let paragraphs = self.reading.page.paragraphs.iter();
+        let heading = |i: usize| match chapters.get(i).map(|c| c.title.trim()) {
+            Some(title) if !title.is_empty() => format!("{} · {title}", i + 1),
+            _ => format!("Chapter {}", i + 1),
+        };
+        paragraphs
+            .map(|p| (p.chapter.map(heading), clock(p.start())))
+            .collect()
+    }
+
+    /// The line under the text: "46:20 of 1:17:52 transcribed".
+    pub fn transcript_status(&self) -> String {
+        let panel = self.transcript_panel();
+        match (panel.state, panel.length) {
+            (TranscriptState::NoModel, _) => "No speech model yet".into(),
+            (TranscriptState::Failed(why), _) => why,
+            (TranscriptState::NotPlayed, _) => "Play it to transcribe it".into(),
+            // The last words are rarely at the very end.
+            (_, Some(length)) if panel.done + Duration::from_secs(1) >= length => {
+                "All transcribed".into()
+            }
+            (TranscriptState::Listening, _) if panel.done.is_zero() => "Listening…".into(),
+            (_, Some(length)) => format!("{} of {} transcribed", clock(panel.done), clock(length)),
+            (_, None) => format!("{} transcribed", clock(panel.done)),
+        }
+    }
+
+    /// All of it, with headings and times, to the clipboard.
+    pub fn copy_transcript(&mut self) {
+        if self.reading.page.is_empty() {
+            self.show_toast("Nothing to copy");
+            return;
+        }
+        let text = self.reading.page.to_text(self.video_chapters());
+        let toast = Some("Copied transcript".to_string());
+        let text = contract::ClipboardPayload::Text { text, toast };
+        self.effects
+            .push(contract::CoreEffect::WriteClipboard(text));
+    }
+}
+
+/// "24:02", and never a second ahead of what's said there.
+fn clock(at: Duration) -> String {
+    format_video_duration(Duration::from_secs(at.as_secs()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::audio_play::tests::effects;
+    use super::super::transcription::tests::{playing, until, FakeHost};
+    use super::*;
+    use crate::app_core_impl::test_support::photos_named;
+    use crate::transcription::fake::Behaviour;
+
+    fn tabs(core: &AppCore) -> (Vec<InspectorTab>, InspectorTab) {
+        (core.inspector_tabs(), core.inspector_tab())
+    }
+
+    #[test]
+    fn each_kind_of_file_has_its_tabs_and_the_choice_stays() {
+        use InspectorTab::*;
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 0.0);
+        core.source = photos_named(&["song.flac", "film.mp4", "photo.jpg"]);
+        core.panels.open_inspector(Transcript);
+        assert_eq!(tabs(&core), (vec![Details, Transcript], Transcript));
+        core.displayed_item = Some(2);
+        assert_eq!(tabs(&core), (vec![Details, Text, Describe], Details));
+        core.displayed_item = Some(1);
+        assert_eq!(
+            tabs(&core),
+            (vec![Details, Text, Describe, Transcript], Transcript)
+        );
+        // T on a song: there's no picture to read.
+        core.panels.open_inspector(Text);
+        assert_eq!(core.inspector_tab(), Text);
+        core.displayed_item = Some(0);
+        assert_eq!(core.inspector_tab(), Transcript);
+        // Without an engine it's as it was.
+        core.set_transcriber(None);
+        assert_eq!(tabs(&core), (vec![Details, Text, Describe], Text));
+    }
+
+    #[test]
+    fn the_open_tab_is_read_and_a_click_goes_there() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 12.0);
+        core.native_inspector = true;
+        core.tick();
+        assert!(core.current_transcript().is_none(), "nobody asked");
+        core.panels.open_inspector(InspectorTab::Transcript);
+        assert!(until(&mut core, |c| c
+            .current_transcript()
+            .is_some_and(|t| t.version() > 0)));
+        core.tick();
+        assert!(!core.transcript_page().is_empty());
+        assert_eq!(core.transcript_panel().state, TranscriptState::Text);
+        let (paragraph, from, to) = core.transcript_here().expect("something is said");
+        let text = core.transcript_page().paragraphs[paragraph].text();
+        assert!(!text[from..to].starts_with(' ') && to > from);
+        effects(&mut core);
+        let last = text.rfind(' ').unwrap() + 1;
+        let at = core.transcript_page().paragraphs[paragraph].time_at(last);
+        core.transcript_go(paragraph, last);
+        assert_eq!(core.heard_now().map(|h| h.1), Some(at));
+        core.transcript_go(1_000, 0);
+        effects(&mut core);
+        core.copy_transcript();
+        let copied = effects(&mut core).into_iter().find_map(|e| match e {
+            contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text {
+                text, ..
+            }) => Some(text),
+            _ => None,
+        });
+        assert!(copied.is_some_and(|c| c.contains(&text)));
+        assert_eq!(
+            core.transcript_find("word").len(),
+            core.transcript_page()
+                .paragraphs
+                .iter()
+                .map(|p| p.text().matches("word").count())
+                .sum::<usize>()
+        );
+        let status = core.transcript_status();
+        assert!(status.ends_with("transcribed"), "{status}");
+        let headings = core.transcript_headings();
+        assert!(
+            headings.len() == core.transcript_page().paragraphs.len() && headings[0].0.is_none()
+        );
+        // It's let go of when it's closed.
+        let version = core.transcript_panel().version;
+        core.panels.inspector = None;
+        core.tick();
+        assert!(core.transcript_page().is_empty() && core.transcript_panel().version != version);
+    }
+}
