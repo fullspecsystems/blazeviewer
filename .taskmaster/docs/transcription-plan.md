@@ -505,3 +505,29 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   the job goes on. After 30 s without anything, a piece counts as lost. It's asked for again 10 s later and isn't marked as transcribed.
 - **Owed:** all of it with a real iCloud library. `blazeTrace` says how the video came ("a video from iCloud comes as photos-avasset"). In slow motion,
   whether the small version runs at the same times as the one that plays isn't known.
+
+### Rowan · 2026-12-26 · telling speakers apart: a trial, nothing built (#307)
+
+- **With pyannote's community-1 models**, converted to Core ML by FluidInference (about 22 MB, macOS 14 and later, CC-BY-4.0 with credit to pyannote,
+  WeSpeaker, BUT Speech@FIT and FluidInference), run with FluidAudio's tool on Buzz. The published answers are the AMI corpus's.
+
+| Recording | Voices, real and found | Error as published | One voice talking, under the wrong person |
+|---|---|---|---|
+| A meeting, 34 min (IS1009b) | 4, 4 | 14.6% | 1.9% |
+| A meeting, 25 min (TS3003a) | 4, 2 | 22.1% | 4.2% |
+| A podcast with three hosts, 2 h 7 min | 3 and a sung minute, 4 | no answers | 10 of 11 times someone is named, the right voice speaks next |
+| An audiobook, one reader doing all the voices, 15 min | 1, 1 | | |
+| Another, 30 min | 1, 1 | | |
+| A play, 30 min | many, 9 | | |
+
+- **Time and memory:** 15 s for the 2 h 7 min, with 970 MB in FluidAudio's tool, which holds all the sound at once. A minute takes 0.3 s. It's done long before
+  the words are, so the numbers can be right from the start.
+- **With the words** (Apple's engine): 26,392 words, 170 changes of speaker. 34 of them fell within a sentence, and 8 after moving a change to the end
+  of a sentence within 2 s and 6 words. Without that a word or two lands under the wrong name.
+- **sherpa-onnx's own way of grouping voices isn't good enough:** 43 voices for 4 in the first meeting as it comes, 17 and 8 with other thresholds, and 12 to
+  20% under the wrong person. It took 109 s for that meeting, on the processor while other work ran. What makes the difference is the grouping (VBx with the
+  PLDA from community-1), which is plain arithmetic and could be shared Rust code.
+- **How I'd build it:** the shell runs the two networks (Core ML on the Mac), and shared Rust groups the voices, moves the changes and numbers them in the order they
+  first speak. Voice prints stay in RAM. Windows and Linux need something to run the networks, and ONNX Runtime is bigger than all of ggml (Ember).
+- **Not tried:** films with music, other languages, people talking over each other all the time, and the 17% to 20% that's published for meetings recorded from afar.
+- The scripts and the mockup are in `.taskmaster/local/transcription/speakers`. The mockup is with the owner.
