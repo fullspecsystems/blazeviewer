@@ -121,6 +121,9 @@ impl AppCore {
         if self.transcription.model.as_deref() == Some(m.model()) {
             self.transcription.model = None;
         }
+        if self.settings.speech_model.as_deref() == Some(m.model()) {
+            self.remember_speech_model(None);
+        }
     }
 
     /// Transcribe with row `i`, from the place heard, if it's here.
@@ -172,7 +175,9 @@ mod tests {
             component: part,
         }]));
         let dir = models(name);
-        let host = FakeHost::with_downloads(Behaviour::Answers, catalog);
+        let mut host = FakeHost::with_downloads(Behaviour::Answers, catalog);
+        // Like a real host's folder: what came is among its models, after one of its own.
+        Arc::get_mut(&mut host).unwrap().models.push("model".into());
         let mut core = crate::app_core_impl::test_support::test_core();
         core.components = Components::new(vec![part], roots(&dir));
         core.set_transcriber(Some(host));
@@ -225,6 +230,31 @@ mod tests {
         assert!(!why.is_empty());
         core.cancel_speech_model(0);
         assert!(core.transcription.list.choose.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_chosen_model_is_remembered_and_a_settings_window_keeps_it() {
+        let (mut core, dir) = core_with(Does::Well, "list-kept");
+        assert!(
+            !core.persist_prefs,
+            "a test core never writes settings.toml"
+        );
+        let stale = core.settings.clone();
+        core.download_speech_model(0);
+        until(&mut core, |r| r[0].state == ModelState::InUse);
+        assert_eq!(core.settings.speech_model.as_deref(), Some("model"));
+        // A Settings window that was open from before sends its copy back: the choice stays.
+        core.apply_settings(stale);
+        assert_eq!(core.settings.speech_model.as_deref(), Some("model"));
+        // The next start: nothing chosen in memory, the saved one is used.
+        core.transcription.model = None;
+        assert_eq!(core.transcription_models().1.as_deref(), Some("model"));
+        core.remove_speech_model(0);
+        assert_eq!(
+            core.settings.speech_model, None,
+            "a removed model is forgotten"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

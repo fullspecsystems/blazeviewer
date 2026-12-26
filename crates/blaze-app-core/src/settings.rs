@@ -281,6 +281,11 @@ pub struct Settings {
     /// Automatic transcription (task #305): a film or recording is transcribed while it plays without
     /// being asked each time. Off unless chosen; it needs a model (an engine from the host).
     pub automatic_transcription: bool,
+    /// The speech model last chosen (task #305), by the name the host knows it by, so a restart keeps it.
+    /// `None`, or a model that's gone: the host's first. Kept by the core: a Settings window's copy never
+    /// overwrites it ([`AppCore::apply_settings`](crate::app_core_impl::AppCore::apply_settings)). A preference,
+    /// not a viewing trace.
+    pub speech_model: Option<String>,
     /// Tell the speakers of a recording apart in its transcript (task #307). Off unless chosen; it needs models
     /// that are downloaded then.
     pub tell_speakers_apart: bool,
@@ -507,6 +512,7 @@ impl Default for Settings {
             show_audio: true,
             play_folder: false,
             automatic_transcription: false,
+            speech_model: None,
             tell_speakers_apart: false,
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze
             // shows off its acceleration by default rather than starting at full tilt.

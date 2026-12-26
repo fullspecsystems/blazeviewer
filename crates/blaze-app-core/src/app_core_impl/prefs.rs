@@ -68,6 +68,8 @@ impl AppCore {
                 scan.remember_folder = false;
             }
         }
+        // The chosen speech model is the core's: a Settings window opened before it was chosen still has the old one.
+        new.speech_model = self.settings.speech_model.clone();
         let old = std::mem::replace(&mut self.settings, new);
         self.apply_description_length(old.describe_max_tokens);
 

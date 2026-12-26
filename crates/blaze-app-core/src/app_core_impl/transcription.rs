@@ -470,10 +470,20 @@ impl AppCore {
         (models, chosen)
     }
 
-    /// Use another model, from the place heard; what the first one heard is kept.
+    /// Use another model, from the place heard; what the first one heard is kept. Remembered for the next start.
     pub fn set_transcription_model(&mut self, model: &str) {
         self.transcription.model = Some(model.to_string());
         self.transcription.unusable = None;
+        self.remember_speech_model(Some(model.to_string()));
+    }
+
+    pub(super) fn remember_speech_model(&mut self, model: Option<String>) {
+        if self.settings.speech_model != model {
+            self.settings.speech_model = model;
+            if self.persist_prefs {
+                self.settings.save();
+            }
+        }
     }
 
     /// Transcribe the item on screen (the Transcribed row, or C on a song), or stop.
@@ -483,9 +493,15 @@ impl AppCore {
 
     fn transcription_model(&self) -> Option<String> {
         let t = &self.transcription;
-        t.model
-            .clone()
-            .or_else(|| t.host.as_ref()?.models().into_iter().next())
+        if t.model.is_some() {
+            return t.model.clone();
+        }
+        let models = t.host.as_ref()?.models();
+        let saved = self.settings.speech_model.as_ref();
+        saved
+            .filter(|m| models.contains(m))
+            .cloned()
+            .or_else(|| models.into_iter().next())
     }
 
     /// Whether what an engine hears is shown for `item` while it plays. For a film, with subtitles on: the
@@ -927,7 +943,7 @@ pub(super) mod tests {
     /// A host with fake engines: one per model, all behaving the same.
     pub(in crate::app_core_impl) struct FakeHost {
         behaviour: Behaviour,
-        models: Vec<String>,
+        pub models: Vec<String>,
         length: Duration,
         keeps_it_quiet: AtomicBool,
         /// Its files can't be heard.
