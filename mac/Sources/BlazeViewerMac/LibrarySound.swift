@@ -40,8 +40,9 @@ final class LibrarySound: NSObject {
         options.version = .current
         options.isNetworkAccessAllowed = false
         let (box, done) = (Box(), DispatchSemaphore(value: 0))
-        let request = PHImageManager.default().requestAVAsset(forVideo: photo, options: options) { asset, _, _ in
+        let request = PHImageManager.default().requestAVAsset(forVideo: photo, options: options) { asset, _, info in
             box.asset = asset
+            box.why = asset == nil ? reason(info) : nil
             done.signal()
         }
         guard done.wait(timeout: .now() + 30) == .success else {
@@ -49,9 +50,19 @@ final class LibrarySound: NSObject {
             throw trouble("Photos didn't hand over this video")
         }
         guard let asset = box.asset else {
-            throw trouble("This video is only in iCloud")
+            throw trouble(box.why ?? "Photos didn't hand over this video")
         }
         return try LibrarySound(asset)
+    }
+
+    /// Why there's no video. It's only blamed on iCloud when Photos says so.
+    static func reason(_ info: [AnyHashable: Any]?) -> String {
+        let error = info?[PHImageErrorKey] as? NSError
+        let needsNetwork =
+            error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.networkAccessRequired.rawValue
+        if needsNetwork || info?[PHImageResultIsInCloudKey] as? Bool == true { return "This video is only in iCloud" }
+        guard let error else { return "Photos didn't hand over this video" }
+        return "Photos didn't hand over this video: \(error.localizedDescription)"
     }
 
     /// One from the pretend library, which has files.
@@ -102,7 +113,10 @@ final class LibrarySound: NSObject {
         NSError(domain: "BlazeLibrarySound", code: 1, userInfo: [NSLocalizedDescriptionKey: why])
     }
 
-    private final class Box: @unchecked Sendable { var asset: AVAsset? }
+    private final class Box: @unchecked Sendable {
+        var asset: AVAsset?
+        var why: String?
+    }
 
     /// Between this thread and the one that loads. Only one of them has it at a time.
     private struct Handed<T>: @unchecked Sendable { let value: T }

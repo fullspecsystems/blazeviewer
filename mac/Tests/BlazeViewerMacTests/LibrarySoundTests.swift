@@ -1,4 +1,5 @@
 import AVFoundation
+import Photos
 import XCTest
 
 @testable import BlazeViewerMac
@@ -52,6 +53,17 @@ final class LibrarySoundTests: XCTestCase {
             let back = try XCTUnwrap(piece.indices.first { $0 > 1_600 || from > 0.6 ? abs(piece[$0]) > 0.01 : false })
             XCTAssertEqual(from + Double(back) / 16_000, 1, accuracy: 0.02)
         }
+    }
+
+    func testICloudIsOnlyBlamedWhenPhotosSaysSo() {
+        let cloud = "This video is only in iCloud"
+        XCTAssertEqual(LibrarySound.reason([PHImageResultIsInCloudKey: true]), cloud)
+        let network = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.networkAccessRequired.rawValue)
+        XCTAssertEqual(LibrarySound.reason([PHImageErrorKey: network]), cloud)
+        let other = NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "It's damaged."])
+        let said = LibrarySound.reason([PHImageErrorKey: other, PHImageResultIsInCloudKey: false])
+        XCTAssertEqual(said, "Photos didn't hand over this video: It's damaged.")
+        XCTAssertEqual(LibrarySound.reason(nil), "Photos didn't hand over this video")
     }
 
     func testOneWithoutSoundSaysSo() {
