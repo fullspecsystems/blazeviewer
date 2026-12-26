@@ -15,6 +15,7 @@ pub mod cues;
 pub mod fake;
 pub mod plan;
 pub mod store;
+pub mod text;
 
 /// The sound engines are given: mono, at this rate, as `f32` from -1 to 1.
 pub const RATE: u32 = 16_000;
