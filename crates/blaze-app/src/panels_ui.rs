@@ -147,6 +147,15 @@ pub enum PanelAction {
     CopyPageText,
     CopyDescribe,
     CopyTranscript,
+    /// A word in the transcript was clicked: go to it (task #293).
+    TranscriptGo {
+        paragraph: usize,
+        offset: usize,
+    },
+    /// Keep the heard sentence in view, or stop (someone scrolled away).
+    TranscriptFollow(bool),
+    /// Read the file's own subtitles, or what's heard.
+    TranscriptFrom(blaze_app_core::app_core_impl::transcript_tab::TextFrom),
     Ask,
     /// A button on a [`DetailRow::Section`] heading was clicked (task #137) — run
     /// its `Action` verbatim. Generic on purpose: a section button is already
@@ -246,7 +255,11 @@ pub enum PanelAction {
 pub struct InspectorFrame {
     pub guide: Option<documentation::Guide>,
     pub tab: InspectorTab,
+    /// The tabs this file has: a recording has Details and Transcript (task #293).
+    pub tabs: Vec<InspectorTab>,
     pub snapshot: InspectorSnapshot,
+    /// The Transcript tab's text, while it's the one shown.
+    pub transcript: Option<transcript::TranscriptView>,
 }
 
 /// The folder tree's visible state for one frame.
@@ -343,8 +356,10 @@ pub struct InfoProgress {
     pub multiple: bool,
     pub titles: bool,
     pub subtitles: bool,
-    /// A song (task #179): no audio-track or subtitle buttons.
+    /// A song (task #179): no audio-track or subtitle buttons...
     pub song: bool,
+    /// ...but a recording's words go on and off with one (task #305).
+    pub song_words: bool,
     pub picker: Option<MoviePicker>,
     pub chapters: Option<ChapterBar>,
     /// None for a persistent info line, otherwise the current hold state.
@@ -485,6 +500,8 @@ pub struct PanelFrame {
     pub notes: Option<module_notes::NotesPanel>,
     /// A song without a cover (task #179): its card, where the cover would be.
     pub song: Option<SongPanel>,
+    /// What a recording says, between its cover and its waveform (task #305).
+    pub song_words: Option<blaze_app_core::app_core_impl::song_words::SongWords>,
     pub dark: bool,
     /// The panel surface alpha (0–255), from Settings ▸ Appearance ▸ *Info panel opacity*
     /// (`info_opacity` — the old HUD opacity). The winit shell has no separate `panel_opacity`
@@ -513,10 +530,22 @@ pub struct PanelFrame {
 impl PanelFrame {
     pub fn snapshot(core: &AppCore) -> Self {
         let help = core.help_panel_visible().then(|| core.help_panel());
-        let inspector = core.inspector_panel_visible().then(|| InspectorFrame {
-            guide: core.context_guide(),
-            tab: core.inspector_tab(),
-            snapshot: core.inspector_snapshot(),
+        let inspector = core.inspector_panel_visible().then(|| {
+            let snapshot = core.inspector_snapshot();
+            // Following the heard sentence is the shell's to say; it fills that in.
+            let transcript = match &snapshot {
+                InspectorSnapshot::Transcript(panel) => {
+                    Some(transcript::TranscriptView::of(core, panel.clone(), true))
+                }
+                _ => None,
+            };
+            InspectorFrame {
+                guide: core.context_guide(),
+                tab: core.inspector_tab(),
+                tabs: core.inspector_tabs(),
+                snapshot,
+                transcript,
+            }
         });
         // The folder tree has two data sources, mirroring the macOS FFI (`tree_refresh`): a
         // disk deck uses the Finder-style `FsTree`; an archive/empty deck falls back to the
@@ -561,6 +590,7 @@ impl PanelFrame {
                     subtitles: core.subtitles_on(),
                     picker: None,
                     song: core.audio_bar().is_some(),
+                    song_words: core.audio_bar().is_some() && core.offers_song_words(),
                     chapters: core.session_chapters().map(|(marks, duration)| ChapterBar {
                         marks,
                         duration,
@@ -627,6 +657,7 @@ impl PanelFrame {
                     Some((x * 2.0).round() / 2.0)
                 }),
             }),
+            song_words: core.song_words().filter(|w| !w.lines.is_empty()),
             song: core.song_card().map(|card| {
                 let (height, bottom) = core.song_card_room();
                 SongPanel {
@@ -739,6 +770,9 @@ pub fn build(
     }
     if let Some(wave) = &frame.waveform {
         waveform(ctx, &p, alpha, content, wave);
+    }
+    if let Some(words) = &frame.song_words {
+        song_words(ctx, &p, content, words);
     }
     if let Some(card) = &frame.failure {
         failure_card(ctx, &p, alpha, content, card, actions);
@@ -1257,6 +1291,7 @@ mod date_pill;
 mod module_notes;
 mod playback;
 mod selection;
+pub mod transcript;
 pub use date_pill::DatePill;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use playback::picker_popup;
@@ -2560,6 +2595,53 @@ fn waveform(
     }
 }
 
+/// What a recording says (task #305), in the room the core keeps for it between the cover and the waveform;
+/// the Mac's `SongWordsView`. A cover zoomed in can reach under the words, so they have a soft edge in the
+/// window's color.
+fn song_words(
+    ctx: &egui::Context,
+    p: &Palette,
+    content: egui::Rect,
+    words: &blaze_app_core::app_core_impl::song_words::SongWords,
+) {
+    let font = FontId::new(words.font, FontFamily::Name(blaze_ui::SEMIBOLD.into()));
+    let width = (content.width() - 48.0).clamp(100.0, 900.0);
+    let room = egui::Rect::from_min_max(
+        egui::pos2(
+            content.center().x - width / 2.0,
+            content.bottom() - words.bottom - words.height,
+        ),
+        egui::pos2(
+            content.center().x + width / 2.0,
+            content.bottom() - words.bottom,
+        ),
+    );
+    egui::Area::new(egui::Id::new("blaze_song_words"))
+        .order(egui::Order::Background)
+        .fixed_pos(room.min)
+        .interactable(false)
+        .show(ctx, |ui| {
+            let layout = |color: Color32| {
+                let mut job = egui::text::LayoutJob::simple(
+                    words.lines.join("\n"),
+                    font.clone(),
+                    color,
+                    width,
+                );
+                job.halign = egui::Align::Center;
+                ui.fonts(|f| f.layout_job(job))
+            };
+            let text = layout(p.text);
+            let at = egui::pos2(room.center().x, room.center().y - text.size().y / 2.0);
+            let edge = layout(p.page.gamma_multiply(0.8));
+            for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5)] {
+                ui.painter()
+                    .galley(at + egui::vec2(dx, dy), edge.clone(), p.page);
+            }
+            ui.painter().galley(at, text, p.text);
+        });
+}
+
 /// The card for a song without a cover (task #179), in the panels' style, where the cover would
 /// be; the Mac's `SongCardView`. The rows go first when the room is low.
 fn song_card(
@@ -3637,7 +3719,7 @@ fn inspector_panel(
                 matches!(&insp.snapshot, InspectorSnapshot::Text(t) if t.page_text.is_some());
             let (rect, cy, controls_left, copy, close) =
                 header_bar(ui, p, Some(copy_label(tab, pdf_text)));
-            inspector_tabs(ui, p, rect, cy, controls_left, tab, actions);
+            inspector_tabs(ui, p, rect, cy, controls_left, tab, &insp.tabs, actions);
             if close {
                 actions.push(PanelAction::CloseInspector);
             }
@@ -3645,6 +3727,27 @@ fn inspector_panel(
                 actions.push(copy_action(tab));
             }
             groove(ui, p);
+            // The transcript has its own scroll area, which follows what's heard, and a footer.
+            if let Some(view) = insp
+                .transcript
+                .as_ref()
+                .filter(|_| tab == InspectorTab::Transcript)
+            {
+                transcript::body(ui, p, view, width, max_h - HEADER_H - 1.0, actions);
+                let (w, zone) = resize_handle(
+                    ui,
+                    p,
+                    width,
+                    ResizeEdge::Left,
+                    INSPECTOR_WIDTH_MIN,
+                    INSPECTOR_WIDTH_MAX,
+                );
+                if let Some(w) = w {
+                    actions.push(PanelAction::SetInspectorWidth(w));
+                }
+                actions.push(PanelAction::InspectorResizeZone(zone));
+                return;
+            }
             // Key the remembered content height by tab, so switching tabs re-measures.
             let id = match tab {
                 InspectorTab::Details => "insp_details",
@@ -4075,6 +4178,7 @@ fn export_row(ui: &mut egui::Ui, p: &Palette, label: &str, add: impl FnOnce(&mut
 /// the selected pill, the icons, and the label text all share one vertical center — a
 /// rounded track, the selected segment filled accent with white text. Sized to its labels
 /// and placed at `header_rect.left()+pad`, vertically centered on `cy`.
+#[allow(clippy::too_many_arguments)]
 fn inspector_tabs(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -4082,14 +4186,20 @@ fn inspector_tabs(
     cy: f32,
     controls_left: f32,
     current: InspectorTab,
+    offered: &[InspectorTab],
     actions: &mut Vec<PanelAction>,
 ) {
     // Icons roughly match the SwiftUI SF Symbols (info.circle / text.viewfinder / sparkles).
-    let tabs = [
+    // Only the file's own: a recording has Details and Transcript (task #293).
+    let tabs: Vec<(InspectorTab, &str, Icon)> = [
         (InspectorTab::Details, "Details", Icon::Info),
         (InspectorTab::Text, "Text", Icon::Text),
         (InspectorTab::Describe, "Describe", Icon::Sparkles),
-    ];
+        (InspectorTab::Transcript, "Transcript", Icon::Captions),
+    ]
+    .into_iter()
+    .filter(|(tab, ..)| offered.contains(tab))
+    .collect();
     let font = FontId::new(12.5, FontFamily::Proportional);
     let icon_sz = 12.5;
     let icon_gap = 5.0;
@@ -6280,6 +6390,7 @@ mod tests {
             subtitles: false,
             picker: None,
             song: false,
+            song_words: false,
             held: None,
             elapsed: "0:00".into(),
             total: Some("1:00".into()),
@@ -6384,6 +6495,7 @@ mod tests {
                 subtitles: true,
                 picker: Some(picker.clone()),
                 song: false,
+                song_words: false,
                 chapters: None,
                 held: Some(true),
                 elapsed: "0:04".into(),
@@ -6437,6 +6549,7 @@ mod tests {
                 subtitles: false,
                 picker: None,
                 song: false,
+                song_words: false,
                 chapters: None,
                 held: Some(true),
                 elapsed: "0:04".into(),
@@ -6481,6 +6594,7 @@ mod tests {
             subtitles: true,
             picker: None,
             song: false,
+            song_words: false,
             chapters: Some(ChapterBar::sample()),
             elapsed: "0:42".into(),
             total: Some("9:01".into()),
@@ -6542,6 +6656,7 @@ mod tests {
                 subtitles: true,
                 picker: None,
                 song: false,
+                song_words: false,
                 chapters: Some(ChapterBar::sample()),
                 elapsed: "0:42".into(),
                 total: Some("9:01".into()),
@@ -6635,6 +6750,7 @@ mod tests {
                 subtitles: false,
                 picker: None,
                 song,
+                song_words: false,
                 chapters: None,
                 elapsed: "0:42".into(),
                 total: Some("9:01".into()),
@@ -6711,6 +6827,7 @@ mod tests {
             subtitles: false,
             picker: None,
             song: false,
+            song_words: false,
             chapters: None,
             elapsed: "0:10".into(),
             total: Some("9:40".into()),

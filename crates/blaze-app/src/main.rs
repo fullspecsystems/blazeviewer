@@ -539,6 +539,12 @@ impl TouchState {
     }
 }
 
+/// A playing song's place: on its waveform and on the bar, its chapter, its speed and the line being said.
+type SongPlace = (i64, i64, Option<usize>, u32, Option<Duration>);
+
+/// What the Transcript tab shows: how many paragraphs, sentences in the last, and the heard sentence.
+type TranscriptSig = (usize, usize, Option<(usize, usize, usize)>);
+
 struct App {
     /// The winit window (NS0: shell-owned — `WinitShell` in the eventual crate split).
     /// `None` until `resumed` creates it; always in lockstep with `core.renderer`, which
@@ -774,10 +780,14 @@ struct App {
     /// Where a playing song is, in half points along its waveform (task #179): the overlay
     /// redraws when it moves, since nothing else wakes it while the info line is hidden.
     /// With its knob on the bar, in half pixels of the window (its glide is for films only), its
-    /// chapter and the bits of its speed (task #201).
-    song_place: Option<(i64, i64, Option<usize>, u32)>,
+    /// chapter and the bits of its speed (task #201), and where the line being said begins (task #305).
+    song_place: Option<SongPlace>,
     /// Which of a module's notes are up, and how loud its channels are (task #294).
     notes_sig: Option<(u64, u64)>,
+    /// The Transcript tab keeps the heard sentence in view, until someone scrolls away (task #293).
+    transcript_follows: bool,
+    /// What the Transcript tab shows: how many paragraphs, sentences in the last, and the heard sentence.
+    transcript_sig: Option<TranscriptSig>,
     /// When the notes' level bars were last drawn.
     notes_drawn_at: Option<Instant>,
     disc_notice_id: Option<u64>,
@@ -1430,6 +1440,8 @@ impl App {
             overlay_dirty: false,
             door_sig: None,
             song_place: None,
+            transcript_follows: true,
+            transcript_sig: None,
             notes_sig: None,
             notes_drawn_at: None,
             disc_notice_id: None,
@@ -2162,6 +2174,9 @@ impl App {
         // (`current_has_motion` needs `&mut`). `None` when the toolbar is hidden.
         let toolbar_state = self.toolbar_visible().then(|| self.build_toolbar_state());
         let mut frame = panels_ui::PanelFrame::snapshot(&self.core);
+        if let Some(t) = frame.inspector.as_mut().and_then(|i| i.transcript.as_mut()) {
+            t.follows = self.transcript_follows;
+        }
         // PB_DOOR_DIAG: every time the overlay texture is actually rebuilt, whether the door card
         // is in it. If the card is stuck on screen but these lines STOP (no rebuild) while the
         // core's `[door-diag] draw door_card=None` keeps printing, the overlay texture is stale
@@ -2503,6 +2518,12 @@ impl App {
             A::CopyPageText => self.core.copy_pdf_page_text(),
             A::CopyDescribe => self.core.dispatch_action(Action::CopyDescription),
             A::CopyTranscript => self.core.copy_transcript(),
+            A::TranscriptGo { paragraph, offset } => {
+                self.core.transcript_go(paragraph, offset);
+                self.transcript_follows = true;
+            }
+            A::TranscriptFollow(on) => self.transcript_follows = on,
+            A::TranscriptFrom(from) => self.core.choose_transcript(from),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
             // (`DialogKind::AskImage`) — fully wired on winit (multi-line question field).
             A::Ask => self.core.dispatch_action(Action::AskImage),
@@ -6062,8 +6083,25 @@ impl ApplicationHandler for App {
             // In a long recording, half a point takes longer than a title should be late.
             // The speed, too: a paused song's bar shows a new one (task #201).
             let speed = self.core.playback_speed().to_bits();
-            Some((place, knob, self.core.playing_chapter(), speed))
+            // A recording's words change with what's said (task #305).
+            let said = self.core.transcribed_cue().map(|c| c.start);
+            Some((place, knob, self.core.playing_chapter(), speed, said))
         });
+        // The Transcript tab grows as it's heard, and marks the sentence being said (task #293).
+        let transcript_sig = (self.core.inspector_panel_visible()
+            && self.core.inspector_tab() == blaze_app_core::InspectorTab::Transcript)
+            .then(|| {
+                let page = &self.core.transcript_page().paragraphs;
+                let last = page.last().map_or(0, |p| p.sentences.len());
+                (page.len(), last, self.core.transcript_here())
+            });
+        if transcript_sig != self.transcript_sig {
+            self.transcript_sig = transcript_sig;
+            self.overlay_dirty = true;
+            if let Some(w) = self.window.as_ref() {
+                w.request_redraw();
+            }
+        }
         if song_place != self.song_place {
             self.song_place = song_place;
             self.overlay_dirty = true;

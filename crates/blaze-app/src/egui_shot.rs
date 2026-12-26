@@ -450,6 +450,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         waveform: None,
         notes: None,
         song: None,
+        song_words: None,
         door: None,
         dark,
         panel_alpha: 242,
@@ -667,6 +668,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             waveform: None,
             notes: None,
             song: None,
+            song_words: None,
             door: None,
             dark,
             panel_alpha: 242,
@@ -822,8 +824,14 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
     };
     let inspector = InspectorFrame {
         tab,
+        tabs: vec![
+            InspectorTab::Details,
+            InspectorTab::Text,
+            InspectorTab::Describe,
+        ],
         snapshot,
         guide: None,
+        transcript: None,
     };
 
     let row = |name: &str, depth: u32, cur: bool, exp: bool, kids: bool, count: Option<u64>| {
@@ -916,6 +924,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             waveform: None,
             notes: None,
             song: None,
+            song_words: None,
             door: Some(blaze_app_core::app_core::DoorCard {
                 name: if mode == "long" {
                     "a-really-quite-unreasonably-long-archive-name-from-2019.tar.zst".into()
@@ -955,6 +964,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 titles: false,
                 subtitles: true,
                 song: false,
+                song_words: false,
                 picker: None,
                 chapters: Some(panels_ui::ChapterBar::sample()),
                 elapsed: "0:42".into(),
@@ -989,6 +999,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         waveform: None,
         notes: None,
         song: None,
+        song_words: None,
         door: None,
         dark,
         panel_alpha: 242, // ≈95% — the shot previews the panels near-opaque

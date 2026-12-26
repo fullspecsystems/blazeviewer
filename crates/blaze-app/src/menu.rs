@@ -24,6 +24,11 @@ use crate::keymap::Keymap;
 
 /// Stable string ids for the menu items. Kept in one place so the builder and the
 /// dispatcher ([`action_for`]) can never drift apart.
+/// Whether this build hears speech, so the Transcript tab and its command exist (task #293).
+fn transcripts_offered() -> bool {
+    cfg!(feature = "speech")
+}
+
 pub mod ids {
     pub const OPEN_FILE: &str = "open_file";
     pub const OPEN_FOLDER: &str = "open_folder";
@@ -70,6 +75,8 @@ pub mod ids {
     pub const SHOW_AUDIO: &str = "show_audio";
     /// Matches `Action::PlayFolder.id()` (task #179).
     pub const PLAY_FOLDER: &str = "play_folder";
+    /// Matches `Action::ShowTranscript.id()` (task #293).
+    pub const TRANSCRIPT: &str = "show_transcript";
     pub const REFRESH: &str = "refresh";
     pub const SLIDESHOW: &str = "slideshow";
     pub const SLIDESHOW_FASTER: &str = "slideshow_faster";
@@ -375,6 +382,7 @@ pub enum MenuAction {
     ShowArchives,
     ShowAudio,
     PlayFolder,
+    ShowTranscript,
     Refresh,
     Slideshow,
     SlideshowFaster,
@@ -461,6 +469,7 @@ impl MenuAction {
             MenuAction::ShowArchives => Action::ShowArchives,
             MenuAction::ShowAudio => Action::ShowAudio,
             MenuAction::PlayFolder => Action::PlayFolder,
+            MenuAction::ShowTranscript => Action::ShowTranscript,
             MenuAction::Refresh => Action::Refresh,
             MenuAction::Slideshow => Action::SlideshowToggle,
             MenuAction::SlideshowFaster => Action::SlideshowFaster,
@@ -544,6 +553,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         SHOW_ARCHIVES => MenuAction::ShowArchives,
         SHOW_AUDIO => MenuAction::ShowAudio,
         PLAY_FOLDER => MenuAction::PlayFolder,
+        TRANSCRIPT => MenuAction::ShowTranscript,
         REFRESH => MenuAction::Refresh,
         SLIDESHOW => MenuAction::Slideshow,
         SLIDESHOW_FASTER => MenuAction::SlideshowFaster,
@@ -1303,6 +1313,17 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &sep(),
         &mute_live_audio,
     ]);
+    // What's said, in the sidebar (task #293): only where there are engines to hear it.
+    if transcripts_offered() {
+        let at = playback.items().len().saturating_sub(2); // above the mute pair
+        let _ = playback.insert(
+            &item(
+                ids::TRANSCRIPT,
+                &labeled(keymap, "Transcript", Action::ShowTranscript),
+            ),
+            at,
+        );
+    }
     if let Some(p) = &play_folder {
         let _ = playback.insert(p, 1); // under Play/Pause
     }
@@ -1790,6 +1811,11 @@ pub fn menu_bar_spec(
                     "Next Subtitle Track\tShift+C",
                     true,
                 ),
+                item(
+                    MenuAction::ShowTranscript,
+                    &l("Transcript", Action::ShowTranscript),
+                    true,
+                ),
                 sep(),
                 check(
                     MenuAction::MuteLiveAudio,
@@ -1816,6 +1842,19 @@ pub fn menu_bar_spec(
             ],
         },
     ];
+    if !transcripts_offered() {
+        for g in &mut groups {
+            g.items.retain(|r| {
+                !matches!(
+                    r,
+                    MenuRow::Item {
+                        action: MenuAction::ShowTranscript,
+                        ..
+                    }
+                )
+            });
+        }
+    }
     // Audio Files only while audio is switched on (task #179).
     if !blaze_app_core::audio::enabled() {
         for g in &mut groups {

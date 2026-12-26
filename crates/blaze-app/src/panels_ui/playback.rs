@@ -81,9 +81,11 @@ impl PlaybackLayout {
         }
     }
 
-    /// Where the speed ends, from the right: next to the buttons for a film's tracks.
-    fn speed_offset(&self, titles: bool, song: bool) -> f32 {
+    /// Where the speed ends, from the right: next to the buttons for a film's tracks, or a recording's
+    /// subtitle button.
+    fn speed_offset(&self, titles: bool, song: bool, words: bool) -> f32 {
         match (song, titles && self.side >= 78.) {
+            (true, _) if words && self.side >= 48. => 28.,
             (true, _) => 0.,
             (_, true) => 78.,
             _ => 52.,
@@ -252,7 +254,20 @@ pub(super) fn controls(
                 picker_clicked = true;
             }
         }
-        let offset = layout.speed_offset(pr.titles, pr.song);
+        // A recording's words go on and off: there's one kind, so it's a button, not a list (task #305).
+        if pr.song && pr.song_words && layout.side >= 48. {
+            let pos = egui::pos2(row.right() - 12., y);
+            let response = button(ui, p, pos, Icon::Captions, 15., "Subtitles", true);
+            if pr.subtitles {
+                ui.painter()
+                    .circle_filled(pos + egui::vec2(0., 10.), 1.6, p.accent);
+            }
+            if response.clicked() {
+                actions.push(PanelAction::DispatchAction(Action::ToggleSubtitles));
+                ui.ctx().request_repaint();
+            }
+        }
+        let offset = layout.speed_offset(pr.titles, pr.song, pr.song_words);
         let room = layout.side - offset - 4.;
         if room >= SPEED {
             let arrows = room >= SPEED_WITH_ARROWS;

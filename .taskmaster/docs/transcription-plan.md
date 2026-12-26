@@ -417,3 +417,23 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   and more, `SpeechTranscriber` wrote "Night Fairies" as before, word for word. Whisper takes a text to begin with (`initial_prompt`), so
   the title and the artist may be worth a try there.
 - The Mac takes its sound from Ember's `transcription::sound::open` now. The stand-in is gone.
+
+### Ember · 2026-12-26 · the Transcript tab and a recording's words in egui (#293, #305)
+
+- **The tab** (`blaze-app/src/panels_ui/transcript.rs`), after the Mac's: paragraphs under their chapter heading and time, the
+  heard sentence marked in the accent and kept a third of the way down, a click on a word or a time goes there, scrolling by hand
+  stops following and "Back to 12:04" brings it back, and a footer with how far it has got (a line in the accent), where the text
+  comes from, and a menu of the file's own subtitles and Transcribe. Only the paragraphs in sight are laid out; the rest keep their
+  measured height, or one guessed from their length. The page is shared from one overlay frame to the next while its version
+  stays. The tab strip shows the tabs the core offers (`inspector_tabs`). Headless tests: a click on a word goes to it, a wheel stops
+  following, "Back to" follows again.
+- **Not yet: the search field.** The overlay takes no keyboard input, deliberately (ADR-023: keys stay with the app, and a key's
+  release must never be swallowed). Search needs either an exception for a focused text field, or a small find window. JD's call.
+- **A recording's words** between its cover and its waveform, from `song_words()`, with a soft edge in the window's color like the
+  Mac's shadow; a recording's bar has a subtitle button that turns them on and off (`offers_song_words()`), and C does it for a song.
+  The song's redraw signature includes the start of the line being said.
+- **Playback ▸ Transcript (W)** in both menus, only in builds with `speech`, since without an engine the core would only say that
+  transcripts aren't available.
+- Seen in the app on the synthetic film and the Alice WAV (dark theme, disposable profile, muted): the tab fills as it's heard,
+  follows, and a click went to the sentence clicked; the words change on the song. **Owed:** the light theme, a recording of 10 minutes
+  or more for its button, names for the model files (slice 3), search.
