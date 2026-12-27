@@ -3467,7 +3467,7 @@
         "id": 311,
         "title": "An unchanged folder tree costs nothing per tick",
         "description": "From Rafael's review (#309, core.md section 2). With Folders open the core builds every row on each tick, only to find folders that still have to be read: 3.5 ms at p95 with 50,000 child folders, before anything is drawn.",
-        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried. Rafael's recheck: keep it, but the layout test passed even when all rows were laid out. The test now counts every row it's asked for, and fails with an eager layout. The Mac's list also never scrolled to the folder on screen when that folder's row came after its path, as it does every time Folders is opened (older than this task): fixed here.",
+        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried. Rafael's recheck: keep it, but the layout test passed even when all rows were laid out. The test now counts every row it's asked for, and fails with an eager layout. The Mac's list also never scrolled to the folder on screen when that folder's row came after its path, as it does every time Folders is opened (older than this task): fixed here. Codex's review (2026-12-27): the list could still scroll to the folder before when the panel came up a tick too early, fixed.",
         "status": "review",
         "priority": "high",
         "dependencies": [
@@ -3480,7 +3480,7 @@
         "id": 312,
         "title": "Details never reads a whole file while somebody waits for the next key",
         "description": "From Rafael's review (#309, core.md section 3). ensure_exif_cached can read all of an image through shared_bytes on the thread that called it, which is the UI's.",
-        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing. Rafael's recheck held it for four findings. Fixed 2026-12-26: facts carry the version of their file and are looked at again before a copy and at each visit, two threads for one place and four in all with one left for the computer's own disk, Details and Copy say when a file couldn't be read, and limits in bytes. Waiting for Rafael's second look.",
+        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing. Rafael's recheck held it for four findings. Fixed 2026-12-26: facts carry the version of their file and are looked at again before a copy and at each visit, two threads for one place and four in all with one left for the computer's own disk, Details and Copy say when a file couldn't be read, and limits in bytes. Reviewed by Codex in four rounds on 2026-12-27, since Rafael was busy: picture and facts could still be from two versions of a file when an answer came late or the full size was read later, a film's tracks could be replaced while it played, and a copy could give up during the reload. Fixed with tests.",
         "status": "review",
         "priority": "high",
         "dependencies": [
@@ -3493,7 +3493,7 @@
         "id": 313,
         "title": "Only a few folders are read at once",
         "description": "From Rafael's review (#309, core.md section 1). The folder tree starts a thread for every open folder that hasn't been read, with no limit. On a share that doesn't answer, each of them is stuck until the system gives up.",
-        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312. Built 2026-12-26. Timed with folders of 100 files on the Mac's own disk and on a share: more than two at once gained nothing in either.",
+        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312. Built 2026-12-26. Timed with folders of 100 files on the Mac's own disk and on a share: more than two at once gained nothing in either. After Codex's review: a read that trips always answers, waiting folders are remembered instead of looked for again, and shares are known wherever they're mounted, on the Mac and Linux.",
         "status": "review",
         "priority": "medium",
         "dependencies": [
@@ -3505,7 +3505,7 @@
         "id": 314,
         "title": "The numbers beside the folders keep up with the deck",
         "description": "Found by Rafael while rechecking #311, and older than that. With Folders open on a folder that's still being searched, its number stays what it was at first: counts are only taken in when another folder comes up or one has been read. A replacement with as many photos keeps the old numbers, too, and a folder without photos never loses its number.",
-        "details": "Rowan. Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. A tick without a change must stay as cheap as #311 made it. Built 2026-12-26 with tests for growth, an equal length, and numbers that go away.",
+        "details": "Rowan. Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. A tick without a change must stay as cheap as #311 made it. Built 2026-12-26 with tests for growth, an equal length, and numbers that go away. After Codex's review: a folder that had no photos and has some now takes the number above it away, and with 50,000 folders a growing number costs 0.24 ms instead of 3.8.",
         "status": "review",
         "priority": "medium",
         "dependencies": [
@@ -3517,8 +3517,8 @@
         "id": 315,
         "title": "A drive that doesn't answer can hold up the pictures of the next folder",
         "description": "Found while fixing #312, and older than that. The decode pool has a fixed number of threads (up to 8), and each reads its photo by itself. When a share stops answering, prefetch soon has all of them waiting there. Open a folder on another drive, and its pictures don't start until the share answers or the system gives up. The first one still shows, because it's decoded on the UI's thread.",
-        "details": "Reproduced on a Mac: 8 of 8 threads stuck in a source that doesn't answer, and no read of the next deck had begun after 2 s. readers.rs (#312) has the rule that details and folders follow: so many threads for one place, and one always left for this computer's own disk. The pool also has priorities, slots for thumbnails and posters, and a budget, so it needs a design of its own, and measurements of blazing on a share, where more threads do help. Encoded files that its threads hold aren't counted either (#112, #18.3).",
-        "status": "pending",
+        "details": "Reproduced on a Mac: 8 of 8 threads stuck in a source that doesn't answer, and no read of the next deck had begun after 2 s. readers.rs (#312) has the rule that details and folders follow: so many threads for one place, and one always left for this computer's own disk. The pool also has priorities, slots for thumbnails and posters, and a budget, so it needs a design of its own, and measurements of blazing on a share, where more threads do help. Encoded files that its threads hold aren't counted either (#112, #18.3). Built 2026-12-27 (Rowan). A job that nobody wants any more and that's still reading after 250 ms doesn't count for jobs on another drive. The host's tick starts as many threads as are stuck, which end when those are back. On one drive there are never more than before, away from the computer's own disk never more than twice as many. Quitting waits for 5 s at most. Not covered: one deck with photos on a dead and a living drive waits until somebody moves on, and a photo that's opened on a dead drive is still read on the UI's thread. Reviewed by Codex. Numbers in the review's Handoff.",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           312

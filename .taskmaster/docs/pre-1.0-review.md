@@ -47,6 +47,35 @@ This is a recommended order. It does not make shipping search, a file manager or
 
 ## Handoff
 
+- **Rowan · 2026-12-27 · #315 built, and a review by Codex worked in, `a3d2cbdb..84a433d8`.** Rafael was busy, so JD had the Codex CLI review everything since `76cd8a2f`: two reviews of the finished work, then three rounds on the answers. All its findings were checked against the code first. #311 to #315 are in review.
+  - **#315, a dead drive** (`b67e39a1`, `15704d3d`, `fe967edb`). A read can't be called off. One that nobody wants any more and that's still reading after 250 ms doesn't count for jobs on another drive. On its own drive it does, so a slow share never gets more reads at once than before. `DecodePool::look_after` starts the threads that are missing, from the host's tick, and they end when the stuck ones are back. A job that has read its file and is decoding is waited for. What's called off while it's read isn't decoded. Quitting waits for 5 s at most.
+  - **In the Mac app, on a test Mac.** An add-on made one folder stop answering while the arrow was held, then a folder on another "drive" was opened. Before (`e7360e29`) it never came up, and the window stayed on the dead folder's photo. Now it comes up, and browsing goes on.
+  - **#312, two versions of a file.** The picture on screen and what's known of it could still be from two versions: when an answer came after somebody had gone on, when the full size was read long after the rest, when only `ctime` had changed, and when the picture had been dropped but not its size. Each now has both taken in anew. A file that was being written is looked at once more when that's over. A film that has begun to play keeps its tracks, and a copy isn't given up while the new picture is on its way. Encrypted RAR entries are decrypted piece by piece. A photo without EXIF no longer costs a second trip to the share for its date.
+  - **#311, #313, #314, folders.** A read that trips always answers. Files from unrelated folders opened together made the tree start over on every tick. The Mac's list could scroll to the folder before. A number that goes up is put into the rows that are there. Shares are known wherever they're mounted, on the Mac and Linux, from a list that asks none of them.
+  - **A mistake of mine that the numbers showed.** Looking after the pool took its lock at the start of each tick, when all threads had just been woken and wanted it. One frame in a hundred took 4 to 10 ms, with the median and p95 unchanged. It uses `try_lock` now.
+
+  | A is `82590ff2`, B is `84a433d8`, on the Mac of the recheck, release builds | A | B |
+  |---|---|---|
+  | All 8 threads stuck, first photo of the next folder | none after 2.5 s | 0.26 s |
+  | Quitting with all of them stuck (`DecodePool` dropped) | not over after 7 s | 5.0 s |
+  | Slow share, 40 ms a read, held arrow: finished a second, most at once | 91 and 91, 8 | 92 and 91, 8 |
+  | The same, a step's cost to the caller, p50 and p95, µs | 19 and 32, 18 and 31 | 23 and 38, 22 and 33 |
+  | First photo here right after a slow share, mean of 200, ms (`fe967edb`'s parent) | 12.4, 13.4 | 13.0, 14.3 |
+  | A folder's number goes up, 50,000 rows, p50, ms | 3.75, 3.97 | 0.24, 0.23 |
+
+  | `nav_bench`, 180 photos, ms, in the order A, B, B, A | A | B | B | A |
+  |---|---:|---:|---:|---:|
+  | Tap, sharp, p95 | 0.128 | 0.132 | 0.131 | 0.111 |
+  | Tap, core tick, p99 | 0.775 | 1.066 | 0.774 | 0.735 |
+  | Held, core tick, p95 | 0.297 | 0.297 | 0.310 | 0.301 |
+  | Held, photos a second | 66.3 | 65.6 | 65.4 | 65.6 |
+  | Resize, sharp, p95 | 37.55 | 37.52 | 37.52 | 37.52 |
+
+  One step in 720 took 0.9 ms with B, and none more than 0.1 ms with A.
+
+  - **Checked.** Core tests on the Mac with FFmpeg playback (2,331), with probing only (2,302) and without codecs (2,258), decode, source and bridge tests, clippy, 86 Swift tests, and the Linux container. 44 of the fixes were taken out one at a time, and a test failed for each, for two of them only after the test had been extended. The Windows x64 tests passed for `84a433d8` in CI. In the Mac app also a photo that's replaced under Details, the folder list, and an idle app (no processor time in 8 s).
+  - **Not covered.** One deck with photos on a dead and on a living drive waits until somebody moves on. The first photo of a folder is still read on the UI's thread, so opening one that's on a dead drive holds the window. A share that's mounted while everybody sleeps can count as the computer's own disk for the first jobs there. A link to a share does so always.
+  - **Still open.** The Windows checks below, plus #315 on a real share there. The Linux and Windows tests of the pool only use a source that plays dead.
 - **Rowan · 2026-12-26 · Rafael's recheck answered, `76cd8a2f..e7360e29`, ready for a second look.** #310 is closed. #311, #312, #313 and #314 are in review. Rafael's findings, probe and tables above and below stay as they were written. All numbers in this entry are Rowan's, on the machine of Rafael's recheck. A is `b079ca43` with Rafael's probe from `76cd8a2f`, B is `e7360e29`.
   - **#311** (`f244a93b`). The layout test counts every row it's asked for, before clipping, at most 13 for 300 points. With a layout that goes through all rows it fails at 2,000. **The Mac's scroll was a real defect**, older than #311 and not only with slow folders: whenever Folders was opened, a photo in the 390th of 400 folders left the list at the top. The path changes first, and the row comes with the contents of the folder above. The list now scrolls when the row is there, once for each folder. Seen in the real app before and after, with reads of 3 s and at normal speed.
   - **#314, the stale numbers** (`4c807259`). Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. Folders in the deck without photos lose their number. The others keep theirs, except above the deck when its own number has changed.

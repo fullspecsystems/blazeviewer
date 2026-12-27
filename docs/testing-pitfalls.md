@@ -73,6 +73,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   `request_repaint_after`, so 33 ms becomes 16. Add `predicted_dt` to the delay when the rate matters, and check
   `repaint_delay` in a test. (2026-12-26.)
 - **Release and debug builds differ by an order of magnitude** for decoders and speech engines. Time release builds.
+- **The median and p95 of a frame are fine, and one in a hundred takes ten times as long:** look for a lock that the drawing
+  thread takes right after it has woken the workers. They all want it at that moment. The sum of all steps shows nothing,
+  so time each function of a slow tick. Something that's only looked after on each tick can use `try_lock` and come back.
 - **The headless navigation benchmark can show a photo in a fraction of a millisecond and report "MB at most".**
   Check `examples/nav_bench.rs` in `blaze-app-core`. Its counting renderer acknowledges a slot without a display,
   and `peak_mb()` samples RSS once at the end on Unix. Use the host for presentation timing and a high-water

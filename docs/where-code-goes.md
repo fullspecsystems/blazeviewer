@@ -51,9 +51,9 @@ an `AppCore` method.
 | posters | `poster_select.rs` |
 | thumbnails | `thumbs.rs` |
 | photo libraries (#88): requests, albums, the album tree, commands that need the file | `library_fetch.rs`, `library_view.rs`, `library_tree.rs`, `app_core_impl/library_file.rs`; the deck is `blaze-source/src/library.rs`, Apple's Photos is the `blaze-photos` crate |
-| decode scheduling | `decode_pool.rs` |
+| decode scheduling, and what happens to reads that nobody can call off | `decode_pool.rs` |
 | folder tree / navigation UI state | `folder_tree.rs`, `fs_tree.rs`, `follow.rs` |
-| a few threads for reads that a dead share can hold on to, shared fairly between drives | `readers.rs` (details, the folder tree) |
+| a few threads for reads that a dead share can hold on to, shared fairly between drives, and which drive a path is on | `readers.rs` (details, the folder tree, `Place` for the decode pool) |
 | panels, overlays, toasts | `panels.rs`, `overlay.rs` |
 | settings, keymap, launch flags | `settings.rs`, `keymap.rs`, `launch.rs`, `config.rs` |
 | file edits (delete, rotation, sidecars) | `delete.rs`, `save_rotation.rs`, `sidecar.rs`, `undo.rs` |
