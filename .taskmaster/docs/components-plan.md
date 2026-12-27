@@ -76,10 +76,11 @@ takes an entry when all of this holds:
   kept in `installed.json`, so nobody can hand out an old list with a hole in it.
 - **It fits this Blaze.** Code has an interface number, compiled into the app and named in the list. It changes when the functions or structures
   between the two do, not with every engine version. Without the same number an entry is passed over.
-  **That isn't possible yet** (Ember): the shim (`csrc/speech_shim.c`) is compiled into the app, so the app calls whisper.cpp's and ggml's whole interface,
-  with structures that change between their versions without any sign. Until the shim is a DLL of the engine's own, with a `bs_interface()` that the app asks
-  first, an engine can only be replaced by a rebuild of the same whisper.cpp version with the same options. That covers signing it again and mended
-  build flags. After it, whisper.cpp can be any version, and the number changes with the shim.
+  **Built for the speech engine** (Ember, 2026-12-27): the shim (`csrc/speech_shim.c`) is the engine's own `blaze-speech.dll`, and the app links nothing of
+  whisper.cpp or ggml. It loads that DLL by its path and asks `bs_interface(1)` for a table of its functions; an engine without interface 1 is refused
+  ("made for another version of Blaze"). So whisper.cpp can be any version, and the number (`blaze_speech::INTERFACE`, `BS_INTERFACE`) changes only
+  with the shim's functions. The table the publish script writes carries the number (`speech_parts_x64::INTERFACE`), and the app doesn't build when
+  it differs from its own. The signed list's entries name it.
 - **Blaze knows the component,** and the address is on one of the hosts that are compiled in. The list can't add a component.
 
 Everything after that is as built: another checksum is another version, it's fetched in the background, and the old one goes when the new one is right.
@@ -183,3 +184,17 @@ one of them removed. A full disk. Quitting in the middle.
     throwaway profile, refuses a changed byte, and loads the engine. Not yet: a real model download clicked in Settings in a
     running app, and a PC without a Vulkan driver (the card's `vulkan-1.dll` comes with the graphics driver).
   - Not built: on Unusable, `components.check(id)` for the parts (a damaged engine is re-fetched today only after Remove and Download).
+- 2026-12-27, Ember: **the second engine, with the interface** (JD's direct yes to a second upload). `blaze-speech.dll` is built by
+  `blaze-speech/build.rs` with the compiler `cc` finds but only our flags (`/LD /MD /O2 /Brepro`), so debug, release and a hand build give the
+  same bytes; it exports only `bs_interface` and imports whisper, parakeet and ggml from its own folder. `blaze-app/build.rs` no longer
+  delay-loads anything. `release-windows.ps1` tells a speech build by its feature list (the exe imports no engine DLL now), and on ARM64
+  stages `blaze-speech.dll` from `target\release` with the rest. Uploaded to `components/speech-1.9.6-x64-2` (15 files, 15.5 MB packed,
+  every file signed again; `-1` untouched, and no release named it). `publish-speech-engine.ps1` now needs `-Build`, and `-Verify` takes the
+  folder from the table.
+  - **Found on the way:** with GPU asked, Whisper turbo ran at processor speed (27 s for 30 s of speech). ggml lists the AMD integrated
+    graphics before the RTX 5090, and whisper.cpp and Parakeet both take device 0 of the two kinds together. The shim now picks the first
+    card, else the first integrated one: 0.56 s for the same 30 s (Parakeet q4_0: 0.15 s on the card, 0.65 s on the processor). A laptop
+    with both kinds had the same problem.
+  - Checked: `blaze-speech` tests including `the_engine_beside_the_test_answers_this_interface`; real runs of Parakeet and turbo (CPU and
+    GPU) through the table; `the_published_engine_downloads_checks_and_loads` against `-2`; clippy with and without `speech`; app tests 191.
+    Still owed on a connected desktop: a model download clicked in Settings, and a PC without Vulkan.

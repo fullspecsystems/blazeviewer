@@ -307,9 +307,11 @@ Write-Host "==> staged $($dllSeen.Count) native DLLs: $($dllSeen.Keys -join ', '
 #       uploaded, and the app loads only the files whose checksums it has compiled in
 #       (crates/blaze-app/src/speech_parts_x64.rs). So a release is refused unless the server serves exactly
 #       those files: an app whose engine can't be downloaded can't transcribe. ARM64 has no published engine
-#       yet and still carries it beside the exe (the graphics-card part excepted).
-#       whisper.cpp's MIT licence ships either way (below).
-$importsWhisper = (& dumpbin /nologo /dependents $Exe) -match '^\s{4}whisper\.dll\s*$'
+#       yet and still carries it beside the exe (the graphics-card part excepted), with blaze-speech.dll, the
+#       engine's side of the interface, which the build put in target\release.
+#       whisper.cpp's MIT licence ships either way (below). The exe imports none of them (it loads
+#       blaze-speech.dll by its path), so the feature list tells whether the build has transcription.
+$importsWhisper = $Features -contains "speech"
 if ($importsWhisper -and $Arch -eq "x64") {
     Write-Host "==> Checking that the speech engine the app downloads is on the server"
     & pwsh -NoProfile -File (Join-Path $RepoRoot "scripts\publish-speech-engine.ps1") -Arch $Arch -Verify
@@ -324,6 +326,9 @@ if ($importsWhisper -and $Arch -eq "x64") {
         if (-not ($engineDlls | Where-Object Name -eq $need)) { throw "$need not found in $WhisperBin. Run scripts/setup-whisper.ps1." }
     }
     if (-not ($engineDlls | Where-Object Name -like "ggml-cpu-*.dll")) { throw "No ggml CPU backend in ${WhisperBin}, so transcription would find no device." }
+    $shim = Join-Path $RepoRoot "target\release\blaze-speech.dll"
+    if (-not (Test-Path $shim)) { throw "$shim wasn't built: blaze-speech builds it with the ``speech`` feature." }
+    $engineDlls = @($engineDlls) + (Get-Item $shim)
     $engineDlls | Copy-Item -Destination $Stage -Force
     Write-Host "==> staged $($engineDlls.Count) speech engine DLLs from $WhisperBin"
 }

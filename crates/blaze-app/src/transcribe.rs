@@ -78,6 +78,11 @@ fn parts() -> Option<[&'static blaze_app_core::components::Component; 2]> {
     Some([&crate::speech_parts::ENGINE, &crate::speech_parts::GPU])
 }
 
+// The engine this app downloads answers the interface it asks for: a new `blaze_speech::INTERFACE` needs a new engine
+// published with it (`scripts/publish-speech-engine.ps1`), or nobody's transcription would start.
+#[cfg(all(windows, target_arch = "x86_64"))]
+const _: () = assert!(crate::speech_parts::INTERFACE == blaze_speech::INTERFACE);
+
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 fn parts() -> Option<[&'static blaze_app_core::components::Component; 2]> {
     None
@@ -329,6 +334,18 @@ mod tests {
     /// The engine on our server, end to end: downloaded by the component layer into a throwaway profile, checked
     /// against the compiled-in table and our signature, and loaded. Uses the network and changes this process's
     /// `LOCALAPPDATA`, so it's run by itself: `cargo test -p blaze-app --features speech -- --ignored published`.
+    /// The downloaded engine has the library the app loads.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn the_downloaded_engine_has_the_library_the_app_loads() {
+        let shim = format!("{}.dll", blaze_speech::SHIM);
+        assert!(crate::speech_parts::ENGINE
+            .set
+            .files
+            .iter()
+            .any(|f| f.path == shim));
+    }
+
     #[cfg(all(windows, target_arch = "x86_64"))]
     #[test]
     #[ignore]

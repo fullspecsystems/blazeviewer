@@ -4,9 +4,12 @@
     (tasks #305, #308), and write the table of its files that the app compiles in.
 
 .DESCRIPTION
-    The engine is whisper.cpp's DLLs (scripts/setup-whisper.ps1 -Vulkan builds them): the engine itself
-    (whisper, parakeet, ggml, ggml-base and the ggml-cpu-* backends) and the graphics-card part
-    (ggml-vulkan.dll, 40 MB). Neither ships with the installer: they download with the first speech model,
+    The engine is whisper.cpp's DLLs (scripts/setup-whisper.ps1 -Vulkan builds them) and our own
+    blaze-speech.dll (crates/blaze-speech/csrc/speech_shim.c, built here with cargo against the same
+    whisper.cpp): the engine itself (blaze-speech, whisper, parakeet, ggml, ggml-base and the ggml-cpu-*
+    backends) and the graphics-card part (ggml-vulkan.dll, 40 MB). The app loads only blaze-speech.dll and
+    asks it for one interface number (BS_INTERFACE), so a new whisper.cpp needs no new Blaze, only a new
+    upload; a new interface number needs both. Neither ships with the installer: they download with the first speech model,
     the graphics-card part with a model that uses it (components-plan.md).
 
     1. Copies the DLLs to dist\speech-engine\<arch>, and signs them (Azure Trusted Signing, the release's
@@ -19,19 +22,20 @@
        every file back over HTTPS and compares it with the table.
     -Verify alone does step 4's comparison against what's on the server, for the release script.
 
-    Signing and uploading happen outside a release, independently of it (JD, 2026-12-26). A new build of the
-    same whisper.cpp version goes to the next -Build number; the app takes it when its table is updated.
+    Signing and uploading happen outside a release, independently of it (JD, 2026-12-26, and for the second
+    build 2026-12-27). Every build goes to the next -Build number, which must be given: the app takes it
+    when its table is updated. -Verify reads the folder from the table.
 
 .EXAMPLE
-    pwsh -NoProfile -File scripts/publish-speech-engine.ps1              # sign, pack, write the table
-    pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Upload      # ...and publish it
+    pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Build 3          # sign, pack, write the table
+    pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Build 3 -Upload  # ...and publish it
     pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Verify      # is the compiled-in table served?
 #>
 param(
     [ValidateSet("x64", "arm64")]
     [string]$Arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }),
-    # The server folder's number for this whisper.cpp version: a rebuild is the next one.
-    [int]$Build = 1,
+    # The server folder's number for this whisper.cpp version: every build is the next one.
+    [int]$Build = 0,
     [string]$WhisperRoot = "",
     [switch]$Upload,
     [switch]$Verify,
@@ -47,9 +51,19 @@ Set-Location $RepoRoot
 
 $Version = "1.9.6"     # scripts/setup-whisper.ps1's whisper.cpp release
 $Folder = "speech-$Version-$Arch"
-$ServerDir = "components/$Folder-$Build"
-$Address = "https://downloads.blazeviewer.app/$ServerDir"
 $Table = Join-Path $RepoRoot "crates\blaze-app\src\speech_parts_$Arch.rs"
+$Shim = "blaze-speech.dll"
+if ($Verify -and -not $Upload) {
+    # The folder the compiled-in table names.
+    if (-not (Test-Path $Table)) { throw "$Table is missing: publish the engine first." }
+    if ((Get-Content -Raw $Table) -notmatch 'address: "(https://downloads\.blazeviewer\.app/(components/[^"]+))"') { throw "No address in $Table." }
+    $Address = $Matches[1]
+    $ServerDir = $Matches[2]
+} else {
+    if ($Build -lt 1) { throw "Give -Build: the next number after the folders already in components/ on the server." }
+    $ServerDir = "components/$Folder-$Build"
+    $Address = "https://downloads.blazeviewer.app/$ServerDir"
+}
 $Stage = Join-Path $RepoRoot "dist\speech-engine\$Arch"
 $Gpu = "ggml-vulkan.dll"
 
@@ -101,9 +115,24 @@ foreach ($need in "whisper.dll", "parakeet.dll", "ggml.dll", "ggml-base.dll", $G
 }
 if (-not ($dlls | Where-Object Name -like "ggml-cpu-*.dll")) { throw "No ggml CPU backend in $Bin." }
 
+# Our side of the interface, built against this same whisper.cpp. /Brepro makes it the same bytes every time.
+. (Join-Path $PSScriptRoot "vs-dev-env.ps1")
+$env:BLAZE_WHISPER_ROOT = $WhisperRoot
+Write-Host "==> cargo build --release -p blaze-speech --features ggml" -ForegroundColor Cyan
+& cargo build --locked --release -p blaze-speech --features ggml
+if ($LASTEXITCODE -ne 0) { throw "Building $Shim failed." }
+$shimFile = Join-Path $RepoRoot "target\release\$Shim"
+if (-not (Test-Path $shimFile)) { throw "$shimFile wasn't built." }
+$src = Get-Content -Raw (Join-Path $RepoRoot "crates\blaze-speech\csrc\speech_shim.c")
+if ($src -notmatch '#define BS_INTERFACE (\d+)') { throw "No BS_INTERFACE in speech_shim.c." }
+$Interface = $Matches[1]
+$rust = Get-Content -Raw (Join-Path $RepoRoot "crates\blaze-speech\src\lib.rs")
+if ($rust -notmatch "pub const INTERFACE: u32 = $Interface;") { throw "speech_shim.c's BS_INTERFACE ($Interface) isn't blaze-speech's INTERFACE." }
+
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force $Stage | Out-Null
 $dlls | Copy-Item -Destination $Stage
+Copy-Item $shimFile $Stage
 
 if (Test-Path .env.release) {
     foreach ($line in Get-Content .env.release) {
@@ -174,7 +203,11 @@ $card = Write-Set "GPU" "speech-gpu" '&["speech-engine"]' ($signed | Where-Objec
 use blaze_app_core::components::{Component, Kind};
 use blaze_app_core::model_files::{ModelFile, ModelSet, Packed};
 
-/// whisper.cpp and ggml: the engine and its processor backends.
+/// The interface ``$Shim`` answers (``BS_INTERFACE``): the same as ``blaze_speech::INTERFACE``, or this
+/// engine can't be used by this Blaze.
+pub const INTERFACE: u32 = $Interface;
+
+/// whisper.cpp and ggml (the engine and its processor backends), and ``$Shim``, the only one the app loads.
 $engine
 /// ggml's Vulkan backend, for the models that run on the graphics card. In the engine's folder, where ggml finds
 /// its backends.

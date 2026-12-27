@@ -40,8 +40,9 @@ ffvideo = ["blaze-app-core/ffvideo", "blaze-decode/ffvideo", "ffprobe", "dep:lib
 export-codecs = ["blaze-app-core/export-codecs"]
 # rav1e's assembly for AVIF (nasm on x86-64, cc on ARM64): several times faster encodes.
 avif-asm = ["blaze-app-core/avif-asm"]
-# Transcription (task #305): whisper.cpp's Whisper and Parakeet through `blaze-speech`, linked as
-# shared libraries from `scripts/setup-whisper.ps1`'s folder. Needs `ffprobe` for the sound.
+# Transcription (task #305): whisper.cpp's Whisper and Parakeet through `blaze-speech`, which builds the
+# engine's `blaze-speech.dll` against `scripts/setup-whisper.ps1`'s folder. The app links none of it: it
+# loads the engine at run time. Needs `ffprobe` for the sound.
 speech = ["dep:blaze-speech", "blaze-speech/ggml", "ffprobe"]
 
 [dependencies]

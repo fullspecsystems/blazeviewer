@@ -47,15 +47,46 @@ pub fn available() -> bool {
     cfg!(speech_ggml)
 }
 
-/// The engine's own libraries, in the order they need each other. ggml's backends (`ggml-cpu-*.dll`,
-/// `ggml-vulkan.dll`) are found in the same folder by ggml itself.
-pub const LIBRARIES: [&str; 4] = ["ggml-base", "ggml", "whisper", "parakeet"];
+/// The engine's libraries. [`SHIM`] is the one the app loads; it needs the others, from its own folder.
+/// ggml's backends (`ggml-cpu-*.dll`, `ggml-vulkan.dll`) are found in the same folder by ggml itself.
+pub const LIBRARIES: [&str; 5] = ["ggml-base", "ggml", "whisper", "parakeet", SHIM];
 
-static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The engine's own library (`csrc/speech_shim.c`): the only code that sees whisper.cpp's structures.
+pub const SHIM: &str = "blaze-speech";
+
+/// The number of the functions this Blaze asks the engine for (`bs_interface`). It changes only when
+/// they do, not with whisper.cpp's version: an engine with another number is refused, and needs the
+/// Blaze it was made for. `BS_INTERFACE` in `csrc/speech_shim.c` is the same.
+pub const INTERFACE: u32 = 1;
+
+#[cfg(speech_ggml)]
+static API: std::sync::OnceLock<&'static ffi::Api> = std::sync::OnceLock::new();
 
 /// Whether the engine has been loaded ([`install_from`]): until then no engine opens.
 pub fn installed() -> bool {
-    INSTALLED.load(std::sync::atomic::Ordering::Acquire)
+    #[cfg(speech_ggml)]
+    {
+        API.get().is_some()
+    }
+    #[cfg(not(speech_ggml))]
+    false
+}
+
+/// What the loaded engine says it is (whisper.cpp's version), once it's installed.
+pub fn engine_version() -> Option<String> {
+    #[cfg(speech_ggml)]
+    {
+        let api = API.get()?;
+        // SAFETY: the engine's own function; it returns a static NUL-ended string or null.
+        let v = unsafe { (api.engine_version)() };
+        (!v.is_null()).then(|| {
+            unsafe { std::ffi::CStr::from_ptr(v) }
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+    #[cfg(not(speech_ggml))]
+    None
 }
 
 /// Whether `dir` holds the engine: its libraries and at least one CPU backend.
@@ -82,9 +113,9 @@ fn library_affixes() -> (&'static str, &'static str) {
 }
 
 /// Load the engine from `dir`, where it was downloaded (or put beside the program in a development
-/// build). The app starts without it: on Windows its libraries are delay-loaded (`blaze-app/build.rs`),
-/// so they're loaded here by their full path, in order, and the calls into them find them loaded. Then
-/// ggml's backends from the same folder. Once only; later calls answer as the first did.
+/// build). The app doesn't link it: [`SHIM`] is loaded here by its full path, its own libraries come
+/// from its folder, and it's asked for the functions of [`INTERFACE`]. Then ggml's backends from the
+/// same folder. Once only; later calls answer as the first did.
 pub fn install_from(dir: &Path) -> Result<(), Error> {
     #[cfg(speech_ggml)]
     {
@@ -93,10 +124,9 @@ pub fn install_from(dir: &Path) -> Result<(), Error> {
         if let Some(done) = once.as_ref() {
             return done.clone();
         }
-        let done = load(dir);
-        if done.is_ok() {
-            INSTALLED.store(true, std::sync::atomic::Ordering::Release);
-        }
+        let done = load(dir).map(|api| {
+            let _ = API.set(api);
+        });
         *once = Some(done.clone());
         done
     }
@@ -108,30 +138,32 @@ pub fn install_from(dir: &Path) -> Result<(), Error> {
 }
 
 #[cfg(speech_ggml)]
-fn load(dir: &Path) -> Result<(), Error> {
+fn load(dir: &Path) -> Result<&'static ffi::Api, Error> {
     if !found_in(dir) {
         return Err(Error::Unusable("the speech engine isn't installed".into()));
     }
-    #[cfg(windows)]
-    for name in LIBRARIES {
-        use std::os::windows::ffi::OsStrExt;
-        let path = dir.join(format!("{name}.dll"));
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: a NUL-ended path. Its own dependencies come from its folder or System32, never from
-        // anywhere else on the search path (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).
-        let module =
-            unsafe { ffi::LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x0000_0900) };
-        if module.is_null() {
-            return Err(Error::Unusable(format!(
-                "the speech engine's {name}.dll couldn't be loaded"
-            )));
-        }
-    }
+    let (prefix, suffix) = library_affixes();
+    let path = dir.join(format!("{prefix}{SHIM}{suffix}"));
+    let interface = ffi::interface(&path).ok_or_else(|| {
+        Error::Unusable(format!(
+            "the speech engine's {SHIM} library couldn't be loaded"
+        ))
+    })?;
+    // SAFETY: the engine's exported function, with the number it's asked for.
+    let api = unsafe { interface(INTERFACE) };
+    // SAFETY: null, or a table the engine keeps for as long as it's loaded (it's never unloaded).
+    let api = unsafe { api.as_ref() }
+        .filter(|api| {
+            api.interface == INTERFACE && api.size as usize >= std::mem::size_of::<ffi::Api>()
+        })
+        .ok_or_else(|| {
+            Error::Unusable("this speech engine is made for another version of Blaze".into())
+        })?;
     let dir = std::ffi::CString::new(dir.to_string_lossy().as_bytes())
         .map_err(|_| Error::Unusable("the engine's folder has a NUL in its name".into()))?;
-    // SAFETY: a valid C string; the libraries are loaded.
-    unsafe { ffi::bs_load_backends(dir.as_ptr()) };
-    Ok(())
+    // SAFETY: a valid C string; the engine is loaded.
+    unsafe { (api.load_backends)(dir.as_ptr()) };
+    Ok(api)
 }
 
 /// A token as the engine gave it: bytes (a Whisper token can be half a character), times in
@@ -201,21 +233,23 @@ impl std::fmt::Display for Error {
 #[cfg(speech_ggml)]
 mod ffi {
     use std::ffi::{c_char, c_float, c_int, c_void};
+    use std::path::Path;
 
     pub type StopFn = extern "C" fn(*mut c_void) -> bool;
+    pub type InterfaceFn = unsafe extern "C" fn(wanted: u32) -> *const Api;
 
-    #[cfg(windows)]
-    #[link(name = "kernel32")]
-    extern "system" {
-        pub fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
-    }
-
-    extern "C" {
-        pub fn bs_load_backends(dir: *const c_char);
-        pub fn bs_open(path: *const c_char, kind: c_int, use_gpu: c_int) -> *mut c_void;
-        pub fn bs_close(engine: *mut c_void);
-        pub fn bs_multilingual(engine: *mut c_void) -> c_int;
-        pub fn bs_detect(
+    /// `bs_api` in `csrc/speech_shim.c`, field for field.
+    #[repr(C)]
+    pub struct Api {
+        pub interface: u32,
+        pub size: u32,
+        pub engine_version: unsafe extern "C" fn() -> *const c_char,
+        pub load_backends: unsafe extern "C" fn(dir: *const c_char),
+        pub open:
+            unsafe extern "C" fn(path: *const c_char, kind: c_int, use_gpu: c_int) -> *mut c_void,
+        pub close: unsafe extern "C" fn(engine: *mut c_void),
+        pub multilingual: unsafe extern "C" fn(engine: *mut c_void) -> c_int,
+        pub detect: unsafe extern "C" fn(
             engine: *mut c_void,
             samples: *const c_float,
             n: c_int,
@@ -223,8 +257,8 @@ mod ffi {
             code: *mut c_char,
             code_len: c_int,
             p: *mut c_float,
-        ) -> c_int;
-        pub fn bs_run(
+        ) -> c_int,
+        pub run: unsafe extern "C" fn(
             engine: *mut c_void,
             samples: *const c_float,
             n: c_int,
@@ -233,17 +267,67 @@ mod ffi {
             threads: c_int,
             stop: Option<StopFn>,
             stop_data: *mut c_void,
-        ) -> c_int;
-        pub fn bs_n_tokens(engine: *mut c_void) -> c_int;
-        pub fn bs_token_at(
+        ) -> c_int,
+        pub n_tokens: unsafe extern "C" fn(engine: *mut c_void) -> c_int,
+        pub token_at: unsafe extern "C" fn(
             engine: *mut c_void,
             i: c_int,
             len: *mut c_int,
             t0: *mut i64,
             t1: *mut i64,
             word_start: *mut c_int,
-        ) -> *const c_char;
+        ) -> *const c_char,
     }
+
+    // SAFETY: a table of function pointers and numbers that the engine never changes.
+    unsafe impl Sync for Api {}
+
+    /// Load the library at `path` (never unloaded) and find its `bs_interface`.
+    #[cfg(windows)]
+    pub fn interface(path: &Path) -> Option<InterfaceFn> {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+            fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: a NUL-ended path. Its own dependencies come from its folder or System32, never from
+        // anywhere else on the search path (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).
+        let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x0000_0900) };
+        if module.is_null() {
+            return None;
+        }
+        // SAFETY: a loaded module and a NUL-ended name.
+        let f = unsafe { GetProcAddress(module, c"bs_interface".as_ptr()) };
+        // SAFETY: `bs_interface` has this signature in every engine; null is handled.
+        (!f.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, InterfaceFn>(f) })
+    }
+
+    #[cfg(unix)]
+    pub fn interface(path: &Path) -> Option<InterfaceFn> {
+        use std::os::unix::ffi::OsStrExt;
+        extern "C" {
+            fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
+            fn dlsym(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a NUL-ended path; RTLD_NOW (2), so a missing library fails here.
+        let module = unsafe { dlopen(path.as_ptr(), 2) };
+        if module.is_null() {
+            return None;
+        }
+        // SAFETY: a loaded module and a NUL-ended name.
+        let f = unsafe { dlsym(module, c"bs_interface".as_ptr()) };
+        // SAFETY: as on Windows.
+        (!f.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, InterfaceFn>(f) })
+    }
+}
+
+#[cfg(speech_ggml)]
+fn api() -> &'static ffi::Api {
+    API.get()
+        .expect("an engine opens only once the speech engine is installed")
 }
 
 /// One loaded model.
@@ -264,7 +348,7 @@ unsafe impl Send for Engine {}
 impl Drop for Engine {
     fn drop(&mut self) {
         // SAFETY: `raw` came from bs_open and is closed once, here.
-        unsafe { ffi::bs_close(self.raw.as_ptr()) }
+        unsafe { (api().close)(self.raw.as_ptr()) }
     }
 }
 
@@ -302,7 +386,7 @@ impl Engine {
                     Family::Parakeet => 1,
                 };
                 // SAFETY: a valid C string; a null result is handled.
-                let raw = unsafe { ffi::bs_open(c.as_ptr(), kind, use_gpu as i32) };
+                let raw = unsafe { (api().open)(c.as_ptr(), kind, use_gpu as i32) };
                 if let Some(raw) = std::ptr::NonNull::new(raw) {
                     return Ok(Engine {
                         family,
@@ -348,7 +432,7 @@ impl Engine {
         #[cfg(speech_ggml)]
         {
             // SAFETY: a live engine.
-            unsafe { ffi::bs_multilingual(self.raw.as_ptr()) != 0 }
+            unsafe { (api().multilingual)(self.raw.as_ptr()) != 0 }
         }
         #[cfg(not(speech_ggml))]
         false
@@ -362,7 +446,7 @@ impl Engine {
             let mut p = 0f32;
             // SAFETY: a live engine, a valid slice and buffer.
             let id = unsafe {
-                ffi::bs_detect(
+                (api().detect)(
                     self.raw.as_ptr(),
                     samples.as_ptr(),
                     i32::try_from(samples.len()).ok()?,
@@ -404,7 +488,7 @@ impl Engine {
                 .map_or(std::ptr::null(), |p| p.as_ptr());
             // SAFETY: a live engine; `cancel` outlives the call, which is all the callback reads.
             let r = unsafe {
-                ffi::bs_run(
+                (api().run)(
                     self.raw.as_ptr(),
                     samples.as_ptr(),
                     n,
@@ -425,12 +509,12 @@ impl Engine {
                 }
             }
             // SAFETY: a live engine; each pointer is read before the next call into it.
-            let n = unsafe { ffi::bs_n_tokens(self.raw.as_ptr()) };
+            let n = unsafe { (api().n_tokens)(self.raw.as_ptr()) };
             let mut out = Vec::with_capacity(n.max(0) as usize);
             for i in 0..n {
                 let (mut len, mut t0, mut t1, mut start) = (0, 0i64, 0i64, 0);
                 let p = unsafe {
-                    ffi::bs_token_at(self.raw.as_ptr(), i, &mut len, &mut t0, &mut t1, &mut start)
+                    (api().token_at)(self.raw.as_ptr(), i, &mut len, &mut t0, &mut t1, &mut start)
                 };
                 if p.is_null() || len <= 0 {
                     continue;
@@ -521,6 +605,16 @@ mod tests {
             let opened = Engine::open(Path::new("model.bin"), Family::Whisper, false);
             assert!(matches!(opened, Err(Error::Unusable(_))));
         }
+    }
+
+    /// The app and the engine agree on the functions between them, and the engine says what it is.
+    #[cfg(speech_ggml)]
+    #[test]
+    fn the_engine_beside_the_test_answers_this_interface() {
+        install_beside_the_test();
+        assert!(installed());
+        let version = engine_version().unwrap();
+        assert!(version.starts_with("1.9."), "{version}");
     }
 
     #[test]

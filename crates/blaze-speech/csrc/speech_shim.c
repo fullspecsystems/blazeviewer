@@ -1,5 +1,11 @@
 // The only code that sees whisper.cpp's structs (task #305), compiled against the pinned headers, so
 // no struct crosses into Rust by hand: Rust gets an opaque engine, plain numbers and bytes.
+//
+// It's a DLL of the engine's own (blaze-speech.dll), downloaded with whisper.cpp and ggml, not part of
+// the app. The app loads it by its full path and asks bs_interface() for the functions of the one
+// interface it knows. So whisper.cpp can change version, and its structures with it, without a new
+// Blaze: only a change to the functions below (their arguments or what they mean) takes a new
+// BS_INTERFACE, and with it a new Blaze (components-plan.md, 4a).
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -9,6 +15,15 @@
 #include "ggml-backend.h"
 #include "parakeet.h"
 #include "whisper.h"
+
+#ifdef _WIN32
+#define BS_EXPORT __declspec(dllexport)
+#else
+#define BS_EXPORT __attribute__((visibility("default")))
+#endif
+
+// The interface's number. blaze-speech/src/lib.rs has the same.
+#define BS_INTERFACE 1
 
 enum { BS_WHISPER = 0, BS_PARAKEET = 1 };
 
@@ -37,7 +52,7 @@ static int backends_loaded = 0;
 
 // Load ggml's backends (the CPU variants, and a GPU one if built) from `dir`, or from beside the
 // program when NULL. Once per process; later calls do nothing.
-void bs_load_backends(const char *dir) {
+static void bs_load_backends(const char *dir) {
     if (backends_loaded) return;
     backends_loaded = 1;
     whisper_log_set(quiet, NULL);
@@ -71,7 +86,24 @@ static void push_token(bs_engine *e, const char *text, int64_t t0, int64_t t1, i
     e->tokens[e->n_tokens++] = (bs_token){copy, len, t0, t1, word_start};
 }
 
-void *bs_open(const char *path, int kind, int use_gpu) {
+// The graphics device to use, as whisper.cpp and Parakeet count them (graphics cards and integrated
+// graphics together, in ggml's order): the first card, else the first integrated one. ggml can list
+// integrated graphics first, and whisper.cpp's default, 0, then took it over the card: on a PC with
+// an RTX 5090 that made Whisper turbo 50 times slower than on the card (27 s for 30 s of speech, not 0.56 s).
+static int best_gpu(void) {
+    int n = 0, integrated = -1;
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        enum ggml_backend_dev_type type = ggml_backend_dev_type(ggml_backend_dev_get(i));
+        if (type == GGML_BACKEND_DEVICE_TYPE_GPU) return n;
+        if (type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+            if (integrated < 0) integrated = n;
+            n++;
+        }
+    }
+    return integrated < 0 ? 0 : integrated;
+}
+
+static void *bs_open(const char *path, int kind, int use_gpu) {
     load_backends();
     bs_engine *e = calloc(1, sizeof(bs_engine));
     if (!e) return NULL;
@@ -79,10 +111,12 @@ void *bs_open(const char *path, int kind, int use_gpu) {
     if (kind == BS_WHISPER) {
         struct whisper_context_params cp = whisper_context_default_params();
         cp.use_gpu = use_gpu != 0;
+        cp.gpu_device = best_gpu();
         e->w = whisper_init_from_file_with_params(path, cp);
     } else {
         struct parakeet_context_params cp = parakeet_context_default_params();
         cp.use_gpu = use_gpu != 0;
+        cp.gpu_device = best_gpu();
         e->p = parakeet_init_from_file_with_params(path, cp);
     }
     if (!e->w && !e->p) {
@@ -92,7 +126,7 @@ void *bs_open(const char *path, int kind, int use_gpu) {
     return e;
 }
 
-void bs_close(void *engine) {
+static void bs_close(void *engine) {
     bs_engine *e = engine;
     if (!e) return;
     clear_tokens(e);
@@ -103,13 +137,13 @@ void bs_close(void *engine) {
 }
 
 // Whether the model knows more than one language (Parakeet v3 tells by itself, without being asked).
-int bs_multilingual(void *engine) {
+static int bs_multilingual(void *engine) {
     bs_engine *e = engine;
     return e->w ? whisper_is_multilingual(e->w) : 0;
 }
 
 // The language spoken, for a multilingual Whisper: its code into `code`, how sure into `p`. -1 if not.
-int bs_detect(void *engine, const float *samples, int n, int threads, char *code, int code_len, float *p) {
+static int bs_detect(void *engine, const float *samples, int n, int threads, char *code, int code_len, float *p) {
     bs_engine *e = engine;
     if (!e->w || !whisper_is_multilingual(e->w) || code_len < 1) return -1;
     if (whisper_pcm_to_mel(e->w, samples, n, threads) != 0) return -1;
@@ -129,7 +163,7 @@ int bs_detect(void *engine, const float *samples, int n, int threads, char *code
 
 // Transcribe `samples` (16 kHz mono) in `language` ("" lets the model decide). 0 when done, 1 when
 // stopped by `stop`, negative on failure. The tokens are then read with bs_n_tokens and bs_token.
-int bs_run(void *engine, const float *samples, int n, const char *language, const char *prompt, int threads,
+static int bs_run(void *engine, const float *samples, int n, const char *language, const char *prompt, int threads,
            bs_abort_fn stop, void *stop_data) {
     bs_engine *e = engine;
     clear_tokens(e);
@@ -193,10 +227,10 @@ int bs_run(void *engine, const float *samples, int n, const char *language, cons
     return 0;
 }
 
-int bs_n_tokens(void *engine) { return ((bs_engine *)engine)->n_tokens; }
+static int bs_n_tokens(void *engine) { return ((bs_engine *)engine)->n_tokens; }
 
 // Token `i`: its bytes (not NUL-ended) and length, its times, and whether a word starts with it.
-const char *bs_token_at(void *engine, int i, int *len, int64_t *t0, int64_t *t1, int *word_start) {
+static const char *bs_token_at(void *engine, int i, int *len, int64_t *t0, int64_t *t1, int *word_start) {
     bs_engine *e = engine;
     if (i < 0 || i >= e->n_tokens) return NULL;
     bs_token *t = &e->tokens[i];
@@ -206,3 +240,35 @@ const char *bs_token_at(void *engine, int i, int *len, int64_t *t0, int64_t *t1,
     *word_start = t->word_start;
     return t->text;
 }
+
+// What whisper.cpp this is, for the Details of a transcript and for diagnostics.
+static const char *bs_engine_version(void) {
+    const char *v = whisper_version();
+    return v ? v : "";
+}
+
+// The functions, in an order that never changes for one BS_INTERFACE. `size` lets a caller tell a
+// table that grew at the end from one that didn't.
+typedef struct {
+    uint32_t interface;
+    uint32_t size;
+    const char *(*engine_version)(void);
+    void (*load_backends)(const char *dir);
+    void *(*open)(const char *path, int kind, int use_gpu);
+    void (*close)(void *engine);
+    int (*multilingual)(void *engine);
+    int (*detect)(void *engine, const float *samples, int n, int threads, char *code, int code_len, float *p);
+    int (*run)(void *engine, const float *samples, int n, const char *language, const char *prompt, int threads,
+               bs_abort_fn stop, void *stop_data);
+    int (*n_tokens)(void *engine);
+    const char *(*token_at)(void *engine, int i, int *len, int64_t *t0, int64_t *t1, int *word_start);
+} bs_api;
+
+static const bs_api API = {
+    BS_INTERFACE,  sizeof(bs_api), bs_engine_version, bs_load_backends, bs_open, bs_close,
+    bs_multilingual, bs_detect,    bs_run,            bs_n_tokens,      bs_token_at,
+};
+
+// The table for interface `wanted`, or NULL when this engine doesn't have it: the app then says the
+// engine needs updating, and loads nothing else from it.
+BS_EXPORT const bs_api *bs_interface(uint32_t wanted) { return wanted == BS_INTERFACE ? &API : NULL; }
