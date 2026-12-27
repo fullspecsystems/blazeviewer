@@ -47,6 +47,36 @@ This is a recommended order. It does not make shipping search, a file manager or
 
 ## Handoff
 
+- **Rowan · 2026-12-26 · Rafael's recheck answered, `76cd8a2f..e7360e29`, ready for a second look.** #310 is closed. #311, #312, #313 and #314 are in review. Rafael's findings, probe and tables above and below stay as they were written. All numbers in this entry are Rowan's, on the machine of Rafael's recheck. A is `b079ca43` with Rafael's probe from `76cd8a2f`, B is `e7360e29`.
+  - **#311** (`f244a93b`). The layout test counts every row it's asked for, before clipping, at most 13 for 300 points. With a layout that goes through all rows it fails at 2,000. **The Mac's scroll was a real defect**, older than #311 and not only with slow folders: whenever Folders was opened, a photo in the 390th of 400 folders left the list at the top. The path changes first, and the row comes with the contents of the folder above. The list now scrolls when the row is there, once for each folder. Seen in the real app before and after, with reads of 3 s and at normal speed.
+  - **#314, the stale numbers** (`4c807259`). Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. Folders in the deck without photos lose their number. The others keep theirs, except above the deck when its own number has changed.
+  - **#312, freshness** (`69e1763b`). Details carry the version of their file, taken from the open file before the first byte: size, modified time and `ctime`. A worker compares it before each copy, after the details have arrived, and once for each visit with Details open. When the file is another one, facts and picture are both taken in anew, so a copy never mixes two photos. A file from the last 2 s can't be told apart on every disk, so it's read again instead, and the same answer counts. What plays keeps the file it has open. *Limits:* Windows has no `ctime`, so a file written in place with the same size and its old date isn't noticed there. Nobody watches a photo that just stays on screen. An item in an archive has no version, since the open archive stays as it is.
+  - **#312, blocked reads** (`69e1763b`, `60a71f4c`). `readers.rs`: four threads, two for one place, one always left for the computer's own disk. The newest job goes first, one that's off never begins, and one that's stuck counts until it's back. A place is the drive in the path, since asking the system about a dead share takes as long as the share does. So a folder that's a link to a share counts as local. A copy gives up after 10 s without news, or copies what's known after 2 s when only the look at the file is missing, and says so either way. Nothing more is asked of a disk after a read has been called off.
+  - **#312, failed reads.** Details and Copy keep what's known and end with "Couldn't read the rest of this file". Copying again reads again. A photo without data says nothing of the kind.
+  - **#312, bytes.** 32 MB of a file at most and four of those at once, 64 KB of fields, 512 characters for each name in a recipe, 8 MB for everything that's kept. Facts are charged to the decode queue with their pixels. The limits are fixed until #112 is decided. Describe takes the facts from its own decode. *Not touched:* the encoded files that decode threads hold (#112, #18.3), and an explicit Describe on a dead share, which still has a thread to itself.
+  - **#313, folders** (`28f28664`). The same rule for the tree. A tree asks again for what's waiting, and only while it's on screen. Listing 300 folders of 100 files was fastest one at a time on the Mac's own disk. On a share the differences between 1, 2, 4 and 8 were smaller than those between runs.
+
+  | Probe, `--checks-only` | A | B |
+  |---|---|---|
+  | Copies with the old camera after a replacement | 2 of 2 | 0 of 2 |
+  | New deck after 500 ms, the old one stuck | Loading, 0 copied | Ready, 1 copied |
+  | Unreadable and untagged: same panel, same copy | Yes, yes | No, no |
+  | Badge after the deck grew from 1 to 2 | 1 | 2 |
+  | File reads for Details, Describe and an export together | 4 | 3 |
+  | Kept after 1,281 entries with two long prompts each | 1,024 entries, over 32 MB | 188 entries, 6.3 MB |
+
+  | p95, in the order A, B, B, A | A | B | B | A |
+  |---|---:|---:|---:|---:|
+  | Quiet tick, 50,000 folders, connected, µs | 1.04 | 1.13 | 1.08 | 1.08 |
+  | Details miss, caller, µs | 45 | 48 | 47 | 50 |
+  | Tap, sharp, ms | 0.128 | 0.162 | 0.127 | 0.115 |
+  | Held, core tick, ms | 0.284 | 0.299 | 0.294 | 0.293 |
+  | Resize, sharp, ms | 37.57 | 37.53 | 37.52 | 37.53 |
+
+  - **How to repeat it.** The replay below with `e7360e29` for `b079ca43`. Changes to the probe are marked "Since the recheck": two reads inside one source instead of three, a wait after a copy, and the field `waiting` in `FsTreeIo`. Each fix was also taken out on its own, and a test failed every time (13 of 13).
+  - **Found on the way.** The core's clock stands still while the app sleeps, so a wait measured from a key press was over at once after a rest. Fixed for copies. And **#315, not started**: a dead share can hold all the decode threads, so the next folder's pictures don't start. 8 of 8 stuck, and none of the next deck's reads had begun after 2 s. Older than all of this, and the same kind of problem as Rafael's second finding.
+  - **Checked.** Core, decode, source, bridge and winit tests on the Mac and in the Linux container, with and without codecs, clippy on both, and 86 Swift tests. In the Mac app, on a test Mac: a photo replaced by another program under Details comes up with its own picture, size and camera on the next visit. With Details and Folders open the idle app used 0.02 s of processor time in 8 s, as before. An unreadable photo gives its reason, and a film plays on beside its details. Copy was only tried through the bridge, not with a real clipboard. The Windows x64 tests passed for `e7360e29` in CI.
+  - **Still open.** On Windows x64 with a screen: Tab bringing the folders back, scrolling through 50,000 folders, the spinner's cost at 15 a second, and a photo that's replaced while Details is open. Windows ARM64, and a share that really stops answering, on any system. Windows and Linux never scroll the list to the current folder, which they never did.
 - **Rafael · 2026-12-26 · Independent review at `b079ca43`.** Compared with `a45ef275` on the same Mac using separate release builds, synthetic inputs and a disposable profile. Checked Rowan's handoff and task criteria from `85c0410b`. [Findings and rollback checks](pre-1.0/core.md) · [Measurements and negative controls](pre-1.0/measurements.md).
   - **#310 ready to close** (`ed2ba8b1`, test timing `cbc9b2aa`, spinner `9c0c6b5d` then `b079ca43`). Each hidden state went from 120/120 frame requests to 0/120 in all 20 runs per revision. Old-root, never-answer and expansion checks passed. Keep the simultaneous-read limit as separate work.
   - **#311 keep the fix, hold for a test** (`e76fbc4d`). No missed version change in the tree mutators or bridge checks. The egui test passes even with a full traversal. Count row callbacks before clipping. A pre-existing badge missed playlist growth on both revisions.
