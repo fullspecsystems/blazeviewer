@@ -84,6 +84,11 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- **Tens of thousands of folders no longer freeze Blaze on the Mac.** With Folders open in such a place, the app
+  stopped answering and could quit. The panel now draws only the folders you can see, on every platform.
+- **The next photo no longer waits for Details.** With Details open, Blaze read each photo a second time before it
+  answered the next key, which could take seconds on a slow network drive. The details now come along with the photo.
+- Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - Subtitles inside MP4 and MOV videos show on the Mac when you turn subtitles on, in your own style. Before, macOS
   decided by itself whether to show them, and C made no difference.
 - Subtitles inside a video in an archive show while it plays. Before, only separate subtitle files did.

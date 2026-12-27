@@ -273,6 +273,7 @@ fn cut_selection(
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         })
     };
@@ -438,6 +439,7 @@ pub fn decode_video_poster_replay(
                 model: None,
                 recovered: None,
                 taken: None,
+                facts: None,
                 song: None,
             };
             let choice = crate::PosterChoice {
@@ -1276,6 +1278,7 @@ unsafe fn poster_inner(
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         },
         choice,

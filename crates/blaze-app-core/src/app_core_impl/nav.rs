@@ -752,14 +752,13 @@ mod tests {
     fn entering_the_empty_state_cancels_the_probe_and_bumps_the_generation() {
         let mut core = test_core();
         core.source = five_photos();
-        let (_tx, rx) = std::sync::mpsc::channel::<crate::app_core::ItemDetails>();
-        core.details_probe = Some(crate::media_details::DetailsProbe {
-            gen: core.details_gen,
-            item: 1,
-            identity: "x".into(),
-            copy_when_done: false,
+        let (_tx, rx) = std::sync::mpsc::channel();
+        core.details_probe = Some(crate::media_details::DetailsProbe::answering(
+            core.details_gen,
+            1,
+            "x".into(),
             rx,
-        });
+        ));
         let gen = core.details_gen;
         core.enter_empty_state();
         assert!(core.details_probe.is_none());

@@ -133,6 +133,7 @@ impl AppCore {
                         model: None,
                         recovered: None,
                         taken: None,
+                        facts: None,
                         song: None,
                     };
                     let rep_kind = self.display_kind();
@@ -525,6 +526,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.thumbs_capture(Outcome::synthetic(
@@ -567,6 +569,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         }
     }

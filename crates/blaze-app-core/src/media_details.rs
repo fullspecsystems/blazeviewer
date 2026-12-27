@@ -1,4 +1,4 @@
-//! The off-thread **video Details probe** (task #98, phase 2).
+//! The off-thread **Details probe** (task #98, phase 2, and #312 for photos).
 //!
 //! Opening a container to read its stream table is not something the event loop should
 //! ever wait on. It was ~15–25 ms for the basic facts, the track catalog asks the demuxer
@@ -11,12 +11,15 @@
 //! OCR scan ([`crate::image_text::TextScan`]) — same shape, same staleness discipline, so
 //! there is one async-panel pattern in the core rather than two.
 //!
-//! **Stills stay synchronous.** They read bytes we generally already have, and their
-//! result feeds callers that read it back immediately (`default_describe_prompt`, the HUD
-//! `exif_lines`). Only the video branch — the one with an unbounded open behind it — moves.
+//! **A photo's facts come with its pixels** ([`of_photo`]): whoever decodes it has all of its bytes. It's only read here
+//! when they didn't, so for a photo that can't be drawn, and for the raw text of an AI image. A photo library's files are in
+//! RAM already, or not here at all, so those never come this way.
 
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use blaze_source::ItemSource;
 
@@ -37,12 +40,111 @@ pub struct DetailsProbe {
     /// points at another file. Cheap (one `String` per probe, off the hot path) and it
     /// makes "same index, different file" unrepresentable rather than merely unlikely.
     pub identity: String,
-    /// Copy the details to the clipboard when they land (the Copy Image Details command
-    /// ran while the probe was still in flight). Mirrors
-    /// [`crate::image_text::TextScan::copy_when_done`] — a user command must produce the
-    /// *complete* copy, not whatever happened to be cached when they pressed it.
-    pub copy_when_done: bool,
-    pub rx: Receiver<ItemDetails>,
+    /// A photo. Nobody needs its details after it's gone from the screen.
+    pub photo: bool,
+    /// Copy this to the clipboard when they land (the command ran while the probe was still in
+    /// flight). Mirrors [`crate::image_text::TextScan::copy_when_done`] — a user command must
+    /// produce the *complete* copy, not whatever happened to be cached when they pressed it.
+    pub copy_when_done: Option<DetailsCopy>,
+    /// Since when it's under way.
+    pub asked: Instant,
+    /// Somebody who waits for a copy has been told what for.
+    pub told: bool,
+    pub rx: Receiver<Probed>,
+    pub(crate) _cancel: Cancel,
+}
+
+#[cfg(test)]
+impl DetailsProbe {
+    /// One that brings whatever comes out of `rx`.
+    pub fn answering(gen: u64, item: usize, identity: String, rx: Receiver<Probed>) -> Self {
+        DetailsProbe {
+            gen,
+            item,
+            identity,
+            photo: false,
+            copy_when_done: None,
+            asked: Instant::now(),
+            told: false,
+            rx,
+            _cancel: Default::default(),
+        }
+    }
+}
+
+/// What to copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailsCopy {
+    Details,
+    Prompt,
+    GenerationData,
+}
+
+/// What a probe brings.
+pub struct Probed {
+    pub details: ItemDetails,
+    /// An AI image's recipe as it is in the file. Only to be copied, never kept (see
+    /// [`ItemDetails::gen`]).
+    pub recipe: Option<String>,
+}
+
+impl From<ItemDetails> for Probed {
+    fn from(details: ItemDetails) -> Self {
+        Probed {
+            details,
+            recipe: None,
+        }
+    }
+}
+
+/// Stops the read when its probe is let go of.
+#[derive(Default)]
+pub(crate) struct Cancel(Arc<AtomicBool>);
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The threads that read. No more than [`MOST`](Self::MOST), however many files on a dead share somebody passes. The
+/// last job waits then, and takes the place of the one that waited.
+#[derive(Default)]
+pub struct Readers(Arc<Mutex<Queue>>);
+
+type Job = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct Queue {
+    next: Option<Job>,
+    running: usize,
+}
+
+impl Readers {
+    pub const MOST: usize = 3;
+
+    fn run(&self, mut job: Job) {
+        let mut queue = self.0.lock().unwrap();
+        if queue.running == Self::MOST {
+            queue.next = Some(job);
+            return;
+        }
+        queue.running += 1;
+        drop(queue);
+        let queue = Arc::clone(&self.0);
+        std::thread::spawn(move || loop {
+            // One that trips over a broken file never answers, which is an answer, too.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            let mut queue = queue.lock().unwrap();
+            match queue.next.take() {
+                Some(next) => job = next,
+                None => {
+                    queue.running -= 1;
+                    return;
+                }
+            }
+        });
+    }
 }
 
 /// How far a Details entry's probe got. (There is no `Idle`: an entry only exists once a
@@ -56,7 +158,7 @@ pub enum ProbeState {
     /// Done. (Including "done, and the container told us nothing" — the catalog's own
     /// completeness carries *that* distinction, not this.)
     Ready,
-    /// The worker died. Distinct from `Ready`-with-nothing so a stuck entry can't sit on
+    /// The worker died, or couldn't read the file. Distinct from `Ready`-with-nothing so a stuck entry can't sit on
     /// "Reading…" forever.
     Failed,
 }
@@ -92,24 +194,111 @@ fn track(
 /// `catalog_gen` stamps the *ids* ("which catalog is this `local_id` from?"). A deck
 /// generation shared by every file in a folder made the second guard unable to fire.
 pub fn spawn(
+    readers: &Readers,
     source: &Arc<dyn ItemSource>,
     item: usize,
     deck_gen: u64,
     catalog_gen: u64,
-    identity: String,
+    now: Instant,
 ) -> DetailsProbe {
-    let source = Arc::clone(source);
+    let photo = is_photo(source.as_ref(), item);
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(probe_job(source.as_ref(), item, catalog_gen));
-    });
+    let cancel = Cancel::default();
+    let (stop, deck) = (Arc::clone(&cancel.0), Arc::clone(source));
+    readers.run(Box::new(move || {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let _ = tx.send(match photo {
+            true => read_photo(deck.as_ref(), item, &stop),
+            false => probe_job(deck.as_ref(), item, catalog_gen).into(),
+        });
+    }));
     DetailsProbe {
         gen: deck_gen,
         item,
-        identity,
-        copy_when_done: false,
+        identity: source.name(item).to_string(),
+        photo,
+        copy_when_done: None,
+        asked: now,
+        told: false,
         rx,
+        _cancel: cancel,
     }
+}
+
+/// An image whose facts are in its own bytes, unlike a page of a PDF.
+pub fn is_photo(source: &dyn ItemSource, item: usize) -> bool {
+    let kind = crate::video::item_kind(source, item);
+    kind == crate::video::LibraryItemKind::Image && !blaze_decode::pdf::is_pdf(source.name(item))
+}
+
+/// How many bytes it has, without reading them.
+pub(crate) fn file_size(source: &dyn ItemSource, item: usize) -> Option<u64> {
+    let file = source
+        .media_path(item)
+        .and_then(|p| std::fs::metadata(p).ok());
+    file.map(|m| m.len()).or_else(|| source.size_hint(item))
+}
+
+/// What a photo's bytes say about it. A JPEG's beginning is enough, and `size` is that of all of it.
+pub fn of_photo(size: u64, bytes: &[u8]) -> ItemDetails {
+    // The readers of others may trip over a broken file, as with every decoder.
+    let found = std::panic::catch_unwind(|| {
+        let (blobs, longest) = (&crate::engine::EXIF_BLOBS, crate::engine::EXIF_BLOB_LEN);
+        let (fields, comment) = blaze_decode::read_exif_facts(bytes, blobs, longest);
+        let text = blaze_decode::read_png_text(bytes);
+        (fields, crate::genmeta::parse(&text, comment.as_deref()))
+    });
+    let (fields, gen) = found.unwrap_or_default();
+    ItemDetails::ready(size, fields).with_gen(gen)
+}
+
+/// The raw text an AI tool left in an image, as it is, so that it can be pasted back into that tool. ComfyUI's
+/// `workflow`, which is what it loads, before its `prompt`, then the `parameters` of Automatic1111.
+pub fn recipe(bytes: &[u8]) -> Option<String> {
+    let chunks = blaze_decode::read_png_text(bytes);
+    let text = |key: &str| {
+        chunks
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+    ["workflow", "prompt", "parameters"]
+        .into_iter()
+        .find_map(text)
+        .or_else(|| blaze_decode::read_exif_user_comment(bytes))
+}
+
+/// Read a photo's file for what it says, and for nothing else.
+pub fn read_photo(source: &dyn ItemSource, item: usize, cancel: &AtomicBool) -> Probed {
+    let bytes = match source.path(item) {
+        Some(file) => read_while_wanted(file, cancel).map(Arc::new),
+        None => source.shared_bytes(item),
+    };
+    let Ok(bytes) = bytes else {
+        return ItemDetails {
+            size: file_size(source, item).unwrap_or(0),
+            probe_state: ProbeState::Failed,
+            ..Default::default()
+        }
+        .into();
+    };
+    let details = of_photo(bytes.len() as u64, &bytes);
+    let recipe = details.gen.as_ref().and_then(|_| recipe(&bytes));
+    Probed { details, recipe }
+}
+
+fn read_while_wanted(file: &std::path::Path, cancel: &AtomicBool) -> std::io::Result<Vec<u8>> {
+    const AT_ONCE: u64 = 1 << 20;
+    let mut file = std::fs::File::open(file)?;
+    let mut bytes = Vec::new();
+    while !cancel.load(Ordering::Relaxed) {
+        if (&mut file).take(AT_ONCE).read_to_end(&mut bytes)? == 0 {
+            return Ok(bytes);
+        }
+    }
+    Err(std::io::ErrorKind::Interrupted.into())
 }
 
 /// The whole worker-thread job: stat the file, then probe the container for its basic
@@ -122,12 +311,14 @@ pub fn spawn(
 pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemDetails {
     // The panel's file size comes from a stat, or the archive directory's size hint for an
     // entry — never from reading the file.
-    let size = source
-        .media_path(item)
-        .and_then(|p| std::fs::metadata(p).ok())
-        .map(|m| m.len())
-        .or_else(|| source.size_hint(item))
-        .unwrap_or(0);
+    let size = file_size(source, item).unwrap_or(0);
+
+    // A door's facts are its size and its format. What is inside is unknown until the viewer enters
+    // it, and saying so honestly beats opening 2 GB to find out.
+    if let crate::video::LibraryItemKind::Archive(kind) = crate::video::item_kind(source, item) {
+        let format = format!("{} archive", kind.name());
+        return ItemDetails::ready(size, vec![("Format".to_string(), format)]);
+    }
 
     // An ambiguous container is identified before any reader opens it (audio plan §4); one
     // that holds only sound gets a song's Details below.

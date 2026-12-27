@@ -231,6 +231,7 @@ impl AppCore {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         let rep_kind = self.display_kind();

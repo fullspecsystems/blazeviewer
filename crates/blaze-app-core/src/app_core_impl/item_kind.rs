@@ -360,6 +360,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -428,6 +429,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(

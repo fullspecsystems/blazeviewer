@@ -16,6 +16,48 @@ pub fn read_exif_fields(bytes: &[u8]) -> Vec<(String, String)> {
     out
 }
 
+/// What [`read_exif_fields`] and [`read_exif_user_comment`] say, from a single look at the EXIF. Left out are the fields
+/// that nobody could read: these `tags`, and values of more than `longest` characters. A camera's own notes can be 60 KB,
+/// and are never even written out.
+pub fn read_exif_facts(
+    bytes: &[u8],
+    tags: &[&str],
+    longest: usize,
+) -> (Vec<(String, String)>, Option<String>) {
+    let Some(exif) = crate::common::read_exif(bytes) else {
+        return Default::default();
+    };
+    let mut fields = Vec::new();
+    for f in exif.fields().filter(|f| count(&f.value) <= longest) {
+        let tag = f.tag.to_string();
+        if !tags.contains(&tag.as_str()) {
+            let value = field_value(f, &exif);
+            if value.len() <= longest {
+                fields.push((tag, value));
+            }
+        }
+    }
+    (fields, user_comment(&exif))
+}
+
+/// How many numbers there are in a value. Each takes at least one character.
+fn count(value: &exif::Value) -> usize {
+    use exif::Value::*;
+    match value {
+        Byte(v) | Undefined(v, _) => v.len(),
+        SByte(v) => v.len(),
+        Short(v) => v.len(),
+        SShort(v) => v.len(),
+        Long(v) => v.len(),
+        SLong(v) => v.len(),
+        Rational(v) => v.len(),
+        SRational(v) => v.len(),
+        Float(v) => v.len(),
+        Double(v) => v.len(),
+        Ascii(_) | Unknown(..) => 0,
+    }
+}
+
 /// A field's display string. ASCII fields are decoded as UTF-8 (lossy) so
 /// multibyte text shows as real characters — e.g. a copyright "©" stored as the
 /// UTF-8 bytes `0xC2 0xA9` renders as `©`, not `display_value`'s `\xc2\xa9`
@@ -57,7 +99,10 @@ fn field_value(f: &exif::Field, exif: &exif::Exif) -> String {
 /// the overwhelmingly common case. `JIS` is not decoded (no sample, and guessing
 /// an encoding is exactly what this function exists to avoid).
 pub fn read_exif_user_comment(bytes: &[u8]) -> Option<String> {
-    let exif = crate::common::read_exif(bytes)?;
+    user_comment(&crate::common::read_exif(bytes)?)
+}
+
+fn user_comment(exif: &exif::Exif) -> Option<String> {
     let field = exif.get_field(exif::Tag::UserComment, exif::In::PRIMARY)?;
     let exif::Value::Undefined(raw, _) = &field.value else {
         return None;

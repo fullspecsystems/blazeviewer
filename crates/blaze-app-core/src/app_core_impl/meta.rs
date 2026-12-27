@@ -11,6 +11,12 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::media_details::DetailsCopy;
+
+/// How long an answer may take before anybody has to hear about it.
+const SOON: Duration = Duration::from_millis(250);
+
+const NOTHING_COPIED: &str = "Nothing copied. The file was still being read.";
 
 impl AppCore {
     /// Keep poster geometry intact for the renderer. While the background
@@ -272,10 +278,12 @@ impl AppCore {
                 });
                 return rows;
             }
-            rows.push(DetailRow::Pair {
-                label: "File Size".to_string(),
-                value: format!("{} bytes", hud::format_thousands(details.size)),
-            });
+            if let Some(size) = details.file_size() {
+                rows.push(DetailRow::Pair {
+                    label: "File Size".to_string(),
+                    value: format!("{} bytes", hud::format_thousands(size)),
+                });
+            }
             // The Generation block (task #137) sits directly under the basic
             // identity facts — dimensions, codec, file size — and above the EXIF
             // table: it is what the user opened the panel for on an AI image, but
@@ -363,18 +371,21 @@ impl AppCore {
     }
 
     pub(super) fn reading_details(&self, item: usize) -> &'static str {
-        if blaze_decode::pdf::is_pdf(self.source.name(item)) {
-            "Reading PDF details…"
-        } else if self.item_is_audio(item) {
-            "Reading audio details…"
-        } else {
-            "Reading video details…"
+        use crate::video::LibraryItemKind;
+        match crate::video::item_kind(self.source.as_ref(), item) {
+            LibraryItemKind::Image if blaze_decode::pdf::is_pdf(self.source.name(item)) => {
+                "Reading PDF details…"
+            }
+            LibraryItemKind::Image => "Reading photo details…",
+            LibraryItemKind::Audio(_) => "Reading audio details…",
+            LibraryItemKind::Archive(_) => "Reading archive details…",
+            LibraryItemKind::Video(_) | LibraryItemKind::PhotoLibrary => "Reading video details…",
         }
     }
 
-    /// Populate the per-item EXIF cache (file size + raw tag/value pairs) if absent, so
-    /// the detailed panel — and its per-frame rebuilds while an animation plays — read
-    /// the encoded bytes at most once. RAM-only, read-only (privacy #2).
+    /// See to it that the per-item Details (file size + raw tag/value pairs) get known, if they aren't. Never waits for a
+    /// file (task #312): what isn't there yet is `Loading` afterwards, and [`poll_details_probe`](Self::poll_details_probe)
+    /// takes it in. RAM-only, read-only (privacy #2).
     pub fn ensure_exif_cached(&mut self, item: usize) {
         // Model facts arrived with the still. Never reread a mesh looking for EXIF.
         if self.exif_cache.contains_key(&item) || self.item_is_model(item) {
@@ -383,42 +394,18 @@ impl AppCore {
         // A video's encoded bytes never enter RAM here (only playback fetches them):
         // the panel's file size comes from a stat (or the archive directory's size
         // hint for an entry), and its facts (duration/codec/fps/audio) from a
-        // reader-metadata probe — container headers only, ~15-25 ms once, cached for
-        // the item's lifetime (comparable to the sync fs::read the image path below
-        // already does here). An archive entry skips the probe: it would inflate the
-        // whole entry on the event loop; playback's `Opened` carries duration anyway.
+        // reader-metadata probe on a worker.
         // Exhaustive on purpose: the `Image` arm reads the item's **entire** encoded
-        // bytes synchronously, on the event loop. That is only a bounded cost for a
-        // photo, so every kind must state its own answer here rather than inherit the
-        // read by falling past a video-shaped `if let`.
+        // bytes. That is only a bounded cost for a photo, so every kind must state its own
+        // answer here rather than inherit the read by falling past a video-shaped `if let`.
         use crate::video::LibraryItemKind;
         match crate::video::item_kind(self.source.as_ref(), item) {
             LibraryItemKind::Video(_) => self.start_details_probe(item),
             LibraryItemKind::Image if blaze_decode::pdf::is_pdf(self.source.name(item)) => {
                 self.start_details_probe(item)
             }
-            // A door's facts are its size and its format — both free. The size comes
-            // from a **stat**, never a read (`media_details::probe_job` uses the same
-            // rule); reading a 2 GB archive here, on the event loop, just to fill a
-            // panel is exactly what the door exists to avoid. No EXIF, no probe: what
-            // is inside is unknown until the viewer enters it, and saying so honestly
-            // beats opening it to find out.
-            LibraryItemKind::Archive(kind) => {
-                let size = self
-                    .source
-                    .path(item)
-                    .and_then(|p| std::fs::metadata(p).ok())
-                    .map(|m| m.len())
-                    .or_else(|| self.source.size_hint(item))
-                    .unwrap_or(0);
-                self.exif_cache.insert(
-                    item,
-                    crate::app_core::ItemDetails::ready(
-                        size,
-                        vec![("Format".to_string(), format!("{} archive", kind.name()))],
-                    ),
-                );
-            }
+            // Its size comes from the disk, which can be a dead share.
+            LibraryItemKind::Archive(_) => self.start_details_probe(item),
             // Its tags come from bounded reads (audio plan §5.3, §6), never the whole file.
             LibraryItemKind::Audio(_) => self.start_details_probe(item),
             // Its size would take reading all of it.
@@ -431,24 +418,15 @@ impl AppCore {
                     ),
                 );
             }
-            LibraryItemKind::Image => {
+            // A photo library's files are in RAM, or not here at all. Neither takes any time.
+            LibraryItemKind::Image if self.source.remote() => {
                 if let Ok(bytes) = self.source.shared_bytes(item) {
-                    let fields = read_exif_fields(&bytes);
-                    // Generation metadata (task #137), from the same read. A
-                    // chunk-header walk plus one bounded JSON parse — see
-                    // `genmeta`'s caps. Source-agnostic, so a ComfyUI PNG inside
-                    // an archive gets this too.
-                    let gen = crate::genmeta::parse(
-                        &blaze_decode::read_png_text(&bytes),
-                        blaze_decode::read_exif_user_comment(&bytes).as_deref(),
-                    );
-                    self.exif_cache.insert(
-                        item,
-                        crate::app_core::ItemDetails::ready(bytes.len() as u64, fields)
-                            .with_gen(gen),
-                    );
+                    let size = bytes.len() as u64;
+                    let details = crate::media_details::of_photo(size, &bytes);
+                    self.exif_cache.insert(item, details);
                 }
             }
+            LibraryItemKind::Image => self.start_details_probe(item),
         }
     }
 
@@ -456,28 +434,158 @@ impl AppCore {
     fn start_details_probe(&mut self, item: usize) {
         // Replacing the receiver cancels delivery. Don't leave an orphaned
         // Loading entry blocking the next visit to that page.
-        if let Some(old) = self.details_probe.take() {
-            self.exif_cache.remove(&old.item);
-        }
+        self.drop_details_probe();
         // Off to a worker: opening a container is an unbounded wait (damaged file,
         // network share, a codec the OS reader labours over), and the event loop must
         // never take it. Record `Loading` — which the panel shows honestly, and which
         // also stops a second worker being spawned for this item — and let `tick`
         // pick the result up.
         self.exif_cache
-            .insert(item, crate::app_core::ItemDetails::loading());
+            .entry(item)
+            .or_insert_with(crate::app_core::ItemDetails::loading);
         // Two generations, deliberately: the deck's (has index `item` been reassigned
         // under us?) and a fresh one for this catalog alone (which file's tracks are
         // these?). See `AppCore::catalog_seq` — handing the deck's to both is what let a
         // picked track resolve against the next film's catalog.
         self.catalog_seq += 1;
         self.details_probe = Some(crate::media_details::spawn(
+            &self.details_readers,
             &self.source,
             item,
             self.details_gen,
             self.catalog_seq,
-            self.source.name(item).to_string(),
+            self.now,
         ));
+    }
+
+    /// Read this photo's file once more, for text that isn't kept for longer than a copy takes.
+    pub(super) fn read_details_again(&mut self, item: usize, copy: DetailsCopy) {
+        if !self.details_probe.as_ref().is_some_and(|p| p.item == item) {
+            self.start_details_probe(item);
+        }
+        if let Some(probe) = self.details_probe.as_mut() {
+            probe.copy_when_done = Some(copy);
+        }
+    }
+
+    /// Let go of what's being read. Whoever waited for a copy of it is told that there won't be one.
+    fn drop_details_probe(&mut self) {
+        let Some(old) = self.details_probe.take() else {
+            return;
+        };
+        let loading = |d: &crate::app_core::ItemDetails| {
+            d.probe_state == crate::media_details::ProbeState::Loading
+        };
+        if self.exif_cache.get(&old.item).is_some_and(loading) {
+            self.exif_cache.remove(&old.item);
+        }
+        if old.copy_when_done.is_some() {
+            self.show_toast(NOTHING_COPIED);
+        }
+    }
+
+    /// The file has changed, so what's known of it is no longer so, nor what's being read right now.
+    pub(super) fn forget_details(&mut self, item: usize) {
+        self.exif_cache.remove(&item);
+        if self.details_probe.as_ref().is_some_and(|p| p.item == item) {
+            self.drop_details_probe();
+        }
+    }
+
+    /// `item` has come up. If its file couldn't be read the last time, it's worth another try.
+    pub(super) fn retry_details(&mut self, item: usize) {
+        let failed = |d: &crate::app_core::ItemDetails| {
+            d.probe_state == crate::media_details::ProbeState::Failed
+        };
+        if self.exif_cache.get(&item).is_some_and(failed) {
+            self.exif_cache.remove(&item);
+        }
+    }
+
+    /// Whoever decoded a photo has read all of its file, so what it says comes along (task #312). It's also newer than
+    /// what's known already.
+    pub(super) fn take_facts(
+        &mut self,
+        item: usize,
+        facts: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    ) {
+        let Some(Ok(facts)) = facts.map(|f| f.downcast::<crate::app_core::ItemDetails>()) else {
+            return;
+        };
+        let facts = Arc::try_unwrap(facts).unwrap_or_else(|f| f.as_ref().clone());
+        let same = |old: &crate::app_core::ItemDetails| {
+            old.probe_state == facts.probe_state
+                && old.size == facts.size
+                && old.fields == facts.fields
+                && old.gen.is_some() == facts.gen.is_some()
+        };
+        let news = !self.exif_cache.get(&item).is_some_and(same);
+        self.exif_cache.insert(item, facts);
+        // Nobody has to read it now, except for the raw text that only a copy needs.
+        let raw = Some(DetailsCopy::GenerationData);
+        let mut copy = None;
+        if let Some(probe) = self.details_probe.as_mut() {
+            if probe.item == item && probe.copy_when_done != raw {
+                copy = probe.copy_when_done.take();
+                self.details_probe = None;
+            }
+        }
+        if self.displayed_item == Some(item) && news {
+            self.emit_panels_changed();
+            if self.slot_content() == Some(SlotContent::Details) {
+                self.show_overlay();
+            }
+        }
+        self.copy_what_was_read(item, copy, None);
+    }
+
+    /// The copy that somebody asked for while the file was still being read.
+    fn copy_what_was_read(
+        &mut self,
+        item: usize,
+        copy: Option<DetailsCopy>,
+        recipe: Option<String>,
+    ) {
+        // The cache is warm now, so these take the normal path (they cannot loop).
+        match copy {
+            None => {}
+            Some(_) if self.displayed_item != Some(item) => self.show_toast(NOTHING_COPIED),
+            Some(DetailsCopy::Details) => self.copy_image_details(),
+            Some(DetailsCopy::Prompt) => self.copy_generation_prompt(),
+            Some(DetailsCopy::GenerationData) => self.copy_recipe(item, recipe),
+        }
+    }
+
+    /// When to look for what's being read. An answer mostly comes at once. When it doesn't, a dead share may take minutes,
+    /// and the app shouldn't run at full speed for that long.
+    pub(super) fn details_wake(&self) -> Option<Instant> {
+        let waited = self
+            .now
+            .saturating_duration_since(self.details_probe.as_ref()?.asked);
+        let next = match waited < SOON {
+            true => self.frame_interval,
+            false => Duration::from_millis(100),
+        };
+        Some(self.now + next)
+    }
+
+    /// While a file is being read: a photo's is only read for as long as somebody wants to know, and whoever waits for a
+    /// copy hears why it takes a while.
+    fn wait_for_details(&mut self) {
+        let Some(probe) = self.details_probe.as_mut() else {
+            return;
+        };
+        let (item, photo) = (probe.item, probe.photo);
+        let here = self.displayed_item.or(self.target_item) == Some(item);
+        let copies = probe.copy_when_done.is_some();
+        let late = self.now.saturating_duration_since(probe.asked) >= SOON;
+        let tell = copies && late && !probe.told;
+        probe.told |= tell;
+        if photo && !(here && (copies || self.slot_content() == Some(SlotContent::Details))) {
+            self.drop_details_probe();
+        } else if tell {
+            self.show_toast(self.reading_details(item));
+        }
     }
 
     /// Pick up a finished Details probe (called each tick).
@@ -494,21 +602,21 @@ impl AppCore {
                 return;
             };
             match p.rx.try_recv() {
-                Ok(details) => Some((
+                Ok(found) => Some((
                     p.gen,
                     p.item,
                     p.identity.clone(),
                     p.copy_when_done,
-                    Some(details),
+                    Some(found),
                 )),
-                Err(TryRecvError::Empty) => return, // still probing
+                Err(TryRecvError::Empty) => return self.wait_for_details(),
                 Err(TryRecvError::Disconnected) => {
                     Some((p.gen, p.item, p.identity.clone(), p.copy_when_done, None))
                 }
             }
         };
         self.details_probe = None;
-        let Some((gen, item, identity, copy, details)) = outcome else {
+        let Some((gen, item, identity, copy, found)) = outcome else {
             return;
         };
         if gen != self.details_gen {
@@ -517,9 +625,11 @@ impl AppCore {
         if self.source.name(item) != identity {
             return; // same index, different file — not our result
         }
-        match details {
-            Some(d) => {
-                self.exif_cache.insert(item, d);
+        let mut recipe = None;
+        match found {
+            Some(found) => {
+                recipe = found.recipe;
+                self.exif_cache.insert(item, found.details);
             }
             None => {
                 // The worker died. Keep the entry (so we don't respawn in a loop) but say so.
@@ -545,10 +655,7 @@ impl AppCore {
         if self.slot_content() == Some(SlotContent::Details) && self.displayed_item == Some(item) {
             self.show_overlay();
         }
-        // The cache is warm now, so this re-entry takes the normal path (it cannot loop).
-        if copy && self.displayed_item == Some(item) {
-            self.copy_image_details();
-        }
+        self.copy_what_was_read(item, copy, recipe);
     }
 
     /// The old synchronous body, kept only for tests that need a probed entry without a
@@ -679,7 +786,10 @@ impl AppCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_core_impl::test_support::{five_photos, seed_details, test_core, track};
+    use crate::app_core_impl::test_support::{
+        five_photos, seed_details, test_core, track, wait_for_details,
+    };
+    use crate::overlay::InspectorTab;
 
     fn displayed_model(name: &str, data: &[u8]) -> AppCore {
         let mut core = test_core();
@@ -866,7 +976,7 @@ mod tests {
     /// without a real container.
     fn fake_probe(core: &mut AppCore, gen: u64, item: usize, identity: &str) {
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(crate::app_core::ItemDetails {
+        let details = crate::app_core::ItemDetails {
             size: 99,
             fields: vec![("Video codec".into(), "HEVC".into())],
             media: None,
@@ -877,17 +987,16 @@ mod tests {
             dovi: None,
             gen: None,
             track: None,
-        })
-        .unwrap();
+        };
+        tx.send(details.into()).unwrap();
         core.exif_cache
             .insert(item, crate::app_core::ItemDetails::loading());
-        core.details_probe = Some(crate::media_details::DetailsProbe {
+        core.details_probe = Some(crate::media_details::DetailsProbe::answering(
             gen,
             item,
-            identity: identity.to_string(),
-            copy_when_done: false,
+            identity.to_string(),
             rx,
-        });
+        ));
     }
 
     #[test]
@@ -1085,7 +1194,9 @@ mod tests {
         core.source = Arc::new(FsSource::new(vec![path.clone()]));
         core.playlist = Playlist::new(1, 0);
         core.displayed_item = Some(0);
+        core.panels.inspector = Some(InspectorTab::Details);
         core.ensure_exif_cached(0);
+        wait_for_details(&mut core);
 
         let gen = core.exif_cache[&0].gen.as_ref().expect("parsed");
         assert_eq!(gen.tool, crate::genmeta::GenTool::Automatic1111);
@@ -1138,7 +1249,9 @@ mod tests {
         core.source = Arc::new(FsSource::new(vec![path.clone()]));
         core.playlist = Playlist::new(1, 0);
         core.displayed_item = Some(0);
+        core.panels.inspector = Some(InspectorTab::Details);
         core.ensure_exif_cached(0);
+        wait_for_details(&mut core);
 
         assert!(core.exif_cache[&0].gen.is_none(), "no recipe, no metadata");
         let rows = core.exif_rows();
@@ -1156,17 +1269,16 @@ mod tests {
         let mut core = test_core();
         core.source = five_photos();
         let name = core.source.name(1).to_string();
-        let (tx, rx) = std::sync::mpsc::channel::<crate::app_core::ItemDetails>();
+        let (tx, rx) = std::sync::mpsc::channel();
         drop(tx); // the worker died without sending
         core.exif_cache
             .insert(1, crate::app_core::ItemDetails::loading());
-        core.details_probe = Some(crate::media_details::DetailsProbe {
-            gen: core.details_gen,
-            item: 1,
-            identity: name,
-            copy_when_done: false,
+        core.details_probe = Some(crate::media_details::DetailsProbe::answering(
+            core.details_gen,
+            1,
+            name,
             rx,
-        });
+        ));
 
         core.poll_details_probe();
         assert_eq!(
@@ -1199,7 +1311,10 @@ mod tests {
             "ensure_exif_cached must not block on the probe"
         );
         assert!(core.details_probe.is_some());
-        assert!(core.work_pending(), "the probe must keep the loop ticking");
+        assert!(
+            core.details_wake().is_some(),
+            "the probe must keep the loop ticking"
+        );
 
         // Spin the poll as `tick` would, with a generous bound so a slow machine can't
         // flake but a genuine hang still fails.

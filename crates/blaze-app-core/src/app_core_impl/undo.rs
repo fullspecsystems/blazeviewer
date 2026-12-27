@@ -57,7 +57,7 @@ impl AppCore {
                         if let Some(idx) = idx {
                             self.rotations.remove(&idx);
                             self.meta_cache.remove(&idx);
-                            self.exif_cache.remove(&idx); // EXIF Orientation reverted on disk
+                            self.forget_details(idx); // EXIF Orientation reverted on disk
                             self.failed.remove(&idx);
                             self.failed_reason.remove(&idx);
                             self.preview_resident.remove(&idx);

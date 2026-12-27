@@ -228,6 +228,7 @@ pub fn card(title: &str, fit: Option<FitBox>) -> DecodedImage {
         model: None,
         recovered: None,
         taken: None,
+        facts: None,
         song: None,
     }
 }

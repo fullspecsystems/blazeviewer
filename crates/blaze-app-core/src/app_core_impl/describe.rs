@@ -14,6 +14,25 @@
 
 use super::*;
 
+/// What to ask about a file with this name and this EXIF.
+pub(super) fn file_prompt(
+    name: &str,
+    exif: &[(String, String)],
+    settings: &crate::settings::Settings,
+) -> String {
+    // No calendar clock in the pure core → skip future-date filtering (the epoch-default
+    // junk filter still applies); a stray future date is harmless (metadata is unverified).
+    prompt_for(&crate::prompt::build_context(name, exif, None), settings)
+}
+
+fn prompt_for(
+    ctx: &crate::prompt::DescribeContext,
+    settings: &crate::settings::Settings,
+) -> String {
+    let template = settings.describe_prompt.as_deref();
+    crate::prompt::build_prompt(ctx, template, settings.describe_max_tokens)
+}
+
 impl AppCore {
     /// **Describe image** (`D`, task #44): toggle the Inspector's Describe tab.
     /// Showing it kicks the vision-model describe for the displayed photo (no-op
@@ -174,7 +193,8 @@ impl AppCore {
             }
         };
         let question = prompt_override.clone();
-        let prompt = prompt_override.unwrap_or_else(|| self.default_describe_prompt(item));
+        let prompt = prompt_override.or_else(|| self.default_describe_prompt(item));
+        let settings = (prompt.is_none()).then(|| self.settings.clone());
         let frame = self.frame_target(item);
         let gen = self.describe_gen;
         // Bake the in-RAM rotation override: the model should see the pixels upright.
@@ -186,6 +206,11 @@ impl AppCore {
         let clock = perf_on().then(Instant::now);
         std::thread::spawn(move || {
             let (describer, cancel) = (describer.as_ref(), &worker_cancel);
+            let prompt = prompt.unwrap_or_else(|| {
+                let found = crate::media_details::read_photo(source.as_ref(), at, cancel);
+                let (name, facts) = (source.name(at), &found.details.fields);
+                file_prompt(name, facts, &settings.unwrap_or_default())
+            });
             let answer = match coming {
                 Some(picture) => {
                     crate::describe::describe_arrival(&picture, rot, &prompt, describer, cancel)
@@ -510,22 +535,26 @@ impl AppCore {
     }
 
     /// The default describe prompt for `item`: salient EXIF + filename/folder framed as
-    /// unverified (`prompt::build_prompt`), honoring a `describe_prompt` custom template.
-    fn default_describe_prompt(&mut self, item: usize) -> String {
-        let ctx = if self.source.remote() {
-            self.library_context(item)
-        } else {
-            self.ensure_exif_cached(item);
-            let exif = self.exif_cache.get(&item).map(|d| d.fields.as_slice());
-            // No calendar clock in the pure core → skip future-date filtering (the epoch-default
-            // junk filter still applies); a stray future date is harmless (metadata is unverified).
-            crate::prompt::build_context(self.source.name(item), exif.unwrap_or(&[]), None)
+    /// unverified (`prompt::build_prompt`), honoring a `describe_prompt` custom template. `None`
+    /// when a photo's facts would have to be read from its file first, which takes a worker.
+    pub(super) fn default_describe_prompt(&mut self, item: usize) -> Option<String> {
+        if self.source.remote() {
+            let ctx = self.library_context(item);
+            return Some(prompt_for(&ctx, &self.settings));
+        }
+        let known = |d: &crate::app_core::ItemDetails| {
+            d.probe_state != crate::media_details::ProbeState::Loading
         };
-        crate::prompt::build_prompt(
-            &ctx,
-            self.settings.describe_prompt.as_deref(),
-            self.settings.describe_max_tokens,
-        )
+        if crate::media_details::is_photo(self.source.as_ref(), item)
+            && !self.item_is_model(item)
+            && !self.exif_cache.get(&item).is_some_and(known)
+        {
+            return None;
+        }
+        self.ensure_exif_cached(item);
+        let exif = self.exif_cache.get(&item).map(|d| d.fields.as_slice());
+        let name = self.source.name(item);
+        Some(file_prompt(name, exif.unwrap_or(&[]), &self.settings))
     }
 
     /// A cached reply or a worker using the previous budget would mask a length
@@ -620,13 +649,13 @@ mod tests {
             (1024, "one short paragraph"),
         ] {
             core.settings.describe_max_tokens = limit;
-            let prompt = core.default_describe_prompt(0);
+            let prompt = core.default_describe_prompt(0).unwrap();
             assert!(prompt.contains(cue), "{limit}: {prompt}");
             assert!(!prompt.contains("mood"));
             assert!(prompt.contains(crate::prompt::CONTEXT_PREAMBLE));
             assert!(prompt.contains("Filename: a.jpg"));
             core.settings.describe_prompt = Some("Read {filename}.".into());
-            assert_eq!(core.default_describe_prompt(0), "Read a.jpg.");
+            assert_eq!(core.default_describe_prompt(0).unwrap(), "Read a.jpg.");
             core.settings.describe_prompt = None;
         }
     }
@@ -693,7 +722,7 @@ mod tests {
                 .with_gen(Some(gen)),
         );
 
-        let prompt = core.default_describe_prompt(0);
+        let prompt = core.default_describe_prompt(0).unwrap();
         for secret in ["SECRETPROMPT", "SECRETMODEL", "SECRETSEED"] {
             assert!(
                 !prompt.contains(secret),

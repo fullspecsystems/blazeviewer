@@ -81,6 +81,8 @@ mod view;
 mod waveform;
 pub use waveform::WaveformFrame;
 
+#[cfg(test)]
+mod details_read_tests;
 #[cfg(all(test, feature = "ffprobe"))]
 pub(crate) mod song_archive_tests;
 #[cfg(test)]
@@ -95,7 +97,7 @@ use std::collections::HashSet;
 use blaze_core::{
     full_ring, prefetch_targets, prefetch_targets_scanning, Playlist, ResidentRing, ShuffleOrder,
 };
-use blaze_decode::{read_exif_fields, FitBox};
+use blaze_decode::FitBox;
 use blaze_render::{test_pattern, Rotation, ScaleMode, ViewTransform, MAX_ZOOM, MIN_ZOOM};
 use blaze_source::{FsSource, ItemSource};
 
@@ -295,6 +297,7 @@ impl AppCore {
             current: None,
             exif_cache: std::collections::HashMap::new(),
             details_probe: None,
+            details_readers: Default::default(),
             poster_probe: None,
             details_gen: 0,
             catalog_seq: 0,
@@ -624,10 +627,6 @@ impl AppCore {
             // A frame capture for Copy Image (task #81) keeps polling so
             // `poll_frame_copy` writes the clipboard promptly.
             || self.frame_capture.copy.is_some()
-            // An off-thread video Details probe (task #98) keeps polling so
-            // `poll_details_probe` swaps the panel off "Reading…" promptly. Without this
-            // an idle app could stop ticking with the result sitting in the channel.
-            || self.details_probe.is_some()
             // A subtitle worker (the font system / a sidecar read, task #90) keeps
             // polling so its result installs promptly.
             || self.subtitles.working()
@@ -1899,16 +1898,10 @@ impl AppCore {
             // the explicit Copy Text / D commands still supersede for responsiveness.
             if self.inspector_panel_visible() && self.current.is_some() && !blazing {
                 match self.panels.inspector.map(|_| self.inspector_tab()) {
-                    // Warm the Details EXIF for the *displayed* photo. Cheap and safe (unlike
-                    // the OCR/describe scans below): for a still `ensure_exif_cached` is a
-                    // synchronous metadata parse — bytes read + `read_exif_fields`, bytes
-                    // dropped — no full-res decode; for a video it hands the container open to
-                    // a worker (task 98.6) and returns immediately. Either way it never blocks
-                    // on a decode and is idempotent (returns early when cached). The
-                    // native path needs this explicitly (the HUD path warmed it in
-                    // `show_overlay`, suppressed here); without it the Details tab shows only
-                    // the basic rows until a Describe round-trip warms the cache as a side
-                    // effect. `!blazing` keeps it off the fast-flick hot path.
+                    // Warm the Details for the *displayed* photo. A photo's facts come with its pixels, so
+                    // there's nothing to do for most of them. What's missing is read on a worker (task 98.6, #312). The
+                    // native path needs this explicitly (the HUD path warms it in `show_overlay`, suppressed here).
+                    // `!blazing` keeps it off the fast-flick hot path.
                     Some(InspectorTab::Details) => {
                         if let Some(item) = self.displayed_item {
                             self.ensure_exif_cached(item);
@@ -2246,6 +2239,7 @@ impl AppCore {
         let transcription_wake = self.tick_transcription();
         let transcript_wake = self.tick_transcript_tab();
         let tree_wake = self.fs_tree_wake();
+        let details_wake = self.details_wake();
         let components_wake = self.components.tick(now);
         let speakers_wake = self.tick_speakers();
         let model_list_wake = self.tick_model_list();
@@ -2259,6 +2253,7 @@ impl AppCore {
             transcription_wake,
             transcript_wake,
             tree_wake,
+            details_wake,
             components_wake,
             speakers_wake,
             words_wake,
@@ -2311,7 +2306,8 @@ impl AppCore {
             return;
         };
         Self::trim_nearest(&mut self.meta_cache, cur, CAP, HIGH);
-        Self::trim_nearest(&mut self.exif_cache, cur, CAP, HIGH);
+        // These come with every photo that's decoded, looked at or not, and are several KB each.
+        Self::trim_nearest(&mut self.exif_cache, cur, CAP / 4, HIGH / 4);
         Self::trim_nearest(&mut self.recognized_text, cur, CAP, HIGH);
         Self::trim_nearest(&mut self.descriptions, cur, CAP, HIGH);
     }
@@ -3219,6 +3215,7 @@ impl AppCore {
                                 model: None,
                                 recovered: None,
                                 taken: None,
+                                facts: None,
                                 song: None,
                             }
                         });
@@ -4379,6 +4376,7 @@ impl AppCore {
         if self.displayed_item != Some(item) {
             self.chapter_art.gone();
             self.poster_audio = None;
+            self.retry_details(item);
         }
         self.displayed_item = Some(item);
         self.presented_epoch = Some(self.epoch);
@@ -4889,8 +4887,12 @@ impl AppCore {
 
         let mut uploads = 0;
         let mut leftover = Vec::new();
-        for outcome in ready {
+        for mut outcome in ready {
             let item = outcome.key.item;
+            if let Ok(img) = &mut outcome.result {
+                let facts = img.facts.take();
+                self.take_facts(item, facts);
+            }
             // The representation this decode belongs to (#106.7): its own Fit/Original slot.
             // A parked Original lands here while the display rep is Fit — it reserves its own
             // slot and is NOT presented (only `rk == dk` outcomes present).
@@ -5229,6 +5231,7 @@ impl AppCore {
                 let meta = meta_for(self.source.as_ref(), idx, &self.root, &img);
                 self.current = Some(meta.clone());
                 self.meta_cache.insert(idx, meta);
+                self.take_facts(idx, img.facts.clone());
                 let view = self.view_for(idx);
                 let title = self.window_title(idx);
                 if let Some(r) = self.renderer.as_mut() {
@@ -5405,6 +5408,7 @@ impl AppCore {
                     let meta = meta_for(self.source.as_ref(), idx, &self.root, &img);
                     self.current = Some(meta.clone());
                     self.meta_cache.insert(idx, meta);
+                    self.take_facts(idx, img.facts.clone());
                     let title = self.window_title(idx);
                     let (w, h, hdr, peak) = (img.width, img.height, is_hdr(&img), img.peak);
                     let color = render_color(&img.color);
@@ -6570,24 +6574,25 @@ mod tests {
     // -- the off-thread Details probe (task 98.6) ---------------------------
 
     /// An in-flight probe keeps the loop ticking, or the result could sit unread in the
-    /// channel on an otherwise idle app.
+    /// channel on an otherwise idle app. But not at full speed for as long as a dead share takes.
     #[test]
     fn an_in_flight_probe_keeps_the_loop_polling() {
         let mut core = test_core();
         core.source = five_photos();
-        let quiet = core.work_pending();
-        let (_tx, rx) = std::sync::mpsc::channel::<crate::app_core::ItemDetails>();
-        core.details_probe = Some(crate::media_details::DetailsProbe {
-            gen: core.details_gen,
-            item: 1,
-            identity: core.source.name(1).to_string(),
-            copy_when_done: false,
+        assert_eq!(core.details_wake(), None);
+        let (_tx, rx) = std::sync::mpsc::channel();
+        core.details_probe = Some(crate::media_details::DetailsProbe::answering(
+            core.details_gen,
+            1,
+            core.source.name(1).to_string(),
             rx,
-        });
-        assert!(
-            core.work_pending(),
-            "work_pending was {quiet} before the probe"
-        );
+        ));
+        core.now = core.details_probe.as_ref().unwrap().asked;
+        assert_eq!(core.details_wake(), Some(core.now + core.frame_interval));
+        core.now += Duration::from_secs(1);
+        let next = core.now + Duration::from_millis(100);
+        assert_eq!(core.details_wake(), Some(next));
+        assert!(!core.work_pending());
     }
 
     /// The Details generation must NOT be the geometry epoch: a window resize bumps that
@@ -6621,7 +6626,7 @@ mod tests {
         assert!(
             core.details_probe
                 .as_ref()
-                .is_some_and(|p| p.copy_when_done),
+                .is_some_and(|p| p.copy_when_done.is_some()),
             "the copy must be deferred, not served from a half-empty cache"
         );
         assert!(
@@ -7197,6 +7202,7 @@ mod tests {
                 model: None,
                 recovered: None,
                 taken: None,
+                facts: None,
                 song: None,
             }
         };
@@ -9292,6 +9298,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.pending_uploads.push(
@@ -9356,6 +9363,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -9691,6 +9699,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -9767,6 +9776,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -9819,6 +9829,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         core.pending_uploads.push(Outcome::synthetic(

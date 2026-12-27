@@ -56,6 +56,7 @@ fn derive_rgba8(img: DecodedImage, fit: FitBox) -> Result<DecodedImage, DecodeEr
         model: None,
         recovered: None,
         taken: None,
+        facts: None,
         song: None,
     })
 }
@@ -120,6 +121,7 @@ fn derive_f16(img: DecodedImage, fit: FitBox) -> Option<DecodedImage> {
         model: None,
         recovered: None,
         taken: None,
+        facts: None,
         song: None,
     })
 }
@@ -325,6 +327,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         }
     }
@@ -436,6 +439,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         let t = derive_thumbnail(img, 512).unwrap();
@@ -484,6 +488,7 @@ mod tests {
                 model: None,
                 recovered: None,
                 taken: None,
+                facts: None,
                 song: None,
             };
             let tile = derive_thumbnail(img, 512).unwrap().pixels;
@@ -527,6 +532,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         let t = derive_f16(
@@ -561,6 +567,7 @@ mod tests {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         };
         assert!(derive_thumbnail(img, 512).is_none());

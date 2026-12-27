@@ -257,6 +257,12 @@ impl ItemDetails {
         }
     }
 
+    /// How big the file is, as far as anybody knows. One that can't be read may not say.
+    pub fn file_size(&self) -> Option<u64> {
+        let unread = self.probe_state == crate::media_details::ProbeState::Failed;
+        Some(self.size).filter(|&n| n > 0 || !unread)
+    }
+
     /// Attach generation metadata to a still's entry.
     pub fn with_gen(mut self, gen: Option<crate::genmeta::GenerationMeta>) -> Self {
         self.gen = gen;
@@ -482,10 +488,11 @@ pub struct AppCore {
     /// Per-item on-demand Details read (`Shift+I`), so a re-open of the same file is
     /// instant. RAM-only (privacy #2). See [`ItemDetails`].
     pub exif_cache: HashMap<usize, ItemDetails>,
-    /// The in-flight video Details probe, if any (task #98). One at a time: the Inspector
+    /// The in-flight Details probe, if any (task #98). One at a time: the Inspector
     /// shows one item, and replacing this drops the old receiver — which *is* the
     /// cancellation.
     pub details_probe: Option<crate::media_details::DetailsProbe>,
+    pub details_readers: crate::media_details::Readers,
     /// A loose movie waiting for the poster dwell before reading its track catalog.
     pub poster_probe: Option<usize>,
     /// Details generation: bumped with `text_gen` on index reassignment, so a probe that

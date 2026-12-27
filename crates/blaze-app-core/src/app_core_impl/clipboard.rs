@@ -9,6 +9,7 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::media_details::{DetailsCopy, ProbeState};
 
 impl AppCore {
     /// Copy the current photo to the OS clipboard (`Ctrl+C` / Edit ▸ Copy, task #27).
@@ -122,21 +123,10 @@ impl AppCore {
             self.show_toast("Nothing to copy");
             return;
         };
-        self.ensure_exif_cached(item);
-        // A video's container probe may be in flight (task 98.6). Copying now would hand
-        // the user a table missing its Duration/codec/track rows, so mark the probe
-        // copy-when-done and let `poll_details_probe` re-enter — the same contract
-        // `copy_image_text` uses for a scan that hasn't finished.
-        if self
-            .exif_cache
-            .get(&item)
-            .is_some_and(|d| d.probe_state == crate::media_details::ProbeState::Loading)
-        {
-            if let Some(p) = self.details_probe.as_mut().filter(|p| p.item == item) {
-                p.copy_when_done = true;
-                self.show_toast(self.reading_details(item));
-                return;
-            }
+        // The file may still be being read (tasks 98.6, #312). Copying now would hand the user a
+        // table with rows missing, so it's done when they're there.
+        if !self.details_are_read(item, DetailsCopy::Details) {
+            return;
         }
         // A library's photo often has no name.
         let name = file_name_of(self.source.name(item)).to_string();
@@ -183,10 +173,9 @@ impl AppCore {
             }
         }
         if let Some(details) = self.exif_cache.get(&item) {
-            lines.push(format!(
-                "File Size: {} bytes",
-                hud::format_thousands(details.size)
-            ));
+            if let Some(size) = details.file_size() {
+                lines.push(format!("File Size: {} bytes", hud::format_thousands(size)));
+            }
             // The Generation block (task #137), from the same builder the panel
             // uses — this is a separate copy path, so sharing the derivation is
             // what stops the two disagreeing about the same file, including the
@@ -237,6 +226,32 @@ impl AppCore {
         ));
     }
 
+    /// Whether the details of `item` are there to be copied. If they're still being read, `copy` happens by itself later.
+    fn details_are_read(&mut self, item: usize, copy: DetailsCopy) -> bool {
+        self.ensure_exif_cached(item);
+        let loading = |d: &crate::app_core::ItemDetails| d.probe_state == ProbeState::Loading;
+        let probe = self.details_probe.as_mut().filter(|p| p.item == item);
+        match probe.filter(|_| self.exif_cache.get(&item).is_some_and(loading)) {
+            Some(probe) => probe.copy_when_done = Some(copy),
+            None => return true,
+        }
+        false
+    }
+
+    /// Whether an AI tool made this image, or a word on why nobody can say.
+    fn is_generated(&mut self, item: usize) -> bool {
+        let details = self.exif_cache.get(&item);
+        if details.is_some_and(|d| d.gen.is_some()) {
+            return true;
+        }
+        let unread = details.is_some_and(|d| d.probe_state == ProbeState::Failed);
+        self.show_toast(match unread {
+            true => "Can't read this file",
+            false => "No generation metadata",
+        });
+        false
+    }
+
     /// **Copy generation prompt** (task #137): the positive prompt of an AI-generated
     /// image, which is the one line people actually want to paste.
     ///
@@ -248,9 +263,10 @@ impl AppCore {
             self.show_toast("Nothing to copy");
             return;
         };
-        self.ensure_exif_cached(item);
+        if !self.details_are_read(item, DetailsCopy::Prompt) || !self.is_generated(item) {
+            return;
+        }
         let Some(gen) = self.exif_cache.get(&item).and_then(|d| d.gen.as_ref()) else {
-            self.show_toast("No generation metadata");
             return;
         };
         match gen.positive.as_ref() {
@@ -283,7 +299,7 @@ impl AppCore {
     /// - **Re-read from the file.** The parsed facts are cached, the payload is not:
     ///   holding 24 KB of graph per item would cost ~140 MB across a 5,000-image
     ///   deck for something almost never asked for. This is an explicit, infrequent
-    ///   command, so paying one read here is the right side of that trade.
+    ///   command, so paying one read here, on a worker, is the right side of that trade.
     ///
     /// Prefers the UI `workflow` graph (what ComfyUI's Load accepts) over the API
     /// `prompt` graph, then the A1111 `parameters` block.
@@ -292,50 +308,40 @@ impl AppCore {
             self.show_toast("Nothing to copy");
             return;
         };
-        self.ensure_exif_cached(item);
-        if self
-            .exif_cache
-            .get(&item)
-            .and_then(|d| d.gen.as_ref())
-            .is_none()
-        {
-            self.show_toast("No generation metadata");
+        if !self.details_are_read(item, DetailsCopy::GenerationData) || !self.is_generated(item) {
             return;
         }
-        let Ok(bytes) = self.source.bytes(item) else {
-            self.show_toast("Can't read this file");
-            return;
-        };
-        let chunks = blaze_decode::read_png_text(&bytes);
-        let pick = |key: &str| {
-            chunks
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.to_string())
-        };
-        let payload = pick("workflow")
-            .or_else(|| pick("prompt"))
-            .or_else(|| pick("parameters"))
-            .or_else(|| blaze_decode::read_exif_user_comment(&bytes));
-        match payload {
+        if self.source.remote() {
+            // Its file is in RAM, or gone again.
+            let bytes = self.source.shared_bytes(item);
+            let recipe = bytes.map(|b| crate::media_details::recipe(&b));
+            return self.copy_recipe(item, recipe.ok().flatten());
+        }
+        self.read_details_again(item, DetailsCopy::GenerationData);
+    }
+
+    /// The raw generation data that was read for a copy.
+    pub(super) fn copy_recipe(&mut self, item: usize, recipe: Option<String>) {
+        match recipe {
             Some(text) => self.effects.push(contract::CoreEffect::WriteClipboard(
                 contract::ClipboardPayload::Text {
                     text,
                     toast: Some("Copied generation data".to_string()),
                 },
             )),
-            None => self.show_toast("No generation metadata"),
+            None if self.is_generated(item) => self.show_toast("Can't read this file"),
+            None => {}
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use crate::app_core_impl::test_support::{clipboard_text_effects, test_core};
+    use crate::app_core_impl::test_support::{clipboard_text_effects, test_core, wait_for_details};
 
     /// A PNG carrying one `tEXt` chunk, valid enough for the real extractor.
-    fn png_with_text(keyword: &str, text: &str) -> Vec<u8> {
+    pub(in crate::app_core_impl) fn png_with_text(keyword: &str, text: &str) -> Vec<u8> {
         fn crc32(kind: &[u8], data: &[u8]) -> u32 {
             let mut crc = 0xFFFF_FFFFu32;
             for &b in kind.iter().chain(data) {
@@ -397,6 +403,7 @@ mod tests {
             "a red bird on a wire\nNegative prompt: blurry\nSteps: 20, Seed: 7",
         );
         core.dispatch_action(Action::CopyGenerationPrompt);
+        wait_for_details(&mut core);
         let got = clipboard_text_effects(&core);
         assert_eq!(got.len(), 1);
         // The positive prompt alone — not the negative, not the params. This is
@@ -420,6 +427,7 @@ mod tests {
         }"#;
         let (mut core, path) = core_with_png("unres", "prompt", graph);
         core.dispatch_action(Action::CopyGenerationPrompt);
+        wait_for_details(&mut core);
         assert!(
             clipboard_text_effects(&core).is_empty(),
             "nothing may be copied when there is no prompt to copy"
@@ -440,6 +448,7 @@ mod tests {
         let graph = "{\"1\":  {\"class_type\":\"SaveImage\",   \"inputs\": {} }}";
         let (mut core, path) = core_with_png("verbatim", "prompt", graph);
         core.dispatch_action(Action::CopyGenerationData);
+        wait_for_details(&mut core);
         let got = clipboard_text_effects(&core);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].0, graph, "the payload must not be reformatted");
@@ -452,6 +461,7 @@ mod tests {
         for action in [Action::CopyGenerationPrompt, Action::CopyGenerationData] {
             core.toast_native = None;
             core.dispatch_action(action);
+            wait_for_details(&mut core);
             assert!(clipboard_text_effects(&core).is_empty(), "{action:?}");
             assert_eq!(
                 toast_text(&core).as_deref(),

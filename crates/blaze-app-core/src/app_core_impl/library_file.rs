@@ -332,7 +332,7 @@ impl AppCore {
             scan.copy_when_done = false;
         }
         if let Some(probe) = &mut self.details_probe {
-            probe.copy_when_done = false;
+            probe.copy_when_done = None;
         }
     }
 

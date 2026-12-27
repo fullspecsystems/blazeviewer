@@ -329,7 +329,7 @@ pub use libheif::LibHeifDecoder;
 pub use livephoto::{
     decode_live_motion, decode_live_motion_streaming, probe_video_details, probe_video_stream,
 };
-pub use metadata::{read_exif_fields, read_exif_user_comment};
+pub use metadata::{read_exif_facts, read_exif_fields, read_exif_user_comment};
 #[cfg(windows)]
 pub use mf_audio::{MfAudioDecoder, MfAudioFormat};
 #[cfg(all(windows, feature = "ffprobe"))]
@@ -532,6 +532,9 @@ pub struct DecodedImage {
     /// When the photo was taken, on the camera's clock (see [`date_taken`]). Or, for a file that
     /// doesn't say, when it was last changed, on this computer's.
     pub taken: Option<i64>,
+    /// What else the caller found in the same file, so that nobody has to read it a second time (task #312). Only the
+    /// caller knows what it is, and no decoder sets it.
+    pub facts: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     /// A song without a cover (task #179). There's no picture then, only a clear pixel, and the
     /// shell draws this instead.
     pub song: Option<std::sync::Arc<SongCard>>,
@@ -729,6 +732,7 @@ impl ImageDecoder for SolidColorDecoder {
             model: None,
             recovered: None,
             taken: None,
+            facts: None,
             song: None,
         })
     }

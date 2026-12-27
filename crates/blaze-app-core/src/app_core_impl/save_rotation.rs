@@ -98,7 +98,7 @@ impl AppCore {
                 // re-read from disk so the pixels are re-oriented from the file.
                 self.rotations.remove(&item);
                 self.meta_cache.remove(&item);
-                self.exif_cache.remove(&item); // the file's EXIF (Orientation) just changed
+                self.forget_details(item); // the file's EXIF (Orientation) just changed
                 self.failed.remove(&item);
                 self.failed_reason.remove(&item);
                 self.preview_resident.remove(&item);

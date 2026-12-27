@@ -1152,6 +1152,7 @@ impl App {
             current: None,
             exif_cache: HashMap::new(),
             details_probe: None,
+            details_readers: Default::default(),
             poster_probe: None,
             details_gen: 0,
             catalog_seq: 0,

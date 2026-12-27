@@ -879,6 +879,10 @@ fn decode_for_purpose(
         if let Ok(prefix) = source.bytes_prefix(item, PREVIEW_PREFIX_BYTES) {
             if let Some(mut img) = blaze_decode::jpeg_preview_first(&prefix) {
                 img.taken = blaze_decode::date_taken(&prefix);
+                // A JPEG's EXIF is at its beginning, so this is all of it.
+                let size = crate::media_details::file_size(source, item);
+                img.facts =
+                    size.map(|size| Arc::new(crate::media_details::of_photo(size, &prefix)) as _);
                 return Ok(img);
             }
         }
@@ -1213,6 +1217,11 @@ pub fn decode_item_cancellable(
     // still first frame; only `decode_animation` (on `P`) decodes the whole sequence.
     img.animated = blaze_decode::detect_animation(&bytes);
     img.taken = blaze_decode::date_taken(&bytes);
+    // For Details, which would have to read the file once more (task #312). A model has other facts.
+    if img.model.is_none() {
+        let size = bytes.len() as u64;
+        img.facts = Some(Arc::new(crate::media_details::of_photo(size, &bytes)));
+    }
     Ok(img)
 }
 
@@ -1247,6 +1256,7 @@ pub(crate) fn flat_placeholder(codec: &'static str) -> DecodedImage {
         model: None,
         recovered: None,
         taken: None,
+        facts: None,
         song: None,
     }
 }
@@ -1434,6 +1444,7 @@ pub(crate) fn clear_pixel(codec: &'static str) -> DecodedImage {
         model: None,
         recovered: None,
         taken: None,
+        facts: None,
         song: None,
     }
 }
@@ -1515,8 +1526,11 @@ pub fn decode_motion_job(
 /// Apple's MakerNote/Padding render as kilobytes of hex, and any value that long
 /// is binary noise, not human-readable metadata.
 pub fn is_exif_blob(tag: &str, value: &str) -> bool {
-    matches!(tag, "MakerNote" | "Padding") || value.len() > 256
+    EXIF_BLOBS.contains(&tag) || value.len() > EXIF_BLOB_LEN
 }
+
+pub(crate) const EXIF_BLOBS: [&str; 2] = ["MakerNote", "Padding"];
+pub(crate) const EXIF_BLOB_LEN: usize = 256;
 
 /// Truncate an over-long EXIF value to `EXIF_VALUE_MAX` characters with an
 /// ellipsis (counted in chars, so multibyte values aren't split mid-codepoint).
