@@ -3640,6 +3640,17 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 324,
+        "title": "CorelDRAW files (.cdr): find out what it would take",
+        "description": "An investigation only, for later: how hard it is to show CorelDRAW drawings, and which way is worth it.",
+        "details": "Asked for by the owner on 2026-12-27, who knows people with many of these files. Nothing gets built from this task. The answer is a short report with a recommendation.\n\nTo find out, none of it checked yet:\n- Which versions real files are from. The format changed a lot over the years, from its own binary container to a ZIP in newer versions.\n- Whether most files carry a preview picture. Showing that would be a small first step, as with a DWG's saved picture (#169.6), and tells how many files it covers and how large the pictures are.\n- What libcdr can do, the library LibreOffice reads these files with: versions, text, fonts, gradients, pages, licence, what else it brings along, and its size in the app. It's C++, so also how to keep a damaged file from taking the app down.\n- Whether there's a reader in Rust, or how much of one our own would have to be.\n- How it would fit in: laid out as an SVG or as drawing commands, so that zoom, Export, thumbnails and Quick Look work as for other drawings.\n- Whether it belongs in the app or in a component that's downloaded when it's wanted (#308).\n\nNeeded from the owner: some real files, from old and new versions. They're private, so they stay out of the repository.",
+        "testStrategy": "A table over the sample files: version, preview found, opened by each candidate, and how close it looks to CorelDRAW's own picture or PDF.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
