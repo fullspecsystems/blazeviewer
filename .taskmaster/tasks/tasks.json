@@ -2243,6 +2243,17 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 325,
+        "title": "Windows and Linux: panels are hard to read over a white photo",
+        "description": "The text in Details, Help and Folders gets pale where the panel lies over something white.",
+        "details": "Measured by Ember on Windows x64, 2026-12-27, dark theme, everything at its default: over white the names of the rows have a contrast of 2.2:1 and the values 3.3:1 (over dark 7.5:1 and 11.2:1). 4.5:1 is what text this small should have. The panels go by \"Info opacity\" there (75%), which was made for the small info line, and they are blended in linear light, which lets more of a bright photo through than the number suggests. The Mac has a setting of its own for the panels (panel_opacity, 92%). Proposal: give Windows and Linux the same one, with a default that reads well over white, and leave the info line alone. It changes the look, so the owner decides.",
+        "testStrategy": "Work out the contrast of the panel texts over white and over black from the theme and the default opacity, in both themes, and fail below 4.5:1. A picture of each over a white and a dark photo for the owner.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

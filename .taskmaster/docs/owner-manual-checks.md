@@ -119,10 +119,9 @@ and paths go in `.taskmaster/local/notes.md`, never here.
     the new Outlook, without sending. *Expect* one still frame of the GIF, and the JPEG as always. Say so if
     the GIF moves. (#282. Word takes the whole GIF, Edge one frame.)
 
-- [ ] **34. A drive that's asleep or gone.** Open a photo, a ZIP and a few files at once from a network drive or a disk that has gone to
-  sleep, with Blaze closed and with Blaze open. *Expect* the window at once, a small note "Opening ..." with Cancel after a moment, and
-  the photo when the drive is there, without touching the mouse. Then page through its photos while it's slow. (#317, #322. Tried on the
-  Mac, with a folder that plays a dead share.)
+- [ ] **34. A drive that's asleep.** Whenever you come across one: open a photo from a disk or share that has gone to sleep. *Expect*
+  the window at once, a small note "Opening ..." with Cancel after a moment, and the photo as soon as the drive is awake, without
+  touching the mouse. (#317, #322. Drives that never answer are checked on the Mac and on Windows, with what Blaze says about them.)
 
 ## Linux, if you feel like it
 
