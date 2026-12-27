@@ -1138,7 +1138,7 @@ fn a_full_size_from_another_file_brings_its_picture_along() {
     assert_ne!(core.content_gen, gen);
     assert!(until(&mut core, |c| size(c) != (64, 48)));
     assert_eq!(core.exif_cache[&0].fields[0].1, "Nikon");
-    assert!(core.details_desk.later.is_none());
+    assert!(core.details_desk.later.is_empty());
     // And in passing, what's known stays with the picture that's there.
     let (_folder, path, mut core) = a_photo_on_disk("Canon");
     let fit = blaze_core::Representation::Fit { geometry_epoch: 0 };
@@ -1148,6 +1148,13 @@ fn a_full_size_from_another_file_brings_its_picture_along() {
     let facts = full(&core);
     core.take_facts(0, facts);
     assert_eq!(core.exif_cache[&0].fields[0].1, "Canon");
+    // Both pictures are there by then, so everything is taken in anew when somebody comes back.
+    core.displayed_item = Some(0);
+    core.now = core.now.max(Instant::now());
+    assert!(core.details_wake().is_some_and(|at| at <= core.now));
+    let gen = core.content_gen;
+    core.poll_details_probe();
+    assert_ne!(core.content_gen, gen);
     // Without a picture of the old one, everything is the new one's. That goes for its size when the rest of what was known
     // is long gone, too.
     for forgotten in [false, true] {
@@ -1171,7 +1178,8 @@ fn a_full_size_from_another_file_brings_its_picture_along() {
 #[test]
 fn a_look_thats_due_waits_until_somebody_comes_back() {
     let (_folder, _path, mut core) = a_photo_on_disk("Canon");
-    core.details_desk.later = Some((0, core.now + Duration::from_secs(2)));
+    let at = core.now + Duration::from_secs(2);
+    core.details_desk.later.insert(0, at);
     show(&mut core, 1);
     core.details_come_up(1);
     assert_eq!(core.details_wake(), None);
@@ -1183,7 +1191,7 @@ fn a_look_thats_due_waits_until_somebody_comes_back() {
     core.details_come_up(0);
     core.poll_details_probe();
     assert_ne!(core.content_gen, gen);
-    assert!(core.details_desk.later.is_none());
+    assert!(core.details_desk.later.is_empty());
 }
 
 /// Finding 3: nothing in this one says that it's another picture, and only ctime says that it's another file.

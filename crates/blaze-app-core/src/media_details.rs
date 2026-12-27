@@ -223,9 +223,9 @@ pub struct DetailsDesk {
     pub(crate) coming: Option<usize>,
     /// The picture of this item is from an older file than its details.
     pub(crate) outdated: Option<usize>,
-    /// The file of this item was being written when somebody read it. By this time that's over, perhaps, and both the
-    /// picture and its details are read again. If somebody has gone on by then, when they come back.
-    pub(crate) later: Option<(usize, Instant)>,
+    /// The pictures of these items can be from two versions of their file. From this time on both, and their details, are
+    /// read again, as soon as somebody sees them: the file isn't being written any more by then, perhaps.
+    pub(crate) later: std::collections::HashMap<usize, Instant>,
 }
 
 impl DetailsDesk {

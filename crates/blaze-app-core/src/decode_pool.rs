@@ -513,7 +513,7 @@ thread_local! {
 /// Whoever decodes a file has read it, and won't ask its drive for anything else ([`reads_again`]). An error if nobody wants the picture any
 /// more: a slow read is often over long after they've gone on, and then there's nothing to decode.
 pub(crate) fn has_read(cancel: &AtomicBool) -> Result<(), DecodeError> {
-    HAS_READ.with_borrow(|has| has.store(true, Ordering::Relaxed));
+    read_is_over();
     match cancel.load(Ordering::Acquire) {
         true => Err(DecodeError::Corrupt("decode cancelled".into())),
         false => Ok(()),
@@ -1022,6 +1022,11 @@ impl Drop for Counted {
         }
         shared.cv.notify_all();
     }
+}
+
+/// The same, for somebody who goes on in any case.
+pub(crate) fn read_is_over() {
+    HAS_READ.with_borrow(|has| has.store(true, Ordering::Relaxed));
 }
 
 /// It asks a drive for something after all.

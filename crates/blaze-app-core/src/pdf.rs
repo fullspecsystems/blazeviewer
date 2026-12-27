@@ -99,7 +99,10 @@ pub fn pdf_bytes_until(
 /// The document `item` is, or is a page of, to draw from.
 pub(crate) fn document(source: &dyn ItemSource, item: usize) -> Result<Document, DecodeError> {
     match source.decrypted_bytes(item) {
-        Some(bytes) => Document::open(bytes, None).map_err(Into::into),
+        Some(bytes) => {
+            crate::decode_pool::read_is_over();
+            Document::open(bytes, None).map_err(Into::into)
+        }
         None => unlock(source, item, Document::open),
     }
 }
@@ -126,6 +129,7 @@ fn unlock<T>(
 ) -> Result<T, DecodeError> {
     let bytes = pdf_bytes(source, item)
         .map_err(|e| DecodeError::Corrupt(format!("Couldn’t read PDF ({e})")))?;
+    crate::decode_pool::read_is_over();
     let mut opened = open(bytes.clone(), None);
     if matches!(opened, Err(PdfError::Locked)) {
         if let Some(cache) = source.document_passwords().and_then(OnceLock::get) {

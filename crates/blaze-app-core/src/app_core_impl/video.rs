@@ -3709,13 +3709,26 @@ mod tests {
             .any(|(k, v)| k == "Video codec" && v == "HEVC"));
         // It's asked for its tracks once all the same, and keeps what the Mac said until they're there.
         core.source = crate::app_core_impl::test_support::films(3);
-        for asked in [true, false] {
-            core.details_probe = None;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let name = core.source.name(2).to_string();
+        for _ in 0..2 {
             core.ensure_exif_cached(2);
-            assert_eq!(core.details_probe.is_some(), asked);
-            assert!(!core.exif_cache[&2].fields.is_empty());
+            assert!(
+                core.details_probe.take().is_some(),
+                "called off, so once more"
+            );
         }
-        core.details_probe = None;
+        let gen = core.details_gen;
+        let probe = crate::media_details::DetailsProbe::answering(gen, 2, name, rx);
+        core.details_probe = Some(probe);
+        core.ensure_exif_cached(2);
+        tx.send(crate::app_core::ItemDetails::ready(1, vec![]).into())
+            .expect("it's still the same one");
+        core.displayed_item = Some(2);
+        core.poll_details_probe();
+        core.ensure_exif_cached(2);
+        assert!(core.details_probe.is_none(), "it has answered");
+        assert!(!core.exif_cache[&2].fields.is_empty());
         // One for the deck before says nothing about this one (Codex's finding).
         core.exif_cache.clear();
         core.details_gen += 1;

@@ -919,7 +919,7 @@ fn decode_for_purpose(
             crate::video::LibraryItemKind::Image
         ) {
             if let Ok(bytes) = source.bytes(item) {
-                crate::decode_pool::has_read(cancel)?;
+                has_read_photo(source, item, cancel)?;
                 if let Some(img) = blaze_decode::exif_thumbnail(&bytes) {
                     return Ok(img);
                 }
@@ -1217,10 +1217,7 @@ pub fn decode_item_cancellable(
         .bytes_and_revision(item, None)
         .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?;
     let read_ms = t_read.map(|t| t.elapsed());
-    crate::decode_pool::has_read(cancel)?;
-    if is_scad(source.name(item)) {
-        crate::decode_pool::reads_again(); // OpenSCAD reads the files that a design includes
-    }
+    has_read_photo(source, item, cancel)?;
     let t_dec = perf.then(Instant::now);
     let mut img = decode_named_bytes(&item_decode_name(source, item), &bytes, fit, allow_preview)?;
     if let (Some(r), Some(t)) = (read_ms, t_dec) {
@@ -1242,6 +1239,19 @@ pub fn decode_item_cancellable(
         img.facts = Some(facts_of(bytes.len() as u64, &bytes, revision, read));
     }
     Ok(img)
+}
+
+/// See [`crate::decode_pool::has_read`].
+fn has_read_photo(
+    source: &dyn ItemSource,
+    item: usize,
+    cancel: &AtomicBool,
+) -> Result<(), DecodeError> {
+    crate::decode_pool::has_read(cancel)?;
+    if is_scad(source.name(item)) {
+        crate::decode_pool::reads_again(); // OpenSCAD reads the files that a design includes
+    }
+    Ok(())
 }
 
 /// What a photo's file says, to go with its pixels, and which version of the file that was.

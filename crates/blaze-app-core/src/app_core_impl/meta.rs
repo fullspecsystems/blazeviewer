@@ -423,7 +423,9 @@ impl AppCore {
             if !known.brief {
                 return self.look_again(item);
             }
-            self.exif_cache.change(item, |d| d.brief = false);
+            if self.details_probe.as_ref().is_some_and(|p| p.item == item) {
+                return;
+            }
         }
         // Model facts arrived with the still. Never reread a mesh looking for EXIF.
         if self.item_is_model(item) {
@@ -658,7 +660,8 @@ impl AppCore {
         self.details_probe = None;
         self.exif_cache.clear();
         let desk = &mut self.details_desk;
-        (desk.looked, desk.coming, desk.outdated, desk.later) = (None, None, None, None);
+        (desk.looked, desk.coming, desk.outdated) = (None, None, None);
+        desk.later.clear();
     }
 
     /// Let go of what's being read.
@@ -717,15 +720,17 @@ impl AppCore {
         // somebody stays. Whichever is older, both have to come from the one that's there now.
         let mixed = another && here && self.current.is_some() && !self.picture_is_coming(item);
         if another && !here && self.ring.is_tracked(item) {
-            return; // there's a picture of the older one, and what's known stays with it until somebody looks
+            // There's a picture of the older one, and what's known stays with it until somebody comes there.
+            let now = self.right_now();
+            self.details_desk.later.entry(item).or_insert(now);
+            return;
         }
         if let Some((known, new)) = versions.filter(|_| mixed) {
             let older = new.read < known.read;
             if !older && !new.revision.settled() {
                 // It's still being written, and would be taken in again and again. Once that's over, perhaps.
                 let at = self.right_now() + WRITTEN;
-                let later = self.details_desk.later.filter(|&(i, _)| i == item);
-                self.details_desk.later = later.or(Some((item, at)));
+                self.details_desk.later.entry(item).or_insert(at);
                 return;
             }
             self.details_desk.outdated = Some(item);
@@ -763,8 +768,8 @@ impl AppCore {
     /// and the app shouldn't run at full speed for that long.
     pub(super) fn details_wake(&self) -> Option<Instant> {
         let desk = &self.details_desk;
-        let later = desk.later.filter(|&(i, _)| self.displayed_item == Some(i));
-        let later = later.map(|(_, at)| at);
+        let later = self.displayed_item.and_then(|i| desk.later.get(&i));
+        let later = later.map(|&at| at.max(self.now));
         let Some(probe) = self.details_probe.as_ref() else {
             // Whatever they wait for comes in a tick, after this has been looked at.
             let waits = desk.copy.is_some() || desk.outdated.is_some();
@@ -825,10 +830,12 @@ impl AppCore {
         if self.details_desk.coming.is_some() && self.target_caught_up() {
             self.details_desk.coming = None;
         }
-        let due = |&(i, at): &(usize, Instant)| self.now >= at && self.displayed_item == Some(i);
-        if let Some((item, _)) = self.details_desk.later.filter(due) {
-            self.details_desk.later = None;
-            self.details_desk.outdated = Some(item);
+        if let Some(item) = self.displayed_item {
+            let later = &mut self.details_desk.later;
+            if later.get(&item).is_some_and(|&at| self.now >= at) {
+                later.clear();
+                self.details_desk.outdated = Some(item);
+            }
         }
         let outdated = self.details_desk.outdated.take();
         if let Some(item) = outdated.filter(|_| self.displayed_item == outdated) {
@@ -881,6 +888,7 @@ impl AppCore {
                 self.details_desk.looked = looked(true);
                 // Keep the entry (so we don't respawn in a loop) but say so.
                 self.exif_cache.change(item, |d| {
+                    d.brief = false;
                     if d.probe_state == ProbeState::Loading {
                         d.probe_state = ProbeState::Failed;
                     }
@@ -931,6 +939,7 @@ impl AppCore {
         if same || (has_tracks && self.has_its_file_open(item)) {
             let sure = looks || gone;
             self.details_desk.looked = Some(Looked { item, sure, gone });
+            self.exif_cache.change(item, |d| d.brief = false);
             if same && !gone {
                 self.exif_cache.change(item, |d| d.from = details.from);
             }
@@ -966,7 +975,7 @@ impl AppCore {
         self.stop_playback();
         self.target_item = self.playlist.current();
         self.details_desk.coming = Some(item);
-        self.details_desk.later = None;
+        self.details_desk.later.clear();
         self.request_prefetch();
     }
 
