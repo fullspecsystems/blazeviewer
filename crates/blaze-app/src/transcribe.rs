@@ -72,10 +72,14 @@ impl GgmlSpeech {
     }
 }
 
-/// The engine as downloaded components, where there is one: the engine and its graphics-card part, in one folder.
+/// The engine as downloaded components, where there is one: the engine and its graphics-card part, in one folder. With the
+/// files they have by now, which a signed list may have changed.
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn parts() -> Option<[&'static blaze_app_core::components::Component; 2]> {
-    Some([&crate::speech_parts::ENGINE, &crate::speech_parts::GPU])
+    use crate::speech_parts::{ENGINE, GPU};
+    static PARTS: std::sync::LazyLock<Vec<&'static blaze_app_core::components::Component>> =
+        std::sync::LazyLock::new(|| blaze_app_core::components::current(&[&ENGINE, &GPU]));
+    PARTS.as_slice().try_into().ok()
 }
 
 // The engine this app downloads answers the interface it asks for: a new `blaze_speech::INTERFACE` needs a new engine
@@ -100,33 +104,32 @@ fn downloaded() -> Option<PathBuf> {
     engine.set.files.iter().all(sized).then_some(dir)
 }
 
-/// Where the speech engine is: the folder it's downloaded to, `PB_SPEECH_ENGINE` (tests), or beside the program,
+/// Where the speech engine is: the folder it's downloaded to (true), `PB_SPEECH_ENGINE` (tests), or beside the program,
 /// where a development build puts it (and where ARM64 still has it).
-fn engine_dir() -> Option<PathBuf> {
+fn engine_dir() -> Option<(PathBuf, bool)> {
     let local = [
         std::env::var_os("PB_SPEECH_ENGINE").map(PathBuf::from),
         std::env::current_exe()
             .ok()
             .and_then(|e| e.parent().map(Path::to_path_buf)),
     ];
-    downloaded().or_else(|| {
-        local
-            .into_iter()
-            .flatten()
-            .find(|d| blaze_speech::found_in(d))
+    downloaded().map(|dir| (dir, true)).or_else(|| {
+        let mut local = local.into_iter().flatten();
+        let dir = local.find(|d| blaze_speech::found_in(d))?;
+        Some((dir, false))
     })
 }
 
-/// Load the engine, once. Downloaded code is loaded only when every file is the one compiled into this app (its
-/// SHA-256) and every DLL in the folder carries our signature (task #308). A graphics-card part that isn't right is
+/// Load the engine, once. Downloaded code is loaded only when every file is the one this app expects (its SHA-256, compiled
+/// in or from the signed list) and every DLL in the folder carries our signature (task #308). A graphics-card part that isn't right is
 /// deleted rather than loaded (ggml loads every backend in the folder), and the engine runs on the processor: the
 /// list then offers it again. Reads 44 MB, so on the transcription thread, never the UI's.
 fn install() -> Result<(), String> {
     if blaze_speech::installed() {
         return Ok(());
     }
-    let dir = engine_dir().ok_or("the speech engine isn't installed")?;
-    if downloaded().as_deref() == Some(dir.as_path()) {
+    let (dir, downloaded) = engine_dir().ok_or("the speech engine isn't installed")?;
+    if downloaded {
         verified(&dir)?;
     }
     blaze_speech::install_from(&dir).map_err(|e| e.to_string())
@@ -141,11 +144,19 @@ fn verified(dir: &Path) -> Result<(), String> {
         .set
         .check(&root)
         .map_err(|why| format!("the downloaded speech engine isn't right: {why}"))?;
-    let card = dir.join(gpu.set.files[0].path);
-    if card.exists() {
+    let of_the_engine = |path: &str| engine.set.files.iter().any(|f| f.path == path);
+    let card = gpu.set.files.iter().map(|f| f.path);
+    let card: Vec<PathBuf> = card
+        .filter(|f| !of_the_engine(f))
+        .map(|f| dir.join(f))
+        .collect();
+    if card.iter().any(|f| f.exists()) {
         if let Err(why) = gpu.set.check(&root) {
             eprintln!("transcription: the graphics-card part isn't right, so it's deleted: {why}");
-            let _ = std::fs::remove_file(&card);
+            for file in card.iter().filter(|f| f.exists()) {
+                // One that's still there would be loaded, too.
+                std::fs::remove_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            }
         }
     }
     ours(dir)

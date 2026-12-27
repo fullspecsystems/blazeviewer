@@ -1,6 +1,8 @@
 //! **Large parts that are downloaded when somebody wants them** (task #308): models, and code that few people need.
-//! They keep themselves up to date. There's no list on a server: what a component consists of is compiled into the
-//! app, with sizes and checksums, so each Blaze knows by itself what fits it.
+//! They keep themselves up to date. What a component consists of is compiled into the app, with sizes and checksums, so
+//! each Blaze knows by itself what fits it. A newer list that we have signed can take its place
+//! ([`parts_list`](crate::parts_list)). It's asked for once a day, and only while there's a component. It counts from
+//! the next start on, so nothing changes under a feature that's using one.
 //!
 //! What somebody asked for is in a small record beside the components (`installed.json`). Once after every start it's
 //! compared with what's compiled in. What another version of Blaze left there is replaced right away, without asking
@@ -11,15 +13,18 @@
 //! them. Code is checked again before each load ([`ModelSet::check`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::File;
 use std::path::{Component as Step, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use crate::model_files::{new, part, Fetch, ModelSet};
+use crate::model_files::{hex, new, part, read_up_to, small, Fetch, ModelSet};
+use crate::parts_list::{self, List};
 
 /// The first pictures go before it.
 const AFTER_START: Duration = Duration::from_secs(3);
@@ -31,6 +36,9 @@ pub(crate) const SAID: Duration = Duration::from_secs(12);
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 /// So many times twice as long: more than five hours.
 const LONGEST: u32 = 6;
+/// The list is asked for this long after the start, and then once a day.
+const LIST_AFTER: Duration = Duration::from_secs(30);
+const LIST_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Where a component goes, and how it's treated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,8 +46,9 @@ pub enum Kind {
     /// Models. In [`models_dir`](crate::models_dir).
     Data,
     /// A library that's loaded, in [`components_dir`](crate::components_dir). Its folder has its version in the name, since
-    /// one that's in use can't be replaced everywhere.
-    Code,
+    /// one that's in use can't be replaced everywhere. With the number of the interface that the app asks it for: another
+    /// version with the same number works with this Blaze, too.
+    Code(u32),
 }
 
 #[derive(Debug)]
@@ -52,11 +61,22 @@ pub struct Component {
     pub needs: &'static [&'static str],
 }
 
+/// What these consist of by now, for whoever has the compiled-in ones at hand. The same answer until Blaze ends, and
+/// everybody gets the same one, whoever asks first. Give all that share a folder together.
+pub fn current(known: &[&'static Component]) -> Vec<&'static Component> {
+    let listed = || {
+        let (lists, roots) = (Lists::ours()?, Roots::own()?);
+        let (list, _) = lists.at_start(&roots)?;
+        Some(list.applied(known))
+    };
+    listed().unwrap_or_else(|| known.to_vec())
+}
+
 impl Component {
     fn root(&self) -> &'static str {
         match self.kind {
             Kind::Data => "models",
-            Kind::Code => "components",
+            Kind::Code(_) => "components",
         }
     }
 
@@ -78,6 +98,12 @@ pub struct Roots {
     pub components: PathBuf,
 }
 
+impl Kind {
+    pub fn is_code(self) -> bool {
+        matches!(self, Kind::Code(_))
+    }
+}
+
 impl Roots {
     /// This user's.
     pub fn own() -> Option<Roots> {
@@ -87,10 +113,24 @@ impl Roots {
         })
     }
 
+    /// The record of what's there.
+    fn record(&self) -> PathBuf {
+        self.components.join("installed.json")
+    }
+
+    /// The signed list, as it came.
+    fn list(&self) -> PathBuf {
+        self.components.join("parts.txt")
+    }
+
+    fn read(&self) -> Option<Record> {
+        serde_json::from_slice(&std::fs::read(self.record()).ok()?).ok()
+    }
+
     fn of(&self, kind: Kind) -> &Path {
         match kind {
             Kind::Data => &self.models,
-            Kind::Code => &self.components,
+            Kind::Code(_) => &self.components,
         }
     }
 
@@ -149,9 +189,36 @@ struct Record {
     components: BTreeMap<String, Entry>,
     /// Files nobody needs that couldn't be deleted yet.
     left: BTreeSet<String>,
+    /// The newest signed list there has been. An older one doesn't count any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list: Option<Newest>,
+    /// The day our server was last asked for one, in days since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asked_on: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Newest {
+    number: u64,
+    /// Its checksum: there's only one list with that number.
+    sha256: String,
+}
+
+impl Newest {
+    /// Whether a list may take the place of what there has been: a newer one, or the same again.
+    fn gives_way_to(&self, new: &Newest) -> bool {
+        new.number > self.number || new == self
+    }
 }
 
 impl Record {
+    /// It has seen this list.
+    fn saw(&mut self, new: &Newest) {
+        if self.list.as_ref().is_none_or(|n| n.number < new.number) {
+            self.list = Some(new.clone());
+        }
+    }
+
     /// Delete what an entry had, except for what another one has too.
     fn drop_files(&mut self, files: BTreeSet<String>, roots: &Roots) {
         let used = |f: &String| self.components.values().any(|e| e.files.contains(f));
@@ -176,21 +243,38 @@ struct Shelf {
 }
 
 impl Shelf {
-    fn file(&self) -> PathBuf {
-        self.roots.components.join("installed.json")
-    }
-
     fn record(&self) -> MutexGuard<'_, Record> {
         self.record.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Keep other copies of Blaze from changing anything until this is dropped. For a moment only, so one that doesn't let go
+    /// isn't waited for: `Err`. Some disks know nothing of locks, and then it's as if there were no other Blaze.
+    fn alone(&self) -> Result<Option<File>, String> {
+        let lock = self.roots.components.join("lock");
+        let mut options = File::options();
+        let file = options.create(true).truncate(false).write(true).open(lock);
+        let Ok(file) = file else {
+            return Ok(None); // there's no folder yet, so nothing to keep from others either
+        };
+        for _ in 0..20 {
+            if !matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+                return Ok(Some(file));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err("another Blaze doesn't let go of it".into())
     }
 
     /// Another Blaze may have changed it meanwhile, so it's read again first.
     fn change(&self, change: impl FnOnce(&mut Record)) -> std::io::Result<()> {
         let _disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
-        let file = self.file();
+        let _alone = self.alone();
+        self.change_alone(change)
+    }
+
+    fn change_alone(&self, change: impl FnOnce(&mut Record)) -> std::io::Result<()> {
         // One that can't be read is made anew: what's there is found again.
-        let old = std::fs::read(&file).ok();
-        let old = old.and_then(|b| serde_json::from_slice::<Record>(&b).ok());
+        let old = self.roots.read();
         let mut record = old.clone().unwrap_or_default();
         change(&mut record);
         let changed = old.as_ref() != Some(&record);
@@ -199,10 +283,126 @@ impl Shelf {
         if !changed || (old.is_none() && empty) {
             return Ok(());
         }
+        self.write(&self.roots.record(), &serde_json::to_vec_pretty(&record)?)
+    }
+
+    fn write(&self, file: &Path, what: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.roots.components)?;
-        let new = file.with_extension("json.new");
-        std::fs::write(&new, serde_json::to_vec_pretty(&record)?)?;
-        std::fs::rename(&new, &file)
+        let new = new(file);
+        std::fs::write(&new, what)?;
+        std::fs::rename(&new, file)
+    }
+}
+
+/// Where signed lists come from, and whose they have to be.
+#[derive(Clone)]
+struct Lists {
+    address: String,
+    key: [u8; 32],
+    /// The number of what's compiled in.
+    built_in: u64,
+    today: fn() -> u64,
+    /// The one that counts until Blaze ends, once somebody has asked.
+    at_start: Arc<OnceLock<Option<(List, Newest)>>>,
+}
+
+impl Lists {
+    /// Ours, once there's a key.
+    fn ours() -> Option<Lists> {
+        use crate::parts_list::{ADDRESS, BUILT_IN, KEY};
+        static OURS: LazyLock<Option<Lists>> = LazyLock::new(|| {
+            KEY.map(|key| Lists {
+                address: ADDRESS.into(),
+                key,
+                built_in: BUILT_IN,
+                today: || {
+                    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+                    since.map_or(0, |s| s.as_secs() / (24 * 60 * 60))
+                },
+                at_start: Arc::default(),
+            })
+        });
+        OURS.clone()
+    }
+
+    /// What's in a file from the server or from the disk, if it's right.
+    fn open(&self, file: &[u8]) -> Result<(List, Newest), String> {
+        let list = parts_list::open(file, &self.key)?;
+        let newest = Newest {
+            number: list.number,
+            sha256: hex(Sha256::new_with_prefix(file)),
+        };
+        Ok((list, newest))
+    }
+
+    /// The one that was kept, if it still counts. It's checked again, since anything may have happened to the file.
+    fn kept(&self, roots: &Roots) -> Option<(List, Newest)> {
+        // The record first, since it's written last. So another Blaze that's at it can't make this list look old.
+        let last = roots.read().and_then(|r| r.list);
+        let file = read_up_to(File::open(roots.list()).ok()?, parts_list::MOST).ok()??;
+        match self.open(&file) {
+            Ok((list, new)) => {
+                let counts = last.is_none_or(|l| l.gives_way_to(&new));
+                (new.number > self.built_in && counts).then_some((list, new))
+            }
+            Err(why) => {
+                eprintln!("components: the list that was kept doesn't count: {why}");
+                None
+            }
+        }
+    }
+
+    fn at_start(&self, roots: &Roots) -> Option<&(List, Newest)> {
+        self.at_start.get_or_init(|| self.kept(roots)).as_ref()
+    }
+
+    /// Get the newest one, and keep it when it's right and newer. `Ok(false)`: there's nothing new.
+    fn ask(&self, shelf: &Shelf, stop: &Arc<AtomicBool>) -> Result<bool, String> {
+        // Another Blaze may have asked today, or have removed the last component.
+        let today = (self.today)();
+        let record = shelf.roots.read().unwrap_or_default();
+        if record.components.is_empty() || record.asked_on == Some(today) {
+            return Ok(false);
+        }
+        let file = small(&self.address, parts_list::MOST, stop)?;
+        let _ = shelf.change(|r| r.asked_on = Some(today));
+        let Some(file) = file else {
+            return Ok(false);
+        };
+        let (_, new) = self.open(&file)?;
+        if new.number <= self.built_in {
+            return Ok(false);
+        }
+        let unsaved = |e: std::io::Error| format!("it can't be saved: {e}");
+        // Nobody else changes anything between looking and writing. If Blaze ends between the two files, the list itself
+        // still says how new it is.
+        let _disk = shelf.disk.lock().unwrap_or_else(|e| e.into_inner());
+        let _alone = shelf.alone()?;
+        let kept = self.kept(&shelf.roots).map(|(_, kept)| kept);
+        let seen = shelf.roots.read().and_then(|r| r.list);
+        for last in seen.iter().chain(&kept) {
+            if !last.gives_way_to(&new) {
+                return Err(format!("{} came after {}", new.number, last.number));
+            }
+        }
+        let is_new = kept.as_ref() != Some(&new);
+        if is_new {
+            shelf.write(&shelf.roots.list(), &file).map_err(unsaved)?;
+        }
+        shelf.change_alone(|r| r.saw(&new)).map_err(unsaved)?;
+        Ok(is_new)
+    }
+}
+
+/// A question for the list, on a thread of its own.
+struct Asking {
+    answer: Receiver<Result<bool, String>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -213,6 +413,13 @@ struct Known {
 }
 
 impl Known {
+    fn new(component: &'static Component) -> Known {
+        Known {
+            component,
+            print: component.set.print(),
+        }
+    }
+
     fn entry(&self, asked: bool, done: bool) -> Entry {
         Entry {
             print: self.print.clone(),
@@ -262,8 +469,13 @@ pub struct Components {
     shelf: Option<Arc<Shelf>>,
     /// When the record is compared with what's compiled in.
     look_at: Option<Instant>,
-    looking: Option<Receiver<Vec<&'static str>>>,
+    looking: Option<Receiver<Looked>>,
     looked: bool,
+    lists: Option<Lists>,
+    /// Somebody doesn't want Blaze to look for updates.
+    no_lists: bool,
+    ask_at: Option<Instant>,
+    asking: Option<Asking>,
     fetches: BTreeMap<&'static str, Fetch>,
     trouble: HashMap<&'static str, Trouble>,
     /// These couldn't be loaded, and every file was looked at again.
@@ -273,18 +485,15 @@ pub struct Components {
 
 impl Components {
     pub fn new(known: Vec<&'static Component>, roots: Roots) -> Components {
-        let with_print = |component: &'static Component| Known {
-            component,
-            print: component.set.print(),
-        };
         let shelf = Shelf {
             roots,
             disk: Mutex::default(),
             record: Mutex::default(),
         };
         Components {
-            known: Arc::new(known.into_iter().map(with_print).collect()),
+            known: Arc::new(known.into_iter().map(Known::new).collect()),
             shelf: Some(Arc::new(shelf)),
+            lists: Lists::ours(),
             ..Components::default()
         }
     }
@@ -396,7 +605,8 @@ impl Components {
         self.look_now(now);
         let rests = |c: &'static Component| {
             let trouble = self.trouble.get(c.id);
-            trouble.is_some_and(|t| now < t.at + AGAIN)
+            // All of a damaged one would be downloaded each time.
+            trouble.is_some_and(|t| !t.passes || now < t.at + AGAIN)
         };
         if self.state(id) == State::Waiting && !self.with_needs(id).into_iter().any(rests) {
             self.get(id, now);
@@ -478,9 +688,15 @@ impl Components {
             let id = component.id;
             let unsaved = |e: std::io::Error| format!("The download can't be saved: {e}");
             shelf
-                .change(|r| match r.components.get(id) {
-                    // Until the new one is there, the record has the old one with its files.
-                    Some(old) if old.done => {}
+                .change(|r| match r.components.get_mut(id) {
+                    // Until the new one is there, the record has the old one with its files. If files of the new one take
+                    // their places, it isn't quite the old one any more, whatever comes of this.
+                    Some(old) if old.done => {
+                        let in_place = !old.files.is_disjoint(&begun.files);
+                        if in_place && old.print != begun.print {
+                            old.print.clear();
+                        }
+                    }
                     _ if stop.load(Ordering::Relaxed) => {}
                     old => {
                         let asked = asked || old.is_some_and(|e| e.asked);
@@ -493,6 +709,8 @@ impl Components {
                 .change(|r| {
                     let old = r.components.remove(id);
                     let asked = asked || old.as_ref().is_some_and(|e| e.asked);
+                    // It may have been removed while it was in use, and be back now.
+                    r.left.retain(|file| !done.files.contains(file));
                     r.components.insert(id.into(), Entry { asked, ..done });
                     if let Some(old) = old {
                         r.drop_files(old.files, &shelf.roots);
@@ -515,18 +733,22 @@ impl Components {
             return;
         }
         // One that's on its way does the same.
-        let stale = match self.looking.take().map(|l| l.recv()) {
-            Some(Ok(stale)) => stale,
+        let looked = match self.looking.take().map(|l| l.recv()) {
+            Some(Ok(looked)) => looked,
             _ => match &self.shelf {
-                Some(shelf) => look(&self.known, shelf),
+                Some(shelf) => look(&self.known, shelf, self.lists.as_ref()),
                 None => return,
             },
         };
-        self.update(stale, now);
+        self.update(looked, now);
     }
 
-    fn update(&mut self, stale: Vec<&'static str>, now: Instant) {
+    fn update(&mut self, Looked { listed, stale }: Looked, now: Instant) {
         (self.looked, self.looking) = (true, None);
+        self.ask_at = Some(now + LIST_AFTER);
+        if let Some(listed) = listed {
+            self.known = listed;
+        }
         self.version += 1;
         for id in stale {
             if let Some(component) = self.known(id).map(|k| k.component) {
@@ -548,12 +770,13 @@ impl Components {
             if self.looking.is_none() {
                 let (send, answer) = std::sync::mpsc::channel();
                 let (known, shelf) = (Arc::clone(&self.known), self.shelf.clone()?);
+                let lists = self.lists.clone();
                 let there = std::thread::Builder::new().name("blaze-components".into());
-                let there = there.spawn(move || send.send(look(&known, &shelf)));
+                let there = there.spawn(move || send.send(look(&known, &shelf, lists.as_ref())));
                 self.looking = there.is_ok().then_some(answer);
             }
             match self.looking.as_ref().map(|l| l.try_recv()) {
-                Some(Ok(stale)) => self.update(stale, now),
+                Some(Ok(looked)) => self.update(looked, now),
                 _ => return Some(now + LOOK),
             }
         }
@@ -604,7 +827,46 @@ impl Components {
         let said = self.trouble.values().filter(|t| !t.old);
         let said = said.map(|t| t.at + SAID).min();
         let busy = (!self.fetches.is_empty()).then(|| now + LOOK);
-        [busy, said, again].into_iter().flatten().min()
+        let list = self.ask_for_a_list(now);
+        [busy, said, again, list].into_iter().flatten().min()
+    }
+
+    /// Whether Blaze may look for a newer list by itself, as it does for a newer Blaze.
+    pub fn may_look_for_updates(&mut self, may: bool) {
+        self.no_lists = !may;
+        if !may {
+            self.asking = None;
+        }
+    }
+
+    /// Nobody waits for it, and nobody is told: what's there goes on working. Returns when to look again.
+    fn ask_for_a_list(&mut self, now: Instant) -> Option<Instant> {
+        let lists = self.lists.as_ref().filter(|_| !self.no_lists)?;
+        let shelf = self.shelf.as_ref()?;
+        if let Some(asking) = &self.asking {
+            match asking.answer.try_recv() {
+                Err(TryRecvError::Empty) => return Some(now + LOOK),
+                Ok(Ok(true)) => eprintln!("components: there's a newer list, for the next start"),
+                Ok(Err(why)) => eprintln!("components: no list: {why}"),
+                Ok(Ok(false)) | Err(TryRecvError::Disconnected) => {}
+            }
+            self.asking = None;
+        }
+        if shelf.record().components.is_empty() {
+            return None; // whoever has none isn't asked about
+        }
+        let at = *self.ask_at.get_or_insert(now + LIST_AFTER);
+        if now < at {
+            return Some(at);
+        }
+        self.ask_at = Some(now + LIST_EVERY);
+        let (tell, answer) = std::sync::mpsc::channel();
+        let stop = Arc::<AtomicBool>::default();
+        let (lists, shelf, stopped) = (lists.clone(), Arc::clone(shelf), Arc::clone(&stop));
+        let there = std::thread::Builder::new().name("blaze-parts-list".into());
+        let begun = there.spawn(move || tell.send(lists.ask(&shelf, &stopped)));
+        self.asking = begun.is_ok().then_some(Asking { answer, stop });
+        Some(now + LOOK)
     }
 }
 
@@ -643,13 +905,40 @@ fn sweep(known: &[Known], record: &mut Record, roots: &Roots) {
     }
 }
 
-/// Compare what's there with what's compiled in, and tidy up. Returns what has to be downloaded.
-fn look(known: &[Known], shelf: &Shelf) -> Vec<&'static str> {
+/// What there is.
+struct Looked {
+    /// A signed list says what components consist of, and not what's compiled in.
+    listed: Option<Arc<Vec<Known>>>,
+    /// What has to be downloaded.
+    stale: Vec<&'static str>,
+}
+
+fn look(known: &[Known], shelf: &Shelf, lists: Option<&Lists>) -> Looked {
+    let list = lists.and_then(|l| l.at_start(&shelf.roots));
+    let listed = list.map(|(list, newest)| {
+        // Blaze may have ended before that was written.
+        let _ = shelf.change(|r| r.saw(newest));
+        let compiled: Vec<_> = known.iter().map(|k| k.component).collect();
+        let now = list.applied(&compiled).into_iter();
+        Arc::new(now.map(Known::new).collect::<Vec<_>>())
+    });
+    let stale = compare(listed.as_ref().map_or(known, |l| l), shelf);
+    Looked { listed, stale }
+}
+
+/// Compare what's there with what it should be, and tidy up. Returns what has to be downloaded.
+fn compare(known: &[Known], shelf: &Shelf) -> Vec<&'static str> {
     let mut stale = Vec::new();
     let roots = &shelf.roots;
     let there = |file: &String| roots.path(file).is_some_and(|p| p.is_file());
     let looked = shelf.change(|record| {
-        record.left.retain(|file| !roots.delete(file));
+        // What nobody needs goes now. One that a component has again isn't left over any more.
+        let ids = known.iter().map(|k| k.component);
+        let ours = ids.filter(|c| record.components.contains_key(c.id));
+        let ours: BTreeSet<String> = ours.flat_map(|c| c.files()).collect();
+        record
+            .left
+            .retain(|file| !ours.contains(file) && !roots.delete(file));
         for k in known {
             let id = k.component.id;
             let here = k.component.set.is_here(roots.of(k.component.kind));
@@ -748,7 +1037,12 @@ pub(crate) mod tests {
 
         /// Blaze has started, with these compiled in, and has looked.
         fn start(&self, known: &[&'static Component]) -> Components {
+            self.start_with(known, None)
+        }
+
+        fn start_with(&self, known: &[&'static Component], lists: Option<Lists>) -> Components {
             let mut c = Components::new(known.to_vec(), roots(&self.0));
+            c.lists = lists;
             let now = Instant::now();
             let first = c.tick(now).expect("it looks later");
             assert_eq!(first, now + AFTER_START);
@@ -861,7 +1155,7 @@ pub(crate) mod tests {
         };
         let record = Record {
             components: [("voices".to_string(), entry)].into(),
-            left: BTreeSet::new(),
+            ..Record::default()
         };
         fs::create_dir_all(room.0.join("components")).unwrap();
         let json = serde_json::to_vec(&record).unwrap();
@@ -1011,8 +1305,13 @@ pub(crate) mod tests {
             };
             &*Box::leak(Box::new(own))
         };
-        let engine = component("engine", Kind::Code, part("engine-1", &["a.dll"]), &[]);
-        let card = component("card", Kind::Code, part("card-1", &["b.dll"]), &["engine"]);
+        let engine = component("engine", Kind::Code(1), part("engine-1", &["a.dll"]), &[]);
+        let card = component(
+            "card",
+            Kind::Code(1),
+            part("card-1", &["b.dll"]),
+            &["engine"],
+        );
         let small = component("small", Kind::Data, part("", &["small.bin"]), &["engine"]);
         let large = component("large", Kind::Data, part("", &["big.bin"]), &["card"]);
         let known = [large, small, card, engine];
@@ -1084,7 +1383,12 @@ pub(crate) mod tests {
             };
             &*Box::leak(Box::new(set))
         };
-        let engine = component("engine", Kind::Code, part(slow, "engine-1", "a.dll"), &[]);
+        let engine = component(
+            "engine",
+            Kind::Code(1),
+            part(slow, "engine-1", "a.dll"),
+            &[],
+        );
         let one = component("one", Kind::Data, part(slow, "", "one.bin"), &["engine"]);
         let two = component("two", Kind::Data, part(address, "", "two.bin"), &["engine"]);
         for remove in [false, true] {
@@ -1181,5 +1485,417 @@ pub(crate) mod tests {
             roots.path("models/a/b"),
             Some(roots.models.join("a").join("b"))
         );
+    }
+
+    // The signed list (components-plan.md §4a).
+
+    use crate::parts_list::tests::{file as signed, key, part as listed};
+    use std::io::{BufRead, BufReader, Write};
+
+    /// A server with a list that can be changed, and how often somebody asked.
+    #[derive(Clone)]
+    struct Lister {
+        address: String,
+        file: Arc<Mutex<Vec<u8>>>,
+        asked: Arc<Mutex<u32>>,
+    }
+
+    impl Lister {
+        fn new() -> Lister {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let lister = Lister {
+                address: format!("http://{}/parts.txt", listener.local_addr().unwrap()),
+                file: Arc::default(),
+                asked: Arc::default(),
+            };
+            let it = lister.clone();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().map_while(Result::ok) {
+                    let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                    let _ = lines
+                        .map_while(Result::ok)
+                        .take_while(|l| !l.is_empty())
+                        .count();
+                    *it.asked.lock().unwrap() += 1;
+                    let file = it.file.lock().unwrap().clone();
+                    let long = file.len();
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {long}\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(&[head.as_bytes(), &file].concat());
+                }
+            });
+            lister
+        }
+
+        fn has(&self, number: u64, parts: Vec<parts_list::Part>) {
+            *self.file.lock().unwrap() = signed(&List { number, parts });
+        }
+
+        /// As it's compiled in, with that number.
+        fn lists(&self, built_in: u64) -> Option<Lists> {
+            static DAY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            Some(Lists {
+                address: self.address.clone(),
+                key: key(),
+                built_in,
+                today: || DAY.fetch_add(1, Ordering::Relaxed), // a day goes by each time
+                at_start: Arc::default(),
+            })
+        }
+
+        fn asked(&self) -> u32 {
+            *self.asked.lock().unwrap()
+        }
+
+        /// It's time to ask again, until there's an answer. Returns how long until the next time.
+        fn answers(&self, c: &mut Components) -> Option<Duration> {
+            let later = Instant::now() + LIST_AFTER * 2;
+            let before = self.asked();
+            c.ask_at = c.ask_at.map(|at| at.min(later));
+            c.tick(later);
+            until_answered(c, later);
+            assert_eq!(self.asked(), before + 1);
+            c.tick(later).map(|at| at - later)
+        }
+    }
+
+    fn until_answered(c: &mut Components, later: Instant) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while c.asking.is_some() {
+            assert!(Instant::now() < end, "it never answered");
+            std::thread::sleep(Duration::from_millis(1));
+            c.tick(later);
+        }
+    }
+
+    /// A model's file as the test server has it, for a list.
+    fn as_listed(set: &ModelSet, id: &str) -> parts_list::Part {
+        let mut part = listed(id, set.folder, set.address, &[]);
+        let file = |f: &crate::model_files::ModelFile| parts_list::PartFile {
+            path: f.path.into(),
+            size: f.size,
+            sha256: f.sha256.into(),
+            packed: None,
+        };
+        part.files = set.files.iter().map(file).collect();
+        part
+    }
+
+    /// Where a model was is nobody any more. The list says where it is now, and an installed Blaze finds it.
+    #[test]
+    fn a_list_helps_an_installed_blaze() {
+        let (room, lister) = (Room::new("moved"), Lister::new());
+        let (gone, (here, log)) = (server(Does::Status(404)).0, server(Does::Well));
+        let known = [
+            component("moved-1", Kind::Data, set(gone, &["a.bin"]), &[]),
+            component("moved-2", Kind::Data, set(here, &["b.bin"]), &[]),
+        ];
+        lister.has(2, vec![as_listed(set(here, &["a.bin"]), "moved-1")]);
+        let mut c = room.start_with(&known, lister.lists(1));
+        c.get("moved-1", Instant::now());
+        wait(&mut c);
+        assert_eq!(c.state("moved-1"), State::Waiting);
+        // Something else is there, so the list is asked for.
+        c.get("moved-2", Instant::now());
+        wait(&mut c);
+        lister.answers(&mut c);
+        c.get("moved-1", Instant::now());
+        wait(&mut c);
+        assert_ne!(c.state("moved-1"), State::Ready, "from the next start on");
+        let mut c = room.start_with(&known, lister.lists(1));
+        c.get("moved-1", Instant::now());
+        wait(&mut c);
+        assert_eq!(c.state("moved-1"), State::Ready);
+        assert_eq!((asked(&log), lister.asked()), (2, 1));
+    }
+
+    /// The speech engine is repaired between two releases. Not on Linux, where code only comes with a new Blaze.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_repaired_engine_comes_by_itself_and_goes_again() {
+        let (room, lister, (address, _)) = (Room::new("list"), Lister::new(), server(Does::Well));
+        let folder = |folder: &'static str, file: &'static str| {
+            let ModelSet { address, files, .. } = *set(address, &[file]);
+            ModelSet {
+                folder,
+                address,
+                files,
+            }
+        };
+        let old: &'static ModelSet = Box::leak(Box::new(folder("engine-1", "a.dll")));
+        let known = [component("listed-engine", Kind::Code(3), old, &[])];
+        let repaired = |interface| {
+            let mut part = as_listed(set(address, &["engine-2/b.dll"]), "listed-engine");
+            part.files[0].path = "b.dll".into();
+            part.folder = "engine-2".into();
+            part.address += "/engine-2";
+            part.platform = parts_list::platform();
+            part.interface = Some(interface);
+            part
+        };
+        let start = |built_in| {
+            let mut c = room.start_with(&known, lister.lists(built_in));
+            wait(&mut c);
+            c
+        };
+        let dir = |name: &str| Some(room.0.join("components").join(name));
+        let mut c = start(1);
+        c.get("listed-engine", Instant::now());
+        wait(&mut c);
+        // For another Blaze.
+        lister.has(4, vec![repaired(2)]);
+        lister.answers(&mut c);
+        assert_eq!(start(1).dir("listed-engine"), dir("engine-1"));
+        // For this one. It may be in use, so it stays until the next start.
+        lister.has(5, vec![repaired(3)]);
+        lister.answers(&mut c);
+        assert_eq!(c.dir("listed-engine"), dir("engine-1"));
+        assert_eq!(c.state("listed-engine"), State::Ready);
+        let mut c = start(1);
+        assert_eq!(c.state("listed-engine"), State::Ready);
+        assert_eq!(c.dir("listed-engine"), dir("engine-2"));
+        assert!(room.has("components/engine-2/b.dll") && !room.has("components/engine-1/a.dll"));
+        // Somebody hands out the list from before, with our signature.
+        lister.has(4, vec![]);
+        lister.answers(&mut c);
+        assert_eq!(room.record().list.unwrap().number, 5);
+        assert_eq!(start(1).dir("listed-engine"), dir("engine-2"));
+        // A Blaze that's newer than the list.
+        assert_eq!(start(5).dir("listed-engine"), dir("engine-1"));
+        // The repair was worse. A newer list takes it back.
+        let mut c = start(1);
+        assert_eq!(c.dir("listed-engine"), dir("engine-2"));
+        lister.has(6, vec![]);
+        lister.answers(&mut c);
+        let c = start(1);
+        assert_eq!(c.dir("listed-engine"), dir("engine-1"));
+        assert_eq!(c.state("listed-engine"), State::Ready);
+        assert!(!room.has("components/engine-2/b.dll"));
+    }
+
+    #[test]
+    fn a_list_that_isnt_right_changes_nothing() {
+        let (room, lister, (here, _)) = (Room::new("wrong"), Lister::new(), server(Does::Well));
+        let known = [component("kept", Kind::Data, set(here, &["a.bin"]), &[])];
+        let away = as_listed(set(server(Does::Well).0, &["a.bin"]), "kept");
+        let mut c = room.start_with(&known, lister.lists(1));
+        c.get("kept", Instant::now());
+        wait(&mut c);
+        // Nothing there yet, and then somebody else's.
+        lister.answers(&mut c);
+        lister.has(7, vec![away]);
+        lister.file.lock().unwrap()[3] ^= 1;
+        lister.answers(&mut c);
+        assert!(!room.has("components/parts.txt"));
+        lister.file.lock().unwrap()[3] ^= 1;
+        lister.answers(&mut c);
+        assert!(room.has("components/parts.txt"));
+        // It's changed on the disk afterwards.
+        let kept = room.0.join("components/parts.txt");
+        let mut bytes = fs::read(&kept).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&kept, &bytes).unwrap();
+        let mut c = room.start_with(&known, lister.lists(1));
+        let place = |c: &Components| c.known("kept").unwrap().component.set.address;
+        assert_eq!(place(&c), here);
+        assert_eq!(c.state("kept"), State::Ready);
+        // The same one comes again, since what's there doesn't count.
+        lister.answers(&mut c);
+        assert_ne!(place(&room.start_with(&known, lister.lists(1))), here);
+    }
+
+    #[test]
+    fn a_list_is_asked_for_once_a_day_and_only_for_somebody_with_a_component() {
+        let (room, lister, (here, _)) = (Room::new("daily"), Lister::new(), server(Does::Well));
+        let known = [component("daily", Kind::Data, set(here, &["a.bin"]), &[])];
+        let mut c = room.start_with(&known, lister.lists(1));
+        let later = Instant::now() + LIST_AFTER * 2;
+        assert_eq!(c.tick(later), None, "it sleeps");
+        c.get("daily", Instant::now());
+        wait(&mut c);
+        // Whoever doesn't want updates isn't asked about either.
+        c.may_look_for_updates(false);
+        assert_eq!(c.tick(later), None);
+        c.may_look_for_updates(true);
+        lister.has(1, vec![]);
+        assert_eq!(lister.answers(&mut c), Some(LIST_EVERY));
+        assert!(!room.has("components/parts.txt"), "it says nothing new");
+        // Blaze is opened many times on one day.
+        for _ in 0..3 {
+            let mut lists = lister.lists(1).unwrap();
+            lists.today = || 7_000_000;
+            let mut c = room.start_with(&known, Some(lists));
+            c.tick(later);
+            until_answered(&mut c, later);
+        }
+        assert_eq!(lister.asked(), 2);
+        // Another Blaze has removed the last component meanwhile.
+        room.start(&known).remove("daily", Instant::now());
+        c.ask_at = Some(later);
+        c.tick(later);
+        until_answered(&mut c, later);
+        assert_eq!(lister.asked(), 2);
+        c.look_now(later);
+        // Without a key nobody asks.
+        let mut c = room.start(&known);
+        c.get("daily", Instant::now());
+        wait(&mut c);
+        assert_eq!((c.tick(later), lister.asked()), (None, 2));
+        assert_eq!(Lists::ours().is_some(), parts_list::KEY.is_some());
+    }
+
+    /// Somebody hands out lists that were right once, and tries every moment for it.
+    #[test]
+    fn an_older_list_never_comes_back() {
+        let (room, lister, (here, _)) = (Room::new("older"), Lister::new(), server(Does::Well));
+        let known = [component("older", Kind::Data, set(here, &["a.bin"]), &[])];
+        let mut c = room.start_with(&known, lister.lists(1));
+        c.get("older", Instant::now());
+        wait(&mut c);
+        lister.has(5, vec![]);
+        lister.answers(&mut c);
+        let kept = || {
+            let lists = lister.lists(1).unwrap();
+            lists.kept(&roots(&room.0)).map(|(l, _)| l.number)
+        };
+        // Two at once. The second one only knows of the fifth.
+        let mut other = room.start_with(&known, lister.lists(1));
+        lister.has(9, vec![]);
+        lister.answers(&mut c);
+        lister.has(6, vec![]);
+        lister.answers(&mut other);
+        assert_eq!(kept(), Some(9));
+        // Blaze ended after it wrote the list, and before it wrote that down.
+        let record = room.0.join("components/installed.json");
+        let mut before = room.record();
+        before.list.as_mut().unwrap().number = 5;
+        fs::write(&record, serde_json::to_vec(&before).unwrap()).unwrap();
+        lister.answers(&mut other);
+        assert_eq!(kept(), Some(9));
+        fs::write(&record, serde_json::to_vec(&before).unwrap()).unwrap();
+        let mut c = room.start_with(&known, lister.lists(1));
+        assert_eq!(room.record().list.unwrap().number, 9);
+        // The file is gone, and only the record knows.
+        fs::remove_file(room.0.join("components/parts.txt")).unwrap();
+        lister.answers(&mut c);
+        assert!(!room.has("components/parts.txt"));
+        // Another list with the same number, which we should never have signed.
+        lister.has(9, vec![listed("no", "a", "b", &["c"])]);
+        lister.answers(&mut c);
+        assert_eq!(kept(), None);
+        lister.has(9, vec![]);
+        lister.answers(&mut c);
+        assert_eq!(kept(), Some(9));
+    }
+
+    /// Between looking and writing, another Blaze might put a newer one there.
+    #[test]
+    fn nobody_writes_a_list_while_another_blaze_is_at_it() {
+        let (room, lister, (here, _)) = (Room::new("at-it"), Lister::new(), server(Does::Well));
+        let known = [component("at-it", Kind::Data, set(here, &["a.bin"]), &[])];
+        let mut c = room.start_with(&known, lister.lists(1));
+        c.get("at-it", Instant::now());
+        wait(&mut c);
+        lister.has(5, vec![]);
+        let other = File::create(room.0.join("components/lock")).unwrap();
+        other.lock().unwrap();
+        lister.answers(&mut c);
+        assert!(!room.has("components/parts.txt"));
+        drop(other);
+        lister.answers(&mut c);
+        assert!(room.has("components/parts.txt"));
+    }
+
+    /// The transcription may want the engine before anybody has looked, and a list may come while Blaze runs.
+    #[test]
+    fn everybody_gets_the_same_list_until_blaze_ends() {
+        let (room, lister, (here, _)) = (Room::new("same-one"), Lister::new(), server(Does::Well));
+        let known = [component("one", Kind::Data, set(here, &["a.bin"]), &[])];
+        let lists = lister.lists(1).unwrap();
+        let mut c = room.start_with(&known, Some(lists.clone()));
+        c.get("one", Instant::now());
+        wait(&mut c);
+        lister.has(3, vec![]);
+        lister.answers(&mut c);
+        let place = roots(&room.0);
+        assert_eq!(lists.at_start(&place), None, "as it was at the start");
+        let next = lister.lists(1).unwrap();
+        assert_eq!(next.at_start(&place).unwrap().1.number, 3);
+        assert_eq!(current(&known)[0].set.address, here);
+    }
+
+    /// An update stopped halfway, and then it's taken back. The sizes are right, so only the record can know.
+    #[test]
+    fn half_an_update_is_never_taken_for_the_old_one() {
+        let (room, (address, _)) = (Room::new("half"), server(Does::Well));
+        let old = set(address, &["a.bin", "b.bin"]);
+        let known = [component("half", Kind::Data, old, &[])];
+        let mut c = room.start(&known);
+        c.get("half", Instant::now());
+        wait(&mut c);
+        let next = set(address, &["x/a.bin", "x/b.bin"]);
+        let file = |i: usize, sha256| crate::model_files::ModelFile {
+            path: old.files[i].path,
+            size: old.files[i].size,
+            sha256,
+            packed: None,
+        };
+        let files = vec![file(0, next.files[0].sha256), file(1, old.files[1].sha256)];
+        let broken = Box::leak(Box::new(ModelSet {
+            folder: old.folder,
+            address: format!("{address}/x").leak(),
+            files: files.leak(),
+        }));
+        // The second one was there already, so this one has to come and be wrong.
+        fs::write(room.0.join("models/voices/b.bin"), [7; 10]).unwrap();
+        let mut c = room.start(&[component("half", Kind::Data, broken, &[])]);
+        wait(&mut c);
+        assert_eq!(c.state("half"), State::Waiting);
+        assert!(old.check(&room.0.join("models")).is_err());
+        let mut c = room.start(&known);
+        assert_ne!(c.state("half"), State::Ready);
+        wait(&mut c);
+        assert_eq!(c.state("half"), State::Ready);
+        assert_eq!(old.check(&room.0.join("models")), Ok(()));
+    }
+
+    #[test]
+    fn whats_wanted_again_isnt_left_over_any_more() {
+        let (room, (address, _)) = (Room::new("wanted"), server(Does::Well));
+        let known = [voices(address, &["b.json"])];
+        let mut c = room.start(&known);
+        c.get("voices", Instant::now());
+        wait(&mut c);
+        // It couldn't be deleted when another version came, since it was in use. Then that was taken back.
+        let shelf = c.shelf.clone().unwrap();
+        let left = |r: &mut Record| r.left.extend(known[0].files());
+        shelf.change(left).unwrap();
+        let mut c = room.start(&known);
+        assert_eq!(c.state("voices"), State::Ready);
+        assert!(room.has("models/voices/b.json") && room.record().left.is_empty());
+        // Removed while it was in use, and fetched again before Blaze ended.
+        c.remove("voices", Instant::now());
+        c.shelf.as_ref().unwrap().change(left).unwrap();
+        c.get("voices", Instant::now());
+        wait(&mut c);
+        assert!(room.record().left.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_one_isnt_downloaded_over_and_over() {
+        let (room, (address, log)) = (Room::new("over"), server(Does::Lies));
+        let mut c = room.start(&[voices(address, &["b.json"])]);
+        c.get("voices", Instant::now());
+        wait(&mut c);
+        let once = asked(&log);
+        for i in 1..5 {
+            c.wait_for("voices", Instant::now() + AGAIN * i);
+            wait(&mut c);
+        }
+        assert_eq!(asked(&log), once);
+        c.get("voices", Instant::now());
+        wait(&mut c);
+        assert!(asked(&log) > once, "somebody wants to try again");
     }
 }

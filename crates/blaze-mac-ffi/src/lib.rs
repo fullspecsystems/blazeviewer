@@ -1770,6 +1770,11 @@ impl AppCoreHandle {
         true
     }
 
+    /// Whether Blaze looks for updates by itself. What it has downloaded is updated under the same setting (task #308).
+    fn may_look_for_updates(&mut self, may: bool) {
+        self.core.components.may_look_for_updates(may);
+    }
+
     /// A video is playing, so the screen should stay on.
     fn wants_display_awake(&self) -> bool {
         self.core.wants_display_awake()
@@ -7666,6 +7671,7 @@ mod ffi {
         fn metrics_report(&self) -> String;
         // Closing by a route the core doesn't see: false = wait for poll_exit, then ask again.
         fn prepare_to_quit(&mut self) -> bool;
+        fn may_look_for_updates(&mut self, may: bool);
         fn poll_exit(&mut self) -> u8;
         fn wants_display_awake(&self) -> bool;
 

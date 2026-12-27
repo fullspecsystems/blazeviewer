@@ -224,6 +224,9 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
 
 ## The procedure
 
+0. **Downloadable parts (#308).** If a component's table changed since the last release, or a signed list was uploaded
+   (`components/parts.txt`), the compiled-in tables have to say the same or something newer, and `BUILT_IN` in
+   `crates/blaze-app-core/src/parts_list.rs` gets at least the list's number. The Mac and Linux scripts refuse to build otherwise.
 1. **Roll the `CHANGELOG.md`.** Move `## [Unreleased]` into `## [<version>] - <YYYY-MM-DD>`,
    leave a fresh empty `[Unreleased]`, and update the compare links at the bottom. The crate
    version (`crates/blaze-app/Cargo.toml`) must match the tag's numeric core (a `-beta.N` suffix

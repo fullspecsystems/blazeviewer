@@ -888,6 +888,7 @@ dependencies = [
  "objc2-vision",
  "png 0.17.16",
  "qrcode",
+ "ring",
  "rqrr",
  "serde",
  "serde_ignored",

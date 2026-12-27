@@ -179,7 +179,7 @@ function Write-Set([string]$Name, [string]$Id, [string]$Needs, $Picked) {
     @"
 pub static ${Name}: Component = Component {
     id: "$Id",
-    kind: Kind::Code,
+    kind: Kind::Code(INTERFACE),
     needs: $Needs,
     set: ModelSet {
         folder: "$Folder",

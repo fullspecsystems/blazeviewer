@@ -291,7 +291,11 @@ struct SettingsView: View {
                 // (not `draft`); the second toggle only applies while the first is on.
                 Toggle("Automatically check for updates", isOn: Binding(
                     get: { autoUpdateCheck },
-                    set: { autoUpdateCheck = $0; Updater.shared.automaticallyChecksForUpdates = $0 }
+                    set: {
+                        autoUpdateCheck = $0
+                        Updater.shared.automaticallyChecksForUpdates = $0
+                        model.followUpdateSetting()
+                    }
                 ))
                 Toggle("Download and install updates automatically", isOn: Binding(
                     get: { autoUpdateInstall },

@@ -63,6 +63,8 @@ serde_json = "1"
 base64 = "0.22"
 # The checksums of downloaded models (`model_files`). Already in the lock (blaze-source, blaze-tags).
 sha2 = "0.10"
+# Checks who signed the list of downloadable components (task #308). In the tree already, through ureq's TLS.
+ring = "0.17"
 # Unpacks downloaded components (task #308). ureq brings it along anyway.
 flate2 = "1"
 # Zeroize the session archive-password cache on drop (SecretString) — passwords must not linger

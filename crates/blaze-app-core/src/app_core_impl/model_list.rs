@@ -338,10 +338,15 @@ mod tests {
         let (address, _) = server(Does::Well);
         let quick = component("quick", Kind::Data, set(address, &["quick.bin"]), &[]);
         let big = component("big", Kind::Data, set(address, &["big.bin"]), &[]);
-        let engine = component("engine", Kind::Code, set(address, &["engine/e.dll"]), &[]);
+        let engine = component(
+            "engine",
+            Kind::Code(1),
+            set(address, &["engine/e.dll"]),
+            &[],
+        );
         let card = component(
             "card",
-            Kind::Code,
+            Kind::Code(1),
             set(address, &["engine/c.dll"]),
             &["engine"],
         );

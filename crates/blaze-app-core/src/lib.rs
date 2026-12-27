@@ -120,6 +120,7 @@ pub mod mojibake;
 pub mod nav_tip;
 pub mod overlay;
 pub mod panels;
+pub mod parts_list;
 pub mod passing_date;
 pub mod pdf_text;
 pub mod places;

@@ -29,6 +29,21 @@
 #
 # Both honour `--allow-dirty` for a deliberate throwaway build (never for a real release).
 
+# assert_parts_list_is_older <allow_dirty:0|1>
+# The signed list of downloadable parts (task #308) counts instead of what's compiled in while its number is higher.
+# So a release has to take over what the newest list says and get its number, or that list would put an older
+# engine over the one this release brings. It checks the list's signature, and a server that can't be reached is no yes.
+assert_parts_list_is_older() {
+	if cargo run --quiet --locked -p blaze-app-core --example parts_list -- release; then
+		return 0
+	fi
+	if [[ "${1:-0}" == "1" ]]; then
+		echo "==> WARNING: --allow-dirty, so it goes on without that. Never ship it." >&2
+		return 0
+	fi
+	exit 1
+}
+
 # release_preflight <allow_dirty:0|1>
 release_preflight() {
 	local allow_dirty="${1:-0}"
@@ -41,6 +56,8 @@ release_preflight() {
 		cargo metadata --format-version 1 --offline >/dev/null 2>&1 ||
 			cargo metadata --format-version 1 >/dev/null 2>&1 || true
 	fi
+
+	assert_parts_list_is_older "$allow_dirty"
 
 	local dirty
 	dirty="$(git status --porcelain 2>/dev/null || true)"

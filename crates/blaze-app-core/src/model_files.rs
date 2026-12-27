@@ -147,7 +147,7 @@ fn size_of(path: &Path) -> Option<u64> {
     file.is_file().then_some(file.len())
 }
 
-fn hex(sum: Sha256) -> String {
+pub(crate) fn hex(sum: Sha256) -> String {
     sum.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -302,22 +302,56 @@ fn begin(part: &Path, stop: &AtomicBool, arrived: &dyn Fn(u64)) -> std::io::Resu
     }
 }
 
+/// Only Hugging Face sends a download on to another server, which it does for every large file. Ours has no reason to, and
+/// what begins as `https` stays that.
+fn agent(stop: &Arc<AtomicBool>, address: &str, most: Option<Duration>) -> ureq::Agent {
+    let sends_on = address.starts_with("https://huggingface.co/");
+    let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_global(most)
+        .http_status_as_error(false)
+        .https_only(address.starts_with("https://"))
+        .max_redirects(if sends_on { 10 } else { 0 })
+        .user_agent("BlazeViewer")
+        .build();
+    ureq::Agent::with_parts(
+        config,
+        Cancellable(Arc::clone(stop)),
+        ureq::unversioned::resolver::DefaultResolver::default(),
+    )
+}
+
+/// A small file, all at once: no more than `most` bytes, within a minute. `None`: the server has none.
+pub(crate) fn small(
+    address: &str,
+    most: usize,
+    stop: &Arc<AtomicBool>,
+) -> Result<Option<Vec<u8>>, String> {
+    let web = agent(stop, address, Some(Duration::from_secs(60)));
+    let mut answer = web.get(address).call().map_err(|e| e.to_string())?;
+    match answer.status().as_u16() {
+        200 => {}
+        404 => return Ok(None),
+        status => return Err(format!("the server says {status}")),
+    }
+    let all = read_up_to(answer.body_mut().as_reader(), most).map_err(|e| e.to_string())?;
+    all.map(Some).ok_or_else(|| "it's too large".into())
+}
+
+/// All of it, or `None` when it's more than that.
+pub(crate) fn read_up_to(from: impl Read, most: usize) -> std::io::Result<Option<Vec<u8>>> {
+    let mut all = Vec::new();
+    from.take(most as u64 + 1).read_to_end(&mut all)?;
+    Ok((all.len() <= most).then_some(all))
+}
+
 fn get_all(
     set: &ModelSet,
     models: &Path,
     done: &AtomicU64,
     stop: &Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let config = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(20)))
-        .http_status_as_error(false)
-        .user_agent("BlazeViewer")
-        .build();
-    let web = ureq::Agent::with_parts(
-        config,
-        Cancellable(Arc::clone(stop)),
-        ureq::unversioned::resolver::DefaultResolver::default(),
-    );
+    let web = agent(stop, set.address, None);
     let dir = set.dir(models);
     let mut before = 0;
     for file in set.files {
@@ -422,7 +456,7 @@ fn get(
         // Another Blaze keeps out until it's there under its name.
         let new = new(path);
         to.rewind().map_err(disk)?;
-        let unpacked = unpack(&to, &new).map_err(disk);
+        let unpacked = unpack(&to, &new, file.size).map_err(disk);
         let right = unpacked.is_ok() && file.is_right(&new, stop);
         let placed = match right {
             true => fs::rename(&new, path).map_err(disk),
@@ -444,8 +478,9 @@ fn get(
     fs::rename(&part, path).map_err(disk)
 }
 
-fn unpack(packed: &File, to: &Path) -> std::io::Result<()> {
-    let mut from = flate2::read::GzDecoder::new(packed);
+/// No more than a byte over `size`, which is enough to see that it's wrong.
+fn unpack(packed: &File, to: &Path, size: u64) -> std::io::Result<()> {
+    let mut from = flate2::read::GzDecoder::new(packed).take(size + 1);
     let mut to = File::create(to)?;
     std::io::copy(&mut from, &mut to)?;
     to.sync_all()
@@ -548,7 +583,7 @@ pub(crate) mod tests {
                     Does::Sleeps => std::thread::sleep(Duration::from_secs(5)),
                     Does::SendsAll => from = 0,
                     Does::Status(status) => {
-                        let _ = write!(stream, "HTTP/1.1 {status} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        let _ = write!(stream, "HTTP/1.1 {status} No\r\nLocation: /repo/resolve/abc/big\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                         continue;
                     }
                     _ => {}
@@ -628,6 +663,36 @@ pub(crate) mod tests {
         }
         found.sort();
         found
+    }
+
+    #[test]
+    fn our_server_cant_send_us_on() {
+        let (address, asked) = server(Does::Status(302));
+        let small = |address: &str| small(address, 10, &Arc::default());
+        let why = small(&format!("{address}/a")).unwrap_err();
+        assert_eq!(why, "the server says 302");
+        let dir = models("sent-on");
+        assert!(wait(set(address, &["a.bin"]), &dir).is_err());
+        assert_eq!(asked.lock().unwrap().len(), 2, "nobody went there");
+        let _ = fs::remove_dir_all(&dir);
+        // One that's missing, one that fits, and one that's too long.
+        let gone = server(Does::Status(404)).0;
+        assert_eq!(small(&format!("{gone}/a")), Ok(None));
+        let well = server(Does::Well).0;
+        assert_eq!(small(&format!("{well}/a")), Ok(Some(content("a"))));
+        assert!(small(&format!("{well}/big")).is_err());
+    }
+
+    /// A small file can unpack to one that fills the disk.
+    #[test]
+    fn unpacking_stops_at_the_size_it_should_have() {
+        let dir = models("bomb");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.gz"), gzip(&vec![0; 5_000_000])).unwrap();
+        let packed = File::open(dir.join("a.gz")).unwrap();
+        unpack(&packed, &dir.join("a"), 100).unwrap();
+        assert_eq!(size_of(&dir.join("a")), Some(101));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

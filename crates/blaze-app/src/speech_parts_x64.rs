@@ -13,7 +13,7 @@ pub const INTERFACE: u32 = 1;
 /// whisper.cpp and ggml (the engine and its processor backends), and `blaze-speech.dll`, the only one the app loads.
 pub static ENGINE: Component = Component {
     id: "speech-engine",
-    kind: Kind::Code,
+    kind: Kind::Code(INTERFACE),
     needs: &[],
     set: ModelSet {
         folder: "speech-1.9.6-x64",
@@ -152,7 +152,7 @@ pub static ENGINE: Component = Component {
 /// its backends.
 pub static GPU: Component = Component {
     id: "speech-gpu",
-    kind: Kind::Code,
+    kind: Kind::Code(INTERFACE),
     needs: &["speech-engine"],
     set: ModelSet {
         folder: "speech-1.9.6-x64",

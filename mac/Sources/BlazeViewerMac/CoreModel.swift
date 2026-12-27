@@ -675,6 +675,7 @@ final class CoreModel {
     func openLaunchPathIfAny() {
         guard !launchPathOpened else { return }
         launchPathOpened = true
+        followUpdateSetting()
         if core.open_launch_paths() {
             log("open_launch_paths()")
             kick() // the scan/open worker needs the pump polling (as openPaths does)
@@ -2766,6 +2767,11 @@ final class CoreModel {
         let p = core.current_photo_path().toString()
         guard !p.isEmpty else { return "" }
         return (p as NSString).deletingLastPathComponent
+    }
+
+    /// "Automatically check for updates" is Sparkle's own setting, and it counts for the parts that Blaze has downloaded, too.
+    func followUpdateSetting() {
+        core.may_look_for_updates(Updater.shared.automaticallyChecksForUpdates)
     }
 
     /// A live edit from the auto-saving Settings window: fold + clamp Rust-side; the

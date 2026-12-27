@@ -61,7 +61,7 @@ Components can share files. A file goes when the last one that needs it is remov
 - **Later, if it's worth it:** the updater gets the next version's components together with the update, before it installs.
 - Files for older versions stay on our server for as long as those versions are used. Names have the version in them and never change their content.
 
-## 4a. Updating a component without a new Blaze (planned, nothing built)
+## 4a. Updating a component without a new Blaze (built, waiting for its key)
 
 The owner, 2026-12-26, on uploading the speech engine outside a release: "I think we should be able to update those things independently."
 
@@ -90,6 +90,35 @@ anybody's computer. On Linux nothing else vouches for code, so there it only com
 
 **When it's asked for:** together with the check for a new Blaze, and only when somebody has a component. It's the same server, and nothing is said about the
 person or their files. When it can't be had or isn't right, the last good one counts, and in the end the compiled-in one. Nothing waits for it. The Privacy guide gets a line.
+
+**As built** (Rowan, 2026-12-27, `parts_list.rs` and `components.rs`), where it says more than the plan:
+
+- **It counts from the next start.** The list is asked for half a minute after a start, at most once a day however often Blaze is opened, on a thread, only by somebody
+  who has a component, and not with "Automatically check for updates" off (Mac). It's kept as it came (`components/parts.txt`) and checked again at each start. Whoever asks
+  first in a run settles which list counts, and everybody gets the same one until Blaze ends (`components::current`). So nothing changes under a transcription that's running,
+  and one that begins in the first second doesn't load the old engine.
+- **What can be changed:** for code the folder, address and files, with the right interface number, for exactly this system and processor, and only on our own server.
+  For models the address and what's in the files, but neither their names nor their folder, since the app finds them by those. Paths are plain words with `/`.
+- **Each build of our code has a folder of its own, named like the end of its address.** What shares a folder moves together or not at all: the engine and its graphics-card part,
+  since ggml loads every backend beside it. A list in which two parts want something different in one place counts for nothing.
+- **Never code on Linux.**
+- **An older list never comes back.** The record has the newest number and that list's checksum, and the list itself counts too, in case Blaze ended between the two. There's one
+  list for each number. Copies of Blaze that run at the same time keep each other out with `components/lock`.
+- **A list says everything.** What isn't in it any more goes back to what's compiled in, for every Blaze it was for. So it has a part for each interface that's still in use.
+- `Kind::Code(number)` has the interface now. Our server can't send a download on to another one, and only Hugging Face can. An unpacked file never gets larger than it should be.
+- **A release** has to know at least the number of the list on the server (`BUILT_IN`). `release-preflight.sh` refuses to build otherwise, also when it can't find out.
+- **Until there's a key** (`KEY` is `None`) nothing of this happens, and no server is asked.
+
+**Making a list:** `scripts/parts-list.sh`. `new-key` once (the owner), `backup`, `public`, `sign LIST.json`, `show FILE`. A list is a JSON file with a number and the parts,
+each with `id`, `platform` (`windows-x86_64`, `macos-aarch64`, `any` for models), `interface` for code, `folder`, `address` and `files` (`path`, `size`, `sha256`, and
+`packed` as `[size, sha256]`). Before it signs, the tool compares it with the one on the server, and downloads and checks everything that's new in it.
+
+**Accepted:** a list that came while updates were on still counts after they're switched off, and what it names is downloaded once. Two copies of Blaze that update the same model
+to different versions, one of which crashes in that second, can leave a mixed one behind (code is checked before each load, so it's never loaded like that). Whoever controls our server on
+the day of a release can hide a list from the release check. A graphics-card part should stay one file, or a transcription that begins while it's coming takes it for damaged.
+
+**Still to do:** the owner's key, the publish script writing its part of the list and `release-windows.ps1` asking the same question as the other two (Ember), uploading it, and a line in the
+Privacy guide once it's on.
 
 **The key** is a new one and not Sparkle's, so that one of them can be replaced without the other. It's kept in the release Mac's keychain, with a backup where the
 owner keeps Sparkle's. Making it is the owner's step.
@@ -198,3 +227,8 @@ one of them removed. A full disk. Quitting in the middle.
   - Checked: `blaze-speech` tests including `the_engine_beside_the_test_answers_this_interface`; real runs of Parakeet and turbo (CPU and
     GPU) through the table; `the_published_engine_downloads_checks_and_loads` against `-2`; clippy with and without `speech`; app tests 191.
     Still owed on a connected desktop: a model download clicked in Settings, and a PC without Vulkan.
+- 2026-12-27, Rowan: **the signed list is built** (§4a, "As built"), with a throwaway key in the tests. It stays off until the owner has made the real one with
+  `scripts/parts-list.sh new-key` and its public half is in `parts_list.rs`. Codex looked for ways around it twice (20 findings, then 15 smaller ones), and what's left is in §4a under
+  "Accepted". For Ember: `Kind::Code(INTERFACE)` in the generated table, `components::current` in `transcribe.rs`, `publish-speech-engine.ps1` should write its part of the list as JSON beside
+  the table (with the build number in the folder's name, too), and `release-windows.ps1` should stop when
+  `cargo run --locked -p blaze-app-core --example parts_list -- release` fails.
