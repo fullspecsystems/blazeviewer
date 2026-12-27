@@ -19,6 +19,16 @@ pub enum Answer {
     Plan(OpenPlan),
     /// A list of files doesn't need a scan, so it's ready.
     List(Resolved),
+    /// Nothing of it is there.
+    Nothing,
+}
+
+/// What a drive had to say.
+pub struct Found {
+    pub(crate) answer: Answer,
+    /// So many of what was handed over aren't there, or the drive has given up.
+    pub(crate) missing: usize,
+    pub(crate) of: usize,
 }
 
 /// A drive has been asked what's there.
@@ -26,7 +36,7 @@ pub struct Opening {
     /// The first of what was handed over, for the pill.
     pub(crate) name: String,
     pub(crate) asked: Instant,
-    pub(crate) answer: Receiver<Answer>,
+    pub(crate) answer: Receiver<Found>,
 }
 
 /// Absolute, since a bare `a.jpg` from a terminal has no folder to browse (task #238). Asks nobody.
@@ -43,10 +53,17 @@ pub fn all_here(paths: &[PathBuf]) -> bool {
 }
 
 /// Tell folders and archives from files, which asks the disk. Paths as [`absolute`] gives them.
-pub fn classify(mut paths: Vec<PathBuf>) -> LaunchInput {
+pub fn classify(paths: Vec<PathBuf>) -> LaunchInput {
+    let looked = paths.into_iter().map(|p| (opens_as_folder(&p), p));
+    sort(looked.collect())
+}
+
+/// Each with whether it opens as a folder.
+fn sort(looked: Vec<(bool, PathBuf)>) -> LaunchInput {
+    let (folders, mut paths): (Vec<bool>, Vec<PathBuf>) = looked.into_iter().unzip();
     match &paths[..] {
         [] => return LaunchInput::Empty,
-        [one] if opens_as_folder(one) => return LaunchInput::Directory(paths.remove(0)),
+        [_] if folders[0] => return LaunchInput::Directory(paths.remove(0)),
         // Opens to what's inside, not to its folder.
         [one] if blaze_source::archive_kind(one).is_some() => {
             return LaunchInput::Archive(paths.remove(0))
@@ -56,7 +73,8 @@ pub fn classify(mut paths: Vec<PathBuf>) -> LaunchInput {
     }
     // Folders among several files are left out. If there's nothing else, the first one opens.
     let first = paths[0].clone();
-    paths.retain(|p| !opens_as_folder(p));
+    let mut folder = folders.into_iter();
+    paths.retain(|_| folder.next() == Some(false));
     if paths.is_empty() {
         LaunchInput::Directory(first)
     } else {
@@ -67,19 +85,43 @@ pub fn classify(mut paths: Vec<PathBuf>) -> LaunchInput {
 /// What to open for these paths, which asks the disk. `folder_recursive` is the setting, and it's about folders: one
 /// file opens just its own folder (task #230). A `--recursive` or `--no-recursive` that was typed goes for both.
 pub fn plan(paths: Vec<PathBuf>, folder_recursive: bool, typed: Option<bool>) -> OpenPlan {
-    let mut plan = plan_with(classify(paths), typed.unwrap_or(folder_recursive));
+    plan_for(classify(paths), folder_recursive, typed)
+}
+
+fn plan_for(input: LaunchInput, folder_recursive: bool, typed: Option<bool>) -> OpenPlan {
+    let mut plan = plan_with(input, typed.unwrap_or(folder_recursive));
     if let (Some(flag), Source::Scan { recursive, .. }) = (typed, &mut plan.source) {
         *recursive = flag;
     }
     plan
 }
 
-/// All that has to be asked before the window can go on by itself.
-pub(crate) fn answer(plan: OpenPlan, shown: Shown) -> Answer {
-    match plan.source {
+/// All that has to be asked before the window can go on by itself. A drive that has gone takes long to say so, and what was
+/// open before is worth more than a deck of errors, so each is looked at, once, and only what's there opens.
+pub(crate) fn find(
+    paths: Vec<PathBuf>,
+    folder_recursive: bool,
+    typed: Option<bool>,
+    shown: Shown,
+) -> Found {
+    let of = paths.len();
+    let look = |path: PathBuf| {
+        let is_dir = path.metadata().ok()?.is_dir();
+        Some((is_dir && !blaze_source::is_photo_library(&path), path))
+    };
+    let there: Vec<_> = paths.into_iter().filter_map(look).collect();
+    let missing = of - there.len();
+    let plan = plan_for(sort(there), folder_recursive, typed);
+    let answer = match plan.source {
+        _ if missing == of => Answer::Nothing,
         // The size of each archive in the list is asked for, too.
         Source::Explicit(_) => Answer::List(resolve_playlist(&plan.source, &plan.cursor, shown)),
         _ => Answer::Plan(plan),
+    };
+    Found {
+        answer,
+        missing,
+        of,
     }
 }
 

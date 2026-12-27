@@ -33,6 +33,8 @@ the published manual. Use the Git history of this file for earlier releases.
 
 - The window no longer stands still while a slow drive or a share says what's there. The small note at the top that says
   "Scanning Photos" says **"Opening photo.jpg"** before that, without a count. Its Cancel ends it, and what was open stays open.
+- If the drive gives up or files are gone, what was open stays, and a message says so: "Couldn't find “photo.jpg”", or "Couldn't find 2 of the
+  5 files" while the others open.
 - Guides: nothing has to change. If one says that a slow share freezes Blaze, take that out.
 
 **Unreleased · Rowan · Which photos are shared (Mac)**

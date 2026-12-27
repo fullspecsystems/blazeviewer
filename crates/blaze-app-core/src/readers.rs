@@ -26,6 +26,10 @@ pub enum Place {
 
 impl Place {
     pub fn of(path: &Path) -> Place {
+        #[cfg(test)]
+        if let Some(drive) = path.ancestors().find(|p| p.ends_with(TEST_DRIVE)) {
+            return Place::Drive(drive.into());
+        }
         let mut parts = path.components();
         if let Some(Component::Prefix(prefix)) = parts.next() {
             let drive = match prefix.kind() {
@@ -209,6 +213,24 @@ pub(crate) fn elsewhere(name: &str) -> PathBuf {
     let path = Path::new(drive).join(name);
     assert_ne!(Place::of(&path), Place::Here);
     path
+}
+
+/// A folder with this name counts as another drive in tests.
+#[cfg(test)]
+const TEST_DRIVE: &str = "Blaze Test Drive";
+
+/// Another drive that does answer, with these files on it. It's gone when the first one is dropped.
+#[cfg(test)]
+pub(crate) fn drive_with(files: &[&str]) -> (tempfile::TempDir, Vec<PathBuf>) {
+    let dir = tempfile::tempdir().unwrap();
+    let drive = dir.path().join(TEST_DRIVE);
+    let paths: Vec<PathBuf> = files.iter().map(|f| drive.join(f)).collect();
+    for path in &paths {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+        assert_eq!(Place::of(path), Place::Drive(drive.as_path().into()));
+    }
+    (dir, paths)
 }
 
 type Job = Box<dyn FnOnce() + Send>;

@@ -3,7 +3,7 @@
 use std::sync::mpsc::TryRecvError;
 
 use super::*;
-use crate::opening::{all_here, answer, Answer, Opening};
+use crate::opening::{all_here, find, Answer, Found, Opening};
 
 impl AppCore {
     /// Open paths from the launch, a drop, the Open dialog or another program. `typed` is a launch's `--recursive` or
@@ -20,9 +20,7 @@ impl AppCore {
             return self.open_plan(plan.source, plan.cursor);
         }
         let name = crate::dir_scan::scan_display_name(&paths);
-        self.ask_what_is_there(name, move || {
-            answer(crate::opening::plan(paths, recursive, typed), shown)
-        });
+        self.ask_what_is_there(name, move || find(paths, recursive, typed, shown));
     }
 
     /// Have a worker look, and go on in [`poll_opening`](Self::poll_opening). A thread of its own, like a scan's: what
@@ -30,7 +28,7 @@ impl AppCore {
     pub(super) fn ask_what_is_there(
         &mut self,
         name: String,
-        look: impl FnOnce() -> Answer + Send + 'static,
+        look: impl FnOnce() -> Found + Send + 'static,
     ) {
         self.stay_open();
         // Next Folder is still looking for one, and it would take the place of what's opened now.
@@ -58,17 +56,30 @@ impl AppCore {
         if matches!(answer, Err(TryRecvError::Empty)) {
             return;
         }
+        let name = opening.name.clone();
         self.stop_opening();
-        match answer {
-            Ok(Answer::Plan(plan)) => {
+        let Ok(found) = answer else {
+            return;
+        };
+        match found.answer {
+            Answer::Plan(plan) => {
                 self.open_plan(plan.source, plan.cursor);
                 self.perf.open_begin(asked); // whoever opened it has been waiting since then
             }
-            Ok(Answer::List(list)) => {
+            Answer::List(list) => {
                 self.perf.open_begin(asked);
                 self.open_list(list);
             }
-            Err(_) => {}
+            Answer::Nothing => {}
+        }
+        // Whoever has waited that long wants to know, even with nothing open.
+        match (found.missing, found.of) {
+            (0, _) => {}
+            (_, 1) => self.show_toast(&format!("Couldn't find \u{201c}{name}\u{201d}")),
+            (n, of) if n == of => {
+                self.show_toast(&format!("Couldn't find any of the {of} files"));
+            }
+            (n, of) => self.show_toast(&format!("Couldn't find {n} of the {of} files")),
         }
     }
 

@@ -7,7 +7,7 @@ use std::thread::ThreadId;
 use super::test_support::{test_core, DeriveOk};
 use super::*;
 use crate::archive_open::ArchiveOutcome;
-use crate::readers::elsewhere;
+use crate::readers::{drive_with, elsewhere};
 use blaze_core::open::{Cursor, Source};
 
 /// Tick until it's so.
@@ -157,14 +157,15 @@ fn a_drop_from_another_drive_is_looked_at_by_a_worker() {
     core.native_open = true;
     core.settings.recursive = true;
     assert!(core.open_panel_visible());
-    let photo = elsewhere("Trip/a.jpg");
+    let (_drive, photos) = drive_with(&["Trip/a.jpg"]);
+    let photo = photos[0].clone();
     core.open_paths(vec![photo.clone()], None);
     assert!(scans(&core).is_none(), "nobody has looked yet");
     assert!(core.work_pending(), "or the answer would wait, too");
     assert!(!core.open_panel_visible(), "something's on its way");
     until(&mut core, |c| scans(c).is_some());
     let folder = Source::Scan {
-        roots: vec![elsewhere("Trip")],
+        roots: vec![photo.parent().unwrap().to_path_buf()],
         recursive: false,
     };
     assert_eq!(scans(&core), Some((&folder, &Cursor::At(photo))));
@@ -203,8 +204,8 @@ fn a_list_from_another_drive_wins_over_a_folder_opened_before() {
     let mut core = test_core();
     let (still_walking, walk) = channel();
     core.arm_dir_scan(1, walk, crate::scan::ScanProgress::new(), "Photos".into());
-    let list = ["a.jpg", "notes.txt", "b.zip"].map(elsewhere);
-    core.open_paths(list.to_vec(), None);
+    let (_drive, list) = drive_with(&["a.jpg", "notes.txt", "b.zip"]);
+    core.open_paths(list, None);
     assert!(
         core.dir_scan.is_some(),
         "it goes on until there's an answer"
@@ -222,7 +223,10 @@ fn a_list_from_another_drive_wins_over_a_folder_opened_before() {
 #[test]
 fn a_launch_with_a_list_starts_where_it_was_told_to() {
     let folder = tempfile::tempdir().unwrap();
-    for at in [folder.path().to_path_buf(), elsewhere("Trip")] {
+    let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg"];
+    let (_drive, photos) = drive_with(&names);
+    let trip = photos[0].parent().unwrap().to_path_buf();
+    for at in [folder.path().to_path_buf(), trip] {
         let list = |names: [&str; 3]| names.map(|n| at.join(n)).to_vec();
         let mut core = test_core();
         core.launch.start_at = Some(crate::launch::StartAt::Index(2));
@@ -236,21 +240,29 @@ fn a_launch_with_a_list_starts_where_it_was_told_to() {
 }
 
 /// A drive that answers when it's told to.
-fn asked(core: &mut AppCore) -> Sender<crate::opening::Answer> {
+fn asked(core: &mut AppCore) -> Sender<crate::opening::Found> {
     let (tell, answer) = channel();
     let look = move || answer.recv().expect("somebody tells");
     core.ask_what_is_there("Trip".into(), look);
     tell
 }
 
-fn a_folder() -> crate::opening::Answer {
-    crate::opening::Answer::Plan(blaze_core::open::OpenPlan {
+fn found(answer: crate::opening::Answer) -> crate::opening::Found {
+    crate::opening::Found {
+        answer,
+        missing: 0,
+        of: 1,
+    }
+}
+
+fn a_folder() -> crate::opening::Found {
+    found(crate::opening::Answer::Plan(blaze_core::open::OpenPlan {
         source: Source::Scan {
             roots: vec![elsewhere("Trip")],
             recursive: false,
         },
         cursor: Cursor::First,
-    })
+    }))
 }
 
 #[test]
@@ -296,7 +308,7 @@ fn the_app_stays_awake_for_what_the_answer_starts() {
         source: Source::Archive(elsewhere("a.zip")),
         cursor: Cursor::First,
     });
-    for answer in [a_folder(), archive] {
+    for answer in [a_folder(), found(archive)] {
         let mut core = test_core();
         core.now = Instant::now();
         core.tick();
@@ -377,4 +389,49 @@ fn an_answer_that_never_comes_leaves_nothing_behind() {
     drop(asked(&mut core));
     until(&mut core, |c| c.opening.is_none());
     assert!(!core.work_pending() && scans(&core).is_none());
+}
+
+/// The drive gave up, or the files are gone. What was open stays, and somebody who waited so long hears why.
+#[test]
+fn what_isnt_there_takes_nothings_place() {
+    let gone = ["a.jpg", "b.jpg", "c.zip"].map(elsewhere).to_vec();
+    let said = |core: &AppCore| core.toast_native.as_ref().map(|t| t.message.clone());
+    let end = |core: &mut AppCore| until(core, |c| c.opening.is_none());
+    let mut core = test_core();
+    (core.native_toast, core.native_open) = (true, true);
+    core.open_paths(gone[..1].to_vec(), None);
+    end(&mut core);
+    let one = "Couldn't find \u{201c}a.jpg\u{201d}";
+    assert_eq!(said(&core).as_deref(), Some(one));
+    assert!(scans(&core).is_none() && core.open_panel_visible());
+    // Several, with something open.
+    let (_drive, open) = drive_with(&["x.jpg", "y.jpg"]);
+    core.open_paths(open.clone(), None);
+    until(&mut core, |c| c.source.len() == 2);
+    core.toast_native = None;
+    core.open_paths(gone.clone(), None);
+    end(&mut core);
+    assert_eq!(core.source.name(0), "x.jpg");
+    let none = "Couldn't find any of the 3 files";
+    assert_eq!(said(&core).as_deref(), Some(none));
+    // Some of them are there.
+    let some = [gone.clone(), open.clone()].concat();
+    core.open_paths(some, None);
+    until(&mut core, |c| {
+        said(c).as_deref() == Some("Couldn't find 3 of the 5 files")
+    });
+    let names: Vec<_> = (0..core.source.len())
+        .map(|i| core.source.name(i))
+        .collect();
+    assert_eq!(names, ["x.jpg", "y.jpg"]);
+    // One is left of two. It opens as part of its folder, like any single file.
+    core.toast_native = None;
+    core.open_paths(vec![gone[0].clone(), open[1].clone()], None);
+    until(&mut core, |c| scans(c).is_some());
+    let at = Cursor::At(open[1].clone());
+    assert_eq!(scans(&core).map(|(_, c)| c), Some(&at));
+    assert_eq!(
+        said(&core).as_deref(),
+        Some("Couldn't find 1 of the 2 files")
+    );
 }
