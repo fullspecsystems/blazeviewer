@@ -76,6 +76,10 @@ takes an entry when all of this holds:
   kept in `installed.json`, so nobody can hand out an old list with a hole in it.
 - **It fits this Blaze.** Code has an interface number, compiled into the app and named in the list. It changes when the functions or structures
   between the two do, not with every engine version. Without the same number an entry is passed over.
+  **That isn't possible yet** (Ember): the shim (`csrc/speech_shim.c`) is compiled into the app, so the app calls whisper.cpp's and ggml's whole interface,
+  with structures that change between their versions without any sign. Until the shim is a DLL of the engine's own, with a `bs_interface()` that the app asks
+  first, an engine can only be replaced by a rebuild of the same whisper.cpp version with the same options. That covers signing it again and mended
+  build flags. After it, whisper.cpp can be any version, and the number changes with the shim.
 - **Blaze knows the component,** and the address is on one of the hosts that are compiled in. The list can't add a component.
 
 Everything after that is as built: another checksum is another version, it's fetched in the background, and the old one goes when the new one is right.

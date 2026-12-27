@@ -1942,7 +1942,7 @@ fn draw_spinner(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette) {
                 egui::pos2(center.x + r * a0.cos(), center.y + r * a0.sin()),
                 egui::pos2(center.x + r * a1.cos(), center.y + r * a1.sin()),
             ],
-            Stroke::new(2.0_f32, c),
+            Stroke::new((r / 4.0).max(1.5), c),
         );
     }
     ui.ctx()
@@ -4986,7 +4986,8 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
     // Chevron column (fixed width so names align with/without a triangle).
     let chev_rect = sq(chev_x + CHEVRON_W / 2.0, cy, CHEVRON_W);
     if row.loading {
-        ui.put(chev_rect, egui::Spinner::new().size(11.0));
+        // Not egui's, which has the window drawn as often as it can. A dead share may take minutes.
+        draw_spinner(ui, chev_rect.center(), 4.5, p);
     } else if row.has_children {
         let resp = icon_hit(ui, chev_rect, ("chev", &row.path)).on_hover_text(if row.expanded {
             "Collapse"
@@ -6099,6 +6100,51 @@ mod tests {
             align,
             progress: None,
         }
+    }
+
+    /// A folder on a dead share may be read for minutes. Its spinner turns, but doesn't keep the PC busy: egui's own had
+    /// the window drawn again as soon as it was drawn (task #310, 24% of a core).
+    #[test]
+    fn a_folder_thats_being_read_is_drawn_30_times_a_second() {
+        let row = |loading| fs_tree::Row {
+            path: "/photos".into(),
+            name: "photos".into(),
+            depth: 0,
+            expanded: true,
+            loading,
+            has_children: true,
+            is_current: false,
+            count: None,
+            is_archive: false,
+        };
+        let wait = |loading| {
+            let ctx = egui::Context::default();
+            blaze_ui::install_fonts(&ctx);
+            let mut wait = std::time::Duration::ZERO;
+            for i in 0..5 {
+                let input = egui::RawInput {
+                    time: Some(i as f64),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        tree_row(ui, &Palette::new(true), &row(loading), &mut Vec::new());
+                    });
+                });
+                wait = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            }
+            wait
+        };
+        let reading = wait(true);
+        assert!(
+            reading > std::time::Duration::from_millis(10),
+            "{reading:?}"
+        );
+        assert!(
+            reading < std::time::Duration::from_millis(50),
+            "{reading:?}"
+        );
+        assert!(wait(false) > std::time::Duration::from_secs(60));
     }
 
     /// Wherever it's scrolled to, the rows are where they'd be if all of them were laid out, and nobody else's are
