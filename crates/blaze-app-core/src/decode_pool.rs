@@ -21,6 +21,11 @@
 //!   deduped away by the viewer's display want for the same N. The caller composes
 //!   ONE merged priority list with every display/poster want ahead of every thumb
 //!   want; the pool trusts that order.
+//! - **A drive that doesn't answer (task #315):** nothing can call off a read, so a job
+//!   that nobody wants any more keeps its thread until the drive answers. A job on
+//!   another drive doesn't count those ([`LET_GO`]): another thread takes it, and goes
+//!   when they're back. On one drive there are never more than the usual number, and on
+//!   all but this computer's own disk never more than twice that.
 //! - **Occupancy guard (task #83):** priority alone can't prevent inversion — if
 //!   every worker were mid-thumb-decode when a nav keypress arrived, the display
 //!   job would wait behind them. Thumb-purpose jobs are capped at
@@ -30,10 +35,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use blaze_decode::{DecodeError, DecodedImage, FitBox};
 use blaze_source::ItemSource;
+
+use crate::readers::Place;
+
+/// How long a job may go on after nobody wants it any more, before it's taken for stuck. Most decodes are over by then.
+const LET_GO: Duration = Duration::from_millis(250);
+
+/// How long quitting waits for the threads. The window is gone by then, and what's still reading may do so for minutes.
+const LAST_WAIT: Duration = Duration::from_secs(5);
 
 /// Which consumer a decode serves. `Display` covers the viewer's whole ladder
 /// (current / previews / sharp-ring fulls / video posters — their relative
@@ -457,6 +470,30 @@ struct Job {
     replay: Option<(i64, i64)>,
     /// Native-RAM class (phase-2 permit): admission-gated by [`NATIVE_WALK_CAP`].
     native_class: bool,
+    /// Where it's read from.
+    place: Place,
+}
+
+/// A job that a thread is busy with.
+struct Running {
+    /// The job's own flag, which also says which one it is.
+    cancel: Arc<AtomicBool>,
+    place: Place,
+    /// Class-at-admission (Codex #114 r3): the slots this job took are what it
+    /// counts for, even if a promotion lands while it runs.
+    thumb: bool,
+    native: bool,
+    /// Since when nobody has wanted it.
+    unwanted: Option<Instant>,
+}
+
+impl Running {
+    /// Whether a job at `place` has to reckon with this one. It's in the way of whatever is on the same drive for as long
+    /// as it takes, and of the others until it's stuck.
+    fn counts_for(&self, place: &Place, now: Instant) -> bool {
+        let stuck = |since| now.saturating_duration_since(since) >= LET_GO;
+        !self.unwanted.is_some_and(stuck) || self.place == *place
+    }
 }
 
 /// A tracked (queued or in-flight) job's dedup entry: the cancel flag plus the job's
@@ -480,10 +517,11 @@ struct Inner {
     landed: HashSet<DecodeKey>,
     /// Decoded-but-not-yet-drained bytes (the backpressure counter).
     inflight_bytes: usize,
-    /// Thumb-purpose jobs currently decoding (the occupancy guard's counter).
-    thumb_inflight: usize,
-    /// Native-class selections currently decoding (the phase-2 RAM permit).
-    native_inflight: usize,
+    /// What the threads are busy with, stuck ones included. The thumbs' occupancy guard and
+    /// the phase-2 RAM permit are counted from this.
+    running: Vec<Running>,
+    /// How many threads there are, busy or not.
+    threads: usize,
     epoch: u64,
     /// The content generation of the last `set_targets` (#119): moving it cancels
     /// EVERYTHING (both validity domains die with the deck).
@@ -496,9 +534,51 @@ struct Inner {
     enqueue_log: Vec<(usize, Purpose, blaze_core::RepKind)>,
 }
 
+impl Inner {
+    /// Note since when nobody has wanted those whose flag has been set.
+    fn mark_unwanted(&mut self) {
+        let mut now = None;
+        for r in &mut self.running {
+            if r.unwanted.is_none() && r.cancel.load(Ordering::Acquire) {
+                r.unwanted = Some(*now.get_or_insert_with(Instant::now));
+            }
+        }
+    }
+
+    /// How many threads are with jobs that nobody wants.
+    fn unwanted(&self) -> usize {
+        self.running.iter().filter(|r| r.unwanted.is_some()).count()
+    }
+
+    /// Whether there may soon be room for a job that's waiting, on another drive than one that's stuck, and nobody is free
+    /// to take it. Or there are too few, because the system had no thread to give.
+    fn needs_a_hand(&self, workers: usize) -> bool {
+        let elsewhere = |j: &Job| {
+            let gone = |r: &Running| r.unwanted.is_some() && r.place != j.place;
+            self.running.iter().any(gone)
+        };
+        self.threads == self.running.len()
+            && self.threads < 3 * workers
+            && !self.shutdown
+            && self
+                .queue
+                .iter()
+                .any(|j| self.threads < workers || elsewhere(j))
+    }
+
+    /// When the next one of those is taken for stuck.
+    fn next_let_go(&self, now: Instant) -> Option<Duration> {
+        let left = |r: &Running| (r.unwanted? + LET_GO).checked_duration_since(now);
+        let soonest = self.running.iter().filter_map(left).min();
+        soonest.map(|d| d + Duration::from_millis(1))
+    }
+}
+
 struct Shared {
     inner: Mutex<Inner>,
     cv: Condvar,
+    /// How many jobs run at once. There are as many threads, and more only while some are stuck.
+    workers: usize,
     decode: Arc<DecodeFn>,
     /// The poster-selection walk (task #114) — runs the ONE scored walk for a
     /// movie and returns the typed choice + artifacts. Injected like `decode`;
@@ -543,7 +623,6 @@ pub fn recommended_workers() -> usize {
 pub struct DecodePool {
     password_gen: u64,
     shared: Arc<Shared>,
-    workers: Vec<JoinHandle<()>>,
 }
 
 impl DecodePool {
@@ -580,8 +659,8 @@ impl DecodePool {
                 tracked: HashMap::new(),
                 landed: HashSet::new(),
                 inflight_bytes: 0,
-                thumb_inflight: 0,
-                native_inflight: 0,
+                running: Vec::new(),
+                threads: workers,
                 epoch: 0,
                 content_gen: 0,
                 shutdown: false,
@@ -589,6 +668,7 @@ impl DecodePool {
                 enqueue_log: Vec::new(),
             }),
             cv: Condvar::new(),
+            workers,
             decode,
             select,
             results_tx,
@@ -596,20 +676,22 @@ impl DecodePool {
             thumb_cap: workers.saturating_sub(2).max(1),
             outstanding: AtomicUsize::new(0),
         });
-        let workers = (0..workers)
-            .map(|_| {
-                let shared = shared.clone();
-                std::thread::spawn(move || worker_loop(shared))
-            })
-            .collect();
+        for _ in 0..workers {
+            start_thread(&shared);
+        }
         (
             Self {
                 shared,
-                workers,
                 password_gen: 0,
             },
             results_rx,
         )
+    }
+
+    /// How many threads there are now.
+    #[cfg(test)]
+    fn threads(&self) -> usize {
+        self.shared.inner.lock().unwrap().threads
     }
 
     /// Replace the want-set with `prioritized` (highest priority first), at
@@ -726,6 +808,7 @@ impl DecodePool {
 
         // Enqueue newly-wanted items (dedup against queued + in-flight, same-deck
         // only — a surviving stale-deck entry never blocks its replacement).
+        let mut last: Option<(Option<&std::path::Path>, Place)> = None;
         for w in prioritized {
             let key = want_key(w);
             if inner
@@ -754,7 +837,15 @@ impl DecodePool {
             #[cfg(test)]
             inner.enqueue_log.push(key);
             let prio = wanted[&key].0;
+            // Neighbours are mostly in the same folder.
+            let folder = source.path(w.item).and_then(|p| p.parent());
+            let place = match &last {
+                Some((of, place)) if folder.is_some() && *of == folder => place.clone(),
+                _ => Place::of_item(source, w.item),
+            };
+            last = Some((folder, place.clone()));
             inner.queue.push(Job {
+                place,
                 password_gen: self.password_gen,
                 key: DecodeKey {
                     item: w.item,
@@ -775,7 +866,12 @@ impl DecodePool {
             });
         }
 
+        inner.mark_unwanted();
+        let hand = take_a_hand(&mut inner, &self.shared);
         drop(inner);
+        if hand {
+            start_thread(&self.shared);
+        }
         self.shared.cv.notify_all();
     }
 
@@ -809,6 +905,7 @@ impl DecodePool {
             !stop
         });
         inner.landed.retain(|k| !pred(k.item));
+        inner.mark_unwanted();
     }
 
     /// The main thread has this result now. From here on it knows itself what it still needs.
@@ -851,14 +948,31 @@ impl DecodePool {
 
 impl Drop for DecodePool {
     fn drop(&mut self) {
-        {
-            let mut inner = self.shared.inner.lock().unwrap();
-            inner.shutdown = true;
+        let mut inner = self.shared.inner.lock().unwrap();
+        inner.shutdown = true;
+        for r in &inner.running {
+            r.cancel.store(true, Ordering::Release);
         }
         self.shared.cv.notify_all();
-        for h in self.workers.drain(..) {
-            let _ = h.join();
-        }
+        // What a decoder has begun is finished: the libraries it uses are about to be torn down.
+        let busy = |inner: &mut Inner| inner.threads > 0;
+        drop(self.shared.cv.wait_timeout_while(inner, LAST_WAIT, busy));
+    }
+}
+
+/// Whether there has to be one more thread, which is counted already.
+fn take_a_hand(inner: &mut Inner, shared: &Shared) -> bool {
+    let needed = inner.needs_a_hand(shared.workers);
+    inner.threads += usize::from(needed);
+    needed
+}
+
+/// One of the threads that `inner.threads` counts.
+fn start_thread(shared: &Arc<Shared>) {
+    let its = shared.clone();
+    let thread = std::thread::Builder::new().name("decode".into());
+    if thread.spawn(move || worker_loop(its)).is_err() {
+        shared.inner.lock().unwrap().threads -= 1;
     }
 }
 
@@ -866,37 +980,48 @@ fn worker_loop(shared: Arc<Shared>) {
     loop {
         // Wait for a runnable job: one exists, we're under the byte budget, and —
         // for thumb jobs — under the thumb occupancy cap.
-        let job = {
+        let (job, hand) = {
             let mut inner = shared.inner.lock().unwrap();
             loop {
-                if inner.shutdown {
+                // One too many: those that were stuck are back.
+                let extra = inner.threads > shared.workers + inner.unwanted();
+                if inner.shutdown || (extra && inner.threads > inner.running.len()) {
+                    inner.threads -= 1;
+                    drop(inner);
+                    shared.cv.notify_all();
                     return;
                 }
+                let now = Instant::now();
                 if inner.inflight_bytes < shared.byte_budget {
-                    if let Some(job) = pop_best(&mut inner, shared.thumb_cap) {
-                        if takes_thumb_slot(&job) {
-                            inner.thumb_inflight += 1;
-                        }
-                        if job.native_class {
-                            inner.native_inflight += 1;
-                        }
-                        break job;
+                    if let Some(job) = pop_best(&mut inner, &shared, now) {
+                        inner.running.push(Running {
+                            cancel: job.cancel.clone(),
+                            place: job.place.clone(),
+                            thumb: takes_thumb_slot(&job),
+                            native: job.native_class,
+                            unwanted: None,
+                        });
+                        let hand = take_a_hand(&mut inner, &shared);
+                        break (job, hand);
                     }
                 }
-                inner = shared.cv.wait(inner).unwrap();
+                // What's waiting may have its turn when somebody is given up on.
+                let soon = inner.next_let_go(now).filter(|_| !inner.queue.is_empty());
+                inner = match soon {
+                    Some(soon) => shared.cv.wait_timeout(inner, soon).unwrap().0,
+                    None => shared.cv.wait(inner).unwrap(),
+                };
             }
         };
-        // Class-at-admission (Codex #114 r3): the slot this job took is what it
-        // releases, even if a promotion lands while it runs.
-        let took_thumb_slot = takes_thumb_slot(&job);
-        let took_native_slot = job.native_class;
+        if hand {
+            start_thread(&shared);
+        }
 
         // Cancelled before it ran: forget it and move on.
         if job.cancel.load(Ordering::Acquire) {
             let mut inner = shared.inner.lock().unwrap();
             untrack(&mut inner, &job);
-            release_thumb_slot(&mut inner, took_thumb_slot);
-            release_native_slot(&mut inner, took_native_slot);
+            finished(&mut inner, &job);
             drop(inner);
             shared.cv.notify_all();
             continue;
@@ -946,8 +1071,7 @@ fn worker_loop(shared: Arc<Shared>) {
         let is_selection = job.key.purpose == Purpose::PosterSelect;
         let budget = {
             let mut inner = shared.inner.lock().unwrap();
-            release_thumb_slot(&mut inner, took_thumb_slot);
-            release_native_slot(&mut inner, took_native_slot);
+            finished(&mut inner, &job);
             if job.cancel.load(Ordering::Acquire) {
                 untrack(&mut inner, &job);
                 drop(inner);
@@ -968,7 +1092,7 @@ fn worker_loop(shared: Arc<Shared>) {
         };
         // A freed thumb/native slot may unblock a parked worker even while the
         // byte budget is unchanged.
-        if took_thumb_slot || took_native_slot {
+        if takes_thumb_slot(&job) || job.native_class {
             shared.cv.notify_all();
         }
 
@@ -1009,16 +1133,11 @@ fn no_panic<T>(job: impl FnOnce() -> Result<T, DecodeError>) -> Result<T, Decode
         .unwrap_or_else(|_| Err(DecodeError::Corrupt("this file couldn't be read".into())))
 }
 
-fn release_thumb_slot(inner: &mut Inner, took_thumb_slot: bool) {
-    if took_thumb_slot {
-        inner.thumb_inflight = inner.thumb_inflight.saturating_sub(1);
-    }
-}
-
-fn release_native_slot(inner: &mut Inner, took_native_slot: bool) {
-    if took_native_slot {
-        inner.native_inflight = inner.native_inflight.saturating_sub(1);
-    }
+/// Its thread is free, and so are the slots it took.
+fn finished(inner: &mut Inner, job: &Job) {
+    inner
+        .running
+        .retain(|r| !Arc::ptr_eq(&r.cancel, &job.cancel));
 }
 
 /// Whether a job occupies a thumb slot at admission: every Thumb-purpose job,
@@ -1044,25 +1163,63 @@ fn untrack(inner: &mut Inner, job: &Job) {
     }
 }
 
-/// Remove and return the highest-priority (lowest `prio`) *runnable* job:
-/// thumb-slot jobs (thumb fills + thumb-only selections) are skipped while the
-/// occupancy cap is reached, so a display job behind a queue of thumbs still
-/// runs immediately.
-fn pop_best(inner: &mut Inner, thumb_cap: usize) -> Option<Job> {
-    let thumbs_blocked = inner.thumb_inflight >= thumb_cap;
-    let native_blocked = inner.native_inflight >= NATIVE_WALK_CAP;
-    let idx = inner
-        .queue
-        .iter()
-        .enumerate()
-        .filter(|(_, j)| !(thumbs_blocked && takes_thumb_slot(j)))
-        // The phase-2 RAM permit: native-class selections hold native-sized
-        // buffers the byte budget can't see until they return — cap them at
-        // the ADMISSION level so lighter work keeps flowing past them.
-        .filter(|(_, j)| !(native_blocked && j.native_class))
-        .min_by_key(|(_, j)| j.prio)
-        .map(|(i, _)| i)?;
-    Some(inner.queue.swap_remove(idx))
+/// Which jobs at a place can run now.
+#[derive(Clone, Copy)]
+struct Room {
+    any: bool,
+    /// Thumb-slot jobs (thumb fills + thumb-only selections) have a cap of their own, so a
+    /// display job behind a queue of thumbs still runs immediately.
+    thumb: bool,
+    /// The phase-2 RAM permit: native-class selections hold native-sized buffers the byte
+    /// budget can't see until they return — cap them at the ADMISSION level so lighter work
+    /// keeps flowing past them.
+    native: bool,
+}
+
+impl Room {
+    fn at(place: &Place, running: &[Running], shared: &Shared, now: Instant) -> Room {
+        let (mut all, mut thumbs, mut natives, mut away) = (0, 0, 0, 0);
+        for r in running {
+            away += usize::from(r.place != Place::Here);
+            if r.counts_for(place, now) {
+                all += 1;
+                thumbs += usize::from(r.thumb);
+                natives += usize::from(r.native);
+            }
+        }
+        // Whatever hangs elsewhere, the disk that's here gets its threads.
+        let reachable = *place == Place::Here || away < 2 * shared.workers;
+        Room {
+            any: all < shared.workers && reachable,
+            thumb: thumbs < shared.thumb_cap,
+            native: natives < NATIVE_WALK_CAP,
+        }
+    }
+}
+
+/// Remove and return the highest-priority (lowest `prio`) *runnable* job.
+fn pop_best(inner: &mut Inner, shared: &Shared, now: Instant) -> Option<Job> {
+    let Inner { queue, running, .. } = inner;
+    let mut last: Option<(&Place, Room)> = None; // nearly always the same for all of them
+    let mut best: Option<(u32, usize)> = None;
+    for (i, job) in queue.iter().enumerate() {
+        if best.is_some_and(|(prio, _)| prio <= job.prio) {
+            continue;
+        }
+        let room = match last {
+            Some((place, room)) if *place == job.place => room,
+            _ => Room::at(&job.place, running, shared, now),
+        };
+        last = Some((&job.place, room));
+        let fits = room.any
+            && (room.thumb || !takes_thumb_slot(job))
+            && (room.native || !job.native_class);
+        if fits {
+            best = Some((job.prio, i));
+        }
+    }
+    let (_, at) = best?;
+    Some(queue.swap_remove(at))
 }
 
 #[cfg(test)]
@@ -1149,8 +1306,8 @@ mod tests {
             tracked: HashMap::new(),
             landed: HashSet::new(),
             inflight_bytes: 0,
-            thumb_inflight: 0,
-            native_inflight: 0,
+            running: Vec::new(),
+            threads: 0,
             epoch: 0,
             content_gen: 0,
             shutdown: false,
@@ -1176,6 +1333,7 @@ mod tests {
             thumb_class: false,
             replay: None,
             native_class: false,
+            place: Place::Here,
         };
         let k = (5, Purpose::Display, blaze_core::RepKind::Original);
         // A fresh job (re-requested after an epoch change) now owns item 5.
@@ -2078,5 +2236,234 @@ mod tests {
             .collect();
         results.sort_unstable();
         assert_eq!(results, [(0, false), (1, true)]);
+    }
+
+    // ---- #315: a drive that doesn't answer ----
+
+    /// Photos on one drive or another. Reading one can be made to hang.
+    struct On {
+        path: std::path::PathBuf,
+        hangs: bool,
+        back: AtomicBool,
+        begun: AtomicUsize,
+        now: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    impl ItemSource for On {
+        fn len(&self) -> usize {
+            1000
+        }
+        fn name(&self, _: usize) -> &str {
+            "a.jpg"
+        }
+        fn path(&self, _: usize) -> Option<&std::path::Path> {
+            Some(&self.path)
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            self.begun.fetch_add(1, Ordering::SeqCst);
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while self.hangs && !self.back.load(Ordering::SeqCst) {
+                assert!(std::time::Instant::now() < end, "nobody let it go on");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if !self.hangs {
+                std::thread::sleep(Duration::from_millis(5)); // so that several are under way at once
+            }
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            Ok(vec![0; 16])
+        }
+    }
+
+    impl On {
+        fn new(drive: &str, hangs: bool) -> Arc<On> {
+            #[cfg(windows)]
+            let path = match drive {
+                "here" => format!(r"{}\\a.jpg", std::env::var("SystemDrive").unwrap()),
+                other => format!(r"\\server\{other}\a.jpg"),
+            };
+            #[cfg(not(windows))]
+            let path = match drive {
+                "here" => "/a/a.jpg".to_string(),
+                other => format!("/Volumes/{other}/a.jpg"),
+            };
+            Arc::new(On {
+                path: path.into(),
+                hangs,
+                back: AtomicBool::new(false),
+                begun: AtomicUsize::new(0),
+                now: AtomicUsize::new(0),
+                most: AtomicUsize::new(0),
+            })
+        }
+
+        fn wait_for(&self, begun: usize) {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while self.begun.load(Ordering::SeqCst) < begun {
+                assert!(std::time::Instant::now() < end, "{begun} never began");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    /// Reads the photo, and that's all there is to decoding it.
+    fn reading(workers: usize) -> (DecodePool, Receiver<Outcome>) {
+        let decode: Arc<DecodeFn> = Arc::new(|source, item, _, _, _, _| {
+            let read = source.bytes(item);
+            read.map(|b| image(item, b.len()))
+                .map_err(|e| DecodeError::Corrupt(e.to_string()))
+        });
+        DecodePool::new(workers, 1 << 20, decode)
+    }
+
+    fn settles(pool: &DecodePool, threads: usize) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while pool.threads() != threads {
+            assert!(std::time::Instant::now() < end, "{}", pool.threads());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Prefetch had every thread waiting for a share that had stopped answering. The next folder, on another drive, got
+    /// none until the share came back.
+    #[test]
+    fn a_dead_drive_doesnt_hold_up_the_next_folder() {
+        let (pool, rx) = reading(3);
+        let (dead, here) = (On::new("dead", true), On::new("here", false));
+        let source: Arc<dyn ItemSource> = dead.clone();
+        pool.set_targets(1, 1, &source, &targets(&[0, 1, 2, 3, 4]));
+        dead.wait_for(3);
+        let source: Arc<dyn ItemSource> = here.clone();
+        let wanted: Vec<usize> = (0..12).collect();
+        pool.set_targets(2, 2, &source, &targets(&wanted));
+        let mut got = drain_n(&rx, 12);
+        got.sort_unstable();
+        assert_eq!(got, wanted);
+        // It had all the threads that it would have had, and not one more.
+        assert_eq!(here.most.load(Ordering::SeqCst), 3);
+        assert_eq!(dead.now.load(Ordering::SeqCst), 3, "still stuck");
+        // Once they're back there are as many threads as ever, and nobody hears of the old photos.
+        dead.back.store(true, Ordering::SeqCst);
+        settles(&pool, 3);
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+        pool.set_targets(3, 3, &source, &targets(&[0, 1, 2, 3]));
+        drain_n(&rx, 4);
+        assert_eq!((pool.threads(), here.most.load(Ordering::SeqCst)), (3, 3));
+    }
+
+    /// Blazing through a slow share leaves reads behind all the time. They're on the drive that the next ones need, so
+    /// there's nothing to gain from more threads, and a lot to lose.
+    #[test]
+    fn a_slow_drive_gets_no_more_threads_than_before() {
+        let (pool, rx) = reading(3);
+        let slow = On::new("slow", true);
+        let source: Arc<dyn ItemSource> = slow.clone();
+        for step in 0..6 {
+            pool.set_targets(
+                1,
+                1,
+                &source,
+                &targets(&[10 * step, 10 * step + 1, 10 * step + 2]),
+            );
+            std::thread::sleep(LET_GO / 3);
+        }
+        // Another folder there changes nothing.
+        pool.set_targets(2, 2, &source, &targets(&[0, 1, 2]));
+        std::thread::sleep(LET_GO * 2);
+        assert_eq!(slow.begun.load(Ordering::SeqCst), 3);
+        assert_eq!(pool.threads(), 3);
+        // A visit to this computer's disk brings more threads, and they're not for the slow one either.
+        let here = On::new("here", false);
+        let elsewhere: Arc<dyn ItemSource> = here.clone();
+        pool.set_targets(3, 3, &elsewhere, &targets(&[0, 1, 2, 3]));
+        drain_n(&rx, 4);
+        pool.set_targets(4, 4, &source, &targets(&[0, 1, 2]));
+        std::thread::sleep(LET_GO * 2);
+        assert_eq!(slow.begun.load(Ordering::SeqCst), 3);
+        slow.back.store(true, Ordering::SeqCst);
+        let mut got = drain_n(&rx, 3);
+        got.sort_unstable();
+        assert_eq!(got, [0, 1, 2]);
+        assert_eq!(slow.most.load(Ordering::SeqCst), 3);
+    }
+
+    /// A decode that nobody wants any more is mostly over in a moment. Two decks at once would only slow each other down.
+    #[test]
+    fn whoever_comes_back_soon_isnt_replaced() {
+        let (pool, rx) = reading(2);
+        let (old, here) = (On::new("stick", true), On::new("here", false));
+        let source: Arc<dyn ItemSource> = old.clone();
+        pool.set_targets(1, 1, &source, &targets(&[0, 1]));
+        old.wait_for(2);
+        let source: Arc<dyn ItemSource> = here.clone();
+        pool.set_targets(2, 2, &source, &targets(&[0, 1, 2, 3]));
+        std::thread::sleep(LET_GO / 5);
+        assert_eq!(here.begun.load(Ordering::SeqCst), 0, "not yet");
+        old.back.store(true, Ordering::SeqCst);
+        drain_n(&rx, 4);
+        assert_eq!(here.most.load(Ordering::SeqCst), 2);
+        settles(&pool, 2);
+    }
+
+    /// One dead drive after another. There's an end to it, and this computer's own disk is never left without threads.
+    #[test]
+    fn several_dead_drives_leave_room_for_the_disk_thats_here() {
+        let (pool, rx) = reading(2);
+        let dead: Vec<_> = (0..4).map(|n| On::new(&format!("dead{n}"), true)).collect();
+        for (n, drive) in dead.iter().enumerate() {
+            let source: Arc<dyn ItemSource> = drive.clone();
+            pool.set_targets(n as u64, n as u64 + 1, &source, &targets(&[0, 1, 2]));
+            if n < 2 {
+                drive.wait_for(2);
+            }
+        }
+        std::thread::sleep(LET_GO * 2);
+        let stuck: usize = dead.iter().map(|d| d.now.load(Ordering::SeqCst)).sum();
+        assert_eq!(
+            stuck, 4,
+            "two for each of two drives, and none for the others"
+        );
+        let here = On::new("here", false);
+        let source: Arc<dyn ItemSource> = here.clone();
+        pool.set_targets(9, 9, &source, &targets(&[0, 1, 2, 3, 4, 5]));
+        drain_n(&rx, 6);
+        assert_eq!(here.most.load(Ordering::SeqCst), 2);
+        assert!(pool.threads() <= 6, "{}", pool.threads());
+        dead.iter()
+            .for_each(|d| d.back.store(true, Ordering::SeqCst));
+        settles(&pool, 2);
+    }
+
+    /// Thumbnails have fewer threads than photos. Those that are stuck used to count for the next folder's, too.
+    #[test]
+    fn stuck_thumbnails_dont_hold_up_the_next_folders() {
+        let (pool, rx) = reading(3); // one thumbnail at a time
+        let (dead, here) = (On::new("dead", true), On::new("here", false));
+        let source: Arc<dyn ItemSource> = dead.clone();
+        pool.set_targets(1, 1, &source, &[Want::thumb(0, thumb_box())]);
+        dead.wait_for(1);
+        let source: Arc<dyn ItemSource> = here.clone();
+        let thumbs: Vec<Want> = (0..5).map(|i| Want::thumb(i, thumb_box())).collect();
+        pool.set_targets(2, 2, &source, &thumbs);
+        drain_n(&rx, 5);
+        assert_eq!(here.most.load(Ordering::SeqCst), 1, "still one at a time");
+        dead.back.store(true, Ordering::SeqCst);
+    }
+
+    /// Quitting waited for the share, with the window gone and Blaze still running.
+    #[test]
+    fn quitting_doesnt_wait_for_a_dead_drive() {
+        let (pool, _rx) = reading(2);
+        let dead = On::new("dead", true);
+        let source: Arc<dyn ItemSource> = dead.clone();
+        pool.set_targets(1, 1, &source, &targets(&[0, 1]));
+        dead.wait_for(2);
+        let clock = std::time::Instant::now();
+        drop(pool);
+        let took = clock.elapsed();
+        assert!(took < LAST_WAIT + Duration::from_secs(2), "{took:?}");
+        dead.back.store(true, Ordering::SeqCst);
     }
 }

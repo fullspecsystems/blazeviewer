@@ -93,6 +93,8 @@ with any pre-release suffix carried only by the tag.
 - Details and Copy Image Details say so when a file can't be read. It looked as if the photo had no data.
 - A drive that has stopped answering no longer keeps the details of photos on other drives waiting, and after ten
   seconds Blaze tells you that nothing was copied.
+- **A drive that has stopped answering no longer holds up photos on the others.** Open a folder on another drive, and
+  its photos load right away. Quitting doesn't wait for the drive either.
 - Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - The numbers beside the folders in the Folders panel keep up while Blaze is still finding photos. They could stay at
   the first number it found, or show photos that are gone.
