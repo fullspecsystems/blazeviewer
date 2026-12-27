@@ -1157,8 +1157,8 @@ mod tests {
     fn stream_installs_playback_on_header_plus_first_frame_and_starts_audio_once() {
         // A real still + companion .mov pair on disk, so `live_motion_path` resolves and
         // the audio effect fires (the pairing checks the .mov exists).
-        let dir = std::env::temp_dir().join("blaze_stream_install_test");
-        let _ = std::fs::create_dir_all(&dir);
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
         let still = dir.join("IMG_0001.jpg");
         std::fs::write(&still, b"not a real jpeg").unwrap();
         std::fs::write(dir.join("IMG_0001.mov"), b"not a real mov").unwrap();
@@ -1201,8 +1201,6 @@ mod tests {
             audio_starts, expected_audio_starts,
             "audio starts exactly once at install where Live audio is wired"
         );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

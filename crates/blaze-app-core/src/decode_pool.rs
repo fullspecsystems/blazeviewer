@@ -974,6 +974,26 @@ impl DecodePool {
         self.shared.results_tx.clone()
     }
 
+    /// TEST ONLY: what it's doing, for a test that waited in vain.
+    #[cfg(test)]
+    pub(crate) fn doing(&self) -> String {
+        let inner = self.shared.inner.lock().unwrap();
+        let running = inner
+            .running
+            .iter()
+            .map(|r| (r.cancel.load(Ordering::Relaxed), r.unwanted.is_some()));
+        format!(
+            "threads {}, running (called off, unwanted) {:?}, waiting {}, tracked {}, landed {}, bytes {}, undrained {}",
+            inner.threads,
+            running.collect::<Vec<_>>(),
+            inner.queue.len(),
+            inner.tracked.len(),
+            inner.landed.len(),
+            inner.inflight_bytes,
+            self.shared.outstanding.load(Ordering::Acquire),
+        )
+    }
+
     /// TEST ONLY: every job identity ever enqueued (#122) — the race-free way to assert
     /// a want was or wasn't emitted (tracked/queued empty out as workers finish).
     #[cfg(test)]
@@ -2388,6 +2408,78 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+    }
+
+    /// Somebody changes their mind all the time, between two drives with a slow read now and then. Whatever is wanted
+    /// last always comes, and in the end there are as many threads as before.
+    #[test]
+    fn whats_wanted_last_always_comes() {
+        let rounds: u64 = std::env::var("BLAZE_POOL_ROUNDS").map_or(12, |n| n.parse().unwrap());
+        let one = |seed: u64| {
+            let workers = 1 + seed as usize % 3;
+            let dice = AtomicUsize::new(seed as usize * 7919 + 1);
+            let roll = move |sides: usize| {
+                let next = |x: usize| x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let was = dice.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |x| Some(next(x)));
+                (was.unwrap() >> 33) % sides
+            };
+            let roll = Arc::new(roll);
+            let dice = Arc::clone(&roll);
+            let decode: Arc<DecodeFn> = Arc::new(move |_, item, _, _, _, stop| {
+                let slow = dice(40) == 0;
+                std::thread::sleep(Duration::from_millis(if slow {
+                    300
+                } else {
+                    dice(3) as u64
+                }));
+                if dice(2) == 0 {
+                    has_read(stop)?;
+                }
+                Ok(image(item, 4))
+            });
+            let (pool, rx) = DecodePool::new(workers, 1 << 12, decode);
+            let decks: [Arc<dyn ItemSource>; 2] = [On::new("here", false), On::new("away", false)];
+            for round in 1..=rounds {
+                let (mut gen, mut wanted, mut came) = (0, 0, false);
+                for turn in 0..1 + roll(12) as u64 {
+                    gen = round * 100 + turn;
+                    (wanted, came) = (roll(6), false);
+                    pool.set_targets(gen, gen, &decks[0], &[]);
+                    let items: Vec<_> = (0..1 + roll(4)).map(|i| wanted + i).collect();
+                    pool.set_targets(gen, gen, &decks[roll(2)], &targets(&items));
+                    pool.look_after();
+                    std::thread::sleep(Duration::from_millis(roll(4) as u64));
+                    while let Ok(o) = rx.try_recv() {
+                        pool.received(&o);
+                        came |= (o.key.content_gen, o.key.item) == (gen, wanted);
+                    }
+                }
+                let end = std::time::Instant::now() + Duration::from_secs(20);
+                while !came {
+                    pool.look_after();
+                    if let Ok(o) = rx.recv_timeout(Duration::from_millis(1)) {
+                        pool.received(&o);
+                        came = (o.key.content_gen, o.key.item) == (gen, wanted);
+                    }
+                    let late = std::time::Instant::now() > end;
+                    assert!(!late, "seed {seed}, round {round}: {}", pool.doing());
+                }
+            }
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while pool.shared.inner.lock().unwrap().threads != workers {
+                assert!(
+                    std::time::Instant::now() < end,
+                    "seed {seed}: {}",
+                    pool.doing()
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        std::thread::scope(|s| {
+            for seed in 0..12 {
+                s.spawn(move || one(seed));
+            }
+        });
     }
 
     /// Reads the photo, and that's all there is to decoding it.

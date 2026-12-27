@@ -97,12 +97,30 @@ fn show(core: &mut AppCore, item: usize) {
 /// Ticks until this is so. That it never will be takes ten seconds: the first picture can be slow to decode.
 fn until(core: &mut AppCore, so: impl Fn(&AppCore) -> bool) -> bool {
     let end = Instant::now() + Duration::from_secs(10);
+    let (mut ticks, mut longest) = (0, Duration::ZERO);
     while !so(core) && Instant::now() < end {
         core.now = Instant::now();
         core.tick();
+        (ticks, longest) = (ticks + 1, longest.max(core.now.elapsed()));
         std::thread::sleep(Duration::from_millis(1));
     }
-    so(core)
+    let so = so(core);
+    if !so {
+        let desk = &core.details_desk;
+        let copy = desk.copy.as_ref().map(|c| (c.rounds, c.heard.elapsed()));
+        let probe = core.details_probe.as_ref();
+        eprintln!(
+            "waited in vain: {ticks} ticks, the longest {longest:?}, copy {copy:?}, read {:?}, picture coming {:?}, caught up {}, failed {:?}, toast {:?}, readers {}, pool: {}",
+            probe.map(|p| (p.item, p.looks, p.heard().elapsed())),
+            desk.coming,
+            core.target_caught_up(),
+            core.failed_reason,
+            core.toast_native.as_ref().map(|t| &t.message),
+            desk.readers().threads(),
+            core.pool.doing(),
+        );
+    }
+    so
 }
 
 fn text(core: &AppCore) -> String {

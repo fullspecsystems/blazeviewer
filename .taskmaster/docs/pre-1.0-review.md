@@ -47,8 +47,8 @@ This is a recommended order. It does not make shipping search, a file manager or
 
 ## Handoff
 
-- **Rowan · 2026-12-27 · Rafael's findings on neighbours, versions and slow drives, `6e96e015..708fed36`.** #311 to #314 are closed.
-  #315, #316 and #317 are in review. #318, #319 and #322 are open, #320 and #321 put off. The rules are ADR-025.
+- **Rowan · 2026-12-27 · Rafael's findings on neighbours, versions and slow drives, `6e96e015..4c0936ed`.** #311 to #315 are closed,
+  on the owner's word. #316 and #317 are in review. #318, #319 and #322 are open, #320 and #321 put off. The rules are ADR-025.
   - **#316, an item on its own.** `ItemSource::beside` is the folder that may be looked at for an item, and `None` unless the source
     says otherwise. Covers, cue sheets, subtitles, Live Photos and OpenSCAD designs go by it. Files and folders open as before. A trace of
     what the system was asked shows no attempt at anything else for a song, a film, a photo and a design on their own.
@@ -62,7 +62,13 @@ This is a recommended order. It does not make shipping search, a file manager or
   - **#318, begun.** Windows tells when anything about a file was changed, so one with its old size and date is noticed there, too.
   - **Checked by Codex**, twice. It found that P counted its second from the wrong moment and could outlive a visit, that a single-frame
     step was lost, that a late answer started a slide over, that exporting a design went around `beside`, and that an archive's entry
-    could name a folder of the computer on Windows. All of that is fixed.
+    could name a folder of the computer on Windows. All of that is fixed, and so are the ends that its second look found.
+  - **Tests.** Core, decode, source and bridge on the Mac with FFmpeg playback, with probing only and without codecs, clippy, Swift, and the Linux
+    container. 28 of the fixes were taken out one at a time. For 27 of them a test failed or never ended, and the last one has a second guard behind it. The
+    real app on a test Mac before and after, with a folder that plays a dead share.
+  - **Not explained.** `generation_data_is_about_the_file_that_is_there_now` waited its full 10 s in one of about 105 runs of the core tests, and
+    never again, not with the Linux container or 60 busy loops beside it, nor in 3,000 runs by itself. A new stress test of the
+    decode pool lost nothing in 7,200 rounds. When it happens again, the test says what it was waiting for.
   - **Not covered.** Opening something still waits for its drive in several places (#322). Players open files by name, so a picture and its film can be of
     two versions (#318). A link to a share counts as local. Windows and Linux were read, not traced.
 
