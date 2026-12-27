@@ -922,9 +922,14 @@ impl DecodePool {
     /// Start more threads if all of them are busy, some of those are stuck, and there's a job on another drive. The host
     /// calls this on every tick, and [`has_work`](Self::has_work) has it tick for as long as a job waits. When the system
     /// has no thread to give, that's the next try, too.
+    ///
+    /// It never waits for the lock. Right after a key press all threads wake up and want it as well, which kept the next
+    /// frame waiting for 4 to 10 ms. Threads that do want it aren't stuck.
     pub fn look_after(&self) {
         let shared = &self.shared;
-        let mut inner = shared.inner.lock().unwrap();
+        let Ok(mut inner) = shared.inner.try_lock() else {
+            return;
+        };
         let now = Instant::now();
         let stuck = inner.running.iter().filter(|r| r.is_stuck(now)).count();
         let most = shared.workers + stuck.min(2 * shared.workers);
