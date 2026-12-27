@@ -4474,6 +4474,1418 @@
         "testStrategy": "Compare authored audio with output at the join on Mac and Windows, including both mixes, paused seeks in both directions and Replay. Check continuity and long-term sync. Keep ordinary file playback unchanged. Measure frame intervals and rendered samples through the join, including missing or repeated material. Verify AC-3 (stream 2 → 3) and PCM (3 → 2) by stable substream ID. Retest deinterlacing Auto and Off, cancellation, seamless VOB boundaries and multi-clip Blu-rays.",
         "subtasks": [],
         "updatedAt": "2026-12-21T14:32:28.400Z"
+      },
+      {
+        "id": 80,
+        "title": "Slideshow + video: pick a policy (a played clip holds the slideshow until it ends; a paused one holds it forever)",
+        "description": "Slideshow (s) does nothing when a video is playing — it will not advance/play. Before fixing, resolve the design question of how a slideshow should treat a video item, then implement it consistently across platforms (macOS native AVPlayer + Windows/Linux VideoSession). Deferred by owner for a later evaluation pass. || TRIAGE 2026-11-29: The \"stall\" is the designed hold from #79 (app_core_impl.rs:1510-1527): a played clip holds until it ends, a paused one forever, an unplayed one advances as a poster. Needs an owner decision (80.1), then the change (80.2). || DECIDED 2026-12-24 and built with #217: with the switch off a video goes by as its picture, with it on it plays to its end. One that someone plays or pauses by hand still holds the slideshow.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [
+          "79"
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Decide the slideshow-video policy",
+            "description": "Pick between: (a) play the video to completion, then advance; (b) treat it as a still (show the poster for the normal slideshow interval, no playback); (c) play the video but cap it at the slideshow interval, then advance; or a hybrid (e.g. play up to min(clip length, interval)). Consider muted/audio, hold-to-blaze interaction, and very long clips.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 2,
+            "title": "Fix slideshow advancing while a video is active",
+            "description": "Slideshow currently stalls when a video item is current — the advance timer does not fire / the video blocks it. Make the slideshow tick reach video items and drive them per the chosen policy on all shells (macOS native player, winit/egui VideoSession).",
+            "status": "done",
+            "parentId": "undefined"
+          }
+        ],
+        "updatedAt": "2026-11-29",
+        "details": "CLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Built with #217 in 0.10.0."
+      },
+      {
+        "id": 88,
+        "title": "Spike: read-only Apple Photos Library (.photoslibrary) as an ItemSource - go/no-go",
+        "description": "Feasibility spike: point Blaze Viewer at a macOS Photos library (~/Pictures/Photos Library.photoslibrary) and browse it in-place — photos, videos, and Live Photos — without exporting first. The library is a package: originals/<hex>/<uuid>.<ext> master files, resources/ derivatives, and database/Photos.sqlite (Core Data Z_-tables) holding names/dates/albums/Live-Photo pairings. Two routes: (a) direct read-only SQLite + filesystem — works cross-platform (Win + Mac) on any local/copied library, but chases an undocumented schema and can't reach iCloud 'optimize storage' cloud-only originals; (b) macOS PhotoKit (PHAsset/PHImageManager/PHLivePhoto) — robust + iCloud-aware but Mac-only. Fits the existing PhotoSource seam (like Zip/7z sources) and the synthetic folder-tree seam (albums/years/moments as 'folders'); the decode + video + Live-Photo pipelines already handle exactly this content. Output a go/no-go with recommended architecture and effort. Read-only only — never write to the library (no-trace guarantee). || TRIAGE 2026-11-29: No code. PhotoSource is now ItemSource (152ef96b). Removed the dangling dependency on \"79\" (not a task id). Speculative; keep only if the owner still wants it. || EXPLORED 2026-12-22 (owner is interested again: a .photoslibrary inside a folder should open like a folder). Recommended: PhotoKit for the system library on the Mac first, view-only, albums as folders. The direct SQLite route is a later step, for other libraries and for Windows/Linux: Apple doesn't document it, osxphotos (MIT) reads it on macOS and Linux but calls macOS 26 support limited, and it can't reach originals that are only in iCloud. PhotoKit has no way to open a library other than the system one, and no read-only permission level (addOnly or readWrite). PHAssetResourceManager.requestData delivers an original in chunks to memory, no file needed. MEASURED 2026-12-22 by Giz on macOS 27.2.1 (Apple silicon laptop, large real library, Optimize Mac Storage on, one evening, small samples). On the Mac: about 1 in 13 photo originals, none of 60 videos. Best picture for an iCloud-only photo without the network: 256 px for 100 of 100, 512 for 52, 1024 and 1536 for 24, 2560x1664 for 11 of 40. PhotoKit doesn't step down by itself: ask for a size it lacks and you get 64 px and error 3164. Without the network a 256 px picture takes 0.7 ms (p50), a screen-sized one from a local original 23 ms. Listing everything took 115 ms and reading date, size and kind 344 ms, but PHAssetResource costs 1.8 ms per item, so not for the whole list. requestImage at screen size with the network on: 0.3 to 0.8 s for 5 photos. The two of about 20 MB came as a smaller version, the three of 2 to 4 MB brought the whole original. requestData gives nothing until the download is done, so there is no progressive decode. Photos keeps what it downloads for us, and the space isn't counted as purgeable right away. Cancelling answers in 6 ms. SECOND ROUND, same day, 27 iCloud-only unedited photos with nothing at 1024 px on the Mac. Asked for 2560x1664: 6 brought the whole original (all landscape, 2 to 7.2 MB), 15 came as a smaller version (2 to 29.5 MB, including all 7 portrait ones and everything of 8 MB or more). Asked for 1024x1024: 6 of 6 came as a smaller version. So file size alone doesn't decide it. Giz's reading, not proven: iCloud holds a middle size, and a request slightly above it fetches a small original instead, so a box of about 2048 might avoid nearly all originals. Time: 0.31 to 1.03 s at screen size (median 0.46), 0.35 to 0.77 s at 1024. CANCEL, one 320 MB video original stopped at 17 MB: the transfer ended within about 2 s and the original wasn't kept, but free space had dropped by about the size of the whole file (335 MB) and wasn't back after 74 s. UNCONFIRMED: free space on that Mac also fell 488 MB in 9.5 minutes with no test running, so it can't be blamed on the cancel. VIDEOS, one iCloud-only clip per case with requestPlayerItem: they stream, first frame after 0.6 to 1.3 s and about 6 MB, no original kept, about 7 MB of disk for all four. Automatic mode gave 1080p for a 4K original. The asset is an AVURLAsset with a private scheme, so only AVPlayer can play it, not FFmpeg. One clip kept downloading for at least 3 s after pausing, while the player item was still held: let go of it on navigation. DESIGN: 256 px without the network while blazing, larger sizes without it just after stopping, a sharper picture with the network when parked (cancelled by the next key), asked for in a box somewhat smaller than the screen so the original isn't fetched, the original only for zoom and 1:1, with progress. Videos stream through AVPlayer on Play, and Details should say when the picture is a smaller version. Downloads add to the library's disk use, so it needs a setting or a note (owner's call). OPEN: whether and when Photos lets the copies go, and the space from the cancelled video (after 2 hours all 4 downloaded originals were still there; next recheck on the evening of 2026-12-23. Go by whether an original is still readable with the network off, not by free space). After that, so that new downloads don't blur it: the cancel again with free space sampled every second and a stretch without downloads to compare, a 2048 box, whether the smaller versions are really sharp at the size returned, seeking in a streamed video, full 4K, and whether letting go of a video stops its traffic. The app needs NSPhotoLibraryUsageDescription and, with the hardened runtime, the photos-library entitlement. Do the guard first (task 256). || PLAN 2026-12-22: .taskmaster/docs/photos-library-plan.md, with a prototype of the fetcher tested on the real core and four Codex reviews. The owner decided: the middle-sized iCloud picture on stopping, the full one only when the photo is used. Building waits for the owner to see the plan. THIRD ROUND by Giz, no downloads: 256 px pictures at about 6,000 a second from 8 background threads, almost always there but not guaranteed. Captions, keywords and file names cost 0.25 ms a photo to read, and searching them in memory about 30 ms. PhotoKit throws an exception for a filter on caption, keyword, file name, location or edits, so allow only a fixed list. Sort the whole library ourselves, and leave albums in their own order. requestData without the network tells whether an original is on the Mac (4.4 ms with the resource lookup). || DECIDED 2026-12-23 (owner): the first release with Apple Photos is Mac only, stages 1 to 3 of the plan (albums, videos, Live Photos, Text, Export). Windows and Linux follow later with our own reader. Search isn't part of it: it belongs to #205. || 2026-12-23 (owner): a button for the Photos library on the open screen, under Open File and Open Folder. And think the whole app through for a place that isn't files: see \"One Blaze, two kinds of places\" in the plan. || THE LIBRARY KEEPS UP BY ITSELF (the owner asked, 2026-12-23): photos added or recovered elsewhere join the album on screen with the next step, and the list of albums, their names, order and counts are brought up to date at once. Photos says so by itself, so nothing is checked on a timer. At most every two seconds, and never while a key is held. Tried on the test Mac with a second program changing the library. Not covered: a photo that's edited elsewhere stays as it was until it's opened again.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Map the .photoslibrary structure + Photos.sqlite schema",
+            "description": "Document originals/ hex-fanout layout, resources/derivatives, and the Z_-prefixed Core Data tables (ZASSET, ZADDITIONALASSETATTRIBUTES, ZGENERICALBUM, ZASSETCONTRIBUTOR…): asset uuid -> original filename, capture date, kind (photo/video), favorite, album membership, Live-Photo pairing id, and the iCloud local-vs-cloud flags. Catalog schema drift across macOS 13/14/15/26. Lean on osxphotos (MIT) as a schema reference — knowledge, not code.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 2,
+            "title": "Prototype a read-only asset reader (rusqlite)",
+            "description": "New blaze-source backend that opens Photos.sqlite read-only, without writing anything to the library. NOT immutable=1: while Photos runs that misses what's still in the WAL and can read garbage (checked 2026-12-22). It lists assets, and resolves each to its originals/<hex>/<uuid>.<ext> path. Yield bytes/paths through the existing PhotoSource 'encoded bytes + name for item i' contract. Confirm rusqlite is low build-risk cross-platform.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 3,
+            "title": "Assess iCloud 'optimize storage' reality (the cross-platform gate)",
+            "description": "Measure, on a real library, how many originals are actually on disk vs cloud-only. If cloud-only is common, direct-FS is weak: define the derivative fallback (resources/derivatives rendered JPEG) or a 'cloud only' placeholder. This decides whether the cross-platform direct-FS route is viable or macOS PhotoKit is required for a good experience.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 4,
+            "title": "Evaluate the macOS PhotoKit backend",
+            "description": "PHAsset/PHFetchResult/PHImageManager/PHAssetResourceManager + PHLivePhoto in the SwiftUI shell: async request-based access, transparent iCloud download, native Live-Photo pairing, albums/moments/smart-albums. Note the NSPhotoLibraryUsageDescription consent prompt + entitlement. Compare robustness/iCloud vs the direct-FS route; sketch it as a second PhotoSource impl. STRATEGIC: PhotoKit is the SAME framework on iOS — this backend is the foundation for a future iOS version, where it is the ONLY viable photo source (iOS has no filesystem access to the library, so the direct-FS route gives iOS nothing). Keep it seam-clean so it ports.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 5,
+            "title": "Map albums / years / moments onto the folder-tree seam",
+            "description": "Reuse the synthetic folder-tree the archive sources already provide (Shift+F): represent Albums (and/or Years > Months) as navigable 'folders' scoping the deck. Sketch PhotosLibrarySource: PhotoSource + its tree provider.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 6,
+            "title": "Prove the decode/video/Live-Photo pipeline works unchanged on library bytes",
+            "description": "Smoke-test that HEIC stills, plain videos, and a still+.mov Live-Photo pair sourced from the library flow through the existing decode + video + Live-Photo players with no pipeline changes on both Windows and macOS.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 7,
+            "title": "Privacy + safety review",
+            "description": "Guarantee read-only: never write to the library, read the live WAL database without writing to it (not immutable=1, see subtask 2) or copying originals to disk. Re-run the no-trace audit/integration test so viewing a library writes nothing.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 8,
+            "title": "Write up go/no-go + recommended architecture",
+            "description": "Recommend: cross-platform direct-FS MVP, macOS PhotoKit, or both-behind-one-seam. Include effort estimate, schema-maintenance burden, and the value vs. 'just export from Photos' baseline (the win is in-place browsing + a fast single-query scan over a huge library).",
+            "status": "done",
+            "parentId": "undefined"
+          }
+        ],
+        "updatedAt": "2026-12-20T17:36:08.462Z",
+        "details": "CLOSED 2026-12-27 (the owner: \"close the finished tasks\"). The answer was go. Built by hand instead of as a spike (apple-photos-library-plan.md), out in 0.10.0. Changing things is #258, search #205. Windows and Linux would need a reader of their own, and nobody has asked for one yet."
+      },
+      {
+        "id": 143,
+        "title": "Audio still drifts out of sync on long MKV playback (macOS Session route)",
+        "description": "Owner report 2026-11-13: playing a feature-length MKV, audio still sometimes gets out of sync with the picture. Intermittent, not constant. Owner expects the fix to be tedious.\n\nREPRO FILE (owner's NAS, over SMB; the exact path is in the gitignored .taskmaster/local/notes.md on the owner's Mac, since this repo is public): Blade Runner 2049 UHD remux, ~68 GB MKV, 2h43m, ~55.5 Mb/s. Video: HEVC Main 10, 3840x2160, 23.976 fps, PQ HDR10 + Dolby Vision. Audio: TrueHD + Atmos 7.1 48 kHz (default) + AC-3 5.1 compatibility track. 20+ PGS subtitle tracks.\n\nWHICH PIPELINE: on macOS, MKV takes the Session route (FFmpeg demux/decode -> wgpu -> Metal; macos_native_route says MKV isn't AVPlayer-native, and the sample-buffer presenter is parked behind PB_SAMPLE_BUFFER=1). Audio is the master clock: video is paced to the audio position with a bounded correction (video_session.rs MAX_AUDIO_CORRECTION, ~200 ms/s of convergence), and starvation rebuffers rather than drifts (STARVATION_REBUFFER = 300 ms). TrueHD is decoded by FFmpeg to PCM on the owned off-main audio decoder (overhaul 1E).\n\nPRIOR WORK (none of it an open task on this): #79 built the streaming player and its audio-position-corrected sync (79.6: physical lip-sync was left as a manual check). The video-playback-overhaul plan fixed the post-seek and starvation audio bugs R2/R4/R5 (1B, 1D, 1E). #133 [review] added the SMB read-ahead ring; this file is exactly the high-bitrate-over-SMB case it targets.\n\nHYPOTHESES (unranked, none tested):\n(a) A rebuffer or long read stall over SMB resumes video and audio at slightly different points.\n(b) A seek, pause/resume or track switch lands audio and video on different timestamps (the R4/1D seek coordinator settles audio 250 ms after landing).\n(c) Steady drift between the audio device clock and the clock video is paced against, if the correction loop isn't actually engaged on this path (e.g. after a discontinuity).\n(d) Output latency (Bluetooth/AirPlay/HDMI, or a device change mid-film) that isn't compensated; that would read as constant, not intermittent.\n(e) TrueHD-specific: decoder delay, Atmos substream handling, or the 7.1 downmix/resample path.\n\nNEXT TIME IT HAPPENS, capture: how far into the film; audio ahead or behind, roughly how much; whether it followed a seek, pause, subtitle/audio track change or a visible stutter; whether it corrects itself or stays off; which output device; whether switching to the AC-3 track or pausing/resuming fixes it.\n\n2026-12-18. Diagnostics and the confirmed empty-buffer clock fix landed. See the Handoff in .taskmaster/plans/133-network-video-readahead.md for the Mac device test and synthetic comparison. Both codecs recovered after a forced stall and repeated seeks. Original long network playback and Windows comparison remain unverified.\n\n2026-12-19. The muted Mac overnight test covered long MKV playback, rapid seeks and track switches over SMB. No sustained clock drift appeared. The precise long-film symptom and a physical lip-sync check remain open. See the latest Handoff in .taskmaster/plans/133-network-video-readahead.md.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Instrument: put the A/V offset in the PB_TRACE session diag",
+            "description": "Add presented-video PTS minus audio clock position (and the current audio output latency, plus the correction applied) to the ~2 s session diag line, and log discontinuity/rebuffer/seek events with their offsets. Without this, 'sometimes out of sync' can't be measured or tied to a cause. Durations only, no paths (privacy rule). || 2026-12-18: ef6d4ce0 pairs the current frame PTS with the audio sample and records signed A/V offset, correction, sample age and Mac output latency. Traces also cover seeks, pauses, underruns and hard corrections.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Reproduce and characterize with the owner's repro file",
+            "description": "Play the repro file over SMB with PB_TRACE=1. Establish whether the offset jumps at an event (rebuffer, seek, pause, track switch) or creeps steadily, its sign and size, and whether it self-corrects. Compare the TrueHD track with the AC-3 compatibility track, and a local copy against SMB.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "Check Windows on the same file",
+            "description": "Windows decodes video with Media Foundation and audio via WASAPI/FFmpeg. If it drifts there too the cause is likely shared core pacing; if not, it's the macOS Session audio path. Needs the Windows session.",
+            "status": "cancelled"
+          },
+          {
+            "id": 4,
+            "title": "Fix, with a regression test for the cause found",
+            "description": "Shape depends on 1-3. Pin the specific event (e.g. a rebuffer mid-play, a seek) in a VideoSession unit test with a fake clock, the way the starvation/seek tests already do. || 2026-12-18: 653ae1b4 fixes a proven post-underrun clock error and stale seek completions. Device and instrumented host tests cover the mechanism. Keep open until verified against the original intermittent symptoms. 2c77d9a2 also fixes lost audio corrections after a late seek. A generated long-GOP transport stream reproduced this mechanism. A connection to the reported MKV symptom is unproven.",
+            "status": "done"
+          }
+        ],
+        "updatedAt": "2026-12-21T06:00:00.000Z",
+        "details": "2026-12-21 (owner): likely fixed. Rowan's recent A/V and audio work fixed several bugs that could explain it, and the drift has not been seen since. A bug's absence can't be proved, so keep testing long films by hand and reopen this task if it recurs."
+      },
+      {
+        "id": 155,
+        "title": "quick-xml >= 0.41 (RUSTSEC-2026-0194/0195): take little_exif 0.6.24+ when released",
+        "description": "Found during the #151 library research, verified on rustsec.org 2026-11-23. (1) zip 2.4.2 with aes-crypto (blaze-source, blaze-app-core): WinZip-AES entries are accepted without their HMAC check when the data ends early or is empty (CVSS 6.5); this is reachable on the view path, since encrypted ZIPs open as archive doors. Fixed in zip >= 9.0, a major-version jump, so expect API churn in blaze-source. (2) quick-xml < 0.41: a quadratic duplicate-attribute check and unbounded namespace allocation (both DoS, CVSS 7.5). In the lock at 0.37.5 via little_exif, which only the explicit Save Rotation command uses, and at 0.30 (zbus_xml) and 0.39 (wayland-scanner), which are build-time, trusted input. Low exposure today, but the #151 3MF parser must start on >= 0.41. ALSO (2026-11-23): zip 2.x rejects ZIPs whose ZIP64 extra field carries a stale local-header offset beside a valid 32-bit one (Bambu Studio writes 3MFs this way; other tools may write ZIPs this way), reporting a misleading 'Could not find EOCD'. blaze-mesh already moved to zip 9.8 for this; blaze-source's archive doors still have the bug until this bump. PROGRESS (2026-11-26): part (1) DONE. zip 2.4.2 is gone from both lockfiles; blaze-source (+ the blaze-app-core / blaze-decode / blaze-app test fixtures) are on zip 9.8 with deflate-flate2 (+ aes-crypto where needed). ZipSource reads every whole entry through read_zip_entry, which makes one probe read past the declared size: zip only checks the CRC-32 and the AES HMAC when a read returns EOF, and the old take(size) never made that read, so the bump alone left empty and early-ending deflated AES entries unauthenticated (proven by tests that fail without the probe). Regression tests: zip_aes_empty_entry_with_a_bad_auth_code_is_refused, zip_aes_deflate_tail_is_authenticated, zip_with_stale_zip64_offsets_opens_and_reads. zip 0.6.6 is velopack's (blaze-app, Windows only), built with deflate only (no aes/pbkdf2/hmac in its lock entry), so unaffected. REMAINING: part (2) quick-xml. little_exif 0.6.23 is the newest release and still requires quick-xml ^0.37.5; upstream main already depends on quick-xml 0.41.0 but is unreleased. Take little_exif's next release (0.6.24+) when it ships, or exact-pin a reviewed git rev if it can't wait. Also still open from details: the local cargo-audit / cargo-deny step in the release checklist (neither tool is installed on the Studio yet). || TRIAGE 2026-11-29: zip is fixed (5a94acba, 0.5.0 Security). Cargo.lock still has little_exif 0.6.23 -> quick-xml 0.37.5, reachable only from the explicit Save Rotation command. The cargo-audit/cargo-deny release step moved to #165.",
+        "details": "Check whether velopack's zip 0.6.6 enables AES (probably not; then it is unaffected). Bump little_exif if a release pulls quick-xml >= 0.41, otherwise note the residual. Add a local cargo-audit (or cargo-deny advisories) step to the release checklist: run locally, never as a paid CI job.\n\nChecked 2026-11-26: velopack's zip 0.6.6 is built without AES (its Cargo.lock entry depends on byteorder, crc32fast, crossbeam-utils and flate2 only; no aes, hmac or pbkdf2), so it is unaffected. little_exif is still 0.6.23 on crates.io, pulling quick-xml 0.37.5: the residual stands until a release. The other quick-xml < 0.41 in the lock are Linux-only and read trusted XML (wayland-scanner 0.39.4 at build time, zbus_xml 0.30.0 for D-Bus introspection); blaze-mesh's 3MF reader is on 0.42.0.\n\nDONE 2026-12-22: little_exif is gone. Save Rotation now changes the two Orientation bytes itself (blaze-app-core/src/jpeg_orientation.rs), so quick-xml 0.37.5 left the lock. What remains below 0.41 is Linux-only and reads trusted XML (zbus_xml, and wayland-scanner at build time).",
+        "testStrategy": "The existing archive suites (ZIP incl. AES password entries) stay green after the zip bump; cargo audit reports no advisories for zip or quick-xml on the shipped dependency graph.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "updatedAt": "2026-12-22T19:30:00.000Z"
+      },
+      {
+        "id": 169,
+        "title": "DXF and DWG drawings (2D CAD): read and draw .dxf and .dwg like an SVG",
+        "description": "Owner request 2026-12-01: CNC and sheet-metal work from JLCCNC means DXFs alongside the 3D files and PNGs in project folders. Our own reader (pb-decode::dxf) rather than the dxf crate (~0.8 MB of dependencies; refused 4 of LibreDWG's 113 test DXFs outright over objects a picture never draws). DWG was deferred on 2026-12-01 for download size, then added on 2026-12-03 at the owner's call (subtask 6): acadrust (MPL-2.0) turns a DWG into DXF in RAM for the same drawing path, +2.6 MB on the DMG.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Reader: ASCII and binary DXF to layers, line types, blocks, entities",
+            "description": "pb-decode/src/dxf/read.rs. Tolerant: an unparsable value becomes a default, a truncated file draws what it has. LINE, CIRCLE, ARC, ELLIPSE, LWPOLYLINE, POLYLINE (2D/3D, polyface, polygon mesh, spline-fit), SPLINE/HELIX, SOLID/TRACE, 3DFACE, HATCH (all edge types, styles, pattern lines), TEXT, MTEXT, ATTRIB, ATTDEF tags outside blocks, INSERT (arrays, attributes), DIMENSION and ACAD_TABLE via their blocks, LEADER (straight and spline), POINT ($PDMODE/$PDSIZE).",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Drawing: blocks, OCS, colours, line types, hatches, stroke-font text into tiny-skia",
+            "description": "pb-decode/src/dxf/draw.rs and text.rs. Two walks through one code path (bounds, then raster with a quarter-pixel curve tolerance). Dark sheet like CAD model space; near-black reads as white. Hershey simplex stroke font with tightened bearings and a regular weight.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "App wiring: routing, picker lists, Mac UTI, Windows Open With",
+            "description": "is_supported_extension, decode/export routing, full_res_eligible excludes dxf (drawn per viewport, as SVG), pb-app picker filter, default_app.rs Drawing ProgId (Open With only), Mac open panel, Info-swift-host.plist 'CAD Drawing' (LibreOffice's UTI + imported com.autodesk.dxf).",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "DXF follow-ups (not requested)",
+            "description": "Sharp zoom (done as subtask 5). CJK text (a system-font fallback). MULTILEADER, MLINE (walls in architectural DWGs), images/underlays/wipeouts, external references, XLINE/RAY, ACIS 3D solids and regions (a DWG's saved picture covers the solid-only case), proxy graphics (TArch walls in gh109_1). Paper-space layouts drawn through their viewports: a drawing saved on a sheet opens there in AutoCAD, and we show model space (gh44-error, example_2018). Line weights. Windows runtime check of Open With and drawing, DXF and DWG. DWG size levers, declined by the owner 2026-12-03 (size accepted): acadrust at opt-level z (-0.48 MB compressed, ~30% slower reads) or an adapter that skips its DXF writer (-0.6 MB).",
+            "status": "deferred"
+          },
+          {
+            "id": 5,
+            "title": "Sharp zoom for drawings (DXF, and SVG with it)",
+            "description": "Owner 2026-12-01: zooming in blew up the fit-sized picture instead of redrawing it. Now: once the view holds still for 120 ms, the visible part (plus 10% each side) is redrawn at screen resolution on a worker (pb_app_core::vector_detail, the parsed picture kept between redraws) and drawn over the picture by the renderer's detail layer (scissored, so a transparent SVG's blurry edges don't show through). Covers SVG too.",
+            "status": "done"
+          },
+          {
+            "id": 6,
+            "title": "DWG through acadrust into the DXF drawing path",
+            "description": "Owner decision 2026-12-03: bundle acadrust (MPL-2.0, pinned =0.6.9, no default features). pb-decode/src/dxf/dwg.rs reads a DWG (failsafe, 1 GiB decompression cap) and writes binary DXF in RAM for dxf::open, so DWG draws, zooms sharp and exports exactly like DXF (codec DWG). The DWG's saved picture: shown first for a DWG of 1 MB or more (is_preview, sharpened on landing), and for good when nothing in it is drawable (codec 'DWG (saved preview)'). Fidelity: 103 of 131 LibreDWG test DWGs draw, the rest are fixtures that are empty as DXF too; 40 of 42 DWG/DXF pairs pixel-identical; matches AutoCAD's JPGs; fixed HELIX for both formats. No panics in 13,100 corrupted reads; fuzz target drawing_open. Size in the app: +2.6 MB on the DMG, +5.8 MB installed (the 1.9 MB estimate linked only the reader). Spike in spikes/dwg-reader. Wired: pickers, Windows Open With (Drawing ProgId), Mac open panel + com.autodesk.dwg; THIRD-PARTY-NOTICES + licenses/acadrust-*.",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 170,
+        "title": "Toggling fullscreen sometimes shows an earlier photo (maybe the one first opened)",
+        "description": "Owner report 2026-12-02 (Windows session): toggling in or out of fullscreen sometimes shows an image you hadn't looked at for a while, possibly the one first opened in that folder. Intermittent, no reliable repro yet, not investigated. Logged only; the owner asked for no work now.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Leads from a quick read only, unconfirmed:\n1. The renderer's held texture (blaze-render gpu.rs `held`; the draw falls back to it through choose_draw_source when the ring has no slot for the item). A photo opened directly is shown through the single-image/held path before its folder's scan lands, which would fit 'the one first opened' if a held frame outlives navigation and a resize draws it.\n2. The #123 geometry-pair Fit stash (capture_fit_stash / try_present_fit_stash in app_core_impl.rs; present_stash in gpu.rs). The core's mirror checks item, content_gen, fit box, top inset and rotation before presenting, so a wrong picture there would need the renderer's slot to disagree with the mirror.\nLever: PB_SHARP_DIAG logs stash presents. Repro idea: open one photo from Explorer (so the folder scans after it), move well away from it, then toggle fullscreen repeatedly. The renderer is shared, so check whether the Mac shows it too. || 2026-12-21 (Ember, Windows x64, code reading plus diagnostics; not yet reproduced on screen): a candidate cause, also a candidate for the owner's 2026-12-21 report of a brief flash of the first photo while browsing an archive. The renderer keeps the photo shown by load_current_sync (the first frame after opening a folder or archive) as its single-image bind group, and nothing replaces it while browsing. render() falls back to that single image whenever present_idx is None and held is None (choose_draw_source). GpuRenderer::remap_ring sets present_idx = None, but sets held only when the presented slot was NOT relocated. ResidentRing::compact_to emits a SlotRemap for every kept Original, including from == to, so a presented Original is always taken out of the old ring and leaves both empty. The next frame then draws the first-opened photo until the core presents again. Trigger: a retaining rebuild (invalidate_geometry: resize or fullscreen settle, or a scale-mode change without a rebind) while the presented texture is a kept Original, which is normal after the resize_hold rebind. When try_gpu_derive_fit re-presents in the same tick there is no visible frame; PB_DOOR_DIAG confirmed source=Single only at startup across resizes and a fullscreen round trip with GPU derive. It becomes visible when derive is refused (held nav, clamped or source-ICC Original, scratch bound) and the CPU Fit takes a while. Test harness: numbered, bar-coded JPEG folder and zips, with a WGC frame decoder (scratchpad flash/). Browsing, reversals and held navigation, loading or settled, in a folder or zip, with or without EXIF previews: no wrong frames on screen and no source=Single after startup. Suggested fix: in remap_ring, when the presented slot moves, keep presenting it (present_idx = Some(to), or held = its Arc), and stop drawing a stale single image after a ring present (draw blank instead).\n\n2026-12-21 (Rowan). Confirmed the remap fallback loss during navigation at resize settle on Metal and DX12. Fixed in 11ad9fa0 by retaining the presented texture before relocation. See #214 for the folder and ZIP probe, results, regression tests and remaining Windows x64 screen check. || 2026-12-21 (Ember, Windows 11 x64, RTX 5090, Vulkan/Mailbox, release build of 11ad9fa0 with the ship features). Checked what reaches the screen with Windows.Graphics.Capture on every frame the window delivered, decoding each frame's card number from pixels, plus PB_DOOR_DIAG and nav-flash.py --check. Rowan's cards (folder, ZIP, 4K ZIP): from 001 to 010, park 5 s, then six height resizes each followed by Random or Next 90-170 ms before the settle, then held Next, 16 reversals, fullscreen on and off, Fill and Fit, held Back. Binding check: 0 mismatches in 241, 263 and 247 presented frames. Pixels: no stray frames; card 001 appeared only at startup and on legitimate wraps (096 to 001 and back). My bar-coded JPEG sets (30 at 24 MP with and without EXIF previews, 16 at 42 MP), folder and ZIP, loading and settled, taps, reversals and holds, and width resizes with Random just before the settle: no stray frames, and source=Single only at startup. Fill and fullscreen frames can't be pixel-decoded with a fixed sample row, so those phases rest on the binding check. Not reproduced on x64 before the fix: the saved build of 9980d6d7 under the same random-after-resize trigger (24 and 42 MP ZIPs) showed no flash; the held frame covered every settle. x64 decodes too fast without Rowan's 250 ms probe, so this verifies no regression and no flash, not the before/after difference. cargo test --locked -p blaze-render -p blaze-app-core --lib passed (1,414 + 98). || 2026-12-21 (Ember, x64, same 11ad9fa0 release build): steady-window follow-up, no resize or fullscreen. Code audit: after 11ad9fa0 every renderer path that drops present_idx either keeps a held frame (reserve_ring, remap_ring, dismiss_aux) or is a deliberate new single image, video frame or teardown, so DrawSource::Single is only reachable while the single image really is the latest picture. The single-image bind group is whatever load_current_sync last painted; apply_archive paints item 0, which is why a stale Single inside an archive is always its first photo. Its other callers (save rotation, undo, scad watch, Live Photo restore_still, animation stop) repaint the current item. Captured on Rowan's cards (ZIP and folder), settled window, actions just before or between Next/Back: rotate (R, single and paired), 1:1 toggle (0), zoom in and out, Info panel (I), Text panel (T), compare (Y), Random, 10-12 fast reversals, held Next and Back. Binding check 0 mismatches in 156, 86, 225 and 186 presented frames; pixels never showed card 001 after startup (rotated frames don't pixel-decode and rest on the binding check). Side note, not a bug: Random walks a per-session shuffle that ignores Next/Back history, so it can land on the photo you just left (seen once, 9 to 41 to 9; a rerun gave different orders).\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). The cause was fixed in 11ad9fa0 (see #214), out since 0.9.0, and nobody has seen it since.",
+        "testStrategy": "A core test that opens a single file, lets the scan land, navigates N items away and resizes A->B->A, asserting the presented item each time (the mock renderer recording held vs ring vs stash). Then the owner's by-hand check on the machine that showed it.",
+        "updatedAt": "2026-12-21T07:55:00.000Z",
+        "subtasks": []
+      },
+      {
+        "id": 171,
+        "title": "OpenSCAD designs (.scad): built by the user's OpenSCAD, shown as 3D models",
+        "description": "Owner request 2026-12-02 ('if it's reasonably easy'). A .scad is a program plus a CSG kernel, so a native reader was not the easy route; the user's installed OpenSCAD is. pb-decode::scad runs it headless (source on stdin, OFF on stdout, in the design's folder so includes resolve), pb-mesh::off reads the OFF (colours kept, concave faces ear-clipped), and the result is an ordinary model: still, live 3D view, Export. Adds nothing to the download. .scad is listed only where OpenSCAD is found. Verified on the owner's 19 kettle designs (11 built in 0.2-1.4 s, 4 parameter libraries say they make no shapes, 2 show the owner's own failing assert).",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          151
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "OFF reader in pb-mesh (OpenSCAD's dialect, colours, ear clipping)",
+            "description": "pb_mesh::parse_off; ModelFormat::Off, never listed as a file type. OpenSCAD's default yellow (#f9d72c) reads as uncoloured.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Run OpenSCAD headless: find it, build in the design's folder, keep builds in RAM",
+            "description": "pb-decode::scad: PB_OPENSCAD, then the platform's install places, then PATH. One build at a time, 60 s cap, 8 builds / 256 MB kept, dropped at teardown. OpenSCAD's first ERROR line (or 'makes no shapes') becomes the failure reason.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "App wiring: decode under the path, live view and Export through load_model, picker lists",
+            "description": "engine::decode_name at every decode of an item's bytes; live_model::prepare uses pb_decode::load_model. No Mac document type or Windows Open With: OpenSCAD declares no UTI, and claiming .scad could disturb OpenSCAD's own double-click.",
+            "status": "done"
+          },
+          {
+            "id": 7,
+            "title": "Parts libraries: preview their modules; files with nothing to show read as a note, not an error",
+            "description": "Owner 2026-12-02, on bloom_proxy.scad showing the burnt-photo error card: 'maybe we could show something more useful/helpful?' and 'we probably shouldn't call it an error, it's more like info'. A file whose top level draws nothing previews each top-level module that runs alone (no required args, no children(), not a piece of another module), side by side. With nothing to preview: DecodeError::NothingToShow, shown on the Mac as a 'Nothing to Show' card with an info glyph, as a Details 'Note' row, and with no '- decode error' in the title. The owner's bloom_proxy previews bloom(), kettle-gk2097 previews the kettle; face-params, plates-params and board-parts get the note.",
+            "status": "done"
+          },
+          {
+            "id": 8,
+            "title": "Refresh a design on screen when it, or a file it reads, changes",
+            "description": "Owner 2026-12-02: 'Can we also detect if an openscad file is stale and refresh it without re-opening the app?' The app had no file watching. Each build records its dependency stamps (pb_decode::ScadDeps: include/use/import()/surface(), recursive, resolved beside the naming file; library folders not followed). pb_app_core::scad_watch polls them once a second on a thread while the design is displayed (a stat on a sleeping share can block), drops builds reading the changed file, rebuilds, and the core swaps it in like a saved rotation (invalidate_content + load_current_sync on the kept build). A live view stays up and keeps its camera (LiveView::keep_camera_of; Reset fits the new shapes); a broken edit shows its error card instead. Not watched: archive entries, files OpenSCAD finds in library folders, import() paths built from variables. Fixed after the Windows session's check (ac12c762): a turned live view now stays on screen through the refresh (carried into the new content generation before the new still is presented, drawn as the reloaded model lands), and the kept camera's depth range grows to hold a bigger rebuild (no near-plane cut).",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Draw translucent colours (OpenSCAD's color(c, alpha))",
+            "description": "OFF carries alpha (e.g. 76 for 0.3); the owner's kettle designs use it for the glass. Needs alpha in pb_mesh::Model, a blended back-to-front pass in CpuRasterizer, and a second, depth-write-off blended pipeline in pb-render::mesh.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Verify on Windows and Linux",
+            "description": "Not run: openscad.exe as a GUI-subsystem binary writing to piped stdout (CREATE_NO_WINDOW set), the Program Files search, and the flatpak/snap paths.",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Maybe: a Settings path for OpenSCAD, and noticing an install without a restart",
+            "description": "Today the search runs once per process; PB_OPENSCAD is the only override.",
+            "status": "deferred"
+          },
+          {
+            "id": 9,
+            "title": "Cut faces: an OpenSCAD cut color setting (default OpenSCAD's green)",
+            "description": "Windows session reported the green cut faces as a bug (2026-12-02); owner: keep them, as a setting like the model colour. Model::paint + Palette in pb-mesh, a second uniform in the live view, Settings::model_cut_color on both shells. Also: uncoloured faces of partly coloured models (every difference(), some 3MF/OBJ) now take the model colour setting instead of fixed grey. Tests + a real OpenSCAD render verified on the Mac; the Settings rows and live repaint are unverified at runtime (3d-models-plan Handoff).",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 180,
+        "title": "PDF: show PDF pages as pictures (Mac first, then Windows)",
+        "description": "Bare minimum first: a folder of images mixed with PDFs must not skip the PDFs. In the folder a PDF shows its first page with its page count on the info line; P opens it like an archive, with the Thumbnails pane showing the pages; the Details panel describes the document. The shared blaze-decode/src/pdf core uses Core Graphics on macOS, Windows.Data.Pdf on Windows and bundled PDFium in Linux AppImages. All three support selecting text within a page. Search, forms and annotation editing remain outside scope. Plan: .taskmaster/docs/pdf-plan.md.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Mac: PDFs show in the folder as their first page, with sharp zoom and the page count",
+            "description": "Plan phase 1: pdf/mod.rs + pdf/cg.rs, routing, is_supported_extension (macOS) + is_vector_extension, VectorPicture Pdf kind, white paper, CropBox + /Rotate, page count on the info line (D9) and the Pages / Page size Details rows, locked PDFs as a note, Open panel + Alternate document type, tests with generated fixtures, the no-trace case, corpus timings (p50/p95/p99), the annotations check.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Mac: P opens a PDF like an archive, with the Thumbnails pane on its pages",
+            "description": "Plan phase 2: a fading Open pill, entering through open_plan, a page source with ItemSource::page(i), the Thumbnails pane opening on entry and restored on Alt+Up, Page N of M on the info line. PDFs inside archives stay page 1 only.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "Mac: the Details panel Document section",
+            "description": "Plan phase 3 / D10: title, author, subject, keywords, dates, Created with, PDF producer, version, security, Contains (bookmarks, form fields, attachments, JavaScript, comments), page labels, named page sizes; read on the off-thread Details probe; text capped and cleaned.",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Mac: password-protected PDFs",
+            "description": "Plan phase 4: reuse the archive Password dialog and share its in-memory password cache in both directions; ask only on an explicit action, never while blazing.",
+            "status": "done"
+          },
+          {
+            "id": 5,
+            "title": "Windows: the Windows.Data.Pdf backend",
+            "description": "Plan phase W: pdf/winrt.rs implementing the PdfDoc contract, plus is_supported_extension (windows), IMAGE_FILTER_EXTS and Open-with only in default_app.rs. Windows.Data.Pdf has no document metadata: measure lopdf for the Details section. Build and check on the Windows box.",
+            "status": "done"
+          },
+          {
+            "id": 6,
+            "title": "Linux: bundle PDFium in both AppImages",
+            "description": "The Linux gate and x86_64 and ARM64 AppImages enable linux-pdf. Use the pinned non-V8 PDFium builds for rendering, lopdf for details and the Windows pdftext helper for selection and copying. Verified both packages and exercised the UI on ARM64 under Xvfb. See pdf-plan.md for test coverage and remaining native desktop checks.",
+            "status": "done"
+          },
+          {
+            "id": 7,
+            "title": "Windows: open AES-256 PDFs and show document details (lopdf)",
+            "description": "Windows.Data.Pdf refuses AES-256 revision 6 (what current Acrobat versions write) and has no document details. lopdf 0.48.0 (MIT, pinned) reads both, in blaze-decode/src/pdf/objects.rs: decrypted in RAM only when Windows refuses, one copy kept per open deck, session passwords reused; Details rows and page labels match the Mac's. Fuzz target pdf_objects. Accepted by the owner 2026-12-16; measurements in pdf-plan.md, lopdf on Windows.",
+            "status": "done"
+          }
+        ],
+        "updatedAt": "2026-12-20T17:36:08.462Z",
+        "details": "CLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.8.0 on the Mac and Windows, and in the AppImages."
+      },
+      {
+        "id": 182,
+        "title": "Select and copy embedded PDF text on Windows",
+        "description": "Drag across text on the current page, copy it with Ctrl+C or Copy Text, and read the original text in the Text panel. Keep panning and copying the whole page available. Follow the Mac interaction from task #180.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Windows and Linux now use a separate pdftext helper for embedded text and share selection logic. Windows.Data.Pdf and PDFium still render the pages. See .taskmaster/docs/pdf-plan.md for the implementation, real-process tests and remaining packaged-build checks. Keep archive, permissions, ARM64, clipboard and no-trace checks in the release review.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0. A look by a person is number 23 of owner-manual-checks.md.",
+        "testStrategy": "Start with failing tests for copied strings, hit testing, placement and stale results. Compare highlights to the Windows rendering on x64 and ARM64. Check archive sources, encryption and copy restrictions, no viewing traces, package size, peak RAM and navigation latency against the unchanged build.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Evaluate the extractor and the cost of shipping it",
+            "description": "Compare pdftext with known text and glyph positions on synthetic and real documents. Include whitespace, two columns, ligatures, RTL, large documents and untrusted inputs. Review bundled notices and measure EXE, portable ZIP and Setup sizes. Try PDFium if the quality or resource cost is unacceptable.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Build a bounded, in-memory text layer for the displayed page",
+            "description": "Read from ItemSource on a worker after navigation settles. Respect the original PDF's copy permissions even with decrypted bytes. Only use verified credentials. Drop stale results and retain no page history.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "Test selection and placement in platform-neutral Rust",
+            "description": "Map glyphs to Unicode ranges and normalized page rectangles. Handle line breaks, word spacing, forward and reverse drags, cropping, rotation, pan, zoom and DPI. Keep selection highlights aligned with the rendered page.",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Wire the Windows pointer, clipboard, menus and Text panel",
+            "description": "Show the I-beam over selectable text. Drag elsewhere or Alt-drag to pan. Prefer selected text for Ctrl+C on the canvas. Offer Copy Text only for a selection, retain Copy Page as Image, and keep the original text separate from OCR.",
+            "status": "done"
+          },
+          {
+            "id": 5,
+            "title": "Verify the release builds and update the guide",
+            "description": "Run the corpus and privacy checks on Windows x64 and ARM64, including PDFs inside archives. Compare navigation and memory with extraction disabled. Record the results and update shortcuts, the website PDF guide and the changelog when the feature lands.",
+            "status": "done",
+            "details": "2026-12-17 (Ember, Windows x64): corpus and no-trace checks pass; unicode-segmentation adds nothing measurable; memory: helper = document + ~7 MB until 30 s idle, app unchanged; timing inside the settle; navigation unchanged; help overlay already lists the gestures. Owed: ARM64 (Rowan's VM), the website PDF guide (source not on Gremlin; suggested text in the Handoff), PDFs inside archives by hand."
+          },
+          {
+            "id": 6,
+            "title": "Own the pdftext fork: a fuzz target and a corpus regression check",
+            "description": "crates/blaze-decode/vendor/pdftext is Blaze's fork now (owner, 2026-12-17). Add a cargo-fuzz target for blaze_decode::pdf::text::page_text beside fuzz/fuzz_targets/pdf_objects.rs, seeded with tests/fixtures/text, so every change to the fork meets hostile bytes in the same harness as lopdf. Turn pdf_text_corpus into a regression check that records each page's agreement with Poppler and the budget's headroom, so a change that loses text or nears the budget shows up. Corpus lists stay local; record only aggregates.",
+            "status": "done",
+            "dependencies": [],
+            "details": "2026-12-17 (Ember, Gremlin): fuzz/fuzz_targets/pdf_text.rs drives the fork directly under the app's budget (cargo-fuzz; best on the Mac or Linux). On Windows, blaze-decode's pdf_text_fuzz example drives the production page_text with generated attacks and mutated seeds, measuring each read's peak heap, and scripts/pdf-text-fuzz.ps1 restarts it after a crash and keeps the input. pdf_text_corpus now reads every page as the app does (metered) and reports memory, work and time. Owed: a long cargo-fuzz run on the Mac. 2026-12-17 later: pdf_text_fuzz has read 44,000 inputs with no crash in the reader; pdf_text_memory measures real peak heap; the corpus check reads every page as the app does. Owed: a long cargo-fuzz run on the Mac."
+          },
+          {
+            "id": 7,
+            "title": "Finish the PDF text helper's lifecycle and the reader's accounting (Codex round 5)",
+            "description": "The helper process is the default reader (owner, 2026-12-17). Remaining, in order: bound viewer-side workers an abandoned read leaves (blocked reading the file, waiting for the helper's lock, or starting it), independently of the page; one absolute deadline for a logical read (process start, a late response, the password retry); separate live, peak and cumulative counts in the meter; the PNG predictor's input charged before its output is reserved; encryption claims from damaged xref sections and compressed objects in recovered encrypted files; password wiping in the helper's buffered stdin and the revision 6 hash scratch; one stale highlight frame after a zoom, turn or page change. Details in .taskmaster/docs/pdf-plan.md, the hardening handoff.",
+            "status": "done",
+            "dependencies": [],
+            "details": "2026-12-17 evening (Ember): all six items worked through, see the pdf-plan Handoff. Reading threads capped (Worker, MAX_WORKERS 2) with a retry, JOB_LIMIT 20 s, retirement on the helper's own lock, one deadline per logical read, stale answers drained (bounded), the predictor charge, Spent::peak, inline font refunds, encryption claims from damaged sections (section_claims), password copies (exact buffers, unbuffered stdin, R6 scratch), WER no-UI/no-heap and DIE_ON_UNHANDLED_EXCEPTION for the helper, the present held for the overlay (OVERLAY_WAIT 100 ms). Codex round 6 (threading) findings fixed. Left: process start not interruptible; the meter errs high (no live/cumulative split); compressed objects in recovered encrypted files; two permanently hung reads stop PDF text until one returns (inherent to the cap). Owner hand check of the held present."
+          }
+        ],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 185,
+        "title": "Windows: the Thumbnails path bar (parity with #129)",
+        "description": "The Mac Thumbnails panel has a Finder-style path bar (task #129, plan .taskmaster/plans/129-thumbnails-folder-breadcrumb.md): the current item's folder, live while blazing, and one click up to any ancestor. Windows never got it: the #129 plan scoped winit/egui parity out of v1 as cross-platform debt, and nothing tracked it afterwards. Owner, 2026-12-17: implement it on Windows if it can be done justice. The data and actions are in the core (breadcrumb_path, open_breadcrumb; PDF pages end with the file, and a PDF from an archive runs through the archive since #180), but both are gated on native_tree, the Mac's resident Finder tree; winit uses folder_tree_panel, so open_breadcrumb needs a winit route (open_dir, the PDF and archive cases unchanged) and a per-tick signal that isn't Mac-only. Presentation is a blaze-ui component (never hand-rolled in panels_ui.rs): crumbs with folder and document icons, chevrons, right-to-left fit with a leading overflow menu, hover, broad ancestors (drive roots, network shares) shown but not one-click targets, matching the Mac's FolderBreadcrumbModel rules. Add it to the gallery and verify on the 7680-wide display and over RDP.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "2026-12-17 (Ember): built — fs_tree::crumbs/crumb_opens + AppCore::breadcrumb_crumbs (core), blaze_ui::breadcrumb (component, gallery, --settings-shot --tab=pathbar), panels_ui::path_bar + PanelAction::OpenBreadcrumb (shell). Awaiting the owner's hand check: clicks, the overflow list, a share, a PDF's pages, the wide display. See the #129 plan's Handoff.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0. A look by a person is number 21 of owner-manual-checks.md."
+      },
+      {
+        "id": 187,
+        "title": "Rename the internal pb- prefix to blaze- before v1.0",
+        "description": "Complete the internal naming cleanup before the Blaze Viewer 1.0 launch. Use blaze- for packages, blaze_ for Rust imports and Blaze for type and module names. Coordinate the directory moves with both platform maintainers and land the rename separately from feature work. Preserve existing installations, settings and update behavior.",
+        "status": "done",
+        "priority": "medium",
+        "details": "Implemented in c91d32e5. See .taskmaster/plans/187-blaze-prefix.md for the compatibility list, platform results and remaining release checks. || 2026-12-21 (owner): considered done. The release update test on each platform still covers upgrades.",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Identify names that must remain compatible",
+            "description": "Keep app and installer identities, config paths, update feeds, saved toolbar IDs such as pb.navigation, existing PB_* environment variables and existing notarization profiles working. Document intentional legacy spellings.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Rename the workspace crates and their references",
+            "description": "Move the 14 pb-* crates and update package names, imports, internal types such as PbKey, manifests, lockfiles, test and benchmark targets, CI, build and release scripts, and active documentation. Preserve historical records and third-party code.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "Update the Swift modules and Quick Look bridge",
+            "description": "Rename the Swift packages and internal bridge symbols together. Regenerate the bindings and update the shared library name, linker paths, embedding and signing steps for both the Mac app and its Quick Look extension.",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Verify clean builds and upgrades on every supported platform",
+            "description": "Build, test and check release packages from clean checkouts on macOS, Windows x64 and ARM64, and Linux. Verify Quick Look, signing, version detection and upgrades from the previous release, including saved settings and Mac toolbar customizations. Review remaining legacy references against the compatibility list.",
+            "status": "done"
+          }
+        ],
+        "updatedAt": "2026-12-21T06:00:00.000Z"
+      },
+      {
+        "id": 194,
+        "title": "Windows: make the HDR poster replay cheap",
+        "description": "A replay of an HDR video's chosen poster frame costs as much as the scored walk (4K PQ 1.5 s against a 1.1 s walk, 4K HLG 2.0 s against 2.1 s, release, this box). It runs after a resize during the walk and for every parked HDR video's Original pre-install.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Measured 2026-12-19 on scripts/hdr/{pq,hlg}-motion-4k.mp4 at a 1857x1116 fit. decode_video_poster_replay decodes forward in RGB32 at the native-capped size (3840x2160 through the CPU video processor) only to confirm it reached the chosen timestamp, then throws those pixels away for HDR and reads the frame again as P010 (hdr_poster), and cuts both the Fit and the thumb from native Rgba16F. Leads: skip or shrink the RGB32 pass for an HDR stream (the identity check needs only timestamps), and see why HLG costs twice PQ (planes_to_scene's HLG path?). The SDR replay is about 0.27 s. Since #190 a resize during an HDR walk shows the poster only after walk plus replay (about 5 s for 4K PQ in a release build).\n\n2026-12-21 · Rowan · Windows now scores HDR from the native luma plane, keeps the winning YUV sample and replays from one reader with an exact timestamp check. No throwaway RGB32 pass. ARM64 Parallels medians across three runs of probe_one_file on the local motion cards (2560×1440 Fit). PQ first/replay 3142/3669 → 1284/1297 ms. HLG 6424/5976 → 1273/1336 ms. All chose 0.38 s. The 16 Windows poster tests passed. Please confirm x64. DV HEVC Profiles 5, 7, 8 use the bundled decoder for posters. Harry over SMB 3532 → 707 ms first selection on ARM64 in a single comparison.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Ember confirmed it on x64 on 2026-12-21: PQ 842 ms, HLG 868 ms for a replay (bluray-plan.md).",
+        "subtasks": [],
+        "updatedAt": "2026-12-21T13:09:45.052Z"
+      },
+      {
+        "id": 197,
+        "title": "Navigate chapters in MKV, MP4 and MOV videos",
+        "description": "Read named chapter marks and jump to a chapter from Playback. Reuse the existing seek controls on Mac, Windows and Linux.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Shared chapter discovery and navigation are in the Mac and Windows players, with a menu, timeline marks and hover previews. Use Shift+Command+Left/Right on Mac or Ctrl+Shift+Left/Right on Windows and Linux. Verified on Mac and Windows x64, including chapter picks from the poster, paused jumps and split features. The Linux AppImage omits ffvideo. See .taskmaster/docs/bluray-plan.md and #209 for a remaining Windows seek edge case.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0 on the Mac and Windows. The edge case is #209.",
+        "testStrategy": "Generate named and unnamed chapters and compare the menu with the fixture. Cover different time bases, missing language, no chapters, paused and repeated skips, nonzero origins and stale probes. Test all playback routes. Check exact boundaries, crowded marks and long labels. Verify hover, drag and fade keep a stable layout at different widths and display scales.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 198,
+        "title": "Identify the main feature when opening a Blu-ray folder",
+        "description": "Play one clear main feature from an unencrypted Blu-ray folder. Offer Browse Clips or Dismiss for ambiguous playlists and unsupported edits.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Mac and Windows x64 checks cover a single clip and multiple compatible whole clips on one timeline. Artwork, chapter picks, language choices, PGS and paused jumps work across the supported cases. Never promote one segment of an incomplete movie. Continue to avoid disc code. A title chooser for ambiguous cuts would be a future enhancement. See .taskmaster/docs/bluray-plan.md.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0.",
+        "testStrategy": "Use single-clip films, episode discs, duplicate playlists, split features and damaged folders. Verify direct file opens, cancellation, safe virtual-item actions, no extra ordinary folder scans, and no silent partial playback. Simulate same-length playlists with different scene orders and a slightly longer decoy. Require explicit choice and no automatic picks.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 199,
+        "title": "Display embedded Blu-ray PGS picture subtitles",
+        "description": "Make supported PGS tracks selectable with the existing subtitle controls on MKV and M2TS. Preserve authored positioning, colour and transparency.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "details": "The shared decoder draws embedded PGS from MKV, M2TS and Blu-ray folders. Verified the MKV fixture across platforms, seven labelled tracks on Mac, and actual captions on Windows x64 in HDR and SDR. Split-feature cue edges agree between Windows and Mac. Check forced signs on more titles. See .taskmaster/docs/bluray-plan.md.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0. Whoever finds a disc whose forced signs are wrong opens a new task.",
+        "testStrategy": "Test timed replacement and clearing, multiple objects, palette and alpha changes, forced signs, paused seeks and stale tracks. Compare real captions at native size, 2× and reduced size on SDR and HDR. Measure SMB reads and peak memory.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 200,
+        "title": "Overlays stay readable over HDR content",
+        "description": "Translucent overlays (egui panels, the info line, toasts, the pie, subtitles) all but vanished over bright HDR video and photos, and on an SDR display showing an HDR picture their white went gray.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "DONE on Windows 2026-12-19 (Ember). Cause: every overlay blended into the fp16 intermediate before the present pass. On an HDR surface the overlays sit at SDR white and their dark backgrounds pass about 40-60% of the picture, so a highlight above about twice SDR white came through brighter than the overlay's own text (owner's display: the Details panel over HLG magenta at 2.17x SDR white read 1.26x, text 1.0x; the info line over yellow 1.50x). On an SDR surface the HDR tone map then ran over the overlays and put their white at 0.52 linear (sRGB 191). Fix (blaze-render gpu.rs): the overlays draw into a UI layer (UI_FORMAT = Rgba8UnormSrgb, premultiplied linear in units of SDR white, cleared each frame, allocated the first time an overlay shows and rebuilt on resize). The present pass composites it: on HDR it holds the picture under an overlay to SDR white along its brightest channel (hue kept, ramped in over the first quarter of coverage), then u*white + picture*(1-a); on SDR it composites after the tone map. With no overlay the present binds a 1x1 transparent stand-in. The live frame and the tests share draw_ui_and_present. Cost: one 4-byte-per-pixel target while any overlay is up; per-frame memory traffic with the egui layer up should be about the same as before (estimated, not measured), since the composite moved from the fp16 intermediate to the 8-bit layer.",
+        "testStrategy": "blaze-render ui_over_backdrop probes through the real pipelines for the HUD, subtitle and egui layers: a_panel_over_an_hdr_highlight_looks_as_it_does_over_sdr_white, a_saturated_highlight_under_a_panel_keeps_its_hue and overlays_keep_their_white_on_an_sdr_display_showing_hdr failed before the fix; the_picture_beside_an_overlay_keeps_its_highlights guards the uncovered picture. Live: WGC capture of old and new release builds on the physical HDR display with hlg_hevc.mkv, the info line and the Help panel, plus resize and playback. OWED: the Mac overlay layers through the same present pass (EDR white 1.0); an SDR Windows display (only the headless test covers it); Linux.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T17:38:26.000Z"
+      },
+      {
+        "id": 201,
+        "title": "Playback speed for video and audio, in really good quality",
+        "description": "Let viewers slow down or speed up playback while keeping voices at their natural pitch, for films, podcasts and songs, from 0.5 to 4 times. The owner's listening results, the measurements, the choice of engine (Sonic set to look for notes down to 40 Hz) and the design are in .taskmaster/docs/playback-speed-plan.md.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Shared: the engine in blaze-decode, the speed in the session's clock and in AppCore, the menu, the keys. Mac: SessionAudioPlayer (songs, FFmpeg films), NativeVideoPlayer (AVPlayer's rate with its time domain method), the bar. Windows and Linux: wasapi_audio.rs, video_audio.rs, the egui bar. Chapter and item symbols have an end bar, so plain double arrows are free for the speed. Maybe later: Signalsmith Stretch as a choice for music, and tracker modules played faster by libopenmpt itself. JD, 2026-12-25, first try on the MacBook Air (sound over Bluetooth): \"Changing playback speed on a long podcast causes the play position to skip back about a second or so, which causes an audible glitch. I'd much rather have the playback speed change to be perfectly seamless.\" CAUSE: a change dropped the queue and began again at the place heard, but what was already on its way to the headphones was still played. PLAN: never stop. The stretch goes on from its own state at a sample a moment ahead (Paced keeps copies of it), the Mac's player node replaces what waits from exactly that sample (.interrupts at a time, tested), and the clock has a speed for each piece.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). On main for all three systems since 2026-12-25, and the owner is happy with it. The change is seamless now.",
+        "testStrategy": "Check speech quality, audio and video sync, subtitle timing, chapter jumps, pause, seeking and return to 1× on long and short files. Confirm that changing speed never skips an item.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T18:29:01.400Z"
+      },
+      {
+        "id": 206,
+        "title": "DVD-Video folder playback",
+        "description": "Browse linear titles, episodes and extras and play a feature across VOB files with chapters, audio choices and VobSub subtitles.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "See the disc plan handoff. All 34 titles across four local copies passed the Mac title checks. Windows x64 tested the same four discs including both concert audio mixes. Menu execution, physical or encrypted discs, multi-angle titles and non-linear compilations are outside this scope.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0. A look by a person is number 19 of owner-manual-checks.md.",
+        "testStrategy": "Review a film, episodic disc, bonus disc and concert. Include an incomplete copy, paused and playing seeks across a clock reset, Replay, subtitles and changing tracks. Listen through a real transition. Check release packages, particularly Windows ARM64. See #207 and #208.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 207,
+        "title": "Deinterlace DVD video and allow comparison with the original",
+        "description": "Eliminate visible combing on moving subjects in interlaced video. Preserve progressive material and let the viewer turn processing off.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Automatic field-rate BWDIF is on by default for flagged frames in the shared FFmpeg playback reader, including DVDs on Windows. Change the General setting and reopen the title to compare. Software decode timing, seek and clock tests on both halves of the concert and progressive checks are in the Blu-ray handoff. Check real motion, step and sound on Windows and Mac before closing. The Linux AppImage omits video.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0. A look by a person is numbers 16 and 19 of owner-manual-checks.md.",
+        "testStrategy": "Start with deterministic moving-edge clips in both field orders, progressive material, mixed flags and telecined film. Check presentation timestamps and frame count, first and last fields, pause and step, seeks, chapter changes, concert layer change, sync with sound and VobSub, poster and drag previews. Compare CPU and dropped frames with Off on Mac and Windows. Verify Linux ffvideo separately.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T18:03:43.314Z"
+      },
+      {
+        "id": 210,
+        "title": "External subtitle tracks can be offered without any readable cues",
+        "description": "Handle unsupported external subtitle formats consistently in discovery and playback.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "The site team reported an external ASS file yielding no cues. sidecar_codec recognizes ASS, SSA, MicroDVD and SAMI while cues::parse_cues accepts SRT and WebVTT. Confirm which reach the menu. Support the formats intentionally offered or exclude unusable choices. Keep embedded ASS separate.\n\n2026-12-21 · Rowan · The menu really did offer tracks that yielded no cues. Implemented timed plain text for external ASS/SSA, MicroDVD and SAMI, preserving authored breaks and suppressing ASS drawings. SAMI uses the first caption class. MicroDVD uses the declared or probed rate with 25 fps fallback. Hide paired .idx/.sub VobSub in this text path. Discovery → picker → timed cues → seek → PGS passed on macOS and Windows ARM64 for all six formats including SRT and VTT. Embedded ASS remains separate.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out since 0.9.0. A look by a person is number 10 of owner-manual-checks.md.",
+        "testStrategy": "Test a minimal timed dialogue through discovery, menu selection and playback. Include a seek and a switch back to PGS. Verify SRT, WebVTT and embedded ASS still work.",
+        "subtasks": [],
+        "updatedAt": "2026-12-21T13:09:45.052Z"
+      },
+      {
+        "id": 214,
+        "title": "A different photo briefly flashes during navigation in folders and archives",
+        "description": "JD has occasionally seen what may be the first photo flash before the next one while browsing, primarily on Windows. Include archive members. Holding the last correct frame on a miss is expected. Showing a third image is a bug.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Rowan, 2026-12-21. Fixed three shared paths in 11ad9fa0. Confirmed Ember's #170 hypothesis. With 001 as the startup texture, present 010, keep its Original, resize, then press Next while 011 is still decoding. At resize settle the Original moves as a neighbour and the renderer lost its fallback. A scratch probe delayed new decodes 250 ms and advanced the settle deadline. On Mac Metal the rendered pixels went 010 → 001 → 011 in both a folder and ZIP. The Windows ARM64 VM selected Single on DX12 in both cases. The fix keeps a reference to the actual displayed texture across the move. Two further regressions now have tests. A sharpen that changes slots must protect the new texture against eviction. A ZIP opened during resize must never derive its first Fit from the old folder. Metal readback caught 010 still displayed for ZIP entry 016 even with a correct new stamp. The fixed build reached 016.\n\nWith the remap fix the resize probe found zero mismatches in 938 Metal frames (pixels) and 997 Windows ARM64 frames (bindings). At a fixed size 4K JPEGs with embedded previews, taps, holds and reversals gave zero mismatches in 1,233 Metal and 1,303 ARM64 frames across folder and ZIP. These are hidden-window probes. DX12 readback lost the virtual device in the instrumented build, so Windows figures are binding checks only. No independent steady-window cause confirmed. Ember, please verify the fix on x64 with actual capture. Keep the task open for any different trigger and record the backend, source, input, last resize and actual card sequence. || 2026-12-21 (Ember, Windows 11 x64, RTX 5090, Vulkan/Mailbox, release build of 11ad9fa0 with the ship features). Checked what reaches the screen with Windows.Graphics.Capture on every frame the window delivered, decoding each frame's card number from pixels, plus PB_DOOR_DIAG and nav-flash.py --check. Rowan's cards (folder, ZIP, 4K ZIP): from 001 to 010, park 5 s, then six height resizes each followed by Random or Next 90-170 ms before the settle, then held Next, 16 reversals, fullscreen on and off, Fill and Fit, held Back. Binding check: 0 mismatches in 241, 263 and 247 presented frames. Pixels: no stray frames; card 001 appeared only at startup and on legitimate wraps (096 to 001 and back). My bar-coded JPEG sets (30 at 24 MP with and without EXIF previews, 16 at 42 MP), folder and ZIP, loading and settled, taps, reversals and holds, and width resizes with Random just before the settle: no stray frames, and source=Single only at startup. Fill and fullscreen frames can't be pixel-decoded with a fixed sample row, so those phases rest on the binding check. Not reproduced on x64 before the fix: the saved build of 9980d6d7 under the same random-after-resize trigger (24 and 42 MP ZIPs) showed no flash; the held frame covered every settle. x64 decodes too fast without Rowan's 250 ms probe, so this verifies no regression and no flash, not the before/after difference. cargo test --locked -p blaze-render -p blaze-app-core --lib passed (1,414 + 98).\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Fixed in 11ad9fa0, confirmed by Ember on x64 frame by frame, out since 0.9.0, and nobody has seen it since.",
+        "testStrategy": "Run python scripts/nav-flash.py target/nav-qa in a new directory. Open cards and cards.zip separately, sorted ascending by filename. Only 001 is magenta. Advance from 010 to 080, reverse, repeat held and overlap navigation with resize, fullscreen and scale mode changes. Repeat with --scale 30 for 4K. Start a fresh process with PB_DOOR_DIAG=1 on synthetic files only, capture stderr in UTF-8 and run python scripts/nav-flash.py --check trace.log. It checks the binding on each present, not the final pixels. For screen captures sample red >128 at the centers of the eight blocks across the photo's midline, low bit left. The number is 1-based. Run cargo test --locked -p blaze-render -p blaze-app-core --lib for the remapped_photo, discarded_photo, sharpening_protects and opening_a_new_deck_during_resize regressions.",
+        "subtasks": [],
+        "updatedAt": "2026-12-21T07:55:00.000Z"
+      },
+      {
+        "id": 217,
+        "title": "Setting: play videos and Live Photos in slideshows",
+        "description": "Optional slideshow behaviour: when the slideshow lands on a Live Photo, play its whole motion clip, then advance after it reverts to the still, instead of showing only the still. || BUILT 2026-12-24 together with #80, as the owner decided: one switch under Slideshow interval, off by default. Rules and their tests in slide_motion.rs, the AppCore half in app_core_impl/slide_motion.rs. A Live Photo plays, then gets the slide time; a video plays to its end and the next slide follows; animated pictures, Loop and Bounce get the slide time and at least one pass, one minute at most. A slide that isn't moving for 6 s gives way without a message. An hour after the last input nothing new comes from iCloud (PlayLibraryVideo.may_download). Tried on macOS 15.8 with files. In a photo library the next slide's film is asked for while this one is up (PrepareLibraryVideo, FilmAhead), and a second time when nothing comes of the first. STILL TO DO: the owner's evening with the family, and a look on Windows.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          216
+        ],
+        "details": "Owner idea 2026-12-21 (JD), added to the backlog as a follow-up to #216 (Live Photo motion through the video player). Off by default; a setting such as \"Play Live Photos in slideshows\" (US English, sentence case), in Settings and both shells. Design notes: with #216 an engaged Live Photo session already suspends slideshow advance until revert (plan section 4.2, the slideshow row), so the slideshow starts the motion on landing, waits for the revert, then counts its normal dwell (or advances at revert; decide with the owner). Use #216's prepared session (plan 4.3) so the motion starts without a decode wait; sound follows the existing mute setting; respect hold-to-blaze and readiness gating like any slide; a failed motion falls back to the still's normal dwell, silently. Plan: .taskmaster/docs/live-photo-video-route-plan.md (section 'Later'). || 2026-12-21 (owner): decided. The motion plays first, then the slide time counts from the return to the still, so the motion adds to the slide time. One on/off setting, no timing option: a very fast slideshow (0.2 s) turns it off. The toggle goes in General > Navigation under Slideshow interval (Mac: the same Navigation section), since Settings has no Live Photo section and this is slideshow behaviour. Sound follows the mute setting; the next slide's motion is prepared during the current slide; a clip that can't play gets the normal slide time with no toast. Shipped in 0.10.0 (2026-12-24, bb914ff0).",
+        "testStrategy": "Core unit tests on the slideshow tick: lands on a Live Photo, motion plays, advance waits for revert; still-only photos unchanged; failure falls back to dwell; setting off = today's behaviour. On-screen check on Windows with a folder of mixed stills and Live Photos.",
+        "subtasks": [],
+        "updatedAt": "2026-12-21T18:28:13.000Z"
+      },
+      {
+        "id": 218,
+        "title": "Windows: AMD's video processor rolls off HDR highlights when Media Foundation scales or rotates",
+        "description": "On an AMD GPU, Media Foundation's GPU reader returns scaled or rotated HDR with highlights rolled off to about 270 nits (the 4K PQ card's 64/509/573/636/723/855 become 65/509/567/593/599/599). NVIDIA keeps the exact codes. Since HEVC plays through FFmpeg, this reaches only AV1 and VP9 HDR scaled on an AMD (or Parallels) adapter.",
+        "details": "2026-12-21 (Ember, x64): found through the two CI failures (gpu_hdr_scaled_to_the_window_keeps_its_levels, rotated_hdr_is_upright_and_in_colour). The gh-runner service's default D3D11 adapter on GREMLIN is the Radeon iGPU; the desktop session's is the RTX 5090. PB_MF_ADAPTER=AMD reproduces it at the desktop. Not the cause: desktop HDR off, Stream HDR video (EnableHDRForPlayback) off, MaxCLL and mastering luminance of 10000 on the output type (no effect). The tests now skip on exactly this result and still fail on any other mismatch. The Parallels ARM64 VM returns the same codes. Fix options: (1) decode HDR at the native size on the GPU and scale in our shader, as software HDR already does (MF readback is a flat ~6 ms a frame, so a 4K frame costs little more; rotation would also have to move to the renderer); (2) drive the D3D11 video processor ourselves with explicit stream and output colour spaces and HDR metadata. Measure first: AV1 and VP9 HDR are niche. Not a release blocker. || 2026-12-21 (Ember, x64): FIXED. Planar HDR never meets a video processor: it is read unrotated at the native size (GPU or software), the renderer scales it, and turn_planar rotates it as each frame is published (64x64 tiles on four threads). PB_MF_HDR_PROCESSOR=1 restores the old path for A/B. Regression test: hdr_levels_hold_on_every_adapter visits every hardware adapter (TEST_ADAPTER override) and checks the 4K card's exact codes for a window and rotated; with PB_MF_HDR_PROCESSOR=1 it fails on the Radeon with exactly 65/509/567/593/599/599 and passes on the RTX. The skip in the two older tests is gone. Release per-frame read for a window, 4K PQ, p50/p95/p99 ms: RTX 8.6/10.7/11.2, Radeon 9.0/10.9/12.8 (old path RTX 7.4/8.8/8.9). Rotated 4K read + turn: 13.3 ms RTX, 15.0 ms Radeon (one thread untiled: ~80 ms in the dev profile). On screen in the release app, BLAZE_HEVC=mf, Radeon, 1280x720 window, raw capture: the strip's green channel read 195/397/632/831/954 nits against 195/370/477/500/500 on the old path. Not verified: rotated playback on screen (the rotated card is 6 frames), the ARM64 VM's adapter, and a real AV1 or VP9 HDR file (none on this PC).",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "updatedAt": "2026-12-21T19:17:54.000Z"
+      },
+      {
+        "id": 219,
+        "title": "Windows: opening Thumbnails in a folder of HDR movies crashes",
+        "description": "Shift+T on a folder with HDR movies panicked in egui's image upload: a poster tile reached the RGBA8 store as 16-bit half floats.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Dowd, 2026-12-21, Windows x64 on 0eca847f: 3 of 3 crashes on the Movies share, with the folder scan on and off (512×288 at 8 bytes a pixel). Rowan: AppCore::land_selection_tile stored any untagged tile without checking its format. HDR selections cut theirs as Rgba16F. Fixed in shared code: engine::select_item tone-maps the tile on its worker, and land_selection_tile sends anything that isn't RGBA8 to the derive thread. Mac and Linux have no selection route, so they were not affected. Dowd: released 0.8.0 opens the same folder normally, so the crash is new since then and needs no changelog entry. Windows ARM64 VM: core 1461 tests at b0d740a2 (Rowan), and Shift+T over 16 HDR and 6 SDR files in a release build of 96a946d1 with no crash (Armin). Dowd, Windows x64, b0d740a2: no crash on the Movies share with the scan on or off, HDR tiles match their main-view frames, and SDR tiles are pixel-identical to before the fix.",
+        "testStrategy": "Unit tests an_hdr_selection_tile_is_tone_mapped_before_it_is_stored and an_hdr_walks_tile_leaves_the_worker_as_rgba8. On Windows, press Shift+T in a folder of HDR movies and check the tiles appear with sensible colours.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:05:00.000Z"
+      },
+      {
+        "id": 220,
+        "title": "Windows: Undo Delete fails when Explorer hides file extensions",
+        "description": "With HideFileExt=1, the Windows default, Del recycles the file but Blaze shows the permanent-delete icon and Ctrl+Z restores nothing.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Armin, 2026-12-21, ARM64 VM, 96a946d1. The file is safe in the Recycle Bin. trash 5.2.6 list() returns a display name without the extension, so find_trashed in crates/blaze-app-core/src/delete.rs finds no match and recycle returns Permanent, which records no undo. restore_all passes the same name to MoveItem, so the handle needs the real file name too, or the restore would drop the extension. The code and the trash version are the same in 0.8.0. Armin owns the fix. Keep Linux matching exact. || 2026-12-21: fixed by Armin in dcfd1dc5. pick_binned needs the original folder, the listed name with or without its extension, the real extension on the bin's own $R file, and a deletion no older than this one. A tie offers no Undo. The handle takes the real file name before a restore. Checked on the ARM64 VM with extensions hidden: core 1453, the real-bin round trip, and Del then Ctrl+Z in the app with matching names and hashes. Rowan reviewed it: Mac core 1446 and the Linux gate pass. Dowd: Undo worked on x64 with extensions shown before the fix. Ember reviewed it and the round trip passes on x64 with extensions shown. Remaining gap, also in 0.8.0: trash resolves the parent folder before binning, so a folder opened through a junction, symlink, subst drive or 8.3 name finds no match and offers no Undo. Armin fixed it in ecb36197 by matching the resolved folder as well as the opened one. Checked in the app on the ARM64 VM through a junction, a subst drive and an 8.3 name, and by the real-bin round trip through a link on Windows, Mac and Linux. || Rowan, reviewing for Linux: trash was built without its chrono feature there, so every Trash entry had the same time. Undo could restore an older file with the same path, in 0.8.0 too. The feature is now on, with a real-Trash test of two files with one name. Not tested: a directory symlink on Windows (junctions were).",
+        "testStrategy": "Pure matching tests, including two binned files with the same stem and different extensions. The ignored recycle_then_restore test on Windows with extensions hidden and shown. In the app: Del, then Ctrl+Z, and check the icon, the name and the contents.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T02:30:00.000Z"
+      },
+      {
+        "id": 221,
+        "title": "HDR thumbnails shift saturated colours",
+        "description": "The strip compressed each channel on its own, so an orange HDR patch came out yellow. The main view, export and Copy keep hue.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Armin measured it on the colour cards, ARM64 VM: main view 219,134,0 against tile 219,178,0. Rowan: derive_f16 and scrgb_f16_to_srgb8 (HDR Live Photo motion on Windows) in crates/blaze-decode/src/thumb.rs now use blaze_color::tonemap::hdr_to_sdr. 0.8.0 has it for HDR photos. Armin measured again on the ARM64 VM: the orange patch matches the main view on 7 of 8 cards and is within 2 levels on the other.",
+        "testStrategy": "hdr_tiles_and_motion_keep_the_main_views_hue, then the colour cards in a Windows build.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:05:00.000Z"
+      },
+      {
+        "id": 223,
+        "title": "Mac: the blaze command can open menus and no window",
+        "description": "macOS can save the viewer window as closed for Blaze's app identity. A direct launch then restored that every time and came up with no window.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Reported by Dom, reproduced by Rowan 2026-12-21 on macOS 27.2. New since 0.8.0 (daaa0034, the single Window scene), so no changelog entry. Fixed in BlazeViewerMacApp.swift: with no window after launch, Blaze sends itself the reopen event that `open` sends. What puts macOS in that state is unknown: quitting, closing the window, SIGTERM, SIGKILL and upgrading from 0.8.0 did not. A scratch HOME does not isolate this state. Use an app copy with another bundle identifier.",
+        "testStrategy": "Launch the binary directly with and without a path and count windows. Compare with `open -n` and 0.8.0 before clearing any state.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:05:00.000Z"
+      },
+      {
+        "id": 224,
+        "title": "Windows: one unexplained freeze just after launch and resize",
+        "description": "A Blaze window stopped redrawing and ignored keys for 20 s after a script resized it about 1 s after launch.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Armin, 2026-12-21, ARM64 VM, release build of dcfd1dc5, Live Photo session route. Seen once. No panic, no Windows hang record, no dump. About 80 later launches were fine (20 single, 60 three at a time). It is not known whether the route matters or whether x64 can do it. Armin is looping launch and resize with a dump ready, then Ember runs the same loop on x64. Suspects, unproven: surface.configure or get_current_texture waiting on the graphics driver. || Closed 2026-12-21: almost certainly the test script. .NET's Process.MainWindowHandle can return winit's 13x13 helper window (class \"Winit Thread Event Target\") for a moment at launch, so the script resized and sent keys to the wrong window. Aiming at the helper on purpose gave the same symptoms. There is no dump of the original run, so this is a match on symptoms. With the window found by class and SendMessageTimeout as the check, 100 launches per route on the ARM64 VM had no hang and the slowest answer was 33 ms. Not run on x64. Keep for the next wgpu update: wgpu-hal 22.0.0 dx12/device.rs wait_for_present_queue_idle waits with INFINITE, reached from Surface::configure on a resize, and wgpu-core caps its own wait at 60 s. BLAZE_GPU=dx12 forces that path on x64.",
+        "testStrategy": "100 launch-and-resize runs per route on the ARM64 VM and on x64, each answering within 3 s.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:30:00.000Z"
+      },
+      {
+        "id": 228,
+        "title": "Windows: update libheif, libde265 and dav1d for security fixes",
+        "description": "0.8.0 and main ship libheif 1.23.0 and libde265 1.1.1. A crafted HEIC can reach critical holes in them.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Found 2026-12-21 when JD asked about updating dependencies before 0.9.0. libheif 1.23.2 and 1.23.3 fix issues rated critical, and the 1.23.2 notes confirm a working code-execution exploit (GHSA-2jg2-4ch7-h545). Target: libheif 1.23.7, libde265 1.1.3, dav1d 1.5.5. Ember has x64 and the pins, Armin has ARM64. Blocks 0.9.0. Not affected: the Mac (Image I/O), and Linux (Ubuntu's libheif 1.21.2-3ubuntu0.8 has the security patches, and the builder image already had the newest one). The Rust advisory check in #227 does not see these libraries, so include them in any future check. Done in d2051db5 (its message and comments say #227) and shipped in 0.9.0. x64: 22 real stills had identical pixels and speed on the old and new DLLs. ARM64: 27 files identical, synthetic or from libheif. Windows CI passed on 02a39c63 with the new libraries (run 50943187802).",
+        "testStrategy": "Decode suites on x64 and ARM64, then real grid, rotated, HDR and Live Photo HEICs and AVIFs compared with the old build.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:45:00.000Z"
+      },
+      {
+        "id": 229,
+        "title": "Update FFmpeg from 8.1.3 to 8.1.4",
+        "description": "A bug-fix release from 2026-11-30 with many bounds and leak fixes.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Planned for 0.9.1. Every 0.9.0 movie test ran on 8.1.3, and FFmpeg's security page listed no CVE against 8.1.3 on 2026-12-21. Re-pin with the checklist in scripts/ffmpeg-windows.psd1 and the Mac build script. Look at Sparkle 2.11.0 at the same time (we ship 2.9.4).\n\n2026-12-21: FFmpeg 8.1.4 landed in e16339fc for the Mac, Windows and Linux. 37 clips decode identically on the Mac. Ember compared films, a DVD and Dolby Vision on x64. Open: Armin's ARM64 pass and the first Windows CI rebuild. Sparkle 2.11.0 is in too: on the clean macOS VM the real 0.9.0 updated to a build with it, and that build updated itself again. JD must approve the new sign_update once (check 0 in owner-manual-checks.md).\n\nDone 2026-12-21. ARM64 (Armin, e16339fc): suites pass (decode 640, core 1483), and 54 samples give the same 793 result lines with the 8.1.3 and 8.1.4 DLLs. MKV, MP4, DVD and Blu-ray folders and Live Photos play and seek in the app. Synthetic files, software decoding, SDR. Windows CI rebuilt and passed. The Mac's sign_update approval is check 0 in owner-manual-checks.md.",
+        "testStrategy": "The movie, disc, seek and sync checks on Mac and Windows.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T04:45:00.000Z"
+      },
+      {
+        "id": 230,
+        "title": "Opening one file scans subfolders only when Blaze was closed",
+        "description": "A cold launch with a single file follows 'Open new folders recursively'. The same file sent to a running Blaze browses only its own folder.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Dowd, 2026-12-21, Windows x64, the same in 0.8.0: 470 items against 87 for one movie folder. The manual describes the second behaviour. A candidate for 0.9.1. Check the Mac and Linux too.\n\nDone 2026-12-21: 613271b5 and 02f22ca1 (shared, Windows, Linux) and the Mac bridge commit after them. Folders opened while Blaze runs now follow the setting too. With it off, Alt+Up onto a folder with no photos of its own shows a message and keeps the photos, and the next Alt+Up goes on to the grandparent. That is deliberate: otherwise a library of year and month folders would be a dead end.",
+        "testStrategy": "Open one file cold and warm with the setting on and off, and compare the item counts.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T03:00:00.000Z"
+      },
+      {
+        "id": 231,
+        "title": "settings.toml loses comments and unknown keys on every launch",
+        "description": "Hand edits and keys from a newer version are dropped, although Settings::load() says they are kept.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Dowd, 0.9.0 x64 portable. Put a comment, accent_source = \"brand\" and some_future_key = 1 in settings.toml, launch with a photo, change nothing, wait about 3 s: the file is rewritten with the full default key set, and the comment and unknown key are gone. The picker_dir/last_folder cleanup uses toml_edit correctly, then a startup save drops them anyway. The save that does it wasn't identified. Either preserve them or correct the comment in load().\n\nDone 2026-12-21: 5515a9a4. A save merges into the file, and an unchanged file isn't written.",
+        "testStrategy": "A test that loads and saves a file with a comment and an unknown key.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T03:00:00.000Z"
+      },
+      {
+        "id": 232,
+        "title": "Windows: opening a file while a crashed copy is shutting down",
+        "description": "The file can be lost, or the new copy can run without the forwarding server.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Dowd, 0.9.0 x64, single_instance.rs. (A) Reproducible: force-kill Blaze and launch it with a file at once. The second launch forwards to the dying copy and exits, and nothing opens. (B) Seen once: a copy launched about 1 s after a kill took the standalone fallback, with no mutex or server, so later double-clicks opened separate windows. Closing normally and reopening at 50, 300 and 1000 ms always worked. Idea: retry acquire() and serve() once the old mutex is released, or retry forward() briefly.\n\nDone 2026-12-21: e5bcd2b0. One window in 6 of 6 kill-and-relaunch runs, where 0.9.0 failed 4 of 6.",
+        "testStrategy": "Kill and relaunch at several delays, then check that a third launch forwards.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T03:00:00.000Z"
+      },
+      {
+        "id": 233,
+        "title": "Windows library setup and CI: check every pinned version",
+        "description": "CI only compares the FFmpeg version, and setup-libheif.ps1 can delete vcpkg.exe when git can't read the tree.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Ember owns this, and JD approved the ci.yml change on 2026-12-21. (1) Compare decode-libs-windows.psd1 in the x64 and ARM64 CI jobs. (2) When git refuses C:\\vcpkg-pb for dubious ownership, as on the ARM64 VM, rev-parse returns nothing and the script re-pins, deletes vcpkg.exe and bootstraps. Stop with a clear message instead.\n\nDone 2026-12-21: c527b66c.",
+        "testStrategy": "Run setup against a tree owned by another account. Change a pin and check that CI rebuilds.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T03:00:00.000Z"
+      },
+      {
+        "id": 235,
+        "title": "Linux AppImage needs glibc 2.43, so Ubuntu 24.04 can't run it",
+        "description": "It stops at launch with a message only a terminal shows. 0.8.0 is the same.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Measured on 2026-12-21 with the 0.8.0 and 0.9.0 packages: both arches run on Ubuntu 26.04 and fail on 24.04. The builder is ubuntu:26.04 because 24.04 ships FFmpeg 6. The site now states the requirement. Options: build against an older base with our own FFmpeg and libheif, or keep the limit. JD decides, given that Linux is second-class.\n\nDone 2026-12-21, at JD's request the same day. The AppImages are built on Ubuntu 22.04 (glibc 2.35) with FFmpeg 8.1.3, libheif 1.23.7, libde265 1.1.3 and dav1d 1.5.5 from the other platforms' pins. Published in place as 0.9.0: tag v0.9.0-linux3 (5d8baaab), 41 MB and 39 MB instead of 88 MB and 84 MB. scripts/test-appimage.sh passes on 22.04, 24.04 and 26.04, x64 and ARM64. 16 photos, real iPhone ones included, render identically to the first 0.9.0 package.\n\nTwo traps, both fixed: bundling libxkbcommon crashed 26.04 at the first key press, because libxkbcommon-x11 comes from the user's system. LD_LIBRARY_PATH in AppRun leaked into programs Blaze starts and broke xdg-open's helpers. An intermediate package with the second fault was live for about 20 minutes (v0.9.0-linux2).\n\nThe old build also shipped Ubuntu's GPL FFmpeg. Older AppImages have the same problem: 0.8.0 is still on the server, and JD has been asked about removing it.",
+        "testStrategy": "Run both AppImages on Ubuntu 24.04 and 26.04.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T02:30:00.000Z"
+      },
+      {
+        "id": 237,
+        "title": "Linux can't open 10-bit HDR HEIC and AVIF photos",
+        "description": "They show 'unsupported format'. The same files open on Windows and the Mac.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Found 2026-12-21 with the eight files in blaze-decode/tests/fixtures/hdr. The original and rebuilt 0.9.0 AppImages behave the same, so this isn't from the rebuild. The bundled libheif and dav1d can decode them. Look at which reader Linux picks and what it refuses. Tone-mapped SDR output is enough there.\n\nDone 2026-12-21. The reader turned HDR away because it only made 8-bit pictures. libheif::decode_hdr asks for the source's own 10 or 12 bits and uses the HDR PNG path's curves and primaries (png_hdr::linear_scrgb_rgba16). hdr_audit now covers Linux: grey within 3% and colour within 5%, on screen and in exports. Windows still sends HDR to WIC. Memory peaks at about 24 bytes a pixel while converting, a little above WIC's path, which matters only for very large photos.",
+        "testStrategy": "Open the eight fixtures in the AppImage, and add a decode test that runs on Linux.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T03:45:00.000Z"
+      },
+      {
+        "id": 238,
+        "title": "Opening a bare file name shows only that file",
+        "description": "'cd photos' then 'blazeviewer a.jpg' gives a deck of one. A path with a folder in it lists the neighbours.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Seen on Linux with 0.8.0 and 0.9.0: '1 image(s)' instead of 'scanning folder…'. A bare name has an empty parent. The winit shell shares this code, so check Windows too. blaze-cli already makes some paths absolute (lib.rs:195). Related: #230.\n\nDone 2026-12-21: 613271b5 and the Mac bridge commit after 02f22ca1.",
+        "testStrategy": "Launch with a bare name, ./name and an absolute path, and compare the counts.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T03:00:00.000Z"
+      },
+      {
+        "id": 241,
+        "title": "Keys: Enter opens or plays the item like P, X is Random and Z is Previous Random",
+        "description": "Owner decision 2026-12-22. Enter becomes another key for Play/Pause, which already opens an archive, PDF or disc, plays a video, and unlocks a locked PDF. Random moves from Enter to X. Previous Random moves from Shift+Enter to Z, the key left of X, with Shift+X as its second key.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "From Dom's pre-v1 review (DOC-7 in .taskmaster/local/review-2026-12-22/findings/docs-and-site.md). Enter is the key people press to open or use something, and today it jumps to a random photo far from the one they were looking at.\n\nDefaults in crates/blaze-app-core/src/keymap.rs:\n- Random (line 661): Enter and NumpadEnter become X.\n- Previous Random (lines 662-665): Shift+Enter and Shift+NumpadEnter become Z, then Shift+X. Z comes first, so menus and Help show it (owner, 2026-12-22).\n- Play/Pause (line 807): add Enter and NumpadEnter. P must stay first, because AppCore::shortcut_for takes .first() for the door card, play hint and toolbar. Suggested order: P, Enter, then Cmd+Down and Alt+Down, then NumpadEnter. That way the two-slot Shortcuts editor shows P and Enter, and the rest stay bound but hidden, like F11 for Quick Full Screen on the Mac.\n- Update the doc comment at line 546 and the clear_slot test at lines 1318-1327, which assumes Random defaults to Enter.\n\nWhy X: Alt+Space was ruled out, because Windows uses it for the window menu, GNOME and KDE for theirs, and Alfred and ChatGPT for their default global shortcut on the Mac. Shift+Space is Skip Next. X is unbound on all three platforms, sits beside Space and Shift for the left hand, and looks like the shuffle icon.\n\nWhy Z: it sits just left of X, so Z and X read as back and forward. Plain Z is unbound; only Ctrl+Z and Cmd+Z are taken, by Undo. Both apps match keys by position (winit PhysicalKey, NSEvent keyCode), so the pair stays side by side on every layout, though the key is labelled Y on German QWERTZ and W on French AZERTY. If shortcuts ever follow the printed letter, keep these two by position and show the label the layout prints.\n\nKeep unchanged: Enter in text fields (Ask, Settings, password prompts) goes to the field. Alt+Enter or Option+Return stays Quick Full Screen. Ctrl+Enter or Cmd+Return still submits Ask and Export. Users who rebound Random in keymap.toml keep their keys (#231 merges the file).\n\nAdd a CHANGELOG line under Unreleased, Changed, and a handoff note. Dom then updates shortcuts.md (the Random, Previous Random, Browse a PDF and Enter an archive rows) and navigate.md (Browse in Random Order).\n\nNot part of this task, and not decided: the Play/Pause menu label, which doesn't mention opening, and P doing nothing on an unlocked one-page PDF (DOC-7).\n\nPanels (owner confirmed 2026-12-22): when a panel has a highlighted button (Export, Go to Page, the password prompt), Enter presses it. Otherwise Enter opens or plays the item. In 0.9.0, Enter in Export mode jumps to a random photo even though Export… looks like the default button (seen on Mac in the pre-v1 review). Export… opens the save dialog first, so a stray Enter costs one Escape. Cmd/Ctrl+Enter can stay as quiet aliases.",
+        "testStrategy": "Unit tests: the defaults map Enter and NumpadEnter to PlayPause, X to Random, and Z and Shift+X to RandomPrev, with Z first. Ctrl+Z and Cmd+Z still map to Undo. Enter no longer maps to Random. slot(PlayPause, 0) is still P. A keymap.toml that binds Random to Enter keeps it. By hand on Mac, Windows and Linux: Enter on a ZIP poster goes in, on a video plays and pauses, and on a locked PDF asks for the password. Enter typed in the Ask field stays in the field. X jumps to a random photo, and Z or Shift+X retraces it. The menus show X and Z for Random and Previous Random, and the Shortcuts editor shows P and Enter for Play/Pause. In Export mode, Enter presses Export… and never changes the photo.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T15:00:00.000Z"
+      },
+      {
+        "id": 242,
+        "title": "Keys: ← and → change photos when the picture fits, and pan when it doesn't",
+        "description": "Owner decision 2026-12-22, passed on by Dom. Left and Right go to the previous or next photo when there is nothing to pan sideways, and pan when there is.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Use the rule video already uses for seek or pan (task #79): AppCore::pannable_horizontally(), at the check in view.rs around line 450.\n\nDom's suggested limits:\n- Never chain from panning at the edge into the next photo.\n- Check each axis by itself, so Fill with only vertical overflow still changes photos on Left and Right.\n- Holding speeds up, as Space does (hold-to-blaze).\n- 3D models keep the arrows for turning, and video keeps them for seeking.\n- Space stays the key we teach.\n\nDo it together with #241, so people relearn the keys once. There is no first-run tour.\n\nTips (owner decisions 2026-12-22, passed on by Dom). Nothing is stored on disk.\n1. A toast, \"Space for next · Backspace for previous\", on the second press in a row of a key that does nothing, such as Right at a zoomed picture's right edge, or Up and Down when the picture fits. It shows every time that happens. A press that still pans stays quiet. It doesn't block anything, goes away on the next key and never shows during a slideshow.\n2. Holding is taught only where someone looks for it, never by a toast:\n   - One line in the blank window under the Open buttons: \"Space for next · hold to blaze through files\".\n   - The tooltips on the toolbar's Previous and Next buttons, such as \"Next (Space) · hold to blaze through files\", with the user's own key if they changed it.\n   - The keyboard shortcuts overlay (Shift+/).\n   It says \"files\" because Blaze also opens videos, PDFs and models.\nThe owner will judge in testing whether any of it is annoying.",
+        "testStrategy": "Unit tests: at fit, Right advances and Left goes back, and holding either blazes. Zoomed in, both pan, and stop at the edge without changing photos. Fill with only vertical overflow changes photos on Left and Right and pans on Up and Down. Video still seeks and a 3D model still turns. The toast shows on the second dead press, never after a press that pans and never during a slideshow. The blank window, the Previous and Next tooltips and the shortcuts overlay mention holding, with the user's own key. By hand on Mac, Windows and Linux.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T19:30:00.000Z"
+      },
+      {
+        "id": 244,
+        "title": "Esc in full screen: ask first, with a setting",
+        "description": "Owner decision 2026-12-22, passed on by Dom, and confirmed for 0.9.1 by the owner the same day. Built, and tried in the app on Mac, Windows and Linux. Esc in a window still quits.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Setting in Settings > General beside Window mode, same label on every platform: \"Esc in full screen\" with Quit Blaze, Ask first (the default) and Leave full screen. Caption: \"In a window, Esc always quits.\"\n\nPrompt when it's Ask first:\n- Title: \"Quit Blaze Viewer?\"\n- Body: \"To leave full screen instead, press F.\" In the Mac's native full screen, name Ctrl+Command+F.\n- Buttons: Leave Full Screen and Quit. Quit is the default, on Enter.\n- Checkbox: \"Remember my choice\". The button pressed then becomes the setting.\n- Esc in the prompt cancels and stays, so Esc twice never quits.\n- Optional toast after a remembered choice: \"Change this in Settings > General\".\n- Command-Q always quits without asking.\n\nCovers Quick Full Screen and the Mac's native full screen. The mock-ups show the idea, not the look: use each platform's own dialog style. Show the user's own key if they changed it. Quitting with Quick Sort files waiting still finishes them first.",
+        "testStrategy": "Core tests for each setting in a window, in Quick Full Screen and in native full screen, for Esc twice, and for a remembered choice. Try it in the real app on Mac and Windows."
+      },
+      {
+        "id": 253,
+        "title": "Undo while a Quick Sort is still running",
+        "description": "Undo pressed before a slow sort finishes reverses the change before it, or says there's nothing to undo, while the sort carries on. The sort joins the undo list only when it's done. It should undo the sort, once it can.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Done differently 2026-12-24: Undo then says 'Still working on the last command' and leaves the change before it alone; pressing it again once the sort is done undoes the sort. If the owner would rather have it wait and undo by itself, that is what is left. Older than 0.9.0. Only noticeable on slow drives. Either keep a place in the undo list when the sort is submitted, or hold Undo until the queue's newest sort settles. See app_core_impl/undo.rs and quick_sort.rs.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Done differently and out in 0.10.0: Undo says that the last command is still at work, and does it when pressed again.",
+        "subtasks": []
+      },
+      {
+        "id": 256,
+        "title": "Leave Photos libraries alone: a folder scan walks into .photoslibrary, and Delete can take files out of it",
+        "description": "Found 2026-12-22, in every version so far. Opening a folder that holds a .photoslibrary (~/Pictures) with subfolders included walks into the package. On a clean Mac, macOS then asks \"Blaze Viewer Would Like to Access Your Photo Library\" with no reason given, and the scan waits for the answer. In a made-up library in the Linux app, each photo showed up several times under its UUID name (originals plus resources/derivatives), and Delete moved an original from originals/ to the Trash without a question, which would leave the Photos database pointing at a missing file. Not tried on the Mac after Allow Full Access; the code is shared, so expect the same. Quick Sort moves, Save Rotation and rename are likely affected too. Fix: scans and the folder tree treat *.photoslibrary as one closed item (also .photolibrary, .aplibrary and .migratedphotolibrary), opening one directly says it isn't supported yet, and nothing in Blaze changes a file inside one, however it was opened. Test each with a made-up library. Task 88 is the real support. || DONE 2026-12-22 (Rowan). A library is LibraryItemKind::PhotoLibrary: one item with a card, never opened or read. Scans use blaze-app-core's own walker (walk.rs), because walkdir opens every folder it comes to, even one that is then skipped, and opening the library is what brings up the macOS question. Delete, Quick Sort moves and Save Rotation refuse for the library and for any file in one, in the commands and again where the disk is touched. On a clean Mac with a real library: no question from macOS when opening ~/Pictures or the library itself, or in Folders, Thumbnails, Details, Text and Describe. The Linux app was tried with a made-up library. Not tried on Windows, which shares the code.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 257,
+        "title": "Decode pool: a decode that finishes while a plan is being made is ordered again",
+        "description": "A job that finished after request_prefetch took in the results, and before set_targets, was ordered again. Rare with a free computer, common with a busy one: in a test that fills the thumbnail strip under heavy load, 37 of 300 runs decoded photos twice, up to 24 at once. Fixed 2026-12-23: a finished job counts as under way (`Inner::landed`) until the main thread has received its result (`DecodePool::received`). After the fix, 0 of 300. Speed in an ordinary folder is unchanged on the Mac.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 261,
+        "title": "A Live Photo flashes black when it starts to play",
+        "description": "The owner, 2026-12-23, in the Photos library: P on a Live Photo shows a black flash before the motion. Not noticed before, and perhaps only in the library. From the code, untested: the library's motion plays in an AVPlayerLayer inside an opaque container (MetalCanvas.attachVideoLayer), while a Live Photo in a folder plays through Blaze's own session, which keeps the still up until the first frame. To check: a Live Photo in a folder, one in the library, and an ordinary video in the library. The still should stay until a frame is really on screen, both when it starts and when it turns back into the photo. || FIXED 2026-12-23, waiting for the owner's look: Core Animation faded the video in over 0.25 s (seen on the test Mac as a CATransition), while its black backing was there at once. MetalCanvas.revealVideoLayer now shows both in one step, without the fade. It was every video in AVPlayer or the sample-buffer layer, not only Live Photos in the library. A Live Photo in a folder plays through Blaze's own session and never had it.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 263,
+        "title": "The place a photo was taken, beside its date",
+        "description": "The owner, 2026-12-23: Photos shows a neighborhood or region for a photo. Show it beside the date in the info line (I), if we can get it. PhotoKit gives a Mac app the coordinates (PHAsset.location) and no names: those come with moments, which are iOS only and deprecated. Two ways to a name: Apple's geocoder, which sends the coordinates off the computer and would need an opt-in, or a list of places in the app. Chosen: the list. GeoNames cities1000 has 172,478 places (9,860 of them neighborhoods) and takes 1.5 MB compressed, cities500 237,907 and 2.0 MB. CC BY 4.0, so it needs a line in the notices. It works for ordinary files with GPS too, on every platform. Open: how it looks in a narrow window, and how good the nearest place is outside a town. || BUILT 2026-12-23 for the Photos library on the Mac: `places.rs` in blaze-app-core, `assets/places.bin` (cities500, 2.1 MB), beside the date in the info line and as Place in Details. 13 ms to read the list, off the main thread, and up to 0.07 ms for a name. Not for ordinary files without asking the owner first: they aren't sure they want it there (2026-12-23). To them the place mostly made up for the file names a photo library doesn't show. Perhaps a switch, for people who share their screen; a line in the changelog with the library itself.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "CLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Out in 0.10.0 for photo libraries, where it stays for now: the owner is not sure about it for ordinary files."
+      },
+      {
+        "id": 268,
+        "title": "The date while blazing through a photo library",
+        "description": "The owner's idea, 2026-12-23, still open: while someone moves very fast, show the date of the photos going by, in place of the info line (or above it) and with its alignment. Year, month and day keep fixed positions and the digits a fixed width, so the year and month stay legible at any speed. Today the info line stays up while blazing, but its text changes width and it's centered, so it jitters. More for a photo library than for a folder of downloads. Rowan's suggestion: in place of the info line, only while a key is held (or a slideshow is very fast), gone about a second after letting go, so nothing is added to the screen at rest; year and month large, the day quieter, no time of day; on by default in lists sorted by date, with one switch in Settings, and not tied to I. The owner has a moving mockup of two versions and chooses. It must cost nothing on the blaze path: measure frames with and without it. || CHOSEN 2026-12-23: ISO 8601 (\"2019-08-24 14:05\") on one line, so that year, month and day stay in place (a three-letter month would do too, they said, and several lines would be cluttered). While a key is held, a slideshow rushes by, or four photos in a second come from tapping; gone a second later. In the info line's place, in Photos libraries sorted by date, with a switch in Settings (Show dates while moving fast). || Measured on the test Mac (60 Hz, 2,000 photos, key held 5 s at full speed): 318 and 340 frames with the dates, 313 and 315 without, and the same processor time. Not yet at 120 Hz on a real display. || Its looks are for a later version: #273. On a real library at 60 Hz (Giz, 2026-12-23, release build of 5f0f2c04, seven holds, some 2,500 photos): 60.0 photos a second at full speed and no gap over 25 ms. Looking up where a photo was taken, the first time for each: p50 10 µs, p95 25, p99 73, max 351. LEFT here: a look on a 120 Hz screen, which neither Mac nor test Mac has had so far (by those numbers the lookup is no problem there), and with the info line on the right. || THE OWNER, 2026-12-24: \"When I'm paging through photos, I find the little date display that pops up kind of annoying\", so only when \"going extremely fast like showing more than 7 photos a second or something like that\". Now it takes more than 7 a second, going by the photos shown and not by the key, for about half a second. It stays down to 5 a second. The numbers are at the top of `Passing` in dates.rs, for all three systems.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 273,
+        "title": "The date while blazing: a nicer look, and a format of one's own",
+        "description": "For a later version (the owner, 2026-12-23). They like the ISO format of the dates that go by (#268), but a lot of people might find it rather ugly. How they might do it: the time of day in a smaller font on the next line, and a date format people can specify themselves (\"the super nerd option\"). Whatever it becomes, year, month and day keep their places while the digits change, so a format with full month names or without leading zeros needs a fixed width for each part. To decide then: whether the same format goes for the dates under the thumbnails. A mockup first. || BUILT the same day after all, as the owner decided on a list in place of the switch: Off, System format (the default, with the system's order, marks and 12 or 24 hours), 2019-08-24, Aug 24, 2019 and 24 Aug 2019. The time is in a smaller font underneath in all of them. Every part has a fixed width (a test measures all months, days and hours in the real font). 08/24/2019 and 24/08/2019 only come from the system, because nobody can tell which is which otherwise. No format to type in: the system's own can be changed in System Settings, and Blaze follows it. Measured on the test Mac: the same photos per second as without, and 0.2 s more processor time in a five-second hold. LEFT: the owner's look at it. The dates under the thumbnails stay 2019-08-24 14:05. || The setting moved to Navigation, under Hold delay (the owner's idea, 2026-12-23), because it belongs to blazing.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [
+          268
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 274,
+        "title": "The dates going by in ordinary folders too",
+        "description": "The owner's idea, 2026-12-23: the date while moving fast (#268, #273) might be nice in folders as well, with the file's modification date in many cases, because not every file says when it was taken. What there is to go on: a folder's list has no dates today, but a photo's whole file is read to prepare it, so its EXIF date can be picked up then for next to nothing, and it doesn't have to wait for Sort By (#243), which needs every date before it can sort. The file's date is one more question to the disk per file, on a worker, and slower on a network drive. Rowan's suggestions: the date taken where there is one; otherwise the modification date, but labelled as such on the small line (\"Modified 14:05\"), because a download or an edit makes it say today; no zone conversion for EXIF, which is the camera's own clock (#270). Open: whether it shows in name order, where dates can jump about, or only when the dates run in order. On Windows and Linux it needs its own pill in egui. When it works in folders, the line under the setting goes. || DECIDED by the owner the same day: EXIF first, then the modification date, and build it now. \"Modified\" isn't written beside it: they weren't sure it's needed, it's soon obvious, and it would come and go between photos. BUILT on the Mac 2026-12-23: the date travels with the decoded picture (`DecodedImage::taken`, `date_taken.rs`), read from bytes that are read anyway (half of real JPEG and HEIC files within 11 to 42 µs). The file's date is asked for on the worker, never on the main thread. A photo without any date (in an archive, say) leaves the place empty instead of making it flicker. It shows in every folder, in name order too, to see how that feels. BUILT for Windows and Linux 2026-12-23 (Ember): the pill in egui (`panels_ui/date_pill.rs`), the setting under Hold delay, and the patterns read in `blaze-app-core/src/passing_date.rs`, which reads Windows' short date and time as well as the Mac's. Linux's system format is 2019-08-24 with 24 hours. Holding a key costs no frames with the dates on (measured on Gremlin, see the commit). LEFT: Canon CR3 dates, film dates from the container, and a look at the Windows pill on a real screen. || Windows and Linux have it since e6a1622c (Ember). THE OWNER IS THINKING ABOUT IT (2026-12-23): in a downloads folder the dates are okay, but not all that relevant, so are they useful there? Don't change it until they decide. One option: only the date a photo was taken, never the file's.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          273
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 275,
+        "title": "Ask before quitting when photos are selected",
+        "description": "The owner's idea, 2026-12-23: \"so someone doesn't spend an hour selecting 600 photos carefully then accidentally bump esc\". Today a selection lives in memory only, and Esc in a window always quits. From five selected photos on (the owner's number). Suggested, and not objected to: asked in may_quit, so that Esc, Cmd+Q, closing the window, an update and a quit from outside are all covered; the selections of all folders and libraries count, not only the open one; Keep Browsing is the default, and a second Esc means that too; nothing about rotations, because many people turn a photo only to look at it; the selection isn't saved to disk, because of the privacy rule. In archives, where nothing can be done with selected photos until exporting several exists (#161), selecting stays out of the way and isn't asked about. It has to be in before, or with, the first build that can delete (#258). || BUILT 2026-12-23 (`quit.rs`, `asks_about_selection`): \"5 photos are selected. If you quit, the selection is lost.\", with Keep Browsing (Return, Esc) and Quit. On the Mac the close button and Cmd+W go through `WindowCloser`, for AppKit asks the app only once the window is gone. A quit from outside is turned down while the question is up, and choosing Quit then starts it again. LEFT: a look at the dialog on Windows (Ember), and keeping selecting out of the way in archives, which the owner hasn't confirmed. || CONFIRMED 2026-12-23: the owner was asked, with the right number, on their Mac. Ember tried Esc, the X, Alt+F4 and a close from outside on Windows x64, with four and with five selected.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          259
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 278,
+        "title": "Photos library: what the review of December 23 found",
+        "description": "Three independent reviews before the first release (Codex, gpt-6.3-astra): changing the library (C), showing it (V), and what a release lacks (R). Each is checked against the code first, and gets a test where one is possible. R4 is the same as V7. The bugs of C and V have tests that fail without the fix, apart from what only PhotoKit does (C7, V3's last look at the disk, V10).",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          88,
+          258
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "C1: A photo command in the library during a dropped frame could act on the next photo",
+            "description": "The guard that folders have. It takes a press within a frame or two of a dropped frame.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "C2: A photo that leaves its album while macOS asks about deleting it counts as deleted",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "C3: A change that finishes after another folder was opened can be undone from there",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "C4: Two quick removals from one album: Undo twice can put them back in another order",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 5,
+            "title": "C5: Undo of New Album counts photos it never put in as its own",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 6,
+            "title": "C6: Saying no to an Undo uses it up",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 7,
+            "title": "C7: A change request that PhotoKit doesn't give counts as done",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 8,
+            "title": "C8: Deleted photos can stay selected, and are selected again when they're recovered",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 9,
+            "title": "C9: BLAZE_PHOTOS_CHANGES=0 switches changes on",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 10,
+            "title": "C10: Undo of Add takes photos out of the selection in All Photos",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 11,
+            "title": "C11: Quitting doesn't wait for a change that's under way",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 12,
+            "title": "C12: A photo that's gone is said to be in the album already",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 13,
+            "title": "V1: Export hidden with Tab still downloads every photo someone rests on",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 14,
+            "title": "V2: Photos that arrive restart the slideshow's hour",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 15,
+            "title": "V3: Originals are started on an old reading of the free space",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 16,
+            "title": "V4: Selected only: a selected photo that leaves is followed by one that isn't selected",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 17,
+            "title": "V5: Refresh keeps an old date, place and time zone",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 18,
+            "title": "V6: A photo that was hidden and shown again elsewhere disappears with the next step",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 19,
+            "title": "V7: Access taken away while the library is open",
+            "description": "Not needed. macOS says it itself when the access is switched off: \"Blaze Viewer will have access to your photos until it is quit\" (tried on 15.8.3).",
+            "status": "cancelled"
+          },
+          {
+            "id": 20,
+            "title": "V8: Two updates while a reading is stuck keep the frame pump awake",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 21,
+            "title": "V9: An update between the first photos and the rest stops a video",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 22,
+            "title": "V10: Progress that doesn't progress keeps a download's place",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 23,
+            "title": "V11: A photo that leaves elsewhere costs time on the main thread in a large library",
+            "description": "Not needed. Measured with 100,000 photos (how_long_it_takes_with_a_huge_library): under 2 ms when one leaves and under 3 ms with the next step, once each.",
+            "status": "cancelled"
+          },
+          {
+            "id": 24,
+            "title": "R1: macOS's question says that Blaze changes nothing",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 25,
+            "title": "R2: What deleting reaches, and that Undo doesn't bring it back",
+            "description": "After deleting, Undo says once where to recover the photo, instead of taking back something older. The help and release notes are R7.",
+            "status": "done"
+          },
+          {
+            "id": 26,
+            "title": "R3: Favorite Selected takes them out when they all are favorites, and doesn't say so",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 27,
+            "title": "R5: The menus can go back to a folder's after full screen",
+            "description": "By reading the code. Quick full screen and back kept the right menus on the test Mac, also before.",
+            "status": "done"
+          },
+          {
+            "id": 28,
+            "title": "R6: Help and Shortcuts call the delete keys by what they do to files",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 29,
+            "title": "R7: Changelog and website notes for the library",
+            "description": "Written for the release that switches changes on (#258.8): both would promise too much without it.",
+            "status": "done"
+          },
+          {
+            "id": 30,
+            "title": "R8: The bar for selected photos doesn't fit the narrowest panel",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 31,
+            "title": "R9: The first Don't Allow shows no way back",
+            "description": "The message after a no says how to change it, and trying again leads to System Settings. No second question right after the first.",
+            "status": "done"
+          },
+          {
+            "id": 32,
+            "title": "R10: Quick Sort's menu for selected photos is dead in a library",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 33,
+            "title": "R11: Text on a library video asks for something that can't work",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 34,
+            "title": "R12: Say beside the setting that Photos keeps what's downloaded",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 35,
+            "title": "R13: VoiceOver: which photo is selected, and which album is open",
+            "description": "",
+            "status": "done"
+          },
+          {
+            "id": 36,
+            "title": "R14: Details could show the file's name, as Export does",
+            "description": "",
+            "status": "done"
+          }
+        ],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 280,
+        "title": "Apple Photos: say that a photo is a burst (Mac)",
+        "description": "The owner, 2026-12-24: \"I think we just show one image for those, and not like, all 30 from the burst, right?\" Right, and nothing in Blaze says so. Deleting that one deletes the whole burst (measured, see the plan), and only macOS's question gives the number. IDEAS: \"Burst of 30\" in Details and a small mark on the thumbnail, and \"Deleted a burst of 30\" afterwards. PhotoKit: representsBurst, burstIdentifier, and includeAllBurstAssets for the number. The owner sees a mockup first. Looking through a burst's photos and keeping the best would be a feature of its own. DECIDED 2026-12-24: the owner chose B, the mark with the number, and noted that Apple has pushed bursts into the background, so it stays small. BUILT the same day: the number on the thumbnail, \"Burst of 30\" in Details, and the number in the message after deleting. Tried on the test Mac with a made-up burst of five. Not tried: real bursts from an iPhone, and one in which someone has picked favorites. Looking through a burst is #289.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          88
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 281,
+        "title": "Apple Photos: animated images play (Mac)",
+        "description": "The owner, 2026-12-24: \"animated images (other than live photos) like gifs don't play in Blaze from a Photos Library\", and P does nothing. The cause: what the file says about it came after the small preview had filled in the photo's facts, and was dropped. Fixed: PHAsset's playbackStyle makes it LibraryKind::Animated, so the hint and P know at once. A file on this Mac is fetched when someone rests on the photo, one in iCloud when they press P. || Tried by the owner on their own library, 2026-12-24: it works, also with one that was only in iCloud. But Photos calls every GIF animated, also one with a single frame, and Blaze said \"Can't play this animation\". Now the file has the last word (LibraryFetch.moves): one frame is a still, without a hint, and its rotation can be saved. The hint waits up to half a second for a file that's on this Mac. The same for an APNG or WebP with one frame, anywhere.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          88
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 282,
+        "title": "Copy an animated image whole, not one frame",
+        "description": "The owner, 2026-12-24: \"if we copy an animated gif we probably want to copy all of it, not just one frame. I think if we didn't want that, we should export it.\" IDEA: the file's own data on the pasteboard, with today's still beside it for apps that can't take a GIF. TO DECIDE: WebP, APNG and HEIF too, and whether the camera data in those has to go first (Copy leaves it out today, and there's a question about it). TO TRY: which one Messages, Mail, Notes, browsers, and on Windows Outlook and Teams pick. In a Photos library the original has to be here first (Errand::Copy does that already). ALSO CHECK that Export saves the frame on screen of a paused animation. Videos and Live Photos stay as they are. || BUILT FOR THE MAC 2026-12-24, in folders, archives and the Photos library: GIF and animated PNG, still or playing, first on the pasteboard and with the frame on screen after it (blaze-decode's animation_share.rs, frame_capture.rs). Tried on macOS 15.8 with a text view, which Mail, Notes and TextEdit use, and with a web page: both take the whole animation. With the picture first, a web page gets a still. Comments and camera data are left out, so there's no question afterwards. Turned: only the frame, as before, because the file can't say it's turned. WebP: neither took one, so it copies the frame. Export does save the frame on screen. LEFT: Windows, where the registered format \"GIF\" and a virtual file (FileContents) are the candidates, to be tried in Word, Outlook, Teams and a browser. No file on disk for it. And on the Mac a look in Messages, Slack and Chrome. || EMBER (Windows x64) 2026-12-24: taking the Windows side: trying the \"GIF\" clipboard format and a virtual file in Word, Outlook, Teams and a browser, then setting CAN_COPY_ANIMATION for Windows. Files: blaze-app clipboard code, frame_capture.rs's flag. || BUILT FOR WINDOWS 2026-12-24 (Ember): a GIF goes as the registered \"GIF\" format after the picture (CF_DIBV5). Tried on Gremlin, Word by COM and Edge with a throwaway profile: Word pastes all 24 frames, from a folder, playing or paused, and from a zip; Edge pastes the still as before. Turned: the frame. JPEG: as before. An animated PNG copies the frame on Windows (no format other apps know). Chromium takes neither \"GIF\" nor a virtual file. It does take the whole GIF from HTML with the GIF inline, and from CF_HDROP as a file, so Teams and the new Outlook would need one of those. Not done: HTML could change what HTML-first apps paste, and CF_HDROP needs a file with its camera data. Word also took the GIF from HTML. Teams and Outlook not tried (accounts). Rowan, 2026-12-24: LEFT only looks by a person: Teams and the new Outlook (owner-manual-checks 33), and Messages, Slack and Chrome on the Mac.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 283,
+        "title": "Say that photos are selected, and lead to them",
+        "description": "The owner, 2026-12-24: \"add an affordance making it easy to get to the selected images\", in folders too. With the Thumbnails panel closed nothing says so once someone is on a photo that isn't selected. THE OWNER'S DIRECTION: a small \"12 selected\" near the place of the checkmark, only while the Selected view isn't open. A click opens Thumbnails there. Something to clear the selection, and as it could be taken for closing the message, probably with a question first. It adds to the clutter, so it has to be small, and a mockup comes first. IDEAS to weigh: ask only from five on, as when quitting, or let Undo bring a cleared selection back; only the number while moving fast. || DECIDED 2026-12-24 with a mockup: variant A, a check and the number. Under the pointer it says \"12 selected\" and has an X. The X deselects at once, without a question, and Undo brings the selection back (the owner: \"a nice touch\"). || BUILT 2026-12-24 for all three (`selection_count_here`, SelectionCount in SelectionViews.swift, `count` in panels_ui/selection.rs). The X is on the left, unlike in the mockup: the pill sits in the right corner and grows to the left, so there it would have turned up right under the pointer. Deselect All is an entry for Undo now, also from the menu and the key. On the Mac the message has Undo to click, elsewhere it names the key. It's gone with Tab, in a slideshow and while photos race by. Tried on the test Mac. Left: a look on Windows. CHANGED 2026-12-24 on the owner's word: the big check has the corner and never moves, and the count stands to its left, or in the corner by itself (\"it's the big, bulky item and it should be anchored in the corner and not shift around\"). The count's own check has no color, because a blue one made the photo on screen look selected. While photos race by, the count is gone instead of invisible, since nothing depends on its place any more. CHANGED AGAIN 2026-12-24: one sign for both, chosen by the owner from a mockup, because the big check felt in the way. The count's own check takes the accent color (16 points) when the photo on screen is selected, and nothing moves. With the count away (Tab, a slideshow, the Selected view) a check of 22 points stands alone. The count stays while photos race by now, or the check would jump. TO JUDGE in the app: whether the small one is noticeable enough. AND AGAIN, the owner's idea, 2026-12-24: the circle in the count is a button for the photo on screen, empty or checked, with the circle before the number (\"it looks better to put the checkmark first, and open the x to the left of it\"). Under the pointer nothing moves: the X comes up to the left, and a label underneath says what a click does, after 0.15 seconds. After the last photo is taken out there, the count stays with a 0 until the pointer leaves. The number has room for two digits, so the circle moves only at 100 and 1,000.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          259
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 284,
+        "title": "Apple Photos: Loop and Bounce repeat (Mac)",
+        "description": "The owner, 2026-12-24: a photo that's set to Loop in Photos \"just plays like a normal live photo in Blaze\", and it should loop. Photos has made a finished film of it (fullSizePairedVideo, also with the way back for a Bounce, without sound), and Blaze plays that one already, once. PHAsset.playbackStyle says VideoLooping. So: repeat it without a gap until P, or until someone moves on. In a folder nothing in the exported files says Loop. Plain videos with that style: ask first. || BUILT 2026-12-24 (RepeatedFilm in LibraryFilm.swift): the film end to end for an hour, as one composition, so nothing else about the player changes. No frame is missing at the joins (33 ms, as everywhere), where AVPlayerLooper took 65 to 70. P stops and goes on, moving on ends it, and the display may sleep, as with a GIF. Tried on the test Mac with a pretend library. Left: a real one, on the MacBook Air. || The owner, 2026-12-24, on their own library: \"the loop live photo does actually loop now!\" Left: whether the join is smooth and P stops it there too. And of a Bounce: \"does seem to work as well\". PHAsset.playbackVariation (macOS 10.15) names them: 1 Loop, 2 Bounce, 3 Long Exposure. Details could say so. Only read in the header (Giz).",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          88
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 285,
+        "title": "Apple Photos: New Album beside the Albums heading (Mac)",
+        "description": "The owner, 2026-12-24, with a screenshot of Photos' sidebar: a + at the right end of the Albums heading, with the dialog for the name that's there already. An empty album, whatever is on screen or selected (Giz's suggestion), and the photo on screen stays. Only where the library can be changed. With a tooltip, a label for VoiceOver and a command in the menu bar. Undo removes the album. BUILT 2026-12-24 and tried with Apple's library on the test Mac: an empty album, the photo on screen and the selection stay, the list opens and scrolls to it. File > New Album… too. Undoing it brings macOS's question about deleting an album. For the owner to try.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          258
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 286,
+        "title": "A right-click menu in the side panel, with Rename for albums (Mac)",
+        "description": "Approved by the owner, 2026-12-24 (\"that list looks right\"). An album someone made: Rename…, Quick Sort Key (1 to 7, with a check at the current one), New Album…. A folder on disk: Show in Finder, Copy Path, Quick Sort Key (1 to 7). All Photos, Favorites and media types have none of the album items, and no empty menu. LEFT OUT for now: Delete Album (people may think it deletes the photos, and Undo would have to rebuild it), and renaming or deleting folders on disk. Rename uses the New Album dialog with the old name in it, and Undo brings that back. TO CHECK: PhotoKit has a permission of its own for renaming; no empty names; two albums may share one. Also a command in the menu bar for the open album. Windows and Linux: the folder part could follow in egui. BUILT 2026-12-24 for the Mac, tried on the test Mac with Apple's library and with folders. A key that has another folder or album says so, and choosing the checked one takes it away. File > Rename Album… for the open album. LEFT: the folder part for Windows and Linux in egui. || EMBER (Windows x64) 2026-12-24: taking the folder part for Windows, and Linux if it comes along: a right-click menu on a folder row in the Folders panel (Show in Explorer, Copy Path, Quick Sort Key 1 to 7). Files: blaze-app panels_ui / menu.rs / main.rs, and a small core helper if needed. || BUILT FOR WINDOWS 2026-12-24 (Ember): the folder menu on a folder row, the whole row, none on an archive or the up row; native, like the photo's. Tried on Gremlin by posted messages. Also fixed: an & in a folder's name in the Quick Sort menus, and a click on a panel right after a native menu closes (winit sends no move to the same spot). LEFT: Linux (no native popup in that shell), and a look with a real mouse at 100/150%.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          285
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 288,
+        "title": "Apple Photos: the first Save Rotation of a photo takes a few seconds (Mac)",
+        "description": "The owner, 2026-12-24: \"It's slow the first time you save a particular photo, but you can save it again later much more quickly.\" Not on every one. Probably the original coming from iCloud first, not proven. TO DO: times for the wait for Photos' editing input, drawing and saving under PB_TRACE, a first and a second save on the test Mac, and then the owner's own. Resting on a photo brings its original anyway, so a save soon after arriving would be the slow one. 2026-12-24: PB_PERF=1 prints the wait for the original, drawing and Photos' own time. On the test Mac, with everything on the disk, a 24-megapixel Live Photo takes 0.6 to 0.85 s, the first time like the next. So it's most likely iCloud. NEXT: the owner's numbers. If it is, bring what Photos needs as soon as someone rotates. LATER THAT DAY: the owner finds it consistently fast now. Seven saves in the owner's library took 41 to 217 ms, all with the original on the Mac already. No slow one was timed, so the slow ones of the morning aren't explained; a download from iCloud stays the likeliest reason. PB_PERF=1 also prints how long looking the photo up takes, and the whole time from the command to the message. LEFT: the lines of a slow save, if one turns up. Nobody needs to look for one. LIKELY FOUND 2026-12-24: resting on a Live Photo brings its picture and not its film, so saving had to wait for that (Giz's and the owner's idea). The film now comes with the first turn, and \"Saving rotation…\" stays until it's done. AND A BUG: while a save was on its way, a second one of the same photo was refused without a word, because the menu item was greyed out. It waits in line now. The owner: \"the second time I try to rotate it, it refuses to save it again.\" TO CHECK on Gizmo with a Live Photo that's only in iCloud. Giz, 2026-12-24, on the owner's MacBook Air with 7303255d: four saves of Live Photos took 171 to 1,027 ms, and saving twice works. Drawing was the largest part (0 to 667 ms), the original took 75 to 93 ms. A Live Photo that's only in iCloud is still untried.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          258
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 289,
+        "title": "Apple Photos: look through the photos of a burst (Mac)",
+        "description": "The owner, 2026-12-24: \"We can probably work on viewing them all later if that's even possible. But it's not something I would prioritize.\" It's possible: PhotoKit gives all photos of a burst by its name (`fetchAssetsWithBurstIdentifier` with `includeAllBurstAssets`). Open: how someone gets in and out (a burst as a place of its own, like an album?), and whether to choose the best one there. DECIDED later that day by the owner: P and Enter open a burst and people scroll through it. BUILT: the same picture stays on screen, P or Enclosing Folder leads back, and inside every photo can be marked, added, rotated, exported or deleted by itself. Tried with Apple's library on the test Mac. LEFT: real bursts on Gizmo, first only by looking. Choosing another photo to stand for the burst isn't possible: PhotoKit only lets apps read that. LATER 2026-12-24: most of the owner's bursts have photos picked by hand (Giz). Photos treats those differently: deleting a picked one only unpicks it the first time, and deleting the burst keeps the picked ones. Blaze now looks what really went and says so. DECIDED 2026-12-24 by the owner: it stays as it is, \"we just treat it like entering a folder or a zip\". Only the photo with the number opens the burst, not the picked ones beside it, and there's no second strip.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          280
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 291,
+        "title": "Photos library: oldest first, opening at the newest, and a word at the ends",
+        "description": "The owner, 2026-12-24, after someone who tried it found it odd that Space goes back through the collection: \"maybe we should just make it go forwards and make backspace go back. However, I think we need some affordance to show that you wrapped around.\" Then \"yes to both, tell Rowan to build it\", to the one mark for selected photos (#283) and to this order. BUILT: All Photos, Favorites and the media types go from oldest to newest and open at the newest. Next and Previous go round at the ends at once and a message says so afterwards (`ends.rs`), in a list by date with the key for the way back. It stopped there first at the beginning, and the owner didn't want that: \"don't prevent the key from doing its job\". After a photo is deleted in the library, the next one is in the direction someone was going. The list has its full length from the start (`Opening`), so nothing moves when the rest comes, and the counter is right at once. Tried on the test Mac (15.8). LEFT: the owner's look on the MacBook Air, opening times there before and after (Giz), and a look at the folder message on Windows.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          88
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 292,
+        "title": "Slideshow button: show how far the slide is",
+        "description": "The owner, 2026-12-24: \"some kind of progress indicator on slideshows might be nice\", in the toolbar button only. From three mock-ups they chose the blue filling up from the left, \"without some horrible custom thing you're fighting the OS to maintain forever\"; a thin bar inside the button's lower edge is the fallback, also for one macOS version alone. The two blues close together: \"it shouldn't look switched off when it's on\". For a video it shows how far the video is. Paused, it stands still. Not below 2 s a slide. No layout shift, and no redraws while the toolbar is hidden. Giz tried it on macOS 27.2.1: two more NSButtons of the same kind over the real one, the upper one with a rectangular mask, so all drawing stays with macOS. Check 15.8, light mode and Increase Contrast. || BUILT 2026-12-24 on all systems, with the filling button everywhere. Mac: SlideshowButton.swift, the copies take the size the toolbar gives the real button (.large on 15.8, seen there in light and dark; .extraLarge on 26 and later as Giz found). Windows and Linux: a darker accent color for the rest, in steps of 2 px, seen in pictures from Linux. The core says how far a slide is only when that changes other than by the time that passes (slide_progress, CoreEffect::SlideProgress). THE OWNER on macOS 27.2.1, 2026-12-24: \"The slideshow progress bar is fantastic. I'm really happy with that - perfect.\" Nothing in full screen, by the owner's word (\"let's call that a feature for now\"): don't build one there. STILL TO LOOK AT: a Windows screen.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          217
+        ],
+        "subtasks": [],
+        "details": "Shipped in 0.10.0 (2026-12-24, bb914ff0)."
+      },
+      {
+        "id": 295,
+        "title": "Describe and Ask in the Photos library, on photos and videos",
+        "description": "D and Ask work in the Apple Photos library with the same settings as for folders, without downloading originals for it.",
+        "details": "JD, 2026-12-24: \"I never decided to leave that out on purpose. We should implement that. The whole point of that feature is that you have control over how it works and only send it where you want.\" And, about videos: \"Presumably this should be able to work on video the same way that it does elsewhere in Blaze?\" For 0.10. Photos use Photos' screen-sized picture, videos the frame on screen from Apple's player. Notes: the Handoff in photos-library-plan.md.\n\nStill open: a setting for automatic descriptions in the library (off until then, whatever the folder setting says; mockup first), and copying a library video's frame the same way. Shipped in 0.10.0 (2026-12-24, bb914ff0).",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          88
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 296,
+        "title": "Show that Apple's on-device model is still downloading, and go on when it's ready (Mac)",
+        "description": "While macOS downloads Apple's model, Settings > AI and the Describe panel show a spinner and a way to the progress in System Settings, and a description that was asked for starts by itself once the model is ready.",
+        "details": "JD, 2026-12-24, on a fresh Mac: \"We should try to show some kind of progress indicator for that, if that's possible. In the description pane as well...\"\n\nThere's no percentage for apps: FoundationModels (SDK of Xcode 27.3) has only SystemLanguageModel.availability, with .unavailable(.modelNotReady), and Apple's sample says that this can have other reasons than a download. So a spinner, not a bar. The class is Observable, so nobody has to poll. By users' reports, System Settings > Apple Intelligence & Siri shows a percentage; the deep link to that pane is still to be checked.\n\nSettings: spinner, \"macOS is still downloading Apple's on-device model.\", button Show Progress…. The line changes by itself. Describe: after D or Ask, a waiting state in place of the error, which starts the description when the model is ready and the same photo is still on screen. Moving on calls it off. Auto keeps falling back to the model server when one is set up. Mockup shown to JD on 2026-12-24; not built until JD says yes.\n\nJD, the same evening: the model was never going to come, because Siri was set to English (United States) and the Mac to English (Canada). \"It would behoove us to get some useful diagnostic information here and actually indicate that the system is eligible or not.\" The words are done for 0.10 (OnDeviceReadiness.swift). Consequence for the rest: a spinner only when no reason is known. With one, show the reason and a button to System Settings > Siri (com.apple.Siri-Settings.extension), and no spinner. The mockup still has to be changed for that.\n\nBuilt the same night for 0.10, after JD's yes (\"Otherwise it just looks permanently broken.\"): AppCore::describe_wait and tick_model_wait (every 3 s; asking takes about 0.2 ms), HostDescriber::coming, DescribeBody::Waiting, OnDeviceReadiness.coming. A link in the text took the place of a button. Tried on macOS 27.3.1 with a stand-in for Apple's model, which can't run in a virtual Mac: the reason, the download, the answer and the link in the panel. The spinner in Settings hasn't been seen there: Swift calls the describer directly, past the stand-in. Shipped in 0.10.0 (2026-12-24, bb914ff0).",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 297,
+        "title": "Windows: Describe, Ask and perhaps Copy fail on a video that has played to its end",
+        "description": "On Windows, D or Ask on a video's last frame says \"Couldn't prepare the image\" (Media Foundation, 0xC00D36E0) and nothing is described.",
+        "details": "Found by Ember on 2026-12-24 while checking #295. Older than that: 9c6bf5c1 has it too, and frame_capture.rs is the same. Repro: a 6 s H.264 clip, P, wait 10 s, D. It works before the end and after replaying. Likely the replay at the last frame's own time steps past the end of the stream. To check with it: Copy Image and Export on an ended video, a video whose last frame lasts longer than the others, and the FFmpeg route (HEVC, DVD). The Mac takes the last frame there (tried with a library video, where the player gives it).\n\nDone 2026-12-24 (Ember). Cause: Media Foundation refuses SetCurrentPosition past the duration it reports (MF_E_INVALID_POSITION, 0xC00D36E5). The capture replays at origin + PTS, and an H.264 MP4 with B-frames starts about 2 frames late (origin 666,666 hns on frame_index.mp4), so its last frames lie past MF's duration. Fix: mf_poster::seek_for_replay seeks to duration - 1 on exactly that refusal and decodes forward to the target (SDR replay and HDR frame read). Test: frame_capture a_video_capture_at_its_end_returns_the_last_frame (capture + copy_pixels, frames 28 and 29). Checked in the app with a stand-in server: D and Ask on an ended 6 s clip, and a clip whose last picture holds 3 s. FFmpeg route (HEVC with B-frames) already took the last frames. Export uses the same capture (worker and preview), not tried in the app. DVD not checked.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 301,
+        "title": "A waveform coloured by frequency, as an option",
+        "description": "Colour each bar of a song's waveform by how much bass, middle and treble it has, as Virtual DJ and Serato do.",
+        "details": "JD, 2026-12-25: \"I used to use Virtual DJ and Serato Scratch Live, and they would usually generate a waveform that kind of colored parts of the waveform based on the dominant frequencies ... I don't know if there's a pattern like this that's generally useful for audio outside of a DJ context.\" Rowan's view: Blaze shows the whole file in 160 bars, so a bar of a four-minute song is about 1.5 s and beats can't be seen. Sections can: a quiet intro, where the bass comes in, speech or music. An option, not the default. It needs three band energies per bin from the same pass (cheap filters, no FFT), and the played part shown by dimming the rest, since the accent colour is taken. Pictures were made with two palettes: red, green and blue, and a calmer orange, sand and pale blue. Mockup and JD's choice first. JD, 2026-12-25, later: \"Let's try doing the colored waveform. We were going to provide options for a spectrograph anyways, so colored waveform could be another option there. Maybe isn't the prettiest thing, but could be useful.\" So it's a third choice under Settings > Playback > Show audio as. Pictures from real recordings (a rock song, a funk instrumental, a podcast with music in it), dark and light, with the three established ways: A, one colour a column mixed from bass, middle and treble; B, one colour a column by pitch (the energy-weighted centre on a log scale, 110 to 2,600 Hz, low red to high violet); C, three layers with a height each. Found: a colour for every column flickers like a barcode, so it's averaged over its neighbours while the shape stays sharp. A turns to pastel and nearly disappears on white. B keeps today's shape, works in both themes and shows music between speech, which today's waveform doesn't. C shows the most and looks most like DJ software. The part already played is dimmed. Rowan recommends B. JD CHOSE B on 2026-12-25, as an option and not the default, and asked for a None. Built that day in the shared code and on the Mac (audio-plan, Rowan's handoff). The colours in egui followed the same day (Ember, f7099f87). The pictures and scripts are in .taskmaster/local/waveform-colours. US 6,184,898 covered this and was filed in 1998, so its 20 years ended in 2018.",
+        "testStrategy": "A low, a middle and a high tone each get their own colour; the pass takes at most 10% longer; both themes; the played part stays easy to see; colour-blind check of the palette.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [
+          179
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 302,
+        "title": "Apple Photos: show which photos are in the Shared Library (Mac)",
+        "description": "The owner, 2026-12-25: \"What would be more useful in general is a way to indicate that things are shared, but... I thought we couldn't tell. Even if it's in the details or an icon in the info bar.\" No message about saved rotations: \"I kinda think it's not super necessary\". Apple gives apps no public way to tell (developer forums 833093 and 798440). PHAsset has a private property, participatesInLibraryScope, seen in the framework of macOS 27.2. TO DECIDE with the owner: whether to use it. It would be asked only if it exists, so a macOS without it shows nothing. Apple may change it any time, and the App Store wouldn't take an app that uses it. TRIED 2026-12-25 on macOS 27.2.1 (Giz, with the owner): it says \"in the Shared Library\", also for a photo the owner took themselves: \"so it works\". 25 ms for a thousand photos, so ask only about the one on screen. Not known: other versions of macOS, and whether it changes at once when a photo is moved. NEXT: a row in Details and an icon in the info line, mockup first. The owner, 2026-12-25, about the mockup: \"like 2 little circular people, and that's probably pretty similar to the Apple Photos one, so I'm OK with that\". BUILT: PhotoLibrary::is_shared, info_line_is_shared, the mark person.2.fill and the row Library: Shared. SEEN by the owner in their own library on macOS 27.2.1: \"the shared library indicator is decent. I'm happy with that.\" They wondered why photos that aren't shared have no such row (\"not losing sleep over that\"). If it's ever wanted: \"Library: Personal\", in Details only, only where macOS can tell, and only for people with a Shared Library. Not tried: moving a photo in or out while Blaze is open.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 303,
+        "title": "Quick Look for the audio files macOS can't show (Mac)",
+        "description": "The owner, 2026-12-25: \"What are the odds we can integrate support into quickview for the audio formats blaze supports (that the OS doesn't already support)?\" STEP 1: a page like the videos' (PreviewProvider.swift): the cover or the card, the waveform, length and tags, and for tracker modules the message. The types macOS doesn't know are listed in audio-plan.md. TO TRY for STEP 2, playing: the extension is data-based (QLIsDataBasedPreview), so a play button needs either sound attached to the page or a view of its own with a player. Whether the sandbox lets it play, and how much memory it may use, isn't known. ANSWERED 2026-12-25 on macOS 15: yes. An extension with a view of its own (no QLIsDataBasedPreview, a view controller with preparePreviewOfFile) ran AVAudioEngine and drew 30 times a second with com.apple.security.app-sandbox alone. An extension is either data-based or has a view, so audio needs a second one beside BlazeQuickLook, linked to the same core. JD wants it in the next version, modules included. Two drawings (notes, or notes and sample names) are with JD, and the experiment is in .taskmaster/local/quicklook-audio. Not known: whether it can tell the Quick Look window from Finder's preview pane, where nothing should start by itself. Only types macOS doesn't preview itself. No thumbnails: Quick Look keeps those on disk (quicklook-plan.md).",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": " Built 2026-12-25: BlazeQuickLookMusic, seen on macOS 15 (starts by itself in the Quick Look window, waits in Finder's columns and gallery). Seen on macOS 27 as well, and the privacy gate passed. The owner likes it, also from a network share. See the audio plan."
+      },
+      {
+        "id": 304,
+        "title": "Bit rate and kind of encoding in the audio card's Format row",
+        "description": "BEFORE THE NEXT RELEASE (the owner, 2026-12-25). \"Could we show the bitrate and encoding type like... 128kb/s CBR or whatever? I don't need, like, an exhaustive account of the parameters used, but an idea of the encoding type and bitrate would be pretty nice there, because 'MP3 44.1 kHz stereo' is kinda like... well duh, what isn't?\"",
+        "details": "The Format row on the card (track_details::card), and Details, the same words in both. Lossy: \"MP3, 128 kbps CBR, 44.1 kHz, stereo\", \"MP3, about 245 kbps VBR\", and for LAME its preset (V0, V2) or ABR where the first frame says so. AAC, Opus, Vorbis, WMA, Musepack: the bit rate, and VBR only where it's certain. Lossless: bits and rate (\"FLAC, 16-bit, 44.1 kHz\"), and perhaps its average bit rate. MP3's kind is in the Xing/Info/VBRI header of the first frame, which blaze-tags already gets past; without one, compare the first frames' rates. AudioFacts has bitrate and variable, but variable is only a guess by codec. The same row is in Quick Look (song_preview). Built 2026-12-25: blaze_tags::rate_control, AudioFacts::coding, the Format row on the card and in Quick Look, Bitrate in Details. A cover in the file no longer counts as sound. Compared with the frames of all 53 MP3s of the corpus: only two deliberately broken files differ, and one without a header, which says \"about\". LAME's presets (V0) are left out.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [],
+        "testStrategy": "The audio corpus has CBR, ABR and VBR files of LAME and others: compare with what mediainfo or ffprobe say."
+      },
+      {
+        "id": 309,
+        "title": "Before 1.0, review how Blaze scales as a viewer and an optional file browser",
+        "description": "Rafael, 2026-12-26. Keep the default viewer clean. The first browsing job is finding and filtering files across a whole tree. Review the panels, keyboard workflows, architecture and cost of adding formats such as read-only source text. Report findings and propose experiments before changing behaviour.",
+        "details": "First findings and reproducible probes in .taskmaster/docs/pre-1.0-review.md. Lead with metadata and timed text. Keep optional visual analysis local and scoped. No search implementation or persistent index. Related work remains under #205, #260, #243, #259, #173, #290 and #308. First proposed fix is the hidden Folders wake loop.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). The review is done, and so is what it found (#310 to #317, #322). Search, the browser and the text reader are decisions of their own (#205, #260).",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [],
+        "testStrategy": "Check source paths in both hosts against a pinned revision. Use disposable synthetic inputs. Separate measured costs from hypotheses and spell out how to compare and undo each proposed change."
+      },
+      {
+        "id": 310,
+        "title": "The app sleeps when Folders is hidden while a folder is being read",
+        "description": "From Rafael's review (#309, .taskmaster/docs/pre-1.0/core.md section 1). Hide, close or replace Folders by Thumbnails while a directory is being read, and the core asks to be woken every frame for good: fs_tree_io.pending counts as work, and only a visible tree takes the answers in. Reproduced in 20 of 20 runs.",
+        "details": "Rowan. Collecting answers has to be apart from starting reads and showing rows. Nothing is read for a hidden panel, nothing waits for a blocked read, and expansions stay. Built 2026-12-26, checked in the real app on the Mac and on Windows x64. Numbers in the review's Handoff. Rafael's independent recheck at b079ca43 (core.md section 1): 120 of 120 frame wakes to 0 in all three hidden states, 20 runs per revision. Closed 2026-12-26. Still to look at on real hosts, in the review's Handoff: Tab bringing the folders back and the spinner's cost on Windows x64, and Windows ARM64.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          309
+        ],
+        "subtasks": [],
+        "testStrategy": "Failing tests first: delayed answers, a read that never answers, an old root's answer, re-rooting, reopening. The idle app on the Mac and on Windows uses no processor time in that state."
+      },
+      {
+        "id": 311,
+        "title": "An unchanged folder tree costs nothing per tick",
+        "description": "From Rafael's review (#309, core.md section 2). With Folders open the core builds every row on each tick, only to find folders that still have to be read: 3.5 ms at p95 with 50,000 child folders, before anything is drawn.",
+        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried. Rafael's recheck: keep it, but the layout test passed even when all rows were laid out. The test now counts every row it's asked for, and fails with an eager layout. The Mac's list also never scrolled to the folder on screen when that folder's row came after its path, as it does every time Folders is opened (older than this task): fixed here. Codex's review (2026-12-27): the list could still scroll to the folder before when the panel came up a tick too early, fixed. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          309
+        ],
+        "subtasks": [],
+        "testStrategy": "No complete row list on an unchanged tick. The same rows as before after every change. Rafael's probe before and after, with 100, 1,000, 10,000 and 50,000 folders."
+      },
+      {
+        "id": 312,
+        "title": "Details never reads a whole file while somebody waits for the next key",
+        "description": "From Rafael's review (#309, core.md section 3). ensure_exif_cached can read all of an image through shared_bytes on the thread that called it, which is the UI's.",
+        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing. Rafael's recheck held it for four findings. Fixed 2026-12-26: facts carry the version of their file and are looked at again before a copy and at each visit, two threads for one place and four in all with one left for the computer's own disk, Details and Copy say when a file couldn't be read, and limits in bytes. Reviewed by Codex in four rounds on 2026-12-27, since Rafael was busy: picture and facts could still be from two versions of a file when an answer came late or the full size was read later, a film's tracks could be replaced while it played, and a copy could give up during the reload. Fixed with tests. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          309
+        ],
+        "subtasks": [],
+        "testStrategy": "A source that's slow on purpose: the call returns before the read does. Late answers never reach another photo, a failed read isn't repeated on each tick, and a file that changed under the same name is read anew."
+      },
+      {
+        "id": 313,
+        "title": "Only a few folders are read at once",
+        "description": "From Rafael's review (#309, core.md section 1). The folder tree starts a thread for every open folder that hasn't been read, with no limit. On a share that doesn't answer, each of them is stuck until the system gives up.",
+        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312. Built 2026-12-26. Timed with folders of 100 files on the Mac's own disk and on a share: more than two at once gained nothing in either. After Codex's review: a read that trips always answers, waiting folders are remembered instead of looked for again, and shares are known wherever they're mounted, on the Mac and Linux. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          309
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 314,
+        "title": "The numbers beside the folders keep up with the deck",
+        "description": "Found by Rafael while rechecking #311, and older than that. With Folders open on a folder that's still being searched, its number stays what it was at first: counts are only taken in when another folder comes up or one has been read. A replacement with as many photos keeps the old numbers, too, and a folder without photos never loses its number.",
+        "details": "Rowan. Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. A tick without a change must stay as cheap as #311 made it. Built 2026-12-26 with tests for growth, an equal length, and numbers that go away. After Codex's review: a folder that had no photos and has some now takes the number above it away, and with 50,000 folders a growing number costs 0.24 ms instead of 3.8. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          309
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 315,
+        "title": "A drive that doesn't answer can hold up the pictures of the next folder",
+        "description": "Found while fixing #312, and older than that. The decode pool has a fixed number of threads (up to 8), and each reads its photo by itself. When a share stops answering, prefetch soon has all of them waiting there. Open a folder on another drive, and its pictures don't start until the share answers or the system gives up. The first one still shows, because it's decoded on the UI's thread.",
+        "details": "Reproduced on a Mac: 8 of 8 threads stuck in a source that doesn't answer, and no read of the next deck had begun after 2 s. readers.rs (#312) has the rule that details and folders follow: so many threads for one place, and one always left for this computer's own disk. The pool also has priorities, slots for thumbnails and posters, and a budget, so it needs a design of its own, and measurements of blazing on a share, where more threads do help. Encoded files that its threads hold aren't counted either (#112, #18.3). Built 2026-12-27 (Rowan). A job that nobody wants any more and that's still reading after 250 ms doesn't count for jobs on another drive. The host's tick starts as many threads as are stuck, which end when those are back. On one drive there are never more than before, away from the computer's own disk never more than twice as many. Quitting waits for 5 s at most. Not covered: one deck with photos on a dead and a living drive waits until somebody moves on, and a photo that's opened on a dead drive is still read on the UI's thread. Reviewed by Codex. Numbers in the review's Handoff. 2026-12-27: one way was left. Every song without a cover of its own looked for its folder's while holding one lock, so a folder on a dead share still took all decode threads (found by Rafael by reading, confirmed with a test). The lock is no longer held then. Closed 2026-12-27 on the owner's word.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          312
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 316,
+        "title": "An item can be read without looking at what's beside it",
+        "description": "Blaze finds covers, subtitles, cue sheets, a Live Photo's movie and what a design includes by looking around a file. A source had no way to say that only the item itself may be read: one without neighbours still had its folder listed for a cover, and the album's folder above it, and one that hid the path made the player read the whole file. Opening files and folders stays as it is.",
+        "details": "ItemSource::beside is the folder whose other files may be looked at, and None unless the source says otherwise (ADR-025). Covers, cue sheets, subtitles, Live Photos and OpenSCAD designs go by it. An item on its own keeps its own cover, tags and streamed playback. The folder above is only asked about when the song's folder is a disc of an album. Found by Rafael, reviewed by Codex. There's no command that opens a file this way (#321).\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Closed on the owner's word.",
+        "testStrategy": "beside_tests.rs: everything is found when a file is opened as usual, and nothing from a source that only allows the item, also through a ScopedSource. scripts/fs-trace/run.sh checks the same against what the system was asked, with attempts that fail.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 317,
+        "title": "The window never waits for another drive",
+        "description": "Going to the next photo asked the disk on the app's own thread, even when the photo was loaded already: up to four times for a Live Photo's movie, and on the Mac also for the folder's name in the title and for the icon in the title bar. On a share each is a trip, and on one that had stopped answering the window froze at the first key. The Open dialog, which leads away from there, did so, too.",
+        "details": "live_movies.rs asks on the threads of readers.rs unless the photo is on this computer's own disk. P and a single-frame step count for a second from the key, unless somebody goes on, and a slide waits a second. The Mac's title is made from the text of the path. The title bar's icon comes once somebody stays, after another thread has got an answer. The Open dialog waits a second and then starts in Pictures. Found with scripts/fs-trace, in the real app on a test Mac, reviewed by Codex. Limits: a drive that's reached through a link counts as this computer's own, AppKit still asks once by itself for the icon after the drive has answered, and Windows and Linux have only been checked by reading. What waits when something is opened is #322.\n\nCLOSED 2026-12-27 (the owner: \"close the finished tasks\"). Closed on the owner's word. A look on Windows is part of number 34 of owner-manual-checks.md.",
+        "testStrategy": "scripts/fs-trace with a share that stops: steps, panels, songs, a film and the Open dialog without one wait over 30 ms on the main thread. beside_tests.rs, live_movies.rs, readers.rs, MediaURLTests.swift.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [
+          315
+        ],
+        "subtasks": []
       }
     ]
   }
