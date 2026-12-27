@@ -3454,8 +3454,8 @@
         "id": 310,
         "title": "The app sleeps when Folders is hidden while a folder is being read",
         "description": "From Rafael's review (#309, .taskmaster/docs/pre-1.0/core.md section 1). Hide, close or replace Folders by Thumbnails while a directory is being read, and the core asks to be woken every frame for good: fs_tree_io.pending counts as work, and only a visible tree takes the answers in. Reproduced in 20 of 20 runs.",
-        "details": "Rowan. Collecting answers has to be apart from starting reads and showing rows. Nothing is read for a hidden panel, nothing waits for a blocked read, and expansions stay.",
-        "status": "in-progress",
+        "details": "Rowan. Collecting answers has to be apart from starting reads and showing rows. Nothing is read for a hidden panel, nothing waits for a blocked read, and expansions stay. Built 2026-12-26, checked in the real app on the Mac and on Windows x64. Numbers in the review's Handoff.",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           309
@@ -3467,8 +3467,8 @@
         "id": 311,
         "title": "An unchanged folder tree costs nothing per tick",
         "description": "From Rafael's review (#309, core.md section 2). With Folders open the core builds every row on each tick, only to find folders that still have to be read: 3.5 ms at p95 with 50,000 child folders, before anything is drawn.",
-        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too.",
-        "status": "pending",
+        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried.",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           309
@@ -3480,8 +3480,8 @@
         "id": 312,
         "title": "Details never reads a whole file while somebody waits for the next key",
         "description": "From Rafael's review (#309, core.md section 3). ensure_exif_cached can read all of an image through shared_bytes on the thread that called it, which is the UI's.",
-        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing.",
-        "status": "pending",
+        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing.",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           309
