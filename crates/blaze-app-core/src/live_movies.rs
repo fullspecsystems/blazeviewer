@@ -11,9 +11,10 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::animation::AnimWant;
 use crate::readers::{Place, Readers};
 
-/// A press of P, and a slide, wait this long for the answer.
+/// A key, and a slide, wait this long for the answer.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
@@ -21,13 +22,15 @@ pub struct LiveMovies {
     /// The movie of each photo that somebody stayed on, or that it has none.
     known: HashMap<usize, Option<PathBuf>>,
     looking: Option<Looking>,
+    /// What somebody has pressed a key for meanwhile, and until when that counts.
+    wanted: Option<(AnimWant, Instant)>,
+    /// The slideshow has taken this one for a photo that doesn't move, since nobody had said otherwise in time.
+    still_slide: Option<usize>,
 }
 
 struct Looking {
     item: usize,
     since: Instant,
-    /// Somebody has pressed P meanwhile.
-    play: bool,
     off: Arc<AtomicBool>,
     answer: Receiver<Option<PathBuf>>,
 }
@@ -52,6 +55,17 @@ impl LiveMovies {
         *self = Self::default();
     }
 
+    /// The file of `item` is another one now.
+    pub(crate) fn forget(&mut self, item: usize) {
+        self.known.remove(&item);
+        self.looking.take_if(|l| l.item == item);
+    }
+
+    /// Somebody has left the photo, and whatever they wanted there.
+    pub(crate) fn moved_on(&mut self) {
+        (self.wanted, self.still_slide) = (None, None);
+    }
+
     /// Have somebody look for the movie of `item`, unless they're at it.
     pub(crate) fn look(
         &mut self,
@@ -68,7 +82,6 @@ impl LiveMovies {
         self.looking = Some(Looking {
             item,
             since: now,
-            play: false,
             off: Arc::clone(&off),
             answer,
         });
@@ -84,35 +97,51 @@ impl LiveMovies {
         self.looking.as_ref().is_some_and(soon)
     }
 
-    /// P was pressed on `item`. `false`: nobody is looking, so whatever is known is all there is.
-    pub(crate) fn play_when_known(&mut self, item: usize) -> bool {
-        let looking = self.looking.as_mut().filter(|l| l.item == item);
-        looking.is_some_and(|l| {
-            l.play = true;
-            true
-        })
+    /// The slideshow goes on as if nothing moved on `item`, whatever comes later.
+    pub(crate) fn is_a_still_slide(&mut self, item: usize) {
+        if self.looking.as_ref().is_some_and(|l| l.item == item) {
+            self.still_slide = Some(item);
+        }
     }
 
-    /// An answer that has come: its photo, and whether P was pressed not long before. A look that tripped found nothing.
-    pub(crate) fn collect(&mut self, now: Instant) -> Option<(usize, bool)> {
+    pub(crate) fn was_a_still_slide(&self, item: usize) -> bool {
+        self.still_slide == Some(item)
+    }
+
+    /// A key was pressed on `item`. `false`: nobody is looking, so whatever is known is all there is. P once more takes
+    /// it back.
+    pub(crate) fn when_known(&mut self, item: usize, want: AnimWant, now: Instant) -> bool {
+        if self.looking.as_ref().is_none_or(|l| l.item != item) {
+            return false;
+        }
+        let again = want == AnimWant::Play && self.is_wanted(now) == Some(want);
+        self.wanted = (!again).then_some((want, now + PATIENCE));
+        true
+    }
+
+    fn is_wanted(&self, now: Instant) -> Option<AnimWant> {
+        let (want, until) = self.wanted?;
+        (now < until).then_some(want)
+    }
+
+    /// An answer that has come: its photo, and what a key was pressed for just before. A look that tripped found nothing.
+    pub(crate) fn collect(&mut self, now: Instant) -> Option<(usize, Option<AnimWant>)> {
         let looking = self.looking.as_ref()?;
         let movie = match looking.answer.try_recv() {
             Ok(movie) => movie,
             Err(TryRecvError::Disconnected) => None,
             Err(TryRecvError::Empty) => return None,
         };
-        let (item, play) = (
-            looking.item,
-            looking.play && self.comes_soon(looking.item, now),
-        );
-        self.looking = None;
+        let (item, want) = (looking.item, self.is_wanted(now));
+        (self.looking, self.wanted) = (None, None);
         self.known.insert(item, movie);
-        Some((item, play))
+        Some((item, want))
     }
 
     /// When to look for the answer. It mostly comes at once, but a dead share can take minutes.
     pub(crate) fn wake(&self, now: Instant, frame: Duration) -> Option<Instant> {
         let waited = now.saturating_duration_since(self.looking.as_ref()?.since);
-        Some(now + if waited < PATIENCE { frame } else { PATIENCE })
+        let soon = waited < PATIENCE || self.is_wanted(now).is_some();
+        Some(now + if soon { frame } else { PATIENCE })
     }
 }

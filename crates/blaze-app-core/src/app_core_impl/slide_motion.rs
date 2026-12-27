@@ -92,6 +92,7 @@ impl AppCore {
                     // It may be a Live Photo on another drive.
                     return SlideMotion::Yes(Some(now + self.frame_interval));
                 }
+                self.live_motion_cache.is_a_still_slide(item);
                 self.slides.looked = Some(key);
                 self.prepare_next_slide();
                 return SlideMotion::No;
@@ -203,6 +204,9 @@ impl AppCore {
         }
         if self.current_is_animated(item) || self.library_animation(item) {
             return Some(Kind::Repeats);
+        }
+        if self.live_motion_cache.was_a_still_slide(item) {
+            return None;
         }
         self.live_motion_path(item).map(|_| Kind::LivePhoto)
     }

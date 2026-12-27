@@ -253,15 +253,15 @@ pub fn discover(source: &dyn blaze_source::ItemSource, i: usize) -> Vec<SidecarM
         source.name(i).to_string()
     };
     // How to get *back* to a sibling later: a real path for a loose file, the archive +
-    // entry name for an archive entry. Neither → nothing to reopen, so nothing to offer.
+    // entry name for an archive entry. Without either, the name is enough for the source that
+    // offered it (`subtitle_engine::read_sidecar`).
     enum Home {
         Dir(std::path::PathBuf),
         Archive(std::path::PathBuf),
     }
     let home = match (source.beside(i), source.container()) {
-        (Some(dir), _) => Home::Dir(dir.to_path_buf()),
         (None, Some(archive)) => Home::Archive(archive.to_path_buf()),
-        (None, None) => return Vec::new(),
+        (dir, _) => Home::Dir(dir.map(std::path::Path::to_path_buf).unwrap_or_default()),
     };
     let siblings = source.sibling_names(i).into_iter().map(|name| {
         let origin = match &home {

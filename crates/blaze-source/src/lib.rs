@@ -266,8 +266,8 @@ pub trait ItemSource: Send + Sync {
     }
 
     /// The folder whose other files may be looked at for item `i`: a song's cover, a film's subtitles, a cue sheet, a
-    /// Live Photo's movie (task #316). `None`: only the item itself may be read, which is what a source that says
-    /// nothing about it gets.
+    /// Live Photo's movie (task #316). For a disc of an album that includes the folder around it. `None`: only the item
+    /// itself may be read, which is what a source that says nothing about it gets.
     ///
     /// Not the same as having a [`path`](ItemSource::path), which says where the item can be read from. Whoever wants
     /// something from the disk that nobody has opened asks here first, and never goes by the path's parent.

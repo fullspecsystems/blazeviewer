@@ -378,20 +378,19 @@ impl AppCore {
     /// the drain and re-enters via [`App::finish_picker`]. Modal — it blocks the event loop
     /// while open, which is fine: the app isn't blazing through photos with a dialog up.
     pub fn open_picker(&mut self, folder: bool) {
-        let fallback = default_picker_dir();
         let mut start_dir = picker_start_dir(
             self.settings.picker_dir.as_deref(),
             self.disk_container(),
             self.scan_root.as_deref(),
             &self.root,
             self.settings.last_folder.as_deref(),
-            &fallback,
+            Path::new(""),
         );
         // If the chosen folder no longer exists (e.g. a pinned folder was deleted or
         // unmounted), use the safe default rather than letting the OS dialog surface its
         // own remembered last folder.
-        if !self.is_there(&start_dir) {
-            start_dir = fallback;
+        if start_dir.as_os_str().is_empty() || !self.is_there(&start_dir) {
+            start_dir = default_picker_dir();
         }
         self.effects.push(if folder {
             contract::CoreEffect::OpenFolderPanel { start_dir }

@@ -182,8 +182,12 @@ impl AppCore {
         }
         if self.has_motion(item) {
             self.want_animation(item, AnimWant::Play);
-        } else if !self.live_motion_cache.play_when_known(item) {
-            self.dead_press();
+        } else {
+            let now = self.right_now();
+            let waits = self.live_motion_cache.when_known(item, AnimWant::Play, now);
+            if !waits {
+                self.dead_press();
+            }
         }
     }
 
@@ -230,6 +234,9 @@ impl AppCore {
         }
         if self.has_motion(item) {
             self.want_animation(item, AnimWant::Step(delta));
+        } else {
+            let (want, now) = (AnimWant::Step(delta), self.right_now());
+            self.live_motion_cache.when_known(item, want, now);
         }
     }
 
@@ -528,6 +535,7 @@ impl AppCore {
         self.anim_frame_shown_at = None;
         self.eager_prep_failed = None;
         self.live_reland = None;
+        self.live_motion_cache.moved_on();
         self.drop_prepared_live();
         self.cancel_anim_decode(); // stop an in-flight decode, don't just orphan it
                                    // Video rides the same teardown points (navigate / delete / new source):
@@ -710,10 +718,11 @@ impl AppCore {
             // Only image items Live-pair (task #79): a *video* item with a same-stem
             // .mov sibling (IMG_1.MP4 + IMG_1.MOV) is two videos, not a Live Photo.
             let still = match crate::video::item_kind(self.source.as_ref(), item) {
-                crate::video::LibraryItemKind::Image => self
-                    .source
-                    .path(item)
-                    .filter(|_| self.source.beside(item).is_some()),
+                crate::video::LibraryItemKind::Image => {
+                    let name = self.source.path(item).and_then(Path::file_name);
+                    let folder = self.source.beside(item);
+                    folder.zip(name).map(|(folder, name)| folder.join(name))
+                }
                 // Neither a video nor a door Live-pairs: a door is not half of
                 // anything, and a same-stem .mov beside `holiday.zip` is unrelated.
                 crate::video::LibraryItemKind::Video(_)
@@ -721,25 +730,26 @@ impl AppCore {
                 | crate::video::LibraryItemKind::Archive(_)
                 | crate::video::LibraryItemKind::PhotoLibrary => None,
             };
-            let place = crate::readers::Place::of_item(&self.source, item);
-            if let Some(still) = still.filter(|_| place != crate::readers::Place::Here) {
+            let place = still.as_deref().map(crate::readers::Place::of);
+            let elsewhere = place.filter(|at| *at != crate::readers::Place::Here);
+            if let Some((still, place)) = still.clone().zip(elsewhere) {
                 // Another drive takes its time, and this is the app's own thread (task #317).
-                let (still, now) = (still.to_path_buf(), self.right_now());
                 let there = (self.details_desk.readers(), place);
                 let look = move || companion_motion(&still);
+                let now = self.right_now();
                 self.live_motion_cache.look(item, now, there, look);
                 return None;
             }
-            let paired = still.and_then(companion_motion);
+            let paired = still.as_deref().and_then(companion_motion);
             self.live_motion_cache.insert(item, paired.clone());
             paired
         }
     }
 
     /// Pick up whether there's a movie beside the photo on screen. Whatever goes by that asks again by itself,
-    /// except for a press of P.
+    /// except for a key that was pressed.
     pub(super) fn poll_live_movies(&mut self) {
-        let Some((item, play)) = self.live_motion_cache.collect(self.now) else {
+        let Some((item, want)) = self.live_motion_cache.collect(self.now) else {
             return;
         };
         if self.displayed_item != Some(item) {
@@ -747,8 +757,10 @@ impl AppCore {
         }
         self.refresh_details_after_prep();
         self.emit_panels_changed();
-        if play {
-            self.toggle_play_pause();
+        match want {
+            Some(AnimWant::Play) => self.toggle_play_pause(),
+            Some(step) if self.has_motion(item) => self.want_animation(item, step),
+            _ => {}
         }
     }
 

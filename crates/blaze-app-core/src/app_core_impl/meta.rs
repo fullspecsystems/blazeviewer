@@ -965,6 +965,9 @@ impl AppCore {
         self.recognized_text.remove(&item);
         self.descriptions.remove(&item);
         self.frame_capture.described.remove(&item);
+        self.live_motion_cache.forget(item);
+        self.live_facts.remove(&item);
+        self.live_facts_job.take_if(|(of, _)| *of == item);
         // What's still being read of the old one is about the old one.
         let text = self.text_scan.take_if(|s| s.item == item);
         let words = self.describe_scan.take_if(|s| s.item == item);

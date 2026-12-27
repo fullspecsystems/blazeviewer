@@ -401,7 +401,7 @@ made the player read the whole file.
 |---|---|
 | Where can the item be read? | `path`, `media_path`, `bytes` and its relatives |
 | Which folder may be looked at for it? | `beside`. `None` unless the source says otherwise, so a new source or a wrapper that forgets about it allows nothing |
-| What's offered from there? | `sibling_names` and `sibling_bytes`. A source can offer a few files of its choice this way, without a folder |
+| What's offered from there? | `sibling_names` and `sibling_bytes`. A source can offer subtitles and cue sheets of its choice this way, without a folder |
 | How far away is it? | `Place`, `in_ram`, `random_access`, `remote`. They say how to schedule a read, never whether it's allowed |
 | Which version is it? | `Revision`, taken from the open file before its first byte |
 | Is an answer still wanted? | the generation of the deck or the request |
@@ -416,8 +416,8 @@ made the player read the whole file.
 
 **Not a guarantee yet.** Everything that plays opens the file by its name again: AVPlayer, Media Foundation, FFmpeg, the
 sound of a Live Photo, the waveform, a transcript and each subtitle track. Each can get a later version than the picture did
-(#318). A QuickTime film can also refer to other files on the same computer, and AVFoundation follows that by default.
-Both have to be settled before anyone is promised that one exact file is opened and nothing else (#321).
+(#318). A QuickTime film can also refer to other files on the same computer, and AVFoundation follows that by default. So can an
+OpenSCAD design, by a full path, which OpenSCAD itself follows. All of that has to be settled before anyone is promised that one exact file is opened and nothing else (#321).
 
 **Considered and left out.** An access policy that's passed along everywhere, with kinds of permissions: one method covers all
 that Blaze has today. Hiding the path: see above. A byte-range interface for all sources: worth it once a source without

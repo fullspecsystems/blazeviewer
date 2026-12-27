@@ -154,11 +154,92 @@ fn an_item_can_be_read_alone() {
     );
     #[cfg(any(target_os = "macos", windows, feature = "livephoto"))]
     assert!(!moves(open("photo.png")));
-    // Narrowing a deck down doesn't widen what may be looked at, nor the other way round.
-    let scoped = |deck: Arc<dyn ItemSource>| blaze_source::ScopedSource::new(deck, "");
-    assert_eq!(cover(&scoped(plain)), 0);
-    let all: Arc<dyn ItemSource> = Arc::new(FsSource::new(vec![disc.join("plain.mp3")]));
-    assert_eq!(cover(&scoped(all)), 48);
+    // Narrowing a deck down doesn't widen what may be looked at, nor the other way round. Its first item is the
+    // deck's second.
+    let two = || vec![disc.join("nowhere/x.mp3"), disc.join("plain.mp3")];
+    let scoped = |deck: Arc<dyn ItemSource>| {
+        let names = Named(deck, ["other/x.mp3", "here/plain.mp3"]);
+        blaze_source::ScopedSource::new(Arc::new(names), "here")
+    };
+    let file = FsSource::new(two());
+    let whole = Default::default();
+    assert_eq!(cover(&scoped(Arc::new(Alone { file, whole }))), 0);
+    assert_eq!(cover(&scoped(Arc::new(FsSource::new(two())))), 48);
+}
+
+/// A deck whose items have folders in their names, as an archive's do.
+struct Named(Arc<dyn ItemSource>, [&'static str; 2]);
+
+impl ItemSource for Named {
+    fn len(&self) -> usize {
+        self.1.len()
+    }
+    fn name(&self, i: usize) -> &str {
+        self.1[i]
+    }
+    fn path(&self, i: usize) -> Option<&Path> {
+        self.0.path(i)
+    }
+    fn beside(&self, i: usize) -> Option<&Path> {
+        self.0.beside(i)
+    }
+    fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
+        self.0.bytes(i)
+    }
+}
+
+/// A source can offer a few files of its choice without letting anyone into the folder.
+#[test]
+fn a_subtitle_thats_offered_needs_no_folder() {
+    struct Offers;
+    impl ItemSource for Offers {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            "film.mp4"
+        }
+        fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        fn sibling_names(&self, _: usize) -> Vec<String> {
+            vec!["film.fr.srt".into()]
+        }
+    }
+    let found = crate::sidecar::discover(&Offers, 0);
+    let origin = blaze_decode::tracks::SidecarOrigin::Path("film.fr.srt".into());
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (&found[0].origin, found[0].language.as_deref()),
+        (&origin, Some("fr"))
+    );
+}
+
+/// What a source lets others see decides, and not where the item happens to be.
+#[test]
+fn a_design_is_built_where_its_source_says() {
+    struct Lends(PathBuf, PathBuf);
+    impl ItemSource for Lends {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            "box.scad"
+        }
+        fn path(&self, _: usize) -> Option<&Path> {
+            Some(&self.0)
+        }
+        fn beside(&self, _: usize) -> Option<&Path> {
+            Some(&self.1)
+        }
+        fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+    let (private, lent) = (Path::new("private"), Path::new("lent"));
+    let source = Lends(private.join("box.scad"), lent.into());
+    let name = crate::engine::item_decode_name(&source, 0);
+    assert_eq!(Path::new(name.as_ref()), lent.join("box.scad"));
 }
 
 /// The same, going by what the system was asked: `scripts/fs-trace/run.sh` runs this one. An attempt that fails counts,
@@ -180,10 +261,8 @@ fn trace_of_an_item_alone() {
         let mut core = test_core();
         core.source = Arc::clone(&source);
         core.has_motion(0);
-        if !name.ends_with(".scad") {
-            crate::media_details::probe_job(source.as_ref(), 0, 1);
-            let _ = crate::engine::decode_item(source.as_ref(), 0, None, false);
-        }
+        crate::media_details::probe_job(source.as_ref(), 0, 1);
+        let _ = crate::engine::decode_item(source.as_ref(), 0, None, false);
         let lines = std::fs::read_to_string(&log).unwrap();
         let mut asked: Vec<_> = lines
             .lines()
@@ -210,9 +289,7 @@ fn trace_of_an_item_alone() {
             asked.iter().filter(other).cloned().collect::<Vec<_>>()
         };
         println!("{name}, opened as usual: {:#?}", others(&everything));
-        if name != "box.scad" {
-            assert!(!others(&everything).is_empty(), "the trace sees nothing");
-        }
+        assert!(!others(&everything).is_empty(), "the trace sees nothing");
         let only = asked(alone(&file));
         assert_eq!(others(&only), [], "{name}, on its own");
     }
@@ -294,7 +371,23 @@ fn until_known(core: &mut AppCore) {
     }
 }
 
-/// P right after a Live Photo came up, before anybody knows that it is one.
+/// A Live Photo on a share that answers when it's told to.
+fn a_live_photo_on_a_share() -> (AppCore, std::sync::mpsc::Sender<()>) {
+    let mut core = on_a_share();
+    core.live_route = crate::animation::LiveRoute::Animation;
+    let (go, gate) = channel::<()>();
+    let (now, readers) = (core.now, core.details_desk.readers().clone());
+    let look = move || {
+        let _ = gate.recv();
+        Some(elsewhere().with_extension("MOV"))
+    };
+    core.live_motion_cache
+        .look(0, now, (&readers, share()), look);
+    (core, go)
+}
+
+/// P right after a Live Photo came up, before anybody knows that it is one. The key counts for a second from when it was
+/// pressed, however long the share has been at it.
 #[cfg(any(
     target_os = "macos",
     windows,
@@ -302,28 +395,71 @@ fn until_known(core: &mut AppCore) {
 ))]
 #[test]
 fn a_press_of_p_isnt_lost_meanwhile() {
-    for (late, plays) in [(false, true), (true, false)] {
-        let mut core = on_a_share();
-        core.live_route = crate::animation::LiveRoute::Animation;
-        let (go, gate) = channel::<()>();
-        let (now, readers) = (core.now, core.details_desk.readers().clone());
-        let look = move || {
-            let _ = gate.recv();
-            Some(elsewhere().with_extension("MOV"))
-        };
-        core.live_motion_cache
-            .look(0, now, (&readers, share()), look);
-        core.toggle_play_pause();
-        assert!(core.anim_stream.is_none() && core.anim_decode.is_none());
-        assert!(core.live_motion_cache.comes_soon(0, now));
-        if late {
-            core.now += PATIENCE; // nobody expects it any more
+    let plays = |before: Duration, after: Duration, presses: u32| {
+        let (mut core, go) = a_live_photo_on_a_share();
+        core.now += before;
+        for _ in 0..presses {
+            core.toggle_play_pause();
         }
+        assert!(core.anim_stream.is_none() && core.anim_decode.is_none());
+        let frame = core.frame_interval;
+        core.now += after;
+        let wake = core.live_motion_cache.wake(core.now, frame).unwrap() - core.now;
+        let soon = after < PATIENCE && presses == 1 || before + after < PATIENCE;
+        assert_eq!(wake, if soon { frame } else { PATIENCE });
         drop(go);
         until_known(&mut core);
         assert!(core.has_motion(0));
-        assert_eq!(core.anim_stream.is_some(), plays);
-    }
+        core.anim_stream.is_some()
+    };
+    let ms = Duration::from_millis;
+    assert!(plays(ms(0), ms(0), 1));
+    assert!(plays(ms(0), ms(900), 1));
+    assert!(!plays(ms(0), ms(1_100), 1), "nobody expects it any more");
+    assert!(!plays(ms(0), ms(0), 2), "P again takes it back");
+}
+
+/// Somebody presses P, goes to another photo and comes back, and nothing starts by itself then.
+#[cfg(any(
+    target_os = "macos",
+    windows,
+    all(unix, not(target_os = "macos"), feature = "livephoto")
+))]
+#[test]
+fn a_press_of_p_is_for_this_visit() {
+    let (mut core, go) = a_live_photo_on_a_share();
+    core.toggle_play_pause();
+    core.stop_playback(); // as every step to another photo does
+    drop(go);
+    until_known(&mut core);
+    assert!(core.has_motion(0) && core.anim_stream.is_none());
+}
+
+/// The first press of the key for a single frame was lost, and holding it didn't help.
+#[cfg(any(
+    target_os = "macos",
+    windows,
+    all(unix, not(target_os = "macos"), feature = "livephoto")
+))]
+#[test]
+fn a_step_waits_for_it_too() {
+    let (mut core, go) = a_live_photo_on_a_share();
+    core.frame_step(1);
+    drop(go);
+    until_known(&mut core);
+    let want = core.anim_stream.as_ref().map(|s| s.want);
+    assert_eq!(want, Some(crate::animation::AnimWant::Step(1)));
+}
+
+/// Another program has put another photo there.
+#[test]
+fn another_photo_may_have_another_movie() {
+    let (mut core, _go) = a_live_photo_on_a_share();
+    core.live_motion_cache.insert(0, None);
+    core.live_motion_cache.forget(0);
+    assert_eq!(core.live_motion_cache.get(&0), None);
+    let frame = core.frame_interval;
+    assert_eq!(core.live_motion_cache.wake(core.now, frame), None);
 }
 
 /// Without a mouse that moves, only what the tick asks for wakes the app.
@@ -345,6 +481,7 @@ fn the_hint_comes_with_the_answer() {
         .look(0, now, (&readers, share()), look);
     let wake = |core: &mut AppCore| {
         core.effects.clear();
+        core.now = Instant::now();
         core.tick();
         let mut said = core.effects.iter();
         said.find_map(|e| match e {
@@ -357,29 +494,35 @@ fn the_hint_comes_with_the_answer() {
     assert_eq!(core.play_hint_seq, hints);
     drop(go);
     let end = Instant::now() + Duration::from_secs(5);
+    let mut next = wake(&mut core).flatten();
     while core.play_hint_seq == hints && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(1));
-        wake(&mut core);
+        let next_at = next.expect("nobody would wake the app");
+        std::thread::sleep(next_at.saturating_duration_since(Instant::now()));
+        next = wake(&mut core).flatten();
     }
     assert_eq!(core.play_hint_seq, hints + 1);
 }
 
-/// A slide can be a Live Photo as well. A share that says nothing doesn't hold up the slideshow.
+/// A slide can be a Live Photo as well. A share that says nothing doesn't hold up the slideshow, and a late answer
+/// doesn't start the slide over.
 #[test]
 fn a_slide_waits_for_it_but_not_for_long() {
     use super::slide_motion::SlideMotion;
-    let mut core = on_a_share();
+    let (mut core, go) = a_live_photo_on_a_share();
     (core.slideshow.on, core.settings.slideshow_motion) = (true, true);
-    let (_go, gate) = channel::<()>();
-    let (now, readers) = (core.now, core.details_desk.readers().clone());
-    let look = move || {
-        let _ = gate.recv();
-        None
-    };
-    core.live_motion_cache
-        .look(0, now, (&readers, share()), look);
+    let now = core.now;
     let held = core.tick_slide_motion(false);
     assert!(matches!(held, SlideMotion::Yes(Some(at)) if at > now));
     core.now += PATIENCE;
     assert!(matches!(core.tick_slide_motion(false), SlideMotion::No));
+    drop(go);
+    until_known(&mut core);
+    assert!(matches!(core.tick_slide_motion(false), SlideMotion::No));
+    assert!(core.anim_stream.is_none());
+    #[cfg(any(target_os = "macos", windows, feature = "livephoto"))]
+    {
+        // The next time round it's known.
+        core.live_motion_cache.moved_on();
+        assert!(matches!(core.tick_slide_motion(false), SlideMotion::Yes(_)));
+    }
 }

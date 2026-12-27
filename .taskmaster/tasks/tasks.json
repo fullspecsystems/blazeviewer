@@ -3517,7 +3517,7 @@
         "id": 315,
         "title": "A drive that doesn't answer can hold up the pictures of the next folder",
         "description": "Found while fixing #312, and older than that. The decode pool has a fixed number of threads (up to 8), and each reads its photo by itself. When a share stops answering, prefetch soon has all of them waiting there. Open a folder on another drive, and its pictures don't start until the share answers or the system gives up. The first one still shows, because it's decoded on the UI's thread.",
-        "details": "Reproduced on a Mac: 8 of 8 threads stuck in a source that doesn't answer, and no read of the next deck had begun after 2 s. readers.rs (#312) has the rule that details and folders follow: so many threads for one place, and one always left for this computer's own disk. The pool also has priorities, slots for thumbnails and posters, and a budget, so it needs a design of its own, and measurements of blazing on a share, where more threads do help. Encoded files that its threads hold aren't counted either (#112, #18.3). Built 2026-12-27 (Rowan). A job that nobody wants any more and that's still reading after 250 ms doesn't count for jobs on another drive. The host's tick starts as many threads as are stuck, which end when those are back. On one drive there are never more than before, away from the computer's own disk never more than twice as many. Quitting waits for 5 s at most. Not covered: one deck with photos on a dead and a living drive waits until somebody moves on, and a photo that's opened on a dead drive is still read on the UI's thread. Reviewed by Codex. Numbers in the review's Handoff.",
+        "details": "Reproduced on a Mac: 8 of 8 threads stuck in a source that doesn't answer, and no read of the next deck had begun after 2 s. readers.rs (#312) has the rule that details and folders follow: so many threads for one place, and one always left for this computer's own disk. The pool also has priorities, slots for thumbnails and posters, and a budget, so it needs a design of its own, and measurements of blazing on a share, where more threads do help. Encoded files that its threads hold aren't counted either (#112, #18.3). Built 2026-12-27 (Rowan). A job that nobody wants any more and that's still reading after 250 ms doesn't count for jobs on another drive. The host's tick starts as many threads as are stuck, which end when those are back. On one drive there are never more than before, away from the computer's own disk never more than twice as many. Quitting waits for 5 s at most. Not covered: one deck with photos on a dead and a living drive waits until somebody moves on, and a photo that's opened on a dead drive is still read on the UI's thread. Reviewed by Codex. Numbers in the review's Handoff. 2026-12-27: one way was left. Every song without a cover of its own looked for its folder's while holding one lock, so a folder on a dead share still took all decode threads (found by Rafael by reading, confirmed with a test). The lock is no longer held then.",
         "status": "review",
         "priority": "high",
         "dependencies": [
@@ -3529,7 +3529,7 @@
         "id": 316,
         "title": "An item can be read without looking at what's beside it",
         "description": "Blaze finds covers, subtitles, cue sheets, a Live Photo's movie and what a design includes by looking around a file. A source had no way to say that only the item itself may be read: one without neighbours still had its folder listed for a cover, and the album's folder above it, and one that hid the path made the player read the whole file. Opening files and folders stays as it is.",
-        "details": "ItemSource::beside is the folder whose other files may be looked at, and None unless the source says otherwise (ADR-025). Covers, cue sheets, subtitles, Live Photos and OpenSCAD designs go by it. An item on its own keeps its own cover, tags and streamed playback. The folder above is only asked about when the song's folder is a disc of an album. Found by Rafael. There's no command that opens a file this way (#321).",
+        "details": "ItemSource::beside is the folder whose other files may be looked at, and None unless the source says otherwise (ADR-025). Covers, cue sheets, subtitles, Live Photos and OpenSCAD designs go by it. An item on its own keeps its own cover, tags and streamed playback. The folder above is only asked about when the song's folder is a disc of an album. Found by Rafael, reviewed by Codex. There's no command that opens a file this way (#321).",
         "testStrategy": "beside_tests.rs: everything is found when a file is opened as usual, and nothing from a source that only allows the item, also through a ScopedSource. scripts/fs-trace/run.sh checks the same against what the system was asked, with attempts that fail.",
         "status": "review",
         "priority": "high",
@@ -3540,7 +3540,7 @@
         "id": 317,
         "title": "The window never waits for another drive",
         "description": "Going to the next photo asked the disk on the app's own thread, even when the photo was loaded already: up to four times for a Live Photo's movie, and on the Mac also for the folder's name in the title and for the icon in the title bar. On a share each is a trip, and on one that had stopped answering the window froze at the first key. The Open dialog, which leads away from there, did so, too.",
-        "details": "live_movies.rs asks on the threads of readers.rs unless the photo is on this computer's own disk. P waits a second for the answer, and so does a slide. The Mac's title is made from the text of the path. The title bar's icon comes once somebody stays, after another thread has got an answer. The Open dialog waits a second and then starts in Pictures. Found with scripts/fs-trace, in the real app on a test Mac. Left: the first photo of a folder is still decoded on this thread, the system's own dialogs may ask for themselves, and Windows and Linux have only been checked by reading.",
+        "details": "live_movies.rs asks on the threads of readers.rs unless the photo is on this computer's own disk. P and a single-frame step count for a second from the key, unless somebody goes on, and a slide waits a second. The Mac's title is made from the text of the path. The title bar's icon comes once somebody stays, after another thread has got an answer. The Open dialog waits a second and then starts in Pictures. Found with scripts/fs-trace, in the real app on a test Mac, reviewed by Codex. Limits: a drive that's reached through a link counts as this computer's own, AppKit still asks once by itself for the icon after the drive has answered, and Windows and Linux have only been checked by reading. What waits when something is opened is #322.",
         "testStrategy": "scripts/fs-trace with a share that stops: steps, panels, songs, a film and the Open dialog without one wait over 30 ms on the main thread. beside_tests.rs, live_movies.rs, readers.rs, MediaURLTests.swift.",
         "status": "review",
         "priority": "high",
@@ -3614,6 +3614,19 @@
         "dependencies": [
           316,
           318
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 322,
+        "title": "Opening something never holds the window",
+        "description": "Going from photo to photo no longer waits for a drive (#317). Opening still can, in several places that ask the disk on the app's own thread. On a slow network drive the window stands still for that long, and on a dead one until the system gives up.",
+        "details": "Found by Codex and by reading: a ZIP without a password is opened right there, its list of files included (archive_open.rs, the fast path). The first photo of an archive, and at launch, is decoded there (load_current_sync, initial_image), for a reason that has to be kept: an archive's first picture once stayed away. Dropped and picked files are looked at to tell a folder from a file, some of them twice. A list of files that's opened at once asks for the size of each archive in it (FsSource::new). An empty deck with Folders open asks whether its folder is there (tree.rs). An OpenSCAD design that's drawn anew is decoded there. The sound of a Live Photo is opened there on the Mac, and decoded there on Linux. One design that OpenSCAD reads from a dead share holds up all others, too (RUNNING in scad.rs).",
+        "testStrategy": "scripts/fs-trace with a share that stops before each of these. Time from opening to the first photo mustn't get longer on this computer's own disk (perf.open_begin).",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          317
         ],
         "subtasks": []
       }

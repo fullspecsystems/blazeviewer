@@ -191,7 +191,9 @@ mod tests {
         std::fs::write(&path, b"two").unwrap();
         let file = File::options().write(true).open(&path).unwrap();
         file.set_modified(before.modified.unwrap()).unwrap();
+        drop(file);
         let now = Revision::at(&path).unwrap();
+        assert!(before.size() == now.size() && before.modified == now.modified);
         assert!(!before.holds(&now) && before.is_another(&now));
     }
 

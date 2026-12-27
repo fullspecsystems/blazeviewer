@@ -1600,8 +1600,10 @@ pub fn scale_alpha(rgba: &[u8], factor: f32) -> Vec<u8> {
 /// Every decode of an item's bytes uses this, so they all agree on one build of a design.
 pub fn decode_name<'a>(name: &'a str, path: Option<&'a Path>) -> std::borrow::Cow<'a, str> {
     match path {
-        Some(path) if is_scad(name) => path.to_string_lossy(),
-        _ => std::borrow::Cow::Borrowed(name),
+        _ if !is_scad(name) => std::borrow::Cow::Borrowed(name),
+        Some(path) => path.to_string_lossy(),
+        // An entry can be called `C:/Models/box.scad`, and there may be such a folder.
+        None => std::borrow::Cow::Owned(file_name_of(name)),
     }
 }
 
@@ -1616,8 +1618,13 @@ pub fn item_decode_name(source: &dyn ItemSource, item: usize) -> std::borrow::Co
         Some(name) => name.into(),
         None => {
             // What a design includes is in its folder.
-            let path = source.path(item).filter(|_| source.beside(item).is_some());
-            decode_name(source.name(item), path)
+            let name = source.name(item);
+            let folder = source.beside(item).filter(|_| is_scad(name));
+            let file = folder.zip(source.path(item).and_then(Path::file_name));
+            match file {
+                Some((folder, file)) => folder.join(file).to_string_lossy().into_owned().into(),
+                None => decode_name(name, None),
+            }
         }
     }
 }
@@ -1997,9 +2004,11 @@ mod tests {
         );
         assert_eq!(
             decode_name("parts/cap.scad", None),
-            "parts/cap.scad",
+            "cap.scad",
             "an archive entry"
         );
+        #[cfg(windows)]
+        assert_eq!(decode_name("C:/Windows/cap.scad", None), "cap.scad");
         let photo = Path::new("/photos/a.jpg");
         assert_eq!(
             decode_name("a.jpg", Some(photo)),
