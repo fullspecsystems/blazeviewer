@@ -1049,9 +1049,8 @@ fn worker_loop(mut counted: Counted) {
     let shared = &shared;
     let its_file = Arc::new(AtomicBool::new(false));
     HAS_READ.set(its_file.clone());
+    crate::readers::look_for_shares(); // before anybody asks where something is
     loop {
-        // The first ones know them before anybody waits, and it's nothing for the thread that draws.
-        crate::readers::look_for_shares();
         its_file.store(false, Ordering::Relaxed);
         // Wait for a runnable job: one exists, we're under the byte budget, and —
         // for thumb jobs — under the thumb occupancy cap.
@@ -1085,6 +1084,7 @@ fn worker_loop(mut counted: Counted) {
                 };
             }
         };
+        crate::readers::look_for_shares();
 
         // Cancelled before it ran: forget it and move on.
         if job.cancel.load(Ordering::Acquire) {

@@ -99,41 +99,27 @@ mod shares {
         KNOWN.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Whether somebody should ask for the list. It's theirs to do then, and nobody else's.
-    fn is_old(known: &mut Known) -> bool {
-        known.as_mut().is_none_or(|(at, _)| {
-            let old = at.elapsed() > FRESH;
-            if old {
-                *at = Instant::now();
-            }
-            old
-        })
-    }
-
     /// Ask for the list if it's an old one. It takes about 0.1 ms, and nobody waits for it meanwhile.
     pub(super) fn refresh() {
-        let old = is_old(&mut known());
+        let old = known().as_mut().is_none_or(|(at, _)| {
+            let old = at.elapsed() > FRESH;
+            if old {
+                *at = Instant::now(); // it's ours to do now, and nobody else's
+            }
+            old
+        });
         if old {
             let list = listed();
             *known() = Some((Instant::now(), list));
         }
     }
 
-    /// The share that `path` is on, going by the last list. If that's an old one, there will be another for the next time.
+    /// The share that `path` is on, going by the last list.
     pub(super) fn over(path: &Path) -> Option<Arc<Path>> {
-        let mut now = known();
-        if now.is_none() {
-            drop(now);
+        if known().is_none() {
             refresh(); // nobody has asked yet
-            now = known();
-        } else if is_old(&mut now) {
-            let thread = std::thread::Builder::new().name("shares".into());
-            let _ = thread.spawn(|| {
-                let list = listed();
-                *known() = Some((Instant::now(), list));
-            });
         }
-        innermost(&now.as_ref()?.1, path)
+        innermost(&known().as_ref()?.1, path)
     }
 
     pub(super) fn innermost(shares: &[Arc<Path>], path: &Path) -> Option<Arc<Path>> {
@@ -199,7 +185,7 @@ mod shares {
     }
 }
 
-/// Whoever is on a worker and has a moment does this, so that [`Place::of`] knows without asking.
+/// Whoever is on a worker does this before a job, so that [`Place::of`] knows without asking.
 pub(crate) fn look_for_shares() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     shares::refresh();
@@ -300,6 +286,7 @@ impl Readers {
 
     fn work(&self, mut now: Waiting) {
         loop {
+            look_for_shares();
             // One that trips over a broken file never answers, which is an answer, too.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(now.job));
             let mut queue = self.queue();
