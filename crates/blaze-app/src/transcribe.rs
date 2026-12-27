@@ -342,9 +342,6 @@ impl SpeechEngine for GgmlEngine {
 mod tests {
     use super::*;
 
-    /// The engine on our server, end to end: downloaded by the component layer into a throwaway profile, checked
-    /// against the compiled-in table and our signature, and loaded. Uses the network and changes this process's
-    /// `LOCALAPPDATA`, so it's run by itself: `cargo test -p blaze-app --features speech -- --ignored published`.
     /// The downloaded engine has the library the app loads.
     #[cfg(all(windows, target_arch = "x86_64"))]
     #[test]
@@ -357,6 +354,48 @@ mod tests {
             .any(|f| f.path == shim));
     }
 
+    /// The entries the publish script writes for the signed list (`speech_parts_x64.json`) say what the compiled-in
+    /// table says, in a folder named like the end of the address, and a list made of them has nothing wrong with it.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn the_list_entries_beside_the_table_match_it() {
+        use blaze_app_core::parts_list::{List, Part, BUILT_IN};
+        let parts: Vec<Part> =
+            serde_json::from_str(include_str!("speech_parts_x64.json")).expect("it can be read");
+        let table = [&crate::speech_parts::ENGINE, &crate::speech_parts::GPU];
+        assert_eq!(parts.len(), table.len());
+        for (part, c) in parts.iter().zip(table) {
+            assert_eq!(part.id, c.id);
+            assert_eq!(part.platform, "windows-x86_64");
+            assert_eq!(part.interface, Some(crate::speech_parts::INTERFACE));
+            assert_eq!(part.address, c.set.address);
+            assert_eq!(Some(&*part.folder), c.set.address.rsplit('/').next());
+            let compiled: Vec<_> = c
+                .set
+                .files
+                .iter()
+                .map(|f| {
+                    let packed = f.packed.as_ref().map(|p| (p.size, p.sha256.to_string()));
+                    (f.path.to_string(), f.size, f.sha256.to_string(), packed)
+                })
+                .collect();
+            let listed: Vec<_> = part
+                .files
+                .iter()
+                .map(|f| (f.path.clone(), f.size, f.sha256.clone(), f.packed.clone()))
+                .collect();
+            assert_eq!(listed, compiled, "{}", part.id);
+        }
+        let list = List {
+            number: BUILT_IN + 1,
+            parts,
+        };
+        assert_eq!(list.faults(), Vec::<String>::new());
+    }
+
+    /// The engine on our server, end to end: downloaded by the component layer into a throwaway profile, checked
+    /// against the compiled-in table and our signature, and loaded. Uses the network and changes this process's
+    /// `LOCALAPPDATA`, so it's run by itself: `cargo test -p blaze-app --features speech -- --ignored published`.
     #[cfg(all(windows, target_arch = "x86_64"))]
     #[test]
     #[ignore]

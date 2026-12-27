@@ -117,7 +117,7 @@ each with `id`, `platform` (`windows-x86_64`, `macos-aarch64`, `any` for models)
 to different versions, one of which crashes in that second, can leave a mixed one behind (code is checked before each load, so it's never loaded like that). Whoever controls our server on
 the day of a release can hide a list from the release check. A graphics-card part should stay one file, or a transcription that begins while it's coming takes it for damaged.
 
-**Still to do:** the owner's key, the publish script writing its part of the list and `release-windows.ps1` asking the same question as the other two (Ember), uploading it, and a line in the
+**Still to do:** the owner's key, uploading it, and a line in the
 Privacy guide once it's on.
 
 **The key** is a new one and not Sparkle's, so that one of them can be replaced without the other. It's kept in the release Mac's keychain, with a backup where the
@@ -232,3 +232,9 @@ one of them removed. A full disk. Quitting in the middle.
   "Accepted". For Ember: `Kind::Code(INTERFACE)` in the generated table, `components::current` in `transcribe.rs`, `publish-speech-engine.ps1` should write its part of the list as JSON beside
   the table (with the build number in the folder's name, too), and `release-windows.ps1` should stop when
   `cargo run --locked -p blaze-app-core --example parts_list -- release` fails.
+- 2026-12-27, Ember (Windows x64, Gremlin): **both done.** `publish-speech-engine.ps1` writes `crates/blaze-app/src/speech_parts_x64.json` beside the table: the
+  engine and its graphics-card part as list entries (`windows-x86_64`, interface 1, folder `speech-1.9.6-x64-2` like the end of the address), to go into a
+  list's `parts` as they are. `-ListPart` alone writes it again from the table. A test (`the_list_entries_beside_the_table_match_it`) checks it against the
+  compiled-in table and that a list made of it has no `faults()`. `release-windows.ps1` asks `parts_list -- release` after the Developer shell and throws
+  when it fails (`-AllowDirty` only warns), like `release-preflight.sh`; run alone it answers yes (no key). With Rowan's new download code,
+  `the_published_engine_downloads_checks_and_loads` passes against `-2` (6.6 s). The release script itself wasn't run (that's a release).

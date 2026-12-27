@@ -174,6 +174,21 @@ if (-not $env:INCLUDE -or -not $env:LIBCLANG_PATH) {
     & "$PSScriptRoot\vs-dev-env.ps1" -Arch $(if ($Triplet -like 'arm64*') { 'arm64' } else { 'x64' })
 }
 
+# ── 2b'. The signed list of downloadable parts (task #308, components-plan.md §4a) counts instead of what's compiled in
+#       while its number is higher. So a release has to know at least the number of the list on our server, or that
+#       list would put an older speech engine over the one this release brings. The same question as
+#       release-preflight.sh's assert_parts_list_is_older: a server that can't be reached is no yes. Without a key
+#       compiled in, the answer is yes at once.
+Write-Host "==> Checking the signed list of downloadable parts on our server" -ForegroundColor Cyan
+cargo run --quiet --locked -p blaze-app-core --example parts_list -- release
+if ($LASTEXITCODE -ne 0) {
+    if ($AllowDirty) {
+        Write-Host "==> WARNING: -AllowDirty, so it goes on without that. Never ship it." -ForegroundColor Yellow
+    } else {
+        throw "This release knows less than the list of parts on our server (above)."
+    }
+}
+
 # ── 2c. Export's C/C++ codecs (task #89 rung 4, #157): WebP (libwebp, cc), JPEG XL (libjxl —
 #       CMake + bindgen, inside the Developer shell above) and jpegli for JPEG (cc, against
 #       libjxl's Highway). First built and verified on Windows x64 on 2026-11-26 (export-plan.md,

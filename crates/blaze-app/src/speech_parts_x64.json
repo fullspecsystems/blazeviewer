@@ -1,0 +1,155 @@
+[
+  {
+    "id": "speech-engine",
+    "platform": "windows-x86_64",
+    "interface": 1,
+    "folder": "speech-1.9.6-x64-2",
+    "address": "https://downloads.blazeviewer.app/components/speech-1.9.6-x64-2",
+    "files": [
+      {
+        "path": "blaze-speech.dll",
+        "size": 31520,
+        "sha256": "dbd5798c0c187b9e7340ccbec617f63d694d19895ffcec055a94d0e8f950665d",
+        "packed": [
+          17228,
+          "bae777c0756056d29ecb870eb8fcbb3315b3102dd7fd3d1cbdf891879b66e04c"
+        ]
+      },
+      {
+        "path": "ggml-base.dll",
+        "size": 714528,
+        "sha256": "232c625c9bcd9d33dcde5eb87a6c91db1a71c066281cdb7415875ac0f20b8d9b",
+        "packed": [
+          305934,
+          "c82586ba4546847ad3b225e0e389bd50eacd7b6a14be3dab0ccdffe6270a3386"
+        ]
+      },
+      {
+        "path": "ggml-cpu-alderlake.dll",
+        "size": 999200,
+        "sha256": "b26d65643b78705720a3e58b13b4099091264cfb664286f6af88e0fd5b636dcb",
+        "packed": [
+          344497,
+          "185efcd4fd260d9b63c7892583a6d391ff35498e1811b047dff98f2f8518955e"
+        ]
+      },
+      {
+        "path": "ggml-cpu-cannonlake.dll",
+        "size": 1044256,
+        "sha256": "81760e0c71c4124cc065049ad2ad7803bc77944b2d987798b71e984ca0de91f5",
+        "packed": [
+          363394,
+          "ba53f42c80e57ec0387e4aee55a7e9ba450d35927f07bcc0220e7f50ab2ce50f"
+        ]
+      },
+      {
+        "path": "ggml-cpu-cascadelake.dll",
+        "size": 1045280,
+        "sha256": "133f8b50723743cf576a47a29d697eb79a0d2e096ee9b074cbeb3a77bd2853f2",
+        "packed": [
+          364950,
+          "9faade2c984eb0cbd25d7b24ae5dae4e8a4e695c2a02357d88bba9997eb622e6"
+        ]
+      },
+      {
+        "path": "ggml-cpu-haswell.dll",
+        "size": 1000224,
+        "sha256": "6f69850af90a25f0297dec9dc131e21332b9d06c7d9152b4206db20df68977a2",
+        "packed": [
+          344956,
+          "2117f3b07861469729384e89b1986e40f8ecb23de5e48c5921ec720c3a7a55d9"
+        ]
+      },
+      {
+        "path": "ggml-cpu-icelake.dll",
+        "size": 1045280,
+        "sha256": "4b93cf90cb96cf0e2110d091ddbbcdbb1aa52e7899469fb893c4a1bebe28baa4",
+        "packed": [
+          364950,
+          "cb8802aca327002b7ba9f81f492523d4902bedf51a97480823820f8bba8916c8"
+        ]
+      },
+      {
+        "path": "ggml-cpu-sandybridge.dll",
+        "size": 1020704,
+        "sha256": "1dc3a6a09be96a5e77fbdb2d1680401758305959ec655eb9a3ba5cfc79390eeb",
+        "packed": [
+          352091,
+          "645b6c0d000a3a10983426917fc43ca93708b2c7149559c744b12e0919b06b66"
+        ]
+      },
+      {
+        "path": "ggml-cpu-skylakex.dll",
+        "size": 1044256,
+        "sha256": "6a4bdb23ca413518823522ed12918f1d748552633db5718ed88f5fa3d9e0ca70",
+        "packed": [
+          363381,
+          "dbdbf4e9b2eb771e5588bc22a9f3fe4937c085f1c218cae507e289c337b8d9bf"
+        ]
+      },
+      {
+        "path": "ggml-cpu-sse42.dll",
+        "size": 858400,
+        "sha256": "365d9489df47963113c80918a083ee28506aae2c4a0e80b937fe18d6655cad0a",
+        "packed": [
+          305813,
+          "38205edeb07d07911107d9f06e03e8dadce5a051afeaafd51b6d4701b844664b"
+        ]
+      },
+      {
+        "path": "ggml-cpu-x64.dll",
+        "size": 859936,
+        "sha256": "32be164fa2194afe30cfe9435136b4f59cda56c50a23eea03d0b2372f095ca30",
+        "packed": [
+          306387,
+          "052c5ce743aee32647f1d099fa9d405673b7747183d640fec9a44387d19b2d6d"
+        ]
+      },
+      {
+        "path": "ggml.dll",
+        "size": 76064,
+        "sha256": "c3fd2d9b3a6647e4ad49374ed00074842f5813a95e651dd109d9ed88f7c51723",
+        "packed": [
+          35935,
+          "881268fcdb53cadf1d13a293969dd6b7ccfe8c9ceb12d2f23951366e0eb2262f"
+        ]
+      },
+      {
+        "path": "parakeet.dll",
+        "size": 587552,
+        "sha256": "09098d46d777e2d976e29855e4119a9702ff1e1d4e075aa159baa14a493f1cbc",
+        "packed": [
+          135844,
+          "81ca8f73c88829276966a0a38c0333ee5b8aa7b77c6a80c69e45b2512baa130c"
+        ]
+      },
+      {
+        "path": "whisper.dll",
+        "size": 1329440,
+        "sha256": "5eb815e14b00c675d665cab774dd91d0b06a0cda185d4324be15ffd031a8280c",
+        "packed": [
+          311552,
+          "e138320aa60910dc2259aac7c6b22209837806aa1064b20468a2e5e55f2fc39d"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "speech-gpu",
+    "platform": "windows-x86_64",
+    "interface": 1,
+    "folder": "speech-1.9.6-x64-2",
+    "address": "https://downloads.blazeviewer.app/components/speech-1.9.6-x64-2",
+    "files": [
+      {
+        "path": "ggml-vulkan.dll",
+        "size": 40616224,
+        "sha256": "52ab7743c27d41211c2f9e89cd140f98611b78df535d6589eb6036f5c0f69c85",
+        "packed": [
+          12386415,
+          "9d4d9b01f4cf2a05c159c482861ffa5d0c320eb085f474f973b3b6621784f631"
+        ]
+      }
+    ]
+  }
+]

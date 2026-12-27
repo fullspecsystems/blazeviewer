@@ -16,7 +16,10 @@
        account; credentials from .env.release or az login). Unsigned files are refused by the app.
     2. Packs each with `gzip -9n` (no name or date, so the same file packs the same every time).
     3. Writes crates\blaze-app\src\speech_parts_<arch>.rs: every file's path, size and SHA-256, plain and
-       packed. Nobody types a checksum.
+       packed. Nobody types a checksum. Beside it, speech_parts_<arch>.json: the same two parts as entries
+       for the signed list of downloadable parts (components-plan.md §4a), to go into its "parts" as they
+       are. The engine and its graphics-card part always go into a list together. -ListPart alone writes
+       that file again from the table.
     4. -Upload: copies the packed files to a NEW folder on downloads.blazeviewer.app, refusing if it's there
        already (nothing is ever overwritten: installed apps may be downloading from it), then downloads
        every file back over HTTPS and compares it with the table.
@@ -30,6 +33,7 @@
     pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Build 3          # sign, pack, write the table
     pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Build 3 -Upload  # ...and publish it
     pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -Verify      # is the compiled-in table served?
+    pwsh -NoProfile -File scripts/publish-speech-engine.ps1 -ListPart    # the table's entries for the signed list
 #>
 param(
     [ValidateSet("x64", "arm64")]
@@ -39,6 +43,7 @@ param(
     [string]$WhisperRoot = "",
     [switch]$Upload,
     [switch]$Verify,
+    [switch]$ListPart,
     [string]$Endpoint = "https://wus.codesigning.azure.net/",
     [string]$AccountName = "jdlien-signing",
     [string]$ProfileName = "jdlien-public-trust",
@@ -53,7 +58,8 @@ $Version = "1.9.6"     # scripts/setup-whisper.ps1's whisper.cpp release
 $Folder = "speech-$Version-$Arch"
 $Table = Join-Path $RepoRoot "crates\blaze-app\src\speech_parts_$Arch.rs"
 $Shim = "blaze-speech.dll"
-if ($Verify -and -not $Upload) {
+$ListFile = [IO.Path]::ChangeExtension($Table, ".json")
+if (($Verify -or $ListPart) -and -not $Upload) {
     # The folder the compiled-in table names.
     if (-not (Test-Path $Table)) { throw "$Table is missing: publish the engine first." }
     if ((Get-Content -Raw $Table) -notmatch 'address: "(https://downloads\.blazeviewer\.app/(components/[^"]+))"') { throw "No address in $Table." }
@@ -102,7 +108,46 @@ function Test-Served {
     Write-Host "==> The server has exactly the compiled-in engine ($Address)." -ForegroundColor Green
 }
 
+# The table's two parts as entries for the signed list (parts_list.rs `Part`), written beside it. In a list a build of our
+# code has a folder named like the end of its address (speech-1.9.6-x64-2), not the table's folder, so that two builds
+# never share one. The engine and its graphics-card part share that folder and always go into a list together.
+function Write-ListPart {
+    $text = Get-Content -Raw $Table
+    if ($text -notmatch 'pub const INTERFACE: u32 = (\d+);') { throw "No INTERFACE in $Table." }
+    $interface = [int]$Matches[1]
+    $platform = @{ x64 = "windows-x86_64"; arm64 = "windows-aarch64" }[$Arch]
+    $fileRx = 'path: "([^"]+)",\s*size: ([0-9_]+),\s*sha256: "([0-9a-f]{64})",\s*packed: Some\(Packed \{\s*size: ([0-9_]+),\s*sha256: "([0-9a-f]{64})"'
+    $parts = foreach ($block in ($text -split 'pub static ' | Select-Object -Skip 1)) {
+        if ($block -notmatch 'id: "([^"]+)"') { throw "A part in $Table has no id." }
+        $id = $Matches[1]
+        if ($block -notmatch 'address: "([^"]+)"') { throw "$id in $Table has no address." }
+        $address = $Matches[1]
+        $files = @([regex]::Matches($block, $fileRx) | ForEach-Object {
+            [ordered]@{
+                path   = $_.Groups[1].Value
+                size   = [int64]($_.Groups[2].Value -replace '_', '')
+                sha256 = $_.Groups[3].Value
+                packed = @([int64]($_.Groups[4].Value -replace '_', ''), $_.Groups[5].Value)
+            }
+        })
+        if (-not $files) { throw "$id in $Table has no files." }
+        [ordered]@{
+            id        = $id
+            platform  = $platform
+            interface = $interface
+            folder    = ($address -split '/')[-1]
+            address   = $address
+            files     = $files
+        }
+    }
+    $ids = @($parts | ForEach-Object { $_.id })
+    if (($ids -join ',') -ne 'speech-engine,speech-gpu') { throw "$Table should have speech-engine and speech-gpu, not $($ids -join ', ')." }
+    ConvertTo-Json -InputObject @($parts) -Depth 6 | Set-Content -Encoding utf8NoBOM $ListFile
+    Write-Host "==> Wrote $ListFile (the two parts for the signed list)" -ForegroundColor Green
+}
+
 if ($Verify -and -not $Upload) { Test-Served; exit 0 }
+if ($ListPart -and -not $Upload) { Write-ListPart; exit 0 }
 
 # ── 1. Stage and sign.
 if (-not $WhisperRoot) {
@@ -215,6 +260,7 @@ $card
 "@ | Set-Content -Encoding utf8NoBOM $Table
 & rustfmt --edition 2021 $Table
 Write-Host "==> Wrote $Table" -ForegroundColor Green
+Write-ListPart
 $total = ($signed | ForEach-Object { (Get-Item "$($_.FullName).gz").Length } | Measure-Object -Sum).Sum
 Write-Host ("    {0} files, {1:N1} MB packed" -f $signed.Count, ($total / 1MB))
 
