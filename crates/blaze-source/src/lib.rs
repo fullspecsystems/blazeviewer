@@ -55,6 +55,8 @@ use zip::ZipArchive;
 pub mod bluray;
 pub use blaze_dvd as dvd;
 mod kind;
+mod revision;
+pub use revision::Revision;
 pub mod library;
 pub mod order;
 mod rar;
@@ -223,6 +225,20 @@ pub trait ItemSource: Send + Sync {
         let mut b = self.bytes(i)?;
         b.truncate(max);
         Ok(b)
+    }
+
+    /// [`bytes`](Self::bytes), or only the first `max` of them, and which version of its file they're from. An item
+    /// without a file of its own has none: an archive that's open stays as it is.
+    fn bytes_and_revision(
+        &self,
+        i: usize,
+        max: Option<usize>,
+    ) -> io::Result<(Vec<u8>, Option<Revision>)> {
+        let bytes = match max {
+            Some(max) => self.bytes_prefix(i, max),
+            None => self.bytes(i),
+        }?;
+        Ok((bytes, None))
     }
 
     /// Whether items can be fetched independently and cheaply (filesystem, ZIP)
@@ -481,6 +497,23 @@ impl ItemSource for FsSource {
             .take(max as u64)
             .read_to_end(&mut buf)?;
         Ok(buf)
+    }
+
+    /// The open file says what it is, so that costs no other trip to a share.
+    fn bytes_and_revision(
+        &self,
+        i: usize,
+        max: Option<usize>,
+    ) -> io::Result<(Vec<u8>, Option<Revision>)> {
+        use io::Read;
+        let file = std::fs::File::open(self.readable(i)?)?;
+        let revision = Revision::of(&file.metadata()?);
+        let most = max.map_or(u64::MAX, |max| max as u64);
+        let mut bytes = Vec::new();
+        let expected = usize::try_from(revision.size().min(most)).unwrap_or(usize::MAX);
+        bytes.try_reserve_exact(expected)?;
+        file.take(most).read_to_end(&mut bytes)?;
+        Ok((bytes, Some(revision)))
     }
 }
 

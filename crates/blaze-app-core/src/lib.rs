@@ -124,6 +124,7 @@ pub mod places;
 pub mod poster_select;
 pub mod prompt;
 pub mod quick_sort;
+pub mod readers;
 mod rename;
 pub mod retry;
 pub mod save_rotation;

@@ -14,16 +14,32 @@
 //! **A photo's facts come with its pixels** ([`of_photo`]): whoever decodes it has all of its bytes. It's only read here
 //! when they didn't, so for a photo that can't be drawn, and for the raw text of an AI image. A photo library's files are in
 //! RAM already, or not here at all, so those never come this way.
+//!
+//! **What's known belongs to one version of a file** ([`Origin`]). Another program can put another file there, so before
+//! a copy, and once each time an item comes up with Details open, a worker looks whether it's still that one.
+//!
+//! **There's a limit to all of it**: the threads ([`Readers`]), what each of them reads of a file ([`MOST_OF_A_FILE`]),
+//! what's kept of one ([`of_photo`], `genmeta`), and what's kept of all of them ([`DetailsCache`]).
 
+use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use blaze_source::ItemSource;
+use blaze_source::{ItemSource, Revision};
 
 use crate::app_core::ItemDetails;
+use crate::readers::{Place, Readers};
+
+/// Where details are from.
+#[derive(Clone, Copy, Debug)]
+pub struct Origin {
+    /// What the file looked like when it was opened.
+    pub revision: Revision,
+    pub read: Instant,
+}
 
 /// An in-flight Details probe. Held as a single `Option` on the core: replacing it drops
 /// the receiver, the worker's `send` fails, and its thread exits quietly — so replacement
@@ -42,32 +58,54 @@ pub struct DetailsProbe {
     pub identity: String,
     /// A photo. Nobody needs its details after it's gone from the screen.
     pub photo: bool,
-    /// Copy this to the clipboard when they land (the command ran while the probe was still in
-    /// flight). Mirrors [`crate::image_text::TextScan::copy_when_done`] — a user command must
-    /// produce the *complete* copy, not whatever happened to be cached when they pressed it.
-    pub copy_when_done: Option<DetailsCopy>,
+    /// It only looks whether the file is still the one that's known, and reads it if not.
+    pub looks: bool,
     /// Since when it's under way.
     pub asked: Instant,
-    /// Somebody who waits for a copy has been told what for.
-    pub told: bool,
-    pub rx: Receiver<Probed>,
-    pub(crate) _cancel: Cancel,
+    /// How much had been read, and when that was last more than before.
+    heard: (u64, Instant),
+    /// Whoever looks at the panel knows that it takes long.
+    pub(crate) told: bool,
+    pub rx: Receiver<Answer>,
+    reading: StopsWhenDropped,
 }
 
-#[cfg(test)]
 impl DetailsProbe {
+    /// How long a read may go without anything coming in. After that nobody waits for it, but it may go on, since a
+    /// drive that was asleep or a share that was gone can come back.
+    pub const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Take note of how far it has got.
+    pub(crate) fn listen(&mut self, now: Instant) {
+        let bytes = self.reading.0.bytes();
+        if bytes != self.heard.0 {
+            self.heard = (bytes, now);
+        }
+    }
+
+    /// When it was last heard of.
+    pub(crate) fn heard(&self) -> Instant {
+        self.heard.1
+    }
+
+    pub(crate) fn is_stuck(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.heard.1) >= Self::PATIENCE
+    }
+
     /// One that brings whatever comes out of `rx`.
-    pub fn answering(gen: u64, item: usize, identity: String, rx: Receiver<Probed>) -> Self {
+    #[cfg(test)]
+    pub fn answering(gen: u64, item: usize, identity: String, rx: Receiver<Answer>) -> Self {
         DetailsProbe {
             gen,
             item,
             identity,
             photo: false,
-            copy_when_done: None,
+            looks: false,
             asked: Instant::now(),
+            heard: (0, Instant::now()),
             told: false,
             rx,
-            _cancel: Default::default(),
+            reading: Default::default(),
         }
     }
 }
@@ -81,6 +119,16 @@ pub enum DetailsCopy {
 }
 
 /// What a probe brings.
+pub enum Answer {
+    /// The file has been read.
+    Read(Box<Probed>),
+    /// It's still the one that's known.
+    Same,
+    /// There's no file any more, or none that anybody can look at.
+    Unreachable,
+}
+
+/// What a file says.
 pub struct Probed {
     pub details: ItemDetails,
     /// An AI image's recipe as it is in the file. Only to be copied, never kept (see
@@ -97,53 +145,183 @@ impl From<ItemDetails> for Probed {
     }
 }
 
-/// Stops the read when its probe is let go of.
-#[derive(Default)]
-pub(crate) struct Cancel(Arc<AtomicBool>);
-
-impl Drop for Cancel {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
+impl From<ItemDetails> for Answer {
+    fn from(details: ItemDetails) -> Self {
+        Answer::Read(Box::new(details.into()))
     }
 }
 
-/// The threads that read. No more than [`MOST`](Self::MOST), however many files on a dead share somebody passes. The
-/// last job waits then, and takes the place of the one that waited.
-#[derive(Default)]
-pub struct Readers(Arc<Mutex<Queue>>);
-
-type Job = Box<dyn FnOnce() + Send>;
-
-#[derive(Default)]
-struct Queue {
-    next: Option<Job>,
-    running: usize,
+/// A read, as seen by whoever does it and by whoever waits for it.
+#[derive(Clone, Default)]
+pub struct Reading {
+    off: Arc<AtomicBool>,
+    bytes: Arc<AtomicU64>,
 }
 
-impl Readers {
-    pub const MOST: usize = 3;
+impl Reading {
+    /// One that ends when `off` says so.
+    pub fn until(off: Arc<AtomicBool>) -> Self {
+        Reading {
+            off,
+            ..Default::default()
+        }
+    }
 
-    fn run(&self, mut job: Job) {
-        let mut queue = self.0.lock().unwrap();
-        if queue.running == Self::MOST {
-            queue.next = Some(job);
+    pub fn stop(&self) {
+        self.off.store(true, Ordering::Relaxed);
+    }
+
+    fn is_off(&self) -> bool {
+        self.off.load(Ordering::Relaxed)
+    }
+
+    /// How many bytes have come in.
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    /// The first [`MOST_OF_A_FILE`] bytes of a file of this size.
+    fn beginning_of(&self, mut file: std::fs::File, size: u64) -> std::io::Result<Vec<u8>> {
+        const AT_ONCE: u64 = 1 << 20;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size.min(MOST_OF_A_FILE) as usize)?;
+        while !self.is_off() {
+            let room = AT_ONCE.min(MOST_OF_A_FILE - bytes.len() as u64);
+            let more = (&mut file).take(room).read_to_end(&mut bytes)?;
+            self.bytes.fetch_add(more as u64, Ordering::Relaxed);
+            if more == 0 {
+                return Ok(bytes);
+            }
+        }
+        Err(std::io::ErrorKind::Interrupted.into())
+    }
+}
+
+#[derive(Default)]
+struct StopsWhenDropped(Reading);
+
+impl Drop for StopsWhenDropped {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// What the core knows about reading details, apart from the details.
+#[derive(Default)]
+pub struct DetailsDesk {
+    readers: Readers,
+    pub(crate) looked: Option<Looked>,
+    pub(crate) copy: Option<WaitingCopy>,
+    /// Another program has replaced this item's file, and its new picture is on its way.
+    pub(crate) coming: Option<usize>,
+    /// The picture of this item is from an older file than its details.
+    pub(crate) outdated: Option<usize>,
+}
+
+impl DetailsDesk {
+    #[cfg(test)]
+    pub(crate) fn threads(&self) -> usize {
+        self.readers.threads()
+    }
+}
+
+/// What's known of `item` is about the file that's there now, as far as anybody has looked since it came up.
+pub(crate) struct Looked {
+    pub item: usize,
+    /// Somebody has looked after the details were there, which a copy asks for.
+    pub sure: bool,
+    /// There was no file to look at.
+    pub gone: bool,
+}
+
+/// Somebody has asked for a copy, and it isn't done yet.
+pub(crate) struct WaitingCopy {
+    pub item: usize,
+    pub what: DetailsCopy,
+    pub asked: Instant,
+    /// They have been told what they're waiting for.
+    pub told: bool,
+    /// How often the file has been asked about it.
+    pub rounds: u32,
+    /// The raw generation data, once it has been read.
+    pub recipe: Option<Option<String>>,
+}
+
+/// What's known of each item. The nearest to the one on screen are kept, up to a number of them and a number of bytes.
+#[derive(Default)]
+pub struct DetailsCache {
+    of: HashMap<usize, ItemDetails>,
+    bytes: usize,
+}
+
+impl std::ops::Deref for DetailsCache {
+    type Target = HashMap<usize, ItemDetails>;
+    fn deref(&self) -> &Self::Target {
+        &self.of
+    }
+}
+
+impl DetailsCache {
+    /// These come with every photo that's decoded, looked at or not.
+    pub const MOST: usize = 1024;
+    /// A photo's take about 1 KB, and an AI image's a few. With as long a prompt as Blaze keeps, it's 33 KB. A fixed
+    /// amount until there are budgets for each computer (task #112).
+    pub const MOST_BYTES: usize = 8 << 20;
+
+    pub fn insert(&mut self, item: usize, details: ItemDetails) {
+        self.bytes += details.bytes();
+        if let Some(old) = self.of.insert(item, details) {
+            self.bytes -= old.bytes();
+        }
+    }
+
+    pub fn remove(&mut self, item: &usize) -> Option<ItemDetails> {
+        let old = self.of.remove(item)?;
+        self.bytes -= old.bytes();
+        Some(old)
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Change what's known of `item`, if anything is.
+    pub fn change<T>(
+        &mut self,
+        item: usize,
+        change: impl FnOnce(&mut ItemDetails) -> T,
+    ) -> Option<T> {
+        let details = self.of.get_mut(&item)?;
+        self.bytes -= details.bytes();
+        let answer = change(details);
+        self.bytes += details.bytes();
+        Some(answer)
+    }
+
+    /// What all of it takes in memory, or a little more.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Let go of those farthest from `here`, once there are too many or they take too much. Then it's rather more than one,
+    /// so that this isn't done for every photo.
+    pub(crate) fn trim(&mut self, here: usize) {
+        if self.of.len() <= Self::MOST / 4 * 5 && self.bytes <= Self::MOST_BYTES {
             return;
         }
-        queue.running += 1;
-        drop(queue);
-        let queue = Arc::clone(&self.0);
-        std::thread::spawn(move || loop {
-            // One that trips over a broken file never answers, which is an answer, too.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-            let mut queue = queue.lock().unwrap();
-            match queue.next.take() {
-                Some(next) => job = next,
-                None => {
-                    queue.running -= 1;
-                    return;
-                }
+        let mut items: Vec<usize> = self.of.keys().copied().collect();
+        items.sort_unstable_by_key(|i| i.abs_diff(here));
+        let (mut kept, mut bytes) = (0, 0);
+        for item in &items {
+            bytes += self.of[item].bytes();
+            if kept > 0 && (kept == Self::MOST || bytes > Self::MOST_BYTES / 4 * 3) {
+                break;
             }
-        });
+            kept += 1;
+        }
+        for item in &items[kept..] {
+            self.remove(item);
+        }
     }
 }
 
@@ -193,37 +371,51 @@ fn track(
 /// `catalog_seq`). `deck_gen` guards the *result* ("is index `item` still this file?");
 /// `catalog_gen` stamps the *ids* ("which catalog is this `local_id` from?"). A deck
 /// generation shared by every file in a folder made the second guard unable to fire.
+///
+/// With `known` it's only read if the file isn't that one any more.
 pub fn spawn(
-    readers: &Readers,
+    desk: &DetailsDesk,
     source: &Arc<dyn ItemSource>,
     item: usize,
-    deck_gen: u64,
-    catalog_gen: u64,
+    known: Option<Revision>,
+    (deck_gen, catalog_gen): (u64, u64),
     now: Instant,
 ) -> DetailsProbe {
     let photo = is_photo(source.as_ref(), item);
     let (tx, rx) = std::sync::mpsc::channel();
-    let cancel = Cancel::default();
-    let (stop, deck) = (Arc::clone(&cancel.0), Arc::clone(source));
-    readers.run(Box::new(move || {
-        if stop.load(Ordering::Relaxed) {
-            return;
-        }
-        let _ = tx.send(match photo {
-            true => read_photo(deck.as_ref(), item, &stop),
-            false => probe_job(deck.as_ref(), item, catalog_gen).into(),
+    let reading = Reading::default();
+    let (its, deck) = (reading.clone(), Arc::clone(source));
+    let off = Arc::clone(&reading.off);
+    desk.readers
+        .run(Place::of_item(source, item), off, move || {
+            if let Some(known) = known {
+                let now = deck.media_path(item).and_then(|p| Revision::at(p).ok());
+                match now {
+                    Some(now) if known.holds(&now) => return drop(tx.send(Answer::Same)),
+                    Some(_) => {}
+                    None => return drop(tx.send(Answer::Unreachable)),
+                }
+            }
+            let found = match photo {
+                _ if its.is_off() => None,
+                true => read_photo(deck.as_ref(), item, &its),
+                false => Some(probe_job(deck.as_ref(), item, catalog_gen).into()),
+            };
+            if let Some(found) = found {
+                let _ = tx.send(Answer::Read(Box::new(found)));
+            }
         });
-    }));
     DetailsProbe {
         gen: deck_gen,
         item,
         identity: source.name(item).to_string(),
         photo,
-        copy_when_done: None,
+        looks: known.is_some(),
         asked: now,
+        heard: (0, now),
         told: false,
         rx,
-        _cancel: cancel,
+        reading: StopsWhenDropped(reading),
     }
 }
 
@@ -250,7 +442,18 @@ pub fn of_photo(size: u64, bytes: &[u8]) -> ItemDetails {
         let text = blaze_decode::read_png_text(bytes);
         (fields, crate::genmeta::parse(&text, comment.as_deref()))
     });
-    let (fields, gen) = found.unwrap_or_default();
+    let (mut fields, gen) = found.unwrap_or_default();
+    // Nobody reads a longer list, and a file made for it could have millions of them.
+    let mut room = 64usize << 10;
+    let fits = fields.iter().take_while(|(tag, value)| {
+        let takes = std::mem::size_of::<(String, String)>() + tag.len() + value.len();
+        let fits = takes <= room;
+        room = room.saturating_sub(takes);
+        fits
+    });
+    let fits = fits.count();
+    fields.truncate(fits);
+    fields.shrink_to_fit();
     ItemDetails::ready(size, fields).with_gen(gen)
 }
 
@@ -270,35 +473,50 @@ pub fn recipe(bytes: &[u8]) -> Option<String> {
         .or_else(|| blaze_decode::read_exif_user_comment(bytes))
 }
 
-/// Read a photo's file for what it says, and for nothing else.
-pub fn read_photo(source: &dyn ItemSource, item: usize, cancel: &AtomicBool) -> Probed {
+/// The most that's read of a photo's file for what it says. That's where nearly all of them say it. The four threads
+/// together never hold more than four times this.
+pub const MOST_OF_A_FILE: u64 = 32 << 20;
+
+/// Read a photo's file for what it says, and for nothing else. `None` when that has been called off.
+pub fn read_photo(source: &dyn ItemSource, item: usize, reading: &Reading) -> Option<Probed> {
+    let (mut from, mut size) = (None, source.size_hint(item));
     let bytes = match source.path(item) {
-        Some(file) => read_while_wanted(file, cancel).map(Arc::new),
+        _ if reading.is_off() => return None,
+        Some(path) => std::fs::File::open(path)
+            .and_then(|file| {
+                let (revision, read) = (Revision::of(&file.metadata()?), Instant::now());
+                (from, size) = (Some(Origin { revision, read }), Some(revision.size()));
+                reading.beginning_of(file, revision.size())
+            })
+            .map(Arc::new),
+        // Those that unpack an entry on its own can stop early. The others have it in RAM already, for everybody.
+        None if size.is_some_and(|n| n > MOST_OF_A_FILE) && source.random_access() => {
+            let most = MOST_OF_A_FILE as usize;
+            source.bytes_prefix(item, most).map(Arc::new)
+        }
         None => source.shared_bytes(item),
     };
-    let Ok(bytes) = bytes else {
-        return ItemDetails {
-            size: file_size(source, item).unwrap_or(0),
-            probe_state: ProbeState::Failed,
-            ..Default::default()
-        }
-        .into();
-    };
-    let details = of_photo(bytes.len() as u64, &bytes);
-    let recipe = details.gen.as_ref().and_then(|_| recipe(&bytes));
-    Probed { details, recipe }
-}
-
-fn read_while_wanted(file: &std::path::Path, cancel: &AtomicBool) -> std::io::Result<Vec<u8>> {
-    const AT_ONCE: u64 = 1 << 20;
-    let mut file = std::fs::File::open(file)?;
-    let mut bytes = Vec::new();
-    while !cancel.load(Ordering::Relaxed) {
-        if (&mut file).take(AT_ONCE).read_to_end(&mut bytes)? == 0 {
-            return Ok(bytes);
-        }
+    // Nobody wants to know any more. Asking a share that doesn't answer another question would take as long again.
+    if reading.is_off() {
+        return None;
     }
-    Err(std::io::ErrorKind::Interrupted.into())
+    let Ok(bytes) = bytes else {
+        let details = ItemDetails {
+            size: size.or_else(|| file_size(source, item)).unwrap_or(0),
+            probe_state: ProbeState::Failed,
+            from,
+            ..Default::default()
+        };
+        return Some(details.into());
+    };
+    let held = bytes.len() as u64;
+    let size = size.map_or(held, |size| size.max(held));
+    let mut details = of_photo(size, &bytes);
+    // A JPEG says it at the beginning, whatever its size.
+    details.partial = held >= MOST_OF_A_FILE && size > held && !bytes.starts_with(b"\xff\xd8");
+    details.from = from;
+    let recipe = details.gen.as_ref().and_then(|_| recipe(&bytes));
+    Some(Probed { details, recipe })
 }
 
 /// The whole worker-thread job: stat the file, then probe the container for its basic
@@ -311,8 +529,17 @@ fn read_while_wanted(file: &std::path::Path, cancel: &AtomicBool) -> std::io::Re
 pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemDetails {
     // The panel's file size comes from a stat, or the archive directory's size hint for an
     // entry — never from reading the file.
-    let size = file_size(source, item).unwrap_or(0);
+    let read = Instant::now();
+    let revision = source.media_path(item).and_then(|p| Revision::at(p).ok());
+    let size = revision
+        .map(|r| r.size())
+        .or_else(|| source.size_hint(item));
+    let mut details = probe(source, item, generation, size.unwrap_or(0));
+    details.from = revision.map(|revision| Origin { revision, read });
+    details
+}
 
+fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> ItemDetails {
     // A door's facts are its size and its format. What is inside is unknown until the viewer enters
     // it, and saying so honestly beats opening 2 GB to find out.
     if let crate::video::LibraryItemKind::Archive(kind) = crate::video::item_kind(source, item) {
@@ -645,6 +872,8 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         // recipe. Stills get theirs on the `Image` arm of `ensure_exif_cached`.
         gen: None,
         track: None,
+        from: None, // see `probe_job`
+        partial: false,
     }
 }
 

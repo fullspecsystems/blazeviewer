@@ -314,14 +314,14 @@ pub fn prepare_image(rgba: Vec<u8>, w: u32, h: u32) -> Result<PreparedImage, Des
 /// The whole worker-thread job for the endpoint backend: decode `frame` of `item` at full
 /// resolution (the still, or the video/animation frame on screen — task #81), tone-map to
 /// sRGB8 + bake the displayed rotation (as the clipboard/scan paths do), prepare the image,
-/// then hand it to `describer`. Mirrors
+/// then hand it to `describer`, with the `prompt` for that picture. Mirrors
 /// [`image_text::scan_job`](crate::image_text::scan_job); the event loop never blocks.
 pub fn describe_job(
     source: &dyn ItemSource,
     item: usize,
     frame: &crate::frame_capture::FrameSource,
     rot: Rotation,
-    prompt: &str,
+    prompt: impl FnOnce(&blaze_decode::DecodedImage) -> String,
     describer: &dyn Describer,
     cancel: &AtomicBool,
 ) -> Result<String, DescribeError> {
@@ -335,7 +335,8 @@ pub fn describe_job(
     check()?;
     let img = crate::frame_capture::capture(source, item, frame, cancel)
         .map_err(|e| DescribeError::Prep(format!("can't read this image ({e})")))?;
-    describe_picture(&img, rot, prompt, describer, cancel)
+    let prompt = prompt(&img);
+    describe_picture(&img, rot, &prompt, describer, cancel)
 }
 
 /// What a photo library sent for a description.
@@ -384,7 +385,7 @@ pub fn describe_arrival(
         Arrived::File(file) => {
             let deck = blaze_source::library::LibrarySource::just(file);
             let still = crate::frame_capture::FrameSource::Still;
-            describe_job(&deck, 0, &still, rot, prompt, describer, cancel)
+            describe_job(&deck, 0, &still, rot, |_| prompt.into(), describer, cancel)
         }
     }
 }

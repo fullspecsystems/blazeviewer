@@ -331,9 +331,7 @@ impl AppCore {
         if let Some(scan) = &mut self.describe_scan {
             scan.copy_when_done = false;
         }
-        if let Some(probe) = &mut self.details_probe {
-            probe.copy_when_done = None;
-        }
+        self.details_desk.copy = None;
     }
 
     /// Do `errand` for the photo `item`, now if its file is here. Returns false outside a library.

@@ -427,10 +427,13 @@ mod tests {
         let mut core = core_with_audio_tracks(2);
         core.video = None;
         core.source = Arc::new(FsSource::new(vec![PathBuf::from("films/movie.mkv")]));
-        let c = core.exif_cache.get_mut(&0).unwrap().media.as_mut().unwrap();
-        c.set_locator(0, blaze_decode::TrackLocator::FfStream(3));
-        c.set_locator(1, blaze_decode::TrackLocator::FfStream(7));
-        c.initial_audio = Some(c.audio.tracks[0].id);
+        let streams = |details: &mut crate::app_core::ItemDetails| {
+            let c = details.media.as_mut().unwrap();
+            c.set_locator(0, blaze_decode::TrackLocator::FfStream(3));
+            c.set_locator(1, blaze_decode::TrackLocator::FfStream(7));
+            c.initial_audio = Some(c.audio.tracks[0].id);
+        };
+        core.exif_cache.change(0, streams).unwrap();
         assert!(core.audio_menu_rows()[0].active);
         assert!(core.choose_poster_audio(1));
         core.set_active_audio_row(-1);

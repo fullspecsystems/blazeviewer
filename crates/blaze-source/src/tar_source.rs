@@ -267,6 +267,11 @@ impl TarSource {
     /// same bomb guards as ZIP (`MAX_ENTRY_BYTES` ceiling, recoverable reserve),
     /// plus an exact-length check — the tar may have changed since indexing.
     fn read_lazy(&self, f: &TarFile) -> io::Result<Vec<u8>> {
+        self.read_beginning(f, u64::MAX)
+    }
+
+    /// The first `most` bytes of it.
+    fn read_beginning(&self, f: &TarFile, most: u64) -> io::Result<Vec<u8>> {
         if f.size > MAX_ENTRY_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -276,14 +281,15 @@ impl TarSource {
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(f.offset))?;
         let mut buf = Vec::new();
-        buf.try_reserve_exact(f.size as usize).map_err(|_| {
+        let wanted = f.size.min(most);
+        buf.try_reserve_exact(wanted as usize).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::OutOfMemory,
                 "archive entry too large to allocate",
             )
         })?;
-        file.take(f.size).read_to_end(&mut buf)?;
-        if buf.len() as u64 != f.size {
+        file.take(wanted).read_to_end(&mut buf)?;
+        if buf.len() as u64 != wanted {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "archive entry truncated",
@@ -585,6 +591,15 @@ impl ItemSource for TarSource {
             Store::Lazy => self.read_lazy(&self.files[j]),
             // Already decompressed and resident — hand back a copy (7z's shape).
             Store::Eager(store) => Ok(store[j].to_vec()),
+        }
+    }
+
+    /// A plain tar is on the disk, and a book of photos can be gigabytes.
+    fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
+        let &j = self.items.get(i).ok_or_else(out_of_range)?;
+        match &self.store {
+            Store::Lazy => self.read_beginning(&self.files[j], max as u64),
+            Store::Eager(store) => Ok(store[j][..store[j].len().min(max)].to_vec()),
         }
     }
 
@@ -1179,6 +1194,27 @@ mod tests {
     ];
 
     // ── lazy (plain .tar) ────────────────────────────────────────────────
+
+    /// Only the beginning of a large photo, whether it's still on the disk or unpacked in RAM (task #312).
+    #[test]
+    fn the_beginning_of_an_entry() {
+        let tar = tar_bytes(&[("a.jpg", b"0123456789"), ("b.jpg", b"xyz")]);
+        let (plain, packed) = (
+            write_file("beginning", "tar", &tar),
+            write_file("beginning", "tgz", &gz(&tar)),
+        );
+        let eager = TarSource::open_compressed(&packed, ArchiveKind::TarGz, is_img, None, u64::MAX);
+        for source in [open_tar(&plain).unwrap(), eager.unwrap()] {
+            assert_eq!(source.bytes_prefix(0, 4).unwrap(), b"0123");
+            assert_eq!(
+                source.bytes_prefix(0, 10).unwrap(),
+                source.bytes(0).unwrap()
+            );
+            assert_eq!(source.bytes_prefix(1, 100).unwrap(), b"xyz");
+            assert!(source.bytes_prefix(2, 4).is_err());
+        }
+        let _ = (std::fs::remove_file(plain), std::fs::remove_file(packed));
+    }
 
     #[test]
     fn tar_lists_supported_sorted_and_reads_bytes_by_offset() {

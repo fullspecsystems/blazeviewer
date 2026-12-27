@@ -24,7 +24,7 @@ impl Slow {
         self.reads.fetch_add(1, SeqCst);
         self.most
             .fetch_max(self.now.fetch_add(1, SeqCst) + 1, SeqCst);
-        let until = Instant::now() + Duration::from_millis(1500);
+        let until = Instant::now() + Duration::from_secs(10);
         while !self.open.load(SeqCst) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -94,9 +94,9 @@ fn show(core: &mut AppCore, item: usize) {
     core.current = Some(meta);
 }
 
-/// Ticks until this is so, or for two seconds.
+/// Ticks until this is so. That it never will be takes ten seconds: the first picture can be slow to decode.
 fn until(core: &mut AppCore, so: impl Fn(&AppCore) -> bool) -> bool {
-    let end = Instant::now() + Duration::from_secs(2);
+    let end = Instant::now() + Duration::from_secs(10);
     while !so(core) && Instant::now() < end {
         core.now = Instant::now();
         core.tick();
@@ -152,7 +152,7 @@ fn only_a_few_files_are_read_at_once_and_a_late_answer_goes_nowhere() {
         let loading = |d: &&crate::app_core::ItemDetails| d.probe_state != ProbeState::Ready;
         assert_eq!(core.exif_cache.values().filter(loading).count(), 1);
     }
-    let most = crate::media_details::Readers::MOST;
+    let most = crate::readers::Readers::MOST;
     let end = Instant::now() + Duration::from_millis(100);
     until(&mut core, |_| Instant::now() > end);
     assert!(slow.most.load(SeqCst) <= most);
@@ -253,7 +253,9 @@ fn facts_come_with_the_pixels() {
             .downcast::<crate::app_core::ItemDetails>();
         facts.unwrap()
     };
-    let known = crate::media_details::read_photo(&source, 0, &AtomicBool::new(false)).details;
+    let known = crate::media_details::read_photo(&source, 0, &Default::default())
+        .unwrap()
+        .details;
     assert_eq!(known.size, size);
     assert_eq!(known.fields, [("Make".to_string(), "Canon".to_string())]);
     for preview in [true, false] {
@@ -347,7 +349,8 @@ fn a_description_reads_the_facts_by_itself() {
     assert!(clock.elapsed() < Duration::from_millis(500));
     assert!(core.details_probe.is_none() && slow.reads.load(SeqCst) == 0);
     slow.open.store(true, SeqCst);
-    let found = crate::media_details::read_photo(core.source.as_ref(), 0, &AtomicBool::new(false));
+    let found = crate::media_details::read_photo(core.source.as_ref(), 0, &Default::default());
+    let found = found.unwrap();
     let late = super::describe::file_prompt("a.jpg", &found.details.fields, &core.settings);
     assert!(until(&mut core, |c| text(c).contains("Make: Canon")));
     assert_eq!(core.default_describe_prompt(0).as_ref(), Some(&late));
@@ -370,4 +373,649 @@ fn an_archives_size_is_asked_for_on_a_worker_too() {
     let known = &core.exif_cache[&0];
     let format = ("Format".to_string(), "ZIP archive".to_string());
     assert_eq!((known.size, &known.fields[..]), (1234, &[format][..]));
+}
+
+// Rafael's recheck of all this at b079ca43.
+
+/// A photo in a folder of its own that was written a while ago, on screen with Details open. This core really decodes.
+fn a_photo_on_disk(make: &str) -> (tempfile::TempDir, std::path::PathBuf, AppCore) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("photo.jpg");
+    replace(&path, make, 3600);
+    let mut core = test_core();
+    core.source = Arc::new(FsSource::new(vec![path.clone()]));
+    core.playlist = Playlist::new(1, 0);
+    core.native_inspector = true;
+    core.native_toast = true;
+    core.panels.inspector = Some(InspectorTab::Details);
+    let decode: Arc<crate::decode_pool::DecodeFn> =
+        Arc::new(|src, item, fit, preview, purpose, stop| {
+            crate::engine::decode_item_for(src, item, fit, preview, purpose, stop)
+        });
+    (core.pool, core.results) = crate::decode_pool::DecodePool::new(1, 1 << 24, decode);
+    core.ring = ResidentRing::new(4);
+    core.now = Instant::now();
+    core.load_current_sync();
+    core.mark_resolved(0);
+    core.target_item = Some(0);
+    // As if it had only been decoded, and nobody had looked at its file since.
+    (folder, path, core)
+}
+
+/// A photo that can be decoded, with this in front of it.
+fn picture(make: &str, name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let (picture, exif) = (std::fs::read(path).unwrap(), photo(make));
+    [&exif[..exif.len() - 2], &picture[2..]].concat()
+}
+
+/// Another program puts another photo there, `ago` seconds old. All the makes here are as long as each other, so the
+/// files are, too.
+fn replace(path: &Path, make: &str, ago: u64) {
+    assert_eq!(make.len(), 5);
+    std::fs::write(path, picture(make, "orient6.jpg")).unwrap();
+    date(
+        path,
+        std::time::SystemTime::now() - Duration::from_secs(ago),
+    );
+}
+
+fn date(path: &Path, then: std::time::SystemTime) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(then).unwrap();
+}
+
+/// The copy that was asked for, in an app that goes on as usual.
+fn copied(core: &mut AppCore) -> Vec<String> {
+    let done = |c: &AppCore| c.details_desk.copy.is_none();
+    assert!(until(core, done), "{:?}", core.details_desk.coming);
+    makes(core)
+}
+
+fn makes(core: &AppCore) -> Vec<String> {
+    let make = |text: String| {
+        let line = text.lines().find_map(|l| l.strip_prefix("Make: "));
+        line.unwrap_or("none").to_string()
+    };
+    let copied = clipboard_text_effects(core).into_iter();
+    copied.map(|(text, _)| make(text)).collect()
+}
+
+fn toast(core: &AppCore) -> Option<String> {
+    core.toast_native.as_ref().map(|t| t.message.clone())
+}
+
+/// Finding 1: both copies had the camera of the photo that was there before.
+#[test]
+fn a_copy_is_about_the_file_that_is_there_now() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    core.exif_cache.clear();
+    core.copy_image_details();
+    // It has been read, and nobody has looked at the answer yet.
+    let end = Instant::now() + Duration::from_secs(5);
+    while core.details_desk.threads() > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    replace(&path, "Nikon", 1800);
+    assert_eq!(copied(&mut core), ["Nikon"]);
+    core.copy_image_details();
+    assert_eq!(copied(&mut core), ["Nikon", "Nikon"]);
+    // Known for a while, and replaced since.
+    replace(&path, "Leica", 900);
+    core.copy_image_details();
+    assert_eq!(copied(&mut core).last().unwrap(), "Leica");
+    assert!(text(&core).contains("Make: Leica"), "the panel, too");
+}
+
+/// A program that keeps the old date, as `exiftool -P` does.
+#[cfg(unix)]
+#[test]
+fn even_when_it_has_the_old_date() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    core.copy_image_details();
+    assert_eq!(copied(&mut core), ["Canon"]);
+    let then = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    replace(&path, "Nikon", 0);
+    date(&path, then);
+    core.copy_image_details();
+    assert_eq!(copied(&mut core), ["Canon", "Nikon"]);
+}
+
+/// The picture on screen was the old one's, so a copy would have had its size and the new one's camera.
+#[test]
+fn the_picture_is_the_new_files_too() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    let size = |c: &AppCore| c.current.as_ref().map(|m| (m.w, m.h)).unwrap();
+    let before = size(&core);
+    let other = blaze_encode::encode_jpeg_rgba8(&[90; 64 * 48 * 4], 64, 48, 90).unwrap();
+    std::fs::write(&path, &other).unwrap();
+    date(
+        &path,
+        std::time::SystemTime::now() - Duration::from_secs(60),
+    );
+    core.copy_image_details();
+    copied(&mut core);
+    assert_eq!((before, size(&core)), ((before.0, before.1), (64, 48)));
+    let (text, _) = clipboard_text_effects(&core).pop().unwrap();
+    assert!(text.contains("Dimensions: 64 × 48"), "{text}");
+    assert!(text.contains(&format!(
+        "File Size: {}",
+        blaze_hud::hud::format_thousands(other.len() as u64)
+    )));
+    assert!(!text.contains("Make"), "{text}");
+    // A file that only got a tag, or another date, is looked at once more and changes nothing on screen.
+    let gen = core.content_gen;
+    core.copy_image_details();
+    copied(&mut core);
+    assert_eq!(core.content_gen, gen);
+}
+
+/// What came along with the pixels, a while before anybody looked at them. A JPEG's come twice: with the small picture
+/// at its beginning, and with all of it.
+#[test]
+fn facts_from_the_decoder_are_looked_at_again_before_a_copy() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    let (purpose, stop) = (crate::decode_pool::Purpose::Display, AtomicBool::new(false));
+    core.exif_cache.clear();
+    for preview in [true, false] {
+        let of = core.source.as_ref();
+        let img = crate::engine::decode_item_for(of, 0, None, preview, purpose, &stop);
+        let facts = img.unwrap().facts;
+        core.effects.clear();
+        core.take_facts(0, facts);
+        assert_eq!(core.exif_cache[&0].fields[0].1, "Canon");
+        let told = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        assert_eq!(
+            core.effects.iter().any(told),
+            preview,
+            "the second says the same"
+        );
+    }
+    replace(&path, "Nikon", 1800);
+    core.copy_image_details();
+    assert_eq!(copied(&mut core), ["Nikon"]);
+}
+
+/// With Details open, going back to a photo looks whether its file is still the one that was read.
+#[test]
+fn the_panel_is_about_the_file_that_is_there_now() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    assert!(text(&core).contains("Make: Canon"));
+    core.displayed_item = None;
+    replace(&path, "Nikon", 1800);
+    core.mark_resolved(0);
+    assert!(until(&mut core, |c| text(c).contains("Make: Nikon")));
+    // Once for each visit, not on every tick.
+    let end = Instant::now() + Duration::from_millis(100);
+    until(&mut core, |c| {
+        c.details_probe.is_none() && Instant::now() > end
+    });
+    core.now = Instant::now();
+    core.tick();
+    assert!(core.details_probe.is_none() && core.details_wake().is_none());
+}
+
+/// Only the size, the fields, and whether there was a prompt at all were compared.
+#[test]
+fn a_changed_prompt_of_the_same_length_is_news() {
+    let (mut core, _slow) = looking_at_details();
+    let facts = |prompt: &str| {
+        let recipe = format!("{prompt}\nSteps: 20, Seed: 7");
+        let png = crate::app_core_impl::clipboard::tests::png_with_text("parameters", &recipe);
+        Some(Arc::new(crate::media_details::of_photo(png.len() as u64, &png)) as _)
+    };
+    core.take_facts(0, facts("a red bird"));
+    core.effects.clear();
+    core.take_facts(0, facts("a tan fish"));
+    let told = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+    assert!(core.effects.iter().any(told));
+    assert!(text(&core).contains("a tan fish"));
+}
+
+/// Finding 2: every thread there was hung in a share that didn't answer, and a photo on this computer waited with them.
+#[test]
+fn a_share_that_doesnt_answer_keeps_nobody_else_waiting() {
+    let (mut core, slow) = looking_at_details();
+    let stuck = crate::readers::Readers::IN_ONE_PLACE;
+    for n in 1..=stuck {
+        show(&mut core, n - 1);
+        assert!(until(&mut core, |_| slow.now.load(SeqCst) == n), "{n}");
+    }
+    // One more would be too many there.
+    show(&mut core, 2);
+    core.tick();
+    assert!(core.details_probe.is_some());
+    let (_folder, path, _) = a_photo_on_disk("Nikon");
+    let root = path.parent().unwrap().to_path_buf();
+    core.rebuild_playlist(Arc::new(FsSource::new(vec![path])), root, None, false, 0);
+    show(&mut core, 0);
+    core.copy_image_details();
+    let copied = |c: &AppCore| !clipboard_text_effects(c).is_empty();
+    assert!(until(&mut core, copied));
+    assert_eq!(slow.now.load(SeqCst), stuck, "and they're still stuck");
+    assert_eq!(makes(&core), ["Nikon"]);
+}
+
+/// A copy doesn't wait for ever, and it says so. What comes in the end is still good for the panel.
+#[test]
+fn a_copy_gives_up_on_a_share_that_doesnt_answer() {
+    let (mut core, slow) = looking_at_details();
+    core.native_toast = true;
+    core.tick();
+    core.copy_image_details();
+    core.tick();
+    core.now += Duration::from_secs(9);
+    core.poll_details_probe();
+    assert_eq!(toast(&core).as_deref(), Some("Reading photo details…"));
+    core.now += Duration::from_secs(2);
+    core.poll_details_probe();
+    let told = toast(&core).unwrap();
+    assert!(told.starts_with("Nothing copied."), "{told}");
+    assert!(text(&core).contains("Still reading"), "{}", text(&core));
+    let next = core.details_wake().unwrap() - core.now;
+    assert!(
+        next >= Duration::from_secs(1),
+        "no hurry any more: {next:?}"
+    );
+    // The share is back.
+    slow.open.store(true, SeqCst);
+    assert!(until(&mut core, |c| text(c).contains("Make: Canon")));
+    assert!(
+        clipboard_text_effects(&core).is_empty(),
+        "too late for that"
+    );
+    core.copy_image_details();
+    assert_eq!(makes(&core), ["Canon"]);
+}
+
+/// Finding 3: a photo without any data and one that couldn't be read looked the same.
+#[test]
+fn a_file_that_cant_be_read_isnt_one_without_data() {
+    let plain = b"\xff\xd8\xff\xd9".to_vec();
+    let details = |broken: bool| {
+        let (mut core, slow) = looking_at_details();
+        core.native_toast = true;
+        *slow.file.lock().unwrap() = plain.clone();
+        slow.open.store(true, SeqCst);
+        slow.broken.store(broken, SeqCst);
+        core.copy_image_details();
+        wait_for_details(&mut core);
+        let copied = clipboard_text_effects(&core).pop().unwrap().0;
+        (text(&core), copied, core, slow)
+    };
+    let (panel, copied, ..) = details(false);
+    assert!(
+        !panel.contains("read") && !copied.contains("read"),
+        "{panel}"
+    );
+    let (panel, copied, mut core, slow) = details(true);
+    for said in [&panel, &copied] {
+        assert!(
+            said.contains("Couldn't read the rest of this file"),
+            "{said}"
+        );
+        // What the picture on screen says is known all the same.
+        assert!(said.contains("Dimensions: 4 × 4"), "{said}");
+    }
+    // Asked again, it's read again, once each time.
+    let reads = slow.reads.load(SeqCst);
+    core.copy_image_details();
+    wait_for_details(&mut core);
+    assert_eq!(slow.reads.load(SeqCst), reads + 1);
+    slow.broken.store(false, SeqCst);
+    *slow.file.lock().unwrap() = photo("Canon");
+    core.copy_image_details();
+    wait_for_details(&mut core);
+    assert_eq!(makes(&core).last().unwrap(), "Canon");
+    assert!(!text(&core).contains("Couldn't"));
+}
+
+/// With nothing known at all there's nothing to copy, and the reason isn't that the photo has no data.
+#[test]
+fn nothing_known_of_a_file_that_cant_be_read() {
+    let (mut core, slow) = looking_at_details();
+    core.native_toast = true;
+    core.current = None;
+    slow.open.store(true, SeqCst);
+    slow.broken.store(true, SeqCst);
+    core.copy_image_details();
+    wait_for_details(&mut core);
+    assert_eq!(toast(&core).as_deref(), Some("Can't read this file"));
+    assert!(clipboard_text_effects(&core).is_empty());
+}
+
+/// The file went away after it was read. What's known is about the photo that's still on screen.
+#[test]
+fn a_photo_whose_file_is_gone_can_still_be_copied() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    assert!(until(&mut core, |c| text(c).contains("Make: Canon")));
+    std::fs::remove_file(&path).unwrap();
+    core.copy_image_details();
+    assert_eq!(copied(&mut core), ["Canon"]);
+    let (_, said) = clipboard_text_effects(&core).pop().unwrap();
+    assert_eq!(
+        said.as_deref(),
+        Some("Copied details. The file can't be read now")
+    );
+}
+
+/// Whoever waits for a copy hears that there won't be one, wherever they've gone.
+#[test]
+fn going_somewhere_else_ends_a_copy() {
+    let ways: [fn(&mut AppCore); 3] = [
+        |c| show(c, 1),
+        |c| {
+            let other = Arc::new(FsSource::new(vec!["/x/other.jpg".into()]));
+            c.rebuild_playlist(other, "/x".into(), None, false, 0);
+        },
+        |c| c.enter_empty_state(),
+    ];
+    for go in ways {
+        let (mut core, slow) = looking_at_details();
+        core.native_toast = true;
+        core.copy_image_details();
+        go(&mut core);
+        core.poll_details_probe();
+        let told = toast(&core).unwrap_or_default();
+        assert!(told.contains("Nothing copied"), "{told}");
+        slow.open.store(true, SeqCst);
+        let end = Instant::now() + Duration::from_millis(50);
+        until(&mut core, |_| Instant::now() > end);
+        assert!(clipboard_text_effects(&core).is_empty());
+    }
+}
+
+/// An answer that nobody can use leaves nothing behind that says it's still being read.
+#[test]
+fn an_answer_for_another_deck_leaves_no_loading_behind() {
+    for (gen, name) in [(1, "a.jpg"), (0, "another.jpg")] {
+        let (mut core, _slow) = looking_at_details();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let probe = crate::media_details::DetailsProbe::answering(
+            core.details_gen.wrapping_sub(gen),
+            0,
+            name.into(),
+            rx,
+        );
+        core.exif_cache
+            .insert(0, crate::app_core::ItemDetails::loading());
+        core.details_probe = Some(probe);
+        tx.send(crate::app_core::ItemDetails::ready(1, vec![]).into())
+            .unwrap();
+        core.poll_details_probe();
+        assert!(!core.exif_cache.contains_key(&0), "{gen} {name}");
+    }
+}
+
+/// Finding 4: a thousand photos with long prompts would have been 40 MB, on top of everything else.
+#[test]
+fn what_is_known_of_photos_has_a_limit_in_bytes() {
+    let (mut core, _slow) = looking_at_details();
+    let words = "x".repeat(16 * 1024);
+    let recipe = format!("{words}\nNegative prompt: {words}\nSteps: 20, Seed: 7");
+    let png = crate::app_core_impl::clipboard::tests::png_with_text("parameters", &recipe);
+    let long = crate::media_details::of_photo(png.len() as u64, &png);
+    assert!(long.bytes() >= 2 * words.len(), "{}", long.bytes());
+    for i in 1..1200 {
+        core.exif_cache.insert(i, long.clone());
+    }
+    core.tick();
+    let most = crate::media_details::DetailsCache::MOST_BYTES;
+    assert!(
+        core.exif_cache.bytes() <= most,
+        "{}",
+        core.exif_cache.bytes()
+    );
+    // Those nearby stay, and the count is right.
+    let near = most / long.bytes() / 2;
+    assert!(
+        (1..near).all(|i| core.exif_cache.contains_key(&i)),
+        "{near}"
+    );
+    let sum = |c: &AppCore| c.exif_cache.values().map(|d| d.bytes()).sum::<usize>();
+    assert_eq!(core.exif_cache.bytes(), sum(&core));
+    for i in 0..400 {
+        core.exif_cache.remove(&i);
+    }
+    assert_eq!((core.exif_cache.bytes(), core.exif_cache.len()), (0, 0));
+}
+
+/// A file made to have as much to say as it can.
+#[test]
+fn one_file_cant_say_more_than_so_much() {
+    let long = "y".repeat(450_000);
+    let recipe = format!("a bird\nSteps: 20, Model: {long}, Sampler: {long}");
+    let png = crate::app_core_impl::clipboard::tests::png_with_text("parameters", &recipe);
+    let found = crate::media_details::of_photo(png.len() as u64, &png);
+    assert!(
+        found.gen.is_some() && found.bytes() < 8 * 1024,
+        "{}",
+        found.bytes()
+    );
+    // A TIFF with 20,000 tags of 200 characters.
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    let tags = 20_000u16;
+    tiff.extend(tags.to_le_bytes());
+    let text = 8 + 2 + 12 * u32::from(tags) + 4;
+    for tag in 0..tags {
+        tiff.extend((tag + 40_000).to_le_bytes());
+        tiff.extend(2u16.to_le_bytes());
+        tiff.extend(200u32.to_le_bytes());
+        tiff.extend(text.to_le_bytes());
+    }
+    tiff.extend([0; 4]);
+    tiff.extend([b'z'; 199]);
+    tiff.push(0);
+    let found = crate::media_details::of_photo(tiff.len() as u64, &tiff);
+    assert!(!found.fields.is_empty());
+    assert!(found.bytes() < 256 * 1024, "{}", found.bytes());
+}
+
+/// Four huge files at once were all in memory whole, and then only their first few KB mattered.
+#[test]
+fn a_huge_file_isnt_read_whole() {
+    let (_folder, path, _core) = a_photo_on_disk("Canon");
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_len(6 << 30).unwrap(); // with nothing in it, so it takes no room on the disk
+    let source = FsSource::new(vec![path]);
+    let clock = Instant::now();
+    let read = crate::media_details::Reading::default();
+    let found = crate::media_details::read_photo(&source, 0, &read).unwrap();
+    assert!(
+        clock.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        clock.elapsed()
+    );
+    assert_eq!(read.bytes(), crate::media_details::MOST_OF_A_FILE);
+    assert_eq!(found.details.size, 6 << 30);
+    assert_eq!(found.details.fields[0].1, "Canon");
+}
+
+/// A share that doesn't answer can hold on to each question, so there are no more of them once nobody waits. Even a read
+/// that failed used to be followed by one about the size.
+#[test]
+fn a_read_thats_called_off_asks_nothing_more() {
+    struct Hangs(crate::media_details::Reading, AtomicUsize);
+    impl ItemSource for Hangs {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            "a.jpg"
+        }
+        fn size_hint(&self, _: usize) -> Option<u64> {
+            self.1.fetch_add(1, SeqCst);
+            None
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            self.0.stop(); // meanwhile somebody goes on to the next photo
+            Err(std::io::Error::other("the share is gone"))
+        }
+    }
+    let read = crate::media_details::Reading::default();
+    let source = Hangs(read.clone(), AtomicUsize::new(0));
+    assert!(crate::media_details::read_photo(&source, 0, &read).is_none());
+    assert_eq!(source.1.load(SeqCst), 1, "before it began to read");
+}
+
+/// The app had been asleep for a while when the key came, and its clock with it. The copy gave up at once.
+#[test]
+fn a_copy_after_a_long_rest_has_all_its_time() {
+    let (mut core, slow) = looking_at_details();
+    core.native_toast = true;
+    let Some(before) = Instant::now().checked_sub(Duration::from_secs(60)) else {
+        return; // this computer has only just started
+    };
+    core.now = before;
+    core.copy_image_details();
+    core.now = Instant::now();
+    core.tick();
+    assert_eq!(toast(&core), None);
+    slow.open.store(true, SeqCst);
+    let done = |c: &AppCore| c.details_desk.copy.is_none();
+    assert!(until(&mut core, done));
+    assert_eq!(makes(&core), ["Canon"]);
+}
+
+/// The picture waits in a queue with a limit, and what the file says about it counts there, too.
+#[test]
+fn facts_count_in_the_decode_queue() {
+    let words = "x".repeat(16 * 1024);
+    let recipe = format!("{words}\nSteps: 20, Seed: 7");
+    let png = crate::app_core_impl::clipboard::tests::png_with_text("parameters", &recipe);
+    let mut img = crate::app_core_impl::test_support::rgba_full(4, 4, 4, 4);
+    let pixels = crate::decode_pool::held_by(&img);
+    assert_eq!(pixels, img.pixels.len());
+    img.facts = Some(Arc::new(crate::media_details::of_photo(png.len() as u64, &png)) as _);
+    assert!(crate::decode_pool::held_by(&img) >= pixels + words.len());
+}
+
+/// A screenshot that was taken just now. Nobody can be sure of a file that new by looking at it, so it's read again, and
+/// when it says the same, that's as good.
+#[test]
+fn a_file_written_just_now_can_be_copied() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    for (ago, make) in [(0, "Nikon"), (0, "Leica")] {
+        replace(&path, make, ago);
+        core.copy_image_details();
+        assert_eq!(copied(&mut core).last().unwrap(), make);
+        core.copy_image_details();
+        assert_eq!(copied(&mut core).last().unwrap(), make);
+    }
+    // And one from a computer whose clock is ahead.
+    replace(&path, "Canon", 0);
+    date(
+        &path,
+        std::time::SystemTime::now() + Duration::from_secs(7200),
+    );
+    core.copy_image_details();
+    assert_eq!(copied(&mut core).last().unwrap(), "Canon");
+    assert_eq!(clipboard_text_effects(&core).len(), 5);
+}
+
+/// The raw data is read for the copy, and it's about the same file as everything else.
+#[test]
+fn generation_data_is_about_the_file_that_is_there_now() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    let write = |prompt: &str| {
+        let recipe = format!("{prompt}\nSteps: 20, Seed: 7");
+        let png = crate::app_core_impl::clipboard::tests::png_with_text("parameters", &recipe);
+        std::fs::write(&path, png).unwrap();
+        date(
+            &path,
+            std::time::SystemTime::now() - Duration::from_secs(60),
+        );
+        recipe
+    };
+    let last = |c: &AppCore| clipboard_text_effects(c).pop().map(|(text, _)| text);
+    let done = |c: &AppCore| c.details_desk.copy.is_none();
+    write("a red bird");
+    core.copy_generation_prompt();
+    assert!(until(&mut core, done));
+    assert_eq!(last(&core).as_deref(), Some("a red bird"));
+    let recipe = write("a tan fish");
+    core.copy_generation_data();
+    assert!(until(&mut core, done));
+    assert_eq!(last(&core), Some(recipe));
+    // An ordinary photo took its place, so there's none, and nothing is copied.
+    let before = clipboard_text_effects(&core).len();
+    replace(&path, "Nikon", 60);
+    core.copy_generation_data();
+    assert!(until(&mut core, done));
+    assert_eq!(toast(&core).as_deref(), Some("No generation metadata"));
+    assert_eq!(clipboard_text_effects(&core).len(), before);
+}
+
+/// Describe and export have readers of their own. They don't wait for the one that Details waits for, they have all that
+/// the file says, and each of them reads it once.
+#[test]
+fn a_description_and_an_export_dont_wait_for_details() {
+    use crate::describe::{DescribeError, HostDescriber, PreparedImage};
+    struct Echo;
+    impl HostDescriber for Echo {
+        fn availability(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn describe(&self, _: &PreparedImage, ask: &str, _: u32) -> Result<String, DescribeError> {
+            Ok(ask.into())
+        }
+    }
+    /// Only the first read of all is held up.
+    struct First(Arc<Slow>);
+    impl ItemSource for First {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            "a.jpg"
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            if self.0.reads.load(SeqCst) == 0 {
+                return self.0.wait();
+            }
+            self.0.reads.fetch_add(1, SeqCst);
+            Ok(self.0.file.lock().unwrap().clone())
+        }
+    }
+    let (mut core, slow) = looking_at_details();
+    *slow.file.lock().unwrap() = picture("Canon", "orient6.jpg");
+    core.source = Arc::new(First(Arc::clone(&slow)));
+    core.playlist = Playlist::new(1, 0);
+    core.copy_image_details();
+    assert!(until(&mut core, |_| slow.reads.load(SeqCst) == 1));
+    core.settings.describe_backend = crate::settings::DescribeBackend::AppleOnDevice;
+    core.host_describer = Some(Arc::new(Echo));
+    core.ensure_describe_scan(None);
+    let described = |c: &AppCore| c.descriptions.contains_key(&0);
+    assert!(until(&mut core, described));
+    let prompt = core.descriptions[&0].clone().unwrap();
+    assert!(prompt.contains("Canon"), "{prompt}");
+    // An export that keeps what the file says.
+    let mut settings = crate::export_panel::ExportSettings {
+        strip_metadata: false,
+        ..Default::default()
+    };
+    settings.keep.camera = true;
+    core.export_cmd(settings);
+    let asked = |c: &AppCore| {
+        c.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::ShowSavePanel { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+    };
+    assert!(until(&mut core, |c| asked(c).is_some()));
+    let folder = tempfile::tempdir().unwrap();
+    let out = folder.path().join("a.png");
+    core.save_panel_resolved(asked(&core).unwrap(), Some(out.clone()));
+    assert!(until(&mut core, |c| !c.export.busy()));
+    let (kept, _) = blaze_decode::read_exif_facts(&std::fs::read(&out).unwrap(), &[], 256);
+    assert!(kept.contains(&("Make".into(), "Canon".into())), "{kept:?}");
+    // The copy is still waiting, and nobody has read the file more than once.
+    assert!(clipboard_text_effects(&core).is_empty() && core.details_probe.is_some());
+    assert_eq!(slow.reads.load(SeqCst), 3);
+    slow.open.store(true, SeqCst);
+    assert!(until(&mut core, |c| makes(c) == ["Canon"]));
 }

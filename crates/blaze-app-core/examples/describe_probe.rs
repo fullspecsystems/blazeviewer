@@ -64,7 +64,7 @@ fn main() {
         0,
         &blaze_app_core::frame_capture::FrameSource::Still,
         blaze_render::Rotation::default(),
-        &prompt,
+        |_| prompt.clone(),
         &backend,
         &Default::default(),
     ) {

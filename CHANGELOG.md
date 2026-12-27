@@ -88,6 +88,11 @@ with any pre-release suffix carried only by the tag.
   stopped answering and could quit. The panel now draws only the folders you can see, on every platform.
 - **The next photo no longer waits for Details.** With Details open, Blaze read each photo a second time before it
   answered the next key, which could take seconds on a slow network drive. The details now come along with the photo.
+- **Copy Image Details is always about the file that's there now.** If another program has changed a photo in the
+  meantime, Blaze notices when you copy its details or open them, and shows the new photo, too.
+- Details and Copy Image Details say so when a file can't be read. It looked as if the photo had no data.
+- A drive that has stopped answering no longer keeps the details of photos on other drives waiting, and after ten
+  seconds Blaze tells you that nothing was copied.
 - Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - The numbers beside the folders in the Folders panel keep up while Blaze is still finding photos. They could stay at
   the first number it found, or show photos that are gone.

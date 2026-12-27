@@ -143,6 +143,37 @@ impl GenerationMeta {
         }
     }
 
+    /// Everything but the prompts, which have a limit of their own, is a name or a number. A file made for it could have
+    /// a model's name of a megabyte.
+    fn bounded(mut self) -> Self {
+        const LINES: usize = 64;
+        const LONGEST: usize = 512;
+        let short = |s: &mut String| {
+            if s.len() > LONGEST {
+                *s = cut(s, LONGEST);
+            }
+        };
+        self.model.iter_mut().for_each(short);
+        for list in [&mut self.loras, &mut self.params] {
+            list.truncate(LINES);
+            for (name, value) in list {
+                short(name);
+                short(value);
+            }
+        }
+        self.passes.truncate(LINES);
+        self.passes.iter_mut().for_each(short);
+        for prompt in [&mut self.positive, &mut self.negative]
+            .into_iter()
+            .flatten()
+        {
+            if let PromptSource::Unresolved { via } = &mut prompt.source {
+                short(via);
+            }
+        }
+        self
+    }
+
     /// Whether anything beyond "a payload exists" was established. A panel can
     /// use this to say "metadata present but not readable" honestly.
     pub fn has_facts(&self) -> bool {
@@ -178,6 +209,10 @@ const IMAGE_INPUTS: [&str; 5] = ["images", "image", "samples", "latent_image", "
 /// Returns `None` when neither carries anything we recognize — which is the
 /// overwhelmingly common case, and must stay cheap.
 pub fn parse(chunks: &[(String, String)], user_comment: Option<&str>) -> Option<GenerationMeta> {
+    parse_all(chunks, user_comment).map(GenerationMeta::bounded)
+}
+
+fn parse_all(chunks: &[(String, String)], user_comment: Option<&str>) -> Option<GenerationMeta> {
     let get = |k: &str| {
         chunks
             .iter()
@@ -205,15 +240,19 @@ pub fn parse(chunks: &[(String, String)], user_comment: Option<&str>) -> Option<
 }
 
 fn truncate(text: &str) -> String {
-    if text.len() <= MAX_PROMPT {
-        text.to_string()
-    } else {
-        let mut end = MAX_PROMPT;
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        format!("{}…", &text[..end])
+    match text.len() <= MAX_PROMPT {
+        true => text.to_string(),
+        false => cut(text, MAX_PROMPT),
     }
+}
+
+/// The first `most` bytes of a longer text, and a sign that there's more.
+fn cut(text: &str, most: usize) -> String {
+    let mut end = most;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
 }
 
 // ---------------------------------------------------------------------------

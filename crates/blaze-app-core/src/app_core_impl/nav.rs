@@ -39,7 +39,7 @@ impl AppCore {
         self.poster_sel.reset(self.content_gen);
         self.retry.reset(); // task #114: index-keyed, deck-scoped
         self.meta_cache.clear();
-        self.exif_cache.clear();
+        self.leave_details();
         self.live_facts.clear();
         self.live_facts_job = None;
         self.live_reland = None;
@@ -48,7 +48,6 @@ impl AppCore {
         self.recognized_text.clear();
         self.text_scan = None;
         self.text_gen += 1;
-        self.details_probe = None;
         self.poster_probe = None;
         self.details_gen += 1;
         self.descriptions.clear();
@@ -201,7 +200,7 @@ impl AppCore {
         self.poster_sel.reset(self.content_gen);
         self.retry.reset(); // task #114: index-keyed, deck-scoped
         self.meta_cache.clear();
-        self.exif_cache.clear();
+        self.leave_details();
         self.live_facts.clear();
         self.live_facts_job = None;
         self.live_reland = None;
@@ -210,7 +209,6 @@ impl AppCore {
         self.recognized_text.clear();
         self.text_scan = None;
         self.text_gen += 1;
-        self.details_probe = None;
         self.poster_probe = None;
         self.details_gen += 1;
         self.descriptions.clear();

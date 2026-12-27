@@ -11,12 +11,28 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
-use crate::media_details::DetailsCopy;
+use crate::media_details::{
+    Answer, DetailsCopy, DetailsProbe, Looked, ProbeState, Probed, WaitingCopy,
+};
 
 /// How long an answer may take before anybody has to hear about it.
 const SOON: Duration = Duration::from_millis(250);
 
 const NOTHING_COPIED: &str = "Nothing copied. The file was still being read.";
+const TOO_SLOW: &str = "Nothing copied. Reading the file takes too long.";
+const KEEPS_CHANGING: &str = "Nothing copied. The file keeps changing.";
+/// At the end of what's known of a file that couldn't be read.
+pub(super) const UNREAD: &str = "Couldn't read the rest of this file";
+pub(super) const TOO_LARGE: &str = "Only the beginning of this large file was read";
+
+/// Why there may be more to say about a file than what's known of it.
+pub(super) fn missing(details: &crate::app_core::ItemDetails) -> Option<&'static str> {
+    match details.probe_state {
+        ProbeState::Failed => Some(UNREAD),
+        ProbeState::Ready if details.partial => Some(TOO_LARGE),
+        _ => None,
+    }
+}
 
 impl AppCore {
     /// Keep poster geometry intact for the renderer. While the background
@@ -351,6 +367,12 @@ impl AppCore {
             if let Some(catalog) = &details.media {
                 rows.extend(crate::tracks::track_rows(catalog, details.has_audio));
             }
+            if let Some(why) = missing(details) {
+                rows.push(DetailRow::Span {
+                    text: why.into(),
+                    bold: false,
+                });
+            }
         }
         // Cap to what fits the screen height (~1.5x the font size per line) — for the
         // fixed-height HUD table only. The native Inspector scrolls, so it shows every row.
@@ -372,6 +394,10 @@ impl AppCore {
 
     pub(super) fn reading_details(&self, item: usize) -> &'static str {
         use crate::video::LibraryItemKind;
+        let probe = self.details_probe.as_ref().filter(|p| p.item == item);
+        if probe.is_some_and(|p| p.is_stuck(self.now)) {
+            return "Still reading. The drive may be slow or disconnected.";
+        }
         match crate::video::item_kind(self.source.as_ref(), item) {
             LibraryItemKind::Image if blaze_decode::pdf::is_pdf(self.source.name(item)) => {
                 "Reading PDF details…"
@@ -387,8 +413,11 @@ impl AppCore {
     /// file (task #312): what isn't there yet is `Loading` afterwards, and [`poll_details_probe`](Self::poll_details_probe)
     /// takes it in. RAM-only, read-only (privacy #2).
     pub fn ensure_exif_cached(&mut self, item: usize) {
+        if self.exif_cache.contains_key(&item) {
+            return self.look_again(item);
+        }
         // Model facts arrived with the still. Never reread a mesh looking for EXIF.
-        if self.exif_cache.contains_key(&item) || self.item_is_model(item) {
+        if self.item_is_model(item) {
             return;
         }
         // A video's encoded bytes never enter RAM here (only playback fetches them):
@@ -432,6 +461,11 @@ impl AppCore {
 
     /// Opening a PDF or video container can stall indefinitely on an OS reader.
     fn start_details_probe(&mut self, item: usize) {
+        self.start_reading(item, None);
+    }
+
+    /// Have the file of `item` read, or only looked at if it's still the one that's `known`.
+    fn start_reading(&mut self, item: usize, known: Option<blaze_source::Revision>) {
         // Replacing the receiver cancels delivery. Don't leave an orphaned
         // Loading entry blocking the next visit to that page.
         self.drop_details_probe();
@@ -440,47 +474,185 @@ impl AppCore {
         // never take it. Record `Loading` — which the panel shows honestly, and which
         // also stops a second worker being spawned for this item — and let `tick`
         // pick the result up.
-        self.exif_cache
-            .entry(item)
-            .or_insert_with(crate::app_core::ItemDetails::loading);
+        if !self.exif_cache.contains_key(&item) {
+            self.exif_cache
+                .insert(item, crate::app_core::ItemDetails::loading());
+        }
         // Two generations, deliberately: the deck's (has index `item` been reassigned
         // under us?) and a fresh one for this catalog alone (which file's tracks are
         // these?). See `AppCore::catalog_seq` — handing the deck's to both is what let a
         // picked track resolve against the next film's catalog.
         self.catalog_seq += 1;
         self.details_probe = Some(crate::media_details::spawn(
-            &self.details_readers,
+            &self.details_desk,
             &self.source,
             item,
-            self.details_gen,
-            self.catalog_seq,
-            self.now,
+            known,
+            (self.details_gen, self.catalog_seq),
+            self.right_now(),
         ));
     }
 
-    /// Read this photo's file once more, for text that isn't kept for longer than a copy takes.
-    pub(super) fn read_details_again(&mut self, item: usize, copy: DetailsCopy) {
-        if !self.details_probe.as_ref().is_some_and(|p| p.item == item) {
-            self.start_details_probe(item);
+    /// The core's clock stands still while the app sleeps, for hours perhaps, and only goes on with the next tick. Whoever
+    /// measures from a key press can't go by it.
+    fn right_now(&self) -> Instant {
+        self.now.max(Instant::now())
+    }
+
+    /// What's known of `item` can be from a while ago, and its file another one by now. That's looked at once each time
+    /// it comes up, for as long as somebody wants to know.
+    fn look_again(&mut self, item: usize) {
+        let looked = self.details_desk.looked.as_ref();
+        if self.displayed_item != Some(item)
+            || looked.is_some_and(|l| l.item == item)
+            || self.details_probe.is_some()
+        {
+            return;
         }
-        if let Some(probe) = self.details_probe.as_mut() {
-            probe.copy_when_done = Some(copy);
+        if let Some(known) = self.version_known(item) {
+            self.start_reading(item, Some(known));
         }
     }
 
-    /// Let go of what's being read. Whoever waited for a copy of it is told that there won't be one.
-    fn drop_details_probe(&mut self) {
-        let Some(old) = self.details_probe.take() else {
+    /// Which version of its file the details of `item` are about, if it can be another one by now. What plays has its
+    /// file open, and goes on with that one, whatever happens at its path.
+    fn version_known(&self, item: usize) -> Option<blaze_source::Revision> {
+        let plays = self.video.is_some() || self.audio_play.is_some();
+        let details = self.exif_cache.get(&item)?;
+        let known = details
+            .from
+            .filter(|_| details.probe_state == ProbeState::Ready)?;
+        (!plays || crate::media_details::is_photo(self.source.as_ref(), item))
+            .then_some(known.revision)
+    }
+
+    /// Copy this about `item`, once its file has been read, and looked at again: it may be another one than the one
+    /// that's known.
+    pub(super) fn ask_for_copy(&mut self, item: usize, what: DetailsCopy) {
+        // It couldn't be read the last time, which is no reason not to try now.
+        self.retry_details(item);
+        let now = self.right_now();
+        // A look that has begun already can have been too early, and what's stuck may need a second try.
+        let probe = self.details_probe.as_ref().filter(|p| p.item == item);
+        if probe.is_some_and(|p| p.looks || p.is_stuck(now)) {
+            self.drop_details_probe();
+        }
+        self.details_desk.looked = None;
+        self.details_desk.copy = Some(WaitingCopy {
+            item,
+            what,
+            asked: now,
+            told: false,
+            rounds: 0,
+            recipe: None,
+        });
+        self.go_on_with_copy();
+    }
+
+    /// Whatever the copy that somebody waits for needs next. At the latest after [`DetailsProbe::PATIENCE`] without any
+    /// news they hear that there won't be one.
+    fn go_on_with_copy(&mut self) {
+        /// A read and a look are two, and a file that's replaced meanwhile takes two more.
+        const ROUNDS: u32 = 8;
+        let Some(copy) = self.details_desk.copy.as_ref() else {
             return;
         };
-        let loading = |d: &crate::app_core::ItemDetails| {
-            d.probe_state == crate::media_details::ProbeState::Loading
-        };
-        if self.exif_cache.get(&old.item).is_some_and(loading) {
-            self.exif_cache.remove(&old.item);
+        let (item, what, rounds) = (copy.item, copy.what, copy.rounds);
+        let needs_recipe = what == DetailsCopy::GenerationData && copy.recipe.is_none();
+        if self.displayed_item.or(self.target_item) != Some(item) {
+            return self.end_copy(NOTHING_COPIED);
         }
-        if old.copy_when_done.is_some() {
-            self.show_toast(NOTHING_COPIED);
+        if self.details_probe.as_ref().is_some_and(|p| p.item == item) {
+            return self.wait_for_copy();
+        }
+        if self.details_desk.coming == Some(item) {
+            if !self.target_caught_up() {
+                return self.wait_for_copy();
+            }
+            self.details_desk.coming = None;
+        }
+        let known = self
+            .exif_cache
+            .get(&item)
+            .map(|d| (d.probe_state, d.gen.is_some()));
+        if matches!(known, None | Some((ProbeState::Loading, _))) {
+            self.exif_cache.remove(&item);
+            self.ensure_exif_cached(item);
+            if self.details_probe.is_some() {
+                return;
+            }
+        } else if !self.source.remote() {
+            let raw = needs_recipe && known == Some((ProbeState::Ready, true));
+            let looked = self.details_desk.looked.as_ref();
+            let sure = looked.is_some_and(|l| l.item == item && l.sure);
+            let version = self.version_known(item);
+            if raw || (version.is_some() && !sure) {
+                if rounds == ROUNDS {
+                    return self.end_copy(KEEPS_CHANGING);
+                }
+                if let Some(copy) = self.details_desk.copy.as_mut() {
+                    copy.rounds += 1;
+                }
+                return self.start_reading(item, version.filter(|_| !raw));
+            }
+        }
+        let Some(copy) = self.details_desk.copy.take() else {
+            return;
+        };
+        let looked = self.details_desk.looked.as_ref();
+        let gone = looked.is_some_and(|l| l.item == item && l.gone);
+        match what {
+            DetailsCopy::Details => self.copy_known_details(item, gone),
+            DetailsCopy::Prompt => self.copy_known_prompt(item),
+            DetailsCopy::GenerationData => self.copy_recipe(item, copy.recipe.flatten()),
+        }
+    }
+
+    /// Nothing has come yet. Whoever waits hears what for, and that it's been too long.
+    fn wait_for_copy(&mut self) {
+        let Some(copy) = self.details_desk.copy.as_mut() else {
+            return;
+        };
+        let (now, item) = (self.now, copy.item);
+        let probe = self.details_probe.as_ref().filter(|p| p.item == item);
+        let last = probe.map_or(copy.asked, |p| p.heard().max(copy.asked));
+        if now.saturating_duration_since(last) >= DetailsProbe::PATIENCE {
+            return self.end_copy(TOO_SLOW);
+        }
+        if !copy.told && now.saturating_duration_since(copy.asked) >= SOON {
+            copy.told = true;
+            self.show_toast(self.reading_details(item));
+        }
+    }
+
+    /// There won't be a copy.
+    fn end_copy(&mut self, why: &str) {
+        if self.details_desk.copy.take().is_some() {
+            self.show_toast(why);
+        }
+    }
+
+    /// Another deck comes up, or none, so nothing that's being read for this one matters.
+    pub(super) fn leave_details(&mut self) {
+        self.end_copy(NOTHING_COPIED);
+        self.details_probe = None;
+        self.exif_cache.clear();
+        let desk = &mut self.details_desk;
+        (desk.looked, desk.coming, desk.outdated) = (None, None, None);
+    }
+
+    /// Let go of what's being read.
+    fn drop_details_probe(&mut self) {
+        if let Some(old) = self.details_probe.take() {
+            self.forget_loading(old.item);
+        }
+    }
+
+    /// Nothing is being read for `item`, so nothing may say that it is.
+    fn forget_loading(&mut self, item: usize) {
+        let loading = |d: &crate::app_core::ItemDetails| d.probe_state == ProbeState::Loading;
+        if self.exif_cache.get(&item).is_some_and(loading) {
+            self.exif_cache.remove(&item);
         }
     }
 
@@ -492,17 +664,21 @@ impl AppCore {
         }
     }
 
-    /// `item` has come up. If its file couldn't be read the last time, it's worth another try.
-    pub(super) fn retry_details(&mut self, item: usize) {
-        let failed = |d: &crate::app_core::ItemDetails| {
-            d.probe_state == crate::media_details::ProbeState::Failed
-        };
+    /// If the file of `item` couldn't be read the last time, it's worth another try.
+    fn retry_details(&mut self, item: usize) {
+        let failed = |d: &crate::app_core::ItemDetails| d.probe_state == ProbeState::Failed;
         if self.exif_cache.get(&item).is_some_and(failed) {
             self.exif_cache.remove(&item);
         }
     }
 
-    /// Whoever decoded a photo has read all of its file, so what it says comes along (task #312). It's also newer than
+    /// `item` has come up. Whatever is known of it is from before.
+    pub(super) fn details_come_up(&mut self, item: usize) {
+        self.retry_details(item);
+        self.details_desk.looked = None;
+    }
+
+    /// Whoever decoded a photo has read all of its file, so what it says comes along (task #312). Mostly it's newer than
     /// what's known already.
     pub(super) fn take_facts(
         &mut self,
@@ -513,78 +689,75 @@ impl AppCore {
             return;
         };
         let facts = Arc::try_unwrap(facts).unwrap_or_else(|f| f.as_ref().clone());
-        let same = |old: &crate::app_core::ItemDetails| {
-            old.probe_state == facts.probe_state
-                && old.size == facts.size
-                && old.fields == facts.fields
-                && old.gen.is_some() == facts.gen.is_some()
-        };
-        let news = !self.exif_cache.get(&item).is_some_and(same);
-        self.exif_cache.insert(item, facts);
-        // Nobody has to read it now, except for the raw text that only a copy needs.
-        let raw = Some(DetailsCopy::GenerationData);
-        let mut copy = None;
-        if let Some(probe) = self.details_probe.as_mut() {
-            if probe.item == item && probe.copy_when_done != raw {
-                copy = probe.copy_when_done.take();
-                self.details_probe = None;
-            }
+        let here = self.displayed_item == Some(item);
+        let known = self.exif_cache.get(&item);
+        let versions = known.and_then(|k| k.from).zip(facts.from);
+        let another = versions.is_some_and(|(known, new)| new.revision.differs(&known.revision));
+        if another && here && versions.is_some_and(|(known, new)| new.read < known.read) {
+            // Its file has been replaced while this was being decoded, and the new one read already.
+            self.details_desk.outdated = Some(item);
+            return;
         }
-        if self.displayed_item == Some(item) && news {
+        let news = !known.is_some_and(|known| known.says_the_same(&facts));
+        self.exif_cache.insert(item, facts);
+        if here {
+            let (sure, gone) = (false, false);
+            self.details_desk.looked = Some(Looked { item, sure, gone });
+        }
+        // Nobody has to read it now, except for the raw text that only a copy needs.
+        let copy = self.details_desk.copy.as_mut().filter(|c| c.item == item);
+        let raw = copy.is_some_and(|copy| {
+            if another {
+                copy.recipe = None;
+            }
+            copy.what == DetailsCopy::GenerationData
+        });
+        if !raw && self.details_probe.as_ref().is_some_and(|p| p.item == item) {
+            self.details_probe = None;
+        }
+        if here && news {
             self.emit_panels_changed();
             if self.slot_content() == Some(SlotContent::Details) {
                 self.show_overlay();
             }
         }
-        self.copy_what_was_read(item, copy, None);
-    }
-
-    /// The copy that somebody asked for while the file was still being read.
-    fn copy_what_was_read(
-        &mut self,
-        item: usize,
-        copy: Option<DetailsCopy>,
-        recipe: Option<String>,
-    ) {
-        // The cache is warm now, so these take the normal path (they cannot loop).
-        match copy {
-            None => {}
-            Some(_) if self.displayed_item != Some(item) => self.show_toast(NOTHING_COPIED),
-            Some(DetailsCopy::Details) => self.copy_image_details(),
-            Some(DetailsCopy::Prompt) => self.copy_generation_prompt(),
-            Some(DetailsCopy::GenerationData) => self.copy_recipe(item, recipe),
-        }
+        self.go_on_with_copy();
     }
 
     /// When to look for what's being read. An answer mostly comes at once. When it doesn't, a dead share may take minutes,
     /// and the app shouldn't run at full speed for that long.
     pub(super) fn details_wake(&self) -> Option<Instant> {
-        let waited = self
-            .now
-            .saturating_duration_since(self.details_probe.as_ref()?.asked);
+        let probe = self.details_probe.as_ref()?;
+        let waited = self.now.saturating_duration_since(probe.asked);
         let next = match waited < SOON {
             true => self.frame_interval,
+            false if probe.is_stuck(self.now) => Duration::from_secs(1),
             false => Duration::from_millis(100),
         };
         Some(self.now + next)
     }
 
-    /// While a file is being read: a photo's is only read for as long as somebody wants to know, and whoever waits for a
-    /// copy hears why it takes a while.
+    /// While a file is being read: a photo's is only read for as long as somebody wants to know, and whoever looks at the
+    /// panel sees when it takes unusually long.
     fn wait_for_details(&mut self) {
+        let details = self.slot_content() == Some(SlotContent::Details);
+        let copy = self.details_desk.copy.as_ref().map(|c| c.item);
+        let here = self.displayed_item.or(self.target_item);
+        let now = self.now;
         let Some(probe) = self.details_probe.as_mut() else {
             return;
         };
-        let (item, photo) = (probe.item, probe.photo);
-        let here = self.displayed_item.or(self.target_item) == Some(item);
-        let copies = probe.copy_when_done.is_some();
-        let late = self.now.saturating_duration_since(probe.asked) >= SOON;
-        let tell = copies && late && !probe.told;
-        probe.told |= tell;
-        if photo && !(here && (copies || self.slot_content() == Some(SlotContent::Details))) {
-            self.drop_details_probe();
-        } else if tell {
-            self.show_toast(self.reading_details(item));
+        probe.listen(now);
+        let its = Some(probe.item);
+        if probe.photo && !(here == its && (details || copy == its)) {
+            return self.drop_details_probe();
+        }
+        let stuck = probe.is_stuck(now);
+        if std::mem::replace(&mut probe.told, stuck) != stuck {
+            self.emit_panels_changed();
+            if details && here == its {
+                self.show_overlay();
+            }
         }
     }
 
@@ -597,45 +770,50 @@ impl AppCore {
     /// "Reading…" forever, and never re-probe (the placeholder is also the spawn guard).
     pub fn poll_details_probe(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let outcome = {
-            let Some(p) = self.details_probe.as_ref() else {
+        if let Some(item) = self.details_desk.outdated.take() {
+            self.take_in_another_file(item);
+        }
+        match self.details_probe.as_ref().map(|p| p.rx.try_recv()) {
+            None => {}
+            Some(Err(TryRecvError::Empty)) => self.wait_for_details(),
+            Some(answer) => {
+                if let Some(probe) = self.details_probe.take() {
+                    self.take_answer(&probe, answer.ok());
+                }
+            }
+        }
+        self.go_on_with_copy();
+    }
+
+    /// `None`: the worker has tripped over the file.
+    fn take_answer(&mut self, probe: &DetailsProbe, answer: Option<Answer>) {
+        let item = probe.item;
+        // A deck rebuilt while probing has reassigned the indices, and another file can have come to this one.
+        if probe.gen != self.details_gen || self.source.name(item) != probe.identity {
+            return self.forget_loading(item);
+        }
+        let looked = |gone| {
+            let sure = true;
+            Some(Looked { item, sure, gone })
+        };
+        match answer {
+            Some(Answer::Same) => {
+                self.details_desk.looked = looked(false);
                 return;
-            };
-            match p.rx.try_recv() {
-                Ok(found) => Some((
-                    p.gen,
-                    p.item,
-                    p.identity.clone(),
-                    p.copy_when_done,
-                    Some(found),
-                )),
-                Err(TryRecvError::Empty) => return self.wait_for_details(),
-                Err(TryRecvError::Disconnected) => {
-                    Some((p.gen, p.item, p.identity.clone(), p.copy_when_done, None))
-                }
             }
-        };
-        self.details_probe = None;
-        let Some((gen, item, identity, copy, found)) = outcome else {
-            return;
-        };
-        if gen != self.details_gen {
-            return; // deck rebuilt while probing — the indices were reassigned
-        }
-        if self.source.name(item) != identity {
-            return; // same index, different file — not our result
-        }
-        let mut recipe = None;
-        match found {
-            Some(found) => {
-                recipe = found.recipe;
-                self.exif_cache.insert(item, found.details);
+            Some(Answer::Unreachable) => {
+                self.details_desk.looked = looked(true);
+                return;
             }
+            Some(Answer::Read(found)) => self.take_what_was_read(item, *found, probe.looks),
             None => {
-                // The worker died. Keep the entry (so we don't respawn in a loop) but say so.
-                if let Some(e) = self.exif_cache.get_mut(&item) {
-                    e.probe_state = crate::media_details::ProbeState::Failed;
-                }
+                self.details_desk.looked = looked(true);
+                // Keep the entry (so we don't respawn in a loop) but say so.
+                self.exif_cache.change(item, |d| {
+                    if d.probe_state == ProbeState::Loading {
+                        d.probe_state = ProbeState::Failed;
+                    }
+                });
             }
         }
         if self.displayed_item == Some(item)
@@ -655,7 +833,59 @@ impl AppCore {
         if self.slot_content() == Some(SlotContent::Details) && self.displayed_item == Some(item) {
             self.show_overlay();
         }
-        self.copy_what_was_read(item, copy, recipe);
+    }
+
+    /// The file of `item` has been read, perhaps by a look that wasn't certain it's still the one that's known.
+    fn take_what_was_read(&mut self, item: usize, found: Probed, looks: bool) {
+        let Probed { details, recipe } = found;
+        let copy = self.details_desk.copy.as_mut();
+        if let Some(copy) = copy.filter(|c| c.item == item) {
+            copy.recipe = Some(recipe);
+        }
+        let known = self.exif_cache.get(&item);
+        let known = known.filter(|d| d.probe_state == ProbeState::Ready);
+        let versions = known.and_then(|k| k.from).zip(details.from);
+        let another = known.zip(versions).is_some_and(|(known, (before, now))| {
+            let says_more = !details.partial && !known.says_the_same(&details);
+            now.revision.differs(&before.revision)
+                || (says_more && !before.revision.holds(&now.revision))
+        });
+        if known.is_some() && !another {
+            // It says what it did. A share that's gone for a moment takes nothing away from that, either.
+            let gone = details.probe_state == ProbeState::Failed;
+            let sure = looks || gone;
+            self.details_desk.looked = Some(Looked { item, sure, gone });
+            if !gone {
+                self.exif_cache.change(item, |d| d.from = details.from);
+            }
+            return;
+        }
+        let (sure, gone) = (false, false);
+        self.details_desk.looked = Some(Looked { item, sure, gone });
+        self.exif_cache.insert(item, details);
+        let photo = crate::media_details::is_photo(self.source.as_ref(), item);
+        if another && photo && self.displayed_item == Some(item) && self.current.is_some() {
+            self.take_in_another_file(item);
+        }
+    }
+
+    /// Another program has put another photo where the one on screen was read from. What's known of that one goes, and
+    /// the new one comes up as soon as the workers have decoded it. Until then the old picture stays.
+    fn take_in_another_file(&mut self, item: usize) {
+        self.meta_cache.remove(&item);
+        self.failed.remove(&item);
+        self.failed_reason.remove(&item);
+        self.preview_resident.remove(&item);
+        self.upgrade_done.remove(&item);
+        self.recognized_text.remove(&item);
+        self.descriptions.remove(&item);
+        self.frame_capture.described.remove(&item);
+        self.live_motion_cache.remove(&item);
+        self.invalidate_content();
+        self.stop_playback();
+        self.target_item = self.playlist.current();
+        self.details_desk.coming = Some(item);
+        self.request_prefetch();
     }
 
     /// The old synchronous body, kept only for tests that need a probed entry without a
@@ -987,6 +1217,7 @@ mod tests {
             dovi: None,
             gen: None,
             track: None,
+            ..Default::default()
         };
         tx.send(details.into()).unwrap();
         core.exif_cache
@@ -1077,6 +1308,7 @@ mod tests {
         assert_eq!(core.info_line_main().as_deref(), Some(line));
         assert_eq!(core.info_line_codec(), "WAV");
         core.copy_image_details();
+        crate::app_core_impl::test_support::wait_for_details(&mut core);
         let copied = core.effects.iter().find_map(|e| match e {
             contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text {
                 text, ..
@@ -1119,8 +1351,8 @@ mod tests {
         core.poll_details_probe();
         assert_eq!(
             core.exif_cache.get(&1).map(|d| d.probe_state),
-            Some(crate::media_details::ProbeState::Loading),
-            "the stale result must not overwrite the entry"
+            None,
+            "the stale result must not get in, and nothing is being read any more"
         );
         assert!(core.details_probe.is_none());
     }
@@ -1136,8 +1368,8 @@ mod tests {
         core.poll_details_probe();
         assert_eq!(
             core.exif_cache.get(&1).map(|d| d.probe_state),
-            Some(crate::media_details::ProbeState::Loading),
-            "identity mismatch must reject the result"
+            None,
+            "identity mismatch must reject the result, and it can be read anew"
         );
     }
 

@@ -81,10 +81,10 @@ impl AppCore {
         let Some((length, item)) = self.counted_length().zip(self.displayed_item) else {
             return false;
         };
-        let details = self.exif_cache.get_mut(&item);
-        let corrected = details
-            .and_then(|d| d.track.as_mut())
-            .is_some_and(|t| t.correct(length));
+        let corrected = self.exif_cache.change(item, |d| {
+            d.track.as_mut().is_some_and(|t| t.correct(length))
+        });
+        let corrected = corrected == Some(true);
         let playing = self.audio_bar().map(|a| (a.session.0, a.length));
         if let Some((session, said)) = playing {
             self.audio_track_duration(session, said.or(Some(length)));

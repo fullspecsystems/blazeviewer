@@ -242,6 +242,10 @@ pub struct ItemDetails {
     pub gen: Option<crate::genmeta::GenerationMeta>,
     /// What there is to say about an audio file (task #179), in place of `fields`.
     pub track: Option<crate::track_details::Track>,
+    /// Which version of its file this is about. `None` for what can't change while it's open, as in an archive.
+    pub from: Option<crate::media_details::Origin>,
+    /// Only the beginning of a very large file was read, and it may have more to say.
+    pub partial: bool,
 }
 
 impl ItemDetails {
@@ -258,7 +262,77 @@ impl ItemDetails {
             dovi: None,
             gen: None,
             track: None,
+            from: None,
+            partial: false,
         }
+    }
+
+    /// What this takes in memory. Not to the byte, but never much less.
+    pub fn bytes(&self) -> usize {
+        use crate::panels::DetailRow::*;
+        fn text<'a>(all: impl IntoIterator<Item = &'a String>) -> usize {
+            all.into_iter().map(|s| s.capacity()).sum()
+        }
+        fn pairs(all: &Vec<(String, String)>) -> usize {
+            let each = |(a, b): &(String, String)| a.capacity() + b.capacity();
+            all.capacity() * std::mem::size_of::<(String, String)>()
+                + all.iter().map(each).sum::<usize>()
+        }
+        fn list<T>(all: &[T], text: impl Fn(&T) -> usize) -> usize {
+            std::mem::size_of_val(all) + all.iter().map(text).sum::<usize>()
+        }
+        let gen = self.gen.as_ref().map_or(0, |g| {
+            let prompts = [&g.positive, &g.negative].into_iter().flatten();
+            let prompts = prompts.map(|p| text(&p.text)).sum::<usize>();
+            prompts
+                + text(&g.model)
+                + pairs(&g.loras)
+                + pairs(&g.params)
+                + list(&g.passes, |s| s.capacity())
+        });
+        let media = self.media.as_ref().map_or(0, |m| {
+            let tracks = m.audio.tracks.iter().chain(&m.subtitles.tracks);
+            let track = |t: &blaze_decode::MediaTrack| {
+                // With its place in the file, and its entry in the list of those.
+                std::mem::size_of_val(t)
+                    + 128
+                    + text(&t.language)
+                    + text(&t.title)
+                    + t.codec_raw.capacity()
+                    + t.codec.capacity()
+            };
+            tracks.map(track).sum::<usize>() + list(&m.chapters, |c| c.title.capacity())
+        });
+        let track = self.track.as_ref().map_or(0, |t| {
+            let row = |r: &crate::panels::DetailRow| match r {
+                Span { text, .. } | Section { text, .. } | Body { text } => text.capacity(),
+                Pair { label, value } => label.capacity() + value.capacity(),
+                Note { label, text } => label.capacity() + text.capacity(),
+            };
+            let facts = t.facts.as_ref().map_or(0, |f| {
+                // A module's list of names, which its rows show as well.
+                let module = f.module.as_ref().map_or(0, |m| {
+                    let names = m.instruments.iter().chain(&m.samples);
+                    names.map(|n| 24 + n.capacity()).sum::<usize>() + m.message.capacity()
+                });
+                module + list(&f.chapters, |c| c.title.capacity())
+            });
+            list(&t.rows, row)
+                + facts
+                + list(&t.chapters, |c| c.title.capacity())
+                + std::mem::size_of_val(&t.pictured[..])
+        });
+        std::mem::size_of::<Self>() + pairs(&self.fields) + gen + media + track
+    }
+
+    /// Whether a photo or a song still says what it did. (A film's tracks aren't compared.)
+    pub fn says_the_same(&self, other: &ItemDetails) -> bool {
+        let rows = |d: &ItemDetails| d.track.as_ref().map(|t| t.rows.clone());
+        self.probe_state == other.probe_state
+            && self.size == other.size
+            && self.fields == other.fields
+            && self.gen == other.gen
+            && rows(self) == rows(other)
     }
 
     /// How big the file is, as far as anybody knows. One that can't be read may not say.
@@ -491,12 +565,12 @@ pub struct AppCore {
     pub current: Option<PhotoMeta>,
     /// Per-item on-demand Details read (`Shift+I`), so a re-open of the same file is
     /// instant. RAM-only (privacy #2). See [`ItemDetails`].
-    pub exif_cache: HashMap<usize, ItemDetails>,
+    pub exif_cache: crate::media_details::DetailsCache,
     /// The in-flight Details probe, if any (task #98). One at a time: the Inspector
     /// shows one item, and replacing this drops the old receiver — which *is* the
     /// cancellation.
     pub details_probe: Option<crate::media_details::DetailsProbe>,
-    pub details_readers: crate::media_details::Readers,
+    pub details_desk: crate::media_details::DetailsDesk,
     /// A loose movie waiting for the poster dwell before reading its track catalog.
     pub poster_probe: Option<usize>,
     /// Details generation: bumped with `text_gen` on index reassignment, so a probe that

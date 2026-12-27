@@ -933,10 +933,7 @@ fn worker_loop(shared: Arc<Shared>) {
                     &job.cancel,
                 )
             });
-            let bytes = match &result {
-                Ok(img) => img.pixels.len(),
-                Err(_) => 0,
-            };
+            let bytes = result.as_ref().map_or(0, held_by);
             (result, None, bytes)
         };
 
@@ -996,6 +993,13 @@ fn worker_loop(shared: Arc<Shared>) {
             shared.cv.notify_all();
         }
     }
+}
+
+/// What a decoded picture keeps in memory until somebody takes it: its pixels, and what its file says about it.
+pub(crate) fn held_by(img: &DecodedImage) -> usize {
+    let facts = img.facts.as_ref();
+    let facts = facts.and_then(|f| f.downcast_ref::<crate::app_core::ItemDetails>());
+    img.pixels.len() + facts.map_or(0, |f| f.bytes())
 }
 
 /// The decoders catch their own panics, but a job also reads from its archive, disc or video. A

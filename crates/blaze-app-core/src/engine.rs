@@ -876,13 +876,16 @@ fn decode_for_purpose(
             crate::video::LibraryItemKind::Image
         )
     {
-        if let Ok(prefix) = source.bytes_prefix(item, PREVIEW_PREFIX_BYTES) {
+        let read = Instant::now();
+        if let Ok((prefix, revision)) = source.bytes_and_revision(item, Some(PREVIEW_PREFIX_BYTES))
+        {
             if let Some(mut img) = blaze_decode::jpeg_preview_first(&prefix) {
                 img.taken = blaze_decode::date_taken(&prefix);
                 // A JPEG's EXIF is at its beginning, so this is all of it.
-                let size = crate::media_details::file_size(source, item);
-                img.facts =
-                    size.map(|size| Arc::new(crate::media_details::of_photo(size, &prefix)) as _);
+                let size = revision.map(|r| r.size());
+                if let Some(size) = size.or_else(|| source.size_hint(item)) {
+                    img.facts = Some(facts_of(size, &prefix, revision, read));
+                }
                 return Ok(img);
             }
         }
@@ -1197,8 +1200,9 @@ pub fn decode_item_cancellable(
     // says which. Gated, so it prints nothing in a normal run.
     let perf = crate::perf::env_enabled();
     let t_read = perf.then(Instant::now);
-    let bytes = source
-        .bytes(item)
+    let read = Instant::now();
+    let (bytes, revision) = source
+        .bytes_and_revision(item, None)
         .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?;
     let read_ms = t_read.map(|t| t.elapsed());
     let t_dec = perf.then(Instant::now);
@@ -1219,10 +1223,21 @@ pub fn decode_item_cancellable(
     img.taken = blaze_decode::date_taken(&bytes);
     // For Details, which would have to read the file once more (task #312). A model has other facts.
     if img.model.is_none() {
-        let size = bytes.len() as u64;
-        img.facts = Some(Arc::new(crate::media_details::of_photo(size, &bytes)));
+        img.facts = Some(facts_of(bytes.len() as u64, &bytes, revision, read));
     }
     Ok(img)
+}
+
+/// What a photo's file says, to go with its pixels, and which version of the file that was.
+fn facts_of(
+    size: u64,
+    bytes: &[u8],
+    revision: Option<blaze_source::Revision>,
+    read: Instant,
+) -> Arc<dyn std::any::Any + Send + Sync> {
+    let mut facts = crate::media_details::of_photo(size, bytes);
+    facts.from = revision.map(|revision| crate::media_details::Origin { revision, read });
+    Arc::new(facts)
 }
 
 /// The phase-1 stand-in a video item displays: a small flat dark frame (16:9) whose

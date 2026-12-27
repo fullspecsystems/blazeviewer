@@ -295,9 +295,9 @@ impl AppCore {
             windowed: true,
             meta_cache: std::collections::HashMap::new(),
             current: None,
-            exif_cache: std::collections::HashMap::new(),
+            exif_cache: Default::default(),
             details_probe: None,
-            details_readers: Default::default(),
+            details_desk: Default::default(),
             poster_probe: None,
             details_gen: 0,
             catalog_seq: 0,
@@ -2306,8 +2306,7 @@ impl AppCore {
             return;
         };
         Self::trim_nearest(&mut self.meta_cache, cur, CAP, HIGH);
-        // These come with every photo that's decoded, looked at or not, and are several KB each.
-        Self::trim_nearest(&mut self.exif_cache, cur, CAP / 4, HIGH / 4);
+        self.exif_cache.trim(cur);
         Self::trim_nearest(&mut self.recognized_text, cur, CAP, HIGH);
         Self::trim_nearest(&mut self.descriptions, cur, CAP, HIGH);
     }
@@ -4376,7 +4375,7 @@ impl AppCore {
         if self.displayed_item != Some(item) {
             self.chapter_art.gone();
             self.poster_audio = None;
-            self.retry_details(item);
+            self.details_come_up(item);
         }
         self.displayed_item = Some(item);
         self.presented_epoch = Some(self.epoch);
@@ -5218,7 +5217,7 @@ impl AppCore {
         let decoded = decode_first(self.source.as_ref(), idx, self.decode_fit());
         self.metrics.record("decode", t0.elapsed());
         match decoded {
-            Ok(img) => {
+            Ok(mut img) => {
                 if sharp_diag() && img.is_preview {
                     // The first frame is a PREVIEW shown via the single-image path (outside the
                     // ring), so `display_slot` is None until the async prefetch re-decodes it into
@@ -5231,7 +5230,7 @@ impl AppCore {
                 let meta = meta_for(self.source.as_ref(), idx, &self.root, &img);
                 self.current = Some(meta.clone());
                 self.meta_cache.insert(idx, meta);
-                self.take_facts(idx, img.facts.clone());
+                self.take_facts(idx, img.facts.take());
                 let view = self.view_for(idx);
                 let title = self.window_title(idx);
                 if let Some(r) = self.renderer.as_mut() {
@@ -5404,11 +5403,11 @@ impl AppCore {
             // window is hidden during setup, so it grabs the fast embedded preview for
             // RAW/HEIC; the pool upgrades it to full once `resumed` kicks off prefetch.
             Some(idx) => match decode_first(self.source.as_ref(), idx, self.decode_fit()) {
-                Ok(img) => {
+                Ok(mut img) => {
                     let meta = meta_for(self.source.as_ref(), idx, &self.root, &img);
                     self.current = Some(meta.clone());
                     self.meta_cache.insert(idx, meta);
-                    self.take_facts(idx, img.facts.clone());
+                    self.take_facts(idx, img.facts.take());
                     let title = self.window_title(idx);
                     let (w, h, hdr, peak) = (img.width, img.height, is_hdr(&img), img.peak);
                     let color = render_color(&img.color);
@@ -6624,9 +6623,7 @@ mod tests {
 
         core.copy_image_details(); // cold: the probe has only just started
         assert!(
-            core.details_probe
-                .as_ref()
-                .is_some_and(|p| p.copy_when_done.is_some()),
+            core.details_probe.is_some() && core.details_desk.copy.is_some(),
             "the copy must be deferred, not served from a half-empty cache"
         );
         assert!(

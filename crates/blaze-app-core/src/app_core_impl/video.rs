@@ -316,6 +316,9 @@ impl AppCore {
                 // makes every kind state its own answer.
                 gen: None,
                 track: None,
+                // It's in an archive.
+                from: None,
+                partial: false,
             },
         );
         self.emit_panels_changed();

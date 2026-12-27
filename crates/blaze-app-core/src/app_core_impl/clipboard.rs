@@ -11,6 +11,8 @@
 use super::*;
 use crate::media_details::{DetailsCopy, ProbeState};
 
+const UNREADABLE: &str = "Can't read this file";
+
 impl AppCore {
     /// Copy the current photo to the OS clipboard (`Ctrl+C` / Edit ▸ Copy, task #27).
     ///
@@ -125,9 +127,15 @@ impl AppCore {
         };
         // The file may still be being read (tasks 98.6, #312). Copying now would hand the user a
         // table with rows missing, so it's done when they're there.
-        if !self.details_are_read(item, DetailsCopy::Details) {
-            return;
-        }
+        self.ask_for_copy(item, DetailsCopy::Details);
+    }
+
+    /// Copy the details of `item` as they're known. `gone`: nobody can look at its file any more, so they're from before.
+    pub(super) fn copy_known_details(&mut self, item: usize, gone: bool) {
+        let toast = match gone {
+            true => "Copied details. The file can't be read now",
+            false => "Copied details",
+        };
         // A library's photo often has no name.
         let name = file_name_of(self.source.name(item)).to_string();
         if self.item_is_audio(item) {
@@ -136,7 +144,7 @@ impl AppCore {
             self.effects.push(contract::CoreEffect::WriteClipboard(
                 contract::ClipboardPayload::Text {
                     text: format!("{name}\n{details}"),
-                    toast: Some("Copied details".to_string()),
+                    toast: Some(toast.to_string()),
                 },
             ));
             return;
@@ -213,29 +221,25 @@ impl AppCore {
                 }
             }
         }
+        let details = self.exif_cache.get(&item);
+        let unread = details.is_some_and(|d| d.probe_state == ProbeState::Failed);
         // Only the filename line means there was nothing worth copying.
         if lines.len() == nothing_yet {
-            self.show_toast("No EXIF data");
+            self.show_toast(if unread { UNREADABLE } else { "No EXIF data" });
             return;
         }
+        // Whoever reads this later has to know that there may be more.
+        lines.extend(details.and_then(super::meta::missing).map(str::to_string));
+        let toast = match unread {
+            true => "Copied what's known. The file can't be read",
+            false => toast,
+        };
         self.effects.push(contract::CoreEffect::WriteClipboard(
             contract::ClipboardPayload::Text {
                 text: lines.join("\n"),
-                toast: Some("Copied details".to_string()),
+                toast: Some(toast.to_string()),
             },
         ));
-    }
-
-    /// Whether the details of `item` are there to be copied. If they're still being read, `copy` happens by itself later.
-    fn details_are_read(&mut self, item: usize, copy: DetailsCopy) -> bool {
-        self.ensure_exif_cached(item);
-        let loading = |d: &crate::app_core::ItemDetails| d.probe_state == ProbeState::Loading;
-        let probe = self.details_probe.as_mut().filter(|p| p.item == item);
-        match probe.filter(|_| self.exif_cache.get(&item).is_some_and(loading)) {
-            Some(probe) => probe.copy_when_done = Some(copy),
-            None => return true,
-        }
-        false
     }
 
     /// Whether an AI tool made this image, or a word on why nobody can say.
@@ -246,7 +250,7 @@ impl AppCore {
         }
         let unread = details.is_some_and(|d| d.probe_state == ProbeState::Failed);
         self.show_toast(match unread {
-            true => "Can't read this file",
+            true => UNREADABLE,
             false => "No generation metadata",
         });
         false
@@ -263,7 +267,11 @@ impl AppCore {
             self.show_toast("Nothing to copy");
             return;
         };
-        if !self.details_are_read(item, DetailsCopy::Prompt) || !self.is_generated(item) {
+        self.ask_for_copy(item, DetailsCopy::Prompt);
+    }
+
+    pub(super) fn copy_known_prompt(&mut self, item: usize) {
+        if !self.is_generated(item) {
             return;
         }
         let Some(gen) = self.exif_cache.get(&item).and_then(|d| d.gen.as_ref()) else {
@@ -308,20 +316,17 @@ impl AppCore {
             self.show_toast("Nothing to copy");
             return;
         };
-        if !self.details_are_read(item, DetailsCopy::GenerationData) || !self.is_generated(item) {
-            return;
-        }
-        if self.source.remote() {
-            // Its file is in RAM, or gone again.
-            let bytes = self.source.shared_bytes(item);
-            let recipe = bytes.map(|b| crate::media_details::recipe(&b));
-            return self.copy_recipe(item, recipe.ok().flatten());
-        }
-        self.read_details_again(item, DetailsCopy::GenerationData);
+        self.ask_for_copy(item, DetailsCopy::GenerationData);
     }
 
     /// The raw generation data that was read for a copy.
     pub(super) fn copy_recipe(&mut self, item: usize, recipe: Option<String>) {
+        if !self.is_generated(item) {
+            return;
+        }
+        // A photo library's file is in RAM, or gone again. The others have been read on a worker.
+        let held = self.source.remote().then(|| self.source.shared_bytes(item));
+        let recipe = recipe.or_else(|| crate::media_details::recipe(&held?.ok()?));
         match recipe {
             Some(text) => self.effects.push(contract::CoreEffect::WriteClipboard(
                 contract::ClipboardPayload::Text {
@@ -329,8 +334,7 @@ impl AppCore {
                     toast: Some("Copied generation data".to_string()),
                 },
             )),
-            None if self.is_generated(item) => self.show_toast("Can't read this file"),
-            None => {}
+            None => self.show_toast(UNREADABLE),
         }
     }
 }

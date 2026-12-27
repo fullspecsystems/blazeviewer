@@ -143,14 +143,15 @@ pub(super) fn clipboard_text_effects(core: &AppCore) -> Vec<(String, Option<Stri
         .collect()
 }
 
-/// Wait for the Details that a worker is reading.
+/// Wait for the Details that a worker is reading, and for a copy of them.
 pub(super) fn wait_for_details(core: &mut AppCore) {
     let end = std::time::Instant::now() + Duration::from_secs(10);
-    while core.details_probe.is_some() && std::time::Instant::now() < end {
+    let waits = |c: &AppCore| c.details_probe.is_some() || c.details_desk.copy.is_some();
+    while waits(core) && std::time::Instant::now() < end {
         core.poll_details_probe();
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(core.details_probe.is_none(), "no answer");
+    assert!(!waits(core), "no answer");
 }
 
 /// Seed the Details cache for `item` with a catalog, as a probe would.
@@ -173,6 +174,7 @@ pub(super) fn seed_details(
             dovi: None,
             gen: None,
             track: None,
+            ..Default::default()
         },
     );
 }

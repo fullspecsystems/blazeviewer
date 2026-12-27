@@ -193,9 +193,19 @@ impl AppCore {
             }
         };
         let question = prompt_override.clone();
-        let prompt = prompt_override.or_else(|| self.default_describe_prompt(item));
-        let settings = (prompt.is_none()).then(|| self.settings.clone());
         let frame = self.frame_target(item);
+        // A photo's file is read for its pixels anyway, so the worker takes what it says from the same read. Then both
+        // are about the same file, too.
+        let still = matches!(frame, crate::frame_capture::FrameSource::Still)
+            && crate::media_details::is_photo(self.source.as_ref(), item)
+            && !self.source.remote()
+            && !self.item_is_model(item);
+        let prompt = match prompt_override {
+            None if still => None,
+            None => self.default_describe_prompt(item),
+            asked => asked,
+        };
+        let settings = (prompt.is_none()).then(|| self.settings.clone());
         let gen = self.describe_gen;
         // Bake the in-RAM rotation override: the model should see the pixels upright.
         let rot = self.capture_rotation(item, &frame);
@@ -206,18 +216,24 @@ impl AppCore {
         let clock = perf_on().then(Instant::now);
         std::thread::spawn(move || {
             let (describer, cancel) = (describer.as_ref(), &worker_cancel);
-            let prompt = prompt.unwrap_or_else(|| {
-                let found = crate::media_details::read_photo(source.as_ref(), at, cancel);
-                let (name, facts) = (source.name(at), &found.details.fields);
-                file_prompt(name, facts, &settings.unwrap_or_default())
-            });
+            let ask = |facts: Option<&crate::app_core::ItemDetails>| {
+                prompt.unwrap_or_else(|| {
+                    let facts = facts.map_or(&[][..], |d| &d.fields);
+                    file_prompt(source.name(at), facts, &settings.unwrap_or_default())
+                })
+            };
             let answer = match coming {
                 Some(picture) => {
+                    let prompt = ask(None);
                     crate::describe::describe_arrival(&picture, rot, &prompt, describer, cancel)
                 }
                 None => {
                     let deck = source.as_ref();
-                    crate::describe::describe_job(deck, at, &frame, rot, &prompt, describer, cancel)
+                    let prompt = |img: &blaze_decode::DecodedImage| {
+                        let facts = img.facts.as_ref();
+                        ask(facts.and_then(|f| f.downcast_ref()))
+                    };
+                    crate::describe::describe_job(deck, at, &frame, rot, prompt, describer, cancel)
                 }
             };
             // Times only: what's in the photo is nobody's business.
