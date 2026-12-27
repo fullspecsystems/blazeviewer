@@ -69,6 +69,8 @@ an `AppCore` method.
 | Export mode's live preview (identity, the `Y` flick's spring, the preview worker) | `export_preview.rs` |
 | "which frame?" for Copy / OCR / Describe / Export of a video or animation | `frame_capture.rs` |
 | metadata / EXIF / details | `meta.rs`, `media_details.rs` |
+| what may be looked at besides the file itself (covers, subtitles, cue sheets, a Live Photo's movie) | `ItemSource::beside` in `blaze-source`. Ask it first, and never go by the path's parent (ADR-025) |
+| whether a photo has a movie beside it, asked without holding up the window | `live_movies.rs` |
 | whether a file is still the one that was read | `blaze-source/src/revision.rs`, for reading. `file_stamp.rs`, before writing, moving or deleting |
 | timing, metrics, perf episodes | `timing.rs`, `metrics.rs`, `perf.rs` |
 | secrets | `secret.rs` |

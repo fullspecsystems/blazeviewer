@@ -1929,6 +1929,13 @@ impl AppCoreHandle {
             .unwrap_or_default()
     }
 
+    /// Whether that file is on another drive or a share, which may take its time to answer, or never do.
+    fn current_photo_is_elsewhere(&self) -> bool {
+        use blaze_app_core::readers::Place;
+        let item = self.core.displayed_item;
+        item.is_some_and(|i| Place::of_item(&self.core.source, i) != Place::Here)
+    }
+
     /// Show a HUD toast — the host's feedback line after it executes a platform op
     /// (clipboard written, etc.), mirroring the winit shell's post-write toasts.
     fn toast(&mut self, msg: &str) {
@@ -7013,6 +7020,7 @@ mod ffi {
         fn toast(&mut self, msg: &str);
         fn album_title(&self) -> String;
         fn current_photo_path(&self) -> String;
+        fn current_photo_is_elsewhere(&self) -> bool;
 
         // The WriteClipboard payload accessors (marker effect + pull — see the field doc).
         // clipboard_text_toast BEFORE take_clipboard_text (the take consumes both).
@@ -8724,8 +8732,15 @@ mod tests {
         let h = test_handle(800, 600, 1.0);
         assert_eq!(h.current_photo_path(), "", "empty deck → no proxy icon");
 
-        let (h, file) = handle_with_photo("proxy");
+        assert!(!h.current_photo_is_elsewhere());
+
+        let (mut h, file) = handle_with_photo("proxy");
         assert_eq!(h.current_photo_path(), file.to_string_lossy());
+        assert!(!h.current_photo_is_elsewhere(), "this Mac's own disk");
+        // AppKit mustn't be sent to a share on the app's own thread.
+        let there = PathBuf::from("/Volumes/Blaze Test Share/a.jpg");
+        h.core.source = std::sync::Arc::new(blaze_source::FsSource::new(vec![there]));
+        assert!(h.current_photo_is_elsewhere());
         std::fs::remove_dir_all(file.parent().unwrap()).ok();
     }
 

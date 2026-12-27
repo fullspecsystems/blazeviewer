@@ -4,7 +4,7 @@
 //! belongs to the old one. So whoever reads a file for later keeps its [`Revision`], taken from the open file before the
 //! first byte, and asks the disk again before using it. A change after that moment is always noticed.
 
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
 use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -14,9 +14,8 @@ use std::time::{Duration, SystemTime};
 pub struct Revision {
     len: u64,
     modified: Option<SystemTime>,
-    /// When anything about the file was changed, its modified time included. Unlike that one, no program can set it, so
-    /// it gives away those that put the old time back. Windows only tells when it was made, which gives away a copy that
-    /// took its place, but not one that was written into it.
+    /// When anything about the file was changed, its modified time included. Programs that put the old time back mostly
+    /// leave this one alone. Some disks and shares don't have it, and then it's always the same.
     touched: (i64, i64),
     /// The file had been left alone for a while. Some disks and shares only count whole seconds, or every other one, so
     /// a file that was written just now can be written again without looking any different.
@@ -28,26 +27,34 @@ const COARSEST: Duration = Duration::from_secs(2);
 
 impl Revision {
     /// Of a file that's open. Take it before reading.
-    pub fn of(file: &Metadata) -> Self {
-        Self::seen(file, SystemTime::now())
+    pub fn of(file: &File) -> io::Result<Self> {
+        let seen = file.metadata()?;
+        Ok(Self::seen(
+            &seen,
+            touched(&seen, Some(file)),
+            SystemTime::now(),
+        ))
     }
 
     /// Asks the disk, so only on a worker.
     pub fn at(path: &Path) -> io::Result<Self> {
-        std::fs::metadata(path).map(|m| Self::of(&m))
+        // Windows only says it all about an open file. Nothing in it is read for that.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const READ_ATTRIBUTES: u32 = 0x80;
+            const A_FOLDER_TOO: u32 = 0x0200_0000;
+            let mut how = File::options();
+            how.access_mode(READ_ATTRIBUTES).custom_flags(A_FOLDER_TOO);
+            if let Ok(file) = how.open(path) {
+                return Self::of(&file);
+            }
+        }
+        let seen = std::fs::metadata(path)?;
+        Ok(Self::seen(&seen, touched(&seen, None), SystemTime::now()))
     }
 
-    fn seen(file: &Metadata, now: SystemTime) -> Self {
-        #[cfg(unix)]
-        let touched = {
-            use std::os::unix::fs::MetadataExt;
-            (file.ctime(), file.ctime_nsec())
-        };
-        #[cfg(windows)]
-        let touched = {
-            use std::os::windows::fs::MetadataExt;
-            (file.creation_time() as i64, 0)
-        };
+    fn seen(file: &Metadata, touched: (i64, i64), now: SystemTime) -> Self {
         let modified = file.modified().ok();
         // One from the future was written by a computer with another clock.
         let age = modified.and_then(|m| now.duration_since(m).ok());
@@ -87,10 +94,50 @@ impl Revision {
     }
 }
 
+#[cfg(unix)]
+fn touched(file: &Metadata, _open: Option<&File>) -> (i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (file.ctime(), file.ctime_nsec())
+}
+
+/// When it was made, and when anything about it was last changed. The first alone isn't enough: a file that takes the
+/// place of another within 15 seconds gets that one's.
+#[cfg(windows)]
+fn touched(file: &Metadata, open: Option<&File>) -> (i64, i64) {
+    use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileBasicInfo {
+        created: i64,
+        accessed: i64,
+        written: i64,
+        changed: i64,
+        attributes: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandleEx(
+            file: *mut std::ffi::c_void,
+            class: i32,
+            info: *mut FileBasicInfo,
+            size: u32,
+        ) -> i32;
+    }
+    let mut info = FileBasicInfo::default();
+    let changed = open.filter(|file| {
+        let size = std::mem::size_of::<FileBasicInfo>() as u32;
+        // SAFETY: the file is open, and class 0 fills in a `FILE_BASIC_INFO` of this size.
+        unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), 0, &mut info, size) != 0 }
+    });
+    (
+        file.creation_time() as i64,
+        changed.map_or(0, |_| info.changed),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::File;
 
     struct Gone(std::path::PathBuf);
 
@@ -136,7 +183,6 @@ mod tests {
     }
 
     /// `exiftool -P` and a copy that keeps the date do that.
-    #[cfg(unix)]
     #[test]
     fn nor_one_that_got_the_old_date_back() {
         let (_file, path) = file(b"one");
@@ -147,6 +193,29 @@ mod tests {
         file.set_modified(before.modified.unwrap()).unwrap();
         let now = Revision::at(&path).unwrap();
         assert!(!before.holds(&now) && before.is_another(&now));
+    }
+
+    /// Most programs write another file and let it take the place of the old one.
+    #[test]
+    fn nor_one_that_took_its_place_with_the_old_date() {
+        let ((_file, path), (_other, new)) = (file(b"one"), file(b"two"));
+        let before = Revision::at(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let other = File::options().write(true).open(&new).unwrap();
+        other.set_modified(before.modified.unwrap()).unwrap();
+        drop(other);
+        std::fs::rename(&new, &path).unwrap();
+        let now = Revision::at(&path).unwrap();
+        assert!(before.size() == now.size() && before.modified == now.modified);
+        assert!(!before.holds(&now) && before.is_another(&now));
+    }
+
+    /// Whoever has the file open and whoever asks by its path get the same answer.
+    #[test]
+    fn an_open_file_says_the_same() {
+        let (_file, path) = file(b"one");
+        let open = Revision::of(&File::open(&path).unwrap()).unwrap();
+        assert!(open.holds(&Revision::at(&path).unwrap()));
     }
 
     /// On a disk that counts whole seconds, a second write right after the first can't be seen.

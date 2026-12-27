@@ -4,7 +4,7 @@
 //! This runs on a decode worker and always comes back with something to show. How much may be read
 //! from the file is up to the [`ReadAt`] it's given.
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,7 +41,7 @@ pub fn of_file(
         let image = card(stem(song.name()), fit);
         return Ok(DecodedImage { codec, ..image });
     };
-    let one = still(file.as_mut(), song.path(), song.name(), codec, fit);
+    let one = still(file.as_mut(), song.folder(), song.name(), codec, fit);
     was_cancelled(&one.stopped)?;
     Ok(one.image)
 }
@@ -78,7 +78,7 @@ fn for_window(
     let (mut tags, mut size) = (Tags::default(), 0);
     if let Ok(mut file) = song.open(Budget::COVER_AND_TAGS, Some(cancel)) {
         size = file.len();
-        let (cover, found, stopped) = cover_of(file.as_mut(), song.path(), fit);
+        let (cover, found, stopped) = cover_of(file.as_mut(), song.folder(), fit);
         was_cancelled(&stopped)?;
         if let Some(cover) = cover {
             return Ok(DecodedImage { codec, ..cover });
@@ -116,7 +116,7 @@ pub fn for_a_look(
 ) -> Option<(Option<DecodedImage>, blaze_decode::SongCard, AudioFacts)> {
     let mut file = song.open(Budget::COVER_AND_TAGS, Some(cancel)).ok()?;
     let size = file.len();
-    let (cover, tags, _) = cover_of(file.as_mut(), song.path(), Some(fit));
+    let (cover, tags, _) = cover_of(file.as_mut(), song.folder(), Some(fit));
     let facts = track_details::facts(song, codec, Some(cancel))?;
     let card = track_details::card(&tags, song.name(), size, &facts);
     (!cancel.load(Ordering::Relaxed)).then_some((cover, card, facts))
@@ -149,16 +149,16 @@ fn was_cancelled(stopped: &Option<Refused>) -> Result<(), DecodeError> {
     }
 }
 
-/// The picture of the file `name`. `path` is where it is, if that's on a disk, and `codec` is what
-/// the info line says about it.
+/// The picture of the file `name`. `folder` is where a cover may be besides the file itself, and `codec` is
+/// what the info line says about it.
 pub fn still(
     src: &mut dyn ReadAt,
-    path: Option<&Path>,
+    folder: Option<&Path>,
     name: &str,
     codec: &'static str,
     fit: Option<FitBox>,
 ) -> Still {
-    let (cover, tags, stopped) = cover_of(src, path, fit);
+    let (cover, tags, stopped) = cover_of(src, folder, fit);
     let title = || tags.get(Field::Title).next().unwrap_or(stem(name));
     let image = cover.unwrap_or_else(|| card(title(), fit));
     Still {
@@ -170,7 +170,7 @@ pub fn still(
 /// Its cover, its folder's, or a podcast's first picture, and its tags.
 fn cover_of(
     src: &mut dyn ReadAt,
-    path: Option<&Path>,
+    folder: Option<&Path>,
     fit: Option<FitBox>,
 ) -> (Option<DecodedImage>, Tags, Option<Refused>) {
     let mut tags = blaze_tags::tags(src);
@@ -184,7 +184,7 @@ fn cover_of(
         Err(_) => None,
     };
     let image = load(tags.cover());
-    let image = image.or_else(|| beside(path?.parent()?, fit));
+    let image = image.or_else(|| in_folder(folder?, fit));
     let image = image.or_else(|| load(tags.chapters.iter().find_map(|c| c.picture.as_ref())));
     (image, tags, stopped)
 }
@@ -270,24 +270,47 @@ fn settled([folder, around]: [Option<SystemTime>; 2], now: SystemTime) -> bool {
     folder.is_some_and(old) && around.is_none_or(old)
 }
 
+/// What was asked about: a folder, and when it and the one around it had last changed.
+type Asked = (PathBuf, [Option<SystemTime>; 2]);
+/// Whoever asks first looks, and the others wait for that.
+type Art = Arc<OnceLock<Option<PathBuf>>>;
+
 /// The cover in a folder. All the songs of an album ask for the same one, so the last answer is kept
 /// until something is added to the folder or the one around it, or taken out.
+///
+/// Nobody looks at a disk while holding the lock that everyone needs: on a share that has stopped answering
+/// that took every decode thread, whatever drive its song was on (task #315).
 fn folder_art(folder: &Path) -> Option<PathBuf> {
-    type Asked = (PathBuf, [Option<SystemTime>; 2]);
-    static LAST: Mutex<Option<(Asked, Option<PathBuf>)>> = Mutex::new(None);
+    folder_art_by(folder, look)
+}
+
+fn folder_art_by(folder: &Path, look: impl Fn(&Path) -> Option<PathBuf>) -> Option<PathBuf> {
+    static LAST: Mutex<Option<(Asked, Art)>> = Mutex::new(None);
     let changed = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified()).ok();
-    let asked = (
-        folder.to_path_buf(),
-        [changed(folder), folder.parent().and_then(changed)],
-    );
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, art)) = last.as_ref().filter(|(before, _)| *before == asked) {
-        return art.clone();
-    }
-    let keep = settled(asked.1, SystemTime::now());
-    let art = look(folder);
-    *last = keep.then(|| (asked, art.clone()));
-    art
+    let around = album_around(folder).and_then(changed);
+    let asked = (folder.to_path_buf(), [changed(folder), around]);
+    let art = {
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        match last.as_ref().filter(|(before, _)| *before == asked) {
+            Some((_, art)) => Arc::clone(art),
+            None => {
+                let art = Art::default();
+                if settled(asked.1, SystemTime::now()) {
+                    *last = Some((asked, Arc::clone(&art)));
+                }
+                art
+            }
+        }
+    };
+    art.get_or_init(|| look(folder)).clone()
+}
+
+/// The folder of the whole album, when this one is only a disc of it.
+fn album_around(folder: &Path) -> Option<&Path> {
+    folder.parent().filter(|_| {
+        let name = folder.file_name().and_then(|n| n.to_str());
+        name.is_some_and(is_disc)
+    })
 }
 
 fn look(folder: &Path) -> Option<PathBuf> {
@@ -299,14 +322,10 @@ fn look(folder: &Path) -> Option<PathBuf> {
             .min_by_key(|(rank, f)| (*rank, f.file_name()))
             .map(|(_, f)| f.path())
     };
-    let up = || {
-        let name = folder.file_name()?.to_str()?;
-        best(folder.parent().filter(|_| is_disc(name))?)
-    };
-    best(folder).or_else(up)
+    best(folder).or_else(|| best(album_around(folder)?))
 }
 
-fn beside(folder: &Path, fit: Option<FitBox>) -> Option<DecodedImage> {
+fn in_folder(folder: &Path, fit: Option<FitBox>) -> Option<DecodedImage> {
     let art = folder_art(folder)?;
     let len = std::fs::metadata(&art).ok()?.len();
     let bytes = (len <= MAX_COVER).then(|| std::fs::read(&art).ok())??;
@@ -362,7 +381,8 @@ mod tests {
     }
 
     fn shown(bytes: &[u8], path: Option<&Path>) -> DecodedImage {
-        still(&mut &bytes[..], path, "Album/My Song.mp3", "MP3", FIT).image
+        let folder = path.and_then(Path::parent);
+        still(&mut &bytes[..], folder, "Album/My Song.mp3", "MP3", FIT).image
     }
 
     #[test]
@@ -419,6 +439,81 @@ mod tests {
         std::fs::write(&cover, png(50)).unwrap();
         dir.set_modified(time).unwrap();
         assert_eq!(folder_art(folder.path()), Some(cover));
+    }
+
+    /// Every song without a cover of its own asks for its folder's. One folder on a share that had stopped answering
+    /// kept all of them waiting, on whatever drive they were.
+    #[test]
+    fn a_folder_that_never_answers_keeps_no_other_waiting() {
+        use std::sync::mpsc::channel;
+        let [dead, here] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        for folder in [&dead, &here] {
+            long_ago(folder.path());
+        }
+        let ((began, begun), (go, gate)) = (channel(), channel::<()>());
+        let gate = Mutex::new(gate);
+        std::thread::scope(|s| {
+            let stuck = s.spawn(|| {
+                folder_art_by(dead.path(), |_| {
+                    began.send(()).unwrap();
+                    let _ = gate.lock().unwrap().recv();
+                    None
+                })
+            });
+            begun.recv().unwrap();
+            let (told, answer) = channel();
+            let folder = here.path();
+            let next = s.spawn(move || {
+                let cover = folder.join("cover.jpg");
+                told.send(folder_art_by(folder, |_| Some(cover.clone())))
+            });
+            let answer = answer.recv_timeout(Duration::from_secs(5));
+            drop(go); // the share is back, or the test would never end
+            assert!(matches!(answer, Ok(Some(_))), "{answer:?}");
+            assert_eq!(stuck.join().unwrap(), None);
+            next.join().unwrap().unwrap();
+        });
+    }
+
+    /// Eight songs of an album come up at once, and one look at their folder is enough for them.
+    #[cfg(unix)]
+    #[test]
+    fn songs_of_an_album_share_one_look() {
+        let folder = tempfile::tempdir().unwrap();
+        long_ago(folder.path());
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let ready = std::sync::Barrier::new(8);
+        // Another test can take the one place there is for the last answer.
+        for _ in 0..20 {
+            looks.store(0, Ordering::SeqCst);
+            std::fs::File::open(folder.path())
+                .and_then(|f| f.set_modified(SystemTime::now() - Duration::from_secs(999)))
+                .unwrap();
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        ready.wait();
+                        folder_art_by(folder.path(), |_| {
+                            looks.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(Duration::from_millis(20));
+                            None
+                        })
+                    });
+                }
+            });
+            if looks.load(Ordering::SeqCst) == 1 {
+                return;
+            }
+        }
+        panic!("{looks:?} looks for 8 songs");
+    }
+
+    /// Its time says when something was added, and only an old one is certain.
+    fn long_ago(_folder: &Path) {
+        #[cfg(unix)]
+        std::fs::File::open(_folder)
+            .and_then(|f| f.set_modified(SystemTime::now() - Duration::from_secs(60)))
+            .unwrap();
     }
 
     #[test]

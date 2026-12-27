@@ -1192,7 +1192,7 @@ impl App {
             full_requested_at: HashMap::new(),
             preview_watchdog: None,
             fullscreen_toggled_at: None,
-            live_motion_cache: HashMap::new(),
+            live_motion_cache: Default::default(),
             metrics,
             // Latency timers for "feeling fast" (open→first, open→cached, resize); gated by
             // PB_PERF, live to stderr. Mirrors `AppCore::headless`.

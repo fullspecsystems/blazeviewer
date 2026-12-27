@@ -386,6 +386,43 @@ stayed a resident *preview* past ~0.5 s gets its full requested even if `held_na
 blaze never lingers that long, so the hot path is untouched). "Converge to full or self-correct" is the
 enforceable form of this ADR; the bug is impossible by construction rather than chased per-race.
 
+### ADR-025 — Reading an item, looking beside it and knowing which version it is are three questions
+*Decided 2026-12-27 (Rowan, after a review by Rafael). Tasks #316, #317 and #318.*
+
+Blaze finds what belongs to a file by looking around it: a cover in a song's folder and in the album's, subtitles, a cue
+sheet, a Live Photo's movie, what an OpenSCAD design includes. That's what people want when they open a file or a
+folder. Whoever only means one file, such as another program that hands over a single result, had no way to say so. A
+source that offered no neighbours still had its folder listed for a cover, and one that hid the item's path to prevent that
+made the player read the whole file.
+
+**Decision.** `ItemSource` answers separately:
+
+| Question | Who answers |
+|---|---|
+| Where can the item be read? | `path`, `media_path`, `bytes` and its relatives |
+| Which folder may be looked at for it? | `beside`. `None` unless the source says otherwise, so a new source or a wrapper that forgets about it allows nothing |
+| What's offered from there? | `sibling_names` and `sibling_bytes`. A source can offer a few files of its choice this way, without a folder |
+| How far away is it? | `Place`, `in_ram`, `random_access`, `remote`. They say how to schedule a read, never whether it's allowed |
+| Which version is it? | `Revision`, taken from the open file before its first byte |
+| Is an answer still wanted? | the generation of the deck or the request |
+
+- **Nothing changes for opening files and folders.** `FsSource` allows the item's own folder.
+- **Commands look for themselves.** Delete, Quick Sort and undo find the other half of a Live Photo because a person asked for
+  something to happen to the photo. They compare what's inside both files first.
+- **The app's own thread never asks another drive.** A few threads do (`readers.rs`), no lock that others need is held meanwhile,
+  and one that's stuck counts until it's back.
+- **`Revision` says that a file isn't the one that was read. It doesn't say which one it is.** Two copies differ in it, and a renamed
+  file does, too. Names that last beyond a session are for whoever keeps something for that long, which Blaze doesn't.
+
+**Not a guarantee yet.** Everything that plays opens the file by its name again: AVPlayer, Media Foundation, FFmpeg, the
+sound of a Live Photo, the waveform, a transcript and each subtitle track. Each can get a later version than the picture did
+(#318). A QuickTime film can also refer to other files on the same computer, and AVFoundation follows that by default.
+Both have to be settled before anyone is promised that one exact file is opened and nothing else (#321).
+
+**Considered and left out.** An access policy that's passed along everywhere, with kinds of permissions: one method covers all
+that Blaze has today. Hiding the path: see above. A byte-range interface for all sources: worth it once a source without
+a path needs to play something long.
+
 ---
 
 ## Owner decisions (resolved 2026-06-26)

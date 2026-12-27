@@ -1268,7 +1268,7 @@ final class CoreModel {
     /// title and proxy icon (no persisted viewing trace — privacy #2 holds).
     private func folderLabel(for path: String) -> String {
         guard !path.isEmpty else { return "" }
-        return URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent
+        return ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
     }
 
     /// `^(.*) \((\d+)/(\d+)\)$` — matches the `engine::title_for` format, capturing the name,
@@ -4425,8 +4425,28 @@ final class CoreModel {
         let want = speedModeFullscreen ? "" : core.current_photo_path().toString()
         guard want != proxyIconPath else { return }
         proxyIconPath = want
-        hostWindow?.representedURL = want.isEmpty ? nil : URL(fileURLWithPath: want)
+        // AppKit asks the disk about the file right here, on the app's own thread. For one on a share that's a
+        // trip for every photo, and a share that has stopped answering held the window (task #317). So there the
+        // icon comes when somebody stays, and after somebody else has got an answer.
+        guard !want.isEmpty, core.current_photo_is_elsewhere() else {
+            hostWindow?.representedURL = want.isEmpty ? nil : .media(want)
+            return
+        }
+        hostWindow?.representedURL = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.proxyIconPath == want else { return }
+            Self.farAway.async {
+                guard (try? URL.media(want).checkResourceIsReachable()) == true else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.proxyIconPath == want else { return }
+                    self.hostWindow?.representedURL = .media(want)
+                }
+            }
+        }
     }
+
+    /// One at a time, so that a dead share takes no more than one thread.
+    private static let farAway = DispatchQueue(label: "app.blazeviewer.far-away", qos: .utility)
 
     /// The Live Photo's audio player (its companion .mov's audio track). The core decides
     /// when/where; this is just the retained platform handle (the winit shell's ObjC twin).
@@ -4462,7 +4482,7 @@ final class CoreModel {
 
     private func startLiveAudio(path: String, atSecs: Double) {
         liveAudio?.stop()
-        liveAudio = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+        liveAudio = try? AVAudioPlayer(contentsOf: .media(path))
         liveAudio?.currentTime = max(0, atSecs)
         liveAudio?.play()
     }
@@ -4479,7 +4499,7 @@ final class CoreModel {
         }
         resetVideoControls() // start the new clip's scrubber at 0, not the last clip's spot
         nativeVideo = NativeVideoPlayer(
-            url: URL(fileURLWithPath: path), muted: muted, sessionId: sessionId,
+            url: .media(path), muted: muted, sessionId: sessionId,
             scaleMode: core.menu_state().scale, canvas: canvas, model: self, startSecs: startSecs)
     }
 

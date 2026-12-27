@@ -258,10 +258,7 @@ pub fn discover(source: &dyn blaze_source::ItemSource, i: usize) -> Vec<SidecarM
         Dir(std::path::PathBuf),
         Archive(std::path::PathBuf),
     }
-    let home = match (
-        disc.or_else(|| source.path(i).and_then(|p| p.parent())),
-        source.container(),
-    ) {
+    let home = match (source.beside(i), source.container()) {
         (Some(dir), _) => Home::Dir(dir.to_path_buf()),
         (None, Some(archive)) => Home::Archive(archive.to_path_buf()),
         (None, None) => return Vec::new(),

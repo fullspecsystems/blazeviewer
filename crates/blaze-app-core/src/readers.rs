@@ -272,6 +272,23 @@ impl Readers {
         self.start(Waiting { place, off, job })
     }
 
+    /// Ask something small and wait for the answer, but no longer than `most`. `None`: it hasn't come.
+    pub fn answer_within<T: Send + 'static>(
+        &self,
+        place: Place,
+        most: std::time::Duration,
+        ask: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (tell, answer) = std::sync::mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        self.run(place, Arc::clone(&off), move || {
+            let _ = tell.send(ask());
+        });
+        let answer = answer.recv_timeout(most).ok();
+        off.store(true, Ordering::Relaxed);
+        answer
+    }
+
     /// `false`: the system has no thread to give.
     fn start(&self, first: Waiting) -> bool {
         let (readers, place) = (self.clone(), first.place.clone());
@@ -311,6 +328,20 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::time::Duration;
+
+    #[test]
+    fn a_small_question_isnt_waited_for_forever() {
+        let (readers, dead) = (Readers::default(), drive("/Volumes/dead"));
+        let ask = |ask: Box<dyn FnOnce() -> u8 + Send>, most| {
+            readers.answer_within(dead.clone(), Duration::from_millis(most), ask)
+        };
+        assert_eq!(ask(Box::new(|| 7), 5_000), Some(7));
+        let (go, gate) = channel::<()>();
+        let stuck = Box::new(move || gate.recv().map_or(1, |()| 2));
+        assert_eq!(ask(stuck, 20), None);
+        assert_eq!(readers.threads(), 1, "it counts until it's back");
+        drop(go);
+    }
 
     fn drive(name: &str) -> Place {
         Place::Drive(Path::new(name).into())

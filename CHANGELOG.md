@@ -95,6 +95,10 @@ with any pre-release suffix carried only by the tag.
   seconds Blaze tells you that nothing was copied.
 - **A drive that has stopped answering no longer holds up photos on the others.** Open a folder on another drive, and
   its photos load right away. Quitting doesn't wait for the drive either.
+- **A drive that has stopped answering no longer freezes the window** (Mac). Going to the next photo did that, even when it
+  was loaded already. The Open dialog comes up in your Pictures folder then. On a network drive that works, each step
+  also has a few less trips to wait for.
+- On Windows, Blaze also notices a photo that another program has changed without changing its date.
 - Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - The numbers beside the folders in the Folders panel keep up while Blaze is still finding photos. They could stay at
   the first number it found, or show photos that are gone.

@@ -710,7 +710,7 @@ pub struct AppCore {
     pub preview_watchdog: Option<PreviewWatchdog>,
     /// Live Photo pairing, memoized per item: `Some(path)` = companion motion `.mov`, `None`
     /// = not a Live Photo. Filled lazily only when settled on a photo; RAM-only (privacy #2).
-    pub live_motion_cache: HashMap<usize, Option<PathBuf>>,
+    pub live_motion_cache: crate::live_movies::LiveMovies,
 
     /// Per-stage timing (decode/upload/render); disabled unless `--metrics` is passed.
     pub metrics: StageTimes,

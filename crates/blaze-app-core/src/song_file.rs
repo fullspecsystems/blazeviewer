@@ -29,6 +29,11 @@ impl<'a> SongFile<'a> {
         self.source.path(self.item)
     }
 
+    /// The folder a cover may be taken from.
+    pub fn folder(&self) -> Option<&'a Path> {
+        self.source.beside(self.item)
+    }
+
     pub fn name(&self) -> &'a str {
         self.source.name(self.item)
     }

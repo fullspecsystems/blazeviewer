@@ -3467,8 +3467,8 @@
         "id": 311,
         "title": "An unchanged folder tree costs nothing per tick",
         "description": "From Rafael's review (#309, core.md section 2). With Folders open the core builds every row on each tick, only to find folders that still have to be read: 3.5 ms at p95 with 50,000 child folders, before anything is drawn.",
-        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried. Rafael's recheck: keep it, but the layout test passed even when all rows were laid out. The test now counts every row it's asked for, and fails with an eager layout. The Mac's list also never scrolled to the folder on screen when that folder's row came after its path, as it does every time Folders is opened (older than this task): fixed here. Codex's review (2026-12-27): the list could still scroll to the folder before when the panel came up a tick too early, fixed.",
-        "status": "review",
+        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried. Rafael's recheck: keep it, but the layout test passed even when all rows were laid out. The test now counts every row it's asked for, and fails with an eager layout. The Mac's list also never scrolled to the folder on screen when that folder's row came after its path, as it does every time Folders is opened (older than this task): fixed here. Codex's review (2026-12-27): the list could still scroll to the folder before when the panel came up a tick too early, fixed. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           309
@@ -3480,8 +3480,8 @@
         "id": 312,
         "title": "Details never reads a whole file while somebody waits for the next key",
         "description": "From Rafael's review (#309, core.md section 3). ensure_exif_cached can read all of an image through shared_bytes on the thread that called it, which is the UI's.",
-        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing. Rafael's recheck held it for four findings. Fixed 2026-12-26: facts carry the version of their file and are looked at again before a copy and at each visit, two threads for one place and four in all with one left for the computer's own disk, Details and Copy say when a file couldn't be read, and limits in bytes. Reviewed by Codex in four rounds on 2026-12-27, since Rafael was busy: picture and facts could still be from two versions of a file when an answer came late or the full size was read later, a film's tracks could be replaced while it played, and a copy could give up during the reload. Fixed with tests.",
-        "status": "review",
+        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing. Rafael's recheck held it for four findings. Fixed 2026-12-26: facts carry the version of their file and are looked at again before a copy and at each visit, two threads for one place and four in all with one left for the computer's own disk, Details and Copy say when a file couldn't be read, and limits in bytes. Reviewed by Codex in four rounds on 2026-12-27, since Rafael was busy: picture and facts could still be from two versions of a file when an answer came late or the full size was read later, a film's tracks could be replaced while it played, and a copy could give up during the reload. Fixed with tests. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           309
@@ -3493,8 +3493,8 @@
         "id": 313,
         "title": "Only a few folders are read at once",
         "description": "From Rafael's review (#309, core.md section 1). The folder tree starts a thread for every open folder that hasn't been read, with no limit. On a share that doesn't answer, each of them is stuck until the system gives up.",
-        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312. Built 2026-12-26. Timed with folders of 100 files on the Mac's own disk and on a share: more than two at once gained nothing in either. After Codex's review: a read that trips always answers, waiting folders are remembered instead of looked for again, and shares are known wherever they're mounted, on the Mac and Linux.",
-        "status": "review",
+        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312. Built 2026-12-26. Timed with folders of 100 files on the Mac's own disk and on a share: more than two at once gained nothing in either. After Codex's review: a read that trips always answers, waiting folders are remembered instead of looked for again, and shares are known wherever they're mounted, on the Mac and Linux. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           309
@@ -3505,8 +3505,8 @@
         "id": 314,
         "title": "The numbers beside the folders keep up with the deck",
         "description": "Found by Rafael while rechecking #311, and older than that. With Folders open on a folder that's still being searched, its number stays what it was at first: counts are only taken in when another folder comes up or one has been read. A replacement with as many photos keeps the old numbers, too, and a folder without photos never loses its number.",
-        "details": "Rowan. Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. A tick without a change must stay as cheap as #311 made it. Built 2026-12-26 with tests for growth, an equal length, and numbers that go away. After Codex's review: a folder that had no photos and has some now takes the number above it away, and with 50,000 folders a growing number costs 0.24 ms instead of 3.8.",
-        "status": "review",
+        "details": "Rowan. Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. A tick without a change must stay as cheap as #311 made it. Built 2026-12-26 with tests for growth, an equal length, and numbers that go away. After Codex's review: a folder that had no photos and has some now takes the number above it away, and with 50,000 folders a growing number costs 0.24 ms instead of 3.8. Closed 2026-12-27 on the owner's word, after the review by Codex.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [
           309
@@ -3522,6 +3522,98 @@
         "priority": "high",
         "dependencies": [
           312
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 316,
+        "title": "An item can be read without looking at what's beside it",
+        "description": "Blaze finds covers, subtitles, cue sheets, a Live Photo's movie and what a design includes by looking around a file. A source had no way to say that only the item itself may be read: one without neighbours still had its folder listed for a cover, and the album's folder above it, and one that hid the path made the player read the whole file. Opening files and folders stays as it is.",
+        "details": "ItemSource::beside is the folder whose other files may be looked at, and None unless the source says otherwise (ADR-025). Covers, cue sheets, subtitles, Live Photos and OpenSCAD designs go by it. An item on its own keeps its own cover, tags and streamed playback. The folder above is only asked about when the song's folder is a disc of an album. Found by Rafael. There's no command that opens a file this way (#321).",
+        "testStrategy": "beside_tests.rs: everything is found when a file is opened as usual, and nothing from a source that only allows the item, also through a ScopedSource. scripts/fs-trace/run.sh checks the same against what the system was asked, with attempts that fail.",
+        "status": "review",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 317,
+        "title": "The window never waits for another drive",
+        "description": "Going to the next photo asked the disk on the app's own thread, even when the photo was loaded already: up to four times for a Live Photo's movie, and on the Mac also for the folder's name in the title and for the icon in the title bar. On a share each is a trip, and on one that had stopped answering the window froze at the first key. The Open dialog, which leads away from there, did so, too.",
+        "details": "live_movies.rs asks on the threads of readers.rs unless the photo is on this computer's own disk. P waits a second for the answer, and so does a slide. The Mac's title is made from the text of the path. The title bar's icon comes once somebody stays, after another thread has got an answer. The Open dialog waits a second and then starts in Pictures. Found with scripts/fs-trace, in the real app on a test Mac. Left: the first photo of a folder is still decoded on this thread, the system's own dialogs may ask for themselves, and Windows and Linux have only been checked by reading.",
+        "testStrategy": "scripts/fs-trace with a share that stops: steps, panels, songs, a film and the Open dialog without one wait over 30 ms on the main thread. beside_tests.rs, live_movies.rs, readers.rs, MediaURLTests.swift.",
+        "status": "review",
+        "priority": "high",
+        "dependencies": [
+          315
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 318,
+        "title": "A replaced film or song doesn't keep what's known of the old one",
+        "description": "When another program puts a different film or song in the place of one, a transcript, the waveform, subtitles, chapters and whether it's a film at all stay until the folder is opened again. Photos are taken in anew since #312. A film's picture and its playback can also come from two versions, since every player opens the file by its name.",
+        "details": "Done: on Windows a file that was changed or replaced with its old size and date is noticed, by its change time (revision.rs). Left: go by Revision for what's kept of films and songs, without losing a long transcript because of a Finder tag, which also changes ctime. ffmpeg/identify.rs keeps its answers by path alone. For players, compare the version before opening with the one after the first frame.",
+        "testStrategy": "Replace a film, a song and an ambiguous container (an .mp4 with only sound) while the folder is open, with the same size and date, before and during playback.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          312
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Windows: a file with its old size and date is noticed",
+            "description": "ChangeTime from the open file, beside the creation time, which a file that takes another's place within 15 s inherits.",
+            "status": "review"
+          },
+          {
+            "id": 2,
+            "title": "What's kept of a film or song goes by the version of its file",
+            "description": "Transcript, waveform, cues, chapters, identity.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "The picture and the player agree on the version",
+            "description": "Or say that the file has changed.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 319,
+        "title": "Dates and tags say where they come from",
+        "description": "date_taken gives one date: when the photo was taken, or else digitized, or else when the file was written. That's right for showing one. Anyone who asks which photos were taken in a year needs to know which it was. blaze-tags puts recording, release and plain years into one Date field, and skips the release and original release dates of ID3 (TDRL, TDOR, TORY).",
+        "details": "Plan, additive: blaze_decode::dates(bytes) with original, digitized and written, each with seconds on the camera's clock and the offset from UTC if the file has one (OffsetTime tags), and date_taken as its first one. In blaze-tags the frame or key a value came from beside each value, Field::Date as it is, and new fields for release and original release. Tags already says why reading stopped, which tells an incomplete reading from a missing tag; dates needs the same. Pick it up with the next work on either reader.",
+        "testStrategy": "Fixtures with one, two and all three dates, with and without an offset, and ID3 v2.3 and v2.4 with several kinds of date. What's shown today stays the same.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 320,
+        "title": "Which parts of Blaze another program could use",
+        "description": "blaze-tags and blaze-core stand on their own and need nothing else. The metered file reader, the classification of files by name and the reader threads are in blaze-app-core, which brings in some 380 packages.",
+        "details": "Recommendation: move nothing before a second program needs it. First candidates then, in this order: MeteredFile in metered.rs, which needs only blaze-tags, into that crate or a small one beside it, then readers.rs with Place, which needs only blaze-source, then the tables of file kinds in video.rs and audio.rs, without the parts that go by codecs and settings. Keep AppCore, settings, licence checks and UI out.",
+        "testStrategy": "cargo tree before and after, and the same fixtures from both sides.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 321,
+        "title": "Open exactly one file for another program",
+        "description": "A command that shows one file and looks at nothing beside it, for a program that hands over a single result. Not part of 1.0, and nothing waits for it.",
+        "details": "The source for it is what #316 made possible. To settle first: the players that open files by name, QuickTime films that refer to other files (AVURLAssetReferenceRestrictionsKey), whether the Folders panel may list the folder when it's open, what Delete does with the other half of a Live Photo, that last_folder stays as it is (an explicit list already leaves it alone), and what's said when this build can't open the file. Keep the order, the selection and the query with the other program. How the two talk to each other, and starting at a moment of a film, come after that.",
+        "testStrategy": "scripts/fs-trace on the whole app: no listing, nothing about the folder or the ones above it, nothing written.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [
+          316,
+          318
         ],
         "subtasks": []
       }

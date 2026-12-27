@@ -17,7 +17,7 @@ impl AppCore {
         ) {
             return None;
         }
-        self.source.path(item)?;
+        self.source.beside(item)?;
         let name = crate::engine::item_decode_name(self.source.as_ref(), item);
         let scad = std::path::Path::new(name.as_ref())
             .extension()

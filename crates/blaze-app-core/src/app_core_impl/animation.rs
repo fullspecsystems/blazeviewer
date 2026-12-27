@@ -182,7 +182,7 @@ impl AppCore {
         }
         if self.has_motion(item) {
             self.want_animation(item, AnimWant::Play);
-        } else {
+        } else if !self.live_motion_cache.play_when_known(item) {
             self.dead_press();
         }
     }
@@ -709,10 +709,11 @@ impl AppCore {
         {
             // Only image items Live-pair (task #79): a *video* item with a same-stem
             // .mov sibling (IMG_1.MP4 + IMG_1.MOV) is two videos, not a Live Photo.
-            let paired = match crate::video::item_kind(self.source.as_ref(), item) {
-                crate::video::LibraryItemKind::Image => {
-                    self.source.path(item).and_then(companion_motion)
-                }
+            let still = match crate::video::item_kind(self.source.as_ref(), item) {
+                crate::video::LibraryItemKind::Image => self
+                    .source
+                    .path(item)
+                    .filter(|_| self.source.beside(item).is_some()),
                 // Neither a video nor a door Live-pairs: a door is not half of
                 // anything, and a same-stem .mov beside `holiday.zip` is unrelated.
                 crate::video::LibraryItemKind::Video(_)
@@ -720,8 +721,34 @@ impl AppCore {
                 | crate::video::LibraryItemKind::Archive(_)
                 | crate::video::LibraryItemKind::PhotoLibrary => None,
             };
+            let place = crate::readers::Place::of_item(&self.source, item);
+            if let Some(still) = still.filter(|_| place != crate::readers::Place::Here) {
+                // Another drive takes its time, and this is the app's own thread (task #317).
+                let (still, now) = (still.to_path_buf(), self.right_now());
+                let there = (self.details_desk.readers(), place);
+                let look = move || companion_motion(&still);
+                self.live_motion_cache.look(item, now, there, look);
+                return None;
+            }
+            let paired = still.and_then(companion_motion);
             self.live_motion_cache.insert(item, paired.clone());
             paired
+        }
+    }
+
+    /// Pick up whether there's a movie beside the photo on screen. Whatever goes by that asks again by itself,
+    /// except for a press of P.
+    pub(super) fn poll_live_movies(&mut self) {
+        let Some((item, play)) = self.live_motion_cache.collect(self.now) else {
+            return;
+        };
+        if self.displayed_item != Some(item) {
+            return;
+        }
+        self.refresh_details_after_prep();
+        self.emit_panels_changed();
+        if play {
+            self.toggle_play_pause();
         }
     }
 

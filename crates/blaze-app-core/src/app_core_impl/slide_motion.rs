@@ -88,6 +88,10 @@ impl AppCore {
         if self.slides.here.is_none_or(|s| s.key != key) {
             self.slides.here = None;
             let Some(kind) = self.slide_kind(item) else {
+                if self.live_motion_cache.comes_soon(item, now) {
+                    // It may be a Live Photo on another drive.
+                    return SlideMotion::Yes(Some(now + self.frame_interval));
+                }
                 self.slides.looked = Some(key);
                 self.prepare_next_slide();
                 return SlideMotion::No;

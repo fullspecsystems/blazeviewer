@@ -506,7 +506,7 @@ impl AppCore {
 
     /// The core's clock stands still while the app sleeps, for hours perhaps, and only goes on with the next tick. Whoever
     /// measures from a key press can't go by it.
-    fn right_now(&self) -> Instant {
+    pub(super) fn right_now(&self) -> Instant {
         self.now.max(Instant::now())
     }
 

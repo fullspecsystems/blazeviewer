@@ -98,6 +98,7 @@ pub mod library_news;
 pub mod library_tree;
 pub mod library_view;
 pub mod live_model;
+pub mod live_movies;
 mod live_pair;
 // The off-thread video Details probe (task #98): opening a container is an unbounded
 // wait, so it never happens on the event loop.

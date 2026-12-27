@@ -82,6 +82,8 @@ mod waveform;
 pub use waveform::WaveformFrame;
 
 #[cfg(test)]
+mod beside_tests;
+#[cfg(test)]
 mod details_read_tests;
 #[cfg(all(test, feature = "ffprobe"))]
 pub(crate) mod song_archive_tests;
@@ -328,7 +330,7 @@ impl AppCore {
             last_upgrade_set: Vec::new(),
             full_requested_at: std::collections::HashMap::new(),
             preview_watchdog: None,
-            live_motion_cache: std::collections::HashMap::new(),
+            live_motion_cache: Default::default(),
             metrics: crate::metrics::StageTimes::default(),
             perf: crate::perf::Perf::new(perf_on()),
             source,
@@ -1743,6 +1745,7 @@ impl AppCore {
         // 3b'. A Live Photo's motion session reverts to the still after its end (task #216),
         // before slideshow eligibility below, so a synchronous re-land can't lose its wake.
         let live_revert_wake = self.tick_live_revert(now);
+        self.poll_live_movies();
         // A Live Photo prepared on dwell fills its first frames (task #216 plan §4.3).
         let live_prepare_wake = self.tick_live_prepare(now);
         let live_facts_wake = self.tick_live_facts(now);
@@ -2277,6 +2280,7 @@ impl AppCore {
             live_revert_wake,
             live_prepare_wake,
             live_facts_wake,
+            self.live_motion_cache.wake(now, self.frame_interval),
             osd_wake,
             watchdog_wake,
             self.describe_wait.as_ref().map(|w| w.look),

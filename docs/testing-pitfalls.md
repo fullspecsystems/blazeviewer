@@ -46,6 +46,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   `computeUnits = .cpuOnly`. (Hit 2026-12-26: two voices in the virtual Mac and three on the real one, for the same recording.)
 - **`prlctl exec` says "PrlJob_GetRetCode: Invalid argument":** a long command lost its connection, or it never ran. Look at what it should have
   changed before starting it again.
+- **The window stands still on a slow or dead share, and no Rust code is waiting:** Apple's own calls ask the disk, too.
+  `URL(fileURLWithPath:)` looks whether the path is a folder (say `isDirectory: false`, or use `URL.media`), and
+  `NSWindow.representedURL` fetches the file's icon, both right there on the app's own thread. `scripts/fs-trace` shows who asks.
+  (Hit 2026-12-27: every step to the next photo did both.)
+- **A pretend dead share that only holds up `open`** proves little: `stat`, `getattrlist` and `faccessat` went on answering, and
+  the freezes above passed the test. Hold up every call that takes a path. (Hit 2026-12-27.)
 - **AVPlayer doesn't get ready in a test:** it needs the main run loop to turn. Waiting on a semaphore there blocks it.
 
 ## When something only appears after a click

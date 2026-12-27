@@ -390,7 +390,7 @@ impl AppCore {
         // If the chosen folder no longer exists (e.g. a pinned folder was deleted or
         // unmounted), use the safe default rather than letting the OS dialog surface its
         // own remembered last folder.
-        if !start_dir.is_dir() {
+        if !self.is_there(&start_dir) {
             start_dir = fallback;
         }
         self.effects.push(if folder {
@@ -398,6 +398,19 @@ impl AppCore {
         } else {
             contract::CoreEffect::OpenFilePanel { start_dir }
         });
+    }
+
+    /// Whether a folder can be opened. Somebody who wants to get away from a drive that has stopped answering waits for
+    /// the dialog, so such a drive counts as gone (task #317).
+    fn is_there(&self, dir: &Path) -> bool {
+        const LONG_ENOUGH: Duration = Duration::from_secs(1);
+        let place = crate::readers::Place::of(dir);
+        if place == crate::readers::Place::Here {
+            return dir.is_dir();
+        }
+        let (readers, dir) = (self.details_desk.readers(), dir.to_path_buf());
+        let answer = readers.answer_within(place, LONG_ENOUGH, move || dir.is_dir());
+        answer.unwrap_or(false)
     }
 }
 

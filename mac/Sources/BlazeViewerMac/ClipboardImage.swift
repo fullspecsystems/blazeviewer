@@ -15,7 +15,7 @@ enum ClipboardImage {
         }
         item.setData(tiff, forType: .tiff)
         if !file.isEmpty {
-            item.setString(URL(fileURLWithPath: file).absoluteString, forType: .fileURL)
+            item.setString(URL.media(file).absoluteString, forType: .fileURL)
         }
         return item
     }

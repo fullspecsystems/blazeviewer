@@ -229,7 +229,7 @@ pub struct DetailsDesk {
 }
 
 impl DetailsDesk {
-    #[cfg(test)]
+    /// Whoever asks the disk something small while somebody waits uses the same few threads.
     pub(crate) fn readers(&self) -> &Readers {
         &self.readers
     }
@@ -501,7 +501,7 @@ pub fn read_photo(source: &dyn ItemSource, item: usize, reading: &Reading) -> Op
         _ if reading.is_off() => return None,
         Some(path) => std::fs::File::open(path)
             .and_then(|file| {
-                let (revision, read) = (Revision::of(&file.metadata()?), Instant::now());
+                let (revision, read) = (Revision::of(&file)?, Instant::now());
                 (from, size) = (Some(Origin { revision, read }), Some(revision.size()));
                 reading.beginning_of(file, revision.size())
             })

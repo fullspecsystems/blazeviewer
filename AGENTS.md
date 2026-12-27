@@ -57,6 +57,8 @@ Check the feature gates and the actual producer chosen on each platform.
   generation and requested geometry. Keep the UI thread and Swift main actor responsive.
   Never read a whole archive or film to show its tile. Check new item kinds against every
   byte-read path, including metadata and background prefetch.
+- The UI thread never asks another drive anything, not even whether a file is there. On the Mac that includes
+  `URL(fileURLWithPath:)`. `scripts/fs-trace` shows who asks.
 - Compare alternatives behind a swappable boundary. Report interaction, sample count,
   hardware, fit, cold/prepared state and p50/p95/p99. Separate draw submission, presentation
   and physical display latency. Use `--metrics` for stages, `PB_PERF=1` for interactions,
@@ -71,6 +73,7 @@ Check the feature gates and the actual producer chosen on each platform.
 - The picker may remember **one folder** after an explicit open (`last_folder`, ADR-022).
   Pinning `picker_dir` clears it from memory and disk, including on upgrade. This holds even
   when the pin is unavailable. Unpinning starts empty. Keep the live navigation root separate.
+- Look at files beside an item only when its source allows it (`ItemSource::beside`, ADR-025).
 - Explicit edits, saves, exports and preference changes may write the requested data. Preserve
   destructive-action confirmations. Keep archive/PDF password reuse session-only, use
   redacted `SecretString`, prompt only on explicit action and clear secrets on teardown.

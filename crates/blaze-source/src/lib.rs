@@ -265,6 +265,17 @@ pub trait ItemSource: Send + Sync {
         None
     }
 
+    /// The folder whose other files may be looked at for item `i`: a song's cover, a film's subtitles, a cue sheet, a
+    /// Live Photo's movie (task #316). `None`: only the item itself may be read, which is what a source that says
+    /// nothing about it gets.
+    ///
+    /// Not the same as having a [`path`](ItemSource::path), which says where the item can be read from. Whoever wants
+    /// something from the disk that nobody has opened asks here first, and never goes by the path's parent.
+    fn beside(&self, i: usize) -> Option<&Path> {
+        let _ = i;
+        None
+    }
+
     /// Names of the files sitting **beside** item `i` — including the ones that are not
     /// library items (task #90.1).
     ///
@@ -333,13 +344,6 @@ impl FsSource {
             )),
             path => path.ok_or_else(out_of_range),
         }
-    }
-
-    // A feature has no editable path. Its subtitles live beside BDMV.
-    fn sidecar_dir(&self, i: usize) -> Option<&Path> {
-        self.path(i)
-            .and_then(Path::parent)
-            .or_else(|| self.feature(i)?.disc_root())
     }
 
     /// When present, slot zero is the disc. Only ordinary items have paths.
@@ -451,10 +455,17 @@ impl ItemSource for FsSource {
             .map(PathBuf::as_path)
     }
 
+    // A feature has no editable path. Its subtitles live beside BDMV.
+    fn beside(&self, i: usize) -> Option<&Path> {
+        self.path(i)
+            .and_then(Path::parent)
+            .or_else(|| self.feature(i)?.disc_root())
+    }
+
     /// The file names in item `i`'s own directory. One `read_dir`; directories are
     /// skipped (a sidecar is a file).
     fn sibling_names(&self, i: usize) -> Vec<String> {
-        let Some(dir) = self.sidecar_dir(i) else {
+        let Some(dir) = self.beside(i) else {
             return Vec::new();
         };
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -478,7 +489,7 @@ impl ItemSource for FsSource {
     /// `../../etc/passwd` must not be readable through a sidecar lookup, however it got
     /// here.
     fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
-        let dir = self.sidecar_dir(i).ok_or_else(out_of_range)?;
+        let dir = self.beside(i).ok_or_else(out_of_range)?;
         if Path::new(name).components().count() != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -512,7 +523,7 @@ impl ItemSource for FsSource {
     ) -> io::Result<(Vec<u8>, Option<Revision>)> {
         use io::Read;
         let file = std::fs::File::open(self.readable(i)?)?;
-        let revision = Revision::of(&file.metadata()?);
+        let revision = Revision::of(&file)?;
         let most = max.map_or(u64::MAX, |max| max as u64);
         let mut bytes = Vec::new();
         let expected = usize::try_from(revision.size().min(most)).unwrap_or(usize::MAX);
@@ -1521,6 +1532,10 @@ impl ItemSource for ScopedSource {
 
     fn size_hint(&self, i: usize) -> Option<u64> {
         self.inner.size_hint(*self.index.get(i)?)
+    }
+
+    fn beside(&self, i: usize) -> Option<&Path> {
+        self.inner.beside(*self.index.get(i)?)
     }
 
     /// Delegate through the index map. The **scope must not filter these**: a sidecar is

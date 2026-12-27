@@ -1614,7 +1614,11 @@ fn is_scad(name: &str) -> bool {
 pub fn item_decode_name(source: &dyn ItemSource, item: usize) -> std::borrow::Cow<'_, str> {
     match source.decode_name(item) {
         Some(name) => name.into(),
-        None => decode_name(source.name(item), source.path(item)),
+        None => {
+            // What a design includes is in its folder.
+            let path = source.path(item).filter(|_| source.beside(item).is_some());
+            decode_name(source.name(item), path)
+        }
     }
 }
 
