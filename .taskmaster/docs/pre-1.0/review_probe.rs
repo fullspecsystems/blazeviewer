@@ -1,4 +1,7 @@
-//! #309. Run in a disposable export of b079ca43. No input or window required.
+//! #309. No input or window required. Run in a disposable export.
+//!
+//! Rafael wrote it for a45ef275 (at 3da22636) and then b079ca43 (at 76cd8a2f). Rowan's changes for the fixes after that are
+//! marked "Since the recheck". The calls of the core are the same ones, so its answers can be compared.
 use blaze_app_core::{
     folder_tree::DiskTarget, fs_tree::FsTree, image_text::ImageText, scan, Action, AppCore,
     InspectorTab, Viewport,
@@ -89,6 +92,7 @@ fn ticks(connected: bool) {
                 pending: Default::default(),
                 asked: None,
                 looked_at: 0,
+                waiting: false,
             });
         }
         for show in [false, true] {
@@ -214,6 +218,7 @@ fn up_during_read() {
             pending: [root.clone()].into(),
             asked: Some(c.now),
             looked_at: 0,
+            waiting: false,
         });
         let version = c.fs_tree_version();
         c.fs_tree_extend_up();
@@ -302,7 +307,8 @@ impl ItemSource for Gate {
     }
 }
 
-fn gated(n: usize) -> (AppCore, Arc<Gate>) {
+// `n` items, of which `held` are being read.
+fn gated(n: usize, held: usize) -> (AppCore, Arc<Gate>) {
     let mut c = core();
     let gate = Arc::new(Gate {
         limit: n,
@@ -313,7 +319,7 @@ fn gated(n: usize) -> (AppCore, Arc<Gate>) {
     c.panels.inspector = Some(InspectorTab::Details);
     c.source = gate.clone();
     c.playlist = Playlist::new(n, 1);
-    for i in 0..n {
+    for i in 0..held {
         c.displayed_item = Some(i);
         c.ensure_exif_cached(i);
         wait(|| gate.started.load(Ordering::SeqCst) == i + 1);
@@ -349,8 +355,13 @@ fn copies(c: &AppCore) -> Vec<&str> {
         .collect()
 }
 
+// Since the recheck a source gets two of the four threads, so three reads inside it never begin. Two are stuck in there, and
+// a third wants to be.
 fn saturated() {
-    let (mut c, gate) = gated(3);
+    let stuck = blaze_app_core::readers::Readers::IN_ONE_PLACE;
+    let (mut c, gate) = gated(3, stuck);
+    c.displayed_item = Some(stuck);
+    c.ensure_exif_cached(stuck);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.jpg");
     fs::write(&path, photo("Nikon")).unwrap();
@@ -370,9 +381,10 @@ fn saturated() {
         thread::sleep(Duration::from_millis(1));
     }
     println!(
-        "fresh deck after 500ms: {:?}, copied {}",
+        "fresh deck after 500ms: {:?}, copied {}, reads that began in the old one {}",
         c.exif_cache[&0].probe_state,
-        copies(&c).len()
+        copies(&c).len(),
+        gate.started.load(Ordering::SeqCst)
     );
     gate.open.store(true, Ordering::SeqCst);
     finish(&mut c);
@@ -394,6 +406,7 @@ fn replacement() {
     fs::write(&path, photo("Nikon")).unwrap();
     finish(&mut c);
     c.copy_image_details();
+    finish(&mut c); // Since the recheck a copy looks at the file first.
     println!(
         "same path: {} stale copies of {}",
         copies(&c).iter().filter(|s| s.contains("Canon")).count(),
@@ -423,12 +436,18 @@ impl blaze_app_core::describe::HostDescriber for Echo {
 
 fn consumers() {
     use blaze_app_core::CoreEffect;
-    let (mut c, gate) = gated(1);
+    let (mut c, gate) = gated(1, 1);
     c.copy_image_details();
     c.settings.describe_backend = blaze_app_core::settings::DescribeBackend::AppleOnDevice;
     c.host_describer = Some(Arc::new(Echo));
     c.describe_image();
-    c.export_cmd(Default::default());
+    // Since the recheck: an export that keeps the metadata, while Details is still waiting for them.
+    let mut settings = blaze_app_core::export_panel::ExportSettings {
+        strip_metadata: false,
+        ..Default::default()
+    };
+    settings.keep.camera = true;
+    c.export_cmd(settings);
     let panel = |c: &AppCore| {
         c.effects.iter().find_map(|e| match e {
             CoreEffect::ShowSavePanel { request_id, .. } => Some(*request_id),
@@ -446,7 +465,10 @@ fn consumers() {
         c.poll_export();
         !c.export.busy()
     });
-    assert!(fs::read(out).unwrap().starts_with(b"\x89PNG"));
+    let png = fs::read(out).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    let (kept, _) = blaze_decode::read_exif_facts(&png, &[], 256);
+    assert!(kept.contains(&("Make".into(), "Canon".into())), "{kept:?}");
     wait(|| {
         c.poll_describe_scan();
         c.descriptions.contains_key(&0)
@@ -496,6 +518,7 @@ fn failure() {
         let body = c.details_panel().copy_text();
         let copy = copies(&c)[0].to_owned();
         c.copy_generation_prompt();
+        finish(&mut c); // Since the recheck a file that couldn't be read is tried again.
         println!(
             "{:?}, generation copy: {}",
             c.exif_cache[&0].probe_state,
@@ -546,8 +569,9 @@ fn retention() {
     c.exif_cache.insert(1280, details);
     c.tick();
     println!(
-        "cache at 1280: {before}, after 1281: {}",
-        c.exif_cache.len()
+        "cache at 1280: {before}, after 1281: {}, bytes {}",
+        c.exif_cache.len(),
+        c.exif_cache.bytes()
     );
 }
 
@@ -707,6 +731,7 @@ fn pending_tree() {
             pending: [c.root.clone()].into(),
             asked: Some(c.now),
             looked_at: 0,
+            waiting: false,
         });
         match command {
             "hide" => c.toggle_panels(),
