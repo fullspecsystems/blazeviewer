@@ -52,6 +52,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   (Hit 2026-12-27: every step to the next photo did both.)
 - **A pretend dead share that only holds up `open`** proves little: `stat`, `getattrlist` and `faccessat` went on answering, and
   the freezes above passed the test. Hold up every call that takes a path. (Hit 2026-12-27.)
+- **Tests that decode a picture or open a film wait out their 10 seconds, only in the first run after a build, and never when you
+  look:** the first call into Apple's frameworks asks which bundle the program belongs to, and for a bare program macOS reads the whole
+  folder it's in. That's `target/debug/deps`, and with 400,000 files in it this took 5 to 15 s, with everybody else waiting for the
+  same lock. `ls -f target/debug/deps | wc -l` tells. Run `scripts/clean-caches.sh --delete`. The app isn't affected, since it has a
+  bundle. Take a `sample` of the hanging test, and look for `CFBundleGetMainBundle`. (Hit 2026-12-27.)
 - **AVPlayer doesn't get ready in a test:** it needs the main run loop to turn. Waiting on a semaphore there blocks it.
 
 ## When something only appears after a click

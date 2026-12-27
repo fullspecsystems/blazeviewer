@@ -66,9 +66,9 @@ This is a recommended order. It does not make shipping search, a file manager or
   - **Tests.** Core, decode, source and bridge on the Mac with FFmpeg playback, with probing only and without codecs, clippy, Swift, and the Linux
     container. 28 of the fixes were taken out one at a time. For 27 of them a test failed or never ended, and the last one has a second guard behind it. The
     real app on a test Mac before and after, with a folder that plays a dead share.
-  - **Not explained.** `generation_data_is_about_the_file_that_is_there_now` waited its full 10 s in one of about 105 runs of the core tests, and
-    never again, not with the Linux container or 60 busy loops beside it, nor in 3,000 runs by itself. A new stress test of the
-    decode pool lost nothing in 7,200 rounds. When it happens again, the test says what it was waiting for.
+  - **A test that hung now and then** wasn't Blaze. The folder with the test programs held 400,000 files, and macOS reads all of it before a bare
+    program gets its first picture (`docs/testing-pitfalls.md`). Looking for it left a stress test of the decode pool, which lost nothing in
+    7,200 rounds, and a word from the details tests about what they waited for.
   - **Not covered.** Opening something still waits for its drive in several places (#322). Players open files by name, so a picture and its film can be of
     two versions (#318). A link to a share counts as local. Windows and Linux were read, not traced.
 
