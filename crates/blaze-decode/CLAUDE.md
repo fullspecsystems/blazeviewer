@@ -9,7 +9,7 @@ Check `Cargo.toml`, `build.rs` and the active build script for the codecs in a p
   **WebP**/TGA/QOI/ICO/PNM/HDR/EXR — chosen over the per-format crates (libwebp-sys,
   png+zlib-rs, …) for zero build risk; swap individual formats back behind the seam if
   benchmarks justify it.
-- **JXL** `jxl-oxide`; **SVG** `resvg/usvg/tiny-skia` (rasterized at display res).
+- **JXL** `jxl-oxide`; **SVG** `resvg/usvg/tiny-skia` (rasterized at display res; pictures inside the file within the limits in `svg.rs`, never one it links to).
 - **RAW** (`raw.rs`). Preview requests can use the largest embedded JPEG. At full quality,
   a long edge of at least `PREVIEW_FULL_MIN` (4000 px) suffices. Otherwise try a demosaic
   via `rawloader` and `imagepipe`. Keep the dedicated 256 MiB stack for deeply recursive

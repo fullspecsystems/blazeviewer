@@ -6,6 +6,12 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Pictures inside an SVG (all platforms)**
+
+- An SVG with a photo or a logo embedded in it shows them now, also when zoomed and exported. Before, they were left out.
+- Pictures it links to by a path or an address stay out, as before. Text that isn't turned into outlines isn't drawn either, as before.
+- Guides: Formats, if it says anything about SVG. No pictures change.
+
 **Unreleased · Rowan · Playback speed (all platforms)**
 
 - Films, podcasts and songs play at 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3 or 4 times their speed, and voices keep their pitch.

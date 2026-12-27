@@ -111,6 +111,8 @@ with any pre-release suffix carried only by the tag.
   open.
 - **Photos in ZIP and other archives show their resolution** in the info line. It said how large the file is
   instead.
+- **SVG files show the photos and logos inside them.** They were left out, and an SVG with nothing else in it came up
+  empty.
 
 ## [0.10.0] - 2026-12-24
 

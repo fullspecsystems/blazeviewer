@@ -162,6 +162,128 @@ fn an_svg_is_drawn_smaller() {
 }
 
 /// A picture inside an SVG is drawn. One it names by path is not even opened.
+/// An SVG of 100 by 50 with one picture inside it, or the same one many times.
+fn svg_with(mime: &str, picture: &[u8], times: usize) -> Vec<u8> {
+    let data: String = picture.iter().map(|b| format!("%{b:02X}")).collect();
+    let image =
+        format!("<image x='10' y='10' width='30' height='30' xlink:href='data:{mime},{data}'/>");
+    format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='100' height='50'>\
+         <rect width='100' height='50' fill='#fff'/><rect x='60' y='10' width='30' height='30' fill='#00f'/>{}</svg>",
+        image.repeat(times)
+    )
+    .into_bytes()
+}
+
+/// How many pixels are red, and how many are blue.
+fn red_and_blue(svg: &[u8]) -> (usize, usize) {
+    let img = decode_named_bytes("a.svg", svg, None, false).unwrap();
+    let count = |want: [u8; 3]| {
+        let near = |p: &&[u8]| p[..3].iter().zip(want).all(|(a, b)| a.abs_diff(b) < 40);
+        img.pixels.chunks(4).filter(near).count()
+    };
+    (count([255, 0, 0]), count([0, 0, 255]))
+}
+
+#[test]
+fn an_svg_shows_the_pictures_inside_it() {
+    use image::ImageFormat as F;
+    let red = image::RgbImage::from_pixel(16, 16, image::Rgb([255, 0, 0]));
+    for (mime, format) in [
+        ("image/png", F::Png),
+        ("image/jpeg", F::Jpeg),
+        ("image/gif", F::Gif),
+        ("image/webp", F::WebP),
+        // What the picture is counts, not what the file calls it.
+        ("text/plain", F::Png),
+    ] {
+        let mut file = std::io::Cursor::new(Vec::new());
+        red.write_to(&mut file, format).unwrap();
+        let (red, blue) = red_and_blue(&svg_with(mime, &file.into_inner(), 1));
+        assert_eq!(blue, 900, "{mime}");
+        assert!((800..=900).contains(&red), "{mime}: {red} red pixels");
+    }
+}
+
+/// The picture inside that asks for too much is left out. The rest of the drawing shows.
+#[test]
+fn an_svg_leaves_out_an_enormous_picture() {
+    let gif = b"GIF89a\xFF\xFF\xFF\xFF\0\0\0,\0\0\0\0\xFF\xFF\xFF\xFF\0\x02\0;";
+    for (mime, picture) in [
+        ("image/png", png(8)),
+        ("image/png", png(16)),
+        ("image/gif", gif.to_vec()),
+    ] {
+        assert_eq!(
+            red_and_blue(&svg_with(mime, &picture, 1)),
+            (0, 900),
+            "{mime}"
+        );
+    }
+}
+
+/// Each is decoded for itself, so many copies of one are as slow as many pictures.
+#[test]
+fn an_svg_has_one_budget_for_all_its_pictures() {
+    let mut file = std::io::Cursor::new(Vec::new());
+    image::GrayImage::new(5_000, 5_000)
+        .write_to(&mut file, image::ImageFormat::Png)
+        .unwrap();
+    let svg = svg_with("image/png", &file.into_inner(), 50);
+    let tree = crate::svg::parse(&svg).unwrap();
+    fn pictures(group: &resvg::usvg::Group) -> usize {
+        let of = |n: &resvg::usvg::Node| match n {
+            resvg::usvg::Node::Group(g) => pictures(g),
+            resvg::usvg::Node::Image(_) => 1,
+            _ => 0,
+        };
+        group.children().iter().map(of).sum()
+    }
+    assert_eq!(pictures(tree.root()), 4);
+}
+
+/// One drawing inside another may be compressed as well. What it unpacks to counts.
+#[test]
+fn an_svg_unpacks_the_ones_inside_it_within_a_limit() {
+    use std::io::Write;
+    let packed = |padding: usize| {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(b"<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='#f00'/>").unwrap();
+        gz.write_all(&vec![b' '; padding]).unwrap();
+        gz.write_all(b"</svg>").unwrap();
+        gz.finish().unwrap()
+    };
+    let shown = |padding, times| red_and_blue(&svg_with("image/svg+xml", &packed(padding), times));
+    assert_eq!(shown(0, 1), (900, 900));
+    assert_eq!(shown(70 << 20, 1), (0, 900));
+    // Three of 30 MB are too much together, so the last one is left out.
+    let tree = crate::svg::parse(&svg_with("image/svg+xml", &packed(30 << 20), 3)).unwrap();
+    assert_eq!(tree.root().children().len(), 2 + 2);
+}
+
+/// Each level is read by a call inside the one around it, and running out of stack ends the app.
+#[test]
+fn an_svg_goes_only_so_deep() {
+    let mut svg = svg_with("text/plain", b"", 0);
+    for _ in 0..6 {
+        let hex: String = svg.iter().map(|b| format!("{b:02x}")).collect();
+        svg = format!("<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='100' height='50'><image width='100' height='50' xlink:href='data:image/svg+xml,{}'/></svg>",
+            hex.as_bytes().chunks(2).map(|b| format!("%{}", std::str::from_utf8(b).unwrap())).collect::<String>()).into_bytes();
+    }
+    fn depth(tree: &resvg::usvg::Group) -> usize {
+        let of = |n: &resvg::usvg::Node| match n {
+            resvg::usvg::Node::Group(g) => depth(g),
+            resvg::usvg::Node::Image(i) => match i.kind() {
+                resvg::usvg::ImageKind::SVG(t) => 1 + depth(t.root()),
+                _ => 1,
+            },
+            _ => 0,
+        };
+        tree.children().iter().map(of).max().unwrap_or(0)
+    }
+    assert_eq!(depth(crate::svg::parse(&svg).unwrap().root()), 4);
+}
+
 #[test]
 fn an_svg_cannot_open_another_file() {
     let photo = std::env::temp_dir().join(format!("blaze_svg_{}.png", std::process::id()));

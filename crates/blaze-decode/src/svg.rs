@@ -5,11 +5,13 @@
 //! hand straight RGBA8 to the renderer — no separate decode-to-fit pass.
 //! Routed by file extension (SVG is XML text, not magic-sniffable), so
 //! [`ImageDecoder::can_decode`] returns false. Built with resvg's default
-//! features off, so SVG `<text>` without an embedded font may not render — paths
-//! and shapes do.
+//! text features off, so SVG `<text>` without an embedded font may not render. Paths,
+//! shapes and the pictures inside the file do.
 
 use std::borrow::Cow;
-use std::io::Read;
+use std::io::{Cursor, Read};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::Arc;
 
 use flate2::read::GzDecoder;
 use resvg::{tiny_skia, usvg};
@@ -63,11 +65,61 @@ impl ImageDecoder for SvgDecoder {
 /// Parse SVG or SVGZ `bytes`.
 pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, DecodeError> {
     let bytes = svg_bytes(bytes)?;
-    let mut options = usvg::Options::default();
-    // An image inside the file is fine. One named by path is not: a picture must not make us
-    // open other files, or a share on someone else's server.
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let options = usvg::Options {
+        image_href_resolver: pictures_inside(),
+        ..Default::default()
+    };
     usvg::Tree::from_data(bytes.as_ref(), &options).map_err(|e| DecodeError::Corrupt(e.to_string()))
+}
+
+/// The most pixels all the pictures inside one SVG may have together, repeats included: each is decoded for itself, and
+/// again whenever the drawing is.
+const MAX_PICTURE_PIXELS: u64 = 100_000_000;
+
+/// How many SVGs may be inside one another. Each is read by a call inside the one around it.
+const MAX_NESTED: usize = 4;
+
+/// Opens what an SVG has inside it. A picture past a limit is left out, and the rest shows.
+///
+/// One named by path never is: a picture must not make us open other files, or a share on someone else's server.
+fn pictures_inside() -> usvg::ImageHrefResolver<'static> {
+    let open = usvg::ImageHrefResolver::default_data_resolver();
+    let pixels = AtomicU64::new(MAX_PICTURE_PIXELS);
+    let unpacked = AtomicU64::new(MAX_SVG_BYTES);
+    let depth = AtomicUsize::new(0);
+    let spend = |from: &AtomicU64, n: u64| {
+        from.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(n))
+            .ok()
+    };
+    usvg::ImageHrefResolver {
+        resolve_data: Box::new(move |mime, data, options| {
+            // usvg would unpack an SVGZ to whatever it claims.
+            let data = match inflate(&data, unpacked.load(Relaxed)).ok()? {
+                Cow::Owned(svg) => {
+                    spend(&unpacked, svg.len() as u64)?;
+                    Arc::new(svg)
+                }
+                Cow::Borrowed(_) => data,
+            };
+            if depth.load(Relaxed) == MAX_NESTED {
+                return None;
+            }
+            depth.fetch_add(1, Relaxed);
+            let kind = open(mime, data, options);
+            depth.fetch_sub(1, Relaxed);
+            let kind = kind?;
+            use usvg::ImageKind as K;
+            if let K::PNG(file) | K::JPEG(file) | K::GIF(file) | K::WEBP(file) = &kind {
+                let reader = image::ImageReader::new(Cursor::new(file.as_slice()))
+                    .with_guessed_format()
+                    .ok()?;
+                let (w, h) = reader.into_dimensions().ok()?;
+                spend(&pixels, u64::from(w) * u64::from(h))?;
+            }
+            Some(kind)
+        }),
+        resolve_string: Box::new(|_, _| None),
+    }
 }
 
 /// The part `uv` (`[u0, v0, u1, v1]`) of the picture as drawn at `base` pixels, drawn at
@@ -108,15 +160,20 @@ pub(crate) fn draw(
 const MAX_SVG_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB
 
 fn svg_bytes(bytes: &[u8]) -> Result<Cow<'_, [u8]>, DecodeError> {
+    inflate(bytes, MAX_SVG_BYTES)
+}
+
+/// `bytes` unpacked if they are gzip, and no more than `limit` of them.
+fn inflate(bytes: &[u8], limit: u64) -> Result<Cow<'_, [u8]>, DecodeError> {
     if bytes.starts_with(&[0x1F, 0x8B]) {
         let mut out = Vec::new();
         // Bound the inflate: read at most one byte past the cap, then reject if we hit it,
         // so a bomb can't exhaust memory before resvg ever parses it.
         GzDecoder::new(bytes)
-            .take(MAX_SVG_BYTES + 1)
+            .take(limit + 1)
             .read_to_end(&mut out)
             .map_err(|e| DecodeError::Corrupt(format!("svgz inflate failed: {e}")))?;
-        if out.len() as u64 > MAX_SVG_BYTES {
+        if out.len() as u64 > limit {
             return Err(DecodeError::Corrupt(
                 "svgz inflates beyond the size limit".into(),
             ));
