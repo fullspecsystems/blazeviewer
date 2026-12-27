@@ -56,6 +56,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   paused, with nobody touching anything. For a test, only look when the part itself has asked (see
   `the_names_appear_without_touching_anything`). (Hit 2026-12-26.)
 
+- **Something gives up, or says it's slow, right after a key press, but only when the app had been left alone.** `AppCore::now`
+  only moves with a tick, so after a rest it's as old as the rest was long, and a wait that's measured from it is over at
+  once. A test that ticks all the time can't show that. Set `core.now` back a minute before the command (see
+  `a_copy_after_a_long_rest_has_all_its_time`). (Hit 2026-12-26.)
+
 ## Timings
 
 - **A CI build on the same machine spoils any measurement.** The self-hosted runners build and test on the development
@@ -77,6 +82,8 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 
 - **A running app keeps its DLLs**, so a rebuild can't refresh them and may leave an old one beside the new exe (the build
   warns "Could not refresh"). Close every Blaze Viewer the tests started before building.
+- **`cargo` sits there for minutes with a throwaway `HOME`:** it's installing its own toolchain there. Set `CARGO_HOME` and
+  `RUSTUP_HOME` to the real ones, too. (Hit 2026-12-26: 2 GB, and it looked like a test that hangs.)
 - **Tests and test runs use disposable profiles.** Point `APPDATA` and `LOCALAPPDATA` at a scratch folder; a test that
   reached the real settings once wiped them.
 - **`cargo check | tail` succeeds when the check fails,** since the shell reports the last command of a pipe. A second run is

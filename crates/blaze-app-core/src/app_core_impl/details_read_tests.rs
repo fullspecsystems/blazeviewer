@@ -455,7 +455,7 @@ fn a_copy_is_about_the_file_that_is_there_now() {
     core.copy_image_details();
     // It has been read, and nobody has looked at the answer yet.
     let end = Instant::now() + Duration::from_secs(5);
-    while core.details_desk.threads() > 0 && Instant::now() < end {
+    while core.details_desk.readers().threads() > 0 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(1));
     }
     replace(&path, "Nikon", 1800);
@@ -819,7 +819,7 @@ fn one_file_cant_say_more_than_so_much() {
 fn a_huge_file_isnt_read_whole() {
     let (_folder, path, _core) = a_photo_on_disk("Canon");
     let file = std::fs::File::options().write(true).open(&path).unwrap();
-    file.set_len(6 << 30).unwrap(); // with nothing in it, so it takes no room on the disk
+    file.set_len(200 << 20).unwrap(); // with nothing in it, so that takes no time
     let source = FsSource::new(vec![path]);
     let clock = Instant::now();
     let read = crate::media_details::Reading::default();
@@ -830,7 +830,7 @@ fn a_huge_file_isnt_read_whole() {
         clock.elapsed()
     );
     assert_eq!(read.bytes(), crate::media_details::MOST_OF_A_FILE);
-    assert_eq!(found.details.size, 6 << 30);
+    assert_eq!(found.details.size, 200 << 20);
     assert_eq!(found.details.fields[0].1, "Canon");
 }
 
@@ -1018,4 +1018,36 @@ fn a_description_and_an_export_dont_wait_for_details() {
     assert_eq!(slow.reads.load(SeqCst), 3);
     slow.open.store(true, SeqCst);
     assert!(until(&mut core, |c| makes(c) == ["Canon"]));
+}
+
+/// The drive has gone quiet after the photo was read. What's known is copied after a moment, with a word about it: by the
+/// time ten seconds are over somebody has pasted whatever was there before.
+#[test]
+fn what_is_known_is_copied_when_the_drive_goes_quiet() {
+    use crate::readers::{Place, Readers};
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    let (gate, wait) = std::sync::mpsc::channel::<()>();
+    let wait = Arc::new(Mutex::new(wait));
+    for _ in 0..Readers::IN_ONE_PLACE {
+        let wait = Arc::clone(&wait);
+        let hangs = move || {
+            let _ = wait.lock().unwrap().recv();
+        };
+        assert!(core.details_desk.readers().run_now(Place::of(&path), hangs));
+    }
+    core.copy_image_details();
+    core.now += Duration::from_secs(1);
+    core.poll_details_probe();
+    assert!(
+        clipboard_text_effects(&core).is_empty(),
+        "it may still answer"
+    );
+    core.now += Duration::from_secs(2);
+    core.poll_details_probe();
+    assert_eq!(makes(&core), ["Canon"]);
+    let (_, said) = clipboard_text_effects(&core).pop().unwrap();
+    let said = said.unwrap();
+    assert_eq!(said, "Copied details. The file can't be read now");
+    assert!(core.details_desk.copy.is_none());
+    drop(gate);
 }

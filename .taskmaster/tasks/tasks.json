@@ -3480,7 +3480,7 @@
         "id": 312,
         "title": "Details never reads a whole file while somebody waits for the next key",
         "description": "From Rafael's review (#309, core.md section 3). ensure_exif_cached can read all of an image through shared_bytes on the thread that called it, which is the UI's.",
-        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing.",
+        "details": "Rowan. Use what has been decoded already, and read the rest on a worker that can be cancelled. Details, Copy, export and the prompt for descriptions keep working while facts are still missing. Built 2026-12-26: facts come along with the decoded pixels, and at most three threads read what's missing. Rafael's recheck held it for four findings. Fixed 2026-12-26: facts carry the version of their file and are looked at again before a copy and at each visit, two threads for one place and four in all with one left for the computer's own disk, Details and Copy say when a file couldn't be read, and limits in bytes. Waiting for Rafael's second look.",
         "status": "review",
         "priority": "high",
         "dependencies": [
@@ -3493,8 +3493,8 @@
         "id": 313,
         "title": "Only a few folders are read at once",
         "description": "From Rafael's review (#309, core.md section 1). The folder tree starts a thread for every open folder that hasn't been read, with no limit. On a share that doesn't answer, each of them is stuck until the system gives up.",
-        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312.",
-        "status": "in-progress",
+        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312. Built 2026-12-26. Timed with folders of 100 files on the Mac's own disk and on a share: more than two at once gained nothing in either.",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           309

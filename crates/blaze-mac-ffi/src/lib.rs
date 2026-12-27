@@ -8591,11 +8591,21 @@ mod tests {
         // the pull accessor the Swift pasteboard writer uses.
         let (mut h, file) = handle_with_photo("copydetails");
         h.menu_action("copy_image_details");
-        let effects = drain(&mut h);
+        // A worker looks first whether it's still the same file (task #312), so it takes a tick or two.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let copied = loop {
+            let marker = |e: &ffi::CoreEffectFfi| matches!(e, ffi::CoreEffectFfi::WriteClipboard);
+            if drain(&mut h).iter().any(marker) {
+                break true;
+            }
+            if std::time::Instant::now() > end {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            h.tick();
+        };
         assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, ffi::CoreEffectFfi::WriteClipboard)),
+            copied,
             "copy_image_details should emit the clipboard marker"
         );
         let text = h.take_clipboard_text();

@@ -53,6 +53,7 @@ an `AppCore` method.
 | photo libraries (#88): requests, albums, the album tree, commands that need the file | `library_fetch.rs`, `library_view.rs`, `library_tree.rs`, `app_core_impl/library_file.rs`; the deck is `blaze-source/src/library.rs`, Apple's Photos is the `blaze-photos` crate |
 | decode scheduling | `decode_pool.rs` |
 | folder tree / navigation UI state | `folder_tree.rs`, `fs_tree.rs`, `follow.rs` |
+| a few threads for reads that a dead share can hold on to, shared fairly between drives | `readers.rs` (details, the folder tree) |
 | panels, overlays, toasts | `panels.rs`, `overlay.rs` |
 | settings, keymap, launch flags | `settings.rs`, `keymap.rs`, `launch.rs`, `config.rs` |
 | file edits (delete, rotation, sidecars) | `delete.rs`, `save_rotation.rs`, `sidecar.rs`, `undo.rs` |
@@ -68,6 +69,7 @@ an `AppCore` method.
 | Export mode's live preview (identity, the `Y` flick's spring, the preview worker) | `export_preview.rs` |
 | "which frame?" for Copy / OCR / Describe / Export of a video or animation | `frame_capture.rs` |
 | metadata / EXIF / details | `meta.rs`, `media_details.rs` |
+| whether a file is still the one that was read | `blaze-source/src/revision.rs`, for reading. `file_stamp.rs`, before writing, moving or deleting |
 | timing, metrics, perf episodes | `timing.rs`, `metrics.rs`, `perf.rs` |
 | secrets | `secret.rs` |
 | the shell contract | `contract.rs`, `action.rs`, `engine.rs` |

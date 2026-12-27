@@ -88,6 +88,11 @@ impl DetailsProbe {
         self.heard.1
     }
 
+    /// It hasn't found another file than the one that's known, as far as anybody has heard.
+    pub(crate) fn only_looks(&self) -> bool {
+        self.looks && !self.reading.0.another.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn is_stuck(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.heard.1) >= Self::PATIENCE
     }
@@ -156,6 +161,8 @@ impl From<ItemDetails> for Answer {
 pub struct Reading {
     off: Arc<AtomicBool>,
     bytes: Arc<AtomicU64>,
+    /// The file isn't surely the one that was known, so it's being read.
+    another: Arc<AtomicBool>,
 }
 
 impl Reading {
@@ -220,8 +227,8 @@ pub struct DetailsDesk {
 
 impl DetailsDesk {
     #[cfg(test)]
-    pub(crate) fn threads(&self) -> usize {
-        self.readers.threads()
+    pub(crate) fn readers(&self) -> &Readers {
+        &self.readers
     }
 }
 
@@ -390,11 +397,16 @@ pub fn spawn(
         .run(Place::of_item(source, item), off, move || {
             if let Some(known) = known {
                 let now = deck.media_path(item).and_then(|p| Revision::at(p).ok());
-                match now {
-                    Some(now) if known.holds(&now) => return drop(tx.send(Answer::Same)),
-                    Some(_) => {}
-                    None => return drop(tx.send(Answer::Unreachable)),
+                let answer = match now {
+                    Some(now) if !known.holds(&now) => None,
+                    Some(_) => Some(Answer::Same),
+                    None => Some(Answer::Unreachable),
+                };
+                if let Some(answer) = answer {
+                    let _ = tx.send(answer);
+                    return;
                 }
+                its.another.store(true, Ordering::Relaxed);
             }
             let found = match photo {
                 _ if its.is_off() => None,

@@ -18,6 +18,9 @@ use crate::media_details::{
 /// How long an answer may take before anybody has to hear about it.
 const SOON: Duration = Duration::from_millis(250);
 
+/// How long a copy waits for a word on whether the file is still the one that's known.
+const FOR_A_LOOK: Duration = Duration::from_secs(2);
+
 const NOTHING_COPIED: &str = "Nothing copied. The file was still being read.";
 const TOO_SLOW: &str = "Nothing copied. Reading the file takes too long.";
 const KEEPS_CHANGING: &str = "Nothing copied. The file keeps changing.";
@@ -616,7 +619,15 @@ impl AppCore {
         let (now, item) = (self.now, copy.item);
         let probe = self.details_probe.as_ref().filter(|p| p.item == item);
         let last = probe.map_or(copy.asked, |p| p.heard().max(copy.asked));
-        if now.saturating_duration_since(last) >= DetailsProbe::PATIENCE {
+        let waited = now.saturating_duration_since(last);
+        if waited >= FOR_A_LOOK && probe.is_some_and(|p| p.only_looks()) {
+            // What's known is about the photo on screen. That's better than nothing, with a word about it.
+            self.drop_details_probe();
+            let (sure, gone) = (true, true);
+            self.details_desk.looked = Some(Looked { item, sure, gone });
+            return self.go_on_with_copy();
+        }
+        if waited >= DetailsProbe::PATIENCE {
             return self.end_copy(TOO_SLOW);
         }
         if !copy.told && now.saturating_duration_since(copy.asked) >= SOON {
@@ -1269,6 +1280,10 @@ mod tests {
         let all = [&b"WAVE"[..], format, title, &sound].concat();
         let size = (all.len() as u32).to_le_bytes();
         std::fs::write(&path, [&b"RIFF"[..], &size, &all].concat()).unwrap();
+        // Not just now, or it would be read again for the copy, on a thread where this test hasn't turned audio on.
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(60);
+        file.set_modified(then).unwrap();
         let mut core = test_core();
         core.source = Arc::new(blaze_source::FsSource::new(vec![path.clone()]));
         (core.displayed_item, core.target_item) = (Some(0), Some(0));
