@@ -40,6 +40,30 @@ struct PlaceKey: Identifiable {
     var id: Int { slot }
 }
 
+/// Brings the folder of the photo on screen into view, once each time it's another one. Its row can come later than
+/// its path, because the folders above it are read from the disk first (task #311). A row that only moves, when
+/// something above it is opened or closed, leaves the list where it is.
+struct FolderToReveal {
+    struct Place: Equatable {
+        let path: String
+        let row: Int?
+    }
+
+    private var path: String?
+    private var waiting = false
+
+    /// The row to scroll to now.
+    mutating func row(for place: Place) -> Int? {
+        if place.path != path {
+            path = place.path
+            waiting = true
+        }
+        guard waiting, let row = place.row else { return nil }
+        waiting = false
+        return row
+    }
+}
+
 /// The floating folder-tree card: a titled panel over a scrollable, indented row list.
 struct FolderTreePanelView: View {
     let model: CoreModel
@@ -48,6 +72,7 @@ struct FolderTreePanelView: View {
     let maxWidth: CGFloat
 
     @State private var contentHeight: CGFloat = 0
+    @State private var toReveal = FolderToReveal()
 
     private let chromeHeight = PanelMetrics.headerHeight + 2  // header + groove
 
@@ -87,13 +112,13 @@ struct FolderTreePanelView: View {
                 .frame(height: scrollHeight)
                 .onPreferenceChange(TreeContentHeight.self) { contentHeight = $0 }
                 // Advancing to a folder that scrolled out of view (⌘←/→ especially, on a
-                // short window) pulls it back — keyed on the current folder's path, so an
-                // unrelated expand/collapse never yanks the scroll. Nil anchor = the minimal
-                // scroll to reveal it, so an already-visible current row doesn't jump.
-                .onChange(of: model.currentTreePath, initial: true) { _, _ in
-                    guard let current = model.treeCurrentRow else { return }
+                // short window) pulls it back. Nil anchor = the minimal scroll to reveal it,
+                // so an already-visible current row doesn't jump.
+                .onChange(of: FolderToReveal.Place(path: model.currentTreePath, row: model.treeCurrentRow), initial: true)
+                { _, place in
+                    guard let row = toReveal.row(for: place) else { return }
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        proxy.scrollTo(current)
+                        proxy.scrollTo(row)
                     }
                 }
                 .onChange(of: model.treeReveals) { _, _ in

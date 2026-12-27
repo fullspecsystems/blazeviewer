@@ -6144,57 +6144,74 @@ mod tests {
         assert!(wait(false) > std::time::Duration::from_secs(60));
     }
 
+    /// How [`rows_in_sight`] is called, so that the test can be tried on one that does too much.
+    type LayOut = fn(&mut egui::Ui, usize, f32, &mut dyn FnMut(&mut egui::Ui, usize));
+
+    /// What a scrolled list of `count` rows does with this layout, once it has settled: the rows that can be seen, with
+    /// where they are, the height of all of it, and the most rows it was asked for in one pass.
+    fn scrolled(count: usize, offset: f32, layout: LayOut) -> (Vec<(usize, f32)>, f32, usize) {
+        let ctx = egui::Context::default();
+        let (mut seen, mut size, mut most) = (Vec::new(), 0.0, 0);
+        // Twice: the first time there's no offset yet.
+        for _ in 0..2 {
+            seen.clear();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    let area = egui::ScrollArea::vertical()
+                        .max_height(SIGHT)
+                        .vertical_scroll_offset(offset);
+                    let out = area.show(ui, |ui| {
+                        let mut asked = 0;
+                        layout(ui, count, TREE_ROW_H, &mut |ui, i| {
+                            asked += 1; // whether or not anybody can see it: this is what a long list costs
+                            let size = egui::vec2(100.0, TREE_ROW_H);
+                            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            if rect.intersects(ui.clip_rect()) {
+                                seen.push((i, rect.top()));
+                            }
+                        });
+                        most = most.max(asked);
+                    });
+                    size = out.content_size.y;
+                });
+            });
+        }
+        (seen, size, most)
+    }
+
+    const SIGHT: f32 = 300.0;
+    /// As many as fit, and one that's cut off at each end.
+    const FIT: usize = (SIGHT / (TREE_ROW_H + 1.0)) as usize + 2;
+
+    fn every_row(
+        ui: &mut egui::Ui,
+        count: usize,
+        _: f32,
+        row: &mut dyn FnMut(&mut egui::Ui, usize),
+    ) {
+        (0..count).for_each(|i| row(ui, i));
+    }
+
     /// Wherever it's scrolled to, the rows are where they'd be if all of them were laid out, and nobody else's are
     /// touched (task #311).
     #[test]
     fn only_the_rows_in_sight_are_laid_out() {
-        const HEIGHT: f32 = 300.0;
-        let show = |count: usize, offset: f32, all: bool| {
-            let ctx = egui::Context::default();
-            let (mut rows, mut size) = (Vec::new(), 0.0);
-            // Twice: the first time there's no offset yet.
-            for _ in 0..2 {
-                rows.clear();
-                let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        let area = egui::ScrollArea::vertical()
-                            .max_height(HEIGHT)
-                            .vertical_scroll_offset(offset);
-                        let out = area.show(ui, |ui| {
-                            let mut row = |ui: &mut egui::Ui, i: usize| {
-                                let size = egui::vec2(100.0, TREE_ROW_H);
-                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                if rect.intersects(ui.clip_rect()) {
-                                    rows.push((i, rect.top()));
-                                }
-                            };
-                            match all {
-                                true => (0..count).for_each(|i| row(ui, i)),
-                                false => rows_in_sight(ui, count, TREE_ROW_H, |ui, i| {
-                                    row(ui, i);
-                                }),
-                            }
-                        });
-                        size = out.content_size.y;
-                    });
-                });
-            }
-            (rows, size)
-        };
+        let ours: LayOut = |ui, count, height, row| rows_in_sight(ui, count, height, row);
         for count in [0, 1, 5, 12, 2_000] {
             for offset in [0.0, 13.0, 26.0, 1_000.5, 51_700.0, 90_000.0] {
-                let (seen, size) = show(count, offset, false);
-                assert_eq!(
-                    (seen.clone(), size),
-                    show(count, offset, true),
-                    "{count} {offset}"
-                );
-                assert!(seen.len() <= 13, "{count} {offset}: {}", seen.len());
+                let (seen, size, most) = scrolled(count, offset, ours);
+                let (all, height, _) = scrolled(count, offset, every_row);
+                assert_eq!((seen, size), (all, height), "{count} {offset}");
+                assert!(most <= FIT, "{count} {offset}: {most} rows");
             }
         }
         // Many more than anybody would lay out.
-        assert!(!show(300_000, 1_000_000.0, false).0.is_empty());
+        let (seen, _, most) = scrolled(300_000, 1_000_000.0, ours);
+        assert!(!seen.is_empty() && most <= FIT, "{most} rows");
+        // The count above notices a layout that goes through all of them, although nobody could see the difference.
+        let (_, _, eager) = scrolled(2_000, 13.0, every_row);
+        assert_eq!(eager, 2_000);
     }
 
     /// A `.zip`/`.7z` deck derives its tree into the core's v1 `folder_tree_panel`, not the
