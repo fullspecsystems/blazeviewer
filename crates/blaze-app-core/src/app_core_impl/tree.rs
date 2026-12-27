@@ -13,6 +13,25 @@
 
 use super::*;
 
+/// A folder and what's in it.
+type FolderRead = (PathBuf, Vec<crate::folder_tree::DiskTarget>);
+
+/// Always answers, even when whoever reads the folder trips over it: then there's nothing in it. The tree would show it as
+/// loading for ever.
+struct FolderAnswer(FolderRead, std::sync::mpsc::Sender<FolderRead>);
+
+impl FolderAnswer {
+    fn to(tx: std::sync::mpsc::Sender<FolderRead>, folder: PathBuf) -> Self {
+        FolderAnswer((folder, Vec::new()), tx)
+    }
+}
+
+impl Drop for FolderAnswer {
+    fn drop(&mut self) {
+        let _ = self.1.send(std::mem::take(&mut self.0));
+    }
+}
+
 impl AppCore {
     /// Apply the tree's visibility after a hide/reveal: clear the bitmap when hidden,
     /// force a rebuild against fresh state when revealed (the signature gate re-runs
@@ -525,6 +544,9 @@ impl AppCore {
         // setting no longer matches what the tree was read with (task #108) — a live toggle then
         // refreshes the rows (its already-loaded children were read under the old setting).
         let show_archives = self.settings.show_archives;
+        // The photo on screen can be somewhere else altogether, when files from several folders were opened together. No
+        // tree has both then, and it's about the photo.
+        let in_deck = current.starts_with(&self.root);
         let rebuild = self.fs_tree.as_ref().is_none_or(|t| {
             // Rebuild when the current image folder left the tree root, when the Show Archives
             // setting no longer matches (task #108), OR when the *deck root* itself moved outside
@@ -535,16 +557,19 @@ impl AppCore {
             // can't browse the newly-opened deck's siblings. `FsTree::set_current` refuses to
             // reveal an out-of-root folder, so the invariant "deck root ⊆ tree root" must hold.
             current.strip_prefix(t.root()).is_err()
-                || self.root.strip_prefix(t.root()).is_err()
+                || (in_deck && self.root.strip_prefix(t.root()).is_err())
                 || t.show_archives() != show_archives
         });
         if rebuild {
-            let root = self
-                .root
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty() && current.starts_with(p))
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| self.root.clone());
+            let above = |path: &Path| {
+                let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+                parent.map(Path::to_path_buf)
+            };
+            let root = above(&self.root)
+                .filter(|p| current.starts_with(p))
+                .or_else(|| in_deck.then(|| self.root.clone()))
+                .or_else(|| above(&current))
+                .unwrap_or(current);
             let mut tree = crate::fs_tree::FsTree::new(root);
             tree.set_show_archives(show_archives);
             self.fs_tree = Some(tree);
@@ -606,32 +631,35 @@ impl AppCore {
         let (Some(tree), Some(io)) = (self.fs_tree.as_ref(), self.fs_tree_io.as_mut()) else {
             return;
         };
-        let news = std::mem::replace(&mut io.looked_at, tree.version()) != tree.version();
-        if !news && !io.waiting {
-            return;
+        if std::mem::replace(&mut io.looked_at, tree.shape()) != tree.shape() {
+            io.waiting = tree.unread();
+            io.waiting.retain(|path| !io.pending.contains(path));
+            // The way to the folder on screen comes first.
+            let on_the_way = |path: &Path| tree.current().is_some_and(|c| c.starts_with(path));
+            let order = |path: &PathBuf| (!on_the_way(path), path.clone());
+            io.waiting.sort_by_cached_key(order);
         }
-        let mut unread = tree.unread();
-        unread.retain(|path| !io.pending.contains(path));
-        // The way to the folder on screen comes first.
-        let on_the_way = |path: &Path| tree.current().is_some_and(|c| c.starts_with(path));
-        unread.sort_unstable_by(|a, b| (!on_the_way(a), a).cmp(&(!on_the_way(b), b)));
-        io.waiting = false;
-        for path in unread {
+        let mut full: Vec<crate::readers::Place> = Vec::new();
+        for path in std::mem::take(&mut io.waiting) {
+            let place = crate::readers::Place::of(&path);
+            if full.contains(&place) {
+                io.waiting.push(path);
+                continue;
+            }
             let (tx, folder) = (io.tx.clone(), path.clone());
             // Read subfolders always, and archive files too when Show Archives is on
             // (task #108) — an archive shows as a leaf zipper row inside the folder.
             let show_archives = self.settings.show_archives;
-            let place = crate::readers::Place::of(&path);
-            let begun = self.tree_readers.run_now(place, move || {
-                let children = crate::folder_tree::dir_children(&folder, show_archives);
-                let _ = tx.send((folder, children));
+            let begun = self.tree_readers.run_now(place.clone(), move || {
+                let mut answer = FolderAnswer::to(tx, folder);
+                answer.0 .1 = crate::folder_tree::dir_children(&answer.0 .0, show_archives);
             });
-            match begun {
-                true => {
-                    io.asked = Some(self.now);
-                    io.pending.insert(path);
-                }
-                false => io.waiting = true,
+            if begun {
+                io.asked = Some(self.now);
+                io.pending.insert(path);
+            } else {
+                full.push(place);
+                io.waiting.push(path);
             }
         }
     }
@@ -643,7 +671,8 @@ impl AppCore {
         const SOON: Duration = Duration::from_millis(250);
         const LATER: Duration = Duration::from_millis(100);
         let io = self.fs_tree_io.as_ref();
-        let reads = |io: &&crate::app_core::FsTreeIo| !io.pending.is_empty() || io.waiting;
+        let reads =
+            |io: &&crate::app_core::FsTreeIo| !io.pending.is_empty() || !io.waiting.is_empty();
         let io = io.filter(reads).filter(|_| self.tree_panel_visible())?;
         let new = io.asked.is_some_and(|at| self.now < at + SOON);
         Some(self.now + if new { self.frame_interval } else { LATER })
@@ -962,6 +991,7 @@ mod tests {
                     answer("/A/B", &[]);
                 }
                 assert_eq!(frames(&mut core), 0, "{how}, answered: {answered}");
+                assert_eq!(core.fs_tree_wake(), None, "{how}: nor later on");
                 assert!(!core.work_pending());
                 // Shown again, what has come is there, once.
                 show(&mut core);
@@ -1112,7 +1142,7 @@ mod tests {
         core.fs_tree_extend_up(); // and one more above them
         core.tick();
         let io = core.fs_tree_io.as_ref().unwrap();
-        assert!(io.pending.is_empty() && io.waiting);
+        assert!(io.pending.is_empty() && !io.waiting.is_empty());
         assert_eq!(core.tree_readers.threads(), Readers::IN_ONE_PLACE);
         // It's looked at again every now and then, not in every frame, and not at all while it's hidden.
         core.now += Duration::from_secs(1);
@@ -1150,6 +1180,55 @@ mod tests {
         }
     }
 
+    /// Codex's finding: whoever trips over a folder never answered, and it said that it was loading until Blaze was closed.
+    #[test]
+    fn a_folder_that_somebody_trips_over_is_an_empty_one() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tripped = std::thread::spawn(move || {
+            let _answer = FolderAnswer::to(tx, "/A/B".into());
+            panic!("a name that nobody expected");
+        });
+        assert!(tripped.join().is_err());
+        assert_eq!(rx.recv().unwrap(), (PathBuf::from("/A/B"), vec![]));
+        // One that isn't begun hasn't been read, and is asked for again.
+        let (mut core, _) = reading();
+        let place = crate::readers::Place::of(Path::new("/A"));
+        let (gate, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(std::sync::Mutex::new(wait));
+        for _ in 0..crate::readers::Readers::IN_ONE_PLACE {
+            let wait = Arc::clone(&wait);
+            assert!(core.tree_readers.run_now(place.clone(), move || {
+                let _ = wait.lock().unwrap().recv();
+            }));
+        }
+        core.fs_tree_io = Some(Default::default());
+        core.tick();
+        let io = core.fs_tree_io.as_ref().unwrap();
+        assert!(io.rx.try_recv().is_err() && !io.waiting.is_empty());
+        drop(gate);
+    }
+
+    /// Codex's finding: photos from two folders that have nothing in common were opened together. The tree was made anew
+    /// on every tick, for a folder that it never got to.
+    #[test]
+    fn photos_from_folders_that_have_nothing_in_common() {
+        let files = ["/A/x/1.jpg", "/B/y/2.jpg", "/A/x/deep/3.jpg", "/4.jpg"];
+        let (mut core, _) = reading();
+        core.source = Arc::new(FsSource::new(files.map(PathBuf::from).to_vec()));
+        core.playlist = Playlist::new(files.len(), 0);
+        core.root = "/A/x".into();
+        let roots = ["/A", "/B", "/A", "/"];
+        for (item, root) in roots.into_iter().enumerate() {
+            core.displayed_item = Some(item);
+            core.ensure_fs_tree();
+            let tree = core.fs_tree.as_ref().unwrap();
+            assert_eq!(tree.root(), Path::new(root), "{item}");
+            let version = tree.version();
+            core.ensure_fs_tree();
+            assert_eq!(core.fs_tree_version(), version, "{item}: and it stays");
+        }
+    }
+
     /// Rafael's finding (task #314): the numbers beside the folders were counted anew only when another folder came up or
     /// one had been read. A folder that was still being searched kept the first number.
     #[test]
@@ -1160,7 +1239,7 @@ mod tests {
         };
         let badges = |core: &AppCore| -> Vec<(String, Option<u64>)> {
             let rows = core.fs_tree_rows();
-            rows.iter().map(|r| (r.name.clone(), r.count)).collect()
+            rows.iter().map(|r| (r.name.to_string(), r.count)).collect()
         };
         let is = |all: &[(&str, Option<u64>)]| -> Vec<(String, Option<u64>)> {
             all.iter().map(|(n, c)| (n.to_string(), *c)).collect()

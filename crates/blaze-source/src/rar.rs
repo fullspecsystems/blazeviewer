@@ -279,7 +279,8 @@ impl RarSource {
 
     /// Decode a lazy (non-solid) entry: open + seek + bounded streaming decode
     /// with CRC verification. Independent per call — the decode pool reads
-    /// from many workers at once.
+    /// from many workers at once. Only the first `most` bytes of it, which then
+    /// nothing vouches for: the CRC is that of the whole entry.
     #[allow(clippy::too_many_arguments)]
     fn read_lazy(
         &self,
@@ -290,6 +291,7 @@ impl RarSource {
         store: bool,
         codec: RarCodec,
         crypt: Option<&RunKey>,
+        most: u64,
     ) -> io::Result<Vec<u8>> {
         if e.unpack > MAX_ENTRY_BYTES {
             return Err(io::Error::new(
@@ -300,7 +302,8 @@ impl RarSource {
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(offset))?;
         let mut buf = Vec::new();
-        buf.try_reserve_exact(e.unpack as usize).map_err(|_| {
+        let wanted = e.unpack.min(most);
+        buf.try_reserve_exact(wanted as usize).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::OutOfMemory,
                 "archive entry too large to allocate",
@@ -313,21 +316,21 @@ impl RarSource {
         let unpack = e.unpack;
         let mut decode = |run: &mut dyn Read| -> io::Result<()> {
             if store {
-                run.take(unpack).read_to_end(&mut buf)?;
+                run.take(wanted).read_to_end(&mut buf)?;
             } else {
                 match codec {
                     RarCodec::Rar5 => {
                         let dec =
                             compcol::rar5::Decoder::with_unpack_size_and_window(unpack, window);
                         compcol::io::DecoderReader::new(run, dec)
-                            .take(unpack)
+                            .take(wanted)
                             .read_to_end(&mut buf)
                             .map_err(remap_codec_refusal)?;
                     }
                     RarCodec::Rar3 => {
                         let dec = compcol::rar3::Decoder::with_unpack_size(unpack);
                         compcol::io::DecoderReader::new(run, dec)
-                            .take(unpack)
+                            .take(wanted)
                             .read_to_end(&mut buf)
                             .map_err(remap_codec_refusal)?;
                     }
@@ -359,11 +362,14 @@ impl RarSource {
                 decode(&mut run)?;
             }
         }
-        if buf.len() as u64 != e.unpack {
+        if buf.len() as u64 != wanted {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "archive entry truncated",
             ));
+        }
+        if wanted < e.unpack {
+            return Ok(buf);
         }
         verify_crc(e, &buf).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
         Ok(buf)
@@ -392,6 +398,15 @@ impl ItemSource for RarSource {
     }
 
     fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
+        self.bytes_prefix(i, usize::MAX)
+    }
+
+    fn in_ram(&self, i: usize) -> bool {
+        let entry = self.items.get(i).map(|&j| &self.entries[j].data);
+        matches!(entry, Some(EntryData::Resident(_)))
+    }
+
+    fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
         let &j = self.items.get(i).ok_or_else(out_of_range)?;
         let e = &self.entries[j];
         match &e.data {
@@ -402,8 +417,13 @@ impl ItemSource for RarSource {
                 store,
                 codec,
                 crypt,
-            } => self.read_lazy(e, *offset, *pack, *window, *store, *codec, crypt.as_ref()),
-            EntryData::Resident(bytes) => Ok(bytes.to_vec()),
+            } => {
+                let crypt = crypt.as_ref();
+                self.read_lazy(
+                    e, *offset, *pack, *window, *store, *codec, crypt, max as u64,
+                )
+            }
+            EntryData::Resident(bytes) => Ok(bytes[..bytes.len().min(max)].to_vec()),
             EntryData::Unavailable(why) => Err(io::Error::new(io::ErrorKind::Unsupported, *why)),
         }
     }
@@ -1523,6 +1543,31 @@ mod tests {
     fn open_pw(bytes: &[u8], tag: &str, password: &str) -> Result<RarSource, OpenError> {
         let path = fixture(tag, bytes);
         RarSource::open(&path, is_img, None, u64::MAX, Some(password))
+    }
+
+    /// Only as much as somebody wants of a large entry, and no more unpacked than that.
+    #[test]
+    fn the_beginning_of_an_entry() {
+        let plain = |bytes, tag| open(bytes, tag).unwrap();
+        let sources = [
+            (plain(STORE_NONSOLID, "head_store"), false),
+            (plain(LZ_NONSOLID, "head_lz"), false),
+            (plain(RAR4_LZ_NONSOLID, "head_rar4"), false),
+            (plain(LZ_SOLID, "head_solid"), true),
+            (open_pw(ENCRYPTED, "head_pw", "hunter2").unwrap(), false),
+        ];
+        for (src, in_ram) in sources {
+            for i in 0..src.len() {
+                let all = src.bytes(i).unwrap();
+                for most in [0, 1, 100, all.len(), usize::MAX] {
+                    let head = src.bytes_prefix(i, most).unwrap();
+                    assert!(head == all[..all.len().min(most)], "{} {most}", src.name(i));
+                    assert!(head.capacity() <= all.len().min(most).max(64), "{most}");
+                }
+                assert_eq!(src.in_ram(i), in_ram, "{}", src.name(i));
+            }
+            assert!(src.bytes_prefix(99, 1).is_err() && !src.in_ram(99));
+        }
     }
 
     #[test]

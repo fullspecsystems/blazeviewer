@@ -837,7 +837,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
 
     let row = |name: &str, depth: u32, cur: bool, exp: bool, kids: bool, count: Option<u64>| {
         fs_tree::Row {
-            path: format!("/Users/jdlien/Pictures/{name}").into(),
+            path: std::path::PathBuf::from(format!("/Users/jdlien/Pictures/{name}")).into(),
             name: name.into(),
             depth,
             expanded: exp,

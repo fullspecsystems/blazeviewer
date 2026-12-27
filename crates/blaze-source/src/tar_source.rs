@@ -594,6 +594,10 @@ impl ItemSource for TarSource {
         }
     }
 
+    fn in_ram(&self, _i: usize) -> bool {
+        matches!(self.store, Store::Eager(_))
+    }
+
     /// A plain tar is on the disk, and a book of photos can be gigabytes.
     fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
         let &j = self.items.get(i).ok_or_else(out_of_range)?;

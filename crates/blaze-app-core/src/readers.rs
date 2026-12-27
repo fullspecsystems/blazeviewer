@@ -12,14 +12,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use blaze_source::ItemSource;
 
-/// Where something is, going by its path alone. Asking the system about a dead share takes as long as the share does. A
-/// folder that's really a link to a share counts as being here.
+/// Where something is, going by its path and the system's list of shares. Asking about the path itself takes as long as a
+/// dead share does. A folder that's really a link to a share counts as being here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
     /// The disk this computer started from.
     Here,
     /// Another one, or a share.
-    Drive(PathBuf),
+    Drive(Arc<Path>),
     /// No file at all, only a source of its own.
     Other(usize),
 }
@@ -28,28 +28,45 @@ impl Place {
     pub fn of(path: &Path) -> Place {
         let mut parts = path.components();
         if let Some(Component::Prefix(prefix)) = parts.next() {
-            return match prefix.kind() {
-                Prefix::Disk(d) | Prefix::VerbatimDisk(d) if is_system_drive(d) => Place::Here,
-                _ => Place::Drive(PathBuf::from(prefix.as_os_str().to_ascii_lowercase())),
+            let drive = match prefix.kind() {
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) if is_system_drive(d) => {
+                    return Place::Here
+                }
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => format!("{}:", d as char),
+                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!(
+                    r"\\{}\{}",
+                    server.to_string_lossy(),
+                    share.to_string_lossy()
+                ),
+                _ => prefix.as_os_str().to_string_lossy().into_owned(),
             };
+            return Place::Drive(PathBuf::from(drive.to_lowercase()).into());
         }
-        let names: Vec<&str> = parts
-            .map(|c| c.as_os_str().to_str().unwrap_or(""))
-            .collect();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(share) = shares::over(path) {
+            return Place::Drive(share);
+        }
+        let mut names = [""; 5];
+        for (name, part) in names.iter_mut().zip(parts) {
+            *name = part.as_os_str().to_str().unwrap_or("?");
+        }
         // Where each system puts the drives and shares it finds.
-        let depth = match names[..] {
-            ["Volumes" | "mnt" | "net", _, ..] => 2,
-            ["media", _, _, ..] => 3,
-            ["run", "media", _, _, ..] => 4,
-            ["run", "user", _, "gvfs", _, ..] => 5,
+        let depth = match names {
+            [_, "", ..] => return Place::Here,
+            ["Volumes" | "mnt" | "net", ..] => 2,
+            ["media", _, drive, ..] if !drive.is_empty() => 3,
+            ["run", "media", _, drive, _] if !drive.is_empty() => 4,
+            ["run", "user", _, "gvfs", share] if !share.is_empty() => 5,
             _ => return Place::Here,
         };
-        Place::Drive(path.components().take(depth + 1).collect())
+        let drive: PathBuf = path.components().take(depth + 1).collect();
+        Place::Drive(drive.into())
     }
 
-    /// Where an item is read from: its own file, or the archive it's in.
+    /// Where an item is read from: its own file, or the archive it's in. One that's unpacked already is in RAM.
     pub fn of_item(source: &Arc<dyn ItemSource>, item: usize) -> Place {
-        match source.media_path(item).or_else(|| source.container()) {
+        let packed = || source.container().filter(|_| !source.in_ram(item));
+        match source.media_path(item).or_else(packed) {
             Some(file) => Place::of(file),
             None => Place::Other(Arc::as_ptr(source).cast::<()>() as usize),
         }
@@ -57,9 +74,94 @@ impl Place {
 }
 
 fn is_system_drive(letter: u8) -> bool {
-    let system = std::env::var_os("SystemDrive");
-    let first = system.and_then(|d| d.to_str().and_then(|d| d.bytes().next()));
-    letter.eq_ignore_ascii_case(&first.unwrap_or(b'C'))
+    static SYSTEM: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let system = SYSTEM.get_or_init(|| {
+        let system = std::env::var_os("SystemDrive");
+        let first = system.and_then(|d| d.to_str().and_then(|d| d.bytes().next()));
+        first.unwrap_or(b'C')
+    });
+    letter.eq_ignore_ascii_case(system)
+}
+
+/// Shares can be anywhere, such as `/srv/photos`. The system has a list of them, which it gives without asking any.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod shares {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// How long the list is good for.
+    const FRESH: Duration = Duration::from_secs(5);
+
+    /// The share that `path` is on.
+    pub(super) fn over(path: &Path) -> Option<Arc<Path>> {
+        static KNOWN: Mutex<Option<(Instant, Vec<Arc<Path>>)>> = Mutex::new(None);
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if known.as_ref().is_none_or(|(at, _)| at.elapsed() > FRESH) {
+            *known = Some((Instant::now(), listed()));
+        }
+        let (_, shares) = known.as_ref()?;
+        innermost(shares, path)
+    }
+
+    pub(super) fn innermost(shares: &[Arc<Path>], path: &Path) -> Option<Arc<Path>> {
+        let over = shares.iter().filter(|s| path.starts_with(s));
+        over.max_by_key(|s| s.as_os_str().len()).cloned()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn listed() -> Vec<Arc<Path>> {
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: with no buffer it only counts.
+        let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+        let mut all: Vec<libc::statfs> = Vec::with_capacity(count.max(0) as usize + 4);
+        let size = all.capacity() * std::mem::size_of::<libc::statfs>();
+        // SAFETY: it writes no more than `size` bytes, and says how many of them it has filled in.
+        unsafe {
+            let filled = libc::getfsstat(all.as_mut_ptr(), size as libc::c_int, libc::MNT_NOWAIT);
+            all.set_len((filled.max(0) as usize).min(all.capacity()));
+        }
+        let shares = all
+            .iter()
+            .filter(|s| s.f_flags & libc::MNT_LOCAL as u32 == 0);
+        let at = shares.map(|s| {
+            // SAFETY: the system ends the name with a zero.
+            let name = unsafe { std::ffi::CStr::from_ptr(s.f_mntonname.as_ptr()) };
+            Path::new(std::ffi::OsStr::from_bytes(name.to_bytes())).into()
+        });
+        at.filter(|at: &Arc<Path>| at.parent().is_some()).collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn listed() -> Vec<Arc<Path>> {
+        std::fs::read("/proc/self/mounts").map_or_else(|_| Vec::new(), |list| of_linux(&list))
+    }
+
+    /// One line for each: what's there, where, its kind, and more. Odd characters are written as `\040`.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn of_linux(list: &[u8]) -> Vec<Arc<Path>> {
+        use std::os::unix::ffi::OsStrExt;
+        const KINDS: [&[u8]; 9] = [
+            b"nfs", b"nfs4", b"cifs", b"smb3", b"smbfs", b"9p", b"ceph", b"afs", b"davfs",
+        ];
+        let share = |line: &[u8]| {
+            let mut parts = line.split(|&b| b == b' ');
+            let (at, kind) = (parts.nth(1)?, parts.next()?);
+            let away = KINDS.contains(&kind) || kind.starts_with(b"fuse.");
+            if !away || at == b"/" {
+                return None;
+            }
+            let (mut name, mut rest) = (Vec::new(), at);
+            while let Some((&b, after)) = rest.split_first() {
+                let code = after.get(..3).filter(|_| b == b'\\');
+                let code =
+                    code.and_then(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 8).ok());
+                name.push(code.unwrap_or(b));
+                rest = if code.is_some() { &after[3..] } else { after };
+            }
+            Some(Path::new(std::ffi::OsStr::from_bytes(&name)).into())
+        };
+        list.split(|&b| b == b'\n').filter_map(share).collect()
+    }
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -140,17 +242,19 @@ impl Readers {
         queue.running.push(place.clone());
         drop(queue);
         let (off, job) = (Default::default(), Box::new(job));
-        self.start(Waiting { place, off, job });
-        true
+        self.start(Waiting { place, off, job })
     }
 
-    fn start(&self, first: Waiting) {
+    /// `false`: the system has no thread to give.
+    fn start(&self, first: Waiting) -> bool {
         let (readers, place) = (self.clone(), first.place.clone());
         let thread = std::thread::Builder::new().name("reader".into());
-        if thread.spawn(move || readers.work(first)).is_err() {
+        let begun = thread.spawn(move || readers.work(first)).is_ok();
+        if !begun {
             // The job is gone, and whoever waits for it hears that.
             self.queue().done(&place);
         }
+        begun
     }
 
     fn work(&self, mut now: Waiting) {
@@ -181,7 +285,7 @@ mod tests {
     use std::time::Duration;
 
     fn drive(name: &str) -> Place {
-        Place::Drive(name.into())
+        Place::Drive(Path::new(name).into())
     }
 
     /// Jobs that wait until they're told to go on.
@@ -281,6 +385,75 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(bench.readers.threads(), 0, "and then they're gone");
+    }
+
+    /// However somebody writes it, a drive or share is the same one.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_drive_has_several_spellings() {
+        for (one, other) in [
+            (r"Q:\a\b.jpg", r"\\?\q:\c.jpg"),
+            (r"\\NAS\Photos\a.jpg", r"\\?\UNC\nas\photos\b\c.jpg"),
+        ] {
+            assert_eq!(Place::of(Path::new(one)), Place::of(Path::new(other)));
+            assert_ne!(Place::of(Path::new(one)), Place::Here);
+        }
+        assert_eq!(
+            Place::of(Path::new(r"\\?\C:\a")),
+            Place::of(Path::new(r"c:\b"))
+        );
+    }
+
+    /// Codex's finding: a share can be anywhere, and `/srv/photos` counted as this computer's own disk.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_share_is_one_wherever_it_is() {
+        let list = b"/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n\
+            nas:/p /srv/photos nfs4 rw 0 0\n//nas/b /home/me/My\\040share cifs rw 0 0\n\
+            me@nas: /srv/photos/more fuse.sshfs rw 0 0\n/dev/sdb1 /data fuseblk rw 0 0\n\
+            nas:/root / nfs rw 0 0\nbroken\n";
+        let known = shares::of_linux(list);
+        let over = |path: &str| {
+            let share = shares::innermost(&known, Path::new(path));
+            share.map(|s| s.to_str().unwrap().to_string())
+        };
+        assert_eq!(over("/srv/photos/a.jpg").as_deref(), Some("/srv/photos"));
+        let inner = "/srv/photos/more";
+        assert_eq!(over("/srv/photos/more/a.jpg").as_deref(), Some(inner));
+        let odd = "/home/me/My share";
+        assert_eq!(over("/home/me/My share/a/b.jpg").as_deref(), Some(odd));
+        for here in ["/srv/photosynthesis/a", "/data/a", "/a", "/home/me/a"] {
+            assert_eq!(over(here), None, "{here}");
+        }
+        // And this computer's list can be read.
+        assert_eq!(Place::of(&std::env::temp_dir()), Place::Here);
+    }
+
+    /// An archive that's unpacked in RAM has nothing to do with the share it came from, and one that isn't has.
+    #[test]
+    fn an_archives_items_are_where_they_are_read_from() {
+        struct Packed(bool);
+        impl ItemSource for Packed {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                "a.jpg"
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                unreachable!()
+            }
+            fn container(&self) -> Option<&Path> {
+                Some(Path::new("/mnt/nas/book.rar"))
+            }
+            fn in_ram(&self, _: usize) -> bool {
+                self.0
+            }
+        }
+        let place = |in_ram| Place::of_item(&(Arc::new(Packed(in_ram)) as Arc<dyn ItemSource>), 0);
+        #[cfg(not(windows))]
+        assert_eq!(place(false), drive("/mnt/nas"));
+        assert!(matches!(place(true), Place::Other(_)));
     }
 
     /// The folder tree has its own list of what's next, and asks again.

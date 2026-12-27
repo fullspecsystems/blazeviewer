@@ -1711,13 +1711,17 @@ final class CoreModel {
         if usesFs != treeUsesFs { treeUsesFs = usesFs }
         if arrow != newestArrow { newestArrow = arrow }
         let version = core.tree_version()
-        if version == 0 || version != treeVersion {
+        let news = version == 0 || version != treeVersion
+        if news {
             treeVersion = version
             core.tree_refresh()
             treeRowCount = Int(core.tree_row_count())
+            treeStamp &+= 1
+        }
+        if news || path != currentTreePath {
+            // Another folder is on screen, and the rows may not know it yet. Then there's no row for it.
             let current = Int(core.tree_current_row())
             treeCurrentRow = current < 0 ? nil : current
-            treeStamp &+= 1
         }
         if path != currentTreePath { currentTreePath = path }
         let keys = core.keys_of_places_stamp()
@@ -4643,6 +4647,7 @@ final class CoreModel {
     ) {
         let data = core.take_pending_poster_bytes(requestId).shared
         guard !data.isEmpty else { return }
+        let deck = core.deck_of_details()  // another one may be open by the time there's an answer
         let loader = ArchiveVideoLoader(data: data, name: name)
         let asset = loader.makeAsset()
         // Poster: brightness-walk a few candidate times off the main thread; deliver the
@@ -4689,7 +4694,7 @@ final class CoreModel {
             let durMs = Int64((durSecs.isFinite && durSecs > 0) ? durSecs * 1000 : -1)
             let fpsMilli = UInt32(max(0, (Double(fps) * 1000).rounded()))
             await self?.deliverArchiveVideoMeta(
-                item: item, codec: codec, fpsMilli: fpsMilli, durationMs: durMs, hasAudio: hasAudio)
+                deck: deck, item: item, codec: codec, fpsMilli: fpsMilli, durationMs: durMs, hasAudio: hasAudio)
             _ = loader
         }
     }
@@ -4744,9 +4749,9 @@ final class CoreModel {
 
     /// Hand an archive-video's probed stream facts to the core (main actor) for the inspector.
     @MainActor private func deliverArchiveVideoMeta(
-        item: UInt64, codec: String, fpsMilli: UInt32, durationMs: Int64, hasAudio: Bool
+        deck: UInt64, item: UInt64, codec: String, fpsMilli: UInt32, durationMs: Int64, hasAudio: Bool
     ) {
-        core.archive_video_meta_ready(item, codec, fpsMilli, durationMs, hasAudio)
+        core.archive_video_meta_ready(deck, item, codec, fpsMilli, durationMs, hasAudio)
         kick()
     }
 

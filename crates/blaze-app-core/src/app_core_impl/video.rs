@@ -259,12 +259,17 @@ impl AppCore {
     /// otherwise win on timing alone.
     pub fn archive_video_meta_ready(
         &mut self,
+        deck: u64,
         item: usize,
         codec: String,
         fps_milli: u32,
         duration_ms: i64,
         has_audio: bool,
     ) {
+        // The shell takes its time, and by now `item` can be something else in another deck.
+        if deck != self.details_gen {
+            return;
+        }
         // A catalog-bearing entry is strictly richer than anything this path can build.
         if self
             .exif_cache
@@ -3683,7 +3688,7 @@ mod tests {
         );
         seed_details(&mut core, 2, Some(cat), Some(true));
 
-        core.archive_video_meta_ready(2, "HEVC".to_string(), 30_000, 5_000, true);
+        core.archive_video_meta_ready(core.details_gen, 2, "HEVC".to_string(), 30_000, 5_000, true);
 
         let d = core.exif_cache.get(&2).expect("still cached");
         assert!(d.media.is_some(), "the catalog must survive");
@@ -3693,7 +3698,7 @@ mod tests {
         );
         // ...but it still populates an entry that has no catalog.
         core.exif_cache.remove(&2);
-        core.archive_video_meta_ready(2, "HEVC".to_string(), 30_000, 5_000, true);
+        core.archive_video_meta_ready(core.details_gen, 2, "HEVC".to_string(), 30_000, 5_000, true);
         assert!(core
             .exif_cache
             .get(&2)
@@ -3701,6 +3706,12 @@ mod tests {
             .fields
             .iter()
             .any(|(k, v)| k == "Video codec" && v == "HEVC"));
+        // One for the deck before says nothing about this one (Codex's finding).
+        core.exif_cache.clear();
+        core.details_gen += 1;
+        let before = core.details_gen - 1;
+        core.archive_video_meta_ready(before, 2, "HEVC".to_string(), 30_000, 5_000, true);
+        assert!(core.exif_cache.is_empty());
     }
 
     /// A shell-probed archive-video's facts become the inspector's rows (codec/fps/duration/
@@ -3708,7 +3719,7 @@ mod tests {
     #[test]
     fn archive_video_meta_ready_builds_inspector_rows() {
         let mut core = test_core();
-        core.archive_video_meta_ready(2, "HEVC".to_string(), 30_000, 5_000, true);
+        core.archive_video_meta_ready(core.details_gen, 2, "HEVC".to_string(), 30_000, 5_000, true);
         let rows = &core
             .exif_cache
             .get(&2)
@@ -3726,7 +3737,7 @@ mod tests {
             .any(|e| matches!(e, contract::CoreEffect::PanelsChanged)));
 
         // Unknown duration (-1) is omitted; no audio reads "No".
-        core.archive_video_meta_ready(3, "H.264".to_string(), 0, -1, false);
+        core.archive_video_meta_ready(core.details_gen, 3, "H.264".to_string(), 0, -1, false);
         let rows = &core.exif_cache.get(&3).unwrap().fields;
         assert!(
             !rows.iter().any(|(k, _)| k == "Duration"),

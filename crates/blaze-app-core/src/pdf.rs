@@ -180,6 +180,9 @@ impl ItemSource for Pages {
             Err(io::ErrorKind::NotFound.into())
         }
     }
+    fn in_ram(&self, _i: usize) -> bool {
+        true
+    }
     fn decrypted_bytes(&self, i: usize) -> Option<Arc<Vec<u8>>> {
         self.decrypted.clone().filter(|_| i < self.count)
     }

@@ -508,7 +508,7 @@ impl AppCore {
         let looked = self.details_desk.looked.as_ref();
         if self.displayed_item != Some(item)
             || looked.is_some_and(|l| l.item == item)
-            || self.details_probe.is_some()
+            || self.details_probe.as_ref().is_some_and(|p| p.item == item)
         {
             return;
         }
@@ -520,13 +520,18 @@ impl AppCore {
     /// Which version of its file the details of `item` are about, if it can be another one by now. What plays has its
     /// file open, and goes on with that one, whatever happens at its path.
     fn version_known(&self, item: usize) -> Option<blaze_source::Revision> {
-        let plays = self.video.is_some() || self.audio_play.is_some();
         let details = self.exif_cache.get(&item)?;
         let known = details
             .from
             .filter(|_| details.probe_state == ProbeState::Ready)?;
-        (!plays || crate::media_details::is_photo(self.source.as_ref(), item))
-            .then_some(known.revision)
+        (!self.has_its_file_open(item)).then_some(known.revision)
+    }
+
+    /// Whether `item` plays, or could go on at any moment. A recording that's only shown where it was left has no player.
+    fn has_its_file_open(&self, item: usize) -> bool {
+        let song = self.audio_play.as_ref().is_some_and(|a| !a.parked);
+        (self.video.is_some() || song)
+            && !crate::media_details::is_photo(self.source.as_ref(), item)
     }
 
     /// Copy this about `item`, once its file has been read, and looked at again: it may be another one than the one
@@ -545,6 +550,7 @@ impl AppCore {
             item,
             what,
             asked: now,
+            heard: now,
             told: false,
             rounds: 0,
             recipe: None,
@@ -568,11 +574,8 @@ impl AppCore {
         if self.details_probe.as_ref().is_some_and(|p| p.item == item) {
             return self.wait_for_copy();
         }
-        if self.details_desk.coming == Some(item) {
-            if !self.target_caught_up() {
-                return self.wait_for_copy();
-            }
-            self.details_desk.coming = None;
+        if self.picture_is_coming(item) {
+            return self.wait_for_copy();
         }
         let known = self
             .exif_cache
@@ -618,8 +621,8 @@ impl AppCore {
         };
         let (now, item) = (self.now, copy.item);
         let probe = self.details_probe.as_ref().filter(|p| p.item == item);
-        let last = probe.map_or(copy.asked, |p| p.heard().max(copy.asked));
-        let waited = now.saturating_duration_since(last);
+        copy.heard = probe.map_or(copy.heard, |p| p.heard().max(copy.heard));
+        let waited = now.saturating_duration_since(copy.heard);
         if waited >= FOR_A_LOOK && probe.is_some_and(|p| p.only_looks()) {
             // What's known is about the photo on screen. That's better than nothing, with a word about it.
             self.drop_details_probe();
@@ -703,11 +706,22 @@ impl AppCore {
         let here = self.displayed_item == Some(item);
         let known = self.exif_cache.get(&item);
         let versions = known.and_then(|k| k.from).zip(facts.from);
-        let another = versions.is_some_and(|(known, new)| new.revision.differs(&known.revision));
-        if another && here && versions.is_some_and(|(known, new)| new.read < known.read) {
-            // Its file has been replaced while this was being decoded, and the new one read already.
+        let another = versions.is_some_and(|(known, new)| new.revision.is_another(&known.revision));
+        // The picture on screen is from one file and this from another, such as the full size that's only read once
+        // somebody stays. Whichever is older, both have to come from the one that's there now.
+        let mixed = another && here && self.current.is_some() && !self.picture_is_coming(item);
+        if another && !here && self.ring.is_tracked(item) {
+            return; // there's a picture of the older one, and what's known stays with it until somebody looks
+        }
+        if let Some((known, new)) = versions.filter(|_| mixed) {
+            let older = new.read < known.read;
+            if !older && !new.revision.settled() {
+                return; // it's still being written, and would be taken in again and again
+            }
             self.details_desk.outdated = Some(item);
-            return;
+            if older {
+                return;
+            }
         }
         let news = !known.is_some_and(|known| known.says_the_same(&facts));
         self.exif_cache.insert(item, facts);
@@ -738,7 +752,12 @@ impl AppCore {
     /// When to look for what's being read. An answer mostly comes at once. When it doesn't, a dead share may take minutes,
     /// and the app shouldn't run at full speed for that long.
     pub(super) fn details_wake(&self) -> Option<Instant> {
-        let probe = self.details_probe.as_ref()?;
+        let desk = &self.details_desk;
+        let Some(probe) = self.details_probe.as_ref() else {
+            // Whatever they wait for comes in a tick, after this has been looked at.
+            let waits = desk.copy.is_some() || desk.outdated.is_some();
+            return waits.then(|| self.now + self.frame_interval);
+        };
         let waited = self.now.saturating_duration_since(probe.asked);
         let next = match waited < SOON {
             true => self.frame_interval,
@@ -748,8 +767,13 @@ impl AppCore {
         Some(self.now + next)
     }
 
-    /// While a file is being read: a photo's is only read for as long as somebody wants to know, and whoever looks at the
-    /// panel sees when it takes unusually long.
+    /// Whether a new picture of `item` is on its way, because its file was replaced.
+    fn picture_is_coming(&self, item: usize) -> bool {
+        self.details_desk.coming == Some(item)
+    }
+
+    /// While a file is being read: a photo's is only read for as long as somebody wants to know, and a film's until it's
+    /// stuck. Whoever looks at the panel sees when it takes unusually long.
     fn wait_for_details(&mut self) {
         let details = self.slot_content() == Some(SlotContent::Details);
         let copy = self.details_desk.copy.as_ref().map(|c| c.item);
@@ -760,10 +784,10 @@ impl AppCore {
         };
         probe.listen(now);
         let its = Some(probe.item);
-        if probe.photo && !(here == its && (details || copy == its)) {
+        let stuck = probe.is_stuck(now);
+        if (probe.photo || stuck) && !(here == its && (details || copy == its)) {
             return self.drop_details_probe();
         }
-        let stuck = probe.is_stuck(now);
         if std::mem::replace(&mut probe.told, stuck) != stuck {
             self.emit_panels_changed();
             if details && here == its {
@@ -781,7 +805,11 @@ impl AppCore {
     /// "Reading…" forever, and never re-probe (the placeholder is also the spawn guard).
     pub fn poll_details_probe(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        if let Some(item) = self.details_desk.outdated.take() {
+        if self.details_desk.coming.is_some() && self.target_caught_up() {
+            self.details_desk.coming = None;
+        }
+        let outdated = self.details_desk.outdated.take();
+        if let Some(item) = outdated.filter(|_| self.displayed_item == outdated) {
             self.take_in_another_file(item);
         }
         match self.details_probe.as_ref().map(|p| p.rx.try_recv()) {
@@ -802,6 +830,16 @@ impl AppCore {
         // A deck rebuilt while probing has reassigned the indices, and another file can have come to this one.
         if probe.gen != self.details_gen || self.source.name(item) != probe.identity {
             return self.forget_loading(item);
+        }
+        // Somebody has gone on to the next photo just now. If this one's file is another one, its picture has to be taken in
+        // anew, too, and that's for when it comes up again.
+        if probe.photo && self.displayed_item.or(self.target_item) != Some(item) {
+            return self.forget_loading(item);
+        }
+        let now = self.right_now();
+        let copy = self.details_desk.copy.as_mut();
+        if let Some(copy) = copy.filter(|c| c.item == item) {
+            copy.heard = now;
         }
         let looked = |gone| {
             let sure = true;
@@ -857,16 +895,18 @@ impl AppCore {
         let known = known.filter(|d| d.probe_state == ProbeState::Ready);
         let versions = known.and_then(|k| k.from).zip(details.from);
         let another = known.zip(versions).is_some_and(|(known, (before, now))| {
-            let says_more = !details.partial && !known.says_the_same(&details);
-            now.revision.differs(&before.revision)
-                || (says_more && !before.revision.holds(&now.revision))
+            let whole = !details.partial && !known.partial;
+            let doubt = whole && !before.revision.holds(&now.revision);
+            now.revision.is_another(&before.revision) || (doubt && !known.says_the_same(&details))
         });
-        if known.is_some() && !another {
-            // It says what it did. A share that's gone for a moment takes nothing away from that, either.
-            let gone = details.probe_state == ProbeState::Failed;
+        let gone = details.probe_state == ProbeState::Failed && known.is_some() && !another;
+        // It says what it did. A share that's gone for a moment takes nothing away from that, and neither does a film that
+        // has begun to play meanwhile: its tracks are known by the numbers that this reading of them has.
+        let same = gone || (versions.is_some() && !another);
+        if same || (known.is_some() && self.has_its_file_open(item)) {
             let sure = looks || gone;
             self.details_desk.looked = Some(Looked { item, sure, gone });
-            if !gone {
+            if same && !gone {
                 self.exif_cache.change(item, |d| d.from = details.from);
             }
             return;
@@ -891,7 +931,12 @@ impl AppCore {
         self.recognized_text.remove(&item);
         self.descriptions.remove(&item);
         self.frame_capture.described.remove(&item);
-        self.live_motion_cache.remove(&item);
+        // What's still being read of the old one is about the old one.
+        let text = self.text_scan.take_if(|s| s.item == item);
+        let words = self.describe_scan.take_if(|s| s.item == item);
+        if text.is_some_and(|s| s.copy_when_done) || words.is_some_and(|s| s.copy_when_done) {
+            self.show_toast("Nothing copied. The file has changed.");
+        }
         self.invalidate_content();
         self.stop_playback();
         self.target_item = self.playlist.current();

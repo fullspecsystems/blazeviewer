@@ -310,6 +310,10 @@ impl ItemSource for LibrarySource {
         self.file(i).map(|f| f.bytes)
     }
 
+    fn in_ram(&self, _i: usize) -> bool {
+        true
+    }
+
     fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
         let f = self.file(i)?;
         Ok(f.bytes[..f.bytes.len().min(max)].to_vec())

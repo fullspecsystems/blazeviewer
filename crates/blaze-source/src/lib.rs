@@ -241,6 +241,11 @@ pub trait ItemSource: Send + Sync {
         Ok((bytes, None))
     }
 
+    /// Whether item `i` is unpacked in RAM already, so that looking at it asks no disk.
+    fn in_ram(&self, _i: usize) -> bool {
+        false
+    }
+
     /// Whether items can be fetched independently and cheaply (filesystem, ZIP)
     /// rather than requiring a one-time whole-archive decompression (solid 7z,
     /// tar.gz). The prefetch model assumes `true`; both current impls satisfy it.
@@ -1416,6 +1421,15 @@ impl ItemSource for SevenZSource {
         Ok(Arc::clone(&entry.bytes))
     }
 
+    fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
+        let bytes = &self.entries.get(i).ok_or_else(out_of_range)?.bytes;
+        Ok(bytes[..bytes.len().min(max)].to_vec())
+    }
+
+    fn in_ram(&self, _i: usize) -> bool {
+        true
+    }
+
     fn size_hint(&self, i: usize) -> Option<u64> {
         self.entries.get(i).map(|e| e.bytes.len() as u64)
     }
@@ -1499,6 +1513,10 @@ impl ItemSource for ScopedSource {
 
     fn random_access(&self) -> bool {
         self.inner.random_access()
+    }
+
+    fn in_ram(&self, i: usize) -> bool {
+        self.index.get(i).is_some_and(|&j| self.inner.in_ram(j))
     }
 
     fn size_hint(&self, i: usize) -> Option<u64> {
@@ -1875,6 +1893,9 @@ mod tests {
         let seven = write_7z("pw_slot", &[("one.jpg", b"1")]);
         let seven = SevenZSource::open(&seven, None, is_img).unwrap();
         assert!(seven.document_passwords().is_some());
+        assert_eq!(seven.bytes_prefix(0, 9).unwrap(), b"1");
+        assert!(seven.bytes_prefix(0, 0).unwrap().is_empty());
+        assert!(seven.in_ram(0) && !scoped.in_ram(0));
     }
 
     #[test]

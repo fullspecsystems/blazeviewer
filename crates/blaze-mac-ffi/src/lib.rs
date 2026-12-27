@@ -228,7 +228,7 @@ impl TreeRows {
         }
         let r = rows.get(i - shift)?;
         Some(Cow::Owned(TreeRowFfi {
-            name: r.name.clone(),
+            name: r.name.to_string(),
             depth: r.depth + shift as u32,
             is_current: r.is_current,
             count: r.count.map_or(-1, |c| c as i64),
@@ -238,7 +238,7 @@ impl TreeRows {
             is_up: false,
             has_target: true,
             is_archive: r.is_archive,
-            path: r.path.clone(),
+            path: r.path.to_path_buf(),
             album: None,
         }))
     }
@@ -1252,9 +1252,21 @@ impl AppCoreHandle {
         }
     }
 
-    /// The row of the folder or album on screen, or -1.
+    /// The row of the folder or album on screen, or -1. The tree's rows can be a tick behind what's on screen, and then the
+    /// folder that was there before isn't the one to scroll to.
     fn tree_current_row(&self) -> i64 {
-        self.tree_snapshot.current().map_or(-1, |i| i as i64)
+        let Some(at) = self.tree_snapshot.current() else {
+            return -1;
+        };
+        let row = self.tree_snapshot.get(at).filter(|r| r.album.is_none());
+        let here = self.core.current_folder_abs();
+        let other = |r: std::borrow::Cow<'_, TreeRowFfi>| {
+            self.core.tree_is_fs() && here.as_deref() != Some(r.path.as_path())
+        };
+        match row.is_some_and(other) {
+            true => -1,
+            false => at as i64,
+        }
     }
 
     /// A row's indent depth in the hierarchy (0 = root).
@@ -3549,14 +3561,26 @@ impl AppCoreHandle {
     /// since Rust can't open an `AVAsset` from bytes — populates the inspector's video rows.
     fn archive_video_meta_ready(
         &mut self,
+        deck: u64,
         item: u64,
         codec: String,
         fps_milli: u32,
         duration_ms: i64,
         has_audio: bool,
     ) {
-        self.core
-            .archive_video_meta_ready(item as usize, codec, fps_milli, duration_ms, has_audio);
+        self.core.archive_video_meta_ready(
+            deck,
+            item as usize,
+            codec,
+            fps_milli,
+            duration_ms,
+            has_audio,
+        );
+    }
+
+    /// Which deck the items are from, for an answer that takes a while.
+    fn deck_of_details(&self) -> u64 {
+        self.core.details_gen
     }
 
     /// The current item's video-layer placement (task 79.9 phase 3) — the still
@@ -7495,8 +7519,10 @@ mod ffi {
             data_ptr: usize,
             len: usize,
         );
+        fn deck_of_details(&self) -> u64;
         fn archive_video_meta_ready(
             &mut self,
+            deck: u64,
             item: u64,
             codec: String,
             fps_milli: u32,
@@ -8059,6 +8085,46 @@ mod tests {
         let plan = plan_paths(vec![text(&photo), text(&library)], true, None).unwrap();
         assert_eq!(plan.source, Source::Explicit(vec![photo, library]));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Codex's finding: the panel comes up again a tick before the tree knows the folder that's on screen by now. The row
+    /// of the one before was taken for its row, and the list never scrolled to the right one.
+    #[test]
+    fn the_row_of_the_folder_before_isnt_the_one_to_scroll_to() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap().join("top"); // the tree hides `.tmp…`
+        let photos = ["a/1.jpg", "b/2.jpg"].map(|n| root.join(n));
+        for photo in &photos {
+            std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+            let jpeg = "../blaze-app-core/tests/fixtures/orient6.jpg";
+            let jpeg = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(jpeg);
+            std::fs::copy(jpeg, photo).unwrap();
+        }
+        let mut h = test_handle(800, 600, 1.0);
+        let source = std::sync::Arc::new(blaze_source::FsSource::new(photos.to_vec()));
+        h.core
+            .rebuild_playlist(source, root.clone(), Some(root), true, 0);
+        h.core.folder_tree_open = true;
+        // The photos are really decoded meanwhile, and the first one comes up by itself at some point.
+        let until_there = |h: &mut AppCoreHandle, item: usize, name: &str| {
+            let end = Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                h.core.displayed_item = Some(item);
+                h.core.now = Instant::now();
+                h.core.tick();
+                h.tree_refresh();
+                let at = h.tree_current_row();
+                if at >= 0 && h.tree_row_name(at as usize) == name {
+                    return at;
+                }
+                assert!(Instant::now() < end, "{at}");
+            }
+        };
+        let first = until_there(&mut h, 0, "a");
+        h.core.displayed_item = Some(1);
+        assert!(h.tree_current_path().ends_with('b'));
+        assert_eq!(h.tree_current_row(), -1, "nobody has marked it yet");
+        assert_eq!(until_there(&mut h, 1, "b"), first + 1);
     }
 
     /// The breadcrumb FFI (task #129) queues the SAME recursive folder-scan the Folders tree

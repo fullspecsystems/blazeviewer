@@ -54,10 +54,10 @@ pub struct FsTreeIo {
     pub pending: HashSet<PathBuf>,
     /// When the last one was asked for.
     pub asked: Option<Instant>,
-    /// The tree's version when it was last looked through for folders to read. 0: never.
+    /// The tree's shape when it was last looked through for folders to read. 0: never.
     pub looked_at: u64,
-    /// There are open folders whose turn hasn't come.
-    pub waiting: bool,
+    /// The open folders whose turn hasn't come, in that order.
+    pub waiting: Vec<PathBuf>,
 }
 
 impl Default for FsTreeIo {
@@ -69,7 +69,7 @@ impl Default for FsTreeIo {
             pending: HashSet::new(),
             asked: None,
             looked_at: 0,
-            waiting: false,
+            waiting: Vec::new(),
         }
     }
 }
@@ -311,7 +311,7 @@ impl ItemDetails {
             let track = |t: &blaze_decode::MediaTrack| {
                 // With its place in the file, and its entry in the list of those.
                 std::mem::size_of_val(t)
-                    + 128
+                    + 512
                     + text(&t.language)
                     + text(&t.title)
                     + t.codec_raw.capacity()

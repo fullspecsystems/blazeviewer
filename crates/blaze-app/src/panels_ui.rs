@@ -5005,7 +5005,7 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
             row.expanded,
         );
         if resp.clicked() {
-            actions.push(PanelAction::TreeToggle(row.path.clone()));
+            actions.push(PanelAction::TreeToggle(row.path.to_path_buf()));
         }
         menu |= resp.secondary_clicked();
     }
@@ -5066,10 +5066,10 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if resp.clicked() {
-        actions.push(PanelAction::TreeOpen(row.path.clone()));
+        actions.push(PanelAction::TreeOpen(row.path.to_path_buf()));
     }
     if (menu || resp.secondary_clicked()) && !row.is_archive {
-        actions.push(PanelAction::FolderMenu(row.path.clone()));
+        actions.push(PanelAction::FolderMenu(row.path.to_path_buf()));
     }
 }
 
@@ -6111,7 +6111,7 @@ mod tests {
     #[test]
     fn a_folder_thats_being_read_is_drawn_15_times_a_second() {
         let row = |loading| fs_tree::Row {
-            path: "/photos".into(),
+            path: std::path::Path::new("/photos").into(),
             name: "photos".into(),
             depth: 0,
             expanded: true,

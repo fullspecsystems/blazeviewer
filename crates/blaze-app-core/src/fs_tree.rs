@@ -27,11 +27,12 @@
 //!
 //! ## An unchanged tree costs nothing (task #311)
 //! Whoever changes the tree calls [`changed`](FsTree::changed). That gives it another
-//! [`version`](FsTree::version), and lets go of the rows. They're made once for each version, when somebody looks, and
-//! shared from then on. So the core and both hosts compare a number instead of thousands of rows.
+//! [`version`](FsTree::version), and lets go of the rows. They're made once, when somebody looks, and shared from then on.
+//! So the core and both hosts compare a number instead of thousands of rows. While a folder is being searched its number
+//! goes up several times a second. That's put into the rows that are there already ([`set_count`](FsTree::set_count)).
 
 use crate::folder_tree::DiskTarget;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -58,8 +59,8 @@ struct Node {
 /// One flattened, visible tree row (depth-first over the expanded structure).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row {
-    pub path: PathBuf,
-    pub name: String,
+    pub path: Arc<Path>,
+    pub name: Arc<str>,
     /// Indent level (0 = the tree root).
     pub depth: u32,
     /// Expanded right now (its children, if any, follow).
@@ -87,8 +88,17 @@ pub struct FsTree {
     /// when the Show Archives setting no longer matches this, so a live toggle refreshes rows.
     show_archives: bool,
     version: u64,
-    rows: OnceLock<Arc<Vec<Row>>>,
+    shape: u64,
+    rows: OnceLock<Made>,
     counted: Option<Counted>,
+    /// Folders whose decks had everything below them, too. One in there without a count had no photos.
+    searched: HashSet<PathBuf>,
+}
+
+/// The rows, and which one is whose, for whoever wants to change one.
+struct Made {
+    rows: Arc<Vec<Row>>,
+    places: OnceLock<HashMap<Arc<Path>, usize>>,
 }
 
 /// Where the counts are from.
@@ -314,14 +324,21 @@ impl FsTree {
             current: None,
             show_archives: false,
             version: next_version(),
+            shape: next_version(),
             rows: OnceLock::new(),
             counted: None,
+            searched: HashSet::new(),
         }
     }
 
     /// Another number with every change of what [`rows`](Self::rows) says. Never 0.
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Another number whenever there are other rows, or others are open. Only a count leaves it as it is.
+    pub fn shape(&self) -> u64 {
+        self.shape
     }
 
     /// Whether somebody has had the rows of this version made.
@@ -332,6 +349,7 @@ impl FsTree {
 
     fn changed(&mut self) {
         self.version = next_version();
+        self.shape = self.version;
         self.rows = OnceLock::new();
     }
 
@@ -401,7 +419,18 @@ impl FsTree {
     pub fn set_count(&mut self, path: &Path, count: Option<u64>) {
         if self.nodes.get(path).and_then(|n| n.count) != count {
             self.nodes.entry(path.to_path_buf()).or_default().count = count;
-            self.changed();
+            self.version = next_version();
+            let Some(made) = self.rows.get_mut() else {
+                return;
+            };
+            let _ = made.places.get_or_init(|| {
+                let rows = made.rows.iter().enumerate();
+                rows.map(|(i, r)| (Arc::clone(&r.path), i)).collect()
+            });
+            if let Some(&i) = made.places.get().and_then(|p| p.get(path)) {
+                // The hosts have the last ones, so this copies the list, but no name or path.
+                Arc::make_mut(&mut made.rows)[i].count = count;
+            }
         }
     }
 
@@ -436,13 +465,21 @@ impl FsTree {
         counts: &HashMap<PathBuf, u64>,
     ) {
         let (gen, _, whole) = deck;
-        let its = |nodes: &HashMap<PathBuf, Node>| nodes.get(at).and_then(|n| n.count);
         let before = match self.counted.take() {
             Some(c) if c.deck.0 == gen => c.before,
-            _ => its(&self.nodes),
+            _ => {
+                let none = || {
+                    let had_none = at.ancestors().any(|a| self.searched.contains(a));
+                    had_none.then_some(0)
+                };
+                self.nodes.get(at).and_then(|n| n.count).or_else(none)
+            }
         };
         self.counted = Some(Counted { deck, before });
-        let other = before.is_some() && before != counts.get(at).copied();
+        let other = before.is_some_and(|n| n != counts.get(at).copied().unwrap_or(0));
+        if whole && deep {
+            self.searched.insert(at.to_path_buf());
+        }
         let gone = |path: &Path| {
             path == at || (deep && path.starts_with(at)) || (other && at.starts_with(path))
         };
@@ -545,14 +582,17 @@ impl FsTree {
     }
 
     /// The expanded structure as display rows (depth-first, root first). The root is always a directory. Made once for
-    /// each version.
+    /// each [`shape`](Self::shape).
     pub fn rows(&self) -> Arc<Vec<Row>> {
         let made = self.rows.get_or_init(|| {
             let mut out = Vec::new();
             self.push_dir_rows(&self.root, 0, &mut out);
-            Arc::new(out)
+            Made {
+                rows: Arc::new(out),
+                places: OnceLock::new(),
+            }
         });
-        Arc::clone(made)
+        Arc::clone(&made.rows)
     }
 
     /// The folders whose rows are `loading`: open, in sight, and unread. Only looks at folders that somebody has opened
@@ -591,8 +631,8 @@ impl FsTree {
         let children = node.and_then(|n| n.children.as_ref());
         let expanded = node.is_some_and(|n| n.expanded);
         out.push(Row {
-            path: path.to_path_buf(),
-            name: display_name(path),
+            path: path.into(),
+            name: display_name(path).into(),
             depth,
             expanded,
             loading: expanded && children.is_none(),
@@ -610,8 +650,8 @@ impl FsTree {
                         DiskTarget::Directory(p) => self.push_dir_rows(p, depth + 1, out),
                         // An archive is a leaf (task #108): no Node, no chevron, no children read.
                         DiskTarget::Archive(p) => out.push(Row {
-                            path: p.clone(),
-                            name: display_name(p),
+                            path: p.as_path().into(),
+                            name: display_name(p).into(),
                             depth: depth + 1,
                             expanded: false,
                             loading: false,
@@ -688,7 +728,7 @@ mod tests {
                     assert_eq!(rows, before, "step {step}: it said nothing had changed");
                 }
                 let loading = rows.iter().filter(|r| r.loading);
-                let mut loading: Vec<_> = loading.map(|r| r.path.clone()).collect();
+                let mut loading: Vec<_> = loading.map(|r| r.path.to_path_buf()).collect();
                 let mut unread = t.unread();
                 loading.sort();
                 unread.sort();
@@ -735,12 +775,60 @@ mod tests {
         assert_eq!(seen(&t), [None, None, Some(2)]);
     }
 
+    /// Codex's finding: a folder that had no photos has some now, so the number above it isn't right any more. One that was
+    /// never counted says nothing about that.
+    #[test]
+    fn photos_in_a_folder_that_had_none() {
+        let counts = |all: &[(&str, u64)]| all.iter().map(|(f, n)| (p(f), *n)).collect();
+        let seen = |t: &FsTree| t.rows().iter().map(|r| r.count).collect::<Vec<_>>();
+        for (deep, above) in [(true, None), (false, Some(5))] {
+            let mut t = FsTree::new(p("/r"));
+            t.set_children(&p("/r"), vec![d("/r/a"), d("/r/b")]);
+            t.set_counts((1, 5, true), (&p("/r"), deep), &counts(&[("/r", 5)]));
+            // Another empty one in between changes nothing.
+            t.set_counts((2, 0, true), (&p("/r/b"), true), &counts(&[]));
+            assert_eq!(seen(&t), [Some(5), None, None]);
+            t.set_counts((3, 2, true), (&p("/r/a"), true), &counts(&[("/r/a", 2)]));
+            assert_eq!(seen(&t), [above, Some(2), None], "deep: {deep}");
+        }
+    }
+
+    /// A number that goes up is put into the rows that are there: with fifty thousand of them, making them all anew
+    /// several times a second takes too long.
+    #[test]
+    fn a_new_number_leaves_the_other_rows_alone() {
+        let mut t = FsTree::new(p("/r"));
+        t.set_children(&p("/r"), vec![d("/r/a"), d("/r/b")]);
+        let (rows, shape, version) = (t.rows(), t.shape(), t.version());
+        t.set_count(&p("/r/b"), Some(3));
+        t.set_count(&p("/r/unseen/deep"), Some(1));
+        let now = t.rows();
+        let numbers = |rows: &[Row]| rows.iter().map(|r| r.count).collect::<Vec<_>>();
+        assert_eq!(numbers(&now), [None, None, Some(3)]);
+        assert_eq!(
+            numbers(&rows),
+            [None; 3],
+            "whoever has the last ones keeps them"
+        );
+        assert!(rows
+            .iter()
+            .zip(now.iter())
+            .all(|(a, b)| Arc::ptr_eq(&a.path, &b.path)));
+        assert_eq!(t.shape(), shape);
+        assert_ne!(t.version(), version, "the hosts look again");
+        // As if they had been made anew.
+        t.toggle(&p("/r/a"));
+        t.toggle(&p("/r/a"));
+        assert_ne!(t.shape(), shape);
+        assert_eq!(numbers(&t.rows()), numbers(&now));
+    }
+
     #[test]
     fn new_root_is_the_only_row_until_children_load() {
         let t = FsTree::new(p("/photos"));
         let rows = t.rows();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].name, "photos");
+        assert_eq!(&*rows[0].name, "photos");
         assert_eq!(rows[0].depth, 0);
         assert!(rows[0].expanded, "root starts expanded");
         assert!(rows[0].loading, "…but its children aren't read yet");
@@ -755,9 +843,9 @@ mod tests {
         let rows = t.rows();
         assert_eq!(rows.len(), 3);
         // Case-insensitive sort: "alps" before "Zoo".
-        assert_eq!(rows[1].name, "alps");
+        assert_eq!(&*rows[1].name, "alps");
         assert_eq!(rows[1].depth, 1);
-        assert_eq!(rows[2].name, "Zoo");
+        assert_eq!(&*rows[2].name, "Zoo");
         assert!(!rows[0].loading, "root is read now");
     }
 
@@ -801,7 +889,7 @@ mod tests {
         t.set_children(&p("/a/b"), vec![d("/a/b/c")]);
         t.set_children(&p("/a/b/c"), vec![]);
         let rows = t.rows();
-        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        let names: Vec<&str> = rows.iter().map(|r| &*r.name).collect();
         assert_eq!(names, ["a", "b", "c"]);
         assert!(rows[2].is_current, "the current folder is marked");
         assert!(!rows[0].is_current);
@@ -813,7 +901,12 @@ mod tests {
         t.set_children(&p("/a"), vec![d("/a/b"), d("/a/c")]);
         t.set_children(&p("/a/b"), vec![d("/a/b/x")]);
         t.set_children(&p("/a/c"), vec![d("/a/c/y")]);
-        let names = |t: &FsTree| t.rows().iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        let names = |t: &FsTree| {
+            t.rows()
+                .iter()
+                .map(|r| r.name.to_string())
+                .collect::<Vec<_>>()
+        };
 
         // Into /a/b/x → reveals a→b→x; c stays collapsed.
         t.set_current(p("/a/b/x"));
@@ -839,7 +932,7 @@ mod tests {
         assert!(t.needs_children(&p("/a")));
         t.set_children(&p("/a"), vec![d("/a/b"), d("/a/x")]);
         let rows = t.rows();
-        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        let names: Vec<&str> = rows.iter().map(|r| &*r.name).collect();
         // a → (b expanded → c), x
         assert_eq!(names, ["a", "b", "c", "x"]);
     }
@@ -860,14 +953,14 @@ mod tests {
         let rows = t.rows();
         // Interleaved by name: "pack.zip" < "sub", so root, pack.zip, sub.
         assert_eq!(
-            rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            rows.iter().map(|r| &*r.name).collect::<Vec<_>>(),
             ["a", "pack.zip", "sub"]
         );
-        let arch = rows.iter().find(|r| r.name == "pack.zip").unwrap();
+        let arch = rows.iter().find(|r| &*r.name == "pack.zip").unwrap();
         assert!(arch.is_archive, "archive row is marked");
         assert!(!arch.has_children, "an archive is a leaf — no chevron");
         assert!(!arch.expanded && !arch.loading);
-        assert!(!rows.iter().find(|r| r.name == "sub").unwrap().is_archive);
+        assert!(!rows.iter().find(|r| &*r.name == "sub").unwrap().is_archive);
         assert!(t.is_archive_row(&p("/a/pack.zip")));
         assert!(!t.is_archive_row(&p("/a/sub")));
     }

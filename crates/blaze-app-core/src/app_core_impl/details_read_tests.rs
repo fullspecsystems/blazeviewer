@@ -379,12 +379,19 @@ fn an_archives_size_is_asked_for_on_a_worker_too() {
 
 /// A photo in a folder of its own that was written a while ago, on screen with Details open. This core really decodes.
 fn a_photo_on_disk(make: &str) -> (tempfile::TempDir, std::path::PathBuf, AppCore) {
+    on_disk("photo.jpg", |path| replace(path, make, 3600))
+}
+
+/// This photo on screen, and another one that comes after it.
+fn on_disk(name: &str, write: impl Fn(&Path)) -> (tempfile::TempDir, std::path::PathBuf, AppCore) {
     let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("photo.jpg");
-    replace(&path, make, 3600);
+    let path = folder.path().join(name);
+    write(&path);
+    let next = folder.path().join("next.jpg");
+    replace(&next, "Pixel", 3600);
     let mut core = test_core();
-    core.source = Arc::new(FsSource::new(vec![path.clone()]));
-    core.playlist = Playlist::new(1, 0);
+    core.source = Arc::new(FsSource::new(vec![path.clone(), next]));
+    core.playlist = Playlist::new(2, 0);
     core.native_inspector = true;
     core.native_toast = true;
     core.panels.inspector = Some(InspectorTab::Details);
@@ -1050,4 +1057,257 @@ fn what_is_known_is_copied_when_the_drive_goes_quiet() {
     assert_eq!(said, "Copied details. The file can't be read now");
     assert!(core.details_desk.copy.is_none());
     drop(gate);
+}
+
+/// How large the picture on screen is.
+fn size(core: &AppCore) -> (u32, u32) {
+    core.current.as_ref().map(|m| (m.w, m.h)).unwrap()
+}
+
+/// Another program puts a picture without any data there, a minute old.
+fn replace_with(path: &Path, w: u32, h: u32) {
+    let pixels = vec![90; (w * h * 4) as usize];
+    let jpeg = blaze_encode::encode_jpeg_rgba8(&pixels, w, h, 90).unwrap();
+    std::fs::write(path, jpeg).unwrap();
+    let then = std::time::SystemTime::now() - Duration::from_secs(60);
+    date(path, then);
+}
+
+/// Waits for whoever reads, without looking at the answer.
+fn has_been_read(core: &AppCore) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while core.details_desk.readers().threads() > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Codex's finding 1: the answer came when the next photo was on screen already. The new file's facts were taken and its
+/// picture wasn't, so the photo had the old size and the new camera from then on.
+#[test]
+fn an_answer_that_comes_after_going_on_leaves_picture_and_facts_together() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    assert!(until(&mut core, |c| c.details_probe.is_none()
+        && c.exif_cache.contains_key(&0)));
+    let before = size(&core);
+    replace_with(&path, 64, 48);
+    core.copy_image_details();
+    has_been_read(&core);
+    show(&mut core, 1);
+    core.poll_details_probe();
+    let make = |c: &AppCore| c.exif_cache.get(&0).map(|d| d.fields[0].1.clone());
+    assert_eq!(make(&core).as_deref(), Some("Canon"), "as in the picture");
+    assert_ne!(before, (64, 48));
+    // Back there, it's found out again.
+    core.displayed_item = Some(0);
+    core.mark_resolved(0);
+    assert!(until(&mut core, |c| size(c) == (64, 48)));
+    assert!(core.exif_cache[&0].fields.is_empty());
+}
+
+/// Finding 2: the full size is only read once somebody stays, and by then it can be of another file.
+#[test]
+fn a_full_size_from_another_file_brings_its_picture_along() {
+    let (purpose, stop) = (crate::decode_pool::Purpose::Display, AtomicBool::new(false));
+    let full = |core: &AppCore| {
+        let of = core.source.as_ref();
+        let img = crate::engine::decode_item_for(of, 0, None, false, purpose, &stop);
+        img.unwrap().facts
+    };
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    replace_with(&path, 64, 48);
+    let facts = full(&core);
+    core.take_facts(0, facts);
+    assert!(
+        core.details_wake().is_some(),
+        "and the app doesn't go to sleep"
+    );
+    assert!(until(&mut core, |c| size(c) == (64, 48)));
+    // One that's still being written would be taken in again and again.
+    let gen = core.content_gen;
+    replace(&path, "Nikon", 0);
+    let facts = full(&core);
+    core.take_facts(0, facts);
+    assert!(core.details_desk.outdated.is_none());
+    core.poll_details_probe();
+    assert_eq!(core.content_gen, gen);
+    // And in passing, what's known stays with the picture that's there.
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    let fit = blaze_core::Representation::Fit { geometry_epoch: 0 };
+    crate::app_core_impl::test_support::make_resident(&mut core, 0, fit, &[0]);
+    show(&mut core, 1);
+    replace(&path, "Nikon", 60);
+    let facts = full(&core);
+    core.take_facts(0, facts);
+    assert_eq!(core.exif_cache[&0].fields[0].1, "Canon");
+}
+
+/// Finding 3: nothing in this one says that it's another picture, and only ctime says that it's another file.
+#[cfg(unix)]
+#[test]
+fn a_picture_that_says_the_same_is_taken_in_all_the_same() {
+    fn bmp(path: &Path, w: u32, h: u32) {
+        let mut file = b"BM".to_vec();
+        for n in [
+            54 + w * h * 4,
+            0,
+            54,
+            40,
+            w,
+            h,
+            1 | 32 << 16,
+            0,
+            w * h * 4,
+            0,
+            0,
+            0,
+            0,
+        ] {
+            file.extend(n.to_le_bytes());
+        }
+        file.resize(54 + (w * h * 4) as usize, 200);
+        std::fs::write(path, file).unwrap();
+        date(path, std::time::UNIX_EPOCH + Duration::from_secs(1 << 30));
+    }
+    let (_folder, path, mut core) = on_disk("photo.bmp", |path| bmp(path, 100, 200));
+    assert_eq!(size(&core), (100, 200));
+    core.copy_image_details();
+    copied(&mut core);
+    std::thread::sleep(Duration::from_millis(20));
+    bmp(&path, 200, 100);
+    core.copy_image_details();
+    copied(&mut core);
+    assert_eq!(size(&core), (200, 100));
+    let (text, _) = clipboard_text_effects(&core).pop().unwrap();
+    assert!(text.contains("Dimensions: 200 × 100"), "{text}");
+}
+
+/// Finding 4: a look at a film's file was under way when somebody pressed Play. What it brought replaced the tracks that
+/// the player goes by.
+#[test]
+fn a_film_that_has_begun_to_play_keeps_its_tracks() {
+    use crate::app_core_impl::test_support::{core_with_a_native_video, seed_details, track};
+    let catalog = |id: u64, codec: &str| {
+        let sound = blaze_decode::TrackSet::complete(vec![track(codec, "eng")]);
+        let none = blaze_decode::TrackSet::complete(vec![]);
+        blaze_decode::MediaTrackCatalog::new(id, blaze_decode::MediaBackend::FFmpeg, sound, none)
+    };
+    let (_folder, path, _) = a_photo_on_disk("Canon");
+    let version = || {
+        let (_, revision) = FsSource::new(vec![path.clone()])
+            .bytes_and_revision(0, None)
+            .unwrap();
+        let (revision, read) = (revision.unwrap(), Instant::now());
+        Some(crate::media_details::Origin { revision, read })
+    };
+    let mut core = core_with_a_native_video();
+    seed_details(&mut core, 0, Some(catalog(1, "AAC")), Some(true));
+    let known = version();
+    core.exif_cache.change(0, |d| d.from = known);
+    replace(&path, "Nikon", 1800);
+    let mut other = core.exif_cache[&0].clone();
+    (other.media, other.from) = (Some(catalog(2, "Opus")), version());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let name = core.source.name(0).to_string();
+    let gen = core.details_gen;
+    let probe = |rx| crate::media_details::DetailsProbe::answering(gen, 0, name.clone(), rx);
+    core.details_probe = Some(probe(rx));
+    tx.send(other.clone().into()).unwrap();
+    core.poll_details_probe();
+    let id = |c: &AppCore| c.exif_cache[&0].media.as_ref().unwrap().generation;
+    assert_eq!(id(&core), catalog(1, "AAC").generation);
+    let from = core.exif_cache[&0].from.unwrap().revision;
+    assert!(
+        !from.is_another(&known.unwrap().revision),
+        "and it's still known as the old one"
+    );
+    // Without a player it's the other film's turn.
+    core.video = None;
+    let (tx, rx) = std::sync::mpsc::channel();
+    core.details_probe = Some(probe(rx));
+    tx.send(other.into()).unwrap();
+    core.poll_details_probe();
+    assert_eq!(id(&core), catalog(2, "Opus").generation);
+}
+
+/// A recording that's only shown where it was left has no player yet, and its file can be another one by now.
+#[test]
+fn a_song_that_only_waits_is_looked_at_again() {
+    let (mut core, _on) = crate::app_core_impl::audio_play::tests::song_core();
+    let (_, revision) = core.source.bytes_and_revision(0, None).unwrap();
+    crate::app_core_impl::test_support::seed_details(&mut core, 0, None, Some(true));
+    let read = Instant::now();
+    let from = revision.map(|revision| crate::media_details::Origin { revision, read });
+    core.exif_cache.change(0, |d| d.from = from);
+    core.park_audio(0, Duration::ZERO);
+    core.ensure_exif_cached(0);
+    assert!(core.details_probe.take().is_some());
+    core.audio_play.as_mut().unwrap().parked = false;
+    core.ensure_exif_cached(0);
+    assert!(core.details_probe.is_none(), "it plays");
+}
+
+/// Finding 6: eleven seconds of steady reading, and then the copy gave up because it was so long ago that somebody asked.
+#[test]
+fn a_copy_waits_for_the_picture_after_a_long_read() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    assert!(until(&mut core, |c| c.details_probe.is_none()
+        && c.exif_cache.contains_key(&0)));
+    replace_with(&path, 64, 48);
+    core.copy_image_details();
+    has_been_read(&core);
+    core.now = Instant::now() + Duration::from_secs(9);
+    core.poll_details_probe();
+    assert_eq!(core.details_desk.coming, Some(0));
+    assert!(core.details_wake().is_some());
+    core.now += Duration::from_secs(8);
+    core.poll_details_probe();
+    assert!(core.details_desk.copy.is_some(), "{:?}", toast(&core));
+    // The picture never comes.
+    core.now += Duration::from_secs(3);
+    core.poll_details_probe();
+    assert!(core.details_desk.copy.is_none());
+    assert!(toast(&core).unwrap().starts_with("Nothing copied."));
+}
+
+/// Finding 7: a film on a dead share woke the app every second for as long as the share was gone, wherever people went.
+#[test]
+fn nobody_waits_for_a_stuck_film_that_went_by() {
+    let (mut core, _slow) = looking_at_details();
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let name = core.source.name(0).to_string();
+    let probe = crate::media_details::DetailsProbe::answering(core.details_gen, 0, name, rx);
+    core.details_probe = Some(probe);
+    core.exif_cache
+        .insert(0, crate::app_core::ItemDetails::loading());
+    core.now = Instant::now();
+    show(&mut core, 1);
+    core.poll_details_probe();
+    let its = |c: &AppCore| c.details_probe.as_ref().is_some_and(|p| p.item == 0);
+    assert!(its(&core), "it's nearly there, perhaps");
+    core.now += Duration::from_secs(11);
+    core.poll_details_probe();
+    assert!(!its(&core) && !core.exif_cache.contains_key(&0));
+    assert_eq!(core.details_wake(), None);
+}
+
+/// Finding 10: text that was being read off the old picture came in afterwards, as if it were in the new one.
+#[test]
+fn what_was_being_read_off_the_old_picture_is_dropped() {
+    let (_folder, path, mut core) = a_photo_on_disk("Canon");
+    let (tx, rx) = std::sync::mpsc::channel();
+    core.text_scan = Some(crate::image_text::TextScan {
+        gen: core.text_gen,
+        item: 0,
+        frame: Default::default(),
+        copy_when_done: true,
+        rx,
+    });
+    replace_with(&path, 64, 48);
+    core.copy_image_details();
+    assert!(until(&mut core, |c| c.details_desk.coming.is_some()));
+    assert!(core.text_scan.is_none());
+    let told = toast(&core).unwrap();
+    assert!(told.starts_with("Nothing copied."), "{told}");
+    let old = crate::app_core_impl::test_support::text_result(&[], &["old"]);
+    assert!(tx.send(old).is_err() && !core.recognized_text.contains_key(&0));
 }

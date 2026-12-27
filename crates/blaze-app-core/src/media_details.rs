@@ -246,6 +246,8 @@ pub(crate) struct WaitingCopy {
     pub item: usize,
     pub what: DetailsCopy,
     pub asked: Instant,
+    /// When there was last a sign of life from the file.
+    pub heard: Instant,
     /// They have been told what they're waiting for.
     pub told: bool,
     /// How often the file has been asked about it.
@@ -502,7 +504,7 @@ pub fn read_photo(source: &dyn ItemSource, item: usize, reading: &Reading) -> Op
             })
             .map(Arc::new),
         // Those that unpack an entry on its own can stop early. The others have it in RAM already, for everybody.
-        None if size.is_some_and(|n| n > MOST_OF_A_FILE) && source.random_access() => {
+        None if size.is_some_and(|n| n > MOST_OF_A_FILE) && !source.in_ram(item) => {
             let most = MOST_OF_A_FILE as usize;
             source.bytes_prefix(item, most).map(Arc::new)
         }

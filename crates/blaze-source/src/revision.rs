@@ -67,12 +67,18 @@ impl Revision {
     /// Whether what was read from this one still holds, now that the file looks like `now`. When that can't be told, it
     /// doesn't.
     pub fn holds(&self, now: &Revision) -> bool {
-        self.settled && self.touched == now.touched && !self.differs(now)
+        self.settled && !self.is_another(now)
     }
 
-    /// Whether these are surely two different contents: another size, or written at another time.
-    pub fn differs(&self, other: &Revision) -> bool {
-        self.len != other.len || self.modified != other.modified
+    /// Whether these may be two different contents. Mostly they are. A file that only got a tag, or another name, counts as
+    /// another one, too, since nothing tells that from one that was replaced and given its old date.
+    pub fn is_another(&self, other: &Revision) -> bool {
+        self.len != other.len || self.modified != other.modified || self.touched != other.touched
+    }
+
+    /// Whether the file had been left alone for a while. One that's still being written changes again and again.
+    pub fn settled(&self) -> bool {
+        self.settled
     }
 }
 
@@ -111,7 +117,7 @@ mod tests {
         let before = Revision::at(&path).unwrap();
         let _ = std::fs::read(&path).unwrap();
         let now = Revision::at(&path).unwrap();
-        assert!(before.holds(&now) && !before.differs(&now));
+        assert!(before.holds(&now) && !before.is_another(&now));
         assert_eq!(before.size(), 3);
     }
 
@@ -121,7 +127,7 @@ mod tests {
         let before = Revision::at(&path).unwrap();
         std::fs::write(&path, b"two").unwrap();
         let now = Revision::at(&path).unwrap();
-        assert!(!before.holds(&now) && before.differs(&now));
+        assert!(!before.holds(&now) && before.is_another(&now));
     }
 
     /// `exiftool -P` and a copy that keeps the date do that.
@@ -135,8 +141,7 @@ mod tests {
         let file = File::options().write(true).open(&path).unwrap();
         file.set_modified(before.modified.unwrap()).unwrap();
         let now = Revision::at(&path).unwrap();
-        assert!(!before.holds(&now));
-        assert!(!before.differs(&now), "it may just have got a new tag");
+        assert!(!before.holds(&now) && before.is_another(&now));
     }
 
     /// On a disk that counts whole seconds, a second write right after the first can't be seen.
@@ -145,7 +150,7 @@ mod tests {
         let (_file, path) = file(b"one");
         write(&path, b"one", 0);
         let new = Revision::at(&path).unwrap();
-        assert!(!new.holds(&new) && !new.differs(&new));
+        assert!(!new.holds(&new) && !new.is_another(&new));
         // Nor one from tomorrow.
         let file = File::options().write(true).open(&path).unwrap();
         file.set_modified(SystemTime::now() + Duration::from_secs(86_400))
