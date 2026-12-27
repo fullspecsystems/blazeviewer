@@ -917,8 +917,11 @@ mod tests {
                 let (mut core, answer) = reading();
                 hide(&mut core);
                 assert!(!core.tree_panel_visible(), "{how}");
-                // The strip has its own work at first.
-                frames(&mut core);
+                // The strip has its own work at first, on a thread that this clock doesn't move.
+                let end = std::time::Instant::now() + Duration::from_secs(5);
+                while frames(&mut core) > 0 && std::time::Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 if answered {
                     answer("/A", &["B", "C"]);
                     answer("/A/B", &[]);
