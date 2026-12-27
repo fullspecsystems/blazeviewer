@@ -510,7 +510,7 @@ thread_local! {
     static HAS_READ: std::cell::RefCell<Arc<AtomicBool>> = Default::default();
 }
 
-/// Whoever decodes a file has read it, and won't ask its drive for anything else. An error if nobody wants the picture any
+/// Whoever decodes a file has read it, and won't ask its drive for anything else ([`reads_again`]). An error if nobody wants the picture any
 /// more: a slow read is often over long after they've gone on, and then there's nothing to decode.
 pub(crate) fn has_read(cancel: &AtomicBool) -> Result<(), DecodeError> {
     HAS_READ.with_borrow(|has| has.store(true, Ordering::Relaxed));
@@ -1017,6 +1017,11 @@ impl Drop for Counted {
         }
         shared.cv.notify_all();
     }
+}
+
+/// It asks a drive for something after all.
+pub(crate) fn reads_again() {
+    HAS_READ.with_borrow(|has| has.store(false, Ordering::Relaxed));
 }
 
 /// `inner.threads` counts it already.
@@ -2505,7 +2510,8 @@ mod tests {
         let decode: Arc<DecodeFn> = Arc::new(move |source, item, _, _, _, cancel| {
             let read = source.bytes(item).unwrap();
             let _ = has_read(cancel);
-            while source.path(0).unwrap().ends_with("raw/a.jpg") && !gate.load(Ordering::SeqCst) {
+            let raw = source.path(0).unwrap().to_string_lossy().contains("raw");
+            while raw && !gate.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(1));
             }
             Ok(image(item, read.len()))

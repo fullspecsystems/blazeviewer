@@ -324,6 +324,7 @@ impl AppCore {
                 // It's in an archive.
                 from: None,
                 partial: false,
+                brief: true,
             },
         );
         self.emit_panels_changed();
@@ -3706,6 +3707,15 @@ mod tests {
             .fields
             .iter()
             .any(|(k, v)| k == "Video codec" && v == "HEVC"));
+        // It's asked for its tracks once all the same, and keeps what the Mac said until they're there.
+        core.source = crate::app_core_impl::test_support::films(3);
+        for asked in [true, false] {
+            core.details_probe = None;
+            core.ensure_exif_cached(2);
+            assert_eq!(core.details_probe.is_some(), asked);
+            assert!(!core.exif_cache[&2].fields.is_empty());
+        }
+        core.details_probe = None;
         // One for the deck before says nothing about this one (Codex's finding).
         core.exif_cache.clear();
         core.details_gen += 1;

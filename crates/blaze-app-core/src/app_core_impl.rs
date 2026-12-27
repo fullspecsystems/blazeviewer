@@ -4892,6 +4892,11 @@ impl AppCore {
             let item = outcome.key.item;
             if let Ok(img) = &mut outcome.result {
                 let facts = img.facts.take();
+                let elsewhere = self.displayed_item != Some(item);
+                if facts.is_some() && elsewhere && !self.ring.is_tracked(item) {
+                    // Its picture had been dropped, and its file can be another one since, with another size.
+                    self.meta_cache.remove(&item);
+                }
                 self.take_facts(item, facts);
             }
             // The representation this decode belongs to (#106.7): its own Fit/Original slot.

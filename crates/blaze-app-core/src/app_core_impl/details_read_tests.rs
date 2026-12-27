@@ -1148,14 +1148,42 @@ fn a_full_size_from_another_file_brings_its_picture_along() {
     let facts = full(&core);
     core.take_facts(0, facts);
     assert_eq!(core.exif_cache[&0].fields[0].1, "Canon");
-    // Without a picture of the old one, its size goes as well.
-    core.ring.clear();
-    let old = core.current.clone().unwrap();
-    core.meta_cache.insert(0, old);
-    let facts = full(&core);
-    core.take_facts(0, facts);
-    assert_eq!(core.exif_cache[&0].fields[0].1, "Nikon");
-    assert!(!core.meta_cache.contains_key(&0));
+    // Without a picture of the old one, everything is the new one's. That goes for its size when the rest of what was known
+    // is long gone, too.
+    for forgotten in [false, true] {
+        core.invalidate_content();
+        let mut old = core.current.clone().unwrap();
+        (old.w, old.h) = (1, 1);
+        core.meta_cache.insert(0, old);
+        if forgotten {
+            core.exif_cache.remove(&0);
+        }
+        show(&mut core, 1);
+        core.request_prefetch();
+        let new = |c: &AppCore| c.meta_cache.get(&0).is_some_and(|m| m.w > 1);
+        assert!(until(&mut core, new), "{forgotten}");
+        assert_eq!(core.exif_cache[&0].fields[0].1, "Nikon");
+    }
+}
+
+/// Codex's finding: the look that was due later was called off by going on. Back there, the picture was of one file and its
+/// full size of the other, for good.
+#[test]
+fn a_look_thats_due_waits_until_somebody_comes_back() {
+    let (_folder, _path, mut core) = a_photo_on_disk("Canon");
+    core.details_desk.later = Some((0, core.now + Duration::from_secs(2)));
+    show(&mut core, 1);
+    core.details_come_up(1);
+    assert_eq!(core.details_wake(), None);
+    core.now += Duration::from_secs(3);
+    let gen = core.content_gen;
+    core.poll_details_probe();
+    assert_eq!(core.content_gen, gen);
+    core.displayed_item = Some(0);
+    core.details_come_up(0);
+    core.poll_details_probe();
+    assert_ne!(core.content_gen, gen);
+    assert!(core.details_desk.later.is_none());
 }
 
 /// Finding 3: nothing in this one says that it's another picture, and only ctime says that it's another file.

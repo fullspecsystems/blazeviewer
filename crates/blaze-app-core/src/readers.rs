@@ -99,29 +99,41 @@ mod shares {
         KNOWN.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ask for the list if it's an old one. It takes about 0.1 ms, and nobody waits for it meanwhile.
-    pub(super) fn refresh() {
-        let mut now = known();
-        let old = |(at, _): &mut (Instant, Vec<_>)| {
+    /// Whether somebody should ask for the list. It's theirs to do then, and nobody else's.
+    fn is_old(known: &mut Known) -> bool {
+        known.as_mut().is_none_or(|(at, _)| {
             let old = at.elapsed() > FRESH;
             if old {
-                *at = Instant::now(); // somebody is at it
+                *at = Instant::now();
             }
             old
-        };
-        if now.as_mut().is_none_or(old) {
-            drop(now);
+        })
+    }
+
+    /// Ask for the list if it's an old one. It takes about 0.1 ms, and nobody waits for it meanwhile.
+    pub(super) fn refresh() {
+        let old = is_old(&mut known());
+        if old {
             let list = listed();
             *known() = Some((Instant::now(), list));
         }
     }
 
-    /// The share that `path` is on.
+    /// The share that `path` is on, going by the last list. If that's an old one, there will be another for the next time.
     pub(super) fn over(path: &Path) -> Option<Arc<Path>> {
-        if known().is_none() {
-            refresh();
+        let mut now = known();
+        if now.is_none() {
+            drop(now);
+            refresh(); // nobody has asked yet
+            now = known();
+        } else if is_old(&mut now) {
+            let thread = std::thread::Builder::new().name("shares".into());
+            let _ = thread.spawn(|| {
+                let list = listed();
+                *known() = Some((Instant::now(), list));
+            });
         }
-        innermost(&known().as_ref()?.1, path)
+        innermost(&now.as_ref()?.1, path)
     }
 
     pub(super) fn innermost(shares: &[Arc<Path>], path: &Path) -> Option<Arc<Path>> {

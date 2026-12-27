@@ -419,8 +419,11 @@ impl AppCore {
     /// file (task #312): what isn't there yet is `Loading` afterwards, and [`poll_details_probe`](Self::poll_details_probe)
     /// takes it in. RAM-only, read-only (privacy #2).
     pub fn ensure_exif_cached(&mut self, item: usize) {
-        if self.exif_cache.contains_key(&item) {
-            return self.look_again(item);
+        if let Some(known) = self.exif_cache.get(&item) {
+            if !known.brief {
+                return self.look_again(item);
+            }
+            self.exif_cache.change(item, |d| d.brief = false);
         }
         // Model facts arrived with the still. Never reread a mesh looking for EXIF.
         if self.item_is_model(item) {
@@ -693,7 +696,6 @@ impl AppCore {
     pub(super) fn details_come_up(&mut self, item: usize) {
         self.retry_details(item);
         self.details_desk.looked = None;
-        self.details_desk.later = None;
     }
 
     /// Whoever decoded a photo has read all of its file, so what it says comes along (task #312). Mostly it's newer than
@@ -714,18 +716,16 @@ impl AppCore {
         // The picture on screen is from one file and this from another, such as the full size that's only read once
         // somebody stays. Whichever is older, both have to come from the one that's there now.
         let mixed = another && here && self.current.is_some() && !self.picture_is_coming(item);
-        if another && !here {
-            if self.ring.is_tracked(item) {
-                return; // there's a picture of the older one, and what's known stays with it until somebody looks
-            }
-            self.meta_cache.remove(&item); // its size comes with the pixels
+        if another && !here && self.ring.is_tracked(item) {
+            return; // there's a picture of the older one, and what's known stays with it until somebody looks
         }
         if let Some((known, new)) = versions.filter(|_| mixed) {
             let older = new.read < known.read;
             if !older && !new.revision.settled() {
                 // It's still being written, and would be taken in again and again. Once that's over, perhaps.
                 let at = self.right_now() + WRITTEN;
-                self.details_desk.later.get_or_insert((item, at));
+                let later = self.details_desk.later.filter(|&(i, _)| i == item);
+                self.details_desk.later = later.or(Some((item, at)));
                 return;
             }
             self.details_desk.outdated = Some(item);
@@ -763,7 +763,8 @@ impl AppCore {
     /// and the app shouldn't run at full speed for that long.
     pub(super) fn details_wake(&self) -> Option<Instant> {
         let desk = &self.details_desk;
-        let later = desk.later.map(|(_, at)| at);
+        let later = desk.later.filter(|&(i, _)| self.displayed_item == Some(i));
+        let later = later.map(|(_, at)| at);
         let Some(probe) = self.details_probe.as_ref() else {
             // Whatever they wait for comes in a tick, after this has been looked at.
             let waits = desk.copy.is_some() || desk.outdated.is_some();
@@ -824,7 +825,8 @@ impl AppCore {
         if self.details_desk.coming.is_some() && self.target_caught_up() {
             self.details_desk.coming = None;
         }
-        if let Some((item, _)) = self.details_desk.later.filter(|(_, at)| self.now >= *at) {
+        let due = |&(i, at): &(usize, Instant)| self.now >= at && self.displayed_item == Some(i);
+        if let Some((item, _)) = self.details_desk.later.filter(due) {
             self.details_desk.later = None;
             self.details_desk.outdated = Some(item);
         }

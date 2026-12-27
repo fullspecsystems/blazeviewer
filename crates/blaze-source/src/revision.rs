@@ -64,6 +64,11 @@ impl Revision {
         self.len
     }
 
+    /// When it was last written.
+    pub fn modified(&self) -> Option<SystemTime> {
+        self.modified
+    }
+
     /// Whether what was read from this one still holds, now that the file looks like `now`. When that can't be told, it
     /// doesn't.
     pub fn holds(&self, now: &Revision) -> bool {

@@ -841,16 +841,25 @@ pub fn decode_item_for(
         _ => decode_for_purpose(source, item, fit, allow_preview, purpose, cancel)?,
     };
     if on_screen && img.taken.is_none() {
-        img.taken = file_date(source, item);
+        img.taken = file_date(source, item, &img);
     }
     Ok(img)
 }
 
 /// When an item's file was last changed. Pages of a PDF all have the same one, which says nothing,
-/// and what's in an archive has none of its own. Asks the disk, so only on a worker.
-fn file_date(source: &dyn ItemSource, item: usize) -> Option<i64> {
+/// and what's in an archive has none of its own. A photo's was seen when it was read. Otherwise this
+/// asks the disk, so only on a worker.
+fn file_date(source: &dyn ItemSource, item: usize, img: &DecodedImage) -> Option<i64> {
     let path = source.path(item).filter(|_| source.page(item).is_none())?;
-    let changed = std::fs::metadata(path).ok()?.modified().ok()?;
+    let facts = img.facts.as_ref();
+    let facts = facts.and_then(|f| f.downcast_ref::<crate::app_core::ItemDetails>());
+    let changed = match facts.and_then(|f| f.from) {
+        Some(seen) => seen.revision.modified()?,
+        None => {
+            crate::decode_pool::reads_again();
+            std::fs::metadata(path).ok()?.modified().ok()?
+        }
+    };
     Some(blaze_decode::local_time(changed))
 }
 
@@ -1194,9 +1203,7 @@ pub fn decode_item_cancellable(
     }
     if blaze_decode::pdf::is_pdf(source.name(item)) {
         let doc = crate::pdf::document(source, item)?;
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(DecodeError::Corrupt("PDF decode cancelled".into()));
-        }
+        crate::decode_pool::has_read(cancel)?;
         return doc.decode(source.page(item).unwrap_or(0), fit);
     }
     // PB_PERF (#106.2): split the two costs a decode actually pays — reading the encoded
@@ -1211,6 +1218,9 @@ pub fn decode_item_cancellable(
         .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?;
     let read_ms = t_read.map(|t| t.elapsed());
     crate::decode_pool::has_read(cancel)?;
+    if is_scad(source.name(item)) {
+        crate::decode_pool::reads_again(); // OpenSCAD reads the files that a design includes
+    }
     let t_dec = perf.then(Instant::now);
     let mut img = decode_named_bytes(&item_decode_name(source, item), &bytes, fit, allow_preview)?;
     if let (Some(r), Some(t)) = (read_ms, t_dec) {
@@ -1579,13 +1589,15 @@ pub fn scale_alpha(rgba: &[u8], factor: f32) -> Vec<u8> {
 /// which goes under its `path` so OpenSCAD builds it in its folder and its `include`s resolve.
 /// Every decode of an item's bytes uses this, so they all agree on one build of a design.
 pub fn decode_name<'a>(name: &'a str, path: Option<&'a Path>) -> std::borrow::Cow<'a, str> {
-    let scad = Path::new(name)
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("scad"));
     match path {
-        Some(path) if scad => path.to_string_lossy(),
+        Some(path) if is_scad(name) => path.to_string_lossy(),
         _ => std::borrow::Cow::Borrowed(name),
     }
+}
+
+fn is_scad(name: &str) -> bool {
+    let kind = Path::new(name).extension();
+    kind.is_some_and(|e| e.eq_ignore_ascii_case("scad"))
 }
 
 /// [`decode_name`] for `item` of `source`.
@@ -1889,6 +1901,45 @@ mod tests {
 
     /// The hold-to-zoom/pan ease-in (#67): 0 at press, 1 at the ramp end, and a
     /// quadratic middle (a tap barely moves) — clamped past the ramp, monotonic.
+    /// A photo's date is the one its file had when it was read. Asking for it afterwards took another way to the share, and
+    /// one that stopped answering in between held the thread (Codex's finding).
+    #[test]
+    fn a_photos_date_comes_with_its_bytes() {
+        struct Seen(blaze_source::FsSource, std::path::PathBuf);
+        impl ItemSource for Seen {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                "a.jpg"
+            }
+            fn path(&self, _: usize) -> Option<&Path> {
+                Some(&self.1)
+            }
+            fn bytes(&self, i: usize) -> std::io::Result<Vec<u8>> {
+                self.0.bytes(i)
+            }
+            fn bytes_and_revision(
+                &self,
+                i: usize,
+                max: Option<usize>,
+            ) -> std::io::Result<(Vec<u8>, Option<blaze_source::Revision>)> {
+                self.0.bytes_and_revision(i, max)
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let photo = folder.path().join("a.jpg");
+        let jpeg = blaze_encode::encode_jpeg_rgba8(&[90; 16 * 16 * 4], 16, 16, 90).unwrap();
+        std::fs::write(&photo, jpeg).unwrap();
+        let there = std::fs::metadata(&photo).unwrap().modified().unwrap();
+        // The path leads nowhere, as if the share had gone after the read.
+        let gone = folder.path().join("gone.jpg");
+        let source = Seen(blaze_source::FsSource::new(vec![photo]), gone);
+        let (off, purpose) = (AtomicBool::new(false), crate::decode_pool::Purpose::Display);
+        let img = decode_item_for(&source, 0, None, false, purpose, &off).unwrap();
+        assert_eq!(img.taken, Some(blaze_decode::local_time(there)));
+    }
+
     /// A slow read is often over long after everybody has gone on. Then there's nothing to decode (Codex's finding).
     #[test]
     fn nothing_is_decoded_that_was_called_off_meanwhile() {

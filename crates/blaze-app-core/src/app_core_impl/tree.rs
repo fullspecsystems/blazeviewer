@@ -1263,7 +1263,11 @@ mod tests {
         core.tick();
         assert_eq!(badges(&core)[1].1, Some(2));
         assert!(core.effects.iter().any(told), "and it's drawn");
-        core.invalidate_content(); // a photo is turned and saved meanwhile
+        // A photo is turned and saved meanwhile. The deck is the same one, and nothing is counted anew.
+        let counted = core.fs_tree.as_ref().unwrap().counted();
+        core.invalidate_content();
+        core.tick();
+        assert_eq!(core.fs_tree.as_ref().unwrap().counted(), counted);
         core.extend_playlist(photos(&["one.jpg", "two.jpg", "C/x.jpg", "C/y.jpg"]));
         core.tick();
         core.scanning = false;

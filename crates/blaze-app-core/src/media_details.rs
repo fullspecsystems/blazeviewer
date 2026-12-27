@@ -224,7 +224,7 @@ pub struct DetailsDesk {
     /// The picture of this item is from an older file than its details.
     pub(crate) outdated: Option<usize>,
     /// The file of this item was being written when somebody read it. By this time that's over, perhaps, and both the
-    /// picture and its details are read again.
+    /// picture and its details are read again. If somebody has gone on by then, when they come back.
     pub(crate) later: Option<(usize, Instant)>,
 }
 
@@ -891,6 +891,7 @@ fn probe(source: &dyn ItemSource, item: usize, generation: u64, size: u64) -> It
         track: None,
         from: None, // see `probe_job`
         partial: false,
+        brief: false,
     }
 }
 

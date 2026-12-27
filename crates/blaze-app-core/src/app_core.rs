@@ -263,6 +263,8 @@ pub struct ItemDetails {
     pub from: Option<crate::media_details::Origin>,
     /// Only the beginning of a very large file was read, and it may have more to say.
     pub partial: bool,
+    /// The Mac's own few facts about a film in an archive, without its tracks. Its file has more to say, and is asked once.
+    pub brief: bool,
 }
 
 impl ItemDetails {
@@ -281,6 +283,7 @@ impl ItemDetails {
             track: None,
             from: None,
             partial: false,
+            brief: false,
         }
     }
 
