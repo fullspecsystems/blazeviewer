@@ -1130,6 +1130,15 @@ fn a_full_size_from_another_file_brings_its_picture_along() {
     assert!(core.details_desk.outdated.is_none());
     core.poll_details_probe();
     assert_eq!(core.content_gen, gen);
+    // It's looked at once more when that's over. Until then the full size is of the one and the rest of the other.
+    let at = core.details_wake().unwrap();
+    assert!(at > core.now + Duration::from_secs(2));
+    core.now = at;
+    core.poll_details_probe();
+    assert_ne!(core.content_gen, gen);
+    assert!(until(&mut core, |c| size(c) != (64, 48)));
+    assert_eq!(core.exif_cache[&0].fields[0].1, "Nikon");
+    assert!(core.details_desk.later.is_none());
     // And in passing, what's known stays with the picture that's there.
     let (_folder, path, mut core) = a_photo_on_disk("Canon");
     let fit = blaze_core::Representation::Fit { geometry_epoch: 0 };
@@ -1139,6 +1148,14 @@ fn a_full_size_from_another_file_brings_its_picture_along() {
     let facts = full(&core);
     core.take_facts(0, facts);
     assert_eq!(core.exif_cache[&0].fields[0].1, "Canon");
+    // Without a picture of the old one, its size goes as well.
+    core.ring.clear();
+    let old = core.current.clone().unwrap();
+    core.meta_cache.insert(0, old);
+    let facts = full(&core);
+    core.take_facts(0, facts);
+    assert_eq!(core.exif_cache[&0].fields[0].1, "Nikon");
+    assert!(!core.meta_cache.contains_key(&0));
 }
 
 /// Finding 3: nothing in this one says that it's another picture, and only ctime says that it's another file.
@@ -1220,6 +1237,24 @@ fn a_film_that_has_begun_to_play_keeps_its_tracks() {
         !from.is_another(&known.unwrap().revision),
         "and it's still known as the old one"
     );
+    // One without tracks takes them, whatever plays: the Mac says what it can of a film in an archive, and that's less.
+    let known = core.exif_cache[&0].clone();
+    core.exif_cache
+        .change(0, |d| (d.media, d.from) = (None, None));
+    let (tx, rx) = std::sync::mpsc::channel();
+    core.details_probe = Some(probe(rx));
+    tx.send(known.clone().into()).unwrap();
+    core.poll_details_probe();
+    assert_eq!(id(&core), catalog(1, "AAC").generation);
+    // And an answer without any takes nothing away.
+    let (tx, rx) = std::sync::mpsc::channel();
+    core.details_probe = Some(probe(rx));
+    core.exif_cache.change(0, |d| d.from = None);
+    let nothing = crate::app_core::ItemDetails::ready(1, vec![]);
+    tx.send(nothing.into()).unwrap();
+    core.poll_details_probe();
+    assert_eq!(id(&core), catalog(1, "AAC").generation);
+    core.exif_cache.insert(0, known);
     // Without a player it's the other film's turn.
     core.video = None;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1279,6 +1314,11 @@ fn nobody_waits_for_a_stuck_film_that_went_by() {
     core.details_probe = Some(probe);
     core.exif_cache
         .insert(0, crate::app_core::ItemDetails::loading());
+    // For as long as it's on screen somebody may hear of it yet: drives take that long to wake up.
+    core.panels.inspector = None;
+    core.now = Instant::now() + Duration::from_secs(11);
+    core.poll_details_probe();
+    assert!(core.details_probe.is_some());
     core.now = Instant::now();
     show(&mut core, 1);
     core.poll_details_probe();

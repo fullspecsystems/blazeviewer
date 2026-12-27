@@ -149,6 +149,48 @@ pub(crate) fn cbc_decrypt_blocks(dec: &mut CbcDec, data: &mut [u8]) {
     }
 }
 
+/// The plaintext of an encrypted run.
+pub(crate) struct Decrypted<R> {
+    run: R,
+    cipher: CbcDec,
+    piece: Vec<u8>,
+    at: usize,
+}
+
+impl<R: std::io::Read> Decrypted<R> {
+    pub(crate) fn new(run: R, cipher: CbcDec) -> Self {
+        let (piece, at) = (Vec::new(), 0);
+        Decrypted {
+            run,
+            cipher,
+            piece,
+            at,
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Decrypted<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        /// Whole blocks.
+        const PIECE: u64 = 1 << 16;
+        if self.at == self.piece.len() {
+            self.at = 0;
+            self.piece.clear();
+            let mut next = std::io::Read::by_ref(&mut self.run).take(PIECE);
+            next.read_to_end(&mut self.piece)?;
+            if !self.piece.len().is_multiple_of(16) {
+                let kind = std::io::ErrorKind::UnexpectedEof;
+                return Err(std::io::Error::new(kind, "archive entry truncated"));
+            }
+            cbc_decrypt_blocks(&mut self.cipher, &mut self.piece);
+        }
+        let n = out.len().min(self.piece.len() - self.at);
+        out[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

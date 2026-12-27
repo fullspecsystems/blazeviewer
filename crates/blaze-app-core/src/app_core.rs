@@ -38,7 +38,8 @@ use crate::{Action, BlazeKey, Modifiers, PhotoMeta, Slideshow};
 /// searched only grows at its end, so the first `items` are counted already.
 pub struct FolderCounts {
     pub root: PathBuf,
-    pub content_gen: u64,
+    /// Its [`details_gen`](AppCore::details_gen).
+    pub deck: u64,
     pub items: usize,
     pub map: Arc<HashMap<PathBuf, u64>>,
 }

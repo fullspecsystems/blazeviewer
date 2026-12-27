@@ -879,6 +879,10 @@ fn decode_for_purpose(
         let read = Instant::now();
         if let Ok((prefix, revision)) = source.bytes_and_revision(item, Some(PREVIEW_PREFIX_BYTES))
         {
+            // Without a small picture in there, all of the file is read next.
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(DecodeError::Corrupt("decode cancelled".into()));
+            }
             if let Some(mut img) = blaze_decode::jpeg_preview_first(&prefix) {
                 img.taken = blaze_decode::date_taken(&prefix);
                 // A JPEG's EXIF is at its beginning, so this is all of it.
@@ -906,6 +910,7 @@ fn decode_for_purpose(
             crate::video::LibraryItemKind::Image
         ) {
             if let Ok(bytes) = source.bytes(item) {
+                crate::decode_pool::has_read(cancel)?;
                 if let Some(img) = blaze_decode::exif_thumbnail(&bytes) {
                     return Ok(img);
                 }
@@ -1205,6 +1210,7 @@ pub fn decode_item_cancellable(
         .bytes_and_revision(item, None)
         .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?;
     let read_ms = t_read.map(|t| t.elapsed());
+    crate::decode_pool::has_read(cancel)?;
     let t_dec = perf.then(Instant::now);
     let mut img = decode_named_bytes(&item_decode_name(source, item), &bytes, fit, allow_preview)?;
     if let (Some(r), Some(t)) = (read_ms, t_dec) {
@@ -1883,6 +1889,36 @@ mod tests {
 
     /// The hold-to-zoom/pan ease-in (#67): 0 at press, 1 at the ramp end, and a
     /// quadratic middle (a tap barely moves) — clamped past the ramp, monotonic.
+    /// A slow read is often over long after everybody has gone on. Then there's nothing to decode (Codex's finding).
+    #[test]
+    fn nothing_is_decoded_that_was_called_off_meanwhile() {
+        struct Slow(Arc<AtomicBool>);
+        impl ItemSource for Slow {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                "a.jpg"
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                self.0.store(true, std::sync::atomic::Ordering::Release);
+                Ok(b"no picture at all".to_vec())
+            }
+        }
+        use crate::decode_pool::Purpose;
+        for (purpose, preview) in [
+            (Purpose::Display, false),
+            (Purpose::Display, true),
+            (Purpose::Thumb, true),
+        ] {
+            let off = Arc::new(AtomicBool::new(false));
+            let source = Slow(off.clone());
+            let why = decode_item_for(&source, 0, None, preview, purpose, &off);
+            let why = why.err().unwrap();
+            assert!(why.is_cancelled(), "{purpose:?}, {preview}: {why}");
+        }
+    }
+
     #[test]
     fn a_design_on_disk_decodes_under_its_path() {
         let path = Path::new("/projects/kettle/cap.scad");

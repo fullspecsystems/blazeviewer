@@ -4702,6 +4702,7 @@ impl AppCore {
         // staleness gate runs BEFORE any purpose-specific routing (#119, Codex r1
         // f1): PosterSelect and Thumb are peeled off below, so a gate after them
         // would never judge them at all.
+        self.pool.look_after();
         let mut ready: Vec<Outcome> = std::mem::take(&mut self.pending_uploads);
         while let Ok(o) = self.results.try_recv() {
             self.pool.received(&o);

@@ -92,7 +92,7 @@ fn ticks(connected: bool) {
                 pending: Default::default(),
                 asked: None,
                 looked_at: 0,
-                waiting: false,
+                waiting: Vec::new(),
             });
         }
         for show in [false, true] {
@@ -218,7 +218,7 @@ fn up_during_read() {
             pending: [root.clone()].into(),
             asked: Some(c.now),
             looked_at: 0,
-            waiting: false,
+            waiting: Vec::new(),
         });
         let version = c.fs_tree_version();
         c.fs_tree_extend_up();
@@ -242,9 +242,9 @@ fn up_during_read() {
         }
         let rows = c.fs_tree_rows();
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].path, parent);
+        assert_eq!(*rows[0].path, *parent);
         assert!(rows[1].is_current && rows[1].expanded);
-        assert_eq!(rows[2].path, child);
+        assert_eq!(*rows[2].path, *child);
         assert!(c.fs_tree_io.as_ref().unwrap().pending.is_empty());
     }
     println!("up during read: both reply orders passed");
@@ -731,7 +731,7 @@ fn pending_tree() {
             pending: [c.root.clone()].into(),
             asked: Some(c.now),
             looked_at: 0,
-            waiting: false,
+            waiting: Vec::new(),
         });
         match command {
             "hide" => c.toggle_panels(),

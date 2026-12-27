@@ -223,6 +223,9 @@ pub struct DetailsDesk {
     pub(crate) coming: Option<usize>,
     /// The picture of this item is from an older file than its details.
     pub(crate) outdated: Option<usize>,
+    /// The file of this item was being written when somebody read it. By this time that's over, perhaps, and both the
+    /// picture and its details are read again.
+    pub(crate) later: Option<(usize, Instant)>,
 }
 
 impl DetailsDesk {

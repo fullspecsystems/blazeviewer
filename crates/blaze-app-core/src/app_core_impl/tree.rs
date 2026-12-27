@@ -106,13 +106,14 @@ impl AppCore {
     /// badges and the flight fast path never re-walk an unchanged deck. One O(n) pass for
     /// another deck. While it's still being searched, only what's new is counted.
     fn folder_counts(&mut self) -> Arc<std::collections::HashMap<PathBuf, u64>> {
-        let (gen, len) = (self.content_gen, self.source.len());
+        // A photo that's turned and saved has another content, and is where it was.
+        let (deck, len) = (self.details_gen, self.source.len());
         let known = self.folder_tree_counts.take();
         let mut known = known
-            .filter(|c| c.root == self.root && c.content_gen == gen && c.items <= len)
+            .filter(|c| c.root == self.root && c.deck == deck && c.items <= len)
             .unwrap_or_else(|| crate::app_core::FolderCounts {
                 root: self.root.clone(),
-                content_gen: gen,
+                deck,
                 items: 0,
                 map: Default::default(),
             });
@@ -128,7 +129,7 @@ impl AppCore {
 
     /// Bring the tree's numbers up to date, if the deck has changed since (task #314).
     fn count_for_tree(&mut self) {
-        let deck = (self.content_gen, self.source.len(), !self.scanning);
+        let deck = (self.details_gen, self.source.len(), !self.scanning);
         let Some(last) = self.fs_tree.as_ref().map(|t| t.counted()) else {
             return;
         };
@@ -1262,6 +1263,7 @@ mod tests {
         core.tick();
         assert_eq!(badges(&core)[1].1, Some(2));
         assert!(core.effects.iter().any(told), "and it's drawn");
+        core.invalidate_content(); // a photo is turned and saved meanwhile
         core.extend_playlist(photos(&["one.jpg", "two.jpg", "C/x.jpg", "C/y.jpg"]));
         core.tick();
         core.scanning = false;

@@ -339,23 +339,11 @@ impl RarSource {
             Ok(())
         };
         match crypt {
-            // Encrypted (`-p`): read the whole padded ciphertext run, CBC-decrypt
-            // it in RAM, then decode from the plaintext.
+            // Encrypted (`-p`): the padded ciphertext run is decrypted piece by piece, so
+            // that nobody holds a large one to get at its beginning.
             Some(rk) => {
-                let mut packed = Vec::new();
-                packed.try_reserve_exact(pack as usize).map_err(|_| {
-                    io::Error::new(io::ErrorKind::OutOfMemory, "encrypted run too large")
-                })?;
-                (&mut file).take(pack).read_to_end(&mut packed)?;
-                if packed.len() as u64 != pack {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "archive entry truncated",
-                    ));
-                }
-                let mut cipher = rar_crypt::new_cbc(&rk.key, &rk.iv);
-                rar_crypt::cbc_decrypt_blocks(&mut cipher, &mut packed);
-                decode(&mut io::Cursor::new(&packed[..]))?;
+                let cipher = rar_crypt::new_cbc(&rk.key, &rk.iv);
+                decode(&mut rar_crypt::Decrypted::new(file.take(pack), cipher))?;
             }
             None => {
                 let mut run = BufReader::with_capacity(1 << 16, file).take(pack);

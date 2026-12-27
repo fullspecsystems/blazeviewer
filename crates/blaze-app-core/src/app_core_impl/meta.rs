@@ -21,6 +21,9 @@ const SOON: Duration = Duration::from_millis(250);
 /// How long a copy waits for a word on whether the file is still the one that's known.
 const FOR_A_LOOK: Duration = Duration::from_secs(2);
 
+/// After this long without a change, a file can be told apart from the next version ([`blaze_source::Revision::settled`]).
+const WRITTEN: Duration = Duration::from_millis(2500);
+
 const NOTHING_COPIED: &str = "Nothing copied. The file was still being read.";
 const TOO_SLOW: &str = "Nothing copied. Reading the file takes too long.";
 const KEEPS_CHANGING: &str = "Nothing copied. The file keeps changing.";
@@ -652,7 +655,7 @@ impl AppCore {
         self.details_probe = None;
         self.exif_cache.clear();
         let desk = &mut self.details_desk;
-        (desk.looked, desk.coming, desk.outdated) = (None, None, None);
+        (desk.looked, desk.coming, desk.outdated, desk.later) = (None, None, None, None);
     }
 
     /// Let go of what's being read.
@@ -690,6 +693,7 @@ impl AppCore {
     pub(super) fn details_come_up(&mut self, item: usize) {
         self.retry_details(item);
         self.details_desk.looked = None;
+        self.details_desk.later = None;
     }
 
     /// Whoever decoded a photo has read all of its file, so what it says comes along (task #312). Mostly it's newer than
@@ -710,13 +714,19 @@ impl AppCore {
         // The picture on screen is from one file and this from another, such as the full size that's only read once
         // somebody stays. Whichever is older, both have to come from the one that's there now.
         let mixed = another && here && self.current.is_some() && !self.picture_is_coming(item);
-        if another && !here && self.ring.is_tracked(item) {
-            return; // there's a picture of the older one, and what's known stays with it until somebody looks
+        if another && !here {
+            if self.ring.is_tracked(item) {
+                return; // there's a picture of the older one, and what's known stays with it until somebody looks
+            }
+            self.meta_cache.remove(&item); // its size comes with the pixels
         }
         if let Some((known, new)) = versions.filter(|_| mixed) {
             let older = new.read < known.read;
             if !older && !new.revision.settled() {
-                return; // it's still being written, and would be taken in again and again
+                // It's still being written, and would be taken in again and again. Once that's over, perhaps.
+                let at = self.right_now() + WRITTEN;
+                self.details_desk.later.get_or_insert((item, at));
+                return;
             }
             self.details_desk.outdated = Some(item);
             if older {
@@ -753,10 +763,11 @@ impl AppCore {
     /// and the app shouldn't run at full speed for that long.
     pub(super) fn details_wake(&self) -> Option<Instant> {
         let desk = &self.details_desk;
+        let later = desk.later.map(|(_, at)| at);
         let Some(probe) = self.details_probe.as_ref() else {
             // Whatever they wait for comes in a tick, after this has been looked at.
             let waits = desk.copy.is_some() || desk.outdated.is_some();
-            return waits.then(|| self.now + self.frame_interval);
+            return waits.then(|| self.now + self.frame_interval).or(later);
         };
         let waited = self.now.saturating_duration_since(probe.asked);
         let next = match waited < SOON {
@@ -764,7 +775,8 @@ impl AppCore {
             false if probe.is_stuck(self.now) => Duration::from_secs(1),
             false => Duration::from_millis(100),
         };
-        Some(self.now + next)
+        let next = self.now + next;
+        Some(later.map_or(next, |at| at.min(next)))
     }
 
     /// Whether a new picture of `item` is on its way, because its file was replaced.
@@ -772,8 +784,8 @@ impl AppCore {
         self.details_desk.coming == Some(item)
     }
 
-    /// While a file is being read: a photo's is only read for as long as somebody wants to know, and a film's until it's
-    /// stuck. Whoever looks at the panel sees when it takes unusually long.
+    /// While a file is being read: a photo's is only read for as long as somebody wants to know, and a film's that went by
+    /// until it's stuck. Whoever looks at the panel sees when it takes unusually long.
     fn wait_for_details(&mut self) {
         let details = self.slot_content() == Some(SlotContent::Details);
         let copy = self.details_desk.copy.as_ref().map(|c| c.item);
@@ -785,7 +797,11 @@ impl AppCore {
         probe.listen(now);
         let its = Some(probe.item);
         let stuck = probe.is_stuck(now);
-        if (probe.photo || stuck) && !(here == its && (details || copy == its)) {
+        let wanted = match probe.photo {
+            true => here == its && (details || copy == its),
+            false => here == its || !stuck,
+        };
+        if !wanted {
             return self.drop_details_probe();
         }
         if std::mem::replace(&mut probe.told, stuck) != stuck {
@@ -807,6 +823,10 @@ impl AppCore {
         use std::sync::mpsc::TryRecvError;
         if self.details_desk.coming.is_some() && self.target_caught_up() {
             self.details_desk.coming = None;
+        }
+        if let Some((item, _)) = self.details_desk.later.filter(|(_, at)| self.now >= *at) {
+            self.details_desk.later = None;
+            self.details_desk.outdated = Some(item);
         }
         let outdated = self.details_desk.outdated.take();
         if let Some(item) = outdated.filter(|_| self.displayed_item == outdated) {
@@ -901,9 +921,12 @@ impl AppCore {
         });
         let gone = details.probe_state == ProbeState::Failed && known.is_some() && !another;
         // It says what it did. A share that's gone for a moment takes nothing away from that, and neither does a film that
-        // has begun to play meanwhile: its tracks are known by the numbers that this reading of them has.
-        let same = gone || (versions.is_some() && !another);
-        if same || (known.is_some() && self.has_its_file_open(item)) {
+        // has begun to play meanwhile: its tracks are known by the numbers that this reading of them has. What the Mac says
+        // about a film in an archive comes without them.
+        let has_tracks = known.is_some_and(|k| k.media.is_some());
+        let more = details.media.is_some() && !has_tracks;
+        let same = known.is_some() && !another && !more;
+        if same || (has_tracks && self.has_its_file_open(item)) {
             let sure = looks || gone;
             self.details_desk.looked = Some(Looked { item, sure, gone });
             if same && !gone {
@@ -941,6 +964,7 @@ impl AppCore {
         self.stop_playback();
         self.target_item = self.playlist.current();
         self.details_desk.coming = Some(item);
+        self.details_desk.later = None;
         self.request_prefetch();
     }
 

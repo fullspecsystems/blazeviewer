@@ -92,15 +92,36 @@ mod shares {
     /// How long the list is good for.
     const FRESH: Duration = Duration::from_secs(5);
 
+    type Known = Option<(Instant, Vec<Arc<Path>>)>;
+
+    fn known() -> MutexGuard<'static, Known> {
+        static KNOWN: Mutex<Known> = Mutex::new(None);
+        KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Ask for the list if it's an old one. It takes about 0.1 ms, and nobody waits for it meanwhile.
+    pub(super) fn refresh() {
+        let mut now = known();
+        let old = |(at, _): &mut (Instant, Vec<_>)| {
+            let old = at.elapsed() > FRESH;
+            if old {
+                *at = Instant::now(); // somebody is at it
+            }
+            old
+        };
+        if now.as_mut().is_none_or(old) {
+            drop(now);
+            let list = listed();
+            *known() = Some((Instant::now(), list));
+        }
+    }
+
     /// The share that `path` is on.
     pub(super) fn over(path: &Path) -> Option<Arc<Path>> {
-        static KNOWN: Mutex<Option<(Instant, Vec<Arc<Path>>)>> = Mutex::new(None);
-        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-        if known.as_ref().is_none_or(|(at, _)| at.elapsed() > FRESH) {
-            *known = Some((Instant::now(), listed()));
+        if known().is_none() {
+            refresh();
         }
-        let (_, shares) = known.as_ref()?;
-        innermost(shares, path)
+        innermost(&known().as_ref()?.1, path)
     }
 
     pub(super) fn innermost(shares: &[Arc<Path>], path: &Path) -> Option<Arc<Path>> {
@@ -146,7 +167,9 @@ mod shares {
         let share = |line: &[u8]| {
             let mut parts = line.split(|&b| b == b' ');
             let (at, kind) = (parts.nth(1)?, parts.next()?);
-            let away = KINDS.contains(&kind) || kind.starts_with(b"fuse.");
+            // This one has a folder for each share, and those have a rule of their own.
+            let several = kind == b"fuse.gvfsd-fuse" || kind == b"fuse.portal";
+            let away = KINDS.contains(&kind) || (kind.starts_with(b"fuse.") && !several);
             if !away || at == b"/" {
                 return None;
             }
@@ -162,6 +185,12 @@ mod shares {
         };
         list.split(|&b| b == b'\n').filter_map(share).collect()
     }
+}
+
+/// Whoever is on a worker and has a moment does this, so that [`Place::of`] knows without asking.
+pub(crate) fn look_for_shares() {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    shares::refresh();
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -411,7 +440,8 @@ mod tests {
         let list = b"/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n\
             nas:/p /srv/photos nfs4 rw 0 0\n//nas/b /home/me/My\\040share cifs rw 0 0\n\
             me@nas: /srv/photos/more fuse.sshfs rw 0 0\n/dev/sdb1 /data fuseblk rw 0 0\n\
-            nas:/root / nfs rw 0 0\nbroken\n";
+            nas:/root / nfs rw 0 0\nbroken\n\
+            gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0\n";
         let known = shares::of_linux(list);
         let over = |path: &str| {
             let share = shares::innermost(&known, Path::new(path));
@@ -422,11 +452,19 @@ mod tests {
         assert_eq!(over("/srv/photos/more/a.jpg").as_deref(), Some(inner));
         let odd = "/home/me/My share";
         assert_eq!(over("/home/me/My share/a/b.jpg").as_deref(), Some(odd));
-        for here in ["/srv/photosynthesis/a", "/data/a", "/a", "/home/me/a"] {
+        let desktops = "/run/user/1000/gvfs/smb-share:server=nas,share=p/a.jpg";
+        for here in [
+            "/srv/photosynthesis/a",
+            "/data/a",
+            "/a",
+            "/home/me/a",
+            desktops,
+        ] {
             assert_eq!(over(here), None, "{here}");
         }
-        // And this computer's list can be read.
-        assert_eq!(Place::of(&std::env::temp_dir()), Place::Here);
+        // And this computer's list can be read, whatever is in it.
+        look_for_shares();
+        assert_eq!(shares::over(Path::new("/")), None);
     }
 
     /// An archive that's unpacked in RAM has nothing to do with the share it came from, and one that isn't has.
