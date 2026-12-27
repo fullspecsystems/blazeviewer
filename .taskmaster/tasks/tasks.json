@@ -3607,7 +3607,7 @@
         "id": 321,
         "title": "Open exactly one file for another program",
         "description": "A command that shows one file and looks at nothing beside it, for a program that hands over a single result. Not part of 1.0, and nothing waits for it.",
-        "details": "The source for it is what #316 made possible. To settle first: the players that open files by name, QuickTime films that refer to other files (AVURLAssetReferenceRestrictionsKey), whether the Folders panel may list the folder when it's open, what Delete does with the other half of a Live Photo, that last_folder stays as it is (an explicit list already leaves it alone), and what's said when this build can't open the file. Keep the order, the selection and the query with the other program. How the two talk to each other, and starting at a moment of a film, come after that.",
+        "details": "The source for it is what #316 made possible. To settle first: the players that open files by name, QuickTime films that refer to other files (AVURLAssetReferenceRestrictionsKey), whether the Folders panel may list the folder when it's open, what Delete does with the other half of a Live Photo, that last_folder stays as it is (an explicit list already leaves it alone), and what's said when this build can't open the file. Keep the order, the selection and the query with the other program. How the two talk to each other, and starting at a moment of a film, come after that. Owner, 2026-12-27: a single result should open the way one file does today, with its folder, its neighbours and the panels. That needs nothing new, so this stays put off unless a reason for the strict kind turns up. What would be missing then: the arrow keys go through the folder, not through the other program's results.",
         "testStrategy": "scripts/fs-trace on the whole app: no listing, nothing about the folder or the ones above it, nothing written.",
         "status": "deferred",
         "priority": "low",
@@ -3628,6 +3628,17 @@
         "dependencies": [
           317
         ],
+        "subtasks": []
+      },
+      {
+        "id": 323,
+        "title": "Delete says that a Live Photo's video goes, too",
+        "description": "Before a Live Photo goes to the Trash or the Recycle Bin, a question says that its video goes along, with a checkbox to stop asking. The question before a permanent delete says it in words.",
+        "details": "Owner, 2026-12-27. Today Delete takes the video along without a word, and Undo brings both back (0.9.1). The question before a permanent delete names both files (\"IMG_1.JPG + IMG_1.MOV\") but doesn't say what the second one is. Ask the owner first if they still want the question for the Trash, since they may not have known that Undo covers both. Then a mockup for both shells. To settle: one question for a selection with several Live Photos, where the checkbox can be taken back in Settings, and that Apple's Photos library asks for itself. A drive without a Trash keeps the permanent question, whatever the checkbox says.",
+        "testStrategy": "Core tests: the question comes for a pair only, not for a video that just shares the name. No deletes nothing. The checkbox never silences the permanent question. One question for a selection. Undo brings both back.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
         "subtasks": []
       }
     ],
