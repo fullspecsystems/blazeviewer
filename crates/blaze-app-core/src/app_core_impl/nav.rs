@@ -319,7 +319,7 @@ impl AppCore {
         // streaming in — the first photo is about to bootstrap, so the call to action would
         // flash briefly and mislead (it implies nothing is loading). If the scan turns out
         // empty, `poll_dir_scan`'s Done arm restores it.
-        if self.scanning || self.launching {
+        if self.scanning || self.launching || self.opening.is_some() {
             return;
         }
         self.emit_panels_changed();

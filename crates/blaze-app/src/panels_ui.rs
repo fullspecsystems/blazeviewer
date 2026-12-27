@@ -417,6 +417,8 @@ pub struct PlayHintFrame {
 /// the sub-folder currently being walked, and a **Cancel** button — the egui equivalent of
 /// the macOS SwiftUI `ScanPillView`. Shown while a directory scan streams the deck in.
 pub struct ScanPill {
+    /// Another drive is still being asked what there is to open: `Opening <name>`, without a count.
+    pub opening: bool,
     /// The scanned root's display name (the pill heading: `Scanning <name>`).
     pub name: String,
     /// Images found so far (the browsable deck length).
@@ -1767,7 +1769,8 @@ fn scan_pill(
     pill: &ScanPill,
     actions: &mut Vec<PanelAction>,
 ) {
-    let heading = format!("Scanning {}", pill.name);
+    let verb = if pill.opening { "Opening" } else { "Scanning" };
+    let heading = format!("{verb} {}", pill.name);
     // Group the count with thousands separators (like the Inspector's "1,234 bytes") — a deep
     // recursive scan reaches six or seven digits, and "1232945 found" is hard to parse.
     //
@@ -1776,7 +1779,9 @@ fn scan_pill(
     // (task #126): the pill now covers the PRE-bootstrap phase too, where the count is zero by
     // definition, so without this it would read "0 found" for that entire phase — which is the
     // exact impression the dialog's fallback was written to avoid.
-    let count = if pill.found == 0 {
+    let count = if pill.opening {
+        String::new()
+    } else if pill.found == 0 {
         "Searching\u{2026}".to_string()
     } else {
         format!(

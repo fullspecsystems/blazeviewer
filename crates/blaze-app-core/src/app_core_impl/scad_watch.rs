@@ -60,8 +60,10 @@ impl AppCore {
 
     /// Swap the rebuilt design in, as a saved rotation swaps in the rewritten photo: the pixels
     /// behind this index changed. The rebuild is already kept, so the decode here is a parse
-    /// and a draw. A live view on it stays up, camera and all, until the new model lands; one
-    /// whose rebuild (`built` false) or still failed gives way to the error.
+    /// and a draw. Its file is read again for that, so one from another drive is left to the pool,
+    /// and the picture before stays up meanwhile (task #322). A live view on it stays up, camera
+    /// and all, until the new model lands; one whose rebuild (`built` false) or still failed gives
+    /// way to the error.
     pub(crate) fn refresh_scad_design(&mut self, item: usize, built: bool) {
         self.meta_cache.remove(&item);
         self.exif_cache.remove(&item);
@@ -87,7 +89,9 @@ impl AppCore {
                 self.live_model.reload = true;
             }
         }
-        self.load_current_sync();
+        if !self.is_elsewhere(item) {
+            self.load_current_sync();
+        }
         // Read before the prefetch: it lifts the failure to retry it off the event loop.
         let broke = self.failed.contains(&item);
         self.target_item = self.playlist.current();
@@ -143,6 +147,37 @@ mod tests {
             "polls while watching"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A design from another drive is read again by a worker (task #322). When it's gone by then, that replaces the model
+    /// as well.
+    #[test]
+    fn a_refresh_from_another_drive_reads_on_a_worker() {
+        let mut core = test_core();
+        let design = crate::readers::elsewhere("box.scad");
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(vec![design]));
+        core.playlist = blaze_core::Playlist::new(1, 0);
+        core.displayed_item = Some(0);
+        core.target_item = Some(0);
+        let corner = "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 9 0 0\nvertex 0 9 0\nendloop\nendfacet";
+        let stl = format!("solid a\n{corner}\nendsolid a\n");
+        let limits = blaze_mesh::Limits::default();
+        let model = blaze_decode::load_model("a.stl", stl.as_bytes(), &limits).unwrap();
+        core.live_model.ready = Some(crate::live_model::Ready {
+            item: 0,
+            content_gen: core.content_gen,
+            view: blaze_mesh::LiveView::new(&model).unwrap(),
+        });
+        core.refresh_scad_design(0, true);
+        assert!(core.failed.is_empty(), "nobody has read it yet");
+        assert!(core.live_model.ready.is_some());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while core.failed.is_empty() {
+            assert!(std::time::Instant::now() < end);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            core.drain_results();
+        }
+        assert!(core.live_model.ready.is_none(), "the error replaces it");
     }
 
     /// The refresh swaps the rebuilt design in, and a broken edit shows its error, where

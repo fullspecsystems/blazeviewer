@@ -22,7 +22,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use blaze_mesh::{Limits, Model, Units};
@@ -287,9 +287,43 @@ struct Kept {
 
 /// Renders kept in RAM, least recently used first.
 static KEPT: Mutex<VecDeque<Kept>> = Mutex::new(VecDeque::new());
+/// What OpenSCAD is building, and since when.
+static RUNNING: Mutex<Vec<(Key, Instant)>> = Mutex::new(Vec::new());
+static DONE: Condvar = Condvar::new();
+
+/// How long a design waits for another one. It's longer than any reasonable design takes. One on a share that has
+/// stopped answering never ends, and nothing can end it.
+const PATIENCE: Duration = Duration::from_secs(10);
+
 /// Held while OpenSCAD runs: one build at a time, and a second ask for the same design waits
 /// for the first instead of starting its own.
-static RUNNING: Mutex<()> = Mutex::new(());
+struct Turn(Key);
+
+impl Turn {
+    fn wait(key: &Key, patience: Duration) -> Turn {
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let same = running.iter().any(|(k, _)| k == key);
+            let left = (running.iter()).map(|(_, began)| patience.saturating_sub(began.elapsed()));
+            let left = left.max().unwrap_or_default();
+            if !same && left.is_zero() {
+                running.push((key.clone(), Instant::now()));
+                return Turn(key.clone());
+            }
+            let left = if left.is_zero() { patience } else { left };
+            let woken = DONE.wait_timeout(running, left);
+            running = woken.unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        running.retain(|(k, _)| *k != self.0);
+        DONE.notify_all();
+    }
+}
 
 /// A kept build of `key`, marked most recently used.
 fn kept(key: &Key) -> Option<Built> {
@@ -346,7 +380,7 @@ fn build(name: &str, bytes: &[u8]) -> Built {
     if let Some(b) = kept(&key) {
         return b;
     }
-    let _one = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = Turn::wait(&key, PATIENCE);
     if let Some(b) = kept(&key) {
         return b; // built while this waited
     }
@@ -994,6 +1028,32 @@ mod tests {
     fn store() -> std::sync::MutexGuard<'static, ()> {
         static TURN: Mutex<()> = Mutex::new(());
         TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Task #322: a design on a share that had stopped answering held up all others for good.
+    #[test]
+    fn a_design_that_never_ends_doesnt_hold_up_the_others() {
+        let _store = store();
+        let key = |name: &str| Key::new(name.as_bytes(), None);
+        let ms = Duration::from_millis;
+        let began = Instant::now();
+        let stuck = Turn::wait(&key("stuck"), ms(300));
+        // One after the other, as long as it's in time.
+        let next = std::thread::spawn(move || {
+            drop(Turn::wait(&key("next"), ms(300)));
+            began.elapsed()
+        });
+        assert!(next.join().unwrap() >= ms(300));
+        // It's still at it, but nobody waits for it any more, except for itself.
+        drop(Turn::wait(&key("another"), ms(300)));
+        let (tell, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _turn = Turn::wait(&key("stuck"), ms(300));
+            let _ = tell.send(());
+        });
+        assert!(heard.recv_timeout(ms(400)).is_err(), "the same one waits");
+        drop(stuck);
+        assert!(heard.recv_timeout(Duration::from_secs(10)).is_ok());
     }
 
     #[test]

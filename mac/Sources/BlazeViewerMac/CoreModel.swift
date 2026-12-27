@@ -210,6 +210,8 @@ final class CoreModel {
     private(set) var discNotice: (id: UInt64, reason: String)?
     private(set) var scanPillVisible = false
     private(set) var scanPillName = ""
+    /// Another drive is still being asked what there is to open, so nothing is counted yet.
+    private(set) var scanPillOpening = false
     private(set) var scanPillFound = 0
     private(set) var scanPillCurrent = ""
 
@@ -3159,6 +3161,7 @@ final class CoreModel {
         let pillVisible = core.scan_pill_visible()
         if pillVisible {
             scanPillName = core.scan_pill_name().toString()
+            scanPillOpening = core.scan_pill_opening()
             scanPillFound = Int(core.scan_pill_found())
             scanPillCurrent = core.scan_pill_current().toString()
         }
@@ -3860,8 +3863,7 @@ final class CoreModel {
         case .StartLiveAudio(let path, let atSecs):
             startLiveAudio(path: path.toString(), atSecs: atSecs)
         case .StopLiveAudio:
-            liveAudio?.stop()
-            liveAudio = nil
+            stopLiveAudio()
         case .Speak(let text):
             speakDescription(text.toString())
         case .StopSpeech:
@@ -4451,6 +4453,11 @@ final class CoreModel {
     /// The Live Photo's audio player (its companion .mov's audio track). The core decides
     /// when/where; this is just the retained platform handle (the winit shell's ObjC twin).
     @ObservationIgnored private var liveAudio: AVAudioPlayer?
+    /// Which sound was asked for last.
+    @ObservationIgnored private var liveAudioAsk = 0
+    /// Not one at a time: a share that has stopped answering mustn't keep the sound of the others.
+    private static let liveSoundAway = DispatchQueue(
+        label: "app.blazeviewer.live-sound", qos: .userInitiated, attributes: .concurrent)
 
     /// Speak descriptions (task #159): one synthesizer for the app, so a new description
     /// cuts off the last one instead of talking over it. On-device voices only: nothing
@@ -4481,10 +4488,32 @@ final class CoreModel {
     }
 
     private func startLiveAudio(path: String, atSecs: Double) {
+        stopLiveAudio()
+        guard core.current_photo_is_elsewhere() else {
+            liveAudio = try? AVAudioPlayer(contentsOf: .media(path))
+            liveAudio?.currentTime = max(0, atSecs)
+            liveAudio?.play()
+            return
+        }
+        // Opening it can take a while there, so it joins the motion wherever that is by then (task #322).
+        struct Opened: @unchecked Sendable { let player: AVAudioPlayer? }
+        let ask = liveAudioAsk
+        Self.liveSoundAway.async {
+            let opened = Opened(player: try? AVAudioPlayer(contentsOf: .media(path)))
+            opened.player?.prepareToPlay()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.liveAudioAsk == ask, let player = opened.player else { return }
+                player.currentTime = self.core.live_sound_at()
+                if self.core.live_sound_runs() { player.play() }
+                self.liveAudio = player
+            }
+        }
+    }
+
+    private func stopLiveAudio() {
+        liveAudioAsk += 1  // whatever is being opened comes too late
         liveAudio?.stop()
-        liveAudio = try? AVAudioPlayer(contentsOf: .media(path))
-        liveAudio?.currentTime = max(0, atSecs)
-        liveAudio?.play()
+        liveAudio = nil
     }
 
     /// `CoreEffect::PlayVideo` (task 79.9): open the clip in a native `AVPlayer` and

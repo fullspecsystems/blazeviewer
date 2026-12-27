@@ -81,6 +81,7 @@ pub mod folder_tree;
 pub mod follow;
 pub mod frame_capture;
 pub mod fs_tree;
+pub mod opening;
 mod pdf;
 pub use pdf::pdf_bytes;
 // AI generation metadata (task #137): ComfyUI / Automatic1111 recipes read out of

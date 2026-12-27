@@ -16,8 +16,9 @@ impl AppCore {
     ///
     /// A plain `.zip` with no cached passwords to auto-try opens *synchronously* (that reads a
     /// central directory, not entry data) and returns its terminal outcome without ever
-    /// spawning a worker or showing chrome. Everything else — 7z, the tar family, or any open
-    /// that will auto-try cached passwords — goes to a worker thread, returns
+    /// spawning a worker or showing chrome. Everything else — 7z, the tar family, any open
+    /// that will auto-try cached passwords, or anything on another drive (task #322) — goes to a
+    /// worker thread, returns
     /// [`ArchiveOutcome::Pending`], and lands through [`poll_archive_load`](Self::poll_archive_load).
     ///
     /// The auto-try only runs on an *initial* open (`password.is_none()`), so a user-entered
@@ -60,7 +61,9 @@ impl AppCore {
         // Checking a password, typed or cached, decrypts the whole first entry, so it must go
         // off-thread; an empty cache with no user password is the synchronous fast path.
         let will_autotry = password.is_none() && !cached.is_empty();
-        if !pdf && !kind.background_open() && !will_autotry && password.is_none() {
+        crate::readers::look_for_new_shares();
+        let here = crate::readers::Place::of(&path) == crate::readers::Place::Here;
+        if here && !pdf && !kind.background_open() && !will_autotry && password.is_none() {
             let pw = password.as_ref().map(|p| p.expose().to_owned());
             let result =
                 crate::scan::load_archive(&path, kind, pw, &blaze_source::OpenProgress::new());

@@ -44,14 +44,14 @@ pub mod preview_song;
 #[cfg(not(feature = "ffvideo"))]
 mod preview_song_none;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use blaze_app_core::contract::{self, CoreEvent, Modifiers};
 use blaze_app_core::dir_scan::ScanDialogRequest;
 use blaze_app_core::engine;
 use blaze_app_core::{Action, AppCore, BlazeKey, SecretString, Viewport};
-use blaze_core::open::{self, Cursor, LaunchInput, Source};
+use blaze_core::open::{Cursor, Source};
 use blaze_core::ResidentRing;
 use blaze_render::Renderer as _;
 
@@ -1802,7 +1802,7 @@ impl AppCoreHandle {
         true
     }
 
-    /// Open launch/drop/panel paths — the winit shell's `classify_inputs` mirrored (ADR-019):
+    /// Open launch/drop/panel paths (ADR-019):
     /// a lone directory follows the subfolder setting, a lone `.zip`/`.7z` opens to its contents, files
     /// scan/list per the launch policy (a single file → its folder flat, cursor on it). Routed
     /// through the core's `open_plan`, whose `Begin*` effects this crate executes on its
@@ -1822,9 +1822,8 @@ impl AppCoreHandle {
     /// for anything opened later.
     fn open_paths_inner(&mut self, paths: Vec<String>, typed: Option<bool>) {
         self.core.now = Instant::now();
-        if let Some(plan) = plan_paths(paths, self.core.settings.recursive, typed) {
-            self.core.open_plan(plan.source, plan.cursor);
-        }
+        let paths = paths.into_iter().map(PathBuf::from).collect();
+        self.core.open_paths(paths, typed);
     }
 
     /// Restart the idle interval after AppKit returns control to the viewer.
@@ -1927,6 +1926,16 @@ impl AppCoreHandle {
             .and_then(|i| self.core.source.path(i))
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    /// Where the motion of the Live Photo on screen is, in seconds, for a sound that took a while to open.
+    fn live_sound_at(&self) -> f64 {
+        self.core.live_sound().0
+    }
+
+    /// Whether that motion runs, and isn't paused.
+    fn live_sound_runs(&self) -> bool {
+        self.core.live_sound().1
     }
 
     /// Whether that file is on another drive or a share, which may take its time to answer, or never do.
@@ -2760,6 +2769,11 @@ impl AppCoreHandle {
     /// why `ScanStatus` reports the two facts separately.
     fn scan_pill_visible(&self) -> bool {
         self.core.scan_status().is_some_and(|s| s.slow)
+    }
+
+    /// Another drive is still being asked what there is to open: the pill says "Opening", without a count.
+    fn scan_pill_opening(&self) -> bool {
+        self.core.scan_status().is_some_and(|s| s.opening)
     }
 
     /// The scanned folder's display name (the pill's headline).
@@ -4514,13 +4528,16 @@ impl AppCoreHandle {
             .effects
             .push(contract::CoreEffect::SetTitle(title));
         self.core.request_prefetch();
-        // Empty deck (bare launch): blank letterbox + the Open File / Open Folder call
-        // to action. `show_open_hint` signals the native welcome surface (native_open,
-        // task #54); the host presents it as a SwiftUI view.
-        if self.core.playlist.current().is_none() {
+        // Nothing to show, or not yet: blank letterbox.
+        if self.core.current.is_none() {
             if let Some(r) = self.core.renderer.as_mut() {
                 r.clear_image();
             }
+        }
+        // Empty deck (bare launch): the Open File / Open Folder call to action.
+        // `show_open_hint` signals the native welcome surface (native_open, task #54); the
+        // host presents it as a SwiftUI view.
+        if self.core.playlist.current().is_none() {
             self.core.show_open_hint();
         }
     }
@@ -4854,6 +4871,14 @@ impl AppCoreHandle {
     /// Pick up a finished background archive open (each `tick`).
     fn poll_archive_load(&mut self) {
         let outcome = self.core.poll_archive_load();
+        if matches!(
+            outcome,
+            blaze_app_core::archive_open::ArchiveOutcome::Pending
+        ) && !self.core.archive_loading()
+        {
+            // Something else was opened, and the archive went without a word (task #322).
+            self.close_dialog_kinds(&[contract::DialogKind::Loading]);
+        }
         self.apply_archive_outcome(outcome);
         self.reveal_slow_archive_open();
     }
@@ -5287,19 +5312,17 @@ fn cli_preflight(
 ) -> ffi::LaunchPreflightFfi {
     match blaze_cli::parse_from(argv, &version) {
         Ok(cli) => {
-            for p in cli.launch_paths() {
-                if !p.exists() {
-                    return ffi::LaunchPreflightFfi {
-                        proceed: false,
-                        text: format!(
-                            "{}: no such file or folder: {}",
-                            blaze_app_core::APP_NAME,
-                            p.display()
-                        ),
-                        use_stderr: true,
-                        exit_code: 2,
-                    };
-                }
+            if let Some(p) = blaze_app_core::opening::first_missing(&cli.launch_paths()) {
+                return ffi::LaunchPreflightFfi {
+                    proceed: false,
+                    text: format!(
+                        "{}: no such file or folder: {}",
+                        blaze_app_core::APP_NAME,
+                        p.display()
+                    ),
+                    use_stderr: true,
+                    exit_code: 2,
+                };
             }
             ffi::LaunchPreflightFfi {
                 proceed: true,
@@ -5346,13 +5369,6 @@ fn probe_describe_endpoint(url: String) -> ffi::ProbeResultFfi {
         // Vision-first, newline-joined for the host to split into the Model picker.
         models: r.models.join("\n"),
     }
-}
-
-/// Is this path a viewable archive? The one classifier
-/// (`blaze_source::archive_kind`): zip, 7z, and the tar family. Mirrors the winit
-/// shell's helper.
-fn is_archive(p: &Path) -> bool {
-    blaze_source::archive_kind(p).is_some()
 }
 
 /// Map a core [`contract::CoreEffect`] to the FFI enum the Swift host switches on.
@@ -7021,6 +7037,8 @@ mod ffi {
         fn album_title(&self) -> String;
         fn current_photo_path(&self) -> String;
         fn current_photo_is_elsewhere(&self) -> bool;
+        fn live_sound_at(&self) -> f64;
+        fn live_sound_runs(&self) -> bool;
 
         // The WriteClipboard payload accessors (marker effect + pull — see the field doc).
         // clipboard_text_toast BEFORE take_clipboard_text (the take consumes both).
@@ -7391,6 +7409,7 @@ mod ffi {
         fn loading_cancelled(&mut self);
         fn scanning_cancelled(&mut self);
         fn scan_pill_visible(&self) -> bool;
+        fn scan_pill_opening(&self) -> bool;
         fn scan_pill_name(&self) -> String;
         fn scan_pill_found(&self) -> i64;
         fn scan_pill_current(&self) -> String;
@@ -7696,49 +7715,10 @@ mod ffi {
     }
 }
 
-/// What to open for paths handed over by the launch, Finder, a drop or the picker, or `None` for
-/// no path. The winit shell's `classify_inputs` and launch policy mirrored: `folder_recursive`
-/// applies to a folder, and one file opens just its own folder (task #230) unless `typed`, the
-/// `--recursive` / `--no-recursive` of this launch, says otherwise.
-fn plan_paths(
-    paths: Vec<String>,
-    folder_recursive: bool,
-    typed: Option<bool>,
-) -> Option<open::OpenPlan> {
-    let paths: Vec<PathBuf> = paths
-        .into_iter()
-        .filter(|p| !p.is_empty())
-        // Absolute first: a bare `a.jpg` from a terminal has no parent to browse (task #238).
-        .map(|p| std::path::absolute(&p).unwrap_or_else(|_| PathBuf::from(p)))
-        .collect();
-    let first = paths.first()?.clone();
-    let input = if paths.len() == 1 && blaze_app_core::scan::opens_as_folder(&first) {
-        LaunchInput::Directory(first)
-    } else if paths.len() == 1 && is_archive(&first) {
-        LaunchInput::Archive(first)
-    } else {
-        // One or more files (a directory inside a multi-selection is uncommon and is
-        // ignored). If somehow every path is a directory, open the first.
-        let files: Vec<PathBuf> = paths
-            .into_iter()
-            .filter(|p| !blaze_app_core::scan::opens_as_folder(p))
-            .collect();
-        if files.is_empty() {
-            LaunchInput::Directory(first)
-        } else {
-            LaunchInput::Files(files)
-        }
-    };
-    let mut plan = open::plan_with(input, typed.unwrap_or(folder_recursive));
-    if let (Some(flag), Source::Scan { recursive, .. }) = (typed, &mut plan.source) {
-        *recursive = flag;
-    }
-    Some(plan)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// The FFI constructor with test hygiene applied: `AppCoreHandle::new` builds a real
     /// host (`persist_prefs = true`), so a test that opens a deck would write the
@@ -7846,6 +7826,32 @@ mod tests {
             progress.is_cancelled(),
             "and told to stop — a forgotten worker keeps reading the archive"
         );
+    }
+
+    /// Task #322: the "Opening…" sheet of a slow archive stayed up when something else was opened from Finder.
+    #[test]
+    fn the_sheet_of_a_slow_archive_goes_when_something_else_opens() {
+        let mut h = test_handle(1920, 1080, 2.0);
+        let progress = blaze_source::OpenProgress::new();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let archive = std::env::temp_dir().join("blaze_ffi_slow.7z");
+        h.core.arm_archive_open(1, rx, progress, archive, None);
+        h.core.now += std::time::Duration::from_secs(2);
+        h.poll_archive_load();
+        let shown = |h: &mut AppCoreHandle| {
+            let _ = drain(h);
+            h.shown_dialog
+        };
+        assert_eq!(shown(&mut h), Some(contract::DialogKind::Loading));
+        h.poll_archive_load();
+        assert_eq!(shown(&mut h), Some(contract::DialogKind::Loading));
+        h.open_paths(vec!["a.jpg".into(), "b.jpg".into()]);
+        h.poll_archive_load();
+        assert_eq!(shown(&mut h), None);
+        // Another one has nothing to do with it.
+        h.shown_dialog = Some(contract::DialogKind::Settings);
+        h.poll_archive_load();
+        assert_eq!(shown(&mut h), Some(contract::DialogKind::Settings));
     }
 
     #[test]
@@ -8028,71 +8034,6 @@ mod tests {
             snapshot.pdf_bytes(),
             include_bytes!("../../blaze-decode/tests/fixtures/pages.pdf")
         );
-    }
-
-    /// Task #230: the subfolder setting reaches a folder at launch, never one file's folder.
-    /// A typed `--recursive` / `--no-recursive` reaches both.
-    #[test]
-    fn a_launch_with_one_file_opens_just_its_folder() {
-        let dir = std::env::temp_dir().join(format!("blaze-plan-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("a.jpg").to_string_lossy().into_owned();
-        let folder = dir.to_string_lossy().into_owned();
-        let scan = |path: &str, setting, typed| match plan_paths(vec![path.into()], setting, typed)
-        {
-            Some(open::OpenPlan {
-                source: Source::Scan { recursive, .. },
-                ..
-            }) => recursive,
-            other => panic!("expected a scan, got {other:?}"),
-        };
-        for setting in [true, false] {
-            assert!(!scan(&file, setting, None), "one file, setting {setting}");
-            assert_eq!(scan(&folder, setting, None), setting, "a folder");
-            for typed in [true, false] {
-                assert_eq!(scan(&file, setting, Some(typed)), typed, "typed, one file");
-                assert_eq!(scan(&folder, setting, Some(typed)), typed, "typed, folder");
-            }
-        }
-        std::fs::remove_dir(&dir).unwrap();
-    }
-
-    /// Task #238: `blaze a.jpg` from a terminal browses the working folder.
-    #[test]
-    fn a_bare_file_name_opens_its_folder() {
-        let cwd = std::env::current_dir().unwrap();
-        let plan = plan_paths(vec!["a.jpg".into()], true, None).unwrap();
-        assert_eq!(
-            plan.source,
-            Source::Scan {
-                roots: vec![cwd.clone()],
-                recursive: false
-            }
-        );
-        assert_eq!(plan.cursor, open::Cursor::At(cwd.join("a.jpg")));
-        assert!(plan_paths(vec![String::new()], true, None).is_none());
-    }
-
-    /// Task #256: a photo library is a folder on disk, but opens like a file, alone or in a drop.
-    #[test]
-    fn a_photo_library_opens_like_a_file() {
-        let dir = std::env::temp_dir().join(format!("blaze-plan-library-{}", std::process::id()));
-        let library = dir.join("Photos Library.photoslibrary");
-        std::fs::create_dir_all(library.join("originals")).unwrap();
-        let text = |p: &Path| p.to_string_lossy().into_owned();
-        let plan = plan_paths(vec![text(&library)], true, None).unwrap();
-        assert_eq!(plan.cursor, open::Cursor::At(library.clone()));
-        assert_eq!(
-            plan.source,
-            Source::Scan {
-                roots: vec![dir.clone()],
-                recursive: false
-            }
-        );
-        let photo = dir.join("a.jpg");
-        let plan = plan_paths(vec![text(&photo), text(&library)], true, None).unwrap();
-        assert_eq!(plan.source, Source::Explicit(vec![photo, library]));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Codex's finding: the panel comes up again a tick before the tree knows the folder that's on screen by now. The row

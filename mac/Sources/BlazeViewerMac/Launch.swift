@@ -135,7 +135,7 @@ enum Launch {
 
     // MARK: - The bare-path double-delivery dedup (task #78.10)
 
-    /// The argv launch paths (standardized), consumed as AppKit's document-open echo
+    /// The argv launch paths (see `plainPath`), consumed as AppKit's document-open echo
     /// arrives. A bare `blazeviewer ~/Photos` delivers that path TWICE: once parsed from
     /// argv (opened via `open_launch_paths`), and once as an odoc Apple Event
     /// (`application(_:open:)`) because AppKit treats a bare `argv[1]` path as a
@@ -148,7 +148,21 @@ enum Launch {
 
     /// Record the parsed launch paths (CoreModel, right after `apply_launch_args`).
     static func recordArgvPaths(_ paths: [String]) {
-        argvEchoPaths = Set(paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        argvEchoPaths = Set(paths.map { plainPath(.media($0)) })
+    }
+
+    /// Two ways to write a path compare equal: without `.`, `..`, a slash at the end or the `/private` that macOS puts
+    /// before some folders. `standardizedFileURL` does the same, but it asks the disk, and this is the app's own thread
+    /// (task #322).
+    static func plainPath(_ url: URL) -> String {
+        var parts: [Substring] = []
+        for part in url.path.split(separator: "/") where part != "." {
+            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+        }
+        if parts.count > 1, parts[0] == "private", ["tmp", "var", "etc"].contains(parts[1]) {
+            parts.removeFirst()
+        }
+        return "/" + parts.joined(separator: "/")
     }
 
     /// Drop the document-open echo of argv paths: each recorded path is consumed at
@@ -161,7 +175,7 @@ enum Launch {
             return urls
         }
         return urls.filter { url in
-            let p = url.standardizedFileURL.path
+            let p = plainPath(url)
             if argvEchoPaths.contains(p) {
                 argvEchoPaths.remove(p)
                 return false

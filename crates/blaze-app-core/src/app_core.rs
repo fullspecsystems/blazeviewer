@@ -776,6 +776,8 @@ pub struct AppCore {
     /// `struct ArchiveLoad` in *both* shells, field for field. Carries a `SecretString`, so it
     /// is deliberately not `Debug` — see `archive_open`'s privacy note.
     pub archive_load: Option<crate::archive_open::ArchiveOpenState>,
+    /// What another drive has been asked about, to open it (task #322).
+    pub opening: Option<crate::opening::Opening>,
     /// The wire generation for archive-open workers, matching [`Self::scan_wire_gen`].
     pub archive_wire_gen: u64,
     /// The tag `scan::stream_scan` stamps on each update it sends. Distinct from the walk's

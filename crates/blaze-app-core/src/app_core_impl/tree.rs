@@ -220,7 +220,11 @@ impl AppCore {
         let disk_dir: Option<PathBuf> = match self.displayed_item {
             Some(_) => self.current_folder_abs(),
             None => {
-                (!self.root.as_os_str().is_empty() && self.root.is_dir()).then(|| self.root.clone())
+                // Another drive isn't asked on this thread (task #322). If the folder is gone, it lists as empty.
+                let there = |root: &Path| {
+                    crate::readers::Place::of(root) != crate::readers::Place::Here || root.is_dir()
+                };
+                (!self.root.as_os_str().is_empty() && there(&self.root)).then(|| self.root.clone())
             }
         };
         let Some(dir) = disk_dir else {

@@ -99,6 +99,10 @@ with any pre-release suffix carried only by the tag.
   was loaded already. The Open dialog comes up in your Pictures folder then. On a network drive that works, each step
   also has a few less trips to wait for.
 - On Windows, Blaze also notices a photo that another program has changed without changing its date.
+- **Opening something from a slow drive no longer freezes the window.** That goes for photos, archives, folders and
+  lists of files, whether you launch Blaze with them, drop them or choose them in the Open dialog. What you had open
+  stays on screen meanwhile. After a moment a small note at the top says what's being opened, with a Cancel button.
+- `--start-at`, `--shuffle` and `--reverse` work with several files on the Mac, too.
 - Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - The numbers beside the folders in the Folders panel keep up while Blaze is still finding photos. They could stay at
   the first number it found, or show photos that are gone.

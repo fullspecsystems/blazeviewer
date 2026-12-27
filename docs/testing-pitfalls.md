@@ -72,6 +72,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   once. A test that ticks all the time can't show that. Set `core.now` back a minute before the command (see
   `a_copy_after_a_long_rest_has_all_its_time`). (Hit 2026-12-26.)
 
+- **Something that a worker has finished shows up on the Mac and never on Windows, until the mouse moves.** The winit shell sets
+  its alarm from the tick's `SetWake`, and the tick decides that before the shell has started what the tick asked for. So a
+  tick that ends by starting a scan or an archive has to ask for one more. The Mac asks `work_pending` again afterwards,
+  which hides it (see `the_app_stays_awake_for_what_the_answer_starts`). (Found in review 2026-12-27.)
+
 ## Timings
 
 - **A CI build on the same machine spoils any measurement.** The self-hosted runners build and test on the development

@@ -981,6 +981,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         // The ambient scan pill (top-center) — a long sub-folder to exercise truncation.
         disc_notice: None,
         scan: (!tree_only).then(|| panels_ui::ScanPill {
+            opening: false,
             name: "Pictures".into(),
             found: 1232945,
             current: "2013/2013-08-14 - Summer Road Trip Photos and Videos".into(),

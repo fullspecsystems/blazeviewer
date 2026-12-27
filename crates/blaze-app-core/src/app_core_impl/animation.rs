@@ -566,6 +566,15 @@ impl AppCore {
         self.effects.push(contract::CoreEffect::StopLiveAudio);
     }
 
+    /// Where a Live Photo's motion is and whether it runs, for a sound that took a while to open. A picture that waits for
+    /// its next frame holds the sound back, too.
+    pub fn live_sound(&self) -> (f64, bool) {
+        let motion = self.playback.as_ref();
+        motion.map_or((0.0, false), |m| {
+            (m.elapsed().as_secs_f64(), m.is_playing())
+        })
+    }
+
     /// Install a decoded animation as active playback and show its first (or stepped)
     /// frame. `play` starts continuous playback; a non-zero `step` lands paused on that
     /// frame (the frame-step path). Surfaces the truncation toast.

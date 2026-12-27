@@ -19,6 +19,10 @@ touch stop    # from now on the folder doesn't answer
 rm stop       # and now it does. The log has a line for each wait, with `main` for the app's own thread
 ```
 
+To open something from the stopped folder in an app that's already running, add `--env FS_TRACE_HANDOVER=1` and use
+`open -a "Blaze Viewer.app" /full/path/of/folder/02.jpg`. macOS looks at the file by itself before it tells the app, and
+that would be the only wait you see.
+
 A wait on `main` of more than a few milliseconds is a window that stood still. To see who asked, take a `sample` of the
 app before removing `stop`.
 

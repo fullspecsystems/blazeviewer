@@ -47,6 +47,28 @@ This is a recommended order. It does not make shipping search, a file manager or
 
 ## Handoff
 
+- **Rowan · 2026-12-27 · Opening something never holds the window (#322).** Built and tested, not tried on Windows yet.
+  - **One way in.** `AppCore::open_paths` takes what a launch, a drop, the Open dialog or another program hands over, for both shells. On the
+    computer's own disk it's told apart and opened at once, as before. For another drive a thread looks (`opening.rs`), what was open stays
+    up, and the scan pill says "Opening photo.jpg" after 250 ms, with Cancel. Whatever is opened later wins.
+  - **Archives and first photos.** A ZIP on another drive goes to the worker that opens the others. Its first photo, and the first one of a new
+    window, come from the decode pool. The old reason to read it at once was a photo that stayed away when the window got its size
+    meanwhile. Every change of size asks again since then, and a test holds the photo back over one.
+  - **The rest of the list.** The tree of an empty deck, a design that's drawn anew, the sound of a Live Photo on the Mac and on Linux, and
+    OpenSCAD's queue, where a design waits ten seconds for another one at most.
+  - **Two more on the Mac**, found with the trace: `URL(fileURLWithPath:)` and `standardizedFileURL` both ask the disk, and the launch used
+    them to recognize a path that macOS delivers twice. It compares the text now.
+  - **Before and after**, the real app on a test Mac with a folder that plays a share that has stopped: it stood still for as long as the
+    share did, five times out of five, and at launch it had no window at all. Now no wait of 30 ms on that thread, → works meanwhile, and
+    everything opens once the share is back. On its own disk an archive is there in the same tick in both, and a photo 26 ms after it was
+    opened (medians, 46 and 48 samples each).
+  - **Codex** found ten things in it. Eight are fixed, among them that Windows and Linux could go to sleep between the answer and the scan, that
+    an older search for the next folder took the place of what was opened, and that a deleted photo made the window ask for the size of every
+    archive in the folder again. Two stay: a launch waits up to 300 ms to report a typo, and `--start-at` counts for whatever comes up first.
+  - **Tests.** 13 of the fixes were taken out one at a time, and a test noticed each.
+  - **Not covered.** Finder asks macOS about a file before it hands it over, and macOS does so on the app's thread. A path through a link to a
+    share counts as local. **On Windows still to do:** open a photo, a ZIP and several files from a drive that's asleep or gone, at launch and with
+    Blaze open, and see that the window stays alive and an idle app shows the photo without a nudge.
 - **Rowan · 2026-12-27 · Rafael's findings on neighbours, versions and slow drives, `6e96e015..4c0936ed`.** #311 to #315 are closed,
   on the owner's word. #316 and #317 are in review. #318, #319 and #322 are open, #320 and #321 put off. The rules are ADR-025.
   - **#316, an item on its own.** `ItemSource::beside` is the folder that may be looked at for an item, and `None` unless the source
@@ -69,7 +91,7 @@ This is a recommended order. It does not make shipping search, a file manager or
   - **A test that hung now and then** wasn't Blaze. The folder with the test programs held 400,000 files, and macOS reads all of it before a bare
     program gets its first picture (`docs/testing-pitfalls.md`). Looking for it left a stress test of the decode pool, which lost nothing in
     7,200 rounds, and a word from the details tests about what they waited for.
-  - **Not covered.** Opening something still waits for its drive in several places (#322). Players open files by name, so a picture and its film can be of
+  - **Not covered.** Opening something still waited for its drive in several places (#322, done since). Players open files by name, so a picture and its film can be of
     two versions (#318). A link to a share counts as local. Windows and Linux were read, not traced.
 
   | A is `8f0e5728`, B is `6e96e015`, in the order A, B, B, A | A | B | B | A |

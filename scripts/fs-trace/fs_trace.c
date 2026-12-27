@@ -7,7 +7,10 @@
 //   FS_TRACE_LOG=<file>      where to write it down
 //   FS_TRACE_STOP=<file>     while this file exists, whatever asks about the folder waits
 //   FS_TRACE_SHARE=1         the system's list says that the folder is a share
+//   FS_TRACE_HANDOVER=1      what macOS asks by itself to hand a file over from Finder doesn't wait
 #include <dirent.h>
+#include <dlfcn.h>
+#include <execinfo.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -44,8 +47,22 @@ static int is_watched(const char *path) {
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
 
+// AppKit looks at the files of an "open" event before the app hears of it.
+static int is_handover(void) {
+    if (!getenv("FS_TRACE_HANDOVER") || !pthread_main_np()) return 0;
+    void *callers[128];
+    Dl_info who;
+    int n = backtrace(callers, 128);
+    for (int i = 0; i < n; i++) {
+        if (!dladdr(callers[i], &who)) continue;
+        if (who.dli_fname && strstr(who.dli_fname, ".app/Contents/")) return 0; // the app asks
+        if (who.dli_sname && strstr(who.dli_sname, "_handleCoreEvent")) return 1;
+    }
+    return 0;
+}
+
 static void wait_if_stopped(const char *path) {
-    if (stop && !strncmp(path, folder, length))
+    if (stop && !strncmp(path, folder, length) && !is_handover())
         while (access(stop, F_OK) == 0) usleep(10000);
 }
 

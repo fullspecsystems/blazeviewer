@@ -90,19 +90,19 @@ mod shares {
     use std::time::{Duration, Instant};
 
     /// How long the list is good for.
-    const FRESH: Duration = Duration::from_secs(5);
+    pub(super) const FRESH: Duration = Duration::from_secs(5);
 
     type Known = Option<(Instant, Vec<Arc<Path>>)>;
 
-    fn known() -> MutexGuard<'static, Known> {
+    pub(super) fn known() -> MutexGuard<'static, Known> {
         static KNOWN: Mutex<Known> = Mutex::new(None);
         KNOWN.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ask for the list if it's an old one. It takes about 0.1 ms, and nobody waits for it meanwhile.
-    pub(super) fn refresh() {
+    /// Ask for the list if it's older than that. It takes about 0.1 ms, and nobody waits for it meanwhile.
+    pub(super) fn refresh(most: Duration) {
         let old = known().as_mut().is_none_or(|(at, _)| {
-            let old = at.elapsed() > FRESH;
+            let old = at.elapsed() > most;
             if old {
                 *at = Instant::now(); // it's ours to do now, and nobody else's
             }
@@ -117,7 +117,7 @@ mod shares {
     /// The share that `path` is on, going by the last list.
     pub(super) fn over(path: &Path) -> Option<Arc<Path>> {
         if known().is_none() {
-            refresh(); // nobody has asked yet
+            refresh(FRESH); // nobody has asked yet
         }
         innermost(&known().as_ref()?.1, path)
     }
@@ -188,7 +188,27 @@ mod shares {
 /// Whoever is on a worker does this before a job, so that [`Place::of`] knows without asking.
 pub(crate) fn look_for_shares() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    shares::refresh();
+    shares::refresh(shares::FRESH);
+}
+
+/// The same before something is opened, on whatever thread that is: the share can have been connected a moment ago, and the
+/// system tells without asking it.
+pub(crate) fn look_for_new_shares() {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    shares::refresh(std::time::Duration::ZERO);
+}
+
+/// A path on another drive, for tests. No such drive is there, so whoever asks hears that at once.
+#[cfg(test)]
+pub(crate) fn elsewhere(name: &str) -> PathBuf {
+    let drive = if cfg!(windows) {
+        r"Q:\"
+    } else {
+        "/Volumes/Blaze Test Share"
+    };
+    let path = Path::new(drive).join(name);
+    assert_ne!(Place::of(&path), Place::Here);
+    path
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -598,5 +618,15 @@ mod tests {
         assert_ne!(of(r"\\nas\photos\a.jpg"), of(r"\\nas\films\a.jpg"));
         assert_ne!(of(r"Q:\a.jpg"), Place::Here);
         assert_ne!(of(r"Q:\a.jpg"), of(r"R:\a.jpg"));
+    }
+
+    /// A share that was connected a moment ago is one at once, for whoever opens something from it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_list_of_shares_is_new_when_something_is_opened() {
+        look_for_shares();
+        let before = shares::known().as_ref().unwrap().0;
+        look_for_new_shares();
+        assert!(shares::known().as_ref().unwrap().0 > before);
     }
 }

@@ -141,6 +141,8 @@ pub enum ScanDialogRequest {
 /// issues one — it only ever describes the state of whatever operation is current *now*.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ScanStatus {
+    /// Another drive is still being asked what there is to open (task #322). Nothing is counted yet.
+    pub opening: bool,
     /// The scanned folder's display name (a chrome headline).
     pub name: String,
     /// Images found so far.

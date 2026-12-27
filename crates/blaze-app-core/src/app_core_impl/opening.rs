@@ -1,0 +1,121 @@
+//! **Opening what somebody handed over** (task #322) — the `AppCore` half of [`crate::opening`].
+
+use std::sync::mpsc::TryRecvError;
+
+use super::*;
+use crate::opening::{all_here, answer, Answer, Opening};
+
+impl AppCore {
+    /// Open paths from the launch, a drop, the Open dialog or another program. `typed` is a launch's `--recursive` or
+    /// `--no-recursive`. Nothing happens for no path at all.
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>, typed: Option<bool>) {
+        let paths = crate::opening::absolute(paths);
+        let (recursive, shown) = (self.settings.recursive, self.settings.shown());
+        if paths.is_empty() {
+            return;
+        }
+        crate::readers::look_for_new_shares();
+        if all_here(&paths) {
+            let plan = crate::opening::plan(paths, recursive, typed);
+            return self.open_plan(plan.source, plan.cursor);
+        }
+        let name = crate::dir_scan::scan_display_name(&paths);
+        self.ask_what_is_there(name, move || {
+            answer(crate::opening::plan(paths, recursive, typed), shown)
+        });
+    }
+
+    /// Have a worker look, and go on in [`poll_opening`](Self::poll_opening). A thread of its own, like a scan's: what
+    /// somebody opens shouldn't wait in line behind the details of photos.
+    pub(super) fn ask_what_is_there(
+        &mut self,
+        name: String,
+        look: impl FnOnce() -> Answer + Send + 'static,
+    ) {
+        self.stay_open();
+        // Next Folder is still looking for one, and it would take the place of what's opened now.
+        self.tree_io.take_if(|io| io.full_sig.is_none());
+        let (tell, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            crate::readers::look_for_shares();
+            let _ = tell.send(look());
+        });
+        let asked = self.now;
+        self.opening = Some(Opening {
+            name,
+            asked,
+            answer,
+        });
+        self.emit_panels_changed(); // the Open buttons go
+    }
+
+    /// Open it, as soon as the drive has answered. Whatever has been opened since then wins.
+    pub(super) fn poll_opening(&mut self) {
+        let Some(opening) = &self.opening else {
+            return;
+        };
+        let (asked, answer) = (opening.asked, opening.answer.try_recv());
+        if matches!(answer, Err(TryRecvError::Empty)) {
+            return;
+        }
+        self.stop_opening();
+        match answer {
+            Ok(Answer::Plan(plan)) => {
+                self.open_plan(plan.source, plan.cursor);
+                self.perf.open_begin(asked); // whoever opened it has been waiting since then
+            }
+            Ok(Answer::List(list)) => {
+                self.perf.open_begin(asked);
+                self.open_list(list);
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// Never mind what was being opened. `false`: nothing was.
+    pub(super) fn stop_opening(&mut self) -> bool {
+        let was = self.opening.take().is_some();
+        if was {
+            self.emit_panels_changed(); // the Open buttons come back
+        }
+        was
+    }
+
+    /// Show exactly these files.
+    pub(super) fn open_list(&mut self, list: crate::scan::Resolved) {
+        if list.source.is_empty() {
+            eprintln!("{}: no supported images in that selection", crate::APP_NAME);
+            return;
+        }
+        // `--start-at`, `--shuffle` and `--reverse` are about what comes up first.
+        let first = self.source.is_empty();
+        let start = first.then(|| self.launch_start_index(&*list.source));
+        let start = start.flatten().unwrap_or(list.start);
+        self.climb_anchor = None;
+        // A slow folder or archive that was opened before it mustn't take its place.
+        let slow = self.bg.cancel();
+        self.supersede(slow);
+        self.rebuild_playlist(
+            list.source,
+            list.root,
+            list.scan_root,
+            list.recursive,
+            start,
+        );
+    }
+
+    /// Whether an item may be read on the window's own thread, so that it's there at once. Nothing from another drive
+    /// may, and no design that OpenSCAD has to build first.
+    pub(super) fn shows_at_once(&self, item: usize) -> bool {
+        !self.source.remote()
+            && !blaze_decode::pdf::is_pdf(self.source.name(item))
+            && !crate::engine::is_scad(self.source.name(item))
+            && !self.is_elsewhere(item)
+    }
+
+    /// Whether an item has to be read from another drive.
+    pub(super) fn is_elsewhere(&self, item: usize) -> bool {
+        use crate::readers::Place;
+        matches!(Place::of_item(&self.source, item), Place::Drive(_))
+    }
+}

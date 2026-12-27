@@ -51,6 +51,7 @@ pub mod model_list;
 mod module_notes;
 mod nav;
 mod open;
+mod opening;
 mod panels;
 mod parked;
 mod pdf;
@@ -85,6 +86,8 @@ pub use waveform::WaveformFrame;
 mod beside_tests;
 #[cfg(test)]
 mod details_read_tests;
+#[cfg(test)]
+mod opening_tests;
 #[cfg(all(test, feature = "ffprobe"))]
 pub(crate) mod song_archive_tests;
 #[cfg(test)]
@@ -346,6 +349,7 @@ impl AppCore {
             scan_wire_gen: 0,
             disc_fallback: None,
             archive_load: None,
+            opening: None,
             archive_wire_gen: 0,
             #[cfg(test)]
             rebind_count: 0,
@@ -581,6 +585,8 @@ impl AppCore {
             // without waiting for the next OS event. Both shells had this as
             // `archive_load.is_some()` in their own `work_pending` override.
             || self.archive_load.is_some()
+            // Another drive is asked what there is to open (task #322).
+            || self.opening.is_some()
             // A thumbnail derive in flight (task #83) keeps the loop polling so
             // `tick` lands it into the strip promptly.
             || self.thumbs.working()
@@ -1354,16 +1360,14 @@ impl AppCore {
             resolved.start,
         );
         // Paint the first frame **synchronously**, the way startup (`initial_image`) and a
-        // resize/rotation (`load_current_sync`) do — so an archive deck never depends on the
-        // async prefetch decode landing to show anything. Without it there's an intermittent
-        // blank-deck race: a geometry-epoch bump (the window settling to its real size, the
-        // just-closed password/loading dialog) can land between `rebuild_playlist`'s prefetch
-        // request and that first decode, so the decode is dropped as stale (`drain_results`) and
-        // nothing re-issues it — the deck sits blank until a resize forces a sync re-decode
-        // (owner-reported, first-archive-in-a-session). The synchronous decode closes the window
-        // the race lives in; the async prefetch still upgrades neighbours. Guarded on a live
+        // resize/rotation (`load_current_sync`) do, so that it's there with the deck. It once also
+        // closed a race that left the deck blank: a decode for a window that had got another size
+        // since was thrown away, and nothing asked again. Every change of size asks again now, so
+        // an archive on another drive leaves its first photo to the pool as a folder does (task
+        // #322, `an_archives_first_photo_comes_from_a_worker_and_does_come`). Guarded on a live
         // renderer so headless / unit contexts (no renderer) skip the decode entirely.
-        if self.renderer.is_some() {
+        let first = self.playlist.current();
+        if self.renderer.is_some() && first.is_some_and(|item| self.shows_at_once(item)) {
             self.load_current_sync();
         }
         // A fresh archive deck starts unscoped; the ⇧F tree / Go commands
@@ -1626,6 +1630,8 @@ impl AppCore {
         self.poll_export();
         self.tick_export_notice();
         self.tick_export_prefs();
+        // 0-. Another drive has said what there is to open (task #322).
+        self.poll_opening();
         // 1. Absorb finished decodes (uploads; presents the target if it arrived). A photo
         // library's pictures join them, and what's still missing is asked for after.
         self.poll_library_view();
@@ -2182,8 +2188,15 @@ impl AppCore {
         // 5. The core's next wake. Poll at the frame rate while interacting or work is
         // outstanding; else sleep to the slideshow's next-slide deadline when it's the only
         // thing pending; otherwise go idle (`None`) until a real event.
+        // The shell starts a scan or an archive after this tick, so nothing is pending yet, and nobody else would ask
+        // for what comes of it (task #322).
+        let opens = self.effects.iter().any(|e| {
+            use contract::CoreEffect::{BeginArchiveOpen, BeginDirScan};
+            matches!(e, BeginArchiveOpen { .. } | BeginDirScan { .. })
+        });
         let base_wake = if nav.is_some()
             || transforming
+            || opens
             || self.work_pending()
             || toast_active
             || pie_active
@@ -4872,6 +4885,12 @@ impl AppCore {
             true
         });
         if let Some(item) = target_failed.filter(|&i| self.may_present_still(i)) {
+            let live = self.live_model.ready.as_ref();
+            if live.is_some_and(|r| r.item == item)
+                && crate::engine::is_scad(self.source.name(item))
+            {
+                self.leave_live_model(); // a design from another drive that broke since it was built
+            }
             self.present_failed(item);
         }
 
@@ -5391,7 +5410,8 @@ impl AppCore {
     }
 
     /// Decode the first image at the display size for an instant first frame.
-    /// Returns `(pixels, w, h, color, hdr, peak, title)`.
+    /// Returns `(pixels, w, h, color, hdr, peak, title)`. With `current` still empty there's nothing to
+    /// show yet, and the caller blanks the window.
     pub fn initial_image(
         &mut self,
     ) -> (
@@ -5404,12 +5424,8 @@ impl AppCore {
         String,
     ) {
         let srgb = blaze_render::ColorTransform::srgb();
-        match self
-            .playlist
-            .current()
-            .filter(|_| !self.source.remote())
-            .filter(|&i| !blaze_decode::pdf::is_pdf(self.source.name(i)))
-        {
+        let first = self.playlist.current();
+        match first.filter(|&item| self.shows_at_once(item)) {
             // Preview-first (see `load_current_sync`): this runs synchronously while the
             // window is hidden during setup, so it grabs the fast embedded preview for
             // RAW/HEIC; the pool upgrades it to full once `resumed` kicks off prefetch.
@@ -5443,8 +5459,9 @@ impl AppCore {
                 }
             },
             None => {
-                // No images: hand the renderer a 1×1 dummy just to construct, then the
-                // caller blanks it (`clear_image`) and shows the "Press O to open" hint.
+                // No image, or one that comes from the pool: hand the renderer a 1×1 dummy just to
+                // construct. The caller blanks it (`clear_image`), and for an empty deck it shows
+                // the "Press O to open" hint.
                 self.current = None;
                 (
                     vec![0, 0, 0, 255],
@@ -5453,7 +5470,7 @@ impl AppCore {
                     srgb,
                     false,
                     1.0,
-                    crate::APP_NAME.to_string(),
+                    first.map_or_else(|| crate::APP_NAME.into(), |item| self.window_title(item)),
                 )
             }
         }

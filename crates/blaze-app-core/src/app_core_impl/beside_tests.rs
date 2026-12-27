@@ -299,14 +299,7 @@ fn trace_of_an_item_alone() {
 
 /// A path on another drive, which nobody asks about here.
 fn elsewhere() -> PathBuf {
-    let drive = if cfg!(windows) {
-        r"Q:\"
-    } else {
-        "/Volumes/Blaze Test Share"
-    };
-    let still = Path::new(drive).join("IMG_1.HEIC");
-    assert_ne!(Place::of(&still), Place::Here);
-    still
+    crate::readers::elsewhere("IMG_1.HEIC")
 }
 
 fn on_a_share() -> AppCore {

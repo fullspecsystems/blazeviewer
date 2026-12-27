@@ -39,13 +39,13 @@ struct ScanPillView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Scanning \(model.scanPillName)")
+                    Text("\(model.scanPillOpening ? "Opening" : "Scanning") \(model.scanPillName)")
                         .fontWeight(.semibold)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 8)
                     // Right-anchored, monospaced — a growing count never shoves the layout.
-                    Text("\(model.scanPillFound) found")
+                    Text(model.scanPillOpening ? "" : "\(model.scanPillFound) found")
                         .monospacedDigit()
                         .foregroundStyle(secondary)
                         .layoutPriority(1)
@@ -74,7 +74,9 @@ struct ScanPillView: View {
                 .buttonStyle(.plain)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(Color.accentColor)
-                .help("Stop scanning — keeps what's already loaded")
+                .help(
+                    model.scanPillOpening
+                        ? "Stop opening" : "Stop scanning — keeps what's already loaded")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

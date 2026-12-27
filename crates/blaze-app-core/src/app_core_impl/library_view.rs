@@ -33,6 +33,7 @@ impl AppCore {
             return;
         }
         self.stay_open();
+        self.opening = None;
         self.climb_anchor = None;
         // What's on screen needs its view for as long as it's up.
         if let Some(mut view) = self.library_view.take_if(|v| v.current.is_some()) {
@@ -92,6 +93,7 @@ impl AppCore {
             self.leave_burst();
             return;
         }
+        self.opening = None; // the album is what somebody wants now
         self.remember_place(&mut view);
         let at = view.places.get(&what).cloned();
         self.load_collection(view, what, at);

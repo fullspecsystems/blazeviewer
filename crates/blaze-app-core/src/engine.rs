@@ -1607,7 +1607,7 @@ pub fn decode_name<'a>(name: &'a str, path: Option<&'a Path>) -> std::borrow::Co
     }
 }
 
-fn is_scad(name: &str) -> bool {
+pub(crate) fn is_scad(name: &str) -> bool {
     let kind = Path::new(name).extension();
     kind.is_some_and(|e| e.eq_ignore_ascii_case("scad"))
 }

@@ -394,6 +394,8 @@ impl AppCore {
             && self.source.is_empty()
             && !self.scanning
             && !self.launching
+            && self.opening.is_none()
+            && self.archive_load.is_none()
             && !self.library_open()
     }
 

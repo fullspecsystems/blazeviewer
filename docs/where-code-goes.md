@@ -45,6 +45,7 @@ an `AppCore` method.
 |---|---|
 | directory walking, deck building | `scan.rs` |
 | archive opening, password flow | `archive.rs`, `archive_open.rs` |
+| what a launch, a drop or the Open dialog hands over: folder, archive or files, asked on a worker for another drive | `opening.rs` |
 | background worker identity / supersession | `background.rs`, `dir_scan.rs` |
 | video playback, sessions, tracks | `video.rs`, `video_session.rs`, `video_native.rs`, `tracks.rs` |
 | subtitles | `subtitle.rs`, `subtitle_engine.rs`, `cues.rs` |

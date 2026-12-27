@@ -34,6 +34,7 @@ mod imp {
         pub fn play(_path: &Path, _start_secs: f64) -> Option<LiveAudio> {
             None
         }
+        pub fn join(&mut self, _motion: (f64, bool)) {}
         pub fn pause(&self) {}
         pub fn resume(&self) {}
     }
@@ -42,76 +43,112 @@ mod imp {
 #[cfg(all(unix, not(target_os = "macos"), feature = "livephoto"))]
 mod imp {
     use super::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+    use std::sync::Arc;
     use std::thread::JoinHandle;
 
-    /// Linux Live Photo audio: a thread plays the decoded sound and listens for pause (`false`),
-    /// resume (`true`) and the end of the channel, which stops it.
+    /// What the sound is told.
+    #[derive(Debug, PartialEq)]
+    enum Say {
+        /// Begin here, in seconds.
+        From(f64),
+        Pause,
+        Resume,
+    }
+
+    /// Linux Live Photo audio: a thread decodes and plays the sound. The end of the channel stops it.
     pub struct LiveAudio {
-        play: Option<Sender<bool>>,
+        say: Option<Sender<Say>>,
         player: Option<JoinHandle<()>>,
+        /// It's decoded. Until then the thread may be waiting for a share.
+        ready: Arc<AtomicBool>,
+        begun: bool,
     }
 
     impl LiveAudio {
-        /// Decode the `.mov`'s audio and start playing from `start_secs` in (0.0 = the top, to
-        /// line up with the motion's first frame; a non-zero offset keeps a mid-playback unmute
-        /// in sync). `None` if there's no audio track. Without a sound server it's silent.
-        pub fn play(path: &Path, start_secs: f64) -> Option<LiveAudio> {
-            let audio = blaze_decode::decode_motion_audio(path).ok()?;
-            let (tx, rx) = channel();
+        /// Decode the `.mov`'s audio, and play it from [`join`](Self::join) on. Silent without an audio track or a sound
+        /// server.
+        pub fn play(path: &Path, _start_secs: f64) -> Option<LiveAudio> {
+            let (say, told) = channel();
+            let (path, ready) = (path.to_owned(), Arc::<AtomicBool>::default());
+            let decoded = Arc::clone(&ready);
             let player = std::thread::Builder::new()
                 .name("live-audio".into())
                 .spawn(move || {
+                    let Ok(audio) = blaze_decode::decode_motion_audio(&path) else {
+                        return;
+                    };
+                    decoded.store(true, Ordering::Relaxed);
+                    let start = loop {
+                        match told.recv() {
+                            Ok(Say::From(at)) => break at,
+                            Ok(_) => {}
+                            Err(_) => return,
+                        }
+                    };
                     let channels = usize::from(audio.channels.max(1));
                     // Whole frames, so the channels stay in step.
-                    let skip = (start_secs.max(0.0) * f64::from(audio.sample_rate)) as usize;
+                    let skip = (start.max(0.0) * f64::from(audio.sample_rate)) as usize;
                     let from = (skip * channels).min(audio.samples.len());
                     let sink = crate::pulse::Sink::open(audio.sample_rate, audio.channels, None);
                     if let Some(sink) = sink {
                         // About 50 ms at a time, so a pause is quick.
                         let chunk = (audio.sample_rate as usize / 20).max(1) * channels;
-                        run(sink, audio.samples[from..].chunks(chunk), rx);
+                        run(sink, audio.samples[from..].chunks(chunk), told);
                     }
                 })
                 .ok()?;
             Some(LiveAudio {
-                play: Some(tx),
+                say: Some(say),
                 player: Some(player),
+                ready,
+                begun: false,
             })
+        }
+
+        /// Called on every tick with where the motion is and whether it runs. Decoding can take a while from a share, and
+        /// the picture may have waited for its own data meanwhile, so the sound begins wherever the motion is by then
+        /// (task #322).
+        pub fn join(&mut self, (at, runs): (f64, bool)) {
+            if runs && !self.begun && self.ready.load(Ordering::Relaxed) {
+                self.begun = true;
+                self.tell(Say::From(at));
+            }
         }
 
         /// Pause, keeping the position.
         pub fn pause(&self) {
-            self.send(false);
+            self.tell(Say::Pause);
         }
 
         /// Resume from where it paused.
         pub fn resume(&self) {
-            self.send(true);
+            self.tell(Say::Resume);
         }
 
-        fn send(&self, play: bool) {
-            if let Some(tx) = &self.play {
-                let _ = tx.send(play);
+        fn tell(&self, what: Say) {
+            if let Some(say) = &self.say {
+                let _ = say.send(what);
             }
         }
     }
 
-    fn run(mut sink: crate::pulse::Sink, chunks: std::slice::Chunks<f32>, rx: Receiver<bool>) {
+    fn run(mut sink: crate::pulse::Sink, chunks: std::slice::Chunks<f32>, told: Receiver<Say>) {
         for chunk in chunks {
-            match rx.try_recv() {
-                Ok(false) => {
+            match told.try_recv() {
+                Ok(Say::Pause) => {
                     sink.pause();
                     loop {
-                        match rx.recv() {
-                            Ok(true) => break,
-                            Ok(false) => {}
+                        match told.recv() {
+                            Ok(Say::Resume) => break,
+                            Ok(_) => {}
                             Err(_) => return, // left while paused: play no more of it
                         }
                     }
                     sink.resume(false);
                 }
-                Ok(true) | Err(TryRecvError::Empty) => {}
+                Ok(_) | Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => return,
             }
             if !sink.write(chunk) {
@@ -123,10 +160,35 @@ mod imp {
 
     impl Drop for LiveAudio {
         fn drop(&mut self) {
-            self.play = None;
-            if let Some(player) = self.player.take() {
+            self.say = None;
+            let player = self.player.take();
+            if let Some(player) = player.filter(|_| self.ready.load(Ordering::Relaxed)) {
                 crate::pulse::finish_soon(player); // a chunk's time, normally
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_sound_begins_once_where_the_motion_is() {
+            let (say, told) = channel();
+            let mut sound = LiveAudio {
+                say: Some(say),
+                player: None,
+                ready: Default::default(),
+                begun: false,
+            };
+            sound.join((0.5, true));
+            assert!(told.try_recv().is_err(), "it isn't decoded yet");
+            sound.ready.store(true, Ordering::Relaxed);
+            sound.join((0.6, false));
+            assert!(told.try_recv().is_err(), "the motion is paused");
+            sound.join((0.6, true));
+            sound.join((0.7, true));
+            assert_eq!(told.try_iter().collect::<Vec<_>>(), [Say::From(0.6)]);
         }
     }
 }
@@ -168,6 +230,9 @@ mod imp {
             player.Play().ok()?;
             Some(LiveAudio { player })
         }
+
+        /// Nothing to do: the player itself begins where it was told to, however long it takes to open.
+        pub fn join(&mut self, _motion: (f64, bool)) {}
 
         /// Pause (keeps the position) — mirrors pausing the motion.
         pub fn pause(&self) {

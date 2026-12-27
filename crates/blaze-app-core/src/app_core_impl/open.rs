@@ -17,7 +17,8 @@ impl AppCore {
     /// deferred launch funnel through. An **archive** or a **folder scan** starts its off-thread
     /// worker via an effect (`BeginArchiveOpen` / `BeginDirScan`; the host owns the thread +
     /// progress dialog + generation, and feeds results back as `ArchiveResolved` / `ScanBatch`).
-    /// A finite **explicit list** has no directory walk, so it resolves inline and installs now.
+    /// A finite **explicit list** has no directory walk, so it resolves inline and installs now. One from another drive
+    /// comes resolved from a worker ([`open_paths`](Self::open_paths)).
     pub fn open_plan(
         &mut self,
         source: blaze_core::open::Source,
@@ -26,6 +27,8 @@ impl AppCore {
         use blaze_core::open::Source;
         // Someone who opens something isn't leaving after all.
         self.stay_open();
+        // This one takes the place of whatever another drive has been asked about.
+        self.opening = None;
         // Perf (PB_PERF): start the open→first-photo clock now, *before* the archive/scan
         // worker — that wait (central-directory read, a networked ZIP, a big scan) is part of
         // what the user feels, so metric 1 has to include it.
@@ -48,12 +51,8 @@ impl AppCore {
                 });
             }
             src @ Source::Explicit(_) => {
-                let r = crate::scan::resolve_playlist(&src, &cursor, self.settings.shown());
-                if r.source.is_empty() {
-                    eprintln!("{}: no supported images in that selection", crate::APP_NAME);
-                    return;
-                }
-                self.rebuild_playlist(r.source, r.root, r.scan_root, r.recursive, r.start);
+                let shown = self.settings.shown();
+                self.open_list(crate::scan::resolve_playlist(&src, &cursor, shown));
             }
         }
     }
@@ -117,6 +116,7 @@ impl AppCore {
         let Some(scope) = self.archive_scope.clone() else {
             return;
         };
+        self.opening = None; // this folder is what somebody wants now
         let source: Arc<dyn ItemSource> = if prefix.is_empty() {
             Arc::clone(&scope.full)
         } else {

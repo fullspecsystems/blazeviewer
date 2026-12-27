@@ -360,19 +360,41 @@ impl FsSource {
         }
     }
 
-    /// `source`'s discs, with these files around them.
+    /// `source`'s discs, with these files around them. The size of an archive that's in there already isn't asked for
+    /// again, since this can be the window's own thread.
     pub fn with_discs_of(source: &dyn ItemSource, paths: Vec<PathBuf>) -> Self {
+        let archive = |i| {
+            Some((
+                source.path(i).filter(|p| kind::archive_kind(p).is_some())?,
+                i,
+            ))
+        };
+        let known: std::collections::HashMap<&Path, usize> =
+            (0..source.len()).filter_map(archive).collect();
+        let size = |p: &Path| match known.get(p) {
+            Some(&i) => source.size_hint(i),
+            None => size_of(p),
+        };
+        let library = source.is_disc_library();
         let discs = source.disc_titles().to_vec();
-        if source.is_disc_library() {
-            Self::with_disc_library(paths, discs)
-        } else {
-            Self::with_features(paths, discs)
+        let mut files = Self::with_sizes(paths, discs, size);
+        if library {
+            (files.episodes, files.disc_library) = (0, true);
         }
+        files
     }
 
     /// Virtual disc titles precede the folder's files. They only have a media
     /// path, so destructive file operations never target a VOB behind a title.
     pub fn with_features(paths: Vec<PathBuf>, features: Vec<Arc<bluray::MainFeature>>) -> Self {
+        Self::with_sizes(paths, features, size_of)
+    }
+
+    fn with_sizes(
+        paths: Vec<PathBuf>,
+        features: Vec<Arc<bluray::MainFeature>>,
+        size: impl Fn(&Path) -> Option<u64>,
+    ) -> Self {
         let mut names = Vec::with_capacity(paths.len() + features.len());
         names.extend(features.iter().map(|t| t.label()));
         names.extend(paths.iter().map(|p| display_name(p)));
@@ -391,7 +413,7 @@ impl FsSource {
             .iter()
             .map(|p| {
                 kind::archive_kind(p)?;
-                std::fs::metadata(p).ok().map(|m| m.len())
+                size(p)
             })
             .collect();
         Self {
@@ -404,6 +426,10 @@ impl FsSource {
             sizes,
         }
     }
+}
+
+fn size_of(file: &Path) -> Option<u64> {
+    std::fs::metadata(file).ok().map(|m| m.len())
 }
 
 /// A worker can try a cached secret without storing plaintext on the source.
@@ -2948,6 +2974,21 @@ mod tests {
 
     /// A missing or unreadable archive must not panic the scan worker — it just has no
     /// size, and the readout omits it.
+    /// Task #322: a photo is deleted from a folder on a slow share, and the folder's archives keep the size they had.
+    #[test]
+    fn a_smaller_list_doesnt_ask_for_the_sizes_again() {
+        let dir = std::env::temp_dir().join(format!("blaze-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (zip, photo, new) = (dir.join("a.zip"), dir.join("b.jpg"), dir.join("c.zip"));
+        std::fs::write(&zip, [0; 7]).unwrap();
+        let all = FsSource::new(vec![zip.clone(), photo]);
+        std::fs::remove_file(&zip).unwrap(); // whoever asks now hears that it's gone
+        std::fs::write(&new, [0; 9]).unwrap();
+        let less = FsSource::with_discs_of(&all, vec![zip, new]);
+        assert_eq!((less.size_hint(0), less.size_hint(1)), (Some(7), Some(9)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn fs_source_size_is_none_for_a_missing_archive() {
         let src = FsSource::new(vec![PathBuf::from(

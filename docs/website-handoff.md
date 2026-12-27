@@ -29,6 +29,12 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Video, Audio, Shortcuts. **Every picture that shows the playback bar changes**, so wait for the audio pictures and take them
   together.
 
+**Unreleased · Rowan · Opening from a slow drive (all platforms)**
+
+- The window no longer stands still while a slow drive or a share says what's there. The small note at the top that says
+  "Scanning Photos" says **"Opening photo.jpg"** before that, without a count. Its Cancel ends it, and what was open stays open.
+- Guides: nothing has to change. If one says that a slow share freezes Blaze, take that out.
+
 **Unreleased · Rowan · Which photos are shared (Mac)**
 
 - With the Apple Photos library open, a photo in the iCloud **Shared Library** has two small people in the info line, before the Live

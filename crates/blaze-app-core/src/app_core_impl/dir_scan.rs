@@ -220,9 +220,21 @@ impl AppCore {
     /// A live view of the walk in flight, for whatever scan chrome a shell draws. `None` when
     /// no walk is running. Cheap and non-mutating, so it is safe to call every frame.
     pub fn scan_status(&self) -> Option<crate::dir_scan::ScanStatus> {
+        if let Some(opening) = &self.opening {
+            let waited = self.now.saturating_duration_since(opening.asked);
+            return Some(crate::dir_scan::ScanStatus {
+                opening: true,
+                name: opening.name.clone(),
+                found: 0,
+                current_dir: String::new(),
+                slow: waited >= crate::dir_scan::SCAN_DIALOG_DELAY,
+                bootstrapped: false,
+            });
+        }
         let scan = self.dir_scan.as_ref()?;
         let current = scan.progress.current();
         Some(crate::dir_scan::ScanStatus {
+            opening: false,
             found: scan.progress.found(),
             current_dir: if current == scan.name {
                 String::new()
@@ -294,8 +306,13 @@ impl AppCore {
     /// into a slow folder, cancelled before the first photo, left an empty canvas with the hint
     /// still suppressed. Both shells had the same hole; fixing it here fixes both.
     ///
+    /// While another drive is asked what there is to open, that's what the pill shows, so it's what ends (task #322).
+    ///
     /// Returns whether a scan was actually running, so the shell can skip its toast.
     pub fn cancel_scan_command(&mut self) -> bool {
+        if self.stop_opening() {
+            return false;
+        }
         if self.dir_scan.is_none() {
             return false;
         }

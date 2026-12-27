@@ -50,7 +50,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorIcon, Icon, Window, WindowId};
 
-use blaze_core::open::{self, LaunchInput, Source};
+use blaze_core::open::{self, Source};
 use blaze_core::{Playlist, ResidentRing};
 use blaze_decode::{decode_bytes, FitBox};
 use blaze_render::{Renderer, ViewTransform, WgpuRenderer};
@@ -117,8 +117,8 @@ mod win_console;
 // paths in the winit shell modules (and the `use action::…` lines below) keep
 // resolving unchanged.
 use blaze_app_core::{
-    action, blaze_key, contract, keymap, slideshow, AppCore, ArchiveScope, Nav, UndoAction,
-    Viewport,
+    action, blaze_key, contract, keymap, opening, slideshow, AppCore, ArchiveScope, Nav,
+    UndoAction, Viewport,
 };
 // The HUD CPU compositor (info panel / toasts / pie / chip) and its Font Awesome icon
 // rasterizer now live in the shell-neutral `blaze-hud` crate (NS0). Re-export them at the
@@ -640,10 +640,10 @@ struct App {
     // `core.dir_scan`, `core.archive_load`, and the single `core.bg` generation space they
     // share — which is what lets the core cancel a displaced worker of EITHER kind itself,
     // instead of each shell remembering to.
-    /// A launch input (an archive) deferred until the window exists, so the viewer
-    /// appears immediately and a slow / encrypted / failed open uses the spinner +
+    /// A launch's paths, and its `--recursive` / `--no-recursive`, deferred until the window exists,
+    /// so the viewer appears immediately and a slow / encrypted / failed open uses the spinner +
     /// dialogs instead of blocking startup or only logging. Fired once in `resumed`.
-    pending_launch: Option<open::OpenPlan>,
+    pending_launch: Option<(Vec<PathBuf>, Option<bool>)>,
     /// The archive currently awaiting a password: set when the password prompt opens,
     /// re-opened with the entered password on submit, cleared on success / cancel.
 
@@ -1215,6 +1215,7 @@ impl App {
             scan_wire_gen: 0,
             disc_fallback: None,
             archive_load: None,
+            opening: None,
             archive_wire_gen: 0,
             target_item: None,
             compare_pin: None,
@@ -1513,31 +1514,9 @@ impl App {
     /// (a synchronous launch resolve, before the event loop, blocked the window on a big
     /// tree). The plan — not the raw input — is deferred so the startup recursive override is
     /// preserved (re-planning in `resumed` would drop it).
-    fn queue_launch(&mut self, plan: open::OpenPlan) {
-        self.pending_launch = Some(plan);
+    fn queue_launch(&mut self, paths: Vec<PathBuf>, recursive: Option<bool>) {
+        self.pending_launch = Some((paths, recursive));
         self.core.launching = true; // core mirror: suppress the open hint until it resolves
-    }
-
-    /// Open a launch input at runtime (the file picker or a drag-drop): plan it,
-    /// build the playlist, and jump to the plan's cursor (the dropped/clicked
-    /// photo, or the first of a folder). Empty selections are ignored so the
-    /// current photo isn't blanked.
-    fn open_input(&mut self, input: LaunchInput) {
-        self.open_input_with(input, None);
-    }
-
-    /// [`open_input`](Self::open_input) with a launch's `--recursive` / `--no-recursive`.
-    ///
-    /// The picker, a drop and a forwarded open (an Explorer double-click on a folder) follow
-    /// "Open new folders recursively", like a launch; one file still opens just its folder
-    /// (task #230). A typed override wins, and reaches a single file's folder too, exactly as
-    /// it does at launch.
-    fn open_input_with(&mut self, input: LaunchInput, recursive: Option<bool>) {
-        let mut plan = open::plan_with(input, recursive.unwrap_or(self.core.settings.recursive));
-        if let (Some(flag), Source::Scan { recursive, .. }) = (recursive, &mut plan.source) {
-            *recursive = flag;
-        }
-        self.core.open_plan(plan.source, plan.cursor);
     }
 
     /// Start opening an archive (`CoreEffect::BeginArchiveOpen`).
@@ -1569,7 +1548,12 @@ impl App {
 
     /// Pick up a finished background archive open (called each tick while one is in flight).
     fn poll_archive_load(&mut self) {
+        use blaze_app_core::archive_open::ArchiveOutcome as O;
         let outcome = self.core.poll_archive_load();
+        if matches!(outcome, O::Pending) && !self.core.archive_loading() {
+            // Something else was opened, and the archive went without a word (task #322).
+            self.close_loading_dialog();
+        }
         self.apply_archive_outcome(outcome);
         self.reveal_slow_archive_open();
     }
@@ -1656,6 +1640,14 @@ impl App {
     /// Ask the in-flight directory scan (if any) to stop.
     fn cancel_dir_scan(&mut self) {
         self.core.cancel_dir_scan();
+    }
+
+    /// Put away the progress of an archive, and no other dialog.
+    fn close_loading_dialog(&mut self) {
+        self.pending_dialog
+            .take_if(|d| matches!(d, DialogRequest::Loading { .. }));
+        self.dialog
+            .take_if(|d| d.kind() == dialog::DialogKind::Loading);
     }
 
     /// Close the egui dialog window (if any). Dropping it scrubs an entered password.
@@ -3792,15 +3784,16 @@ impl App {
     }
 
     /// Core tail of the picker flow, run by the shell after the modal panel closes with the
-    /// resolved [`LaunchInput`] (`None` = cancelled). Sets the Esc/held guard **first** (the
+    /// picked paths (`None` = cancelled). Sets the Esc/held guard **first** (the
     /// modal ran its own message loop; the Esc/Enter that dismissed it can leak to our window
     /// as a stray key event — drop any keys it left "held", and guard Esc-to-quit briefly so
     /// cancelling the picker never closes Blaze Viewer), then opens the input if one was picked.
-    fn finish_picker(&mut self, input: Option<LaunchInput>) {
+    fn finish_picker(&mut self, picked: Option<Vec<PathBuf>>) {
         self.core.held.clear();
         self.core.esc_guard_until = Some(Instant::now() + Duration::from_millis(300));
-        if let Some(input) = input {
-            self.open_input(input);
+        if let Some(paths) = picked {
+            self.core.now = Instant::now(); // nothing ticked while the dialog was up
+            self.core.open_paths(paths, None);
         }
     }
 
@@ -4137,6 +4130,7 @@ impl App {
             return None;
         }
         Some(panels_ui::ScanPill {
+            opening: status.opening,
             name: status.name,
             found: self.core.source.len(),
             current: status.current_dir,
@@ -4513,14 +4507,13 @@ impl App {
                         self.show_context_menu_native(&state);
                     }
                     contract::CoreEffect::OpenFolderPanel { start_dir } => {
-                        let input =
-                            save_dialog::pick_folder(Some(&start_dir)).map(LaunchInput::Directory);
-                        self.finish_picker(input);
+                        let picked = save_dialog::pick_folder(Some(&start_dir));
+                        self.finish_picker(picked.map(|dir| vec![dir]));
                     }
                     contract::CoreEffect::OpenFilePanel { start_dir } => {
                         // Offer archives alongside images in the default filter (opening a zip
                         // to view its photos is the same use case), plus an All-files escape
-                        // hatch. The picked paths go through `classify_inputs` — like drag-drop
+                        // hatch. The picked paths go through `open_paths` — like drag-drop
                         // — so a single picked `.zip` opens as an archive instead of being
                         // mistaken for one file inside its folder.
                         let mut exts: Vec<&str> = IMAGE_FILTER_EXTS.to_vec();
@@ -4537,10 +4530,7 @@ impl App {
                         exts.extend_from_slice(&["rar", "cbr", "cbz"]);
                         // Audio files, while audio is switched on (task #179).
                         exts.extend(blaze_app_core::audio::extensions());
-                        let input = save_dialog::pick_files(&start_dir, &exts)
-                            .filter(|ps| !ps.is_empty())
-                            .map(classify_inputs);
-                        self.finish_picker(input);
+                        self.finish_picker(save_dialog::pick_files(&start_dir, &exts));
                     }
                     // Live Photo audio (task #38): the core decides when/where; the shell owns the
                     // ObjC `AVAudioPlayer`. A no-op on non-macOS (the stub player returns None).
@@ -4990,7 +4980,8 @@ impl ApplicationHandler for App {
 
         // Empty launch (no folder/file given): a blank background instead of an image.
         // The egui overlay draws the Open File / Open Folder welcome (on the first tick).
-        if self.core.playlist.current().is_none() {
+        // The same while the first photo is still on its way.
+        if self.core.current.is_none() {
             renderer.clear_image();
         }
 
@@ -5077,9 +5068,9 @@ impl ApplicationHandler for App {
         // or a folder scan): a big .7z loads behind the spinner, a folder streams in (window
         // shows first), and an encrypted / failed open can use the egui dialogs (a synchronous
         // launch resolve, before the event loop, could do none of these).
-        if let Some(plan) = self.pending_launch.take() {
+        if let Some((paths, recursive)) = self.pending_launch.take() {
             self.core.launching = false; // the deferred launch is firing now
-            self.core.open_plan(plan.source, plan.cursor);
+            self.core.open_paths(paths, recursive);
         }
         // Run the launch effects (BeginArchiveOpen / BeginDirScan) now rather than leaving
         // them queued for the first `about_to_wait` — the worker exists before the first
@@ -6075,11 +6066,11 @@ impl ApplicationHandler for App {
         // delivers one `DroppedFile` per file).
         if !self.pending_drops.is_empty() {
             let drops = std::mem::take(&mut self.pending_drops);
-            self.open_input(classify_inputs(drops));
+            self.core.open_paths(drops, None);
         }
         // 0b′. Apply any paths forwarded by a secondary launch (task #14): an Explorer
         // double-click / multi-select on an already-running Blaze Viewer. Same path as a
-        // drop (classify → open_input), plus raise the window to the front — the OS gave
+        // drop (`open_paths`), plus raise the window to the front — the OS gave
         // us foreground rights (AllowSetForegroundWindow on the sender) so this sticks.
         #[cfg(windows)]
         {
@@ -6101,7 +6092,7 @@ impl ApplicationHandler for App {
                     forwarded.paths.len()
                 );
                 // A typed `--recursive` / `--no-recursive` came along, as at launch.
-                self.open_input_with(classify_inputs(forwarded.paths), forwarded.recursive);
+                self.core.open_paths(forwarded.paths, forwarded.recursive);
                 self.core.effects.push(contract::CoreEffect::RequestRender);
             }
             // Taken in hand: the launches can stop waiting, and quitting now won't bring
@@ -6236,6 +6227,9 @@ impl ApplicationHandler for App {
         // Execute the tick's effects (SetWake → `requested_wake`, StopLiveAudio, any
         // ShellFlowAction, redraws, …). Must run before we read `requested_wake`.
         self.drain_effects(event_loop);
+        if let Some(sound) = &mut self.live_audio {
+            sound.join(self.core.live_sound());
+        }
 
         // If the tick's dropped-frame retry (core `redraw_pending`) is stuck because the
         // swapchain size drifted from the window, re-assert the true size so presents resume —
@@ -6690,48 +6684,6 @@ fn hwnd_of(window: &Window) -> Option<isize> {
     }
 }
 
-/// Whether a path names an archive we open as a playlist — the one classifier
-/// (`blaze_source::archive_kind`): zip, 7z, and the tar family.
-fn is_archive(p: &Path) -> bool {
-    blaze_source::archive_kind(p).is_some()
-}
-
-/// Classify launch / drop / picker paths into a [`LaunchInput`] — the one step
-/// that touches the disk (an `fs::metadata` "file or folder?"). A lone directory
-/// becomes `Directory`, a lone `.zip` becomes `Archive`; anything else collects
-/// the files into `Files`.
-fn classify_inputs(paths: Vec<PathBuf>) -> LaunchInput {
-    // Absolute first (task #238): a bare `a.jpg` from a terminal has an empty parent, so the
-    // plan could only list that one file instead of browsing its folder. `absolute` is path
-    // math against the working directory, with no disk access and no symlink resolution.
-    let paths: Vec<PathBuf> = paths
-        .into_iter()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| std::path::absolute(&p).unwrap_or(p))
-        .collect();
-    if paths.is_empty() {
-        return LaunchInput::Empty;
-    }
-    if paths.len() == 1 && scan::opens_as_folder(&paths[0]) {
-        return LaunchInput::Directory(paths.into_iter().next().expect("len == 1"));
-    }
-    // A single archive opens to its contents rather than scanning its folder.
-    if paths.len() == 1 && is_archive(&paths[0]) {
-        return LaunchInput::Archive(paths.into_iter().next().expect("len == 1"));
-    }
-    // One or more files (a directory inside a multi-selection is uncommon and is
-    // ignored here). If somehow every path is a directory, open the first.
-    let files: Vec<PathBuf> = paths
-        .iter()
-        .filter(|p| !scan::opens_as_folder(p))
-        .cloned()
-        .collect();
-    if files.is_empty() {
-        return LaunchInput::Directory(paths.into_iter().next().expect("non-empty"));
-    }
-    LaunchInput::Files(files)
-}
-
 /// All supported images under `root` in playlist order — the sorted image sequence the
 /// streaming scan emits, collected eagerly. Used by the order-guarantee tests.
 #[cfg(test)]
@@ -6930,20 +6882,18 @@ fn main() {
     // console when there is one, else a dialog — never a silent exit. `launch_paths()` folds in
     // the hidden `--pb-open` alias (macOS back-compat; accepted uniformly across shells).
     let launch_paths = cli.launch_paths();
-    for p in &launch_paths {
-        if !p.exists() {
-            let msg = format!(
-                "{}: no such file or folder: {}",
-                blaze_app_core::APP_NAME,
-                p.display()
-            );
-            if have_output {
-                eprintln!("{msg}");
-            } else {
-                show_startup_message_dialog(&msg);
-            }
-            std::process::exit(2);
+    if let Some(p) = opening::first_missing(&launch_paths) {
+        let msg = format!(
+            "{}: no such file or folder: {}",
+            blaze_app_core::APP_NAME,
+            p.display()
+        );
+        if have_output {
+            eprintln!("{msg}");
+        } else {
+            show_startup_message_dialog(&msg);
         }
+        std::process::exit(2);
     }
 
     // Windows single-instance (task #14): unless `--new-window` opts out, the first launch becomes
@@ -6970,46 +6920,35 @@ fn main() {
         }
     };
 
-    // Every entry point (CLI, double-click via association, drag-drop, picker) funnels through the
-    // same pure plan: classify the paths, decide the source + cursor, then scan. A bare launch
-    // opens the empty state (nothing is auto-opened). A folder opens recursively by default;
-    // `--recursive` / `--no-recursive` override the saved preference.
-    // The saved choice applies to a folder only: one file opens just its own folder, as it does
-    // when Blaze is already running (task #230). A typed `--recursive` / `--no-recursive` is an
-    // explicit request, so it also reaches a single file's folder.
-    let mut plan = open::plan_with(
-        classify_inputs(launch_paths),
-        overrides.recursive.unwrap_or(startup_settings.recursive),
-    );
-    if let (Some(flag), Source::Scan { recursive, .. }) = (overrides.recursive, &mut plan.source) {
-        *recursive = flag;
-    }
-    // An archive **or folder** launch (CLI / double-click) is deferred until the window
-    // exists, so the viewer shows immediately: an archive loads behind the spinner / dialogs,
-    // and a folder *streams* in (the first photo appears almost at once) instead of blocking
-    // startup on a big tree's full walk + sort. Only an explicit file list resolves now (it's
-    // a finite, no-walk operation).
-    let deferred = matches!(plan.source, Source::Archive(_) | Source::Scan { .. });
-    let resolved = if deferred {
-        Resolved::empty()
-    } else {
+    // Every entry point (CLI, double-click via association, drag-drop, picker) funnels through
+    // `AppCore::open_paths`. A bare launch opens the empty state (nothing is auto-opened). A folder
+    // opens recursively by default, and `--recursive` / `--no-recursive` override the saved
+    // preference (task #230).
+    //
+    // That happens once the window exists, so the viewer shows immediately: an archive loads behind
+    // the spinner / dialogs, and a folder *streams* in (the first photo appears almost at once)
+    // instead of blocking startup on a big tree's full walk + sort. Only several files on this
+    // computer's own disk resolve now, and the window comes up with the first one of them. Another
+    // drive isn't even asked what they are before then (task #322).
+    let launch_paths = opening::absolute(launch_paths);
+    let list = Some(&launch_paths)
+        .filter(|paths| opening::all_here(paths))
+        .map(|paths| opening::plan(paths.clone(), false, None))
+        .filter(|plan| matches!(plan.source, Source::Explicit(_)));
+    let deferred = list.is_none();
+    let resolved = list.map_or_else(Resolved::empty, |plan| {
         scan::resolve_playlist(&plan.source, &plan.cursor, startup_settings.shown())
-    };
-
-    match &plan.source {
-        Source::Archive(_) => println!("{}: opening archive…", blaze_app_core::APP_NAME),
-        Source::Scan { .. } => println!("{}: scanning folder…", blaze_app_core::APP_NAME),
-        _ => {
-            println!(
-                "{}: {} image(s)",
-                blaze_app_core::APP_NAME,
-                resolved.source.len()
-            );
-            if resolved.source.is_empty() {
-                eprintln!(
-                    "(no images - drop an image or folder on the window, or press O to open)"
-                );
-            }
+    });
+    if deferred {
+        println!("{}: opening…", blaze_app_core::APP_NAME);
+    } else {
+        println!(
+            "{}: {} image(s)",
+            blaze_app_core::APP_NAME,
+            resolved.source.len()
+        );
+        if resolved.source.is_empty() {
+            eprintln!("(no images - drop an image or folder on the window, or press O to open)");
         }
     }
 
@@ -7045,9 +6984,9 @@ fn main() {
         &overrides,
     );
     // Hand the deferred open (archive or folder scan) to the app; `resumed` fires it once
-    // the window and engine are up. The plan carries the startup recursive override.
+    // the window and engine are up.
     if deferred {
-        app.queue_launch(plan);
+        app.queue_launch(launch_paths, overrides.recursive);
     } else {
         // The files were resolved here and the core built around them: tell the selection which
         // folder it's in, or its first change of deck would take it for another folder.
@@ -7126,84 +7065,6 @@ mod tests {
             "iPhone 11 Pro Max back triple camera"
         ));
         assert!(!is_exif_blob("Make", "Apple"));
-    }
-
-    /// What `classify_inputs` makes of a path: absolute (task #238).
-    fn abs(p: &str) -> PathBuf {
-        std::path::absolute(p).unwrap()
-    }
-
-    #[test]
-    fn classify_empty_and_files() {
-        assert_eq!(classify_inputs(vec![]), LaunchInput::Empty);
-        // Empty path strings are filtered out.
-        assert_eq!(classify_inputs(vec![PathBuf::from("")]), LaunchInput::Empty);
-        // Several paths (non-existent here, so treated as files) collect to Files.
-        let files = vec![PathBuf::from("a.jpg"), PathBuf::from("b.png")];
-        assert_eq!(
-            classify_inputs(files),
-            LaunchInput::Files(vec![abs("a.jpg"), abs("b.png")])
-        );
-    }
-
-    /// Task #238: `blazeviewer a.jpg` from a terminal browses the working folder with the
-    /// cursor on that file, instead of a one-item list (its parent used to come out empty).
-    #[test]
-    fn a_bare_file_name_opens_its_folder() {
-        let plan = open::plan(classify_inputs(vec![PathBuf::from("a.jpg")]));
-        let cwd = std::env::current_dir().unwrap();
-        assert_eq!(
-            plan.source,
-            Source::Scan {
-                roots: vec![cwd.clone()],
-                recursive: false
-            }
-        );
-        assert_eq!(plan.cursor, open::Cursor::At(cwd.join("a.jpg")));
-    }
-
-    #[test]
-    fn a_photo_library_opens_like_a_file() {
-        let dir = std::env::temp_dir().join(format!("blaze-open-library-{}", std::process::id()));
-        let library = dir.join("Photos Library.photoslibrary");
-        fs::create_dir_all(library.join("originals")).unwrap();
-        assert_eq!(
-            classify_inputs(vec![library.clone()]),
-            LaunchInput::Files(vec![library.clone()])
-        );
-        let photo = dir.join("a.jpg");
-        assert_eq!(
-            classify_inputs(vec![photo.clone(), library.clone()]),
-            LaunchInput::Files(vec![photo, library])
-        );
-        assert_eq!(
-            classify_inputs(vec![dir.clone()]),
-            LaunchInput::Directory(dir.clone())
-        );
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn classify_single_zip_as_archive() {
-        // A lone .zip (from the picker, a drop, or a double-click) opens as an
-        // archive — case-insensitively — not as one file in its folder.
-        let zip = PathBuf::from("/photos/trip.zip");
-        assert_eq!(
-            classify_inputs(vec![zip]),
-            LaunchInput::Archive(abs("/photos/trip.zip"))
-        );
-        let up = PathBuf::from("ALBUM.ZIP");
-        assert_eq!(
-            classify_inputs(vec![up]),
-            LaunchInput::Archive(abs("ALBUM.ZIP"))
-        );
-        // A zip among several files is just one of the files (multi-select stays a
-        // file list; the non-image zip is dropped later when the list is resolved).
-        let many = vec![PathBuf::from("a.jpg"), PathBuf::from("b.zip")];
-        assert_eq!(
-            classify_inputs(many),
-            LaunchInput::Files(vec![abs("a.jpg"), abs("b.zip")])
-        );
     }
 
     #[test]
