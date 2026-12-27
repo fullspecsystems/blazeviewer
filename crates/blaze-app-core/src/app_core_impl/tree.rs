@@ -83,21 +83,53 @@ impl AppCore {
         }
     }
 
-    /// The per-deck folder-counts map (`disk_counts` over the playlist), cached by
-    /// (root, deck length) so the badges and the flight fast path never re-walk an
-    /// unchanged deck. One O(n) pass when the deck (or a streaming batch) changes.
+    /// The per-deck folder-counts map (`disk_counts` over the playlist), cached so the
+    /// badges and the flight fast path never re-walk an unchanged deck. One O(n) pass for
+    /// another deck. While it's still being searched, only what's new is counted.
     fn folder_counts(&mut self) -> Arc<std::collections::HashMap<PathBuf, u64>> {
-        if let Some((r, n, map)) = &self.folder_tree_counts {
-            if *r == self.root && *n == self.source.len() {
-                return map.clone();
-            }
+        let (gen, len) = (self.content_gen, self.source.len());
+        let known = self.folder_tree_counts.take();
+        let mut known = known
+            .filter(|c| c.root == self.root && c.content_gen == gen && c.items <= len)
+            .unwrap_or_else(|| crate::app_core::FolderCounts {
+                root: self.root.clone(),
+                content_gen: gen,
+                items: 0,
+                map: Default::default(),
+            });
+        if known.items < len {
+            let new = (known.items..len).filter_map(|i| self.source.path(i));
+            crate::folder_tree::count_more(Arc::make_mut(&mut known.map), new, &self.root);
+            known.items = len;
         }
-        let map = Arc::new(crate::folder_tree::disk_counts(
-            (0..self.source.len()).filter_map(|i| self.source.path(i)),
-            &self.root,
-        ));
-        self.folder_tree_counts = Some((self.root.clone(), self.source.len(), map.clone()));
+        let map = Arc::clone(&known.map);
+        self.folder_tree_counts = Some(known);
         map
+    }
+
+    /// Bring the tree's numbers up to date, if the deck has changed since (task #314).
+    fn count_for_tree(&mut self) {
+        let deck = (self.content_gen, self.source.len(), !self.scanning);
+        let Some(last) = self.fs_tree.as_ref().map(|t| t.counted()) else {
+            return;
+        };
+        if last == Some(deck) {
+            return;
+        }
+        let counts = self.folder_counts();
+        // It has only grown: a few folders have more, and it's not the time to go through all of them.
+        let grown = last.filter(|&(gen, items, whole)| gen == deck.0 && items < deck.1 && !whole);
+        let more = grown.filter(|_| self.scanning).map(|(_, items, _)| {
+            let new = (items..deck.1).filter_map(|i| self.source.path(i));
+            crate::folder_tree::disk_counts(new, &self.root)
+        });
+        let Some(tree) = self.fs_tree.as_mut() else {
+            return;
+        };
+        match more {
+            Some(more) => tree.add_counts(deck, more.keys(), &counts),
+            None => tree.set_counts(deck, (&self.root, self.recursive), &counts),
+        }
     }
 
     /// Derive + rasterize + draw the folder tree for the current deck state, and
@@ -567,14 +599,10 @@ impl AppCore {
         }
         // 3. Kick an off-thread read for each expanded-but-unread visible folder. Only another tree has others.
         self.read_open_folders();
-        // 4. Refresh count badges from the deck's folder-counts (cheap when cached).
-        if changed {
-            let counts = self.folder_counts();
-            if let Some(t) = self.fs_tree.as_mut() {
-                for (p, c) in counts.iter() {
-                    t.set_count(p, Some(*c));
-                }
-            }
+        // 4. The numbers beside them.
+        let before = self.fs_tree_version();
+        self.count_for_tree();
+        if changed || self.fs_tree_version() != before {
             self.emit_panels_changed();
         }
     }
@@ -1046,6 +1074,70 @@ mod tests {
             core.tick();
             assert_eq!(names(&core), ["A", "B", "C", "D"], "{how}");
         }
+    }
+
+    /// Rafael's finding (task #314): the numbers beside the folders were counted anew only when another folder came up or
+    /// one had been read. A folder that was still being searched kept the first number.
+    #[test]
+    fn the_numbers_keep_up_with_the_deck() {
+        let photos = |names: &[&str]| -> Arc<dyn ItemSource> {
+            let paths = names.iter().map(|n| Path::new("/A/B").join(n));
+            Arc::new(FsSource::new(paths.collect()))
+        };
+        let badges = |core: &AppCore| -> Vec<(String, Option<u64>)> {
+            let rows = core.fs_tree_rows();
+            rows.iter().map(|r| (r.name.clone(), r.count)).collect()
+        };
+        let is = |all: &[(&str, Option<u64>)]| -> Vec<(String, Option<u64>)> {
+            all.iter().map(|(n, c)| (n.to_string(), *c)).collect()
+        };
+        let told = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        let (mut core, answer) = reading();
+        core.recursive = true;
+        answer("/A", &["B"]);
+        answer("/A/B", &["C", "D"]);
+        core.fs_tree_io.as_mut().unwrap().pending =
+            ["/A", "/A/B", "/A/B/C", "/A/B/D"].map(PathBuf::from).into();
+        core.tick();
+        core.tick();
+        let start = is(&[("A", None), ("B", Some(1)), ("C", None), ("D", None)]);
+        assert_eq!(badges(&core), start);
+        // The search finds more, some of it further down. Nobody goes anywhere meanwhile.
+        core.scanning = true;
+        core.effects.clear();
+        core.extend_playlist(photos(&["one.jpg", "two.jpg"]));
+        core.tick();
+        assert_eq!(badges(&core)[1].1, Some(2));
+        assert!(core.effects.iter().any(told), "and it's drawn");
+        core.extend_playlist(photos(&["one.jpg", "two.jpg", "C/x.jpg", "C/y.jpg"]));
+        core.tick();
+        core.scanning = false;
+        core.tick();
+        let found = is(&[("A", None), ("B", Some(4)), ("C", Some(2)), ("D", None)]);
+        assert_eq!(badges(&core), found);
+        // Nothing new: no work, and nothing to draw.
+        let (version, rows) = (core.fs_tree_version(), core.fs_tree_rows());
+        core.effects.clear();
+        for _ in 0..50 {
+            core.now += core.frame_interval;
+            core.tick();
+        }
+        assert_eq!(core.fs_tree_version(), version);
+        assert!(Arc::ptr_eq(&rows, &core.fs_tree_rows()) && !core.effects.iter().any(told));
+        // As many as before, but one of them somewhere else.
+        let replace = |core: &mut AppCore, names: &[&str]| {
+            core.rebuild_playlist(photos(names), "/A/B".into(), None, true, 0);
+            core.fs_tree_io.as_mut().unwrap().pending =
+                ["/A", "/A/B", "/A/B/C", "/A/B/D"].map(PathBuf::from).into();
+            core.displayed_item = Some(0);
+            core.tick();
+        };
+        replace(&mut core, &["one.jpg", "two.jpg", "C/x.jpg", "D/y.jpg"]);
+        let moved = is(&[("A", None), ("B", Some(4)), ("C", Some(1)), ("D", Some(1))]);
+        assert_eq!(badges(&core), moved);
+        // And folders that have none left say so.
+        replace(&mut core, &["one.jpg"]);
+        assert_eq!(badges(&core), start);
     }
 
     /// Regression (task #129): opening an ancestor ABOVE the resident tree root must re-root the

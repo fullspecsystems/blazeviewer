@@ -3454,8 +3454,8 @@
         "id": 310,
         "title": "The app sleeps when Folders is hidden while a folder is being read",
         "description": "From Rafael's review (#309, .taskmaster/docs/pre-1.0/core.md section 1). Hide, close or replace Folders by Thumbnails while a directory is being read, and the core asks to be woken every frame for good: fs_tree_io.pending counts as work, and only a visible tree takes the answers in. Reproduced in 20 of 20 runs.",
-        "details": "Rowan. Collecting answers has to be apart from starting reads and showing rows. Nothing is read for a hidden panel, nothing waits for a blocked read, and expansions stay. Built 2026-12-26, checked in the real app on the Mac and on Windows x64. Numbers in the review's Handoff.",
-        "status": "review",
+        "details": "Rowan. Collecting answers has to be apart from starting reads and showing rows. Nothing is read for a hidden panel, nothing waits for a blocked read, and expansions stay. Built 2026-12-26, checked in the real app on the Mac and on Windows x64. Numbers in the review's Handoff. Rafael's independent recheck at b079ca43 (core.md section 1): 120 of 120 frame wakes to 0 in all three hidden states, 20 runs per revision. Closed 2026-12-26. Still to look at on real hosts, in the review's Handoff: Tab bringing the folders back and the spinner's cost on Windows x64, and Windows ARM64.",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           309
@@ -3467,7 +3467,7 @@
         "id": 311,
         "title": "An unchanged folder tree costs nothing per tick",
         "description": "From Rafael's review (#309, core.md section 2). With Folders open the core builds every row on each tick, only to find folders that still have to be read: 3.5 ms at p95 with 50,000 child folders, before anything is drawn.",
-        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried.",
+        "details": "Rowan. Keep track of the folders that need reading when something changes, and of a version of the rows. Look at what the hosts rebuild and copy without a change, too. Built 2026-12-26. The Mac also made a view for each row, which 60,000 folders brought down. Scrolling through 50,000 folders on Windows is still to be tried. Rafael's recheck: keep it, but the layout test passed even when all rows were laid out. The test now counts every row it's asked for, and fails with an eager layout. The Mac's list also never scrolled to the folder on screen when that folder's row came after its path, as it does every time Folders is opened (older than this task): fixed here.",
         "status": "review",
         "priority": "high",
         "dependencies": [
@@ -3488,6 +3488,30 @@
         ],
         "subtasks": [],
         "testStrategy": "A source that's slow on purpose: the call returns before the read does. Late answers never reach another photo, a failed read isn't repeated on each tick, and a file that changed under the same name is read anew."
+      },
+      {
+        "id": 313,
+        "title": "Only a few folders are read at once",
+        "description": "From Rafael's review (#309, core.md section 1). The folder tree starts a thread for every open folder that hasn't been read, with no limit. On a share that doesn't answer, each of them is stuck until the system gives up.",
+        "details": "Rowan. Four at once and no more than two in one place to start with, the newest first, one always left for this computer's own disk. A read that nobody wants any more counts until it's over. Measure before settling on the numbers. Uses readers.rs from #312.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [
+          309
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 314,
+        "title": "The numbers beside the folders keep up with the deck",
+        "description": "Found by Rafael while rechecking #311, and older than that. With Folders open on a folder that's still being searched, its number stays what it was at first: counts are only taken in when another folder comes up or one has been read. A replacement with as many photos keeps the old numbers, too, and a folder without photos never loses its number.",
+        "details": "Rowan. Counts belong to a deck, by its generation and length. Growth is counted from where it stopped. A tick without a change must stay as cheap as #311 made it. Built 2026-12-26 with tests for growth, an equal length, and numbers that go away.",
+        "status": "review",
+        "priority": "medium",
+        "dependencies": [
+          309
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

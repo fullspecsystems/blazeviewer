@@ -88,6 +88,15 @@ pub struct FsTree {
     show_archives: bool,
     version: u64,
     rows: OnceLock<Arc<Vec<Row>>>,
+    counted: Option<Counted>,
+}
+
+/// Where the counts are from.
+struct Counted {
+    /// See [`FsTree::counted`].
+    deck: (u64, usize, bool),
+    /// The count of the folder it was opened on, before that.
+    before: Option<u64>,
 }
 
 /// No two trees ever have the same version, so a new one is never taken for the last.
@@ -306,6 +315,7 @@ impl FsTree {
             show_archives: false,
             version: next_version(),
             rows: OnceLock::new(),
+            counted: None,
         }
     }
 
@@ -391,6 +401,66 @@ impl FsTree {
     pub fn set_count(&mut self, path: &Path, count: Option<u64>) {
         if self.nodes.get(path).and_then(|n| n.count) != count {
             self.nodes.entry(path.to_path_buf()).or_default().count = count;
+            self.changed();
+        }
+    }
+
+    /// Which deck the counts are from: its generation, how many items it had, and whether that was all of them.
+    pub fn counted(&self) -> Option<(u64, usize, bool)> {
+        self.counted.as_ref().map(|c| c.deck)
+    }
+
+    /// Take in the counts of these folders alone: the only ones that got any more, in a deck that's still being searched.
+    pub fn add_counts<'a>(
+        &mut self,
+        deck: (u64, usize, bool),
+        folders: impl Iterator<Item = &'a PathBuf>,
+        counts: &HashMap<PathBuf, u64>,
+    ) {
+        if let Some(counted) = &mut self.counted {
+            counted.deck = deck;
+        }
+        for path in folders {
+            self.set_count(path, counts.get(path).copied());
+        }
+    }
+
+    /// Take in how many photos `deck` has in each folder. It was opened on `at`, and has what's in the folders below it,
+    /// too, when it's `deep`. Once all of it is known, a folder in there without a count has no photos left. Those
+    /// anywhere else keep the count that a deck of their own gave them, except above `at` when that isn't what it was:
+    /// they had counted it in.
+    pub fn set_counts(
+        &mut self,
+        deck: (u64, usize, bool),
+        (at, deep): (&Path, bool),
+        counts: &HashMap<PathBuf, u64>,
+    ) {
+        let (gen, _, whole) = deck;
+        let its = |nodes: &HashMap<PathBuf, Node>| nodes.get(at).and_then(|n| n.count);
+        let before = match self.counted.take() {
+            Some(c) if c.deck.0 == gen => c.before,
+            _ => its(&self.nodes),
+        };
+        self.counted = Some(Counted { deck, before });
+        let other = before.is_some() && before != counts.get(at).copied();
+        let gone = |path: &Path| {
+            path == at || (deep && path.starts_with(at)) || (other && at.starts_with(path))
+        };
+        let mut changed = false;
+        for (path, node) in &mut self.nodes {
+            let now = counts.get(path).copied();
+            if node.count != now && (now.is_some() || (whole && gone(path))) {
+                node.count = now;
+                changed = true;
+            }
+        }
+        for (path, &photos) in counts {
+            if !self.nodes.contains_key(path) {
+                self.nodes.entry(path.clone()).or_default().count = Some(photos);
+                changed = true;
+            }
+        }
+        if changed {
             self.changed();
         }
     }
@@ -630,6 +700,39 @@ mod tests {
             FsTree::new(p("/r")).version(),
             FsTree::new(p("/r")).version()
         );
+    }
+
+    /// A folder's number is what the deck says, for the folders the deck is about. The others keep theirs (task #314).
+    #[test]
+    fn counts_of_folders_that_the_deck_isnt_about() {
+        let mut t = FsTree::new(p("/r"));
+        t.set_children(&p("/r"), vec![d("/r/a"), d("/r/b")]);
+        let counts = |all: &[(&str, u64)]| all.iter().map(|(f, n)| (p(f), *n)).collect();
+        let seen = |t: &FsTree| t.rows().iter().map(|r| r.count).collect::<Vec<_>>();
+        t.set_counts(
+            (1, 7, true),
+            (&p("/r"), true),
+            &counts(&[("/r", 7), ("/r/a", 5), ("/r/b", 2)]),
+        );
+        assert_eq!(seen(&t), [Some(7), Some(5), Some(2)]);
+        // One of them alone, as it was.
+        let version = t.version();
+        t.set_counts((2, 5, true), (&p("/r/a"), false), &counts(&[("/r/a", 5)]));
+        assert_eq!(
+            (seen(&t), t.version()),
+            (vec![Some(7), Some(5), Some(2)], version)
+        );
+        // While it's searched again there's less to see at first, and nothing is taken back before the end.
+        t.set_counts((3, 1, false), (&p("/r/a"), false), &counts(&[("/r/a", 1)]));
+        assert_eq!(seen(&t), [Some(7), Some(1), Some(2)]);
+        t.set_counts((3, 5, true), (&p("/r/a"), false), &counts(&[("/r/a", 5)]));
+        assert_eq!(seen(&t), [Some(7), Some(5), Some(2)]);
+        // It has fewer now, so nobody knows how many there are above it.
+        t.set_counts((4, 4, true), (&p("/r/a"), false), &counts(&[("/r/a", 4)]));
+        assert_eq!(seen(&t), [None, Some(4), Some(2)]);
+        // And none at all.
+        t.set_counts((5, 0, true), (&p("/r/a"), false), &counts(&[]));
+        assert_eq!(seen(&t), [None, None, Some(2)]);
     }
 
     #[test]

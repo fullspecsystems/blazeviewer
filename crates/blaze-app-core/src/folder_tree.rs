@@ -452,21 +452,41 @@ pub fn disk_counts<'a>(
     paths: impl Iterator<Item = &'a Path>,
     root: &Path,
 ) -> HashMap<PathBuf, u64> {
-    let mut map: HashMap<PathBuf, u64> = HashMap::new();
-    for p in paths {
-        let mut d = p.parent();
-        while let Some(dir) = d {
-            if !dir.starts_with(root) {
-                break;
-            }
-            *map.entry(dir.to_path_buf()).or_insert(0) += 1;
-            if dir == root {
-                break;
-            }
-            d = dir.parent();
-        }
-    }
+    let mut map = HashMap::new();
+    count_more(&mut map, paths, root);
     map
+}
+
+/// [`disk_counts`] for more photos of the same deck.
+pub fn count_more<'a>(
+    map: &mut HashMap<PathBuf, u64>,
+    paths: impl Iterator<Item = &'a Path>,
+    root: &Path,
+) {
+    let mut add = |folder: &Path, photos: u64| {
+        let in_root = |d: &&Path| d.starts_with(root);
+        for dir in folder.ancestors().take_while(in_root) {
+            match map.get_mut(dir) {
+                Some(n) => *n += photos,
+                None => drop(map.insert(dir.to_path_buf(), photos)),
+            }
+        }
+    };
+    // Most have the same folder as the one before.
+    let (mut folder, mut photos) = (None::<&Path>, 0);
+    for dir in paths.filter_map(Path::parent) {
+        if folder.is_some_and(|f| f.as_os_str() == dir.as_os_str()) {
+            photos += 1;
+            continue;
+        }
+        if let Some(done) = folder.replace(dir) {
+            add(done, photos);
+        }
+        photos = 1;
+    }
+    if let Some(last) = folder {
+        add(last, photos);
+    }
 }
 
 /// Build the tree **without touching the disk**: sibling/child folder names come
@@ -1277,6 +1297,34 @@ mod tests {
         assert!(status.success(), "attrib +h failed");
         assert_eq!(subdirs(&base), vec!["visible".to_string()]);
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// While a folder is still being searched its photos are counted as they come (task #314).
+    #[test]
+    fn counting_in_steps_gives_the_same_numbers() {
+        let mut seed = 11u64;
+        let mut roll = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % n
+        };
+        let root = Path::new("/r");
+        let mut paths = Vec::new();
+        for i in 0..600 {
+            // Mostly a run in the same folder, some at the top, and some that aren't in the root at all.
+            let folder = ["/r", "/r/a", "/r/a/b", "/r/c", "/elsewhere"][roll(5) as usize];
+            paths.extend((0..roll(4)).map(|n| Path::new(folder).join(format!("{i}-{n}.jpg"))));
+        }
+        let all = disk_counts(paths.iter().map(|p| p.as_path()), root);
+        let inside = paths.iter().filter(|p| p.starts_with(root)).count() as u64;
+        assert_eq!((all[root], all.len()), (inside, 4));
+        let mut steps = HashMap::new();
+        let mut rest = &paths[..];
+        while !rest.is_empty() {
+            let (some, more) = rest.split_at((roll(40) as usize).min(rest.len()));
+            count_more(&mut steps, some.iter().map(|p| p.as_path()), root);
+            rest = more;
+        }
+        assert_eq!(steps, all);
     }
 
     #[test]

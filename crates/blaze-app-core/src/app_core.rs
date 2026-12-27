@@ -34,10 +34,14 @@ use crate::overlay::{Panels, Toast, TreePanel};
 use crate::settings::Settings;
 use crate::{Action, BlazeKey, Modifiers, PhotoMeta, Slideshow};
 
-/// The per-deck folder-counts cache entry: the deck identity it was built for
-/// (root + length, so streaming batches refresh it) and the shared map —
-/// `disk_counts` keyed by absolute folder path.
-pub type FolderCounts = (PathBuf, usize, Arc<HashMap<PathBuf, u64>>);
+/// How many photos a deck has in each folder (`disk_counts`), and which deck that was. A deck that's still being
+/// searched only grows at its end, so the first `items` are counted already.
+pub struct FolderCounts {
+    pub root: PathBuf,
+    pub content_gen: u64,
+    pub items: usize,
+    pub map: Arc<HashMap<PathBuf, u64>>,
+}
 
 /// The [`FsTree`](crate::fs_tree::FsTree)'s off-thread `read_dir` plumbing: the channel a
 /// short-lived worker sends `(folder, subfolders)` back on (polled by `tick`) and the set
@@ -942,9 +946,8 @@ pub struct AppCore {
     /// The drawn tree's interactive state (hit rects, click targets, cached rows,
     /// hover, page), or `None` while nothing is drawn. RAM-only.
     pub folder_tree_panel: Option<TreePanel>,
-    /// Per-deck folder-counts cache (`disk_counts` keyed by root + deck length):
-    /// the count badges AND the no-I/O flight derivation read it, so neither ever
-    /// re-walks the playlist while the deck is unchanged. RAM-only.
+    /// Per-deck folder-counts cache: the count badges AND the no-I/O flight derivation
+    /// read it, so neither ever re-walks the playlist while the deck is unchanged. RAM-only.
     pub folder_tree_counts: Option<FolderCounts>,
     /// The in-flight tree-io worker (the settled `read_dir` derivation, or a Go
     /// sibling lookup): the tree's disk I/O runs off-thread so a dead share can't
