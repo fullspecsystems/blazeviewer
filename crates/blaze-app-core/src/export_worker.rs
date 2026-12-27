@@ -223,10 +223,8 @@ fn run_stages(job: &ExportJob, t: &mut ExportTimings) -> Result<ExportOutcome, S
             t.read = s.elapsed();
 
             let s = Instant::now();
-            let path = job.source_path.as_deref();
-            let beside = path.filter(|_| job.source.beside(job.item).is_some());
             let src = blaze_decode::decode_named_bytes_for_export_at(
-                &crate::engine::decode_name(&job.name, beside),
+                &crate::engine::export_decode_name(job.source.as_ref(), job.item, &job.name),
                 &bytes,
                 job.drawn_at,
             )

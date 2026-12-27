@@ -739,6 +739,9 @@ impl AppCore {
             }
         }
         let news = !known.is_some_and(|known| known.says_the_same(&facts));
+        if another {
+            self.forget_movie(item);
+        }
         self.exif_cache.insert(item, facts);
         if here {
             let (sure, gone) = (false, false);
@@ -965,9 +968,7 @@ impl AppCore {
         self.recognized_text.remove(&item);
         self.descriptions.remove(&item);
         self.frame_capture.described.remove(&item);
-        self.live_motion_cache.forget(item);
-        self.live_facts.remove(&item);
-        self.live_facts_job.take_if(|(of, _)| *of == item);
+        self.forget_movie(item);
         // What's still being read of the old one is about the old one.
         let text = self.text_scan.take_if(|s| s.item == item);
         let words = self.describe_scan.take_if(|s| s.item == item);
@@ -980,6 +981,13 @@ impl AppCore {
         self.details_desk.coming = Some(item);
         self.details_desk.later.clear();
         self.request_prefetch();
+    }
+
+    /// Another photo may have another movie beside it, or none.
+    fn forget_movie(&mut self, item: usize) {
+        self.live_motion_cache.forget(item);
+        self.live_facts.remove(&item);
+        self.live_facts_job.take_if(|(of, _)| *of == item);
     }
 
     /// The old synchronous body, kept only for tests that need a probed entry without a

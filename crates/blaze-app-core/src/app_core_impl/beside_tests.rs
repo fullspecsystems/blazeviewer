@@ -197,22 +197,24 @@ fn a_subtitle_thats_offered_needs_no_folder() {
             1
         }
         fn name(&self, _: usize) -> &str {
-            "film.mp4"
+            "sub/film.mp4"
         }
         fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
             Err(io::ErrorKind::Unsupported.into())
         }
         fn sibling_names(&self, _: usize) -> Vec<String> {
-            vec!["film.fr.srt".into()]
+            vec!["sub/film.fr.srt".into()]
+        }
+        fn sibling_bytes(&self, _: usize, name: &str) -> io::Result<Vec<u8>> {
+            assert_eq!(name, "sub/film.fr.srt", "as it was offered");
+            Ok(b"Salut".to_vec())
         }
     }
     let found = crate::sidecar::discover(&Offers, 0);
-    let origin = blaze_decode::tracks::SidecarOrigin::Path("film.fr.srt".into());
     assert_eq!(found.len(), 1);
-    assert_eq!(
-        (&found[0].origin, found[0].language.as_deref()),
-        (&origin, Some("fr"))
-    );
+    assert_eq!(found[0].language.as_deref(), Some("fr"));
+    let read = crate::subtitle_engine::read_sidecar(&Offers, 0, &found[0].origin);
+    assert_eq!(read.as_deref(), Some(&b"Salut"[..]));
 }
 
 /// What a source lets others see decides, and not where the item happens to be.
@@ -415,6 +417,8 @@ fn a_press_of_p_isnt_lost_meanwhile() {
     let ms = Duration::from_millis;
     assert!(plays(ms(0), ms(0), 1));
     assert!(plays(ms(0), ms(900), 1));
+    assert!(plays(ms(900), ms(900), 1), "it's the key that counts");
+    assert!(plays(ms(5_000), ms(100), 1));
     assert!(!plays(ms(0), ms(1_100), 1), "nobody expects it any more");
     assert!(!plays(ms(0), ms(0), 2), "P again takes it back");
 }
@@ -451,15 +455,44 @@ fn a_step_waits_for_it_too() {
     assert_eq!(want, Some(crate::animation::AnimWant::Step(1)));
 }
 
-/// Another program has put another photo there.
+/// What was wanted on one photo isn't for the next one.
+#[test]
+fn a_wish_doesnt_go_to_another_photo() {
+    let (mut core, _go) = a_live_photo_on_a_share();
+    let (now, readers) = (core.now, core.details_desk.readers().clone());
+    let step = crate::animation::AnimWant::Step(1);
+    assert!(core.live_motion_cache.when_known(0, step, now));
+    core.live_motion_cache
+        .look(1, now, (&readers, Place::Here), || None);
+    let end = Instant::now() + Duration::from_secs(5);
+    let answer = loop {
+        if let Some(answer) = core.live_motion_cache.collect(now) {
+            break answer;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(answer, (1, None));
+}
+
+/// Another program has put another photo there, and somebody only sees that when they come back.
 #[test]
 fn another_photo_may_have_another_movie() {
-    let (mut core, _go) = a_live_photo_on_a_share();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("photo.png");
+    let facts = |side: u32| {
+        std::fs::write(&file, picture(side)).unwrap();
+        let source = FsSource::new(vec![file.clone()]);
+        let decoded = crate::engine::decode_item(&source, 0, None, false).unwrap();
+        assert!(decoded.facts.is_some());
+        decoded.facts
+    };
+    let mut core = test_core();
+    core.source = Arc::new(FsSource::new(vec![file.clone()]));
+    core.take_facts(0, facts(8));
     core.live_motion_cache.insert(0, None);
-    core.live_motion_cache.forget(0);
+    core.take_facts(0, facts(9));
     assert_eq!(core.live_motion_cache.get(&0), None);
-    let frame = core.frame_interval;
-    assert_eq!(core.live_motion_cache.wake(core.now, frame), None);
 }
 
 /// Without a mouse that moves, only what the tick asks for wakes the app.
@@ -521,8 +554,10 @@ fn a_slide_waits_for_it_but_not_for_long() {
     assert!(core.anim_stream.is_none());
     #[cfg(any(target_os = "macos", windows, feature = "livephoto"))]
     {
-        // The next time round it's known.
-        core.live_motion_cache.moved_on();
+        // A slideshow that begins later knows it.
+        core.slideshow.on = false;
+        assert!(matches!(core.tick_slide_motion(false), SlideMotion::No));
+        core.slideshow.on = true;
         assert!(matches!(core.tick_slide_motion(false), SlideMotion::Yes(_)));
     }
 }

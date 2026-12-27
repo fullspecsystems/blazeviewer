@@ -1629,6 +1629,18 @@ pub fn item_decode_name(source: &dyn ItemSource, item: usize) -> std::borrow::Co
     }
 }
 
+/// [`item_decode_name`] for an export, which is asked for by the name `name`.
+pub(crate) fn export_decode_name<'a>(
+    source: &'a dyn ItemSource,
+    item: usize,
+    name: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    match is_scad(name) {
+        true => item_decode_name(source, item), // where the picture on screen was built
+        false => name.into(),
+    }
+}
+
 /// The file name of a path-like source name (strips any directory prefix).
 pub fn file_name_of(name: &str) -> String {
     Path::new(name)
@@ -1786,16 +1798,16 @@ pub fn picker_start_dir(
 /// A safe default folder for the Open dialog when nothing else applies (a bare launch):
 /// the user's Pictures folder if it exists, else their home, else the current directory.
 /// Used so the dialog always opens somewhere real instead of letting Windows fall back to
-/// its remembered last folder.
-pub fn default_picker_dir() -> PathBuf {
+/// its remembered last folder. `is_there` looks whether a folder is.
+pub fn default_picker_dir(is_there: impl Fn(&Path) -> bool) -> PathBuf {
     let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     if let Some(home) = std::env::var_os(home_var) {
         let home = PathBuf::from(home);
         let pics = home.join("Pictures");
-        if pics.is_dir() {
+        if is_there(&pics) {
             return pics;
         }
-        if home.is_dir() {
+        if is_there(&home) {
             return home;
         }
     }

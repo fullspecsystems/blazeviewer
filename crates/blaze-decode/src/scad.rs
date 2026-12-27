@@ -438,7 +438,9 @@ fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(folder) = folder {
+    // A design without a folder, such as an archive's, finds nothing beside itself, and not what happens to be where
+    // Blaze was started either.
+    if let Some(folder) = folder.or_else(|| bin.parent().filter(|p| p.is_dir())) {
         cmd.current_dir(folder);
     }
     #[cfg(windows)]

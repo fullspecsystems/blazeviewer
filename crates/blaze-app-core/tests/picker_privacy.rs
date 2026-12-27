@@ -204,7 +204,7 @@ fn pinned_picker_privacy() {
     core.effects.clear();
     core.open_picker(false);
     core.open_picker(true);
-    let fallback = default_picker_dir();
+    let fallback = default_picker_dir(std::path::Path::is_dir);
     assert!(matches!(&core.effects[..], [
         CoreEffect::OpenFilePanel { start_dir: f },
         CoreEffect::OpenFolderPanel { start_dir: d }

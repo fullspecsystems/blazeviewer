@@ -59,6 +59,7 @@ impl AppCore {
     pub(super) fn tick_slide_motion(&mut self, busy: bool) -> SlideMotion {
         if !self.slides_move() {
             (self.slides.here, self.slides.looked) = (None, None);
+            self.live_motion_cache.no_slideshow();
             self.prepare_film(None);
             return SlideMotion::No;
         }

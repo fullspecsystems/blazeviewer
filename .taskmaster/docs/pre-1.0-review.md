@@ -47,6 +47,37 @@ This is a recommended order. It does not make shipping search, a file manager or
 
 ## Handoff
 
+- **Rowan · 2026-12-27 · Rafael's findings on neighbours, versions and slow drives, `6e96e015..708fed36`.** #311 to #314 are closed.
+  #315, #316 and #317 are in review. #318, #319 and #322 are open, #320 and #321 put off. The rules are ADR-025.
+  - **#316, an item on its own.** `ItemSource::beside` is the folder that may be looked at for an item, and `None` unless the source
+    says otherwise. Covers, cue sheets, subtitles, Live Photos and OpenSCAD designs go by it. Files and folders open as before. A trace of
+    what the system was asked shows no attempt at anything else for a song, a film, a photo and a design on their own.
+  - **#315, one way that was left.** A song without a cover of its own looked for its folder's while it held the lock that all songs
+    need. One folder on a dead share, and no such song came up on any drive, with all decode threads waiting. The songs of an album still
+    share one look at their folder.
+  - **#317, the window.** Found with the trace: each step asked the disk up to four times for a Live Photo's movie, and on the Mac for the
+    title and the title bar's icon, all on the app's own thread. With a drive that had stopped answering the window froze at the first
+    key, with the next photo loaded already. The test of the night before only held up `open`, so it had passed. Now, with every call held
+    up: steps, Details, Folders, Thumbnails, songs, a film and the Open dialog without a wait of 30 ms on that thread.
+  - **#318, begun.** Windows tells when anything about a file was changed, so one with its old size and date is noticed there, too.
+  - **Checked by Codex**, twice. It found that P counted its second from the wrong moment and could outlive a visit, that a single-frame
+    step was lost, that a late answer started a slide over, that exporting a design went around `beside`, and that an archive's entry
+    could name a folder of the computer on Windows. All of that is fixed.
+  - **Not covered.** Opening something still waits for its drive in several places (#322). Players open files by name, so a picture and its film can be of
+    two versions (#318). A link to a share counts as local. Windows and Linux were read, not traced.
+
+  | A is `8f0e5728`, B is `6e96e015`, in the order A, B, B, A | A | B | B | A |
+  |---|---:|---:|---:|---:|
+  | Tap, sharp, p95, ms | 0.130 | 0.130 | 0.128 | 0.122 |
+  | Tap, core tick, p99, ms | 0.934 | 0.873 | 0.707 | 0.971 |
+  | Held, core tick, p95, ms | 0.298 | 0.312 | 0.296 | 0.300 |
+  | Held, photos a second | 65.2 | 65.3 | 65.5 | 65.3 |
+  | Resize, sharp, p95, ms | 37.53 | 37.43 | 37.53 | 37.52 |
+  | Slow share, 40 ms a read, finished a second | 90 | 92 | 91 | 91 |
+  | A step there, cost to the caller, p95, µs | 34 | 38 | 34 | 35 |
+  | Songs with their folder's cover, 8 at once, a second | 9,962 | 9,876 | 9,862 | 9,720 |
+  | Most memory, MB | 791 | 775 | 756 | 772 |
+
 - **Rowan · 2026-12-27 · #315 built, and a review by Codex worked in, `a3d2cbdb..84a433d8`.** Rafael was busy, so JD had the Codex CLI review everything since `76cd8a2f`: two reviews of the finished work, then three rounds on the answers. All its findings were checked against the code first. #311 to #315 are in review.
   - **#315, a dead drive** (`b67e39a1`, `15704d3d`, `fe967edb`). A read can't be called off. One that nobody wants any more and that's still reading after 250 ms doesn't count for jobs on another drive. On its own drive it does, so a slow share never gets more reads at once than before. `DecodePool::look_after` starts the threads that are missing, from the host's tick, and they end when the stuck ones are back. A job that has read its file and is decoding is waited for. What's called off while it's read isn't decoded. Quitting waits for 5 s at most.
   - **In the Mac app, on a test Mac.** An add-on made one folder stop answering while the arrow was held, then a folder on another "drive" was opened. Before (`e7360e29`) it never came up, and the window stayed on the dead folder's photo. Now it comes up, and browsing goes on.

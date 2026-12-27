@@ -816,14 +816,17 @@ fn stream_cues(
 
 /// Read a sidecar back through the source that found it — never by building a path
 /// ourselves, so the source's own containment rules still apply.
-fn read_sidecar(
+pub(crate) fn read_sidecar(
     source: &dyn ItemSource,
     item: usize,
     origin: &blaze_decode::tracks::SidecarOrigin,
 ) -> Option<Vec<u8>> {
     use blaze_decode::tracks::SidecarOrigin;
     let name = match origin {
-        SidecarOrigin::Path(p) => p.file_name()?.to_str()?.to_string(),
+        SidecarOrigin::Path(p) if source.beside(item).is_some() => {
+            p.file_name()?.to_str()?.to_string()
+        }
+        SidecarOrigin::Path(as_offered) => as_offered.to_str()?.to_string(),
         SidecarOrigin::ArchiveEntry { entry, .. } => entry.clone(),
     };
     source.sibling_bytes(item, &name).ok()

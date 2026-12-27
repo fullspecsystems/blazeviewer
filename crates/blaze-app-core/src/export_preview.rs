@@ -671,9 +671,8 @@ fn decode_source(
                 .source
                 .bytes(req.item)
                 .map_err(|e| format!("couldn't read the image ({e})"))?;
-            let path = req.key.source.path.as_deref();
-            let beside = path.filter(|_| req.source.beside(req.item).is_some());
-            let name = crate::engine::decode_name(&req.key.source.name, beside);
+            let name = &req.key.source.name;
+            let name = crate::engine::export_decode_name(req.source.as_ref(), req.item, name);
             let src = blaze_decode::decode_named_bytes_for_export_at(
                 &name,
                 &bytes,

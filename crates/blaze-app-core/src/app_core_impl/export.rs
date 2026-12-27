@@ -97,7 +97,7 @@ impl AppCore {
             self.settings.picker_dir.as_deref(),
             source_path.as_deref(),
             container.as_deref(),
-            &crate::engine::default_picker_dir(),
+            &crate::engine::default_picker_dir(|dir| self.is_there(dir)),
         );
         // The existence check runs off the event loop: a sleeping network share can block a
         // `stat` for seconds (review F27). Pending destinations are avoided too.

@@ -77,6 +77,7 @@ impl LiveMovies {
         if self.looking.as_ref().is_some_and(|l| l.item == item) {
             return;
         }
+        self.wanted = None; // that was for another photo
         let (tell, answer) = std::sync::mpsc::channel();
         let off = Arc::<AtomicBool>::default();
         self.looking = Some(Looking {
@@ -102,6 +103,10 @@ impl LiveMovies {
         if self.looking.as_ref().is_some_and(|l| l.item == item) {
             self.still_slide = Some(item);
         }
+    }
+
+    pub(crate) fn no_slideshow(&mut self) {
+        self.still_slide = None;
     }
 
     pub(crate) fn was_a_still_slide(&self, item: usize) -> bool {
