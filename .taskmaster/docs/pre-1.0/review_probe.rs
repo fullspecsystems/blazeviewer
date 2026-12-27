@@ -1,4 +1,4 @@
-//! #309. Run in a disposable export of a45ef275. No input or window required.
+//! #309. Run in a disposable export of b079ca43. No input or window required.
 use blaze_app_core::{
     folder_tree::DiskTarget, fs_tree::FsTree, image_text::ImageText, scan, Action, AppCore,
     InspectorTab, Viewport,
@@ -11,7 +11,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     thread,
@@ -59,7 +59,7 @@ fn core() -> AppCore {
     c
 }
 
-fn ticks() {
+fn ticks(connected: bool) {
     let mut c = core();
     println!(
         "actions {} with a default binding {}",
@@ -81,6 +81,16 @@ fn ticks() {
                 .collect(),
         );
         c.fs_tree = Some(tree);
+        if connected {
+            let (tx, rx) = std::sync::mpsc::channel();
+            c.fs_tree_io = Some(blaze_app_core::app_core::FsTreeIo {
+                tx,
+                rx,
+                pending: Default::default(),
+                asked: None,
+                looked_at: 0,
+            });
+        }
         for show in [false, true] {
             c.folder_tree_open = show;
             time(&format!("tick children={n} open={show}"), 250, || {
@@ -90,8 +100,17 @@ fn ticks() {
             });
             assert_eq!(c.tree_panel_visible(), show);
             assert_eq!(c.fs_tree_rows().len(), n + 1);
-            assert!(c.fs_tree_io.is_none());
+            assert_eq!(c.fs_tree_io.is_some(), connected);
         }
+        if let Some(io) = &c.fs_tree_io {
+            assert_eq!(io.looked_at, c.fs_tree_version());
+            assert!(io.pending.is_empty());
+        }
+        let rows = c.fs_tree_rows();
+        assert!(Arc::ptr_eq(&rows, &c.fs_tree_rows()));
+    }
+    if connected {
+        return;
     }
     c.folder_tree_open = false;
     c.native_inspector = true;
@@ -125,23 +144,411 @@ impl ItemSource for Slow {
         "example.jpg"
     }
     fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
-        assert_eq!(thread::current().id(), self.0);
+        assert_ne!(thread::current().id(), self.0);
         self.1.fetch_add(1, Ordering::Relaxed);
         thread::sleep(Duration::from_millis(20));
         Ok(vec![0; 32])
     }
 }
 
+fn wait(mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < end, "probe timed out");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn finish(c: &mut AppCore) {
+    wait(|| {
+        c.poll_details_probe();
+        c.details_probe.is_none()
+    });
+}
+
 fn details() {
     let mut c = core();
     let src = Arc::new(Slow(thread::current().id(), AtomicUsize::new(0)));
     c.source = src.clone();
-    time("details injected 20ms", 100, || {
+    c.native_inspector = true;
+    c.panels.inspector = Some(InspectorTab::Details);
+    let (mut calls, mut completions) = (vec![], vec![]);
+    for i in 0..105 {
         c.exif_cache.clear();
-        c.ensure_exif_cached(0)
-    });
+        c.effects.clear();
+        c.now = Instant::now();
+        let start = Instant::now();
+        c.ensure_exif_cached(0);
+        let call = start.elapsed();
+        finish(&mut c);
+        let elapsed = start.elapsed();
+        assert_eq!(c.exif_cache[&0].size, 32);
+        if i >= 5 {
+            calls.push(call);
+            completions.push(elapsed);
+        }
+    }
+    report("details injected 20ms, caller", calls);
+    report("details through poll", completions);
     time("details repeated", 100, || c.ensure_exif_cached(0));
     assert_eq!(src.1.load(Ordering::Relaxed), 105);
+}
+
+// Moving up keeps outstanding reads for the old subtree. Simulate both reply orders.
+fn up_during_read() {
+    for parent_first in [false, true] {
+        let mut c = core();
+        c.native_tree = true;
+        c.folder_tree_open = true;
+        let root = c.root.clone();
+        let parent = root.parent().unwrap().to_owned();
+        let child = root.join("child");
+        let mut t = FsTree::new(root.clone());
+        t.set_current(root.clone());
+        t.set_show_archives(c.settings.show_archives);
+        c.fs_tree = Some(t);
+        let (tx, rx) = std::sync::mpsc::channel();
+        c.fs_tree_io = Some(blaze_app_core::app_core::FsTreeIo {
+            tx: tx.clone(),
+            rx,
+            pending: [root.clone()].into(),
+            asked: Some(c.now),
+            looked_at: 0,
+        });
+        let version = c.fs_tree_version();
+        c.fs_tree_extend_up();
+        assert_ne!(version, c.fs_tree_version());
+        c.fs_tree_io
+            .as_mut()
+            .unwrap()
+            .pending
+            .insert(parent.clone());
+        let mut replies = [
+            (parent.clone(), root.clone()),
+            (root.clone(), child.clone()),
+        ];
+        if !parent_first {
+            replies.reverse();
+        }
+        for (path, folder) in replies {
+            tx.send((path, vec![DiskTarget::Directory(folder)]))
+                .unwrap();
+            c.tick();
+        }
+        let rows = c.fs_tree_rows();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].path, parent);
+        assert!(rows[1].is_current && rows[1].expanded);
+        assert_eq!(rows[2].path, child);
+        assert!(c.fs_tree_io.as_ref().unwrap().pending.is_empty());
+    }
+    println!("up during read: both reply orders passed");
+}
+
+// Keep the current folder and expansion fixed while a streaming batch arrives.
+fn badges() {
+    let mut c = core();
+    c.native_tree = true;
+    c.folder_tree_open = true;
+    c.recursive = true;
+    let mut t = FsTree::new(c.root.clone());
+    t.set_show_archives(c.settings.show_archives);
+    t.set_children(&c.root, vec![]);
+    c.fs_tree = Some(t);
+    c.tick();
+    let before = c.fs_tree_rows()[0].count;
+    assert_eq!(before, Some(1));
+    let version = c.fs_tree_version();
+    c.extend_playlist(Arc::new(FsSource::new(vec![
+        c.root.join("first.jpg"),
+        c.root.join("second.jpg"),
+    ])));
+    for _ in 0..5 {
+        c.tick();
+    }
+    assert_eq!(c.source.len(), 2);
+    println!(
+        "badge {before:?} -> {:?}, items {}, unchanged version {}",
+        c.fs_tree_rows()[0].count,
+        c.source.len(),
+        version == c.fs_tree_version()
+    );
+}
+
+// Shared bytes can be inside a blocking read when its consumer disappears.
+// Only the first N calls wait. A deadline also releases them if a check fails.
+#[derive(Default)]
+struct Gate {
+    limit: usize,
+    started: AtomicUsize,
+    open: AtomicBool,
+    bytes: Vec<u8>,
+}
+impl ItemSource for Gate {
+    fn len(&self) -> usize {
+        self.limit
+    }
+    fn name(&self, i: usize) -> &str {
+        ["a.jpg", "b.jpg", "c.jpg"][i]
+    }
+    fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+        if self.started.fetch_add(1, Ordering::SeqCst) < self.limit {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !self.open.load(Ordering::SeqCst) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        Ok(self.bytes.clone())
+    }
+}
+
+fn gated(n: usize) -> (AppCore, Arc<Gate>) {
+    let mut c = core();
+    let gate = Arc::new(Gate {
+        limit: n,
+        bytes: photo("Canon"),
+        ..Gate::default()
+    });
+    c.native_inspector = true;
+    c.panels.inspector = Some(InspectorTab::Details);
+    c.source = gate.clone();
+    c.playlist = Playlist::new(n, 1);
+    for i in 0..n {
+        c.displayed_item = Some(i);
+        c.ensure_exif_cached(i);
+        wait(|| gate.started.load(Ordering::SeqCst) == i + 1);
+    }
+    (c, gate)
+}
+
+// A synthetic Make field in front of the repository's small JPEG fixture.
+fn photo(make: &str) -> Vec<u8> {
+    let jpeg = include_bytes!("../tests/fixtures/orient6.jpg");
+    let mut tiff = b"II*\0\x08\0\0\0\x01\0\x0f\x01\x02\0".to_vec();
+    tiff.extend((make.len() as u32 + 1).to_le_bytes());
+    tiff.extend(26u32.to_le_bytes());
+    tiff.extend([0; 4]);
+    tiff.extend(make.as_bytes());
+    tiff.push(0);
+    let mut bytes = b"\xff\xd8\xff\xe1".to_vec();
+    bytes.extend((tiff.len() as u16 + 8).to_be_bytes());
+    bytes.extend(b"Exif\0\0");
+    bytes.extend(tiff);
+    bytes.extend(&jpeg[2..]);
+    bytes
+}
+
+fn copies(c: &AppCore) -> Vec<&str> {
+    use blaze_app_core::{contract::ClipboardPayload, CoreEffect};
+    c.effects
+        .iter()
+        .filter_map(|e| match e {
+            CoreEffect::WriteClipboard(ClipboardPayload::Text { text, .. }) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn saturated() {
+    let (mut c, gate) = gated(3);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jpg");
+    fs::write(&path, photo("Nikon")).unwrap();
+    // A new deck invalidates all three old probes but keeps the same reader queue.
+    c.rebuild_playlist(
+        Arc::new(FsSource::new(vec![path])),
+        dir.path().into(),
+        None,
+        false,
+        0,
+    );
+    c.copy_image_details();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        c.now = Instant::now();
+        c.poll_details_probe();
+        thread::sleep(Duration::from_millis(1));
+    }
+    println!(
+        "fresh deck after 500ms: {:?}, copied {}",
+        c.exif_cache[&0].probe_state,
+        copies(&c).len()
+    );
+    gate.open.store(true, Ordering::SeqCst);
+    finish(&mut c);
+    assert_eq!(copies(&c).len(), 1);
+    assert!(copies(&c)[0].contains("Nikon"));
+    println!("after release: new facts only");
+}
+
+fn replacement() {
+    let mut c = core();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jpg");
+    fs::write(&path, photo("Canon")).unwrap();
+    let source = Arc::new(FsSource::new(vec![path.clone()]));
+    c.source = source.clone();
+    c.copy_image_details();
+    // Wait until the worker has dropped its own source reference. Do not poll yet.
+    wait(|| Arc::strong_count(&source) == 2);
+    fs::write(&path, photo("Nikon")).unwrap();
+    finish(&mut c);
+    c.copy_image_details();
+    println!(
+        "same path: {} stale copies of {}",
+        copies(&c).iter().filter(|s| s.contains("Canon")).count(),
+        copies(&c).len()
+    );
+    c.rebuild_playlist(source, dir.path().into(), None, false, 0);
+    c.copy_image_details();
+    finish(&mut c);
+    assert!(copies(&c).last().unwrap().contains("Nikon"));
+}
+
+// Run both consumers while Details' first read is still outstanding.
+struct Echo;
+impl blaze_app_core::describe::HostDescriber for Echo {
+    fn availability(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn describe(
+        &self,
+        _: &blaze_app_core::describe::PreparedImage,
+        prompt: &str,
+        _: u32,
+    ) -> Result<String, blaze_app_core::describe::DescribeError> {
+        Ok(prompt.into())
+    }
+}
+
+fn consumers() {
+    use blaze_app_core::CoreEffect;
+    let (mut c, gate) = gated(1);
+    c.copy_image_details();
+    c.settings.describe_backend = blaze_app_core::settings::DescribeBackend::AppleOnDevice;
+    c.host_describer = Some(Arc::new(Echo));
+    c.describe_image();
+    c.export_cmd(Default::default());
+    let panel = |c: &AppCore| {
+        c.effects.iter().find_map(|e| match e {
+            CoreEffect::ShowSavePanel { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+    };
+    wait(|| {
+        c.poll_export();
+        panel(&c).is_some()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("export.png");
+    c.save_panel_resolved(panel(&c).unwrap(), Some(out.clone()));
+    wait(|| {
+        c.poll_export();
+        !c.export.busy()
+    });
+    assert!(fs::read(out).unwrap().starts_with(b"\x89PNG"));
+    wait(|| {
+        c.poll_describe_scan();
+        c.descriptions.contains_key(&0)
+    });
+    assert!(c.descriptions[&0].as_ref().unwrap().contains("Canon"));
+    assert!(copies(&c).is_empty() && c.details_probe.is_some());
+    gate.open.store(true, Ordering::SeqCst);
+    finish(&mut c);
+    assert_eq!(copies(&c).len(), 1);
+    assert!(copies(&c)[0].contains("Canon"));
+    println!(
+        "export, mock prompt and delayed copy passed, {} source reads",
+        gate.started.load(Ordering::SeqCst)
+    );
+}
+
+struct KnownSize(bool, Vec<u8>);
+impl ItemSource for KnownSize {
+    fn len(&self) -> usize {
+        1
+    }
+    fn name(&self, _: usize) -> &str {
+        "test.jpg"
+    }
+    fn size_hint(&self, _: usize) -> Option<u64> {
+        Some(self.1.len() as u64)
+    }
+    fn bytes(&self, _: usize) -> io::Result<Vec<u8>> {
+        if self.0 {
+            Err(io::ErrorKind::NotFound.into())
+        } else {
+            Ok(self.1.clone())
+        }
+    }
+}
+
+fn failure() {
+    let plain = blaze_encode::encode_jpeg_rgba8(&[255; 64], 4, 4, 90).unwrap();
+    let details = blaze_app_core::media_details::of_photo(plain.len() as u64, &plain);
+    assert!(details.fields.is_empty() && details.gen.is_none());
+    let read = |failed| {
+        let mut c = core();
+        c.source = Arc::new(KnownSize(failed, plain.clone()));
+        c.native_toast = true;
+        c.copy_image_details();
+        finish(&mut c);
+        let body = c.details_panel().copy_text();
+        let copy = copies(&c)[0].to_owned();
+        c.copy_generation_prompt();
+        println!(
+            "{:?}, generation copy: {}",
+            c.exif_cache[&0].probe_state,
+            c.toast_native.as_ref().unwrap().message
+        );
+        (body, copy)
+    };
+    let (good, a) = read(false);
+    let (bad, b) = read(true);
+    println!("same panel {}, same Copy Details {}", good == bad, a == b);
+}
+
+fn facts() {
+    let bytes = photo("Canon");
+    let parse = || blaze_app_core::media_details::of_photo(bytes.len() as u64, &bytes);
+    time("parse one-tag photo", 1000, || {
+        black_box(parse());
+    });
+    let d = parse();
+    let inline = size_of_val(&d);
+    let fields = size_of_val(d.fields.as_slice())
+        + d.fields
+            .iter()
+            .map(|(a, b)| a.len() + b.len())
+            .sum::<usize>();
+    let text = "x".repeat(16384);
+    let parameters = format!("{text}\nNegative prompt: {text}\nSteps: 20, Seed: 7, Sampler: Euler");
+    let parsed =
+        blaze_app_core::genmeta::parse(&[("parameters".into(), parameters)], None).unwrap();
+    let prompts = [parsed.positive, parsed.negative]
+        .into_iter()
+        .map(|p| p.unwrap().text.unwrap().len())
+        .sum::<usize>();
+    println!("bytes: inline {inline}, one-tag payload >= {fields}, two long prompts {prompts}");
+}
+
+fn retention() {
+    let mut c = core();
+    let text = "x".repeat(16384);
+    let parameters = format!("{text}\nNegative prompt: {text}\nSteps: 20, Seed: 7, Sampler: Euler");
+    let meta = blaze_app_core::genmeta::parse(&[("parameters".into(), parameters)], None).unwrap();
+    let details = blaze_app_core::app_core::ItemDetails::ready(1, vec![]).with_gen(Some(meta));
+    for i in 0..1280 {
+        c.exif_cache.insert(i, details.clone());
+    }
+    c.tick();
+    let before = c.exif_cache.len();
+    c.exif_cache.insert(1280, details);
+    c.tick();
+    println!(
+        "cache at 1280: {before}, after 1281: {}",
+        c.exif_cache.len()
+    );
 }
 
 fn walk(flat: bool) {
@@ -298,6 +705,8 @@ fn pending_tree() {
             tx: tx.clone(),
             rx,
             pending: [c.root.clone()].into(),
+            asked: Some(c.now),
+            looked_at: 0,
         });
         match command {
             "hide" => c.toggle_panels(),
@@ -305,12 +714,26 @@ fn pending_tree() {
             "strip" => c.toggle_thumbnails(),
             _ => {}
         }
+        // Let the strip's independent thumbnail work settle before the controlled reply.
+        if command == "strip" {
+            wait(|| {
+                c.now += c.frame_interval;
+                c.tick();
+                !c.work_pending()
+            });
+        }
         tx.send((c.root.clone(), vec![])).unwrap();
         let mut wakes = 0;
+        let mut deadlines = 0;
         for _ in 0..120 {
             c.effects.clear();
             c.now += c.frame_interval;
             c.tick();
+            deadlines += usize::from(
+                c.effects
+                    .iter()
+                    .any(|e| matches!(e, CoreEffect::SetWake(Some(_)))),
+            );
             if c.effects
                 .iter()
                 .any(|e| matches!(e,CoreEffect::SetWake(Some(at)) if *at <= c.now+c.frame_interval))
@@ -328,7 +751,7 @@ fn pending_tree() {
         c.now += c.frame_interval;
         c.tick();
         println!(
-            "{command} wakes={wakes}/120 pending={pending} remaining={remaining} after reveal={}",
+            "{command} wakes={wakes}/120 any={deadlines} pending={pending} remaining={remaining} after reveal={}",
             c.work_pending()
         );
         assert_eq!(c.fs_tree_io.as_ref().unwrap().pending.len(), 0);
@@ -336,13 +759,28 @@ fn pending_tree() {
 }
 
 fn main() {
+    if std::env::args().any(|s| s == "--connected-tree") {
+        ticks(true);
+        retention();
+        return;
+    }
     pending_tree();
     if std::env::args().any(|s| s == "--idle-only") {
         return;
     }
+    up_during_read();
+    badges();
+    saturated();
+    replacement();
+    consumers();
+    failure();
+    if std::env::args().any(|s| s == "--checks-only") {
+        return;
+    }
     words();
+    facts();
     println!("microseconds p50 p95 p99");
-    ticks();
+    ticks(false);
     details();
     for flat in [false, true] {
         walk(flat)
