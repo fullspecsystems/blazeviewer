@@ -1847,6 +1847,7 @@ fn scan_pill(
                 ui,
                 egui::pos2(x + SCAN_SPINNER / 2.0, cy),
                 SCAN_SPINNER / 2.0,
+                30,
                 p,
             );
             x += SCAN_SPINNER + SCAN_GAP;
@@ -1920,9 +1921,9 @@ fn mul_alpha(c: Color32, f: f32) -> Color32 {
 }
 
 /// A rotating arc spinner centered on `center`, radius `r`, advanced by egui's frame time —
-/// a fading tail (full alpha at the head → transparent at the tail). Requests a throttled
-/// ~30 fps repaint so a long scan doesn't re-render the overlay every frame.
-fn draw_spinner(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette) {
+/// a fading tail (full alpha at the head → transparent at the tail). It's drawn `rate` times a
+/// second, so a long scan doesn't re-render the overlay every frame.
+fn draw_spinner(ui: &egui::Ui, center: egui::Pos2, r: f32, rate: u32, p: &Palette) {
     use std::f32::consts::TAU;
     let base = panel_secondary(p);
     let t = ui.input(|i| i.time) as f32;
@@ -1945,8 +1946,10 @@ fn draw_spinner(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette) {
             Stroke::new((r / 4.0).max(1.5), c),
         );
     }
+    // egui takes a frame off, to be on time: asked for 33 ms, it came back after 16.
+    let ahead = ui.input(|i| i.predicted_dt);
     ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(33));
+        .request_repaint_after_secs(1.0 / rate as f32 + ahead);
 }
 
 // ── Welcome / empty-state ─────────────────────────────────────────────────────
@@ -4986,8 +4989,9 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
     // Chevron column (fixed width so names align with/without a triangle).
     let chev_rect = sq(chev_x + CHEVRON_W / 2.0, cy, CHEVRON_W);
     if row.loading {
-        // Not egui's, which has the window drawn as often as it can. A dead share may take minutes.
-        draw_spinner(ui, chev_rect.center(), 4.5, p);
+        // Not egui's, which has the window drawn as often as it can. A dead share may take minutes, and one this small
+        // moves less than a pixel each time.
+        draw_spinner(ui, chev_rect.center(), 4.5, 15, p);
     } else if row.has_children {
         let resp = icon_hit(ui, chev_rect, ("chev", &row.path)).on_hover_text(if row.expanded {
             "Collapse"
@@ -6105,7 +6109,7 @@ mod tests {
     /// A folder on a dead share may be read for minutes. Its spinner turns, but doesn't keep the PC busy: egui's own had
     /// the window drawn again as soon as it was drawn (task #310, 24% of a core).
     #[test]
-    fn a_folder_thats_being_read_is_drawn_30_times_a_second() {
+    fn a_folder_thats_being_read_is_drawn_15_times_a_second() {
         let row = |loading| fs_tree::Row {
             path: "/photos".into(),
             name: "photos".into(),
@@ -6135,15 +6139,8 @@ mod tests {
             }
             wait
         };
-        let reading = wait(true);
-        assert!(
-            reading > std::time::Duration::from_millis(10),
-            "{reading:?}"
-        );
-        assert!(
-            reading < std::time::Duration::from_millis(50),
-            "{reading:?}"
-        );
+        let reading = wait(true).as_millis();
+        assert!((64..=67).contains(&reading), "{reading} ms");
         assert!(wait(false) > std::time::Duration::from_secs(60));
     }
 

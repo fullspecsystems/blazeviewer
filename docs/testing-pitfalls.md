@@ -64,6 +64,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **The first run of a GPU model is slow once.** ggml's Vulkan backend builds its GPU programs the first time a model runs
   on a PC (6 to 8 s), and the driver caches them, so later runs start in a fraction of a second. Don't compare a first run
   with a later one.
+- **An egui animation throttled to 30 fps runs at 60.** egui takes a predicted frame (1/60 s) off every
+  `request_repaint_after`, so 33 ms becomes 16. Add `predicted_dt` to the delay when the rate matters, and check
+  `repaint_delay` in a test. (2026-12-26.)
 - **Release and debug builds differ by an order of magnitude** for decoders and speech engines. Time release builds.
 - **The headless navigation benchmark can show a photo in a fraction of a millisecond and report "MB at most".**
   Check `examples/nav_bench.rs` in `blaze-app-core`. Its counting renderer acknowledges a slot without a display,
