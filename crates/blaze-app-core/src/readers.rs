@@ -123,10 +123,28 @@ impl Readers {
         let mut queue = self.queue();
         let job = Box::new(job);
         queue.waiting.push(Waiting { place, off, job });
-        let Some(first) = queue.next() else {
-            return;
-        };
+        let first = queue.next();
         drop(queue);
+        if let Some(first) = first {
+            self.start(first);
+        }
+    }
+
+    /// Run `job` if there's a thread for this place right now. `false`: there's none, and the job is gone. For somebody who
+    /// has many of them and knows best which one is next.
+    pub fn run_now(&self, place: Place, job: impl FnOnce() + Send + 'static) -> bool {
+        let mut queue = self.queue();
+        if !queue.has_room(&place) {
+            return false;
+        }
+        queue.running.push(place.clone());
+        drop(queue);
+        let (off, job) = (Default::default(), Box::new(job));
+        self.start(Waiting { place, off, job });
+        true
+    }
+
+    fn start(&self, first: Waiting) {
         let (readers, place) = (self.clone(), first.place.clone());
         let thread = std::thread::Builder::new().name("reader".into());
         if thread.spawn(move || readers.work(first)).is_err() {
@@ -263,6 +281,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(bench.readers.threads(), 0, "and then they're gone");
+    }
+
+    /// The folder tree has its own list of what's next, and asks again.
+    #[test]
+    fn a_job_that_has_to_begin_now_or_never() {
+        let mut bench = Bench::new();
+        let (first, _) = (bench.job(drive("/mnt/slow")), bench.job(drive("/mnt/slow")));
+        assert_eq!(bench.two_begin(), [Some(0), Some(1)]);
+        let (ran, runs) = channel();
+        let try_it = |place: Place| {
+            let ran = ran.clone();
+            bench.readers.run_now(place, move || {
+                let _ = ran.send(());
+            })
+        };
+        assert!(!try_it(drive("/mnt/slow")));
+        assert!(try_it(Place::Here), "there's room elsewhere");
+        assert!(runs.recv_timeout(Duration::from_secs(5)).is_ok());
+        bench.finish(first);
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !try_it(drive("/mnt/slow")) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(runs.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(
+            runs.try_recv().is_err(),
+            "the one that was turned away never ran"
+        );
     }
 
     #[test]

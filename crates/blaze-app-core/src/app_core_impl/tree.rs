@@ -545,17 +545,10 @@ impl AppCore {
                 .filter(|p| !p.as_os_str().is_empty() && current.starts_with(p))
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| self.root.clone());
-            let (tx, rx) = std::sync::mpsc::channel();
             let mut tree = crate::fs_tree::FsTree::new(root);
             tree.set_show_archives(show_archives);
             self.fs_tree = Some(tree);
-            self.fs_tree_io = Some(crate::app_core::FsTreeIo {
-                tx,
-                rx,
-                pending: std::collections::HashSet::new(),
-                asked: None,
-                looked_at: 0,
-            });
+            self.fs_tree_io = Some(Default::default());
         }
     }
 
@@ -607,26 +600,39 @@ impl AppCore {
         }
     }
 
+    /// Have the open folders read that haven't been, a few at a time (task #313): each takes a thread, and on a share that
+    /// doesn't answer it's gone for as long as that takes. The others wait for their turn.
     fn read_open_folders(&mut self) {
         let (Some(tree), Some(io)) = (self.fs_tree.as_ref(), self.fs_tree_io.as_mut()) else {
             return;
         };
-        if std::mem::replace(&mut io.looked_at, tree.version()) == tree.version() {
+        let news = std::mem::replace(&mut io.looked_at, tree.version()) != tree.version();
+        if !news && !io.waiting {
             return;
         }
-        for path in tree.unread() {
-            if !io.pending.insert(path.clone()) {
-                continue; // on its way
-            }
-            io.asked = Some(self.now);
-            let tx = io.tx.clone();
+        let mut unread = tree.unread();
+        unread.retain(|path| !io.pending.contains(path));
+        // The way to the folder on screen comes first.
+        let on_the_way = |path: &Path| tree.current().is_some_and(|c| c.starts_with(path));
+        unread.sort_unstable_by(|a, b| (!on_the_way(a), a).cmp(&(!on_the_way(b), b)));
+        io.waiting = false;
+        for path in unread {
+            let (tx, folder) = (io.tx.clone(), path.clone());
             // Read subfolders always, and archive files too when Show Archives is on
             // (task #108) — an archive shows as a leaf zipper row inside the folder.
             let show_archives = self.settings.show_archives;
-            std::thread::spawn(move || {
-                let children = crate::folder_tree::dir_children(&path, show_archives);
-                let _ = tx.send((path, children));
+            let place = crate::readers::Place::of(&path);
+            let begun = self.tree_readers.run_now(place, move || {
+                let children = crate::folder_tree::dir_children(&folder, show_archives);
+                let _ = tx.send((folder, children));
             });
+            match begun {
+                true => {
+                    io.asked = Some(self.now);
+                    io.pending.insert(path);
+                }
+                false => io.waiting = true,
+            }
         }
     }
 
@@ -637,7 +643,8 @@ impl AppCore {
         const SOON: Duration = Duration::from_millis(250);
         const LATER: Duration = Duration::from_millis(100);
         let io = self.fs_tree_io.as_ref();
-        let io = io.filter(|io| !io.pending.is_empty() && self.tree_panel_visible())?;
+        let reads = |io: &&crate::app_core::FsTreeIo| !io.pending.is_empty() || io.waiting;
+        let io = io.filter(reads).filter(|_| self.tree_panel_visible())?;
         let new = io.asked.is_some_and(|at| self.now < at + SOON);
         Some(self.now + if new { self.frame_interval } else { LATER })
     }
@@ -1055,6 +1062,73 @@ mod tests {
         core.tick();
         let pending = &core.fs_tree_io.as_ref().unwrap().pending;
         assert!(pending.contains(Path::new("/A/C")), "{pending:?}");
+    }
+
+    /// There was a thread for every open folder (task #313). On a dead share that was as many stuck threads.
+    #[test]
+    fn only_a_few_folders_are_read_at_once() {
+        use crate::readers::{Place, Readers};
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap().join("top");
+        for name in ["a", "b", "c", "d/deep"] {
+            std::fs::create_dir_all(root.join(name).join("in")).unwrap();
+        }
+        let mut core = test_core();
+        core.native_tree = true;
+        core.folder_tree_open = true;
+        core.source = Arc::new(FsSource::new(vec![root.join("d/deep/one.jpg")]));
+        core.playlist = Playlist::new(1, 0).with_cursor(0);
+        (core.displayed_item, core.root) = (Some(0), root.join("d"));
+        core.tick();
+        let until = |core: &mut AppCore, so: &dyn Fn(&AppCore) -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while !so(core) && std::time::Instant::now() < end {
+                core.now = core.now.max(std::time::Instant::now());
+                core.tick();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(so(core), "{:?}", names(core));
+        };
+        until(&mut core, &|c| c.fs_tree_wake().is_none());
+        let shown = ["a", "b", "c", "d", "deep", "in"];
+        assert_eq!(
+            names(&core)[1..],
+            shown,
+            "the way to the photo, read by itself"
+        );
+        // The threads that an earlier tree left behind in a share that doesn't answer. They still count.
+        let place = Place::of(&root);
+        let (gate, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(std::sync::Mutex::new(wait));
+        for _ in 0..Readers::IN_ONE_PLACE {
+            let wait = Arc::clone(&wait);
+            assert!(core.tree_readers.run_now(place.clone(), move || {
+                let _ = wait.lock().unwrap().recv();
+            }));
+        }
+        for name in ["a", "b", "c"] {
+            core.fs_tree_toggle(&root.join(name));
+        }
+        core.fs_tree_extend_up(); // and one more above them
+        core.tick();
+        let io = core.fs_tree_io.as_ref().unwrap();
+        assert!(io.pending.is_empty() && io.waiting);
+        assert_eq!(core.tree_readers.threads(), Readers::IN_ONE_PLACE);
+        // It's looked at again every now and then, not in every frame, and not at all while it's hidden.
+        core.now += Duration::from_secs(1);
+        core.tick();
+        assert!(!core.work_pending());
+        let next = core.fs_tree_wake().unwrap() - core.now;
+        assert!(next >= Duration::from_millis(100), "{next:?}");
+        core.toggle_panels();
+        assert_eq!(core.fs_tree_wake(), None);
+        core.toggle_panels();
+        // They're back, and everybody gets their turn.
+        drop(gate);
+        until(&mut core, &|c| c.fs_tree_wake().is_none());
+        let all = names(&core);
+        assert!(!all.iter().any(|n| n.ends_with('…')), "{all:?}");
+        assert_eq!(all.iter().filter(|n| *n == "in").count(), 4, "{all:?}");
     }
 
     /// What somebody opened with a chevron stays open, whether its folders come before or after it's hidden.

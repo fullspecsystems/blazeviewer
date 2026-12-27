@@ -1299,6 +1299,7 @@ impl App {
             folder_tree_sig: None,
             folder_tree_panel: None,
             folder_tree_counts: None,
+            tree_readers: Default::default(),
             tree_io: None,
             fs_tree: None,
             fs_tree_io: None,

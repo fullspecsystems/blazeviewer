@@ -418,6 +418,7 @@ impl AppCore {
             folder_tree_sig: None,
             folder_tree_panel: None,
             folder_tree_counts: None,
+            tree_readers: Default::default(),
             fs_tree: None,
             fs_tree_io: None,
             tree_io: None,

@@ -56,6 +56,22 @@ pub struct FsTreeIo {
     pub asked: Option<Instant>,
     /// The tree's version when it was last looked through for folders to read. 0: never.
     pub looked_at: u64,
+    /// There are open folders whose turn hasn't come.
+    pub waiting: bool,
+}
+
+impl Default for FsTreeIo {
+    fn default() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        FsTreeIo {
+            tx,
+            rx,
+            pending: HashSet::new(),
+            asked: None,
+            looked_at: 0,
+            waiting: false,
+        }
+    }
 }
 
 /// An archive deck's scoping state: the full source as opened, and the
@@ -1023,6 +1039,9 @@ pub struct AppCore {
     /// Per-deck folder-counts cache: the count badges AND the no-I/O flight derivation
     /// read it, so neither ever re-walks the playlist while the deck is unchanged. RAM-only.
     pub folder_tree_counts: Option<FolderCounts>,
+    /// The threads that read the tree's folders (task #313). Not the tree's own: one that's stuck in a dead share still
+    /// counts when another tree has taken its place.
+    pub tree_readers: crate::readers::Readers,
     /// The in-flight tree-io worker (the settled `read_dir` derivation, or a Go
     /// sibling lookup): the tree's disk I/O runs off-thread so a dead share can't
     /// stall the event loop. `tick` polls it; `work_pending` keeps the loop ticking
