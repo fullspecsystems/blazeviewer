@@ -2285,11 +2285,11 @@
         "id": 348,
         "title": "Windows: parts of the window aren't redrawn after a resize or a restore",
         "description": "Seen on 0.11.0 while taking pictures for the guides: a ghost of the menu labels in light mode, rows of Details that stay blank until the pointer is over them, and a washed-out window after it's restored, until the pointer moves.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": "Ember has it, after #341. Reproduce each one first, and note whether it needs Remote Desktop: that repaints differently, and the PC is only used that way. If it's the same cause for all three, the fix is probably one more redraw once the size has settled, not a steady one."
+        "details": "Ember has it, after #341. Reproduce each one first, and note whether it needs Remote Desktop: that repaints differently, and the PC is only used that way. If it's the same cause for all three, the fix is probably one more redraw once the size has settled, not a steady one.\n\nDone 2026-12-28 (Ember), all three reproduced on Gremlin's console, none needs Remote Desktop: (1) the pale window after a restore: nothing was presented, since the size came back unchanged (8ac20503); (2) blank rows in a long Details after the window grew: the panels were laid out once, and a scroll area sizes itself from the frame before (04e436a4); (3) the menu ghost: one unpainted row under the menu bar kept a slice of the labels after a move and a resize in one call, at 175%; a subclass now paints it, and the bar's last row, with the bar's color (5696394b). Along the way: a Details heading's Copy buttons painted over it in a narrow panel (f99c3178)."
       },
       {
         "id": 349,
