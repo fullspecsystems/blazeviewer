@@ -116,6 +116,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   before anyone builds on new file code. (Hit 2026-12-26: every download failed there.)
 - **`swift test` can't open its test bundle, "Library not loaded: @rpath/libavutil":** the last host build was `--release --bundle-ffmpeg`,
   whose libraries are only inside the app. Run `scripts/build-swift-host.sh --debug --ffvideo` first. (Hit 2026-12-28.)
+- **A C file put back after a debug print still behaves like the debug build:** Cargo's `rerun-if-changed` compares times, and
+  PowerShell's `Copy-Item` (like `cp -p`) keeps the copy's old modification time, so the C library isn't compiled again. A build that
+  finishes in under a second after a C change is the sign. Look for a string of the change in the built DLL, and touch the file
+  (`(Get-Item f).LastWriteTime = Get-Date`) before building. (Hit 2026-12-28 with the speech engine's shim.)
 
 ## Comparing pictures with a reference
 
