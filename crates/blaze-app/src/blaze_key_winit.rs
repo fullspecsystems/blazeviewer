@@ -289,18 +289,9 @@ mod tests {
     }
 
     #[test]
-    fn to_winit_is_the_way_back() {
-        for code in [
-            KeyCode::KeyA,
-            KeyCode::KeyZ,
-            KeyCode::Digit6,
-            KeyCode::Comma,
-            KeyCode::Equal,
-            KeyCode::NumpadAdd,
-            KeyCode::Escape,
-            KeyCode::F12,
-        ] {
-            assert_eq!(to_winit(from_winit(code).unwrap()), code);
+    fn to_winit_is_the_way_back_for_every_key() {
+        for key in BlazeKey::ALL {
+            assert_eq!(from_winit(to_winit(key)), Some(key), "{key:?}");
         }
     }
 
