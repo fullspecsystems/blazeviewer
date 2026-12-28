@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,6 +43,7 @@ typedef struct {
     struct parakeet_context *p;
     bs_token *tokens;
     int n_tokens, cap;
+    int only_speech; // bs_set_only_speech
 } bs_engine;
 
 static void quiet(enum ggml_log_level level, const char *text, void *user) {
@@ -50,8 +52,17 @@ static void quiet(enum ggml_log_level level, const char *text, void *user) {
 
 static int backends_loaded = 0;
 
+// Silero's voice detector, which comes with the engine (blaze-speech/src/lib.rs has the same name as VAD). Whisper
+// makes up words where nobody speaks: "We'll see you next time." over 7 s of music, "Thank you." over 10 s of
+// silence, and it timed the words after music as if they'd been said during it. With the detector it hears only
+// where somebody speaks, and the times are the recording's. But it leaves out singing (Sia's Sunday: 97 words
+// without, 4 with), so it's used only when asked (bs_set_only_speech: Settings, "Skip music and silence", never for
+// a song). Parakeet doesn't make words up and doesn't need it.
+#define BS_VAD_MODEL "ggml-silero-v6.2.0.bin"
+static char vad_model[1024];
+
 // Load ggml's backends (the CPU variants, and a GPU one if built) from `dir`, or from beside the
-// program when NULL. Once per process; later calls do nothing.
+// program when NULL. Once per process; later calls do nothing. The voice detector is looked for in `dir`, too.
 static void bs_load_backends(const char *dir) {
     if (backends_loaded) return;
     backends_loaded = 1;
@@ -59,6 +70,18 @@ static void bs_load_backends(const char *dir) {
     parakeet_log_set(quiet, NULL);
     if (dir && dir[0]) {
         ggml_backend_load_all_from_path(dir);
+        size_t len = strlen(dir);
+        if (len + 1 + sizeof BS_VAD_MODEL < sizeof vad_model) {
+            memcpy(vad_model, dir, len);
+            vad_model[len] = '/';
+            memcpy(vad_model + len + 1, BS_VAD_MODEL, sizeof BS_VAD_MODEL);
+            FILE *f = fopen(vad_model, "rb");
+            if (f) {
+                fclose(f);
+            } else {
+                vad_model[0] = 0;
+            }
+        }
     } else {
         ggml_backend_load_all();
     }
@@ -185,6 +208,17 @@ static int bs_run(void *engine, const float *samples, int n, const char *languag
         if (prompt && prompt[0]) fp.initial_prompt = prompt;
         fp.abort_callback = stop;
         fp.abort_callback_user_data = stop_data;
+        // Only where somebody speaks, when asked (above). whisper_full_get_token_t0/t1 give the recording's times then.
+        if (e->only_speech && vad_model[0]) {
+            fp.vad = true;
+            fp.vad_model_path = vad_model;
+            // The default 30 ms around speech cut off a "Hey," that came out of music; 200 ms kept it, 400 ms
+            // timed it as Parakeet does (17.5 s against 17.3 s) and still heard nothing in music or silence.
+            fp.vad_params.speech_pad_ms = 400;
+            // The default threshold (0.5) stays: over five minutes of a workout with music under the voices, it kept
+            // as many words as no detector did (703 to 712, within what changes from run to run), a quiet "I'm burning
+            // already" from the back included. 0.35 and 0.25 made no difference there, and none heard music or silence.
+        }
         int r = whisper_full(e->w, fp, samples, n);
         if (stop && stop(stop_data)) return 1;
         if (r != 0) return -1;
@@ -247,6 +281,10 @@ static const char *bs_engine_version(void) {
     return v ? v : "";
 }
 
+// Whisper hears only where somebody speaks (nonzero), from the next bs_run on, when the voice detector came with the
+// engine. Off when an engine opens. Parakeet ignores it.
+static void bs_set_only_speech(void *engine, int on) { ((bs_engine *)engine)->only_speech = on != 0; }
+
 // The functions, in an order that never changes for one BS_INTERFACE. `size` lets a caller tell a
 // table that grew at the end from one that didn't.
 typedef struct {
@@ -262,11 +300,15 @@ typedef struct {
                bs_abort_fn stop, void *stop_data);
     int (*n_tokens)(void *engine);
     const char *(*token_at)(void *engine, int i, int *len, int64_t *t0, int64_t *t1, int *word_start);
+    // Added after the first engines (speech-1.9.6-x64-1 and -2 end before it): the app calls it only when `size`
+    // reaches it, so neither the interface nor an older engine changes.
+    void (*set_only_speech)(void *engine, int on);
 } bs_api;
 
 static const bs_api API = {
-    BS_INTERFACE,  sizeof(bs_api), bs_engine_version, bs_load_backends, bs_open, bs_close,
-    bs_multilingual, bs_detect,    bs_run,            bs_n_tokens,      bs_token_at,
+    BS_INTERFACE,    sizeof(bs_api), bs_engine_version, bs_load_backends, bs_open,
+    bs_close,        bs_multilingual, bs_detect,       bs_run,           bs_n_tokens,
+    bs_token_at,     bs_set_only_speech,
 };
 
 // The table for interface `wanted`, or NULL when this engine doesn't have it: the app then says the

@@ -59,6 +59,11 @@ pub const SHIM: &str = "blaze-speech";
 /// Blaze it was made for. `BS_INTERFACE` in `csrc/speech_shim.c` is the same.
 pub const INTERFACE: u32 = 1;
 
+/// Silero's voice detector (MIT), which comes with the engine: with it in the engine's folder, Whisper can hear only
+/// where somebody speaks ([`Engine::set_only_speech`]) and make nothing up over music or silence. Not a speech model.
+/// `csrc/speech_shim.c` and `build.rs` have the same name.
+pub const VAD: &str = "ggml-silero-v6.2.0.bin";
+
 #[cfg(speech_ggml)]
 static API: std::sync::OnceLock<&'static ffi::Api> = std::sync::OnceLock::new();
 
@@ -282,6 +287,14 @@ mod ffi {
     // SAFETY: a table of function pointers and numbers that the engine never changes.
     unsafe impl Sync for Api {}
 
+    /// The table as it grew after the first engines (`speech-1.9.6-x64-1` and `-2` end with [`Api::token_at`]). Read
+    /// only when the engine's `size` reaches it ([`super::set_only_speech_fn`]).
+    #[repr(C)]
+    pub struct ApiOnlySpeech {
+        pub first: Api,
+        pub set_only_speech: unsafe extern "C" fn(engine: *mut c_void, on: c_int),
+    }
+
     /// Load the library at `path` (never unloaded) and find its `bs_interface`.
     #[cfg(windows)]
     pub fn interface(path: &Path) -> Option<InterfaceFn> {
@@ -328,6 +341,31 @@ mod ffi {
 fn api() -> &'static ffi::Api {
     API.get()
         .expect("an engine opens only once the speech engine is installed")
+}
+
+/// The engine's `set_only_speech`, when it's one that has it.
+#[cfg(speech_ggml)]
+fn set_only_speech_fn() -> Option<unsafe extern "C" fn(*mut std::ffi::c_void, std::ffi::c_int)> {
+    let api = API.get()?;
+    if (api.size as usize) < std::mem::size_of::<ffi::ApiOnlySpeech>() {
+        return None;
+    }
+    // SAFETY: the engine says its table is at least this long, and it's laid out as `ApiOnlySpeech`.
+    let longer = unsafe { &*(*api as *const ffi::Api).cast::<ffi::ApiOnlySpeech>() };
+    Some(longer.set_only_speech)
+}
+
+/// Whether the loaded engine can hear only where somebody speaks ([`Engine::set_only_speech`]). An engine downloaded
+/// before it could ([`INTERFACE`] 1, the first two builds) can't.
+pub fn can_skip_music() -> bool {
+    #[cfg(speech_ggml)]
+    {
+        set_only_speech_fn().is_some()
+    }
+    #[cfg(not(speech_ggml))]
+    {
+        false
+    }
 }
 
 /// One loaded model.
@@ -420,6 +458,19 @@ impl Engine {
             .map(str::trim)
             .filter(|w| !w.is_empty())
             .and_then(|w| std::ffi::CString::new(w).ok());
+    }
+
+    /// Whisper hears only where somebody speaks, from the next transcription on, so it writes nothing over music or
+    /// silence (and leaves out singing). Needs [`VAD`] in the engine's folder and an engine that has the function
+    /// ([`can_skip_music`]); otherwise nothing changes. Parakeet ignores it. Off when an engine opens.
+    pub fn set_only_speech(&mut self, on: bool) {
+        #[cfg(speech_ggml)]
+        if let Some(f) = set_only_speech_fn() {
+            // SAFETY: a live engine.
+            unsafe { f(self.raw.as_ptr(), std::ffi::c_int::from(on)) };
+        }
+        #[cfg(not(speech_ggml))]
+        let _ = on;
     }
 
     pub fn set_threads(&mut self, threads: usize) {
@@ -560,6 +611,14 @@ mod tests {
         }
     }
 
+    /// The engine looks for the voice detector by the name the build and the publish script give it.
+    #[test]
+    fn the_voice_detector_has_one_name() {
+        let shim = include_str!("../csrc/speech_shim.c");
+        assert!(shim.contains(&format!("#define BS_VAD_MODEL \"{VAD}\"")));
+        assert!(include_str!("../build.rs").contains(&format!("const VAD: &str = \"{VAD}\";")));
+    }
+
     #[test]
     fn tokens_join_into_words_with_their_space_and_times() {
         let words = words(&[
@@ -615,6 +674,7 @@ mod tests {
         assert!(installed());
         let version = engine_version().unwrap();
         assert!(version.starts_with("1.9."), "{version}");
+        assert!(can_skip_music(), "this engine has set_only_speech");
     }
 
     #[test]
@@ -676,6 +736,51 @@ mod tests {
             let (code, p) = engine.detect(piece).unwrap();
             eprintln!("detected {code} at {p:.2}");
             assert_eq!(code, "en");
+        }
+    }
+
+    /// Skip music and silence: with a Whisper model (`BLAZE_SPEECH_MODEL`), synthetic silence and chords give no words
+    /// once asked, and speech (`BLAZE_SPEECH_WAV`, if given) still does. Without it Whisper wrote "Thank you." and
+    /// "We'll see you next time." over exactly these (2026-12-27); that's printed, not asserted.
+    #[test]
+    #[ignore = "needs a Whisper model file"]
+    fn skipping_music_and_silence_hears_nothing_in_them() {
+        let model = std::env::var("BLAZE_SPEECH_MODEL").expect("BLAZE_SPEECH_MODEL");
+        let path = Path::new(&model);
+        install_beside_the_test();
+        let mut engine = Engine::open(path, Family::Whisper, true).unwrap();
+        let silence = vec![0f32; 10 * RATE as usize];
+        let chords: Vec<f32> = (0..7 * RATE as usize)
+            .map(|i| {
+                let t = i as f32 / RATE as f32;
+                let chord = [[220.0, 277.0, 330.0], [196.0, 247.0, 294.0]][(t * 2.0) as usize % 2];
+                let tone: f32 = chord
+                    .iter()
+                    .map(|f| (std::f32::consts::TAU * f * t).sin())
+                    .sum();
+                0.15 * tone
+            })
+            .collect();
+        let heard = |engine: &mut Engine, s: &[f32]| {
+            let words = engine.transcribe(s, "en", &AtomicBool::new(false)).unwrap();
+            words.iter().map(|w| w.text.as_str()).collect::<String>()
+        };
+        for (name, sound) in [("silence", &silence), ("chords", &chords)] {
+            eprintln!("{name}, everything: {:?}", heard(&mut engine, sound));
+        }
+        engine.set_only_speech(true);
+        for (name, sound) in [("silence", &silence), ("chords", &chords)] {
+            assert_eq!(heard(&mut engine, sound), "", "{name}, only speech");
+        }
+        if let Ok(wav) = std::env::var("BLAZE_SPEECH_WAV") {
+            let wav = std::fs::read(wav).unwrap();
+            let speech: Vec<f32> = wav[44..]
+                .chunks_exact(2)
+                .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+                .take(30 * RATE as usize)
+                .collect();
+            let words = heard(&mut engine, &speech);
+            assert!(words.split_whitespace().count() > 20, "{words}");
         }
     }
 

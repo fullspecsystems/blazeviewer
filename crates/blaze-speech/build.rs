@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 
 const VERSION: &str = "1.9.6";
 
+/// Silero's voice detector, which the engine finds beside itself (`blaze_speech::VAD`). In whisper.cpp's `bin`, where
+/// `scripts/setup-whisper.ps1` puts it.
+const VAD: &str = "ggml-silero-v6.2.0.bin";
+
 fn main() {
     println!("cargo:rerun-if-changed=csrc/speech_shim.c");
     println!("cargo:rerun-if-env-changed=BLAZE_WHISPER_ROOT");
@@ -101,7 +105,8 @@ fn build_shim(include: &Path, lib: &Path) -> PathBuf {
 
 /// Put whisper.cpp's DLLs beside what cargo builds: the app in `target/<profile>/`, tests in its
 /// `deps/`. Windows finds a DLL beside the program first, and ggml looks for its backends
-/// (`ggml-cpu-*.dll`, later `ggml-vulkan.dll`) there too, loading them when the engine starts.
+/// (`ggml-cpu-*.dll`, later `ggml-vulkan.dll`) there too, loading them when the engine starts. The voice detector,
+/// too, where the engine looks for it.
 fn copy_dlls(bin: &Path) {
     println!("cargo:rerun-if-changed={}", bin.display());
     let Ok(entries) = std::fs::read_dir(bin) else {
@@ -112,7 +117,10 @@ fn copy_dlls(bin: &Path) {
     let libs: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some(suffix))
+        .filter(|p| {
+            p.extension().and_then(|e| e.to_str()) == Some(suffix)
+                || p.file_name().is_some_and(|n| n == VAD)
+        })
         .collect();
     copy_dlls_from(&libs);
 }

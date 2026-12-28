@@ -79,6 +79,10 @@ pub trait SpeechEngine: Send {
     /// Names the recording is likely to have, as a sentence ("Night Ferries, by Siobhan Quigley."), so they're
     /// spelled as written. Whisper takes them as its prompt; an engine that can't use them ignores them.
     fn hint(&mut self, _names: &str) {}
+
+    /// Hear only where somebody speaks ([`Settings::whisper_only_speech`](crate::settings::Settings::whisper_only_speech)),
+    /// for what's transcribed from now on. An engine that doesn't make words up over music ignores it.
+    fn only_speech(&mut self, _on: bool) {}
 }
 
 /// Where a job gets its sound: a decoder of its own, apart from the one that plays, so it can read

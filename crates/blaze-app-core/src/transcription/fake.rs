@@ -35,6 +35,8 @@ pub struct FakeEngine {
     pub cancelled: Arc<AtomicUsize>,
     /// The names it was given.
     pub hinted: Arc<std::sync::Mutex<Option<String>>>,
+    /// What it was told about hearing only where somebody speaks, in order.
+    pub only_speech: Arc<std::sync::Mutex<Vec<bool>>>,
 }
 
 impl FakeEngine {
@@ -45,6 +47,7 @@ impl FakeEngine {
             asked: Arc::default(),
             cancelled: Arc::default(),
             hinted: Arc::default(),
+            only_speech: Arc::default(),
         }
     }
 
@@ -85,6 +88,13 @@ impl SpeechEngine for FakeEngine {
 
     fn hint(&mut self, names: &str) {
         *self.hinted.lock().unwrap_or_else(|e| e.into_inner()) = Some(names.to_string());
+    }
+
+    fn only_speech(&mut self, on: bool) {
+        self.only_speech
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(on);
     }
 
     fn languages(&self) -> Vec<String> {

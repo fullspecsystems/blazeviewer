@@ -352,7 +352,10 @@ if ($importsWhisper -and $Arch -eq "x64") {
     if (-not ($engineDlls | Where-Object Name -like "ggml-cpu-*.dll")) { throw "No ggml CPU backend in ${WhisperBin}, so transcription would find no device." }
     $shim = Join-Path $RepoRoot "target\release\blaze-speech.dll"
     if (-not (Test-Path $shim)) { throw "$shim wasn't built: blaze-speech builds it with the ``speech`` feature." }
-    $engineDlls = @($engineDlls) + (Get-Item $shim)
+    # Silero's voice detector, for Settings' "Skip music and silence" (blaze_speech::VAD); setup-whisper.ps1 put it in bin.
+    $vad = Join-Path $WhisperBin "ggml-silero-v6.2.0.bin"
+    if (-not (Test-Path $vad)) { throw "$vad is missing: without it Skip music and silence does nothing. Run scripts/setup-whisper.ps1." }
+    $engineDlls = @($engineDlls) + (Get-Item $shim) + (Get-Item $vad)
     $engineDlls | Copy-Item -Destination $Stage -Force
     Write-Host "==> staged $($engineDlls.Count) speech engine DLLs from $WhisperBin"
 }

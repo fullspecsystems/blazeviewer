@@ -198,6 +198,10 @@ In builds with transcription (task #305; not in a release yet), speech is recogn
 (`whisper.dll`, `parakeet.dll`, `ggml*.dll`) and called through a small C shim. The licence text is
 `licenses/whisper.cpp-LICENSE.txt`. Homepage: https://github.com/ggml-org/whisper.cpp
 
+**Silero VAD** 6.2.0 (© 2020-present Silero Team, MIT), as converted for whisper.cpp by ggml-org
+(`ggml-silero-v6.2.0.bin`), comes with the engine and tells Whisper where somebody speaks, so it doesn't write words
+over music or silence. The licence text is `licenses/silero-vad-LICENSE.txt`. Homepage: https://github.com/snakers4/silero-vad
+
 The models are not shipped: a person downloads one from Hugging Face when they choose it in Settings.
 **Whisper** is OpenAI's (MIT); **Parakeet TDT 0.6B v3** is NVIDIA's (CC BY 4.0), credited where it's offered.
 

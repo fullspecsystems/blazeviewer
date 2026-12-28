@@ -14,6 +14,8 @@
     3. Installs headers, import libraries and DLLs into -Prefix (default
        ~/build-deps/whisper-1.9.6-<arch>), where blaze-speech/build.rs looks (or set
        BLAZE_WHISPER_ROOT).
+    4. Downloads Silero's voice detector (ggml-silero-v6.2.0.bin, 885 KB, MIT) into its bin, checked
+       against a pinned SHA-256. The engine uses it so Whisper makes nothing up over music or silence.
 
   -Vulkan adds ggml-vulkan.dll (any GPU vendor). Building it needs the Vulkan headers, the loader's import
   library and the glslc shader compiler, which this installs from vcpkg into the same tree as the codec
@@ -98,5 +100,20 @@ if ($LASTEXITCODE -ne 0) { throw "cmake install failed" }
 
 foreach ($f in "include\whisper.h", "include\parakeet.h", "lib\whisper.lib", "lib\parakeet.lib", "bin\whisper.dll", "bin\ggml-cpu-x64.dll") {
     if (-not (Test-Path (Join-Path $Prefix $f))) { throw "$f is missing from $Prefix" }
+}
+
+# Silero's voice detector (MIT, converted by ggml-org), which goes with the engine so Whisper hears only where
+# somebody speaks (blaze_speech::VAD). Into bin, where the build copies it beside the app and the publish script
+# packs it with the engine. Pinned by its checksum.
+$vad = Join-Path $Prefix "bin\ggml-silero-v6.2.0.bin"
+$vadSha = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+if (-not (Test-Path $vad) -or (Get-FileHash -Algorithm SHA256 $vad).Hash.ToLower() -ne $vadSha) {
+    & curl.exe -sSfL --proto '=https' -o "$vad.part" "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin"
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't download the voice detector." }
+    if ((Get-FileHash -Algorithm SHA256 "$vad.part").Hash.ToLower() -ne $vadSha) {
+        Remove-Item "$vad.part"
+        throw "The voice detector downloaded isn't the one pinned ($vadSha)."
+    }
+    Move-Item -Force "$vad.part" $vad
 }
 Write-Host "==> whisper.cpp $Version installed in $Prefix" -ForegroundColor Green

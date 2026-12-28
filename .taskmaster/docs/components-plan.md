@@ -244,7 +244,15 @@ one of them removed. A full disk. Quitting in the middle.
   words with and without, run-to-run noise) and times words right, but drops sung lyrics: Sia's *Sunday* 97 words without, 4 with; Beth
   Orton 208 and 0 (thresholds down to 0.05 gave back a fifth at most and let "*Dramatic Music*" through). JD would rather keep the words,
   so the app stays on the `-2` engine, without detection. The work (shim, build, setup, publish, notices) is on Gremlin's local branch
-  `whisper-vad` (afca454c); an engine built from it was uploaded as `speech-1.9.6-x64-3`, which nothing points to. **Next (Ember):** a
-  setting, off by default, "turn on if Whisper writes words over music or silence; leave off for song lyrics": a `set_vad` function
-  appended to the shim's table (interface stays 1; the app calls it only when the table is long enough), and a `-4` engine with the
-  model (JD's yes to the upload first).
+  `whisper-vad` (afca454c); an engine built from it was uploaded as `speech-1.9.6-x64-3`, which nothing points to.
+- 2026-12-27, Ember (Windows x64): **the switch is built, and `-4` is uploaded** (JD's direct yes). Settings ▸ Playback ▸
+  Transcription Models has **Skip music and silence** once a Whisper model is there (`Settings::whisper_only_speech`, off by default;
+  JD's wording). Songs keep their lyrics even with it on (`AppCore::only_speech`: audio and `is_song` are left alone; films,
+  podcasts and audiobooks aren't; JD, on Rowan's idea). The job tells its engine at the start and again when Settings changes
+  (`Ask::OnlySpeech`, from the next piece; what was heard stays). `SpeechEngine::only_speech` → `Engine::set_only_speech` →
+  `bs_set_only_speech`, appended to `bs_api`: interface still 1, the app reads it only when `size` reaches `ApiOnlySpeech`
+  (`can_skip_music`), so `-1` and `-2` still load and the switch just does nothing there. The shim uses the VAD only when asked
+  and Silero's model is in its folder (pad 400 ms, threshold 0.5). `speech-1.9.6-x64-4`: 16 files, 16.3 MB, served files checked,
+  the download test passes and finds the switch. With Turbo, synthetic silence and chords gave " Thank you." without it and
+  nothing with it, and speech still came through (`skipping_music_and_silence_hears_nothing_in_them`, ignored: needs a model).
+  The Mac keeps the value in the file and shows nothing (its own engine).

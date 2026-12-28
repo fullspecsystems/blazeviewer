@@ -165,6 +165,8 @@ enum Ask {
         to: Duration,
         cancel: Arc<AtomicBool>,
     },
+    /// Hear only where somebody speaks, from the next piece on ([`SpeechEngine::only_speech`]).
+    OnlySpeech(bool),
 }
 
 /// What a job answers.
@@ -231,6 +233,8 @@ struct Job {
     rests_until: Option<Instant>,
     in_flight: Option<InFlight>,
     next_id: u64,
+    /// What the engine was last told about hearing only where somebody speaks.
+    only_speech: bool,
 }
 
 impl Drop for Job {
@@ -252,6 +256,7 @@ impl Job {
         languages: (Option<String>, Option<String>),
         film: Option<VideoInput>,
         fetch: bool,
+        only_speech: bool,
     ) -> Job {
         let playing = film.clone();
         let (asks, asked) = std::sync::mpsc::channel::<Ask>();
@@ -287,6 +292,9 @@ impl Job {
                 if let Some(names) = sound.names() {
                     engine.hint(&names);
                 }
+                if only_speech {
+                    engine.only_speech(true);
+                }
                 let _ = answer.send(Answer::Opened {
                     length: sound.length(),
                 });
@@ -315,6 +323,14 @@ impl Job {
             rests_until: None,
             in_flight: None,
             next_id: 0,
+            only_speech,
+        }
+    }
+
+    /// Hear only where somebody speaks, or everything, from the next piece on. What's been heard stays.
+    fn set_only_speech(&mut self, on: bool) {
+        if on != self.only_speech && self.asks.send(Ask::OnlySpeech(on)).is_ok() {
+            self.only_speech = on;
         }
     }
 
@@ -357,13 +373,20 @@ fn work(
 ) {
     let mut language = String::new();
     let mut decided = false;
-    while let Ok(Ask::Piece {
-        id,
-        from,
-        to,
-        cancel,
-    }) = asked.recv()
-    {
+    loop {
+        let (id, from, to, cancel) = match asked.recv() {
+            Ok(Ask::Piece {
+                id,
+                from,
+                to,
+                cancel,
+            }) => (id, from, to, cancel),
+            Ok(Ask::OnlySpeech(on)) => {
+                engine.only_speech(on);
+                continue;
+            }
+            Err(_) => return,
+        };
         if stop.load(Ordering::Acquire) {
             return;
         }
@@ -699,6 +722,12 @@ impl AppCore {
             && self.source.feature(item).is_none_or(|f| f.dvd.is_none())
     }
 
+    /// Whether the engine should hear only where somebody speaks in `item`: when Settings says so (Skip music and
+    /// silence), except in a song, whose lyrics would go (JD, 2026-12-27). A film's or a podcast's singing may be left out.
+    fn only_speech(&self, item: usize) -> bool {
+        self.settings.whisper_only_speech && !(self.item_is_audio(item) && self.is_song(item))
+    }
+
     /// Whether this video may be fetched from iCloud for its words: only one that plays. If nobody asked for them
     /// and they'd come by themselves, then as with a photo on screen, and not for a slideshow (the owner, 2026-12-26).
     fn may_fetch_sound(&self, item: usize) -> bool {
@@ -775,6 +804,7 @@ impl AppCore {
                 _ => {}
             }
         }
+        let only_speech = self.only_speech(key.item);
         if self.transcription.job.is_none() {
             let host = self.transcription.host.clone()?;
             let mut job = Job::start(
@@ -787,9 +817,13 @@ impl AppCore {
                 ),
                 film,
                 fetch,
+                only_speech,
             );
             job.fetched = once_more; // that's known already
             self.transcription.job = Some(job);
+        }
+        if let Some(job) = self.transcription.job.as_mut() {
+            job.set_only_speech(only_speech); // Settings changed it: from the next piece on
         }
         self.take_transcription_answers(&key);
         let job = self.transcription.job.as_mut()?;
@@ -978,6 +1012,8 @@ pub(super) mod tests {
         pub names: Mutex<Option<String>>,
         /// What its engines were told.
         pub hinted: Arc<Mutex<Option<String>>>,
+        /// What its engines were told about hearing only where somebody speaks.
+        pub only_speech: Arc<Mutex<Vec<bool>>>,
     }
 
     impl FakeHost {
@@ -1026,6 +1062,7 @@ pub(super) mod tests {
                 inputs: Mutex::default(),
                 names: Mutex::default(),
                 hinted: Arc::default(),
+                only_speech: Arc::default(),
             })
         }
 
@@ -1055,6 +1092,7 @@ pub(super) mod tests {
             e.asked = Arc::clone(&self.asked);
             e.cancelled = Arc::clone(&self.cancelled);
             e.hinted = Arc::clone(&self.hinted);
+            e.only_speech = Arc::clone(&self.only_speech);
             Ok(Box::new(e))
         }
 
@@ -1348,6 +1386,82 @@ pub(super) mod tests {
             host.hinted.lock().unwrap().as_deref(),
             Some("Night Ferries, by Siobhan Quigley.")
         );
+    }
+
+    /// Skip music and silence: the engine is told when the job starts, and told again when Settings changes, from the
+    /// next piece on. What it has heard stays.
+    #[test]
+    fn skip_music_and_silence_reaches_the_engine_and_follows_settings() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        spoken(&mut core); // a podcast, not a song
+        core.settings.whisper_only_speech = true;
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+        assert_eq!(*host.only_speech.lock().unwrap(), [true]);
+        core.settings.whisper_only_speech = false;
+        let told = |_: &AppCore| host.only_speech.lock().unwrap().len() == 2;
+        assert!(until(&mut core, told), "{:?}", host.only_speech);
+        assert_eq!(*host.only_speech.lock().unwrap(), [true, false]);
+        assert!(!covered(&core).is_empty(), "what was heard stays");
+    }
+
+    /// A recording that's spoken, as Details finds it.
+    fn spoken(core: &mut AppCore) {
+        let track = crate::track_details::Track {
+            spoken: true,
+            ..Default::default()
+        };
+        let details = crate::app_core::ItemDetails {
+            track: Some(track),
+            ..Default::default()
+        };
+        core.exif_cache.insert(0, details);
+    }
+
+    /// Songs keep their lyrics with it on: a song's engine is never told.
+    #[test]
+    fn a_song_keeps_its_lyrics_when_music_and_silence_are_skipped() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.settings.whisper_only_speech = true;
+        core.want_transcription(true);
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+        assert!(host.only_speech.lock().unwrap().is_empty());
+    }
+
+    /// A film and an audiobook hear only where somebody speaks; a song doesn't. Off unless chosen.
+    #[test]
+    fn only_songs_are_left_alone() {
+        let _on = crate::audio::force(true);
+        let dir = std::env::temp_dir().join(format!("blaze-only-speech-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<PathBuf> = ["song.flac", "film.mp4", "book.m4b"]
+            .iter()
+            .map(|n| dir.join(n))
+            .collect();
+        for f in &files {
+            std::fs::write(f, b"").unwrap();
+        }
+        let mut core = crate::app_core_impl::test_support::test_core();
+        core.source = Arc::new(blaze_source::FsSource::new(files));
+        let at = |core: &AppCore, name: &str| {
+            (0..core.source.len())
+                .find(|&i| core.source.name(i).ends_with(name))
+                .unwrap()
+        };
+        let (song, film, book) = (
+            at(&core, "song.flac"),
+            at(&core, "film.mp4"),
+            at(&core, "book.m4b"),
+        );
+        assert!(core.item_is_audio(song) && core.item_is_audio(book));
+        assert!(!core.only_speech(film), "off unless chosen");
+        core.settings.whisper_only_speech = true;
+        assert!(!core.only_speech(song), "a song");
+        assert!(core.only_speech(film), "a film");
+        assert!(core.only_speech(book), "an audiobook");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -281,6 +281,10 @@ pub struct Settings {
     /// Automatic transcription (task #305): a film or recording is transcribed while it plays without
     /// being asked each time. Off unless chosen; it needs a model (an engine from the host).
     pub automatic_transcription: bool,
+    /// Skip music and silence (task #305): Whisper first listens for voices, so it doesn't write words where nobody
+    /// speaks. Off unless chosen, since it leaves out singing; songs keep their lyrics either way. Whisper only: Parakeet
+    /// doesn't make words up. Windows and Linux (the Mac's own engine has nothing to set); the Mac keeps it in the file.
+    pub whisper_only_speech: bool,
     /// The speech model last chosen (task #305), by the name the host knows it by, so a restart keeps it.
     /// `None`, or a model that's gone: the host's first. Kept by the core: a Settings window's copy never
     /// overwrites it ([`AppCore::apply_settings`](crate::app_core_impl::AppCore::apply_settings)). A preference,
@@ -511,6 +515,7 @@ impl Default for Settings {
             show_audio: true,
             play_folder: false,
             automatic_transcription: false,
+            whisper_only_speech: false,
             speech_model: None,
             tell_speakers_apart: false,
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze

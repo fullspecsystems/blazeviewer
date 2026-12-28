@@ -13,7 +13,8 @@
     the graphics-card part with a model that uses it (components-plan.md).
 
     1. Copies the DLLs to dist\speech-engine\<arch>, and signs them (Azure Trusted Signing, the release's
-       account; credentials from .env.release or az login). Unsigned files are refused by the app.
+       account; credentials from .env.release or az login). Unsigned files are refused by the app. Silero's
+       voice detector (blaze_speech::VAD) goes with them, unsigned: it's no code, and its checksum is checked.
     2. Packs each with `gzip -9n` (no name or date, so the same file packs the same every time).
     3. Writes crates\blaze-app\src\speech_parts_<arch>.rs: every file's path, size and SHA-256, plain and
        packed. Nobody types a checksum. Beside it, speech_parts_<arch>.json: the same two parts as entries
@@ -159,6 +160,12 @@ foreach ($need in "whisper.dll", "parakeet.dll", "ggml.dll", "ggml-base.dll", $G
     if (-not ($dlls | Where-Object Name -eq $need)) { throw "$need not found in $Bin. Run scripts/setup-whisper.ps1 -Vulkan." }
 }
 if (-not ($dlls | Where-Object Name -like "ggml-cpu-*.dll")) { throw "No ggml CPU backend in $Bin." }
+# Silero's voice detector, which the engine looks for beside itself (blaze_speech::VAD): without it Whisper makes up
+# words over music and silence. Not code, so not signed: the app checks it by its SHA-256 like every engine file.
+$rustLib = Get-Content -Raw (Join-Path $RepoRoot "crates\blaze-speech\src\lib.rs")
+if ($rustLib -notmatch 'pub const VAD: &str = "([^"]+)";') { throw "No VAD in crates\blaze-speech\src\lib.rs." }
+$vadFile = Join-Path $Bin $Matches[1]
+if (-not (Test-Path $vadFile)) { throw "$vadFile is missing. Run scripts/setup-whisper.ps1 -Vulkan, which downloads it." }
 
 # Our side of the interface, built against this same whisper.cpp. /Brepro makes it the same bytes every time.
 . (Join-Path $PSScriptRoot "vs-dev-env.ps1")
@@ -178,6 +185,7 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force $Stage | Out-Null
 $dlls | Copy-Item -Destination $Stage
 Copy-Item $shimFile $Stage
+Copy-Item $vadFile $Stage
 
 if (Test-Path .env.release) {
     foreach ($line in Get-Content .env.release) {
@@ -203,7 +211,8 @@ if ($LASTEXITCODE -ne 0) { throw "A signed DLL doesn't verify." }
 # ── 2. Pack.
 $gzip = (Get-Command gzip -ErrorAction SilentlyContinue).Source
 if (-not $gzip) { $gzip = "C:\Program Files\Git\usr\bin\gzip.exe" }
-foreach ($f in $files) { & $gzip -9 -n -k -f $f; if ($LASTEXITCODE -ne 0) { throw "gzip failed on $f" } }
+$staged = Get-ChildItem $Stage -File | Where-Object Extension -ne ".gz"
+foreach ($f in $staged.FullName) { & $gzip -9 -n -k -f $f; if ($LASTEXITCODE -ne 0) { throw "gzip failed on $f" } }
 
 # ── 3. The table.
 function Write-Set([string]$Name, [string]$Id, [string]$Needs, $Picked) {
@@ -236,7 +245,7 @@ $($rows -join "`n")
 };
 "@
 }
-$signed = Get-ChildItem $Stage -Filter *.dll
+$signed = Get-ChildItem $Stage -File | Where-Object Extension -ne ".gz" # the DLLs, signed, and the voice detector
 $engine = Write-Set "ENGINE" "speech-engine" "&[]" ($signed | Where-Object Name -ne $Gpu)
 $card = Write-Set "GPU" "speech-gpu" '&["speech-engine"]' ($signed | Where-Object Name -eq $Gpu)
 @"

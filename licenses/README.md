@@ -59,6 +59,7 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 | `minimp3-LICENSE.txt` | minimp3, in libopenmpt (MP3 samples) | CC0 |
 | `stb_vorbis-LICENSE.txt` | stb_vorbis, in libopenmpt (Ogg Vorbis samples) | MIT (or public domain; MIT chosen) |
 | `whisper.cpp-LICENSE.txt` | whisper.cpp 1.9.6 with ggml (transcription on Windows and Linux; only in builds with it) | MIT |
+| `silero-vad-LICENSE.txt` | Silero VAD 6.2.0, the voice detector downloaded with the speech engine (as ggml-org converted it) | MIT |
 
 ## Provenance
 

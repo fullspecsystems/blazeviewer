@@ -37,6 +37,8 @@ pub struct ModelRow {
     pub size: u64,
     /// It needs a graphics card to keep up with playback.
     pub gpu: bool,
+    /// It's a Whisper model, which can be told to skip music and silence ([Settings::whisper_only_speech](crate::settings::Settings::whisper_only_speech)).
+    pub whisper: bool,
     pub state: ModelState,
 }
 
@@ -136,6 +138,7 @@ impl AppCore {
                     credit: m.credit,
                     size: m.size(),
                     gpu: m.gpu,
+                    whisper: m.component.id.starts_with("whisper"),
                     state,
                 }
             })

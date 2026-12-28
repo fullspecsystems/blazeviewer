@@ -190,6 +190,7 @@ struct SettingsDraft {
     /// Settings ▸ Playback ▸ Subtitles ▸ "Automatic transcription" (task #305). Turning it on turns subtitles on too
     /// (the core's settings path).
     automatic_transcription: bool,
+    whisper_only_speech: bool,
     /// The drop shadow, held **apart** from `subtitle.shadow` (which is an `Option`).
     ///
     /// Toggling the shadow off must not throw away the blur/offset/colour you just tuned —
@@ -290,6 +291,7 @@ impl SettingsDraft {
             subtitle: s.subtitle_style.clone(),
             forced_subtitles: s.forced_subtitles,
             automatic_transcription: s.automatic_transcription,
+            whisper_only_speech: s.whisper_only_speech,
             shadow_on: s.subtitle_style.shadow.is_some(),
             // With no shadow saved, offer the owner-tuned "on" preset — a shadow that
             // switches on invisible reads as a broken toggle.
@@ -390,6 +392,7 @@ impl SettingsDraft {
         s.subtitle_style = self.subtitle.clone();
         s.forced_subtitles = self.forced_subtitles;
         s.automatic_transcription = self.automatic_transcription;
+        s.whisper_only_speech = self.whisper_only_speech;
         // The toggle owns the `Option`; the params ride along in the draft either way.
         s.subtitle_style.shadow = self.shadow_on.then_some(self.shadow);
         s.clamp();
@@ -3333,6 +3336,7 @@ fn sample_speech_rows(wanted: bool) -> Vec<blaze_app_core::app_core_impl::model_
             credit: m.credit,
             size: m.size(),
             gpu: m.gpu,
+            whisper: m.component.id.starts_with("whisper"),
             state,
         })
         .collect()
@@ -3355,7 +3359,12 @@ pub enum SpeechAction {
 
 /// Settings ▸ Playback ▸ Transcription Models (task #305), as in the mockup JD approved on 2026-12-26: each model
 /// with what it's good at and its size, and Download, Cancel, Use or Remove; a download's progress under it.
-fn speech_models_card(ui: &mut egui::Ui, p: &pbui::Palette, speech: Speech) {
+fn speech_models_card(
+    ui: &mut egui::Ui,
+    p: &pbui::Palette,
+    speech: Speech,
+    only_speech: &mut bool,
+) {
     use blaze_app_core::app_core_impl::model_list::ModelState;
     let mb = |bytes: u64| format!("{} MB", (bytes as f64 / 1e6).round() as u64);
     pbui::group_card(ui, p, Some("Transcription Models"), |ui| {
@@ -3393,6 +3402,19 @@ fn speech_models_card(ui: &mut egui::Ui, p: &pbui::Palette, speech: Speech) {
             if let ModelState::Fetching(done) = row.state {
                 pbui::progress_bar(ui, p, done as f32);
             }
+        }
+        // Whisper's own setting, once a Whisper model is here (Parakeet makes nothing up; JD's wording, 2026-12-27).
+        let whisper_here = (speech.rows.iter())
+            .any(|r| r.whisper && matches!(r.state, ModelState::Here | ModelState::InUse));
+        if whisper_here {
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                "Skip music and silence",
+                Some("Stops Whisper from writing words where nobody speaks. Songs keep their lyrics; singing in videos and podcasts may be left out."),
+                |ui| pbui::toggle(ui, p, only_speech),
+            );
         }
     });
     ui.add_space(pbui::SPACE_2);
@@ -3510,7 +3532,7 @@ fn video_tab(
     });
     ui.add_space(pbui::SECTION_GAP);
     if !speech.rows.is_empty() {
-        speech_models_card(ui, p, speech);
+        speech_models_card(ui, p, speech, &mut d.whisper_only_speech);
         ui.add_space(pbui::SECTION_GAP);
     }
 

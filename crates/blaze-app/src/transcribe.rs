@@ -302,6 +302,11 @@ impl SpeechEngine for GgmlEngine {
         self.engine.set_prompt(Some(names));
     }
 
+    fn only_speech(&mut self, on: bool) {
+        // Whisper only: Parakeet doesn't make words up over music, and ignores it.
+        self.engine.set_only_speech(on);
+    }
+
     fn detect(&mut self, sound: &[f32]) -> Option<(String, f32)> {
         self.engine
             .multilingual()
@@ -347,11 +352,18 @@ mod tests {
     #[test]
     fn the_downloaded_engine_has_the_library_the_app_loads() {
         let shim = format!("{}.dll", blaze_speech::SHIM);
-        assert!(crate::speech_parts::ENGINE
-            .set
-            .files
-            .iter()
-            .any(|f| f.path == shim));
+        let has = |name: &str| {
+            crate::speech_parts::ENGINE
+                .set
+                .files
+                .iter()
+                .any(|f| f.path == name)
+        };
+        assert!(has(&shim));
+        assert!(
+            has(blaze_speech::VAD),
+            "and the voice detector Skip music and silence needs"
+        );
     }
 
     /// The entries the publish script writes for the signed list (`speech_parts_x64.json`) say what the compiled-in
@@ -434,6 +446,10 @@ mod tests {
         assert!(gpu.exists(), "the graphics-card part passed too");
         install().unwrap();
         assert!(blaze_speech::installed());
+        assert!(
+            blaze_speech::can_skip_music(),
+            "the published engine has Skip music and silence"
+        );
         drop(c);
         let _ = std::fs::remove_dir_all(&home);
     }
