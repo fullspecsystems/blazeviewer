@@ -4931,6 +4931,7 @@ impl ApplicationHandler for App {
             darkmode::init_app();
             if let Some(hwnd) = hwnd_of(&window) {
                 darkmode::allow_for_window(hwnd);
+                darkmode::keep_menu_bar_line(hwnd);
             }
             self.ensure_menu();
             if self.core.windowed {

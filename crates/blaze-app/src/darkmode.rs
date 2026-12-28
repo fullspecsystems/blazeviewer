@@ -98,3 +98,108 @@ pub fn flush_menu_themes() {
         unsafe { flush() };
     }
 }
+
+/// Keep the row under the menu bar the bar's own color (task #348).
+///
+/// Between the menu bar and the client area lies one row that nothing paints: the "annoying
+/// line" muda paints over in dark mode (after Notepad++). In light mode it was left alone, and
+/// after a move and a resize at once (seen at 175%) it kept stale pixels, a slice through the
+/// menu's labels that looked like a ghost of them, until the window was minimized. This
+/// subclass paints it after every non-client paint with the color the bar has at its right end,
+/// past the items: light in light mode, and the same dark muda used in dark mode. The bar's own
+/// last row goes with it, which at 175% showed as a light line under the dark bar.
+pub fn keep_menu_bar_line(hwnd: isize) {
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    // SAFETY: `hwnd` is the live main window, on its own thread; the subclass holds no data.
+    unsafe {
+        let _ = SetWindowSubclass(
+            HWND(hwnd as *mut core::ffi::c_void),
+            Some(menu_line_proc),
+            MENU_LINE_SUBCLASS,
+            0,
+        );
+    }
+}
+
+/// This subclass's id (any constant unique to it).
+const MENU_LINE_SUBCLASS: usize = 0x5042_4d4c; // "PBML"
+
+unsafe extern "system" fn menu_line_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    use windows::Win32::UI::WindowsAndMessaging::{WM_NCACTIVATE, WM_NCPAINT};
+    // SAFETY: the documented way to pass a message on from a subclass procedure.
+    let res = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if msg == WM_NCPAINT || msg == WM_NCACTIVATE {
+        // SAFETY: plain queries and a fill on this window's own DC, on its thread.
+        unsafe { paint_menu_bar_line(hwnd) };
+    }
+    res
+}
+
+unsafe fn paint_menu_bar_line(hwnd: HWND) {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        ClientToScreen, CreateSolidBrush, DeleteObject, FillRect, GetPixel, GetWindowDC, ReleaseDC,
+        CLR_INVALID,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetMenuBarInfo, GetWindowRect, MENUBARINFO, OBJID_MENU,
+    };
+    let mut bar = MENUBARINFO {
+        cbSize: std::mem::size_of::<MENUBARINFO>() as u32,
+        ..Default::default()
+    };
+    // No menu bar (full screen hides it): nothing to keep.
+    if unsafe { GetMenuBarInfo(hwnd, OBJID_MENU, 0, &mut bar) }.is_err()
+        || bar.rcBar.bottom <= bar.rcBar.top
+    {
+        return;
+    }
+    let mut window = RECT::default();
+    let mut client = RECT::default();
+    let mut origin = POINT::default();
+    if unsafe { GetWindowRect(hwnd, &mut window) }.is_err()
+        || unsafe { GetClientRect(hwnd, &mut client) }.is_err()
+        || !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool()
+    {
+        return;
+    }
+    // From the bar's last row (at 175% a light line in dark mode too) down to the client
+    // area, across its width, in window coordinates.
+    let bottom = origin.y - window.top;
+    let top = (bar.rcBar.bottom - window.top - 1).min(bottom - 1);
+    if bottom - top > 3 {
+        return; // not the thin edge this is about
+    }
+    let row = RECT {
+        left: origin.x - window.left,
+        top,
+        right: origin.x - window.left + client.right,
+        bottom,
+    };
+    let hdc = unsafe { GetWindowDC(Some(hwnd)) };
+    if hdc.is_invalid() {
+        return;
+    }
+    // The bar's background at its right end, past the last item.
+    let color = unsafe {
+        GetPixel(
+            hdc,
+            bar.rcBar.right - window.left - 3,
+            bar.rcBar.bottom - window.top - 2,
+        )
+    };
+    if color.0 != CLR_INVALID {
+        let brush = unsafe { CreateSolidBrush(color) };
+        unsafe { FillRect(hdc, &row, brush) };
+        let _ = unsafe { DeleteObject(brush.into()) };
+    }
+    unsafe { ReleaseDC(Some(hwnd), hdc) };
+}
