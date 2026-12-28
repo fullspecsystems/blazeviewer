@@ -212,6 +212,10 @@ fn export_named_inner(
         let img = drawn(bytes, drawn_at, |r| crate::SvgDecoder.decode(r))?;
         return Ok(from_decoded(img, "resvg"));
     }
+    if ext == "lbx" {
+        let img = drawn(bytes, drawn_at, crate::label::decode)?;
+        return Ok(from_decoded(img, "lbx-render"));
+    }
     if let Some(format) = crate::dxf::Format::of(&ext) {
         let img = drawn(bytes, drawn_at, |r| crate::dxf::decode(r, format))?;
         let backend = match format {

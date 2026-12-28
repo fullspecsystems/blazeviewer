@@ -85,6 +85,11 @@ with any pre-release suffix carried only by the tag.
 - **Hide archives while browsing, on the Mac too.** View > Show > Archives takes ZIP, 7z and other
   archives out of the folders you browse, or brings them back. Opening an archive yourself always
   works.
+- **Brother P-touch labels** (`.lbx`) show as they print: text, pictures, barcodes, QR codes, tables and shapes, in the
+  tape's colors and sharp at any zoom. Details has the label's size on tape and lists what can't be drawn. A date that's
+  set at printing shows today. Where P-touch Editor is installed, on Mac or Windows, Blaze uses its fonts, borders and
+  clip art. Elsewhere it uses similar fonts and leaves fancy borders and clip art out. On the Mac, Quick Look shows
+  labels, too.
 
 ### Changed
 

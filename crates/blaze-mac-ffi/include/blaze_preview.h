@@ -4,7 +4,7 @@
 // Ownership: on BLAZE_PREVIEW_OK, *out owns a BlazePreview that must be freed exactly once with
 // blaze_preview_free. Every other result leaves *out NULL. Pixels are premultiplied sRGB RGBA8
 // (kCGImageAlphaPremultipliedLast), width * height * 4 bytes, valid until the preview is freed.
-// Formats 1-7 are drawn from the whole file's bytes (blaze_preview_render); 8-10 from a path
+// Formats 1-7 and 11 are drawn from the whole file's bytes (blaze_preview_render); 8-10 from a path
 // (blaze_preview_render_file), because only part of the file is ever read.
 #ifndef BLAZE_PREVIEW_H
 #define BLAZE_PREVIEW_H
@@ -30,6 +30,7 @@ enum {
     BLAZE_PREVIEW_FORMAT_CBZ = 8,       // by path: the first page
     BLAZE_PREVIEW_FORMAT_CBR = 9,       // by path: the first page
     BLAZE_PREVIEW_FORMAT_VIDEO = 10,    // by path: a poster frame
+    BLAZE_PREVIEW_FORMAT_LABEL = 11,    // a Brother P-touch label (.lbx)
 };
 
 enum {

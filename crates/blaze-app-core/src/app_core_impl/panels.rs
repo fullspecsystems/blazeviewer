@@ -704,7 +704,10 @@ impl AppCore {
             // that matters, and it rides `PhotoMeta` from `ItemSource::size_hint`
             // (resolved on the scan worker) precisely because this runs on the frame
             // path and may never touch the disk.
-            if let Some(model) = &meta.model {
+            let label = meta.model.as_ref().and_then(|m| m.label.as_ref());
+            if let Some(label) = label {
+                parts.push(crate::meta::label_size(label, true));
+            } else if let Some(model) = &meta.model {
                 parts.push(model.geometry.as_ref().map_or_else(
                     || "Embedded preview".to_string(),
                     |g| meta.model_dimensions(g, true),

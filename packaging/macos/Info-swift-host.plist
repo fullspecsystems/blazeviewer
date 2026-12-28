@@ -292,6 +292,21 @@
 				<string>com.autodesk.dwg</string>
 			</array>
 		</dict>
+		<!-- Brother P-touch labels. Alternate rank: P-touch Editor owns .lbx. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>P-touch Label</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.brother.document.lbx</string>
+			</array>
+		</dict>
 		<!-- OpenSCAD designs (task #171), built by the user's OpenSCAD. Alternate rank: OpenSCAD
 		     owns .scad. Claimed by extension, as OpenSCAD itself does: it declares no UTI, so
 		     .scad is a dynamic type, and an imported one would retype .scad for every app.
@@ -847,6 +862,24 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>image/vnd.dwg</string>
+				</array>
+			</dict>
+		</dict>
+		<!-- What P-touch Editor exports. This covers a Mac without it. -->
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.brother.document.lbx</string>
+			<key>UTTypeDescription</key>
+			<string>P-touch Label</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>lbx</string>
 				</array>
 			</dict>
 		</dict>

@@ -19,16 +19,17 @@ pub const MAX_REGION_PIXELS: u64 = 32 * 1024 * 1024;
 pub fn is_vector_extension(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "svg" | "svgz" | "dxf" | "dwg" | "pdf"
+        "svg" | "svgz" | "dxf" | "dwg" | "pdf" | "lbx"
     )
 }
 
-/// A parsed SVG or CAD drawing (DXF or DWG), ready to draw any region at any size.
+/// A parsed SVG, label or CAD drawing (DXF or DWG), ready to draw any region at any size.
 pub struct VectorPicture(Kind);
 
 enum Kind {
     Pdf(crate::pdf::Document, u32),
-    Svg(resvg::usvg::Tree),
+    /// An SVG, or a label laid out as one, and its codec name.
+    Svg(resvg::usvg::Tree, &'static str),
     Dxf(crate::dxf::Picture, crate::dxf::Format),
 }
 
@@ -49,7 +50,8 @@ impl VectorPicture {
                 "pdf" => crate::pdf::Document::open(std::sync::Arc::new(bytes.to_vec()), None)
                     .map(|d| Kind::Pdf(d, 0))
                     .map_err(DecodeError::from),
-                "svg" | "svgz" => crate::svg::parse(bytes).map(Kind::Svg),
+                "svg" | "svgz" => crate::svg::parse(bytes).map(|t| Kind::Svg(t, "SVG")),
+                "lbx" => crate::label::open(bytes).map(|(t, _)| Kind::Svg(t, crate::label::CODEC)),
                 ext => match crate::dxf::Format::of(ext) {
                     Some(format) => crate::dxf::open(bytes, format).map(|p| Kind::Dxf(p, format)),
                     None => Err(DecodeError::Unsupported),
@@ -83,7 +85,7 @@ impl VectorPicture {
         crate::catch_panics(|| {
             let (rgba, codec) = match &self.0 {
                 Kind::Pdf(doc, index) => return doc.region(*index, uv, out),
-                Kind::Svg(tree) => (crate::svg::draw(tree, base, uv, out)?, "SVG"),
+                Kind::Svg(tree, codec) => (crate::svg::draw(tree, base, uv, out)?, *codec),
                 Kind::Dxf(p, format) => (
                     p.render_region(base, uv, out)
                         .map_err(|e| DecodeError::Corrupt(e.into()))?,

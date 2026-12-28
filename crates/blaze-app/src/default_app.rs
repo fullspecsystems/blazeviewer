@@ -92,7 +92,7 @@ mod win {
     /// path (like a media player) instead of one process per file — which the single-instance
     /// election then reuses. Images and videos get it; archives do not (a multi-select of
     /// `.zip`s has no meaningful playlist and would decode zip bytes as images).
-    fn progids() -> [(&'static [&'static str], String, String, bool); 7] {
+    fn progids() -> [(&'static [&'static str], String, String, bool); 8] {
         [
             (
                 IMAGE_EXTS,
@@ -134,6 +134,12 @@ mod win {
                 DRAWING_EXTS,
                 format!("{APP_IDENT}.Drawing"),
                 format!("{APP_NAME} CAD Drawing"),
+                true,
+            ),
+            (
+                LABEL_EXTS,
+                format!("{APP_IDENT}.Label"),
+                format!("{APP_NAME} P-touch Label"),
                 true,
             ),
         ]
@@ -192,6 +198,8 @@ mod win {
     /// 2D CAD drawings (task #169) → the `<APP_IDENT>.Drawing` ProgId. Open-With candidacy
     /// only, never the default, as for models: a CAD tool owns `.dxf` and `.dwg`.
     const DRAWING_EXTS: &[&str] = &[".dxf", ".dwg"];
+    /// Brother P-touch labels → the `<APP_IDENT>.Label` ProgId. Open-With candidacy only: P-touch Editor owns `.lbx`.
+    const LABEL_EXTS: &[&str] = &[".lbx"];
 
     /// An owned `HKEY` that always closes (registry handles leak silently otherwise).
     struct Key(HKEY);

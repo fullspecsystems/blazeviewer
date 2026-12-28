@@ -26,6 +26,7 @@ final class PreviewKindTests: XCTestCase {
         XCTAssertEqual(PreviewKind(typeIdentifier: "org.webmproject.webm"), .video)
         XCTAssertEqual(PreviewKind(typeIdentifier: "public.avi"), .video)
         XCTAssertEqual(PreviewKind(typeIdentifier: "dyn.ah62d4rv4ge81g25bqu"), .scadSource)
+        XCTAssertEqual(PreviewKind(typeIdentifier: "com.brother.document.lbx"), .bytes(11))
     }
 
     func testTheDynamicTypesAreTheOnesThisMacDerives() throws {

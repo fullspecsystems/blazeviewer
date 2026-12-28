@@ -948,6 +948,7 @@ dependencies = [
  "imagepipe",
  "jxl-oxide",
  "kamadak-exif",
+ "lbx-render",
  "libc",
  "lopdf",
  "miniz_oxide",
@@ -3906,6 +3907,22 @@ name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
+
+[[package]]
+name = "lbx-render"
+version = "0.12.0"
+source = "git+https://github.com/jdlien/lbx-render?tag=v0.12.0#7a1416e0475724c17dbc9f3ddab4847b4a678abf"
+dependencies = [
+ "base64",
+ "flate2",
+ "fontdb",
+ "harfrust",
+ "image 0.25.10",
+ "qrcode",
+ "roxmltree 0.21.1",
+ "skrifa 0.40.0",
+ "zip 9.8.2",
+]
 
 [[package]]
 name = "lebe"

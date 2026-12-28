@@ -28,6 +28,7 @@ fn format_of(path: &Path) -> Option<PreviewFormat> {
         "qoi" => PreviewFormat::Qoi,
         "pnm" | "pam" => PreviewFormat::Pnm,
         "ff" => PreviewFormat::Farbfeld,
+        "lbx" => PreviewFormat::Label,
         "cbz" => PreviewFormat::ComicZip,
         "cbr" => PreviewFormat::ComicRar,
         "mkv" | "webm" | "avi" | "wmv" | "asf" => PreviewFormat::Video,

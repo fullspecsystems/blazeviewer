@@ -69,6 +69,28 @@ impl PhotoMeta {
     }
 }
 
+/// A label's size on tape. Its pixels say nothing, since it's drawn at any size.
+pub(crate) fn label_size(label: &blaze_decode::LabelInfo, compact: bool) -> String {
+    let tenths = |mm: f64| model_number((mm * 10.0).round() / 10.0);
+    let sep = if compact { "×" } else { " × " };
+    format!(
+        "{}{sep}{} mm",
+        tenths(label.width_mm),
+        tenths(label.height_mm)
+    )
+}
+
+/// A list for one row of Details. A file can name thousands of fonts.
+pub(crate) fn short_list(all: &[String]) -> String {
+    const MOST: usize = 6;
+    let shown = all.iter().take(MOST).map(String::as_str);
+    let shown = shown.collect::<Vec<_>>().join(", ");
+    match all.len().checked_sub(MOST) {
+        None | Some(0) => shown,
+        Some(more) => format!("{shown} and {more} more"),
+    }
+}
+
 /// A byte count as a person reads it: `271 MB`, `4.2 GB`, `812 KB`.
 ///
 /// For the **info line**, where an archive door shows its size in place of the

@@ -7682,8 +7682,9 @@ mod tests {
             "logo.svgz",
             "flat.DXF",
             "plan.dwg",
+            "tape.lbx",
         ]);
-        for i in 0..6 {
+        for i in 0..7 {
             assert!(!core.full_res_eligible(i), "item {i}");
         }
     }

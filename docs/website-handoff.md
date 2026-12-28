@@ -6,6 +6,19 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Brother P-touch labels (all platforms)**
+
+- `.lbx` files open like any picture: in folders, archives and Quick Look (Mac), with sharp zoom, Copy and Export.
+- Drawn everywhere: text, pictures, QR codes, the common barcodes (Code 128, Code 39, Codabar, ITF, EAN, UPC, ISBN), Data Matrix, tables, shapes, plain
+  borders.
+- Drawn where P-touch Editor is installed (Mac, or version 6 on Windows): its fancy borders, clip art and symbols, and its own fonts.
+- A date that P-touch Editor sets when it prints shows today, and Details says so in a row called "Date". A fixed date stays as it is.
+- Also PDF417, POSTNET, Intelligent Mail and text along a circle or an ellipse.
+- Not yet: GS1 DataBar, MaxiCode, MicroPDF417, QR model 1, and text along other curves. Details says which of them a label has, in a row
+  called "Not drawn".
+- Open With lists Blaze. P-touch Editor stays the default.
+- Guides: Formats, Quick Look. Pictures only of labels made for them.
+
 **Unreleased · Rowan · Zooming into the waveform (all platforms)**
 
 - **In:** the wheel over the waveform (up is closer), a pinch, a swipe up with two fingers, or the **+** and **-** that come with the

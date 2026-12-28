@@ -404,6 +404,16 @@ Most UI icons in `crates/blaze-hud/icons` and `crates/blaze-ui/icons` are from
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each file names its source, and
 files that Blaze Viewer modified say so. The remaining icons there were drawn for Blaze Viewer.
 
+## Nimbus Sans (labels) — OFL-1.1
+
+Where P-touch Editor's Helsinki isn't installed, labels are drawn in Nimbus Sans and Nimbus Sans Narrow, which are built into
+Blaze through `lbx-render`. Copyright (c) 2014, 2015 by (URW)++ Design & Development, used under the SIL Open Font License 1.1.
+These are changed versions, with fewer characters, other widths for digits and symbols, and no kerning. The licence is in
+`licenses/nimbus-sans-OFL.txt`.
+
+Brother and P-touch are trademarks of Brother Industries, Ltd. Blaze Viewer isn't affiliated with Brother, and has none of
+its fonts, borders or clip art in it.
+
 ## GeoNames (names of places)
 
 The names and time zones for where a photo was taken come from [GeoNames](https://www.geonames.org), used under

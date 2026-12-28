@@ -172,8 +172,10 @@ pub mod png_text;
 pub mod poster_walk;
 // 2D CAD drawings (task #169): DXF read and drawn to a still, like an SVG.
 mod dxf;
+mod label;
 // Vector pictures (SVG, DXF) kept parsed so a zoomed view redraws sharp (task #169.5).
 mod vector;
+pub use label::{is_label, LabelInfo};
 pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through blaze-mesh.
 mod model;
@@ -911,6 +913,10 @@ fn decode_named_bytes_inner(
     if matches!(ext.as_str(), "svg" | "svgz") {
         return SvgDecoder.decode(&req);
     }
+    // Brother P-touch labels: a ZIP like many others, so by name.
+    if ext == "lbx" {
+        return label::decode(&req);
+    }
     // DXF is text (or AutoCAD's binary variant) with no magic number worth sniffing on every
     // file, so it routes by name; the decoder then checks it opens with a section. DWG routes
     // with it: read into DXF, then drawn by the same code.
@@ -1030,7 +1036,9 @@ pub fn is_supported_extension(ext: &str) -> bool {
         // scripts share the extension.
         "stl", "obj", "3mf", "step", "stp",
         // 2D CAD drawings, drawn to a still (task #169).
-        "dxf", "dwg",
+        "dxf", "dwg", //
+        // Brother P-touch labels.
+        "lbx",
     ];
     if e == "pdf" {
         return pdf::AVAILABLE;

@@ -24,6 +24,8 @@ pub struct ModelInfo {
     /// Absent when we could only display the embedded 3MF preview.
     pub geometry: Option<ModelGeometry>,
     pub metadata: Vec<(String, String)>,
+    /// Set for a label, which has none of the rest but `source_bytes`.
+    pub label: Option<crate::LabelInfo>,
 }
 
 #[derive(Debug)]
@@ -174,6 +176,7 @@ pub(crate) fn render_still(
             skipped: model.facts.skipped_triangles,
         }),
         metadata: model.facts.metadata,
+        label: None,
     }));
     Ok(image)
 }
@@ -240,6 +243,7 @@ fn decode_thumbnail(
         source_bytes: req.bytes.len() as u64,
         geometry: None,
         metadata,
+        label: None,
     }));
     img.codec = codec;
     Ok(img)

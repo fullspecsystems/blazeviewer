@@ -34,32 +34,40 @@ impl ImageDecoder for SvgDecoder {
     }
 
     fn decode(&self, req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
-        let tree = parse(req.bytes)?;
-        let size = tree.size();
-        let (sw, sh) = (size.width(), size.height());
-        if sw <= 0.0 || sh <= 0.0 {
-            return Err(DecodeError::Corrupt("svg has zero size".into()));
-        }
-
-        // Rasterize at the display size (vector upscales crisply); natural size
-        // when no fit box is given. A drawing may say it is a kilometre wide.
-        let scale = match req.fit {
-            Some(f) => (f.max_width as f32 / sw).min(f.max_height as f32 / sh),
-            None => (MAX_NATURAL_PIXELS / (f64::from(sw) * f64::from(sh))).sqrt() as f32,
-        }
-        .min(if req.fit.is_some() { MAX_SCALE } else { 1.0 });
-        let tw = (sw * scale).round().max(1.0) as u32;
-        let th = (sh * scale).round().max(1.0) as u32;
-
-        // Stretched to exactly the rounded pixel size (a fraction of a pixel per axis), so a
-        // region redrawn sharp from `(tw, th)` alone lines up with it (task #169.5).
-        let rgba = draw(&tree, (tw, th), [0.0, 0.0, 1.0, 1.0], (tw, th))?;
-        common::finalize(rgba, tw, th, None, "SVG", None, false)
+        draw_whole(&parse(req.bytes)?, req.fit, 1.0, "SVG")
     }
 
     fn name(&self) -> &'static str {
         "resvg"
     }
+}
+
+/// The whole picture at the display size (vector upscales crisply), or at `natural` times its own size when no fit box
+/// is given. A drawing may say it is a kilometre wide.
+pub(crate) fn draw_whole(
+    tree: &usvg::Tree,
+    fit: Option<crate::FitBox>,
+    natural: f32,
+    codec: &'static str,
+) -> Result<DecodedImage, DecodeError> {
+    let size = tree.size();
+    let (sw, sh) = (size.width(), size.height());
+    if sw <= 0.0 || sh <= 0.0 {
+        return Err(DecodeError::Corrupt("svg has zero size".into()));
+    }
+    let scale = match fit {
+        Some(f) => (f.max_width as f32 / sw)
+            .min(f.max_height as f32 / sh)
+            .min(MAX_SCALE),
+        None => ((MAX_NATURAL_PIXELS / (f64::from(sw) * f64::from(sh))).sqrt() as f32).min(natural),
+    };
+    let tw = (sw * scale).round().max(1.0) as u32;
+    let th = (sh * scale).round().max(1.0) as u32;
+
+    // Stretched to exactly the rounded pixel size (a fraction of a pixel per axis), so a
+    // region redrawn sharp from `(tw, th)` alone lines up with it (task #169.5).
+    let rgba = draw(tree, (tw, th), [0.0, 0.0, 1.0, 1.0], (tw, th))?;
+    common::finalize(rgba, tw, th, None, codec, None, false)
 }
 
 /// Parse SVG or SVGZ `bytes`.

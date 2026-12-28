@@ -41,6 +41,8 @@ pub enum PreviewFormat {
     ComicRar = 9,
     /// A video's poster frame (MKV, WebM, AVI, WMV…). Read from a path.
     Video = 10,
+    /// A Brother P-touch label.
+    Label = 11,
 }
 
 impl PreviewFormat {
@@ -57,6 +59,7 @@ impl PreviewFormat {
             8 => PreviewFormat::ComicZip,
             9 => PreviewFormat::ComicRar,
             10 => PreviewFormat::Video,
+            11 => PreviewFormat::Label,
             _ => return None,
         })
     }
@@ -171,6 +174,7 @@ pub fn render(
             model::decode_model_with(ModelFormat::ThreeMf, &req, &limits.mesh)
         }
         PreviewFormat::Step => model::decode_model_with(ModelFormat::Step, &req, &limits.mesh),
+        PreviewFormat::Label => crate::label::decode(&req),
         // Handled above.
         PreviewFormat::Qoi
         | PreviewFormat::Pnm
@@ -416,13 +420,31 @@ mod tests {
             (8, PreviewFormat::ComicZip),
             (9, PreviewFormat::ComicRar),
             (10, PreviewFormat::Video),
+            (11, PreviewFormat::Label),
         ] {
             assert_eq!(PreviewFormat::from_id(id), Some(f));
             assert_eq!(f as u32, id);
         }
-        for id in [0, 11, 12, u32::MAX] {
+        for id in [0, 12, 13, u32::MAX] {
             assert_eq!(PreviewFormat::from_id(id), None);
         }
+    }
+
+    /// A label comes out opaque, on its paper, within the box.
+    #[test]
+    fn a_label_draws_on_its_paper() {
+        let img = render(
+            PreviewFormat::Label,
+            &crate::label::tests::label(""),
+            &limits(400, 300),
+        );
+        let img = img.expect("draws");
+        assert_eq!((img.width, img.height), (400, 200));
+        assert!(img.rgba.chunks(4).all(|p| p[3] == 255));
+        assert_eq!(
+            render(PreviewFormat::Label, b"hello", &limits(400, 300)),
+            Err(PreviewError::Unreadable)
+        );
     }
 
     /// A 4 x 3 picture, opaque red except one half-transparent green pixel, in `fmt`.

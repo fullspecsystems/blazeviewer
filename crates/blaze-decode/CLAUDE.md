@@ -74,6 +74,8 @@ Check `Cargo.toml`, `build.rs` and the active build script for the codecs in a p
   and the real child (`cargo test -p blaze-app --test pdf_text_helper`). Add `--features linux-pdf`
   on Linux. For parser changes run `scripts/pdf-text-fuzz.ps1` and the relevant corpus checks
   (`pdf_corpus` with `PB_PDF_CORPUS`, `pdf_text_corpus` with `PB_PDF_TEXT_LIST`, both ignored).
+- **Labels** (`label.rs`, `.lbx`): our `lbx-render` lays them out as an SVG with the text as outlines, then `svg.rs` draws it.
+  `ModelInfo::label` carries the size on tape and what isn't drawn right, for Details.
 - **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its

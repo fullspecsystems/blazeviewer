@@ -79,7 +79,9 @@ impl AppCore {
         model: &blaze_decode::ModelInfo,
     ) -> Vec<(&'static str, String)> {
         let mut fields = Vec::new();
-        if let Some(g) = &model.geometry {
+        if let Some(label) = &model.label {
+            fields.push(("Dimensions", crate::meta::label_size(label, false)));
+        } else if let Some(g) = &model.geometry {
             fields.push(("Dimensions", meta.model_dimensions(g, false)));
             if let Some(v) = self
                 .live_model
@@ -110,6 +112,21 @@ impl AppCore {
             "File Size",
             format!("{} bytes", hud::format_thousands(model.source_bytes)),
         ));
+        // What isn't as the program that made the label would have it.
+        if let Some(label) = &model.label {
+            if label.shows_today {
+                fields.push(("Date", "Today's, set when printed".into()));
+            }
+            for (name, list) in [
+                ("Not drawn", &label.not_drawn),
+                ("Not exact", &label.approximate),
+                ("Fonts", &label.fonts),
+            ] {
+                if !list.is_empty() {
+                    fields.push((name, crate::meta::short_list(list)));
+                }
+            }
+        }
         for label in [
             "Title",
             "Designer",
@@ -427,8 +444,8 @@ impl AppCore {
                 return;
             }
         }
-        // Model facts arrived with the still. Never reread a mesh looking for EXIF.
-        if self.item_is_model(item) {
+        // The facts of a model or a label arrived with the still. Never reread a mesh looking for EXIF.
+        if self.item_is_model(item) || blaze_decode::is_label(self.source.name(item)) {
             return;
         }
         // A video's encoded bytes never enter RAM here (only playback fetches them):
@@ -1142,6 +1159,69 @@ mod tests {
         core.settings.info_show_resolution = true;
         core.ensure_exif_cached(0);
         core
+    }
+
+    /// A label's size is the one on tape, and what's missing from the picture is said, in the panel and in the copy.
+    #[test]
+    fn a_labels_details_say_its_size_and_what_is_missing() {
+        let mut core = displayed_model("tape.LBX", include_bytes!("../../testdata/parts.lbx"));
+        let text = core.details_panel().copy_text();
+        for expected in [
+            "Dimensions: 35.3 × 17.6 mm",
+            "Format: LBX",
+            "Not drawn: NOSUCHCODE barcode, frame",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+        assert!(
+            !text.contains("Not exact") && !text.contains("Fonts"),
+            "{text}"
+        );
+        assert!(!text.contains("Date:"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+        assert!(core.info_line_main().unwrap().contains("35.3×17.6 mm"));
+        core.copy_image_details();
+        let copied = core.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text {
+                text, ..
+            }) => Some(text.clone()),
+            _ => None,
+        });
+        let copied = copied.expect("copied at once");
+        assert!(
+            copied.contains("Not drawn: NOSUCHCODE barcode, frame"),
+            "{copied}"
+        );
+        assert_eq!(copied.matches("File Size").count(), 1, "{copied}");
+    }
+
+    #[test]
+    fn details_say_when_a_label_shows_todays_date() {
+        let mut core = displayed_model("tape.lbx", include_bytes!("../../testdata/parts.lbx"));
+        let meta = core.current.as_mut().unwrap();
+        let old = meta.model.take().unwrap();
+        meta.model = Some(Arc::new(blaze_decode::ModelInfo {
+            source_bytes: old.source_bytes,
+            geometry: None,
+            metadata: Vec::new(),
+            label: Some(blaze_decode::LabelInfo {
+                shows_today: true,
+                ..old.label.clone().unwrap()
+            }),
+        }));
+        let text = core.details_panel().copy_text();
+        assert!(text.contains("Date: Today's, set when printed"), "{text}");
+    }
+
+    #[test]
+    fn a_long_list_in_details_is_cut_short() {
+        let names = |n: usize| (1..=n).map(|i| format!("F{i}")).collect::<Vec<_>>();
+        assert_eq!(crate::meta::short_list(&names(2)), "F1, F2");
+        assert_eq!(crate::meta::short_list(&names(6)), "F1, F2, F3, F4, F5, F6");
+        assert_eq!(
+            crate::meta::short_list(&names(9000)),
+            "F1, F2, F3, F4, F5, F6 and 8994 more"
+        );
     }
 
     #[test]

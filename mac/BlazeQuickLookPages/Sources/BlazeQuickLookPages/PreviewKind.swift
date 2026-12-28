@@ -41,6 +41,7 @@ public enum PreviewKind: Equatable, Sendable {
         ("com.microsoft.windows-media-wmv", .video),
         ("com.microsoft.advanced-systems-format", .video),
         ("dyn.ah62d4rv4ge81g25bqu", .scadSource),  // .scad
+        ("com.brother.document.lbx", .bytes(11)),  // P-touch Editor's, or our imported one
     ]
 
     public static var claimedTypeIdentifiers: [String] { table.map(\.0) }
