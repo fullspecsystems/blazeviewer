@@ -138,6 +138,8 @@ pub mod settings;
 mod settings_text;
 // Sidecar subtitle discovery (task #90.1): pure matching rules over a list of sibling
 // names, so one implementation serves both loose files and archive entries.
+// Which key a press with Command or Ctrl counts as (task #343), the one rule for both shells.
+pub mod shortcut_key;
 pub mod sidecar;
 pub mod slide_motion;
 pub mod slideshow;
@@ -206,6 +208,7 @@ pub use launch::{LaunchOverrides, SlideshowStart, StartAt};
 pub use meta::PhotoMeta;
 pub use overlay::{InspectorTab, LeftTab, NativeToast, Panels, SlotContent, Toast, ToastIcon};
 pub use secret::SecretString;
+pub use shortcut_key::{shortcut_key, PressedKeys};
 pub use slideshow::Slideshow;
 pub use undo::UndoAction;
 pub use video::{
