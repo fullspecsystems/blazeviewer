@@ -66,6 +66,9 @@ impl AudioInput {
     /// All of it, up to `most` bytes, for what performs a tracker module.
     pub fn whole(&self, most: u64) -> std::io::Result<Arc<Vec<u8>>> {
         match &self.from {
+            From::Memory(bytes, _) if bytes.len() as u64 > most => {
+                Err(std::io::ErrorKind::FileTooLarge.into())
+            }
             From::Memory(bytes, _) => Ok(bytes.clone()),
             From::Disk(path) => {
                 use std::io::Read;

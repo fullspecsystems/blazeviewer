@@ -267,9 +267,19 @@ struct ContentView: View {
     /// so the toast→line and line→bottom gaps match.
     private var toastBottomInset: CGFloat {
         guard model.infoLineVisible || model.datePassingVisible, !infoLineFrame.isEmpty else {
-            return edge
+            return aboveWaveform(edge)
         }
-        return (contentSize.height - infoLineFrame.minY) + edge
+        return aboveWaveform((contentSize.height - infoLineFrame.minY) + edge)
+    }
+
+    /// `inset`, or as far up as it takes when the waveform and the title under it are there.
+    private func aboveWaveform(_ inset: CGFloat) -> CGFloat {
+        /// A toast with two lines is higher, and that much of an overlap does no harm.
+        let toast: CGFloat = 40
+        guard let wave = model.waveform else { return inset }
+        let bottom = wave.title == nil ? wave.bottom : wave.titleBottom
+        let top = wave.bottom + wave.size.height
+        return inset + toast > bottom && inset < top ? top + 10 : inset
     }
 
     /// Something that comes and goes over the picture. Its animation stays in here: on the window's own

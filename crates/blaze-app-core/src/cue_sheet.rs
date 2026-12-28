@@ -8,7 +8,7 @@ use blaze_decode::chapters::Chapter;
 use crate::song_file::SongFile;
 
 /// A list of tracks is a few kilobytes.
-const LARGEST: usize = 1024 * 1024;
+const LARGEST: u64 = 1024 * 1024;
 /// So many lists that don't have the song's name are looked at.
 const OTHERS: usize = 8;
 
@@ -143,7 +143,7 @@ pub fn beside(song: SongFile<'_>) -> Vec<Chapter> {
         .collect();
     lists.sort_by(|a, b| (!a.0, &a.1).cmp(&(!b.0, &b.1)));
     let read = |(own, name): (bool, String)| {
-        let bytes = song.sibling(&name).filter(|b| b.len() <= LARGEST)?;
+        let bytes = song.sibling(&name, LARGEST)?;
         let found = tracks(&text(&bytes), song.name(), own);
         (!found.is_empty()).then_some(found)
     };
@@ -270,5 +270,25 @@ INDEX 01 00:30:00
         let latin: Vec<u8> = latin.chars().map(|c| c as u8).collect();
         std::fs::write(dir.path().join("Night Drive.flac.cue"), latin).unwrap();
         assert_eq!(beside(SongFile::new(&source, 0))[0].title, "Déjà vu …");
+    }
+
+    /// It's found by its name alone, so it can be anything.
+    #[test]
+    fn a_huge_list_isnt_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("album.wav");
+        std::fs::write(&song, b"RIFF").unwrap();
+        let list = "FILE \"album.wav\" WAVE\nTRACK 01 AUDIO\nTITLE \"One\"\nINDEX 01 00:00:00\n\
+                    TRACK 02 AUDIO\nTITLE \"Two\"\nINDEX 01 03:00:00\n";
+        let source = blaze_source::FsSource::new(vec![song]);
+        let found = |padding: usize| {
+            let text = format!("{list}{}", " ".repeat(padding));
+            std::fs::write(dir.path().join("album.cue"), text).unwrap();
+            beside(SongFile::new(&source, 0)).len()
+        };
+        assert_eq!((found(0), found(LARGEST as usize)), (2, 0));
+        let song = SongFile::new(&source, 0);
+        assert!(song.sibling("album.cue", LARGEST).is_none());
+        assert!(song.sibling("album.cue", 2 * LARGEST).is_some());
     }
 }

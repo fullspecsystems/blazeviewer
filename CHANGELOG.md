@@ -142,9 +142,17 @@ holds up the window or the photos on your other drives.
   lists of files, whether you launch Blaze with them, drop them or choose them in the Open dialog. What you had open
   stays on screen meanwhile. After a moment a small note at the top says what's being opened, with a Cancel button.
   If the drive never answers, what you had open stays, and a short message says that Blaze couldn't find the files.
-- Playing a Blu-ray folder that's still copy-protected says so. On Windows, Blaze blamed the video container.
-- A damaged or malicious `.tar.zst` archive can no longer use up all memory.
+- Playing a Blu-ray folder that's still copy-protected says so, and so does one whose files are empty because copying
+  didn't finish. On Windows, Blaze blamed the video container.
+- A damaged or malicious `.tar.zst` archive or SVG picture can no longer use up all memory or keep Blaze busy for hours.
 - On Linux, Describe could stop with a connection error when nothing was wrong with the connection.
+- **A question for the AI is always about the photo you asked it for.** If another one came up while you were typing,
+  Blaze sent that one. Now it says that the photo is gone.
+- Choosing another AI model or server in Settings also stops a photo that was still on its way to the old one.
+- Undo pressed twice quickly no longer forgets a saved rotation whose photo is still on its way back.
+- Opening a second archive while Blaze asks for a password shows the right name in the question.
+- A new album in Photos no longer takes a number key back that you've given another album meanwhile.
+- On Linux, two open Blaze windows no longer get in each other's way when there's an update.
 - `--start-at`, `--shuffle` and `--reverse` work with several files on the Mac, too.
 - Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - The numbers beside the folders in the Folders panel keep up while Blaze is still finding photos. They could stay at

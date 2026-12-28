@@ -154,7 +154,6 @@ the published manual. Use the Git history of this file for earlier releases.
   After scrolling away, **Back to 24:10** leads back.
 - **⌘F** searches: a list of the places by chapter, ↑ and ↓ to choose, Return to go there, Esc to leave.
 - The menu at the bottom right has the video's subtitles and the languages for speech. macOS downloads another one only when it's chosen there.
-- Still changing: subtitles from speech, other engines, and Windows and Linux come next. Please wait with pictures and guides.
 
 **Unreleased · Ember and Rowan · Play Folder (all platforms)**
 

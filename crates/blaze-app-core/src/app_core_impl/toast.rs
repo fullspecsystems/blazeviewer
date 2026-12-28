@@ -116,7 +116,7 @@ impl AppCore {
             t.uploaded_alpha = alpha;
             (scale_alpha(&t.rgba, alpha), t.w, t.h)
         };
-        let margin = self.toast_margin(w);
+        let margin = self.toast_margin(w, h);
         if let Some(a) = self.renderer.as_mut() {
             a.set_toast(Some((&faded, w, h)), margin);
         }
@@ -125,7 +125,8 @@ impl AppCore {
     /// How far above the window's bottom edge a toast `w` physical pixels wide rides, in physical pixels. Normally 64
     /// points, which clears the plain info line. A movie's or song's bar is much taller and is drawn over the toast,
     /// so when the two would overlap the toast goes above the bar instead.
-    pub(super) fn toast_margin(&self, w: u32) -> u32 {
+    /// The waveform isn't covered either, nor the title under it: there the toast goes above.
+    pub(super) fn toast_margin(&self, w: u32, h: u32) -> u32 {
         const LIFT: f32 = 64.0;
         let scale = self.viewport.scale_factor.max(0.1);
         let half = w as f32 / scale / 2.0;
@@ -136,19 +137,40 @@ impl AppCore {
             }
             _ => LIFT,
         };
+        let lift = self.above_the_waveform(lift, h as f32 / scale);
         (lift * scale).round().max(8.0) as u32
+    }
+
+    /// How far above the bottom something `height` points high goes, if not `lift` because the waveform is there.
+    fn above_the_waveform(&self, lift: f32, height: f32) -> f32 {
+        const GAP: f32 = 10.0;
+        let Some(wave) = self.waveform_frame() else {
+            return lift;
+        };
+        let title = self.playing_title().is_some();
+        let bottom = if title {
+            wave.title_bottom
+        } else {
+            wave.bottom
+        };
+        let top = wave.bottom + wave.height;
+        match lift + height > bottom && lift < top {
+            true => top + GAP,
+            false => lift,
+        }
     }
 
     /// Where the movie bar is this frame (the shell measures it as it draws it). A toast on screen moves when the bar
     /// comes, goes or changes height under it.
     pub fn set_movie_bar(&mut self, bar: Option<crate::subtitle_engine::MovieBar>) {
-        let Some((w, alpha)) = self.toast.as_ref().map(|t| (t.w, t.uploaded_alpha)) else {
+        let toast = self.toast.as_ref();
+        let Some((w, h, alpha)) = toast.map(|t| (t.w, t.h, t.uploaded_alpha)) else {
             self.movie_bar = bar;
             return;
         };
-        let before = self.toast_margin(w);
+        let before = self.toast_margin(w, h);
         self.movie_bar = bar;
-        if self.toast_margin(w) != before && alpha >= 0.0 {
+        if self.toast_margin(w, h) != before && alpha >= 0.0 {
             self.push_toast(alpha);
             self.draw();
         }
@@ -332,21 +354,25 @@ mod tests {
             scale_factor: 2.0,
         };
         let w = 400; // 200 points, centred on 500
-        assert_eq!(core.toast_margin(w), 128, "64 points without a bar");
+        assert_eq!(core.toast_margin(w, 80), 128, "64 points without a bar");
         let bar = |left, right| MovieBar {
             left,
             right,
             inset: 150.0,
         };
         core.movie_bar = Some(bar(100.0, 900.0));
-        assert_eq!(core.toast_margin(w), 300, "above the bar");
+        assert_eq!(core.toast_margin(w, 80), 300, "above the bar");
         core.movie_bar = Some(bar(10.0, 380.0));
-        assert_eq!(core.toast_margin(w), 128, "a bar off to the side leaves it");
+        assert_eq!(
+            core.toast_margin(w, 80),
+            128,
+            "a bar off to the side leaves it"
+        );
         core.movie_bar = Some(MovieBar {
             inset: 40.0,
             ..bar(100.0, 900.0)
         });
-        assert_eq!(core.toast_margin(w), 128, "never lower than usual");
+        assert_eq!(core.toast_margin(w, 80), 128, "never lower than usual");
     }
 
     /// The keys in the blank window make room for a message, and come back after it.

@@ -609,6 +609,8 @@ final class SessionAudioPlayer {
     /// Drop what waits and go on from `place`, as near as `decoder` can get there.
     private func jump(to place: Double, by move: (@escaping @Sendable (Double) -> Void) -> Void) {
         lookahead.flush()
+        // Pressed twice, it was still on its way to the first speed, and nobody would tell it the second one now.
+        if turning { decoder.setSpeed(speed, from: place) { _ in } }
         (turn, turning) = (nil, false)
         restartTimeline(at: place)
         stopNode()

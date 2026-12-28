@@ -103,6 +103,9 @@ pub enum Report {
     Error { reason: String },
 }
 
+/// How close a player must be to a seek's target to have landed there.
+const LANDED: Duration = Duration::from_millis(300);
+
 #[derive(Debug)]
 pub struct AudioSession {
     id: VideoSessionId,
@@ -116,6 +119,8 @@ pub struct AudioSession {
     held_seek: Option<Duration>,
     /// The decoder finished (so the end of the queue is the end of the track).
     decoder_done: bool,
+    /// When the last seek was asked for.
+    sought_at: Duration,
     /// When the clock last moved, or when watching began.
     moved_at: Duration,
     buffering_since: Option<Duration>,
@@ -140,6 +145,7 @@ impl AudioSession {
             duration: None,
             held_seek: None,
             decoder_done: false,
+            sought_at: now,
             moved_at: now,
             buffering_since: None,
             played_to_end: false,
@@ -219,12 +225,14 @@ impl AudioSession {
         }
         self.intent = Intent::Pause;
         match self.state {
-            State::Playing => {
+            // What's missing while it buffers comes in while it's paused, and nobody waits for it then.
+            State::Playing | State::Buffering => {
+                self.buffering_since = None;
                 self.state = State::Paused;
                 self.out.push(Command::Pause);
             }
             // Draining pauses in place: device paused, clock stopped, still Draining.
-            State::Draining | State::Buffering => self.out.push(Command::Pause),
+            State::Draining => self.out.push(Command::Pause),
             _ => {}
         }
     }
@@ -246,6 +254,7 @@ impl AudioSession {
             _ => {
                 self.generation += 1;
                 self.state = State::Seeking;
+                self.sought_at = now;
                 self.position = to;
                 self.decoder_done = false;
                 self.buffering_since = None;
@@ -255,6 +264,14 @@ impl AudioSession {
                 });
             }
         }
+    }
+
+    /// Whether a player that's at `heard` has made the seek that waits, and isn't still where it was. It has played on
+    /// from there since: a shell asks a few times a second, and at 4x a second goes by meanwhile.
+    pub fn lands(&self, heard: Duration, speed: f32, now: Duration) -> bool {
+        let since = now.saturating_sub(self.sought_at).mul_f32(speed.max(1.0));
+        let to = self.position();
+        heard + LANDED >= to && heard <= to + LANDED + since
     }
 
     /// It ended by playing to its end, with the intent to play (task #179).

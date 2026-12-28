@@ -286,10 +286,18 @@ impl AppCore {
             let folder = self.components.dir(models)?;
             let film = self.film_in_memory(item);
             let fetch = self.fetches_from_icloud();
+            let track = self.other_audio_track(item);
             if blaze_trace() {
                 eprintln!("[speakers] item {item}: it listens");
             }
-            let job = start(host, folder, Arc::clone(&self.source), item, film, fetch);
+            let job = start(
+                host,
+                folder,
+                Arc::clone(&self.source),
+                item,
+                (film, track),
+                fetch,
+            );
             self.transcription.speakers.job = Some(job);
         }
         let speakers = &mut self.transcription.speakers;
@@ -334,7 +342,7 @@ fn start(
     models: PathBuf,
     source: Arc<dyn ItemSource>,
     item: usize,
-    playing: Option<crate::video::VideoInput>,
+    (playing, track): (Option<crate::video::VideoInput>, Option<usize>),
     fetch: bool,
 ) -> Job {
     let (send, result) = std::sync::mpsc::channel();
@@ -345,6 +353,7 @@ fn start(
     let listen = move || -> Result<Vec<Turn>, Unheard> {
         let how = SoundAccess {
             playing,
+            track,
             fetch,
             fetching: &|| (),
             stop: &stopped,

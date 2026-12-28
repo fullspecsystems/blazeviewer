@@ -72,6 +72,7 @@ impl AppCore {
         new.speech_model = self.settings.speech_model.clone();
         let old = std::mem::replace(&mut self.settings, new);
         self.apply_description_length(old.describe_max_tokens);
+        self.apply_description_server(&old);
 
         // Held-key repeat delay is cached on the struct (the curve below reads the
         // rates live, but this one is a Duration captured at construction).

@@ -1673,12 +1673,13 @@ impl App {
         } else {
             ""
         };
-        if self.dialog.as_ref().map(|d| d.kind()) == Some(dialog::DialogKind::Password) {
+        let asks = self.dialog.as_ref().map(|d| d.kind()) == Some(dialog::DialogKind::Password);
+        // A first question while one is up is about another archive, opened from Explorer meanwhile. It gets a dialog of
+        // its own, with its own name in it and nothing typed.
+        if asks && wrong {
             // The prompt is still up — correct it in place, no flicker.
             if let Some(d) = self.dialog.as_mut() {
-                if wrong {
-                    d.set_password_error(error);
-                }
+                d.set_password_error(error);
                 d.focus();
                 d.request_redraw();
             }

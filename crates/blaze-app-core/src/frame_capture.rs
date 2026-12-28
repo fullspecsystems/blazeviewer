@@ -298,10 +298,19 @@ pub struct FrameCaptureState {
     pub copy: Option<CopyCapture>,
     /// The copied photo that [`COPY_PROMPT`] is asking about.
     pub asked: Option<CopyJob>,
+    /// What a question is being written about. Something else may be on screen once it's finished.
+    pub(crate) asked_about: Option<Asked>,
     /// Which frame each cached description (`AppCore::descriptions`) was made from. A
     /// description cached without an entry here is the still's.
     pub described: std::collections::HashMap<usize, FrameKey>,
 }
+
+/// A picture, by what a library calls it, its file (or its archive's) and its name.
+pub(crate) type Asked = (
+    Option<std::sync::Arc<str>>,
+    Option<std::path::PathBuf>,
+    String,
+);
 
 /// Whether this build can decode a video frame at a time (FFmpeg on macOS/Linux, Media
 /// Foundation on Windows). Without it, video frames can't be captured and the commands say

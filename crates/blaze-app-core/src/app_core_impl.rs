@@ -5630,10 +5630,10 @@ fn run_platform_video_producer(
     options: blaze_decode::VideoProducerOptions,
     hevc_route: Option<bool>,
 ) {
-    if crate::video::is_encrypted(input) {
+    if let Some(why) = crate::video::why_it_cant_play(input) {
         let _ = events.send(crate::video::VideoProducerEvent::Failed {
             session_id: id,
-            error: "This video is copy-protected, so Blaze can't play it".into(),
+            error: why.into(),
         });
         return;
     }
@@ -5689,7 +5689,7 @@ mod tests {
 
     #[cfg(any(windows, all(unix, feature = "ffvideo")))]
     #[test]
-    fn a_locked_disc_says_so() {
+    fn a_locked_disc_and_an_empty_one_say_so() {
         use crate::video::{SeekGeneration, VideoInput, VideoProducerEvent, VideoSessionId};
         // Of each 6,144 bytes, 16 are readable: the mark, a time, and the start of a packet.
         let mut locked = vec![0x99; 3 * 6144];
@@ -5698,7 +5698,13 @@ mod tests {
         }
         let mut other = locked.clone();
         other[0] = 0; // not marked, so it's just a broken file
-        for (name, bytes, says_so) in [("locked", locked, true), ("other", other, false)] {
+        let blank = vec![0; 3 * 6144];
+        let (mine, theirs) = (["copy-protected", "no video in this file"], "");
+        for (name, bytes, says) in [
+            ("locked", locked, mine[0]),
+            ("blank", blank, mine[1]),
+            ("other", other, theirs),
+        ] {
             let file = format!("blaze_{name}_{}.m2ts", std::process::id());
             let path = std::env::temp_dir().join(file);
             std::fs::write(&path, bytes).unwrap();
@@ -5725,7 +5731,8 @@ mod tests {
                 _ => None,
             });
             let why = why.expect("it can't be played");
-            assert_eq!(why.contains("copy-protected"), says_so, "{why}");
+            let said = mine.into_iter().find(|m| why.contains(m));
+            assert_eq!(said.unwrap_or_default(), says, "{why}");
         }
     }
 

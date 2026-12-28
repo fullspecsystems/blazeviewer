@@ -979,6 +979,42 @@ mod tests {
         assert!(dest.join("a.jpg").exists() && !dest.join("b.jpg").exists());
     }
 
+    /// Undo twice in a row: the photo is still on its way back when it's to be turned back.
+    #[test]
+    fn a_saved_rotation_waits_for_the_photo_to_come_back() {
+        let t = TempTree::new("undotwice");
+        let src = t.path("src/a.jpg");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, include_bytes!("../../tests/fixtures/orient6.jpg")).unwrap();
+        let was = crate::file_stamp::FileStamp::of(&src);
+        let saved = crate::save_rotation::set_orientation(&src, 1).unwrap();
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("out"), SortMode::Move);
+        core.source = Arc::new(FsSource::new(vec![src.clone()]));
+        core.undo_stack.push(crate::undo::UndoAction::SaveRotation {
+            path: src.clone(),
+            prev: 6,
+            was,
+            saved,
+        });
+        core.mark_resolved(0);
+        core.quick_sort_to_slot(0);
+        settle(&mut core);
+        assert_eq!(core.undo_stack.len(), 2);
+        core.undo();
+        core.undo();
+        let said = core.toast_native.as_ref().map(|t| t.message.clone());
+        assert_eq!(said.as_deref(), Some("Still working on the last command"));
+        assert_eq!(core.undo_stack.len(), 1, "it can still be turned back");
+        drain_worker(&mut core);
+        core.undo();
+        let said = core.toast_native.as_ref().map(|t| t.message.clone());
+        assert_eq!(
+            (said.as_deref(), src.exists()),
+            (Some("Rotation undone"), true)
+        );
+    }
+
     #[test]
     fn undoing_a_copy_removes_the_copy_rather_than_moving_it_back() {
         let t = TempTree::new("undocopy");

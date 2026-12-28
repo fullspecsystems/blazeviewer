@@ -745,6 +745,17 @@ fn a_key_can_get_a_new_album_in_settings() {
     assert_eq!(r.core.settings.album_slots[3], "");
 }
 
+/// Photos can take a while, and somebody gives the key another album meanwhile.
+#[test]
+fn a_new_album_doesnt_take_a_key_back() {
+    let mut r = rig();
+    r.mood(Mood::Slow);
+    r.core.new_album_for_key(2, "Trip");
+    r.core.set_album_slot(2, "p");
+    r.answer();
+    assert_eq!(r.core.settings.album_slots[2], "p");
+}
+
 /// The owner's decision, 2026-12-23.
 #[test]
 fn the_delete_key_only_takes_a_photo_out_of_an_album() {

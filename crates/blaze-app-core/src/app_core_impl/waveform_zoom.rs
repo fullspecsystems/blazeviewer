@@ -532,8 +532,11 @@ impl AppCore {
     /// The gesture of two fingers that's going on, or a new one.
     fn waveform_gesture(&mut self) -> &mut Swipe {
         let now = self.at_this_moment();
-        let going = self.waveform_zoom.swipe.filter(|s| now < s.ends);
-        let mut swipe = going.unwrap_or(Swipe {
+        let old = self.waveform_zoom.swipe.take_if(|s| now >= s.ends);
+        if old.is_some_and(|s| s.way == Way::Slides) {
+            self.waveform_let_go(); // nothing has ticked since it ended
+        }
+        let mut swipe = self.waveform_zoom.swipe.unwrap_or(Swipe {
             way: Way::Unclear,
             gone: [0.0; 2],
             gathered: 1.0,
@@ -1328,6 +1331,43 @@ mod tests {
                 |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::SeekVideoAudio { .. });
             effects(&mut self.core).into_iter().filter(seek).count()
         }
+    }
+
+    /// A message goes where it's in nobody's way.
+    #[test]
+    fn a_message_never_covers_the_waveform() {
+        let mut rig = rig(true);
+        let frame = rig.core.waveform_frame().unwrap();
+        let (bottom, top) = (frame.bottom, frame.bottom + frame.height);
+        for inset in [0.0, 40.0, 100.0, 150.0, 400.0] {
+            rig.core.movie_bar = Some(crate::subtitle_engine::MovieBar {
+                left: 0.0,
+                right: 2000.0,
+                inset,
+            });
+            let at = rig.core.toast_margin(400, 80) as f32 / 2.0;
+            assert!(
+                at + 40.0 <= bottom || at >= top,
+                "{inset}: {at} {bottom} {top}"
+            );
+            assert!(at >= inset, "above the bar");
+        }
+    }
+
+    /// Where nobody says when the fingers are lifted, the next small movement can come before the slide has been let go.
+    #[test]
+    fn a_slide_thats_over_isnt_forgotten_by_the_next_touch() {
+        let mut rig = touched();
+        rig.core.handle(CoreEvent::Touch(Touch::Over));
+        rig.slide(-256.0, 0.0);
+        let place = rig.place();
+        assert_eq!(rig.seeks(), 0, "it's still held");
+        rig.now += SWIPE_ENDS * 2;
+        rig.core.now = rig.now;
+        rig.slide(-1.0, 0.0);
+        rig.wait(SWIPE_ENDS * 2);
+        assert_eq!(rig.seeks(), 1, "the sound goes there");
+        assert!((rig.place() - place).abs() < 0.5, "{} {place}", rig.place());
     }
 
     /// The owner, 2026-12-27: it "resists" sideways and squishes a bit. The first bit of a movement decided, and macOS begins

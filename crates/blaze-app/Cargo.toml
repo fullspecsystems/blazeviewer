@@ -222,6 +222,7 @@ windows = { version = "0.62", features = [
 # Test-only: build archive fixtures for the no-trace integration tests. Same crates
 # blaze-source uses; their writers come with the base crates (pure Rust).
 [dev-dependencies]
+tempfile = "3"
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 sevenz-rust2 = "0.21.3"
 # Build tiny tar / tar.gz fixtures for the no-trace tests (#102). Same versions

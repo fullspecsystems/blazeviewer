@@ -3524,11 +3524,11 @@ fn video_tab(
                 Some("Subtitles from what's said, for videos without their own, podcasts and other long recordings. Turned on here, subtitles come on too."),
                 |ui| pbui::toggle(ui, p, &mut d.automatic_transcription),
             );
+            ui.hyperlink_to(
+                "How automatic subtitles work ↗",
+                blaze_app_core::documentation::SUBTITLES,
+            );
         }
-        ui.hyperlink_to(
-            "How automatic subtitles work ↗",
-            blaze_app_core::documentation::SUBTITLES,
-        );
     });
     ui.add_space(pbui::SECTION_GAP);
     if !speech.rows.is_empty() {

@@ -205,7 +205,7 @@ fn a_subtitle_thats_offered_needs_no_folder() {
         fn sibling_names(&self, _: usize) -> Vec<String> {
             vec!["sub/film.fr.srt".into()]
         }
-        fn sibling_bytes(&self, _: usize, name: &str) -> io::Result<Vec<u8>> {
+        fn sibling_bytes(&self, _: usize, name: &str, _: u64) -> io::Result<Vec<u8>> {
             assert_eq!(name, "sub/film.fr.srt", "as it was offered");
             Ok(b"Salut".to_vec())
         }

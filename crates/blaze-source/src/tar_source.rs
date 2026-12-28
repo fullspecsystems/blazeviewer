@@ -642,7 +642,7 @@ impl ItemSource for TarSource {
 
     /// Read a sibling by its exact archive name (lazy model only), scoped to
     /// item `i`'s own directory — same containment rule and bomb guards as ZIP.
-    fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
+    fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
         if !matches!(self.store, Store::Lazy) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -661,6 +661,9 @@ impl ItemSource for TarSource {
             .iter()
             .find(|f| f.name == name)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such archive entry"))?;
+        if f.size > most {
+            return Err(crate::sidecar_too_large());
+        }
         self.read_lazy(f)
     }
 }
@@ -1449,15 +1452,15 @@ mod tests {
         names.sort();
         assert_eq!(names, vec!["S1/a.jpg", "S1/movie.en.srt", "S1/movie.mkv"]);
         assert_eq!(
-            src.sibling_bytes(s1, "S1/movie.en.srt").unwrap(),
+            src.sibling_bytes(s1, "S1/movie.en.srt", 1 << 20).unwrap(),
             b"s1 subs"
         );
         assert!(
-            src.sibling_bytes(s1, "S2/other.en.srt").is_err(),
+            src.sibling_bytes(s1, "S2/other.en.srt", 1 << 20).is_err(),
             "a read outside the item's folder is refused"
         );
         assert!(
-            src.sibling_bytes(s1, "S1/nope.srt").is_err(),
+            src.sibling_bytes(s1, "S1/nope.srt", 1 << 20).is_err(),
             "an unknown sibling name is NotFound"
         );
         assert!(src.sibling_names(99).is_empty(), "out-of-range is empty");
@@ -1519,7 +1522,7 @@ mod tests {
             assert_eq!(src.container(), Some(path.as_path()), "{ext}");
             // Eager sources deliberately report no siblings (the 7z gap).
             assert!(src.sibling_names(0).is_empty(), "{ext}");
-            assert!(src.sibling_bytes(0, "notes.txt").is_err(), "{ext}");
+            assert!(src.sibling_bytes(0, "notes.txt", 1 << 20).is_err(), "{ext}");
             let _ = std::fs::remove_file(&path);
         }
     }

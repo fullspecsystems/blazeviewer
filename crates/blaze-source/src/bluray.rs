@@ -1100,17 +1100,30 @@ pub fn report(folder: &Path, playlists_only: bool, out: &mut dyn io::Write) -> i
     Ok(())
 }
 
-/// Whether a transport stream from a disc is still encrypted (AACS). Without its key nothing in it can be read, and players
-/// blame the container. Of each 6,144 bytes only the first 16 are readable then, and the first two bits say that it's so.
-pub fn is_encrypted(path: &Path) -> bool {
+/// Why nothing in a transport stream can be read, whatever plays it. Players blame the container then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    /// It's still encrypted (AACS), and the key is on the disc.
+    Encrypted,
+    /// Its size is right, but there's nothing in it: a copy that was begun and never written (#255).
+    Blank,
+}
+
+/// Looks at the first 6 KB.
+pub fn unreadable(path: &Path) -> Option<Unreadable> {
     let mut unit = Vec::with_capacity(UNIT);
-    let read = fs::File::open(path).and_then(|f| f.take(UNIT as u64).read_to_end(&mut unit));
-    read.is_ok() && unit_is_encrypted(&unit)
+    let file = fs::File::open(path).ok()?;
+    file.take(UNIT as u64).read_to_end(&mut unit).ok()?;
+    if unit.len() == UNIT && unit.iter().all(|&b| b == 0) {
+        return Some(Unreadable::Blank);
+    }
+    unit_is_encrypted(&unit).then_some(Unreadable::Encrypted)
 }
 
 /// 32 packets of 192 bytes, each with its time in front of it.
 const UNIT: usize = 32 * 192;
 
+/// Of each 6,144 bytes only the first 16 are readable then, and the first two bits say that it's so.
 fn unit_is_encrypted(unit: &[u8]) -> bool {
     let sync = |packet: &[u8]| packet[4] == 0x47;
     let mut packets = unit.chunks_exact(192);

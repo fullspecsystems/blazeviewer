@@ -791,12 +791,15 @@ impl AppCore {
 
     /// Whether the currently displayed item has a playable motion component — the macOS
     /// toolbar dims its Play button on stills (task #55). Includes **video** (task 79.9):
-    /// a video is playable motion too, so the toolbar Play button enables on it. `&mut`
+    /// a video is playable motion too, so the toolbar Play button enables on it, and a song plays as well. `&mut`
     /// because Live-Photo pairing is resolved + cached on first check (cheap cache hit
     /// after; the display path has usually primed it already).
     pub fn current_has_motion(&mut self) -> bool {
         self.displayed_item.is_some_and(|i| {
-            self.has_motion(i) || self.item_is_video(i) || self.library_live_photo(i)
+            self.has_motion(i)
+                || self.item_is_video(i)
+                || self.item_is_audio(i)
+                || self.library_live_photo(i)
         }) || self.live_model_ready() // P spins a 3D model (task #153)
     }
 
@@ -810,7 +813,10 @@ impl AppCore {
     /// 79.9). The toolbar's Play/Pause glyph reads this so it reflects a playing video,
     /// not just an animation (`animation_playing` is video-blind by design).
     pub fn motion_playing(&self) -> bool {
-        self.animation_playing() || self.video_shows_pause() || self.live_model_spinning()
+        self.animation_playing()
+            || self.video_shows_pause()
+            || self.audio_playing()
+            || self.live_model_spinning()
     }
 
     /// The **displayed** photo's 1-based position and total count, for the toolbar counter

@@ -70,9 +70,52 @@ pub(crate) fn draw_whole(
     common::finalize(rgba, tw, th, None, codec, None, false)
 }
 
+/// The most attributes an element may have. The XML reader compares each with all the others of its element, so a million of
+/// them would take hours. The most that a program for drawings writes is a few dozen.
+const MAX_ATTRIBUTES: usize = 5_000;
+
+fn has_too_many_attributes(xml: &[u8]) -> bool {
+    let mut rest = xml;
+    while let Some(at) = rest.iter().position(|&b| b == b'<') {
+        rest = &rest[at..];
+        let aside: [(&[u8], &[u8]); 3] =
+            [(b"<!--", b"-->"), (b"<![CDATA[", b"]]>"), (b"<?", b"?>")];
+        if let Some((from, to)) = aside.into_iter().find(|(from, _)| rest.starts_with(from)) {
+            let end = rest[from.len()..].windows(to.len()).position(|w| w == to);
+            rest = end.map_or(&[], |end| &rest[from.len() + end + to.len()..]);
+            continue;
+        }
+        // An entity is text in quotes, and there can be elements in it.
+        let entity = rest.starts_with(b"<!");
+        let (mut quote, mut count, mut end) = (None, 0, rest.len());
+        for (i, &b) in rest.iter().enumerate() {
+            match quote {
+                Some(q) if b == q => quote = None,
+                Some(_) => count += usize::from(entity && b == b'='),
+                None if b == b'>' => {
+                    end = i;
+                    break;
+                }
+                None if b == b'"' || b == b'\'' => quote = Some(b),
+                None => count += usize::from(b == b'='),
+            }
+        }
+        if count > MAX_ATTRIBUTES {
+            return true;
+        }
+        rest = &rest[end..];
+    }
+    false
+}
+
 /// Parse SVG or SVGZ `bytes`.
 pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, DecodeError> {
     let bytes = svg_bytes(bytes)?;
+    if has_too_many_attributes(&bytes) {
+        return Err(DecodeError::Corrupt(
+            "svg element with too many attributes".into(),
+        ));
+    }
     let options = usvg::Options {
         image_href_resolver: pictures_inside(),
         ..Default::default()
@@ -157,10 +200,75 @@ pub(crate) fn draw(
         -uv[0] * bw * kx,
         -uv[1] * bh * ky,
     );
+    if !Tiles::fit(tree, transform) {
+        return Err(DecodeError::Corrupt("svg pattern is too large".into()));
+    }
     resvg::render(tree, transform, &mut pixmap.as_mut());
     // tiny-skia stores premultiplied RGBA; the renderer's alpha blend expects straight RGBA,
     // so demultiply on handoff instead of baking in black.
     Ok(pixmap.take_demultiplied())
+}
+
+/// What the tiles of all patterns come to when a drawing is drawn. resvg makes a picture of a tile for each shape that's
+/// filled with it, as large as the file says, and asks for the memory without a limit.
+struct Tiles {
+    pixels: f64,
+    nodes: u32,
+}
+
+impl Tiles {
+    /// One tile. It's as much as the largest picture we'd draw.
+    const LARGEST: f64 = MAX_NATURAL_PIXELS;
+    /// All of them, which takes seconds. They aren't there at the same time.
+    const ALL: f64 = 40.0 * Self::LARGEST;
+
+    fn fit(tree: &usvg::Tree, transform: tiny_skia::Transform) -> bool {
+        let mut tiles = Tiles {
+            pixels: 0.0,
+            nodes: 10_000_000, // patterns can be in patterns, over and over
+        };
+        tiles.group(tree.root(), transform)
+    }
+
+    fn group(&mut self, group: &usvg::Group, transform: tiny_skia::Transform) -> bool {
+        group.children().iter().all(|node| {
+            self.nodes = self.nodes.saturating_sub(1);
+            if self.nodes == 0 {
+                return false;
+            }
+            let transform = match node {
+                usvg::Node::Group(g) => transform.pre_concat(g.transform()),
+                _ => transform,
+            };
+            if let usvg::Node::Path(path) = node {
+                let fill = path.fill().map(|f| f.paint());
+                let paints = [fill, path.stroke().map(|s| s.paint())];
+                return paints.into_iter().flatten().all(|paint| match paint {
+                    usvg::Paint::Pattern(pattern) => self.tile(pattern, transform),
+                    _ => true,
+                });
+            }
+            let inside = match node {
+                usvg::Node::Group(g) => self.group(g, transform),
+                _ => true,
+            };
+            // Masks, pictures that are drawings themselves, and text.
+            let mut others = true;
+            node.subroots(|root| others = others && self.group(root, transform));
+            inside && others
+        })
+    }
+
+    fn tile(&mut self, pattern: &usvg::Pattern, transform: tiny_skia::Transform) -> bool {
+        let (sx, sy) = transform.pre_concat(pattern.transform()).get_scale();
+        let (w, h) = (pattern.rect().width() * sx, pattern.rect().height() * sy);
+        let pixels = f64::from(w) * f64::from(h);
+        self.pixels += pixels;
+        // Written so that something that's no number doesn't fit.
+        pixels <= Self::LARGEST
+            && self.pixels <= Self::ALL
+            && self.group(pattern.root(), tiny_skia::Transform::from_scale(sx, sy))
+    }
 }
 
 /// Cap on an SVGZ's inflated size. SVGZ is gzip, so a tiny file can claim to expand to
@@ -240,6 +348,54 @@ mod tests {
         gz.write_all(b"<svg/>").unwrap();
         let ok = gz.finish().unwrap();
         assert!(matches!(svg_bytes(&ok), Ok(Cow::Owned(_))));
+    }
+
+    fn said(svg: &str) -> String {
+        match SvgDecoder.decode(&req(svg.as_bytes())) {
+            Ok(img) => format!("{} x {}", img.width, img.height),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    /// A pattern's tile is a picture of its own, and it's as large as the file says.
+    #[test]
+    fn a_pattern_cant_ask_for_all_the_memory() {
+        let svg = |size: &str, tile: &str, inner: &str| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><defs>
+                <pattern id="p" patternUnits="userSpaceOnUse" width="{tile}" height="{tile}">{inner}</pattern></defs>
+                <rect width="{size}" height="{size}" fill="url(#p)"/></svg>"#
+            )
+        };
+        let dot = r#"<rect width="2" height="2"/>"#;
+        assert_eq!(said(&svg("100", "10", dot)), "100 x 100");
+        assert!(said(&svg("100", "11000", dot)).contains("pattern"));
+        // Tiny paper is drawn at a pixel at least, and the tile grows with it.
+        assert!(said(&svg("0.0005", "8", dot)).contains("pattern"));
+        // One that has the large one inside.
+        let nested = r#"<defs><pattern id="q" patternUnits="userSpaceOnUse" width="11000" height="11000">
+            <rect width="2" height="2"/></pattern></defs><rect width="9" height="9" stroke="url(#q)"/>"#;
+        assert!(said(&svg("100", "10", nested)).contains("pattern"));
+    }
+
+    /// Each attribute is compared with all the others of its element, so 50,000 of them take seconds and a million hours.
+    #[test]
+    fn an_element_cant_have_attributes_without_end() {
+        let many = |n: usize| (0..n).map(|i| format!(" a{i}=''")).collect::<String>();
+        let svg = |head: &str, inside: &str| {
+            format!(
+                "{head}<svg xmlns='http://www.w3.org/2000/svg' width='9' height='7'>{inside}</svg>"
+            )
+        };
+        let start = std::time::Instant::now();
+        assert!(said(&svg("", &format!("<g{}/>", many(50_000)))).contains("attributes"));
+        let hidden = format!("<!DOCTYPE svg [<!ENTITY e \"<g{}/>\">]>", many(50_000));
+        assert!(said(&svg(&hidden, "&e;")).contains("attributes"));
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+        // What's in a comment, a value or between elements doesn't count.
+        let long = "a='b' ".repeat(10_000);
+        let fine = format!("<!-- {long} --><g id=\"{long}\"/>{long}<g{}/>", many(300));
+        assert_eq!(said(&svg("", &fine)), "9 x 7");
     }
 
     #[test]

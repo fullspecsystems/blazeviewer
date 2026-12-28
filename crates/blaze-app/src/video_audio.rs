@@ -57,6 +57,7 @@ mod imp {
         pub fn pause(&self) {}
         pub fn resume(&self) {}
         pub fn set_gain(&self, _gain: f32) {}
+        pub fn set_speed(&self, _speed: f32) {}
         pub fn seek(&self, _position: std::time::Duration) {}
         pub fn sample(&self) -> Option<AudioClockSample> {
             None

@@ -232,6 +232,11 @@ impl AppCore {
             }
             return None;
         };
+        if self.reading.of.as_ref().is_some_and(|of| of.0 != item) {
+            // Its own words may take a while, or never come.
+            (self.reading.page, self.reading.of) = (Page::default(), None);
+            self.reading.version += 1;
+        }
         if let TextFrom::Track(track) = from {
             return self.read_own(item, track);
         }
@@ -1097,7 +1102,19 @@ mod tests {
         const FILM: &[u8] =
             include_bytes!("../../../blaze-decode/tests/fixtures/video/multitrack.mkv");
         let (mut core, host) = film_in_an_archive(FILM, "f.mkv");
+        // What another film said is still there.
+        let word = crate::transcription::Word {
+            text: "Hello".into(),
+            start: Duration::ZERO,
+            end: Duration::from_secs(1),
+        };
+        let mut done = crate::transcription::plan::Spans::default();
+        done.add(Duration::ZERO, Duration::from_secs(1));
+        core.reading.page = Page::of_talk(&[word], &done, &[], &[]);
+        core.reading.of = Some((7, String::new(), 1, 0, 0));
+        assert!(!core.transcript_page().is_empty());
         core.tick_transcript_tab();
+        assert!(core.transcript_page().is_empty());
         assert_eq!(core.transcript_status(), PLAY_IT);
         play(&mut core, &in_memory(FILM, "f.mkv"), false);
         let end = Instant::now() + Duration::from_secs(30);

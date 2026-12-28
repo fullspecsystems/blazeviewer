@@ -245,14 +245,19 @@ pub(crate) fn file_input(source: &dyn ItemSource, item: usize, path: &Path) -> V
     }
 }
 
-/// Whether this comes from a disc and is still encrypted. It reads the first 6 KB of an `.m2ts`, and nothing of any other file.
+/// Why a film from a disc can't be played, when that's plain from its first 6 KB. It only reads those of an `.m2ts`.
 #[cfg(any(windows, feature = "ffvideo"))]
-pub(crate) fn is_encrypted(input: &VideoInput) -> bool {
+pub(crate) fn why_it_cant_play(input: &VideoInput) -> Option<&'static str> {
+    use blaze_source::bluray::{unreadable, Unreadable};
     let (VideoInput::Path(path) | VideoInput::BluRay { path, .. }) = input else {
-        return false;
+        return None;
     };
-    let ext = path.extension().and_then(|e| e.to_str());
-    ext.is_some_and(|e| e.eq_ignore_ascii_case("m2ts")) && blaze_source::bluray::is_encrypted(path)
+    let ext = path.extension()?.to_str()?;
+    let why = ext.eq_ignore_ascii_case("m2ts").then(|| unreadable(path));
+    Some(match why?? {
+        Unreadable::Encrypted => "This video is copy-protected, so Blaze can't play it",
+        Unreadable::Blank => "There's no video in this file. It may not have finished copying",
+    })
 }
 
 /// What item `item` of `source` *is* — the dispatch the decode scheduler runs **before**

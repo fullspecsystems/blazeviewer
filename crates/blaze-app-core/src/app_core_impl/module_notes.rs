@@ -16,6 +16,11 @@ impl AppCore {
         }
         let source = self.source.clone();
         Notes::open(move || {
+            // An entry of an archive is unpacked for this, all of it.
+            let most = blaze_modules::LARGEST as u64;
+            if source.size_hint(item).is_some_and(|size| size > most) {
+                return None;
+            }
             let input = SongFile::new(source.as_ref(), item).input().ok()?;
             Some(input.whole(blaze_modules::LARGEST as u64).ok()?.to_vec())
         })

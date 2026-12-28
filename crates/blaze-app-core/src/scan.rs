@@ -2227,10 +2227,14 @@ mod stream_video_tests {
             assert_eq!(tracks[0].language.as_deref(), Some("en"));
             assert!(tracks[1].flags.forced);
             assert_eq!(
-                source.sibling_bytes(0, "A. Film (2026).en.srt").unwrap(),
+                source
+                    .sibling_bytes(0, "A. Film (2026).en.srt", 1 << 20)
+                    .unwrap(),
                 caption
             );
-            assert!(source.sibling_bytes(0, "../elsewhere.srt").is_err());
+            assert!(source
+                .sibling_bytes(0, "../elsewhere.srt", 1 << 20)
+                .is_err());
             assert_eq!(source.path(0), None);
             assert_eq!(source.name(0), "The Film · Blu-ray · 1:00:00");
             let img = crate::engine::decode_item(source, 0, None, false).unwrap();

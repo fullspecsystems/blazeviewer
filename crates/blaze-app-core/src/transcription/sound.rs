@@ -14,12 +14,13 @@ use super::{SoundSource, RATE};
 use crate::video::{item_kind, LibraryItemKind, VideoInput};
 use blaze_decode::SoundDecoder;
 
-/// The sound of `item`: a song's own decoder, or a film's (or disc's) default audio track. `playing` is what a
-/// film in an archive plays from: gigabytes that are in memory already.
+/// The sound of `item`: a song's own decoder, or a film's (or disc's) audio track: `track`, or the default. `playing` is
+/// what a film in an archive plays from: gigabytes that are in memory already.
 pub fn open(
     source: &dyn ItemSource,
     item: usize,
     playing: Option<VideoInput>,
+    track: Option<usize>,
 ) -> Result<Box<dyn SoundSource>, String> {
     let song = matches!(item_kind(source, item), LibraryItemKind::Audio(_));
     // A song's title and artist, from its tags: the file's name would only mislead.
@@ -52,7 +53,7 @@ pub fn open(
             // It would be unpacked a second time.
             None => return Err("This video isn't playing".into()),
         };
-        SoundDecoder::open_movie(&input, 2, None, false)?
+        SoundDecoder::open_movie(&input, 2, track, false)?
     };
     Ok(Box::new(Sound {
         length: decoder.length(),
@@ -82,13 +83,15 @@ impl SoundSource for Sound {
         length: Duration,
         cancel: &AtomicBool,
     ) -> Result<Vec<f32>, String> {
-        if self.decoder.position().abs_diff(from) > Duration::from_millis(1) {
-            self.decoder.seek(from).map_err(|e| e.to_string())?;
+        // A film's or a song's decoder only knows where it is once it has read on, but says where it will be.
+        let mut at = self.decoder.position();
+        if at.abs_diff(from) > Duration::from_millis(1) {
+            at = self.decoder.seek(from).map_err(|e| e.to_string())?;
         }
         // It may have landed a little earlier.
         let rate = f64::from(self.decoder.rate());
         let channels = usize::from(self.decoder.channels().max(1));
-        let early = from.saturating_sub(self.decoder.position());
+        let early = from.saturating_sub(at);
         let mut skip = (early.as_secs_f64() * rate).round() as usize;
         let wanted = (length.as_secs_f64() * rate).round() as usize;
         let mut mono: Vec<f32> = Vec::with_capacity(wanted);
@@ -208,5 +211,50 @@ mod tests {
             loudness(&high)
         );
         assert_eq!(resampled(&[0.1, 0.2], 16_000.0), vec![0.1, 0.2]);
+    }
+
+    /// A decoder only knows where it is once it has read something after a jump.
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn after_a_jump_its_the_sound_from_there() {
+        let _on = crate::audio::force(true);
+        // Ten seconds each of three tones.
+        let rate = 8_000_u32;
+        let sound = [300.0, 900.0, 2_700.0].map(|hz| tone(hz, f64::from(rate), 10.0));
+        let samples = sound.iter().flatten().map(|s| (s * 30_000.0) as i16);
+        let samples: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tones.wav");
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        wav[4..8].copy_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
+        wav.extend(b"\x02\0\x10\0data");
+        wav.extend((samples.len() as u32).to_le_bytes());
+        wav.extend(samples);
+        std::fs::write(&path, wav).unwrap();
+        let source = blaze_source::FsSource::new(vec![path]);
+        let go = AtomicBool::new(false);
+        let second = Duration::from_secs(1);
+        let mut sound = open(&source, 0, None, None).unwrap();
+        // On from the beginning, forward, on from there, back, and forward again.
+        for (from, hz) in [
+            (0, 300),
+            (12, 900),
+            (13, 900),
+            (4, 300),
+            (25, 2_700),
+            (15, 900),
+        ] {
+            let heard = sound.read(second * from, second, &go).unwrap();
+            assert_eq!(heard.len(), RATE as usize, "at {from} s");
+            let up = heard
+                .windows(2)
+                .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+                .count();
+            assert!(
+                up.abs_diff(hz) < 10,
+                "at {from} s it's {up} Hz and not {hz}"
+            );
+        }
     }
 }

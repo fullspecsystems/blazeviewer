@@ -14,8 +14,6 @@ use crate::audio_session::{AudioSession, Command, Intent, Report, State};
 use crate::song_file::SongFile;
 use crate::video::{AudioClockSample, AudioClockState, VideoSessionId};
 
-/// How close a clock sample must be to a seek's target to count as its landing.
-const LANDED: Duration = Duration::from_millis(300);
 /// Left and Right step a track as they step a film: ±2 s, Shift ±10 s.
 const STEP: Duration = Duration::from_secs(2);
 const SHIFT_STEP: Duration = Duration::from_secs(10);
@@ -182,6 +180,11 @@ impl AppCore {
             return self.start_audio_at(item, at);
         }
         match a.session.state() {
+            // It couldn't be read from its archive. Perhaps it can now.
+            State::Failed(_) if a.input.is_none() => {
+                let at = a.session.position();
+                return self.start_audio_at(item, at);
+            }
             State::Ended | State::Failed(_) => a.session.replay(now),
             State::Stopped => return self.start_audio(item),
             _ => {
@@ -408,8 +411,8 @@ impl AppCore {
         };
         let old = self.effects.iter().any(old);
         let id = sample.session_id;
-        let landed = a.session.state() != &State::Seeking
-            || sample.position.abs_diff(a.session.position()) <= LANDED;
+        let there = a.session.lands(sample.position, speed, now);
+        let landed = a.session.state() != &State::Seeking || there;
         let plays = a.session.intent() == Intent::Play;
         a.rests = sample.state == AudioClockState::Paused && !old && landed && !plays;
         match sample.state {
@@ -450,9 +453,7 @@ impl AppCore {
                         );
                     }
                     State::Seeking => {
-                        let target = s.position();
-                        let near = sample.position.abs_diff(target) <= LANDED;
-                        if near {
+                        if there {
                             let generation = s.generation();
                             s.report(
                                 id,
@@ -481,7 +482,6 @@ impl AppCore {
             AudioClockState::Ended => {
                 // Nothing is left to play from there on.
                 let generation = s.generation();
-                let near = sample.position.abs_diff(s.position()) <= LANDED;
                 match s.state() {
                     _ if old => {}
                     State::Opening => s.report(
@@ -493,7 +493,7 @@ impl AppCore {
                         },
                         now,
                     ),
-                    State::Seeking if near => s.report(
+                    State::Seeking if there => s.report(
                         id,
                         Report::SeekLanded {
                             generation,
@@ -922,6 +922,105 @@ pub(super) mod tests {
             &effects(&mut core),
             |e| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if *position == Duration::from_secs(30))
         ));
+    }
+
+    /// The toolbar's button is for songs, too.
+    #[test]
+    fn the_toolbar_can_play_a_song() {
+        let (mut core, _on) = song_core();
+        assert!(core.current_has_motion() && !core.motion_playing());
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 1.0));
+        assert!(core.current_has_motion() && core.motion_playing());
+        core.toggle_play_pause();
+        assert!(!core.motion_playing());
+    }
+
+    /// The clock is only asked four times a second, and at 4x a second has gone by until then.
+    #[test]
+    fn a_seek_lands_at_any_speed() {
+        for (speed, heard) in [
+            (4.0, [12.8, 13.8]),
+            (1.0, [12.4, 12.6]),
+            (2.0, [12.0, 12.5]),
+        ] {
+            let (mut core, _on) = song_core();
+            core.toggle_play_pause();
+            let id = core.audio_play.as_ref().unwrap().session.id();
+            core.audio_track_duration(id.0, Some(Duration::from_secs(60)));
+            core.set_playback_speed(speed);
+            core.video_audio_clock(sample(id, AudioClockState::Playing, 10.0));
+            assert!(core.audio_seek(false));
+            effects(&mut core);
+            for at in heard {
+                core.now += Duration::from_millis(250);
+                core.video_audio_clock(sample(id, AudioClockState::Playing, at));
+            }
+            let state = |c: &AppCore| c.audio_play.as_ref().unwrap().session.state().clone();
+            assert_eq!(state(&core), State::Playing, "at {speed}x");
+            core.toggle_play_pause();
+            let pauses = |e: &_| matches!(e, contract::CoreEffect::PauseVideoAudio);
+            assert!(has(&effects(&mut core), pauses), "at {speed}x");
+        }
+    }
+
+    /// The sound's device went away and came back, and somebody pressed Pause in between.
+    #[test]
+    fn play_goes_on_after_a_pause_while_it_buffered() {
+        let (mut core, _on) = song_core();
+        core.toggle_play_pause();
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 10.0));
+        core.video_audio_clock(sample(id, AudioClockState::Buffering, 10.0));
+        core.toggle_play_pause();
+        effects(&mut core);
+        for _ in 0..60 {
+            core.now += Duration::from_millis(250);
+            core.video_audio_clock(sample(id, AudioClockState::Paused, 10.0));
+            core.poll_audio();
+        }
+        core.toggle_play_pause();
+        let goes_on = |e: &_| matches!(e, contract::CoreEffect::ResumeVideoAudio);
+        assert!(has(&effects(&mut core), goes_on));
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 10.1));
+        assert_eq!(
+            core.audio_play.as_ref().unwrap().session.state(),
+            &State::Playing
+        );
+    }
+
+    /// A song in an archive that can't be read the first time.
+    #[test]
+    fn a_song_that_couldnt_be_unpacked_is_unpacked_once_more() {
+        struct Flaky(std::sync::atomic::AtomicUsize);
+        impl blaze_source::ItemSource for Flaky {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                "song.flac"
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                match self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                    0 => Err(std::io::ErrorKind::TimedOut.into()),
+                    _ => Ok(b"fLaC".to_vec()),
+                }
+            }
+        }
+        let (mut core, _on) = song_core();
+        core.source = std::sync::Arc::new(Flaky(Default::default()));
+        let starts = |e: &_| matches!(e, contract::CoreEffect::StartAudio { .. });
+        for (time, plays) in [(1, false), (2, true)] {
+            core.audio_play_pause(0);
+            let mut all = Vec::new();
+            for _ in 0..200 {
+                core.poll_audio();
+                all.extend(effects(&mut core));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(has(&all, starts), plays, "time {time}");
+        }
     }
 
     /// The engine has nothing left to play there, so it never says that it plays.

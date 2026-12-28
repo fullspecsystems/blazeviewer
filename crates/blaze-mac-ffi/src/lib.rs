@@ -141,7 +141,11 @@ pub struct AppCoreHandle {
     /// Rebuilt with the snapshot each `inspector_refresh`.
     inspector_actions: Vec<(usize, String, String)>,
     /// The places that were last searched for in the transcript.
-    transcript_found: Vec<blaze_app_core::app_core_impl::transcript_tab::TranscriptPlace>,
+    /// Which recording it was found in, and where.
+    transcript_found: (
+        String,
+        Vec<blaze_app_core::app_core_impl::transcript_tab::TranscriptPlace>,
+    ),
     /// Export mode's panel model (task #89, rung 2), snapshotted by `export_refresh` on a
     /// `PanelsChanged` marker so the getters below read one consistent view.
     export_snapshot: Option<blaze_app_core::export_panel::ExportPanel>,
@@ -349,7 +353,7 @@ impl AppCoreHandle {
             audio_picker_snapshot: Vec::new(),
             inspector_snapshot: Vec::new(),
             inspector_actions: Vec::new(),
-            transcript_found: Vec::new(),
+            transcript_found: Default::default(),
             export_snapshot: None,
             tree_snapshot: TreeRows::Listed(Vec::new()),
             pending_launch_paths: Vec::new(),
@@ -724,14 +728,14 @@ impl AppCoreHandle {
     /// How often `what` is said. The first places are in `transcript_places` then.
     fn transcript_find(&mut self, what: String) -> usize {
         let (count, places) = self.core.transcript_find(&what);
-        self.transcript_found = places;
+        self.transcript_found = (self.transcript_item(), places);
         count
     }
 
     /// Five for each place in the list: the heading above it, empty for none, its time, and what's said before the
     /// words, the words and what's after them.
     fn transcript_places(&self) -> Vec<String> {
-        let places = self.transcript_found.iter();
+        let places = self.transcript_found.1.iter();
         let five = places.flat_map(|p| {
             let e = &p.excerpt;
             let heading = p.heading.clone().unwrap_or_default();
@@ -748,9 +752,19 @@ impl AppCoreHandle {
 
     fn transcript_go_to_place(&mut self, place: usize) {
         self.core.now = Instant::now();
-        if let Some(at) = self.transcript_found.get(place).map(|p| p.excerpt.at) {
+        // Another recording may have come since.
+        let (item, places) = &self.transcript_found;
+        let still = *item == self.transcript_item();
+        if let Some(at) = places.get(place).filter(|_| still).map(|p| p.excerpt.at) {
             self.core.transcript_go_to(at);
         }
+    }
+
+    /// The recording on screen: another text for another one.
+    fn transcript_item(&self) -> String {
+        let core = &self.core;
+        core.displayed_item
+            .map_or(String::new(), |i| format!("{} {i}", core.content_gen))
     }
 
     /// From 0 to 1, and 2 when there's no more to wait for.
@@ -5639,7 +5653,10 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
         // Session-video audio (task #84 §7): the host owns the AVAudioEngine sink; the
         // Rust FFmpeg decoder behind it is driven through the video_audio_* accessors.
         // (StartVideoAudio is intercepted in `next_effect` — the input must be stashed.)
-        C::StopVideoAudio => E::StopVideoAudio,
+        C::StopVideoAudio => {
+            forget_audio_input();
+            E::StopVideoAudio
+        }
         C::SelectAudioTrack { row } => E::SelectAudioTrack(row),
         C::PauseVideoAudio => E::PauseVideoAudio,
         C::ResumeVideoAudio => E::ResumeVideoAudio,
@@ -5723,6 +5740,15 @@ fn stash_audio_input(session_id: u64, input: AudioFrom, selected: Option<usize>,
     });
 }
 
+/// Nobody will open it any more. A song that couldn't be opened waits here for another try, and one from an archive is
+/// all of it, unpacked.
+fn forget_audio_input() {
+    #[cfg(feature = "ffvideo")]
+    {
+        *AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 /// Open the audio decoder over the container `StartVideoAudio` stashed for
 /// `session_id`, **off the main actor**. Returns a nonzero pointer to a boxed
 /// [`SessionAudioDecoder`] on success, or `0` for no-audio / open failure. The
@@ -5769,7 +5795,9 @@ fn open_stashed_session_audio(session_id: u64) -> usize {
                 })) as usize
             }
             Err(e) => {
-                eprintln!("video audio open failed: {e}"); // stash survives for retry
+                // The stash survives for a retry. The reason can have a song's name in it.
+                let why = blaze_app_core::console::reason(&e);
+                eprintln!("video audio open failed: {why}");
                 0
             }
         }
@@ -7351,6 +7379,7 @@ mod ffi {
         fn transcript_find(&mut self, what: String) -> usize;
         fn transcript_places(&self) -> Vec<String>;
         fn transcript_go_to_place(&mut self, place: usize);
+        fn transcript_item(&self) -> String;
         fn transcript_progress(&self) -> f64;
         fn transcription_language(&self) -> String;
         fn transcription_language_chosen(&self) -> String;

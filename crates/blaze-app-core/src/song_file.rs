@@ -66,8 +66,9 @@ impl<'a> SongFile<'a> {
         self.source.sibling_names(self.item)
     }
 
-    pub fn sibling(&self, name: &str) -> Option<Vec<u8>> {
-        self.source.sibling_bytes(self.item, name).ok()
+    /// `None` also for one that has more than `most` bytes.
+    pub fn sibling(&self, name: &str, most: u64) -> Option<Vec<u8>> {
+        self.source.sibling_bytes(self.item, name, most).ok()
     }
 
     pub fn is_module(&self) -> bool {

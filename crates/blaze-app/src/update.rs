@@ -179,7 +179,53 @@ mod linux {
     struct Staged {
         tmp: PathBuf,
         target: PathBuf,
+        /// What was there when the download began.
+        was: Option<Which>,
     }
+
+    /// A file's number, size and time: another one after somebody has replaced it.
+    type Which = (u64, u64, std::time::SystemTime);
+
+    fn which(path: &Path) -> Option<Which> {
+        use std::os::unix::fs::MetadataExt;
+        let file = std::fs::metadata(path).ok()?;
+        Some((file.ino(), file.len(), file.modified().ok()?))
+    }
+
+    /// Where this Blaze keeps its download. Another one that runs has a name of its own: they'd write into each other's.
+    fn part(dir: &Path, version: &str) -> PathBuf {
+        let (slug, me) = (blaze_app_core::APP_SLUG, std::process::id());
+        dir.join(format!(".{slug}-update-{version}-{me}.AppImage.part"))
+    }
+
+    /// What a Blaze that crashed has left there. A download takes minutes, so one from yesterday is nobody's.
+    fn sweep(dir: &Path) {
+        const OLD: Duration = Duration::from_secs(24 * 60 * 60);
+        let ours = format!(".{}-update-", blaze_app_core::APP_SLUG);
+        for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            let old = || file.metadata().ok()?.modified().ok()?.elapsed().ok();
+            if name.starts_with(&ours)
+                && name.ends_with(".AppImage.part")
+                && old().is_some_and(|age| age > OLD)
+            {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+    }
+
+    /// Put the download in place. Not when another Blaze has replaced the program since: that one may be newer, and if it
+    /// isn't, the next start finds this version again.
+    fn put_in_place(s: &Staged) -> std::io::Result<()> {
+        if which(&s.target) != s.was {
+            return std::fs::remove_file(&s.tmp);
+        }
+        std::fs::rename(&s.tmp, &s.target).inspect_err(|_| {
+            let _ = std::fs::remove_file(&s.tmp);
+        })
+    }
+
     static STAGED: OnceLock<Mutex<Option<Staged>>> = OnceLock::new();
     /// Set once the "update ready" toast has fired, so [`newly_ready`] returns true exactly once.
     static TOASTED: AtomicBool = AtomicBool::new(false);
@@ -240,11 +286,8 @@ mod linux {
         // installed to /opt as root), we simply don't stage — the user can re-download from the
         // feed. (A toast-based "update available" notify for the read-only case is a future add.)
         let dir = target.parent().ok_or("$APPIMAGE has no parent directory")?;
-        let tmp = dir.join(format!(
-            ".{}-update-{}.AppImage.part",
-            blaze_app_core::APP_SLUG,
-            manifest.version
-        ));
+        sweep(dir);
+        let (tmp, was) = (part(dir, &manifest.version), which(&target));
 
         let staged_result = (|| -> Result<(), String> {
             download_to(&agent, &asset.url, &tmp)?;
@@ -264,7 +307,7 @@ mod linux {
             return Err(e);
         }
 
-        *staged().lock().unwrap() = Some(Staged { tmp, target });
+        *staged().lock().unwrap() = Some(Staged { tmp, target, was });
         eprintln!(
             "{}: update {} downloaded; it installs when you quit.",
             blaze_app_core::APP_NAME,
@@ -336,12 +379,49 @@ mod linux {
         let Some(s) = staged().lock().unwrap().take() else {
             return;
         };
-        if let Err(e) = std::fs::rename(&s.tmp, &s.target) {
+        if let Err(e) = put_in_place(&s) {
             eprintln!(
                 "{}: applying the downloaded update failed: {e}",
                 blaze_app_core::APP_NAME
             );
-            let _ = std::fs::remove_file(&s.tmp);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Two Blazes that run at the same time find the same update, or one of them finds a newer one.
+        #[test]
+        fn only_the_first_of_two_replaces_the_program() {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("Blaze.AppImage");
+            std::fs::write(&target, "1").unwrap();
+            let stage = |name: &str, says: &str| {
+                let tmp = part(dir.path(), name);
+                std::fs::write(&tmp, says).unwrap();
+                let (target, was) = (target.clone(), which(&target));
+                Staged { tmp, target, was }
+            };
+            let (old, new) = (stage("2", "2"), stage("3", "3"));
+            put_in_place(&new).unwrap();
+            put_in_place(&old).unwrap();
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "3");
+            assert_eq!(
+                std::fs::read_dir(dir.path()).unwrap().count(),
+                1,
+                "nothing is left"
+            );
+            // One that crashed yesterday, and one that's at work.
+            let (left, busy) = (part(dir.path(), "4"), part(dir.path(), "5"));
+            for part in [&left, &busy] {
+                std::fs::write(part, "").unwrap();
+            }
+            let yesterday = std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60);
+            let file = std::fs::File::options().write(true).open(&left).unwrap();
+            file.set_modified(yesterday).unwrap();
+            sweep(dir.path());
+            assert!(!left.exists() && busy.exists() && target.exists());
         }
     }
 }

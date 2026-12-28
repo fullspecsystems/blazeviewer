@@ -72,8 +72,7 @@ final class LibrarySound: NSObject {
         options.progressHandler = { part, _, _, _ in work.heard(part) }
         let (box, done) = (Box(), DispatchSemaphore(value: 0))
         let request = PHImageManager.default().requestAVAsset(forVideo: photo, options: options) { asset, _, info in
-            box.asset = asset
-            box.why = asset == nil ? reason(info, asked: network) : nil
+            box.put(asset, asset == nil ? reason(info, asked: network) : nil)
             done.signal()
         }
         work.whenLeft {
@@ -81,7 +80,8 @@ final class LibrarySound: NSObject {
             done.signal()
         }
         done.wait()
-        guard let asset = box.asset else { throw box.why ?? trouble("Photos didn't hand over this video") }
+        let (found, why) = box.take()
+        guard let asset = found else { throw why ?? trouble("Photos didn't hand over this video") }
         if network {
             let kind = (asset as? AVURLAsset)?.url.scheme ?? "\(type(of: asset))"
             blazeTrace("transcript: a video from iCloud comes as \(kind)")
@@ -168,9 +168,13 @@ final class LibrarySound: NSObject {
         NSError(domain: "BlazeLibrarySound", code: code, userInfo: [NSLocalizedDescriptionKey: why])
     }
 
+    /// Photos may still be putting something in while whoever waited has left and looks.
     private final class Box: @unchecked Sendable {
-        var asset: AVAsset?
-        var why: NSError?
+        private let lock = NSLock()
+        private var (asset, why): (AVAsset?, NSError?)
+
+        func put(_ asset: AVAsset?, _ why: NSError?) { lock.withLock { (self.asset, self.why) = (asset, why) } }
+        func take() -> (AVAsset?, NSError?) { lock.withLock { (asset, why) } }
     }
 
     /// Between this thread and the one that loads. Only one of them has it at a time.

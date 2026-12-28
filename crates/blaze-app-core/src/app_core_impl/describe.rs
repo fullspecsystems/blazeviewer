@@ -583,6 +583,26 @@ impl AppCore {
         }
     }
 
+    /// What's being read or sent for a description goes no further once somebody has chosen another model or server, or no
+    /// descriptions by themselves.
+    pub(super) fn apply_description_server(&mut self, old: &crate::settings::Settings) {
+        let new = &self.settings;
+        let elsewhere = (
+            old.describe_backend,
+            &old.describe_endpoint,
+            &old.describe_model,
+        ) != (
+            new.describe_backend,
+            &new.describe_endpoint,
+            &new.describe_model,
+        );
+        let off = old.describe_auto && !new.describe_auto;
+        let by_itself = |s: &crate::describe::DescribeScan| s.question.is_none();
+        if elsewhere || off && self.describe_scan.as_ref().is_some_and(by_itself) {
+            self.describe_scan = None;
+        }
+    }
+
     /// **Copy AI description** (Edit / context menu, task #44): put the current photo's
     /// description on the clipboard. Uses the cached description when present; otherwise
     /// kicks the describe off-thread and copies when it lands (`copy_when_done`, the
@@ -1287,6 +1307,47 @@ mod tests {
         }
         request.read_exact(&mut vec![0; len.unwrap()]).unwrap();
         (core, stream)
+    }
+
+    /// Somebody writes a question, and another photo comes up before it's finished.
+    #[test]
+    fn a_question_is_never_asked_about_another_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let photos = ["a.jpg", "b.jpg"].map(|n| dir.path().join(n));
+        for photo in &photos {
+            std::fs::write(photo, include_bytes!("../../tests/fixtures/orient6.jpg")).unwrap();
+        }
+        for (then, asked) in [(0, true), (1, false)] {
+            let mut core = test_core();
+            core.source = Arc::new(blaze_source::FsSource::new(photos.to_vec()));
+            core.settings.describe_backend = DescribeBackend::LocalEndpoint;
+            core.settings.describe_endpoint = "http://127.0.0.1:9/v1".into();
+            core.displayed_item = Some(0);
+            core.ask_image();
+            core.displayed_item = Some(then);
+            core.ask_describe("What is it?".into());
+            assert_eq!(core.describe_scan.is_some(), asked, "{then}");
+        }
+    }
+
+    /// Whoever chooses another model or server doesn't want the old one to get this photo.
+    #[test]
+    fn another_server_calls_off_what_was_on_its_way() {
+        let change: [fn(&mut crate::settings::Settings); 4] = [
+            |s| s.describe_backend = DescribeBackend::AppleOnDevice,
+            |s| s.describe_endpoint = "http://127.0.0.1:9/v1".into(),
+            |s| s.describe_model = "another".into(),
+            |s| s.slideshow_interval_secs += 1.0,
+        ];
+        for (i, change) in change.into_iter().enumerate() {
+            let (mut core, _stream) = stalled_describe();
+            let cancel = Arc::clone(&core.describe_scan.as_ref().unwrap().cancel);
+            let mut new = core.settings.clone();
+            change(&mut new);
+            core.apply_settings(new);
+            let off = cancel.load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!((off, core.describe_scan.is_none()), (i < 3, i < 3), "{i}");
+        }
     }
 
     #[test]

@@ -305,8 +305,10 @@ pub trait ItemSource: Send + Sync {
     /// `name` must be one the source itself produced; anything else is `NotFound`. The
     /// source resolves it — the caller never builds a path, so this cannot be walked out of
     /// the archive or the folder.
-    fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
-        let _ = (i, name);
+    ///
+    /// One with more than `most` bytes is an error, and isn't read: it was found by its name alone.
+    fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
+        let _ = (i, name, most);
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "this source has no siblings",
@@ -514,7 +516,8 @@ impl ItemSource for FsSource {
     /// The name is rejected unless it is a bare file name: a caller-supplied
     /// `../../etc/passwd` must not be readable through a sidecar lookup, however it got
     /// here.
-    fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
+    fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
+        use io::Read;
         let dir = self.beside(i).ok_or_else(out_of_range)?;
         if Path::new(name).components().count() != 1 {
             return Err(io::Error::new(
@@ -522,7 +525,13 @@ impl ItemSource for FsSource {
                 "a sidecar name must be a bare file name",
             ));
         }
-        std::fs::read(dir.join(name))
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(dir.join(name))?;
+        file.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > most {
+            return Err(sidecar_too_large());
+        }
+        Ok(bytes)
     }
 
     fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
@@ -1047,7 +1056,7 @@ impl ItemSource for ZipSource {
     /// Read a sibling entry by its exact archive name. Same bomb guards as
     /// [`bytes`](ItemSource::bytes) — a sidecar is untrusted input like anything else in
     /// the archive.
-    fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
+    fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
         // Scope the lookup to item `i`'s own directory, so a name from elsewhere in the
         // archive can't be pulled in through a sidecar read.
         let entry = self.entries.get(i).ok_or_else(out_of_range)?;
@@ -1065,11 +1074,8 @@ impl ItemSource for ZipSource {
                 None => archive.by_name(name).map_err(zip_to_io)?,
             };
             let size = file.size();
-            if size > MAX_ENTRY_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "archive entry too large",
-                ));
+            if size > most.min(MAX_ENTRY_BYTES) {
+                return Err(sidecar_too_large());
             }
             buf.try_reserve_exact(size as usize).map_err(|_| {
                 io::Error::new(
@@ -1083,6 +1089,10 @@ impl ItemSource for ZipSource {
         self.checkin(archive);
         Ok(buf)
     }
+}
+
+pub(crate) fn sidecar_too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "sidecar too large")
 }
 
 /// The forward-slashed directory part of an archive entry name (`""` at the root).
@@ -1575,9 +1585,9 @@ impl ItemSource for ScopedSource {
         }
     }
 
-    fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
+    fn sibling_bytes(&self, i: usize, name: &str, most: u64) -> io::Result<Vec<u8>> {
         let &j = self.index.get(i).ok_or_else(out_of_range)?;
-        self.inner.sibling_bytes(j, name)
+        self.inner.sibling_bytes(j, name, most)
     }
 }
 
@@ -2797,7 +2807,7 @@ mod tests {
         );
 
         let bytes = src
-            .sibling_bytes(0, "movie.en.srt")
+            .sibling_bytes(0, "movie.en.srt", 1 << 20)
             .expect("read the sidecar");
         assert!(String::from_utf8_lossy(&bytes).contains("Hi"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2813,7 +2823,7 @@ mod tests {
         let src = FsSource::new(vec![dir.join("movie.mp4")]);
 
         for bad in ["../secret.srt", "sub/deep.srt", "/etc/passwd"] {
-            let e = src.sibling_bytes(0, bad).expect_err(bad);
+            let e = src.sibling_bytes(0, bad, 1 << 20).expect_err(bad);
             assert!(
                 matches!(
                     e.kind(),
@@ -2823,7 +2833,7 @@ mod tests {
             );
         }
         assert!(
-            src.sibling_bytes(9, "movie.mp4").is_err(),
+            src.sibling_bytes(9, "movie.mp4", 1 << 20).is_err(),
             "out-of-range item"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -2855,7 +2865,7 @@ mod tests {
             vec!["a.jpg", "movie.en.srt", "movie.mkv", "readme.txt"],
             "siblings include entries the index rejected"
         );
-        let bytes = src.sibling_bytes(0, "movie.en.srt").expect("read");
+        let bytes = src.sibling_bytes(0, "movie.en.srt", 1 << 20).expect("read");
         assert_eq!(bytes, b"hello subs");
         let _ = std::fs::remove_file(&z);
     }
@@ -2891,11 +2901,11 @@ mod tests {
         );
 
         assert_eq!(
-            src.sibling_bytes(s1, "S1/movie.en.srt").unwrap(),
+            src.sibling_bytes(s1, "S1/movie.en.srt", 1 << 20).unwrap(),
             b"s1 subs"
         );
         assert!(
-            src.sibling_bytes(s1, "S2/other.en.srt").is_err(),
+            src.sibling_bytes(s1, "S2/other.en.srt", 1 << 20).is_err(),
             "a read outside the item's folder is refused"
         );
         let _ = std::fs::remove_file(&z);
@@ -2917,7 +2927,7 @@ mod tests {
         let src = SevenZSource::open(&path, None, is_img).unwrap();
         assert_eq!(src.len(), 1);
         assert!(src.sibling_names(0).is_empty());
-        assert!(src.sibling_bytes(0, "a.en.srt").is_err());
+        assert!(src.sibling_bytes(0, "a.en.srt", 1 << 20).is_err());
         let _ = std::fs::remove_file(&path);
     }
 
@@ -2940,7 +2950,10 @@ mod tests {
             .sibling_names(0)
             .iter()
             .any(|n| n == "S1/movie.en.srt"));
-        assert_eq!(scoped.sibling_bytes(0, "S1/movie.en.srt").unwrap(), b"subs");
+        assert_eq!(
+            scoped.sibling_bytes(0, "S1/movie.en.srt", 1 << 20).unwrap(),
+            b"subs"
+        );
         assert!(
             scoped.sibling_names(9).is_empty(),
             "out-of-range is empty, not a panic"

@@ -229,13 +229,20 @@ impl AppCore {
             }
         };
         let place = Some(self.undo_stack.reserve());
+        let key = choosing.slot.map(|slot| (slot, self.album_key(slot)));
         self.ask_library(library, change, album, choosing.plain, place);
         if let Some(asked) = self.library_changes.last_mut() {
-            asked.slot = choosing.slot;
+            asked.slot = key;
         }
     }
 
     /// From now on, that number key adds to `album`. No other key does.
+    /// The album of that number key, or nothing.
+    fn album_key(&self, slot: u8) -> String {
+        let album = self.settings.album_slots.get(usize::from(slot));
+        album.cloned().unwrap_or_default()
+    }
+
     fn set_album_slot(&mut self, slot: u8, album: &str) {
         self.settings.give_album_key(usize::from(slot), album);
         self.emit_panels_changed();
@@ -341,9 +348,10 @@ impl AppCore {
     /// An empty album, which that number key adds to once it's there.
     pub fn new_album_for_key(&mut self, slot: u8, title: &str) {
         let asked = self.library_changes.len();
+        let now = self.album_key(slot);
         self.new_album(title, false, false);
         if let Some(asked) = self.library_changes.get_mut(asked) {
-            asked.slot = Some(slot);
+            asked.slot = Some((slot, now));
         }
     }
 
@@ -692,8 +700,11 @@ impl AppCore {
         if let Some(undoing) = undoing {
             self.undo_stack.settle(undoing.place, None);
         }
-        if let (Some(slot), Some(album)) = (slot, &did.album) {
-            self.set_album_slot(slot, album);
+        if let (Some((slot, was)), Some(album)) = (slot, &did.album) {
+            // Somebody may have given that key another album since.
+            if self.album_key(slot) == was {
+                self.set_album_slot(slot, album);
+            }
         }
         let reveal = reveal && self.tree_panel_visible();
         if let (true, Some(new), Some(view)) = (reveal, &did.album, &mut self.library_view) {

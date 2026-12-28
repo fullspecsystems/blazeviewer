@@ -478,6 +478,9 @@ final class CoreModel {
     @ObservationIgnored var transcriptTyping = false
     /// Counts the times that somebody asked for the field.
     private(set) var transcriptSearchAsked = 0
+    /// Goes up with everything that's chosen in the Transcript tab's menu.
+    @ObservationIgnored private var transcriptChoices = 0
+    private var transcriptItem: String { core.transcript_item().toString() }
     private(set) var transcriptKey: TranscriptKey?
 
     struct TranscriptKey: Equatable {
@@ -1669,6 +1672,7 @@ final class CoreModel {
 
     /// One of `transcriptTracks`.
     func chooseTranscriptTrack(_ track: Int) {
+        transcriptChoices += 1
         core.transcript_choose(Int32(track))
         kick()
         refreshTranscript()
@@ -1677,10 +1681,17 @@ final class CoreModel {
     /// `nil`: as the file sounds.
     func chooseSpeechLanguage(_ language: SpeechLanguages.Language?) {
         guard let language, !language.isHere else { return setSpeechLanguage(language?.tag ?? "") }
-        Task { if await speech.fetch(language) { setSpeechLanguage(language.tag) } }
+        transcriptChoices += 1
+        let (choice, film) = (transcriptChoices, transcriptItem)
+        Task {
+            // Somebody may have chosen something else since, or gone on to another film.
+            guard await speech.fetch(language), choice == transcriptChoices, film == transcriptItem else { return }
+            setSpeechLanguage(language.tag)
+        }
     }
 
     private func setSpeechLanguage(_ tag: String) {
+        transcriptChoices += 1
         core.transcript_choose(-1)
         core.set_transcription_language(tag)
         kick()
@@ -4624,6 +4635,8 @@ final class CoreModel {
                     scaleMode: menu.scale, canvas: canvas, model: self, startSecs: startSecs,
                     streamed: true, warm: warm)
                 self.nativeVideo = player
+                // The core said so before there was a player.
+                player.setSpeed(self.core.playback_speed())
                 player.expectFirstPicture(again: again, hurried: self.core.slide_plays()) { [weak self, weak player] next in
                     guard let self, let player, self.nativeVideo === player else { return }
                     if next == .askAgain {

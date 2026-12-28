@@ -51,27 +51,31 @@ impl AppCore {
             || (!self.next_not_shown_yet() && self.displayed_item.is_some_and(named))
     }
 
-    fn library_photo_on_screen(&self) -> Option<Arc<str>> {
-        let known = self.source.library_item(self.displayed_item?)?;
-        Some(known.id.clone())
+    /// Which one is on screen, whatever its place in the deck: the library's own name for it, or the file, and for an
+    /// entry of an archive that and its name.
+    fn whats_on_screen(&self) -> Option<crate::frame_capture::Asked> {
+        let item = self.displayed_item?;
+        let known = self.source.library_item(item).map(|k| k.id.clone());
+        let file = self.source.path(item).or(self.source.container());
+        Some((
+            known,
+            file.map(Path::to_path_buf),
+            self.source.name(item).to_string(),
+        ))
     }
 
     /// Someone begins to write a question.
     pub(super) fn remember_asked_about(&mut self) {
-        let photo = self.library_photo_on_screen();
-        if let Some(view) = self.library_view.as_mut() {
-            view.asked_about = photo;
-        }
+        self.frame_capture.asked_about = self.whats_on_screen();
     }
 
     /// And has finished it. If the photo has left in the meantime, another one is on screen, which was
     /// never meant.
     pub(super) fn asked_about_is_gone(&mut self) -> bool {
-        let view = self.library_view.as_mut();
-        let Some(asked) = view.and_then(|v| v.asked_about.take()) else {
+        let Some(asked) = self.frame_capture.asked_about.take() else {
             return false;
         };
-        let gone = self.library_photo_on_screen() != Some(asked);
+        let gone = self.whats_on_screen() != Some(asked);
         if gone {
             self.show_toast("The photo you asked about isn't here anymore");
         }

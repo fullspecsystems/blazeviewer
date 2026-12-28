@@ -211,8 +211,12 @@ pub fn container(ext: &str) -> Option<AudioContainer> {
 
 /// The same for a whole name. On the Amiga a module's kind came first: `mod.axel f`.
 pub fn container_of(name: &str) -> Option<AudioContainer> {
-    let known = name.rsplit_once('.').and_then(|(_, ext)| container(ext));
-    let module = blaze_modules::is_module_name(name);
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext);
+    let known = ext.and_then(container);
+    // `mod.photo.jpg` is a photo.
+    let another = ext.is_some_and(blaze_decode::is_supported_extension)
+        || blaze_source::archive_kind(std::path::Path::new(name)).is_some();
+    let module = !another && blaze_modules::is_module_name(name);
     match known {
         Some(AudioContainer::Module) => module.then_some(AudioContainer::Module),
         None if module && enabled() => Some(AudioContainer::Module),

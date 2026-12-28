@@ -53,11 +53,12 @@ impl Transcriber for MacSpeech {
         if let Some(photo) = source.stable_id(item).filter(|_| source.remote()) {
             return crate::library_sound::open(photo, &how);
         }
-        let playing = how.playing;
+        let (playing, track) = (how.playing, how.track);
         Ok(blaze_app_core::transcription::sound::open(
             source.as_ref(),
             item,
             playing,
+            track,
         )?)
     }
 
@@ -205,6 +206,7 @@ mod tests {
         let source: Arc<dyn ItemSource> = Arc::new(Archive);
         let how = SoundAccess {
             playing: None,
+            track: None,
             fetch: false,
             fetching: &|| (),
             stop: &AtomicBool::new(false),

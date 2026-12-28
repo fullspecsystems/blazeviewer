@@ -687,6 +687,15 @@ mod module_tests {
         for name in ["a.xm", "A.MOD", "mod.axel f", "zip/dir/tune.it"] {
             assert_eq!(container_of(name), Some(AudioContainer::Module), "{name}");
         }
+        // Only what has no other kind: the Amiga put it first.
+        for other in [
+            "mod.photo.jpg",
+            "MOD.lbx",
+            "mod.parts.zip",
+            "mod.manual.pdf",
+        ] {
+            assert_eq!(container_of(other), None, "{other}");
+        }
         assert_eq!(container_of("go.mod"), None);
         assert_eq!(container_of("a.mp3"), Some(AudioContainer::Mpeg));
         let _off = crate::audio::force(false);

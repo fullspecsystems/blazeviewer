@@ -60,6 +60,8 @@ pub trait Transcriber: Send + Sync {
 pub struct SoundAccess<'a> {
     /// What a film in an archive plays from. `None` for everything that can be opened by itself.
     pub playing: Option<VideoInput>,
+    /// The audio track, when it isn't the default one: its stream's number in the file.
+    pub track: Option<usize>,
     /// A video that's only in iCloud may be fetched from there. If not, it's [`NoSound::InCloud`].
     pub fetch: bool,
     /// Called when that begins: it can take a while.
@@ -263,7 +265,7 @@ impl Job {
         let (answer, answers) = std::sync::mpsc::channel::<Answer>();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
-        let (item, model) = (key.item, key.model.clone());
+        let (item, model, track) = (key.item, key.model.clone(), key.track);
         let spawned = std::thread::Builder::new()
             .name("blaze-transcribe".into())
             .spawn(move || {
@@ -272,6 +274,7 @@ impl Job {
                 let opened = engine.and_then(|engine| {
                     let how = SoundAccess {
                         playing,
+                        track,
                         fetch,
                         fetching: &|| {
                             let _ = answer.send(Answer::Fetching);
@@ -646,6 +649,20 @@ impl AppCore {
         film.position(self.now).map(|at| (item, at))
     }
 
+    /// The film's audio track that somebody has chosen instead of its default, such as the commentary.
+    pub(super) fn other_audio_track(&self, item: usize) -> Option<usize> {
+        let film = self.video.as_ref().is_some_and(|v| v.item() == item);
+        let chosen = self.audio_active.filter(|_| film)?;
+        let catalog = self.exif_cache.get(&item)?.media.as_ref()?;
+        if catalog.initial_audio == Some(chosen) {
+            return None;
+        }
+        match catalog.locator(chosen)? {
+            blaze_decode::TrackLocator::FfStream(stream) => Some(*stream),
+            _ => None,
+        }
+    }
+
     /// Which transcript the item on screen would have now.
     fn transcript_key(&self) -> Option<(Key, Duration)> {
         if !self.transcription_available() {
@@ -669,7 +686,7 @@ impl AppCore {
         let key = Key {
             item,
             deck_gen: self.details_gen,
-            track: None,
+            track: self.other_audio_track(item),
             language,
             model: self.transcription_model()?,
         };
@@ -726,6 +743,24 @@ impl AppCore {
     /// silence), except in a song, whose lyrics would go (JD, 2026-12-27). A film's or a podcast's singing may be left out.
     fn only_speech(&self, item: usize) -> bool {
         self.settings.whisper_only_speech && !(self.item_is_audio(item) && self.is_song(item))
+    }
+
+    /// Whether it isn't known yet if `item` is a song, and that matters for how its first piece is heard. Its tags say so,
+    /// and they're being read then.
+    fn may_be_a_song(&mut self, item: usize) -> bool {
+        use crate::media_details::ProbeState::Loading;
+        let matters = self.settings.whisper_only_speech
+            && self.item_is_audio(item)
+            && !crate::playback_speed::is_book(self.source.name(item));
+        let unread = |core: &Self| {
+            let known = core.exif_cache.get(&item);
+            known.is_none_or(|d| d.brief || d.probe_state == Loading)
+        };
+        if !matters || !unread(self) {
+            return false;
+        }
+        self.ensure_exif_cached(item);
+        unread(self)
     }
 
     /// Whether this video may be fetched from iCloud for its words: only one that plays. If nobody asked for them
@@ -803,6 +838,11 @@ impl AppCore {
                 }
                 _ => {}
             }
+        }
+        if self.transcription.job.is_none()
+            && (self.transcription.passing_by || self.may_be_a_song(key.item))
+        {
+            return Some(self.now + POLL);
         }
         let only_speech = self.only_speech(key.item);
         if self.transcription.job.is_none() {
@@ -1406,17 +1446,90 @@ pub(super) mod tests {
         assert!(!covered(&core).is_empty(), "what was heard stays");
     }
 
+    /// A podcast that begins with music: whether it's a song is only known once its tags have been read.
+    #[test]
+    fn the_first_piece_waits_until_its_known_whether_its_a_song() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.settings.whisper_only_speech = true;
+        let reading = crate::app_core::ItemDetails {
+            probe_state: crate::media_details::ProbeState::Loading,
+            ..Default::default()
+        };
+        core.exif_cache.insert(0, reading);
+        core.want_transcription(true);
+        for _ in 0..5 {
+            core.now += POLL;
+            core.tick_transcription();
+        }
+        assert!(core.transcription.job.is_none(), "it isn't known yet");
+        spoken(&mut core);
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
+        assert_eq!(*host.only_speech.lock().unwrap(), [true]);
+    }
+
     /// A recording that's spoken, as Details finds it.
     fn spoken(core: &mut AppCore) {
         let track = crate::track_details::Track {
             spoken: true,
             ..Default::default()
         };
+        known(core, track);
+    }
+
+    fn known(core: &mut AppCore, track: crate::track_details::Track) {
         let details = crate::app_core::ItemDetails {
             track: Some(track),
+            probe_state: crate::media_details::ProbeState::Ready,
             ..Default::default()
         };
         core.exif_cache.insert(0, details);
+    }
+
+    /// A film's commentary, or another language: the words are those of the track that's heard.
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn another_audio_track_has_its_own_words() {
+        const FILM: &[u8] =
+            include_bytes!("../../../blaze-decode/tests/fixtures/video/multitrack.mkv");
+        let input = VideoInput::Bytes {
+            data: Arc::new(FILM.to_vec()),
+            name: "f.mkv".into(),
+        };
+        let catalog = blaze_decode::ff_probe_tracks(&input, 1).unwrap();
+        let tracks: Vec<_> = catalog.audio.tracks.iter().map(|t| t.id).collect();
+        let first = catalog.initial_audio.unwrap();
+        let other = tracks.into_iter().find(|&t| t != first).unwrap();
+        let Some(blaze_decode::TrackLocator::FfStream(stream)) = catalog.locator(other) else {
+            panic!("it has a number");
+        };
+        let stream = *stream;
+        let mut core = crate::app_core_impl::test_support::core_with_a_native_video();
+        let details = crate::app_core::ItemDetails {
+            media: Some(catalog),
+            probe_state: crate::media_details::ProbeState::Ready,
+            ..Default::default()
+        };
+        core.exif_cache.insert(0, details);
+        assert_eq!(core.other_audio_track(0), None, "the player hasn't said");
+        core.audio_active = Some(first);
+        assert_eq!(core.other_audio_track(0), None);
+        core.audio_active = Some(other);
+        assert_eq!(core.other_audio_track(0), Some(stream));
+        assert_eq!(core.other_audio_track(1), None, "that's another film");
+    }
+
+    /// The Transcript tab wants all of a recording, but not of the ones that only go by.
+    #[test]
+    fn holding_a_key_with_the_tab_open_starts_no_engine() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on, _) = playing(&host, 1.0);
+        core.transcribe_whole(true);
+        core.transcription.passing_by = true;
+        core.tick_transcription();
+        assert!(core.transcription.job.is_none());
+        core.transcription.passing_by = false;
+        assert!(until(&mut core, |c| !covered(c).is_empty()));
     }
 
     /// Songs keep their lyrics with it on: a song's engine is never told.
@@ -1424,6 +1537,7 @@ pub(super) mod tests {
     fn a_song_keeps_its_lyrics_when_music_and_silence_are_skipped() {
         let host = FakeHost::new(Behaviour::Answers);
         let (mut core, _on, _) = playing(&host, 1.0);
+        known(&mut core, Default::default());
         core.settings.whisper_only_speech = true;
         core.want_transcription(true);
         assert!(until(&mut core, |c| !covered(c).is_empty()));

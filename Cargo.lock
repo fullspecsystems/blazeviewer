@@ -849,6 +849,7 @@ dependencies = [
  "sevenz-rust2",
  "sha2 0.10.9",
  "tar",
+ "tempfile",
  "toml 0.8.2",
  "ureq 3.3.0",
  "velopack",

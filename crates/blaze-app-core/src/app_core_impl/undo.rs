@@ -22,6 +22,16 @@ impl AppCore {
             self.show_toast("Still working on the last command");
             return;
         }
+        // A photo that's still on its way back can't be turned back yet. Several sorts can be undone in a row.
+        let returning = self.quick_sort_queue.as_ref().is_some_and(|q| q.busy());
+        let turned = matches!(
+            self.undo_stack.last(),
+            Some(UndoAction::SaveRotation { .. })
+        );
+        if returning && turned {
+            self.show_toast("Still working on the last command");
+            return;
+        }
         let Some(action) = self.undo_stack.pop() else {
             self.show_toast("Nothing to undo");
             return;

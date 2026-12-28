@@ -70,6 +70,8 @@ struct TranscriptView: View {
         .task { await model.speech.load() }
         .onChange(of: typing) { _, now in model.transcriptTyping = now }
         .onChange(of: model.transcriptSearchAsked) { typing = true }
+        // Another recording's places lead nowhere here.
+        .onChange(of: hasText) { if !hasText { search.clear() } }
         .onChange(of: model.transcriptKey) { _, key in act(on: key) }
         .onDisappear { model.transcriptTyping = false }
     }

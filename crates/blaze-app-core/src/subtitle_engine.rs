@@ -814,6 +814,9 @@ fn stream_cues(
     }
 }
 
+/// Text is far smaller, and so are the pictures of a whole film.
+const LARGEST_SIDECAR: u64 = 256 << 20;
+
 /// Read a sidecar back through the source that found it — never by building a path
 /// ourselves, so the source's own containment rules still apply.
 pub(crate) fn read_sidecar(
@@ -829,7 +832,7 @@ pub(crate) fn read_sidecar(
         SidecarOrigin::Path(as_offered) => as_offered.to_str()?.to_string(),
         SidecarOrigin::ArchiveEntry { entry, .. } => entry.clone(),
     };
-    source.sibling_bytes(item, &name).ok()
+    source.sibling_bytes(item, &name, LARGEST_SIDECAR).ok()
 }
 
 #[cfg(test)]

@@ -272,6 +272,7 @@ impl Transcriber for GgmlSpeech {
             source.as_ref(),
             item,
             how.playing,
+            how.track,
         )?)
     }
 }
