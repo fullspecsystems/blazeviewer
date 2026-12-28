@@ -8,6 +8,11 @@
 //! - Chords with Ctrl or Alt keep their meaning, except Ctrl+A, C, V, X and Z, which belong to the text.
 //! - Ctrl+F leads to the field while the tab is open (decided by the shell, before this).
 //! - A click on the picture, the tab closing or the window losing the focus end it (the shell).
+//! - Ctrl+A and the others go by the letter printed on the key, as every shortcut with Ctrl does (task
+//!   #343): the shell hands over the key it counts as, not its position.
+//! - AltGr typing a character is typing, not a chord (task #343). Windows reports AltGr as Ctrl and Alt
+//!   together; winit leaves both out for the right Alt key on a layout that has AltGr, but left Ctrl and
+//!   Alt held together still arrive as both.
 
 use winit::keyboard::KeyCode;
 
@@ -26,6 +31,39 @@ pub enum SearchKey {
     Go,
     Next,
     Previous,
+}
+
+/// Ctrl and Alt together made the key give a character other than its own: AltGr typing (German
+/// Ctrl+Alt+Q gives "@"), which belongs to the field. On a layout without AltGr, Ctrl+Alt+Q gives "q",
+/// and stays a chord.
+pub fn types_with_alt_gr(
+    mods: blaze_app_core::contract::Modifiers,
+    text: Option<&str>,
+    printed: Option<char>,
+) -> bool {
+    let mut chars = text.unwrap_or_default().chars();
+    let one = chars.next().filter(|_| chars.next().is_none());
+    mods.ctrl
+        && mods.alt
+        && one.is_some_and(|c| {
+            !c.is_control() && Some(c.to_lowercase().next().unwrap_or(c)) != printed
+        })
+}
+
+/// The modifiers a key in the field counts with: none of Ctrl and Alt when AltGr typed it.
+pub fn chord_mods(
+    mods: blaze_app_core::contract::Modifiers,
+    alt_gr: bool,
+) -> blaze_app_core::contract::Modifiers {
+    if alt_gr {
+        blaze_app_core::contract::Modifiers {
+            ctrl: false,
+            alt: false,
+            ..mods
+        }
+    } else {
+        mods
+    }
 }
 
 /// What the core is told about a key: everything when the field hasn't the focus, and while it has, only
@@ -181,6 +219,39 @@ mod tests {
             key: BlazeKey::ArrowRight,
         });
         assert_eq!(core.held_nav(), None, "nothing stays held");
+    }
+
+    #[test]
+    fn alt_gr_typing_is_the_fields_and_ctrl_alt_on_its_own_stays_a_chord() {
+        use blaze_app_core::contract::Modifiers;
+        let ctrl_alt = Modifiers {
+            ctrl: true,
+            alt: true,
+            ..Modifiers::default()
+        };
+        // German Ctrl+Alt+Q gives "@": typing. It goes to the field, as a plain letter does.
+        assert!(types_with_alt_gr(ctrl_alt, Some("@"), Some('q')));
+        let mods = chord_mods(ctrl_alt, true);
+        assert_eq!(
+            route(true, KeyCode::KeyQ, mods.ctrl, mods.alt, true),
+            SearchKey::Field
+        );
+        // On a US keyboard Ctrl+Alt+Q gives "q", or nothing: a chord, the app's.
+        assert!(!types_with_alt_gr(ctrl_alt, Some("q"), Some('q')));
+        assert!(!types_with_alt_gr(ctrl_alt, None, Some('q')));
+        assert_eq!(route(true, KeyCode::KeyQ, true, true, true), SearchKey::App);
+        // Ctrl alone is never AltGr, nor is a control character.
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        assert!(!types_with_alt_gr(ctrl, Some("@"), Some('q')));
+        assert!(!types_with_alt_gr(ctrl_alt, Some("\u{11}"), Some('q')));
+        // The right AltGr key: winit already leaves out Ctrl and Alt, so the "@" is a plain key.
+        assert_eq!(
+            route(true, KeyCode::KeyQ, false, false, true),
+            SearchKey::Field
+        );
     }
 
     #[test]

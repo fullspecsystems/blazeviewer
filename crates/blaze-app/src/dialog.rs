@@ -1040,7 +1040,7 @@ impl DialogWindow {
             WindowEvent::ModifiersChanged(_) => true, // tracked in `note_modifiers`
             WindowEvent::KeyboardInput {
                 event:
-                    KeyEvent {
+                    ke @ KeyEvent {
                         physical_key: PhysicalKey::Code(code),
                         state: ElementState::Pressed,
                         ..
@@ -1058,9 +1058,12 @@ impl DialogWindow {
                 // Map the winit key into the shell-neutral `BlazeKey` the keymap stores.
                 // A physically-unnameable key (e.g. F13) can't form a persistable
                 // binding, so stay armed and wait for one the keymap can express.
-                let Some(key) = crate::blaze_key_winit::from_winit(code) else {
+                let Some(position) = crate::blaze_key_winit::from_winit(code) else {
                     return true;
                 };
+                // What it records is what works: with Ctrl, the key the letter on it names (task #343).
+                let printed = crate::blaze_key_winit::printed(ke);
+                let key = blaze_app_core::shortcut_key(position, printed, self.cap_ctrl);
                 let chord = KeyChord::new(
                     key,
                     self.cap_ctrl,

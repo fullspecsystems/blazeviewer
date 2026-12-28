@@ -129,6 +129,11 @@ and paths go in `.taskmaster/local/notes.md`, never here.
 - [ ] **36. Full screen on the other display.** Move Blaze to a display that isn't the main one, press **F**, quit, and open Blaze
   again, once with Startup set to Remember and once with Full Screen. *Expect* it opens full screen on that display, and doesn't crash.
   (0.11.1 review. Already seen on the main display: six starts in full screen, no crash.)
+- [ ] **37. A French keyboard.** Only if you're willing to add the French (AZERTY) layout for a minute; remove it afterwards.
+  With it chosen, in a folder of photos press **Ctrl** + the key marked A, then Ctrl + the key marked ",". *Expect*
+  everything selected, then Settings. Then
+  **AltGr+0** in the Transcript's search field: *expect* "@" typed. (#343. The rule is tested with tables for five
+  layouts; posted keys can't simulate a layout, so this is the only check on the real thing.)
 
 ## Linux, if you feel like it
 

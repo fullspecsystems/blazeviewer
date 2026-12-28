@@ -29,6 +29,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   them, Windows reports the pointer leaving the window, because the real cursor is somewhere else, and egui sees no
   click. The same applies to a wheel: post a mouse move with each wheel message.
 - **Held modifiers** (Shift, Ctrl) don't come from a posted key-down alone; see the helpers in the test scripts.
+- **A posted key can't stand in for another keyboard layout.** Posting a French key's virtual-key code with the scan code
+  of where it sits looks like it should, but winit takes the character from the scan code through the layout that's
+  active, and ignores the virtual-key code for letters. The window sees a US key, and a fix for other layouts looks
+  as if it does nothing. Test the decision with tables in a unit test, and the real thing with the layout installed.
 - **Clean up test copies by their path, not their name.** `Get-Process blazeviewer | Stop-Process` also ends the
   owner's own Blaze. Filter on `$_.Path` under the test's folder.
 - **A menu's check mark moves when the item is chosen**, before the player has done anything. To see whether a

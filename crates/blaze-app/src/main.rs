@@ -799,6 +799,8 @@ struct App {
     transcript_follows: bool,
     /// Its search field: what's looked for, whether it has the keys, the places found, the chosen one.
     search: panels_ui::transcript::Search,
+    /// The name each held key was pressed with: with Ctrl, the letter it prints (task #343).
+    pressed_keys: blaze_app_core::PressedKeys,
     /// The input method is on for the search field (a window allows it only while someone types there).
     ime_allowed: bool,
     /// What the Transcript tab shows: how many paragraphs, sentences in the last, and the heard sentence.
@@ -1472,6 +1474,7 @@ impl App {
             song_place: None,
             transcript_follows: true,
             search: Default::default(),
+            pressed_keys: Default::default(),
             ime_allowed: false,
             transcript_sig: None,
             notes_sig: None,
@@ -1894,7 +1897,7 @@ impl App {
     /// leads there while the tab is open. While the field has the keys, its presses stay with it (egui has
     /// them already) and Esc, Return, Up and Down do what they do in a search; a release never comes here,
     /// so the core always hears it.
-    fn search_takes(&mut self, code: KeyCode, event_loop: &ActiveEventLoop) -> bool {
+    fn search_takes(&mut self, code: KeyCode, alt_gr: bool, event_loop: &ActiveEventLoop) -> bool {
         use search_keys::SearchKey;
         let tab_open = self.core.inspector_panel_visible()
             && self.core.inspector_tab() == blaze_app_core::InspectorTab::Transcript
@@ -1908,6 +1911,8 @@ impl App {
             return false;
         }
         let has_text = !self.search.text.is_empty();
+        // AltGr typing a character is the field's (task #343).
+        let mods = search_keys::chord_mods(mods, alt_gr);
         // The chords that aren't the text's go on to the core, as releases always do.
         if search_keys::for_core(true, true, code, mods, has_text) {
             return false;
@@ -5125,6 +5130,20 @@ impl ApplicationHandler for App {
                 return;
             }
         }
+        // The key a press or release counts as, decided once (task #343): with Ctrl, the letter
+        // the key prints, so Ctrl + the French A is Select All. AltGr typing a character in the
+        // search field is the field's, not a shortcut.
+        let (key_code, alt_gr) = match &event {
+            WindowEvent::KeyboardInput { event: ke, .. } => (
+                blaze_key_winit::shortcut_code(&mut self.pressed_keys, ke, self.core.mods.ctrl),
+                search_keys::types_with_alt_gr(
+                    self.core.mods,
+                    ke.text.as_deref(),
+                    blaze_key_winit::printed(ke),
+                ),
+            ),
+            _ => (None, false),
+        };
         // winit on Windows sends no CursorMoved when the pointer comes back to where it last moved,
         // which is what happens when a native menu closes (task #286). egui forgot the pointer at
         // CursorLeft, so a click on a panel there hit nothing until the mouse moved. Say where it
@@ -5192,21 +5211,16 @@ impl ApplicationHandler for App {
             let typing = self.search.focused
                 && match &event {
                     WindowEvent::KeyboardInput {
-                        event:
-                            KeyEvent {
-                                physical_key: PhysicalKey::Code(code),
-                                state,
-                                ..
-                            },
+                        event: KeyEvent { state, .. },
                         ..
-                    } => {
+                    } => key_code.is_some_and(|code| {
                         let has_text = !self.search.text.is_empty();
-                        let (ctrl, alt) = (self.core.mods.ctrl, self.core.mods.alt);
+                        let mods = search_keys::chord_mods(self.core.mods, alt_gr);
                         let pressed = *state == ElementState::Pressed;
                         !pressed
-                            || search_keys::route(true, *code, ctrl, alt, has_text)
+                            || search_keys::route(true, code, mods.ctrl, mods.alt, has_text)
                                 == search_keys::SearchKey::Field
-                    }
+                    }),
                     WindowEvent::Ime(_) | WindowEvent::ModifiersChanged(_) => true,
                     _ => false,
                 };
@@ -5318,6 +5332,8 @@ impl ApplicationHandler for App {
         {
             self.focus_search(false);
         }
+        // The key a press counts as (above), for the keyboard arm below.
+        let code = key_code.unwrap_or(KeyCode::Escape);
         match event {
             WindowEvent::CloseRequested => self.begin_exit(),
 
@@ -5378,16 +5394,10 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        state,
-                        repeat,
-                        ..
-                    },
+                event: KeyEvent { state, repeat, .. },
                 ..
-            } => match state {
-                ElementState::Pressed if self.search_takes(code, event_loop) => {}
+            } if key_code.is_some() => match state {
+                ElementState::Pressed if self.search_takes(code, alt_gr, event_loop) => {}
                 ElementState::Pressed => {
                     // Linux windowed menu bar: the keyboard drives the menus GTK-style —
                     // Alt+mnemonic (Alt+F → File) or F10 opens, arrows navigate, Enter
@@ -5581,6 +5591,8 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 // The search field lets go of the keys too (task #293).
                 self.focus_search(false);
+                // Their releases go elsewhere: a key pressed next starts afresh.
+                self.pressed_keys.clear();
                 // The core clears the held set + gesture accumulators + any stuck drag (the
                 // focus-loss release net) — same entry point the Swift host uses (NS0 Phase C2).
                 self.core.handle(contract::CoreEvent::FocusLost);

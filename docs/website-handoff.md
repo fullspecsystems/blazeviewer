@@ -6,6 +6,13 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Shortcuts on other keyboards (Windows and Linux; the Mac follows)**
+
+- With Ctrl, a shortcut goes by the letter or punctuation printed on the key: Ctrl+A is the key marked A on a French keyboard. Without
+  Ctrl, keys keep their place, so Z and X stay side by side. The digit row and the number pad always keep their place.
+- Keyboards without Latin letters (Russian, Greek, Hebrew) use the keys where a US keyboard has the letters.
+- Guides: Keyboard shortcuts, if it says anything about other keyboards. No pictures.
+
 **Unreleased · Rowan · Brother P-touch labels (all platforms)**
 
 - `.lbx` files open like any picture: in folders, archives and Quick Look (Mac), with sharp zoom, Copy and Export.
