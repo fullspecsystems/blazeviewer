@@ -132,13 +132,17 @@ unsafe extern "system" fn menu_line_proc(
     _id: usize,
     _data: usize,
 ) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::Shell::DefSubclassProc;
-    use windows::Win32::UI::WindowsAndMessaging::{WM_NCACTIVATE, WM_NCPAINT};
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT};
     // SAFETY: the documented way to pass a message on from a subclass procedure.
     let res = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     if msg == WM_NCPAINT || msg == WM_NCACTIVATE {
         // SAFETY: plain queries and a fill on this window's own DC, on its thread.
         unsafe { paint_menu_bar_line(hwnd) };
+    } else if msg == WM_NCDESTROY {
+        // A subclass goes before its window does.
+        // SAFETY: this subclass, on its own window, during the window's last message.
+        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(menu_line_proc), MENU_LINE_SUBCLASS) };
     }
     res
 }
@@ -150,7 +154,8 @@ unsafe fn paint_menu_bar_line(hwnd: HWND) {
         CLR_INVALID,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetMenuBarInfo, GetWindowRect, MENUBARINFO, OBJID_MENU,
+        GetClientRect, GetMenuBarInfo, GetMenuItemCount, GetMenuItemRect, GetWindowRect,
+        MENUBARINFO, OBJID_MENU,
     };
     let mut bar = MENUBARINFO {
         cbSize: std::mem::size_of::<MENUBARINFO>() as u32,
@@ -184,18 +189,29 @@ unsafe fn paint_menu_bar_line(hwnd: HWND) {
         right: origin.x - window.left + client.right,
         bottom,
     };
+    // Where the color is read: on the bar's bottom line, right of its last item, so neither a
+    // letter nor a highlighted item. A window so narrow that items reach the end (or the bar
+    // wraps and its last line is full) leaves the row alone that time.
+    let items_right = (0..unsafe { GetMenuItemCount(Some(bar.hMenu)) }.max(0))
+        .filter_map(|i| {
+            let mut rc = RECT::default();
+            unsafe { GetMenuItemRect(Some(hwnd), bar.hMenu, i as u32, &mut rc) }
+                .is_ok()
+                .then_some(rc)
+        })
+        .filter(|rc| rc.bottom >= bar.rcBar.bottom - 1)
+        .map(|rc| rc.right)
+        .max()
+        .unwrap_or(bar.rcBar.left);
+    let x = bar.rcBar.right - 3;
+    if x - items_right < 3 {
+        return;
+    }
     let hdc = unsafe { GetWindowDC(Some(hwnd)) };
     if hdc.is_invalid() {
         return;
     }
-    // The bar's background at its right end, past the last item.
-    let color = unsafe {
-        GetPixel(
-            hdc,
-            bar.rcBar.right - window.left - 3,
-            bar.rcBar.bottom - window.top - 2,
-        )
-    };
+    let color = unsafe { GetPixel(hdc, x - window.left, bar.rcBar.bottom - window.top - 2) };
     if color.0 != CLR_INVALID {
         let brush = unsafe { CreateSolidBrush(color) };
         unsafe { FillRect(hdc, &row, brush) };
