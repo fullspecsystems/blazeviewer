@@ -3592,8 +3592,22 @@ final class CoreModel {
             if let frame = saved {
                 window.setFrame(frame, display: false)
             }
-            setWindowMode(fullscreen: true)
-            beginLaunchFrameGuard(target: window.frame, window: window, expectFullscreen: true)
+            // Not from here. This runs inside the canvas's `viewDidMoveToWindow`, which SwiftUI calls while AppKit
+            // lays the new window out, and the switch takes the title bar off, resizes the window, lays it out again
+            // and orders it front. Blaze crashed on every start into full screen (0.10.0 to 0.11.0, macOS 27.2), and
+            // "Remember" kept it that way. A block on the main queue can't run inside that layout. The window stays
+            // unseen until then, so no small window flashes up first.
+            let alpha = window.alphaValue
+            window.alphaValue = 0
+            startupFullscreenPending = true
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let window else { return }
+                window.alphaValue = alpha
+                // Not if F was pressed meanwhile, or the canvas has moved to another window.
+                guard let self, self.startupFullscreenPending, window === self.hostWindow else { return }
+                self.setWindowMode(fullscreen: true)
+                self.beginLaunchFrameGuard(target: window.frame, window: window, expectFullscreen: true)
+            }
             return
         }
         guard let frame = saved else {
@@ -3672,6 +3686,8 @@ final class CoreModel {
     /// restore a no-op — and then the debounced save would overwrite the REAL remembered
     /// geometry on disk. That self-clobber was #42's "position sticks but size doesn't."
     @ObservationIgnored private var startupSettled = false
+    /// A start into full screen that hasn't switched yet (see `applyStartupWindowState`).
+    @ObservationIgnored private var startupFullscreenPending = false
     @ObservationIgnored private var launchFrameCorrections = 0
     @ObservationIgnored private var launchFrameExpectsFullscreen = false
 
@@ -5464,6 +5480,7 @@ final class CoreModel {
     private func setWindowMode(fullscreen: Bool) {
         guard let window = hostWindow else { return }
         blazeTrace("setWindowMode fullscreen=\(fullscreen) frame=\(window.frame)")
+        startupFullscreenPending = false
         speedModeFullscreen = fullscreen
         refreshProxyIcon() // no title bar in the speed mode → clear; restore on exit
         if fullscreen {
@@ -5476,10 +5493,10 @@ final class CoreModel {
             // window keyable-when-borderless, then probe; if it still refuses, fall back
             // to the chromeless-but-titled look rather than a dead keyboard.
             makeKeyableWhenBorderless(window)
-            window.styleMask = [.borderless, .fullSizeContentView]
+            WindowFrameSwap.set([.borderless, .fullSizeContentView], on: window)
             borderlessOK = window.canBecomeKey
             if !borderlessOK {
-                window.styleMask = savedStyleMask ?? window.styleMask
+                WindowFrameSwap.set(savedStyleMask ?? window.styleMask, on: window)
                 log("borderless probe failed — keeping the titled fallback")
             }
             NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
@@ -5505,7 +5522,7 @@ final class CoreModel {
         } else {
             NSApp.presentationOptions = []
             if let mask = savedStyleMask {
-                window.styleMask = mask
+                WindowFrameSwap.set(mask, on: window)
             }
             borderlessOK = false
             // Shrink back to the windowed frame and redraw at the new size inside one
@@ -5612,15 +5629,14 @@ final class CoreModel {
             // True borderless mode: keep it that way if SwiftUI re-adds `.titled`.
             if window.styleMask.contains(.titled) {
                 log("chrome: styleMask ← [.borderless, .fullSizeContentView] (SwiftUI re-added .titled)")
-                window.styleMask = [.borderless, .fullSizeContentView]
+                // This runs after every drain, and some of those are inside a layout (a resize, a new screen).
+                WindowFrameSwap.set([.borderless, .fullSizeContentView], on: window)
             }
         } else if window.styleMask.contains(.fullSizeContentView) != wantFullSize {
             log("chrome: styleMask.fullSizeContentView ← \(wantFullSize)")
-            if wantFullSize {
-                window.styleMask.insert(.fullSizeContentView)
-            } else {
-                window.styleMask.remove(.fullSizeContentView)
-            }
+            let mask = wantFullSize
+                ? window.styleMask.union(.fullSizeContentView) : window.styleMask.subtracting(.fullSizeContentView)
+            WindowFrameSwap.set(mask, on: window)
         }
         // No shadow in F mode — its rim highlight reads as a border at the screen edge.
         if window.hasShadow != !fs {
