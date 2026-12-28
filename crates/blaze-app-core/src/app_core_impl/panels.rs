@@ -245,7 +245,7 @@ impl AppCore {
                         "Play slower / faster",
                         two(Action::SpeedSlower, Action::SpeedFaster),
                     ),
-                    row("Mute video and Live Photo audio", sc(Action::MuteLiveAudio)),
+                    row("Mute", sc(Action::MuteLiveAudio)),
                     row("Subtitles on/off", sc(Action::ToggleSubtitles)),
                     row("Next subtitle track", sc(Action::SubtitleCycle)),
                 ],

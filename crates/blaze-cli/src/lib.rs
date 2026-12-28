@@ -134,7 +134,7 @@ pub struct Cli {
     #[arg(long, value_name = "light|dark|system", hide_possible_values = true)]
     pub theme: Option<ThemeArg>,
 
-    /// Mute Live Photo audio.
+    /// Start muted.
     #[arg(long)]
     pub mute: bool,
 

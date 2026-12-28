@@ -739,7 +739,7 @@ pub struct ViewChecks {
     /// Checked when Live Photo audio is muted (#38), mirroring `settings.mute_live_audio`.
     pub mute_live_audio: CheckMenuItem,
     /// View ▸ Subtitles (task #90): checked when captions are on, mirroring
-    /// `settings.subtitles`. Always *enabled*, like Mute Live Photo Audio — a preference
+    /// `settings.subtitles`. Always *enabled*, like Mute — a preference
     /// you set whenever you like, not a property of what's on screen.
     pub subtitles: CheckMenuItem,
     /// View ▸ Export Mode (task #89): checked while the mode is on.
@@ -1150,7 +1150,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let info = check_item(ids::INFO, "Show Image Info\tI");
     let full_exif = check_item(ids::FULL_EXIF, "Show Detailed Info\tShift+I");
     let toggle_panels = check_item(ids::TOGGLE_PANELS, "Hide Panels\tTab");
-    let mute_live_audio = check_item(ids::MUTE_LIVE_AUDIO, "Mute Video and Live Photo Audio\tM");
+    let mute_live_audio = check_item(ids::MUTE_LIVE_AUDIO, "Mute\tM");
     let subtitles = check_item(ids::TOGGLE_SUBTITLES, "Subtitles\tC");
     let export_mode = check_item(
         ids::EXPORT_MODE,
@@ -1819,7 +1819,7 @@ pub fn menu_bar_spec(
                 sep(),
                 check(
                     MenuAction::MuteLiveAudio,
-                    "Mute Video and Live Photo Audio\tM",
+                    "Mute\tM",
                     true,
                     s.mute_live_audio,
                 ),

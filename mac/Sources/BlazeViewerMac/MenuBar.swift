@@ -826,7 +826,7 @@ final class MenuBar: NSObject {
             // What's said, in the sidebar (task #293): a film's subtitles, or what an engine hears.
             item("show_transcript", "Transcript"),
             sep(),
-            item("mute_live_audio", "Mute Video and Live Photo Audio"),
+            item("mute_live_audio", "Mute"),
         ]))
 
         // The standard Window menu: native selectors give Minimize ⌘M / Zoom / Bring All

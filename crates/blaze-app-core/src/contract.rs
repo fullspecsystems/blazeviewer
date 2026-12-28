@@ -211,10 +211,10 @@ pub struct MenuState {
     pub show_audio: bool,
     /// Playback ▸ Play Folder (task #179), the same way.
     pub play_folder: bool,
-    /// Image ▸ Mute Live Photo Audio — checked when Live Photo audio is muted (#38).
+    /// Playback ▸ Mute — checked when music, videos and Live Photos are silent (#38).
     pub mute_live_audio: bool,
     /// View ▸ Subtitles — checked when captions are on (task #90). Always *enabled*,
-    /// like Mute Live Photo Audio: it's a preference the user sets whenever they like,
+    /// like Mute: it's a preference the user sets whenever they like,
     /// not a property of what's on screen.
     pub subtitles: bool,
     /// Image ▸ Pin for Compare — enabled with a photo on screen (task #43).

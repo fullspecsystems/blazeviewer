@@ -28,6 +28,7 @@ more than four times its size on tape.
 
 - Details rounds camera data: f/1.78 instead of f/1.7799999713880652, 0.6 s for a long exposure, and coordinates as 43.65247° N.
 - Quick Look on the Mac shows a small P-touch label at no more than four times its size on tape, instead of filling the window with it.
+- The Playback menu says Mute, instead of Mute Video and Live Photo Audio.
 - When some of the files you open together are missing, Blaze shows just the others. It used to open the whole folder when only one was left.
 
 ### Fixed

@@ -655,7 +655,7 @@ impl Action {
             Action::SpeedFaster => "Play faster",
             Action::SpeedNormal => "Play at normal speed",
             Action::PlayFolder => "Play folder",
-            Action::MuteLiveAudio => "Mute video and Live Photo audio",
+            Action::MuteLiveAudio => "Mute",
             Action::ToggleSubtitles => "Subtitles",
             Action::SubtitleCycle => "Next Subtitle Track",
             Action::AudioNext => "Next Audio Track",
