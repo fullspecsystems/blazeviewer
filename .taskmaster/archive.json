@@ -6068,6 +6068,17 @@
         "dependencies": [],
         "subtasks": [],
         "details": "noteWindowGeometry and set_window_geometry should ignore the Mac's full screen. F, Globe+F and the toolbar's button should leave the Mac's full screen when it's on. Both older than 0.10.0. For the version after 0.11.1.\n\nDone on 2026-12-28 for 0.11.1: the window's size isn't recorded in the Mac's own full screen or on the way in and out, and F, Globe+F and the toolbar's button leave it."
+      },
+      {
+        "id": 305,
+        "title": "Transcribing sound, and automatic subtitles while a film or recording plays: a first pass",
+        "description": "BEFORE THE NEXT RELEASE (the owner, 2026-12-25): \"I think I wanna see if we can do a first pass of audio transcriptions and realtime automatic subtitles. That'd be really neat to get working, and should be feasible to both use apple's built in transcription engine and allow loading a whisper or Parakeet model or something.\" This replaces the owner's earlier word that transcription can wait for another release. ON THE MAC 2026-12-26 with Apple's engine: automatic subtitles for films, words on a recording's cover (C), the switch in Settings. Open: ggml engines and models (Ember), Windows and Linux, the list of models in Settings.",
+        "details": "Two engines behind one interface: Apple's own on the Mac (SpeechAnalyzer and SpeechTranscriber, which macOS and languages, to be found out), and a model that the person loads (Whisper, Parakeet), on every system. Sound comes from the decoders Blaze has. Results are cues with times, so the subtitle engine can show them while it plays, and the Transcript tab (#293) can list them later. Privacy: on this computer only, in RAM, nothing kept unless somebody exports it. A model is downloaded only when asked for, from a place that's named. To find out first: speed ahead of real time on the M5, the Mac Studio, Windows x64 and ARM64; memory; what a first word costs; how text that's still changing is shown; licences of engines and models; what it adds to the download. New UI gets a mockup first. ANSWERED 2026-12-25: the drawing is right; models can be switched; \"Automatic transcription\" is a switch, off at first and remembered; translation later (#306). See .taskmaster/docs/transcription-plan.md.\n\nThe first pass shipped in 0.11.0 on 2026-12-28, on the Mac and on Windows x64 and ARM64: transcripts, subtitles made while a film plays, and Automatic transcription (off by default). What's left has its own tasks: #306, #318, #328, #329, #339.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [],
+        "testStrategy": "Synthetic speech with a known text (word error rate), a film with its own subtitles to compare times, and the owner's ears and eyes."
       }
     ]
   }
