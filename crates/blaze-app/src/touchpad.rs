@@ -39,6 +39,23 @@ pub enum Gesture {
     Pan { dx: f32, dy: f32 },
     /// A pinch: multiply the zoom by `factor` (> 1 spreads, zooming in).
     Pinch { factor: f32 },
+    /// The fingers came down, left, or the movement is over ([`touch_of`]), so the core knows which swipes are one
+    /// movement however long the fingers rest (the waveform's slide, task #326).
+    Touch(blaze_app_core::contract::Touch),
+}
+
+/// What a status change means for the fingers: running is down (also when they come down again during a glide),
+/// running into inertia is lifted, and ready, or any other stop, after either is over. `None` for the rest.
+pub fn touch_of(current: Status, previous: Status) -> Option<blaze_app_core::contract::Touch> {
+    use blaze_app_core::contract::Touch;
+    let moving = |s: Status| matches!(s, Status::Running | Status::Inertia);
+    match (previous, current) {
+        (p, c) if p == c => None,
+        (_, Status::Running) => Some(Touch::Down),
+        (Status::Running, Status::Inertia) => Some(Touch::Lifted),
+        (p, _) if moving(p) => Some(Touch::Over),
+        _ => None,
+    }
 }
 
 /// Direct Manipulation's viewport status, reduced to the states the tracker acts on.
@@ -192,7 +209,7 @@ mod win {
         DM_POINTERHITTEST, POINTER_INPUT_TYPE, PT_TOUCHPAD,
     };
 
-    use super::{diag, Gesture, Status, Tracker};
+    use super::{diag, touch_of, Gesture, Status, Tracker};
 
     /// The stand-in viewport's size. It never draws; its content's translation is unbounded and
     /// is put back at the origin after every gesture.
@@ -246,6 +263,10 @@ mod win {
                 s.running = matches!(cur, Status::Running | Status::Inertia);
                 if s.running {
                     s.armed = None;
+                }
+                // Into the same queue as the swipes, so Down comes before the first of them.
+                if let Some(touch) = touch_of(cur, prev) {
+                    s.out.push(Gesture::Touch(touch));
                 }
                 s.tracker.status(cur, prev)
             };
@@ -597,5 +618,39 @@ mod tests {
             t.content(1.0, 2.0, 0.0),
             Some(Gesture::Pan { dx: 2.0, dy: 0.0 })
         );
+    }
+
+    /// The fingers as the core hears them (task #326): down when it runs, lifted into a glide, over when it's done.
+    #[test]
+    fn status_changes_tell_when_the_fingers_come_down_and_the_movement_ends() {
+        use blaze_app_core::contract::Touch;
+        use Status::*;
+        let walk = |steps: &[Status]| -> Vec<Touch> {
+            steps
+                .windows(2)
+                .filter_map(|w| touch_of(w[1], w[0]))
+                .collect()
+        };
+        assert_eq!(
+            walk(&[Ready, Running, Inertia, Ready]),
+            [Touch::Down, Touch::Lifted, Touch::Over],
+            "a flick"
+        );
+        assert_eq!(
+            walk(&[Ready, Running, Ready]),
+            [Touch::Down, Touch::Over],
+            "lifted without a glide"
+        );
+        assert_eq!(
+            walk(&[Ready, Running, Inertia, Running, Ready]),
+            [Touch::Down, Touch::Lifted, Touch::Down, Touch::Over],
+            "down again during the glide"
+        );
+        assert_eq!(
+            walk(&[Ready, Running, Other, Ready]),
+            [Touch::Down, Touch::Over],
+            "stopped another way, and over only once"
+        );
+        assert_eq!(walk(&[Other, Ready, Ready]), [], "nothing moved");
     }
 }

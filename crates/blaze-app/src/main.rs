@@ -6219,6 +6219,7 @@ impl ApplicationHandler for App {
                 touchpad::Gesture::Pinch { factor } => core.handle(contract::CoreEvent::Pinch {
                     delta: factor - 1.0,
                 }),
+                touchpad::Gesture::Touch(touch) => core.handle(contract::CoreEvent::Touch(touch)),
             });
         }
 
