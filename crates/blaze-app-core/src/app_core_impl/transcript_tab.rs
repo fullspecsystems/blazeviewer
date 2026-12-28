@@ -572,6 +572,64 @@ mod tests {
         assert_eq!(tabs(&core), (vec![Details, Text, Describe], Text));
     }
 
+    /// Two transcripts of one recording had the same version after as many pieces, so the words of the other language
+    /// stayed on screen, and were copied.
+    #[test]
+    fn going_back_to_a_language_shows_its_words() {
+        let host = FakeHost::new(Behaviour::Never);
+        let (mut core, _on, _) = playing(&host, 0.0);
+        core.native_inspector = true;
+        core.panels.open_inspector(InspectorTab::Transcript);
+        let said = |core: &mut AppCore, language: &str| {
+            core.set_transcription_language(Some(language));
+            core.tick_transcription();
+            core.tick_transcript_tab();
+            format!("{:?}", core.reading.page)
+        };
+        let hears = |core: &mut AppCore, language: &str, word: &str| {
+            core.set_transcription_language(Some(language));
+            core.transcribe_whole(true);
+            let key = core.transcript_key().unwrap().0;
+            assert_eq!(key.language, language);
+            let word = crate::transcription::Word {
+                start: Duration::from_secs(1),
+                end: Duration::from_secs(2),
+                text: format!(" {word}"),
+            };
+            let all = Duration::from_secs(600);
+            let heard = core.transcription.store.entry(&key);
+            heard.add(Duration::ZERO, all, vec![word]);
+        };
+        hears(&mut core, "en", "hello");
+        hears(&mut core, "fr", "bonjour");
+        for (language, word) in [("en", "hello"), ("fr", "bonjour"), ("en", "hello")] {
+            let page = said(&mut core, language);
+            assert!(page.contains(word), "{language}: {page:?}");
+        }
+    }
+
+    /// The first transcript on a Mac without a speech language: the tab said "Listening…" until something else moved, and
+    /// then had no button for the download, since nobody remembered which language was missing.
+    #[test]
+    fn a_missing_language_is_said_at_once_and_by_name() {
+        let host = FakeHost::new(Behaviour::Unusable);
+        let (mut core, _on, _) = playing(&host, 0.0);
+        core.native_inspector = true;
+        core.panels.open_inspector(InspectorTab::Transcript);
+        core.tick_transcript_tab();
+        effects(&mut core);
+        assert!(until(&mut core, |c| c.transcription.unusable.is_some()));
+        let tells = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        assert!(
+            effects(&mut core).iter().any(tells),
+            "the tab has to look again"
+        );
+        assert_eq!(core.transcription_language().as_deref(), Some("en"));
+        // Another file's trouble isn't this one's.
+        core.displayed_item = Some(1);
+        assert_eq!(core.transcription_language(), None);
+    }
+
     #[test]
     fn w_opens_it_and_closes_it_and_so_does_t_on_a_song() {
         use InspectorTab::*;

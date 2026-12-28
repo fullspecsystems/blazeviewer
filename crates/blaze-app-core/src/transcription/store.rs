@@ -6,6 +6,7 @@
 //! folder is left, and the oldest go first when there are too many.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -25,12 +26,18 @@ pub struct Key {
     pub model: String,
 }
 
+fn next_version() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 /// One recording's words, as far as they've been heard.
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
     words: Vec<Word>,
     done: Spans,
-    /// Bumped with every change, so the cues are rebuilt only when needed.
+    /// Another one with every change, so the page and the cues are made again only when needed. 0 is an empty one, and
+    /// no two transcripts have the same: whoever goes back to another language sees its words.
     version: u64,
     /// Made when somebody asks, and again after a change: a song's card asks with every frame.
     cues: OnceLock<CueTrack>,
@@ -47,7 +54,7 @@ impl Transcript {
         );
         self.words.sort_by_key(|w| w.start);
         self.done.add(from, to);
-        self.version += 1;
+        self.version = next_version();
         self.cues = OnceLock::new();
     }
 

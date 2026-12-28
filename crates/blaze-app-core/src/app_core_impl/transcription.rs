@@ -97,6 +97,8 @@ impl std::fmt::Display for NoSound {
 pub(crate) struct Unusable {
     pub key: Key,
     pub why: String,
+    /// The language it was to be in, once that was settled.
+    pub language: Option<String>,
     /// It's only in iCloud. Once it may be fetched, it's worth another try.
     pub in_cloud: bool,
 }
@@ -610,13 +612,19 @@ impl AppCore {
         }
     }
 
-    /// The language it's transcribed in, or would be: the job's, else the menu's, else the tag's.
+    /// The language it's transcribed in, or would be: the job's, else the menu's, else the one that's missing, else the
+    /// tag's.
     pub fn transcription_language(&self) -> Option<String> {
         let t = &self.transcription;
+        let here = |u: &&Unusable| {
+            Some(u.key.item) == self.displayed_item && u.key.deck_gen == self.details_gen
+        };
+        let missing = t.unusable.as_ref().filter(here);
         t.job
             .as_ref()
             .and_then(|j| j.language.clone())
             .or_else(|| t.language.clone())
+            .or_else(|| missing.and_then(|u| u.language.clone()))
             .or_else(|| self.displayed_item.and_then(|i| self.audio_tag(i)))
             .filter(|l| !l.is_empty())
     }
@@ -680,7 +688,7 @@ impl AppCore {
     }
 
     /// Which transcript the item on screen would have now.
-    fn transcript_key(&self) -> Option<(Key, Duration)> {
+    pub(super) fn transcript_key(&self) -> Option<(Key, Duration)> {
         if !self.transcription_available() {
             return None;
         }
@@ -993,17 +1001,21 @@ impl AppCore {
                         Answer::Unusable(why) => (why, false, false),
                         _ => unreachable!(),
                     };
-                    self.transcription.job = None;
+                    let job = self.transcription.job.take();
                     self.transcription.unusable = Some(Unusable {
                         key: key.clone(),
                         why: why.clone(),
+                        language: job.and_then(|mut j| j.language.take()),
                         in_cloud,
                     });
                     // The open tab says it itself. With Automatic transcription nobody has asked about this file,
                     // and there may be many like it.
                     let t = &self.transcription;
                     let asked = t.showing || t.wanted_for == Some(key.item);
-                    if !self.transcript_open() && (asked || !of_this_file) {
+                    if self.transcript_open() {
+                        // Its text hasn't changed, and nothing else may move for a while.
+                        self.emit_panels_changed();
+                    } else if asked || !of_this_file {
                         self.show_toast(&format!("Can't transcribe: {why}"));
                     }
                     return;
