@@ -2240,6 +2240,66 @@
         "dependencies": [],
         "subtasks": [],
         "details": "The Transcript tab's headings and the waveform's lines already go to a place, so use the same way: a parked item moves there and stays paused, and a playing one plays on. It needs a visible sign that it can be clicked (the owner: no mystery meat), such as the accent color and the pointing hand. The keyboard and VoiceOver should reach it. Mac, Windows and Linux. The chapter that's playing could be marked, too."
+      },
+      {
+        "id": 342,
+        "title": "Mac: Globe-F starts the Mac's own full screen",
+        "description": "Globe-F in a normal window starts Blaze's F mode today, although the menu promises the Mac's own full screen for that key. The owner has decided that it may start the Mac's.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Only F together with the Globe key counts: the arrows, Home, End and the page keys always carry the same flag. In the Mac's full screen Globe-F leaves it, as today, and F alone keeps doing what it does. In Blaze's own F mode Globe-F needs a clear answer, too, without a window that's half of each. The Escape question and the menu name the key, so they have to stay true."
+      },
+      {
+        "id": 343,
+        "title": "Mac: Command shortcuts go by the letter on the key",
+        "description": "On a French keyboard Command-Q selects every photo and doesn't quit, because keys go by their position. Confirmed 2026-12-28, since 0.10.0.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. With Command held, a key counts by its letter, as in the menus of other Mac apps, and by its position only where the layout has no Latin letters. Keys without Command stay by position, so that Z and X are side by side everywhere. To check: Command with W, A, Z, comma and the digits on a French layout, the same on a German one, Shift, Option and Dvorak - QWERTY Command, the Shortcuts editor (what it records and shows has to be what works), and a keymap of one's own. Windows and Linux may have the same with Ctrl: Ember is asked about that."
+      },
+      {
+        "id": 344,
+        "title": "Mac: the empty window keeps its size after the Mac's own full screen",
+        "description": "With no photo open, going into the Mac's own full screen and out again brings the window back at 900 x 450 in the middle of the screen, and that's remembered. With a photo open it doesn't happen. Older than 0.11.1.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Perhaps SwiftUI fits the window to the empty view's own size on the way out. That's a guess."
+      },
+      {
+        "id": 345,
+        "title": "Mac: the title-bar icon asks no disk on the main thread",
+        "description": "Each photo that's stayed on for 0.2 s makes about 11 small questions to the disk on the main thread, all from setting the window's representedURL. On a share that stops answering this can hold the window.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. The calls are confirmed by a trace, the freeze itself wasn't provoked. The check that comes first runs elsewhere, but the system asks again when the icon is set. The icon can still be dragged and Command-clicked afterwards."
+      },
+      {
+        "id": 346,
+        "title": "Mac: F takes less of the main thread",
+        "description": "Going into Blaze's F mode and out holds the main thread for 120 to 220 ms in a release build on a fast Mac: the window's style, its size and the layout in one go.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Measure first what takes the time. If there's no cheap gain, it stays as it is."
+      },
+      {
+        "id": 347,
+        "title": "Mac: try the reports of the 0.11.1 review that nobody has run",
+        "description": "Some reports about the Mac window, two displays, focus and the end of playback were only read out of the code. Each is tried in the running app, and fixed or crossed off.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Last in the order. Also: whether the audio engine rests once the last song of a folder has ended."
       }
     ],
     "metadata": {
