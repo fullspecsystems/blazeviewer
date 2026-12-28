@@ -2242,16 +2242,6 @@
         "details": "For 0.11.2 (the owner, 2026-12-28). Ember writes the shared rule, a pure function in blaze-app-core with tables for French, German, Dvorak, Russian and US, and uses it in the winit shell. Fabio uses the same one on the Mac.\n\nThe rule: without Command or Ctrl a key counts by its position, as today, so that Z and X are side by side everywhere. With either of them:\n1. The digit row, the number pad and keys that print nothing keep their position. (On a French keyboard the 6 key prints \"-\", and Ctrl+6 has to stay Ctrl+6.)\n2. A key that prints a Latin letter without Shift counts as that letter.\n3. A key that prints a comma, a period, a slash, a semicolon, \"=\", \"-\" or a bracket counts as that one, and \"+\" counts as \"=\". So do \"'\", \"\\\" and \"`\" (Ember, 2026-12-28): on Dvorak the apostrophe is where US has Q, and Command+' mustn't quit.\n4. Everything else keeps its position, such as Russian letters and dead keys.\n\nShift and Option don't change which key it is. The key that was pressed stays the same until it's let go, whatever happens to Command or Ctrl meanwhile, or a held key gets stuck. The same rule goes for the Shortcuts editor (what it records is what works) and for the search field of the transcript. On a US keyboard nothing may change. A shortcut that somebody recorded on another layout may move to the key that prints its letter, which belongs in the changelog. AltGr on Windows is Ctrl and Alt together, and typing with it isn't a shortcut."
       },
       {
-        "id": 344,
-        "title": "Mac: the empty window keeps its size after the Mac's own full screen",
-        "description": "With no photo open, going into the Mac's own full screen and out again brings the window back at 900 x 450 in the middle of the screen, and that's remembered. With a photo open it doesn't happen. Older than 0.11.1.",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": [],
-        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Perhaps SwiftUI fits the window to the empty view's own size on the way out. That's a guess."
-      },
-      {
         "id": 345,
         "title": "Mac: the title-bar icon asks no disk on the main thread",
         "description": "Each photo that's stayed on for 0.2 s makes about 11 small questions to the disk on the main thread, all from setting the window's representedURL. On a share that stops answering this can hold the window.",
