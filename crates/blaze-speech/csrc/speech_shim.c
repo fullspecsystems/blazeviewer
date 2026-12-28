@@ -18,6 +18,8 @@
 #include "whisper.h"
 
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #define BS_EXPORT __declspec(dllexport)
 #else
 #define BS_EXPORT __attribute__((visibility("default")))
@@ -61,6 +63,22 @@ static int backends_loaded = 0;
 #define BS_VAD_MODEL "ggml-silero-v6.2.0.bin"
 static char vad_model[1024];
 
+// Whether the file at `path` (UTF-8, as the app gives every path) can be opened. On Windows fopen takes the ANSI code
+// page, so a folder with é or 中 in it (C:\Users\José) wasn't found and the detector was silently left out: Windows
+// gets the path as UTF-16, the way whisper.cpp opens its files.
+static int readable(const char *path) {
+#ifdef _WIN32
+    wchar_t wide[1024];
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 1024) == 0) return 0;
+    FILE *f = _wfopen(wide, L"rb");
+#else
+    FILE *f = fopen(path, "rb");
+#endif
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
 // Load ggml's backends (the CPU variants, and a GPU one if built) from `dir`, or from beside the
 // program when NULL. Once per process; later calls do nothing. The voice detector is looked for in `dir`, too.
 static void bs_load_backends(const char *dir) {
@@ -75,12 +93,7 @@ static void bs_load_backends(const char *dir) {
             memcpy(vad_model, dir, len);
             vad_model[len] = '/';
             memcpy(vad_model + len + 1, BS_VAD_MODEL, sizeof BS_VAD_MODEL);
-            FILE *f = fopen(vad_model, "rb");
-            if (f) {
-                fclose(f);
-            } else {
-                vad_model[0] = 0;
-            }
+            if (!readable(vad_model)) vad_model[0] = 0;
         }
     } else {
         ggml_backend_load_all();

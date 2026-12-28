@@ -648,10 +648,13 @@ mod tests {
         assert_eq!(words(&[a, b])[0].text, " café");
     }
 
-    /// The build puts the engine beside the test binary.
+    /// The build puts the engine beside the test binary. `BLAZE_SPEECH_ENGINE` names another folder with a copy of it,
+    /// such as one with é or 中 in its path.
     fn install_beside_the_test() {
+        let dir = std::env::var_os("BLAZE_SPEECH_ENGINE").map(std::path::PathBuf::from);
         let exe = std::env::current_exe().unwrap();
-        install_from(exe.parent().unwrap()).expect("the engine beside the test");
+        let dir = dir.unwrap_or_else(|| exe.parent().unwrap().to_path_buf());
+        install_from(&dir).expect("the engine");
     }
 
     #[test]
@@ -741,7 +744,9 @@ mod tests {
 
     /// Skip music and silence: with a Whisper model (`BLAZE_SPEECH_MODEL`), synthetic silence and chords give no words
     /// once asked, and speech (`BLAZE_SPEECH_WAV`, if given) still does. Without it Whisper wrote "Thank you." and
-    /// "We'll see you next time." over exactly these (2026-12-27); that's printed, not asserted.
+    /// "We'll see you next time." over exactly these (2026-12-27); that's printed, not asserted. Run it once more with
+    /// `BLAZE_SPEECH_ENGINE` on a copy of the engine in a folder named with é and 中: the engine looked for the detector
+    /// with fopen, which on Windows misses such a path, and Whisper then heard everything (2026-12-28).
     #[test]
     #[ignore = "needs a Whisper model file"]
     fn skipping_music_and_silence_hears_nothing_in_them() {

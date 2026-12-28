@@ -260,3 +260,9 @@ one of them removed. A full disk. Quitting in the middle.
   the download test passes and finds the switch. With Turbo, synthetic silence and chords gave " Thank you." without it and
   nothing with it, and speech still came through (`skipping_music_and_silence_hears_nothing_in_them`, ignored: needs a model).
   The Mac keeps the value in the file and shows nothing (its own engine).
+- 2026-12-28, Ember: **the detector wasn't found in a folder with é or 中** (Codex, through Rowan). The shim checked for it with `fopen`,
+  which on Windows takes the ANSI code page while the app gives UTF-8, so for a user like C:\Users\José the switch did nothing,
+  silently. Confirmed with the engine copied into `moteur-é` and `引擎-中` (code page 1252): " Thank you." over silence with the
+  switch on. Fixed with `_wfopen` after `MultiByteToWideChar(CP_UTF8)`; both folders now pass, and Whisper and Parakeet models load
+  and hear from a `模型-é` folder (whisper.cpp opens those paths itself). **The uploaded `-4` still has the bug**: a `-5` built from
+  this source needs JD's yes before it's uploaded and the table points at it.
