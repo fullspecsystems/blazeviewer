@@ -265,6 +265,15 @@ final class MetalCanvasNSView: NSView {
     override func scrollWheel(with event: NSEvent) {
         guard !isInToolbar(event.locationInWindow) else { return }
         model?.modifiersChanged(event.modifierFlags)
+        // The first one may already go somewhere, and the last one doesn't.
+        if !event.phase.isDisjoint(with: [.mayBegin, .began]) { model?.scrollTouch(.down) }
+        defer {
+            if event.phase.contains(.cancelled) || !event.momentumPhase.isDisjoint(with: [.ended, .cancelled]) {
+                model?.scrollTouch(.over)
+            } else if event.phase.contains(.ended) {
+                model?.scrollTouch(.lifted)
+            }
+        }
         if event.hasPreciseScrollingDeltas {
             // Trackpad two-finger swipe: points → physical px (the winit PixelDelta unit).
             let scale = backingScale

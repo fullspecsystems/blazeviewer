@@ -1751,6 +1751,8 @@ impl App {
             || self.core.disc_notice().is_some()
             // The count of what's selected is a button (task #283).
             || self.core.selection_count_here().is_some()
+            // So are those that zoom into a recording's waveform, and the way back (task #326).
+            || self.core.waveform_has_buttons()
             // The welcome screen's Open buttons are interactive too.
             || self.core.open_panel_visible()
             // The play hint is interactive (hover pins it, click plays) while it's shown.

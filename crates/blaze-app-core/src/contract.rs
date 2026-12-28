@@ -101,6 +101,18 @@ pub enum ScrollDelta {
     Pixels { x: f32, y: f32 },
 }
 
+/// Two fingers on a trackpad, for a shell that's told more than how far they go: which [`CoreEvent::Scroll`]s are one movement.
+/// Without these, one ends when nothing has come for a moment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Touch {
+    /// They came down.
+    Down,
+    /// They left. It may glide on after that.
+    Lifted,
+    /// It doesn't glide any more, or they left without going anywhere.
+    Over,
+}
+
 /// Which chrome dialog the shell should present — the shell-neutral mirror of the
 /// existing `dialog::DialogKind`. (The *payload* each needs — settings form, error
 /// text, progress handles — is `NS-later`: those types still live in the shell.)
@@ -455,6 +467,8 @@ pub enum CoreEvent {
     /// Scroll wheel / two-finger scroll — pan or zoom per the `Scroll wheel` setting (Ctrl flips
     /// it), with the line-vs-pixel distinction the core needs for the right step size.
     Scroll(ScrollDelta),
+    /// Where a movement of two fingers begins and ends.
+    Touch(Touch),
     /// Pinch / magnify gesture (zoom).
     Pinch { delta: f32 },
     /// Trackpad twist (rotate gesture), counterclockwise positive: rolls a 3D model about the

@@ -897,6 +897,15 @@ pub(crate) mod tests {
         let start = std::time::Instant::now();
         std::hint::black_box(w.clone());
         println!("a copy: {:?}", start.elapsed());
+        for _ in 0..9 * 3600 {
+            w.add(&second);
+        }
+        for across in [36_000.0, 18_000.0, 60.0] {
+            let start = std::time::Instant::now();
+            let per_bar = across * 44_100.0 / 1280.0;
+            std::hint::black_box(w.closer().unwrap().bars(0, 3840, per_bar));
+            println!("ten hours, {across} s close: {:?}", start.elapsed());
+        }
     }
 
     #[test]

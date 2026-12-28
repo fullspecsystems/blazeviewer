@@ -38,7 +38,7 @@ impl AppCore {
         let here = self.displayed_item;
         let here = here.filter(|&i| wanted != SoundPicture::None && self.item_is_audio(i));
         if here.is_none() && !self.waveform.is_working() && self.waveform_drawn.is_none() {
-            self.waveform_zoom = Default::default();
+            self.forget_waveform_zoom(None);
             return None;
         }
         let song = here.map(|i| (self.content_gen, i));
@@ -160,6 +160,7 @@ impl AppCore {
         if self.waveform_grab() {
             return true;
         }
+        let shown = self.waveform_pressed_on_the_way_out();
         let Some((at, item)) = self.waveform_under_pointer().zip(self.displayed_item) else {
             return false;
         };
@@ -168,7 +169,9 @@ impl AppCore {
             let read = |w: &crate::waveform::Wave| w.total as f64 / f64::from(w.rate.max(1));
             let read = wave.map(|w| Duration::from_secs_f64(read(w)));
             let length = self.song_length().or(read).unwrap_or_default();
-            self.audio_go_to(item, length.mul_f32(at));
+            self.audio_go_to(item, shown.unwrap_or(length.mul_f32(at)));
+        } else if let Some(shown) = shown {
+            self.audio_go_to(item, shown);
         } else {
             self.audio_seek_fraction(at, false);
         }
@@ -242,25 +245,13 @@ impl AppCore {
 
     /// The colors of the strip from left to right, evenly spread, for the colored waveform. None if it isn't wanted.
     pub fn waveform_colors(&self, dark: bool) -> Vec<[u8; 3]> {
-        /// In a view. More than anyone can tell apart, and in between shells blend them.
-        const COUNT: usize = 256;
         if self.settings.sound_picture != SoundPicture::ColoredWaveform {
             return Vec::new();
         }
-        let song = self.displayed_item.map(|i| (self.content_gen, i));
-        let Some(wave) = song.and_then(|song| self.waveform.wave(song)) else {
-            return Vec::new();
-        };
-        let heights = wave.spectrogram.as_ref();
-        let heights = heights.map(|s| match self.waveform_strip_part() {
-            None => s.heights(wave.total, COUNT),
-            Some((from, to, across)) => {
-                let count = ((to - from) / across * COUNT as f64).ceil() as usize;
-                s.heights_between(from, to, count, across)
-            }
-        });
-        let color = |h| crate::spectrogram::height_color(h, dark);
-        heights.unwrap_or_default().into_iter().map(color).collect()
+        let heights = self.waveform_strip().heights.iter();
+        heights
+            .map(|h| crate::spectrogram::height_color(*h, dark))
+            .collect()
     }
 
     pub(super) fn waveform_pixels(&self) -> Option<usize> {

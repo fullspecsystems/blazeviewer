@@ -714,6 +714,14 @@ impl AppCore {
         true
     }
 
+    /// The knob goes back to where the sound is, as if nobody had touched it.
+    pub(super) fn audio_forget_knob(&mut self) {
+        if let Some(a) = self.audio_play.as_mut() {
+            a.knob = None;
+            self.update_video_progress();
+        }
+    }
+
     /// The knob was let go where it is.
     pub(super) fn audio_drop_knob(&mut self) {
         let now = self.audio_now().unwrap_or_default();

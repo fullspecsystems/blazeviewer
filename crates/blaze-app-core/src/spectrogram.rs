@@ -112,10 +112,22 @@ impl Spectrogram {
             let pitch = low + (high - low) * f32::from(pitch) / 255.0;
             [power, power * pitch]
         };
-        let sums: Vec<[f32; 2]> = self.tones.between(first, last).map(sum).collect();
-        let begins = (from / per_tone - first as f64) as f32;
-        let columns = ((to - from) / per_tone) as f32;
-        blurred(&sums, begins, columns, count, (across / per_tone) as f32)
+        // In a wide view of a long recording several are one, still finer than the blur.
+        let many = ((across / per_tone * f64::from(BLUR) / 4.0) as usize).max(1);
+        let (mut sums, mut left) = (Vec::with_capacity((last - first) / many + 1), 0);
+        for tone in self.tones.between(first, last) {
+            if left == 0 {
+                sums.push([0.0; 2]);
+                left = many;
+            }
+            left -= 1;
+            let (all, new) = (sums.last_mut().expect("just pushed"), sum(tone));
+            *all = [all[0] + new[0], all[1] + new[1]];
+        }
+        let each = per_tone * many as f64;
+        let begins = (from / each - first as f64 / many as f64) as f32;
+        let columns = ((to - from) / each) as f32;
+        blurred(&sums, begins, columns, count, (across / each) as f32)
     }
 
     /// The mean of those columns that share a pixel, when `all` of them would need more than `width`.

@@ -1051,6 +1051,7 @@ impl AppCore {
                 }
             }
             // Trackpad twist: roll a 3D model (a photo has nothing to roll).
+            CoreEvent::Touch(touch) => self.waveform_touch(touch),
             CoreEvent::Twist { degrees } => {
                 self.live_model_roll(degrees.to_radians());
             }

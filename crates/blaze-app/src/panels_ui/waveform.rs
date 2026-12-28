@@ -11,9 +11,8 @@ use std::sync::Arc;
 
 /// How far the line for the current place stands out, above and below.
 const REACH: f32 = 8.0;
-/// Beside the waveform: the space next to it, and the room for the way back and for the buttons.
+/// Beside the waveform: the space next to it, and the buttons.
 const GAP: f32 = 14.0;
-const SIDE: f32 = 150.0;
 const BUTTON: f32 = 28.0;
 /// No picture is wider, in pixels. That's what egui takes everywhere.
 const WIDEST: usize = 2048;
@@ -233,7 +232,9 @@ impl WaveformPanel {
                 buttons: true,
                 closer: true,
                 beside: true,
-                back: Some("Back to 42:10".into()),
+                stacked: true,
+                back: Some("42:10".into()),
+                back_beside: true,
             },
         }
     }
@@ -412,7 +413,7 @@ pub fn waveform(
     }
 }
 
-/// The minus and the plus, and "Back to 42:10", beside the waveform or on it in a narrow window.
+/// The plus and the minus, and the way back to "42:10", beside the waveform or on it in a narrow window.
 pub fn waveform_tools(
     ctx: &egui::Context,
     p: &Palette,
@@ -426,24 +427,29 @@ pub fn waveform_tools(
         content.center().x + w.width / 2.0,
     );
     let y = content.bottom() - w.bottom - w.height / 2.0;
-    let both = 2.0 * BUTTON + 6.0;
     if view.buttons {
+        // From the first one's corner to the other's.
+        let (next, all) = if view.stacked {
+            (egui::vec2(0.0, BUTTON + 4.0), BUTTON)
+        } else {
+            (egui::vec2(BUTTON + 6.0, 0.0), 2.0 * BUTTON + 6.0)
+        };
         let x = if view.beside {
             right + GAP
         } else {
-            right - 6.0 - both
+            right - 6.0 - all
         };
-        for (i, (name, plus, works)) in [
+        let first = egui::pos2(x, y - (next.y + BUTTON) / 2.0);
+        for (name, plus, works) in [
             ("Zoom out", false, view.zoomed),
             ("Zoom in", true, view.closer),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let min = egui::pos2(x + i as f32 * (BUTTON + 6.0), y - BUTTON / 2.0);
+        ] {
+            // The plus is on top, or on the right.
+            let second = plus != view.stacked;
+            let min = if second { first + next } else { first };
             let size = egui::Vec2::splat(BUTTON);
-            let clicked = button(ctx, p, name, min, size, works, |painter, rect, color| {
-                let (c, r) = (rect.center(), 5.0);
+            let clicked = button(ctx, p, name, min, size, works, |ui, rect, color| {
+                let (painter, c, r) = (ui.painter(), rect.center(), 5.0);
                 let line = egui::Stroke::new(1.8_f32, color);
                 painter.line_segment([c - egui::vec2(r, 0.0), c + egui::vec2(r, 0.0)], line);
                 if plus {
@@ -456,17 +462,24 @@ pub fn waveform_tools(
         }
     }
     if let Some(back) = &view.back {
+        const ICON: f32 = 12.0;
         let font = FontId::new(13.0, FontFamily::Proportional);
         let text = ctx.fonts(|f| f.layout_no_wrap(back.clone(), font, p.text));
-        let size = egui::vec2(text.size().x + 24.0, BUTTON);
-        let x = if view.beside {
-            left - GAP - size.x.min(SIDE - GAP)
+        let size = egui::vec2(ICON + 6.0 + text.size().x + 20.0, BUTTON);
+        let x = if view.back_beside {
+            left - GAP - size.x
         } else {
             left + 6.0
         };
         let min = egui::pos2(x, y - BUTTON / 2.0);
-        if button(ctx, p, back, min, size, true, |painter, rect, _| {
-            painter.galley(rect.center() - text.size() / 2.0, text.clone(), p.text);
+        // Only the time, to save room. The rest is said when somebody asks.
+        let name = format!("Back to {back}");
+        if button(ctx, p, &name, min, size, true, |ui, rect, color| {
+            let icon = egui::pos2(rect.left() + 10.0 + ICON / 2.0, rect.center().y);
+            let icon = egui::Rect::from_center_size(icon, egui::Vec2::splat(ICON));
+            blaze_ui::icon::paint_tinted(ui, icon, Icon::RotateLeft, color);
+            let at = egui::pos2(icon.right() + 6.0, rect.center().y - text.size().y / 2.0);
+            ui.painter().galley(at, text.clone(), p.text);
         }) {
             actions.push(PanelAction::WaveformBack);
         }
@@ -481,7 +494,7 @@ fn button(
     min: egui::Pos2,
     size: egui::Vec2,
     works: bool,
-    inside: impl Fn(&egui::Painter, egui::Rect, Color32),
+    inside: impl Fn(&egui::Ui, egui::Rect, Color32),
 ) -> bool {
     // The way back has another name every time, and is the same button.
     let what = name.split(' ').take(2).collect::<String>();
@@ -508,11 +521,11 @@ fn button(
             } else {
                 p.text.gamma_multiply(0.35)
             };
-            inside(ui.painter(), rect, color);
+            inside(ui, rect, color);
             if works && resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            resp.clicked()
+            resp.on_hover_text(name).clicked()
         })
         .inner
 }
@@ -601,26 +614,45 @@ pub(super) mod tests {
             zoomed: true,
             closer: true,
             beside: true,
-            back: Some("Back to 42:10".into()),
+            stacked: true,
+            back: Some("42:10".into()),
+            back_beside: true,
             ..Default::default()
         };
         let w = panel(view.clone());
-        let y = 568.0;
-        let at = |x: f32| click(&ctx, &w, egui::pos2(x, y));
-        assert!(matches!(at(988.0)[..], [PanelAction::WaveformZoom(false)]));
-        assert!(matches!(at(1022.0)[..], [PanelAction::WaveformZoom(true)]));
-        assert!(matches!(at(270.0)[..], [PanelAction::WaveformBack]));
-        assert!(at(640.0).is_empty(), "the waveform is the canvas's");
+        let at = |x: f32, y: f32| click(&ctx, &w, egui::pos2(x, y));
+        assert!(matches!(
+            at(988.0, 552.0)[..],
+            [PanelAction::WaveformZoom(true)]
+        ));
+        assert!(matches!(
+            at(988.0, 584.0)[..],
+            [PanelAction::WaveformZoom(false)]
+        ));
+        assert!(matches!(at(270.0, 568.0)[..], [PanelAction::WaveformBack]));
+        assert!(at(640.0, 568.0).is_empty(), "the waveform is the canvas's");
         // As close as it gets, and on the waveform.
         let w = panel(WaveformView {
             closer: false,
             beside: false,
+            back_beside: false,
+            ..view.clone()
+        });
+        let at = |x: f32, y: f32| click(&ctx, &w, egui::pos2(x, y));
+        assert!(at(940.0, 552.0).is_empty(), "there's nothing closer");
+        assert!(matches!(
+            at(940.0, 584.0)[..],
+            [PanelAction::WaveformZoom(false)]
+        ));
+        assert!(matches!(at(350.0, 568.0)[..], [PanelAction::WaveformBack]));
+        // In a low window they're side by side.
+        let w = panel(WaveformView {
+            stacked: false,
             ..view
         });
-        let at = |x: f32| click(&ctx, &w, egui::pos2(x, y));
-        assert!(at(940.0).is_empty(), "there's nothing closer");
-        assert!(matches!(at(906.0)[..], [PanelAction::WaveformZoom(false)]));
-        assert!(matches!(at(350.0)[..], [PanelAction::WaveformBack]));
+        let at = |x: f32| click(&ctx, &w, egui::pos2(x, 568.0));
+        assert!(matches!(at(988.0)[..], [PanelAction::WaveformZoom(false)]));
+        assert!(matches!(at(1022.0)[..], [PanelAction::WaveformZoom(true)]));
     }
 
     /// Only what goes by is drawn again and again, and no more often than anybody sees.

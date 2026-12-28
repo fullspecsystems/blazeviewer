@@ -1998,7 +1998,8 @@ impl AppCore {
     /// Releasing the last interaction gives it the usual grace period, even
     /// when no canvas mouse moves arrived during the entire interaction.
     pub fn set_video_controls_held(&mut self, held: bool) {
-        if !held {
+        // The waveform moves the same knob, and the pointer may cross the bar on the way.
+        if !held && !self.waveform_is_carried() {
             self.audio_drop_knob();
         }
         match (self.video_osd, held) {

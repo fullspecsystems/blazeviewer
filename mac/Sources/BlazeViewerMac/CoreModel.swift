@@ -982,6 +982,15 @@ final class CoreModel {
         drainEffects()
     }
 
+    /// Which part of a movement of two fingers this is. The core counts them the same way.
+    enum ScrollTouch: UInt8 { case down, lifted, over }
+
+    func scrollTouch(_ touch: ScrollTouch) {
+        core.scroll_touch(touch.rawValue)
+        kick()
+        drainEffects()
+    }
+
     /// Trackpad twist (incremental rotation in degrees, counterclockwise positive).
     func twist(degrees: Float) {
         core.twist(degrees)
@@ -3253,12 +3262,10 @@ final class CoreModel {
             titleBottom: CGFloat(waveFrame.title_bottom), overCover: waveFrame.over_cover
         ) : nil
         if wave != waveform { waveform = wave }
-        let view = core.waveform_view()
-        waveformStrip?.follow(WaveformPlace(
-            strip: CGFloat(view.strip), line: view.has_line ? CGFloat(view.line) : nil, speed: CGFloat(view.speed)))
+        let view = followWaveform()
         let tools = waveFrame.valid ? WaveformTools(
             buttons: view.buttons, zoomed: view.zoomed, closer: view.closer, beside: view.beside,
-            back: core.waveform_back().toString()) : nil
+            stacked: view.stacked, back: core.waveform_back().toString(), backBeside: view.back_beside) : nil
         if tools != waveformTools { waveformTools = tools }
         // The native one-line info readout.
         let infoVis = core.info_line_visible()
@@ -3323,6 +3330,8 @@ final class CoreModel {
             if sa.endedEarly, sample.state == 4 { core.song_ended_early(sa.sessionId) }
             core.video_audio_clock(
                 sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1, sa.heardSpeed)
+            // It may have stopped to wait for the file, or go at another speed now.
+            if waveform != nil { followWaveform() }
         }
         // The core keeps the entire info line visible through playback-bar
         // interaction. Pinning only this inner row would lose its parent.
@@ -5038,12 +5047,28 @@ final class CoreModel {
         if playing != videoPlaying { videoPlaying = playing }
     }
 
-    /// How much of the song on screen has been played, from 0 to 1, if it was started.
+    /// Tell the waveform where it is, and how fast it goes by.
+    @discardableResult private func followWaveform() -> WaveformViewFfi {
+        let view = core.waveform_view()
+        waveformStrip?.follow(waveformPlace(view))
+        return view
+    }
+
+    private func waveformPlace(_ view: WaveformViewFfi) -> WaveformPlace {
+        WaveformPlace(
+            key: core.waveform_key(), strip: CGFloat(view.strip), line: view.has_line ? CGFloat(view.line) : nil,
+            speed: CGFloat(view.speed))
+    }
+
+    /// Where the waveform is right now.
+    func waveformPlaceOfCore() -> WaveformPlace { waveformPlace(core.waveform_view()) }
+
     /// The strip that's to be drawn: how wide it is, its chapters, and the times below it.
-    func waveformStripOfCore() -> (width: CGFloat, marks: [CGFloat], times: [(CGFloat, String)]) {
+    func waveformStripOfCore() -> (key: UInt64, width: CGFloat, marks: [CGFloat], times: [(CGFloat, String)]) {
         let texts = core.waveform_times().map { $0.as_str().toString() }
         let times = zip(core.waveform_time_places().map { CGFloat($0) }, texts)
-        return (CGFloat(core.waveform_width()), core.waveform_marks().map { CGFloat($0) }, Array(times))
+        return (
+            core.waveform_key(), CGFloat(core.waveform_width()), core.waveform_marks().map { CGFloat($0) }, Array(times))
     }
 
     /// Painted by the core, in this color if it has none of its own.

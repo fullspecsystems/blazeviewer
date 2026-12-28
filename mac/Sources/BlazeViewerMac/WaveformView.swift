@@ -39,8 +39,11 @@ struct WaveformTools: Equatable {
     var closer: Bool
     /// They go beside the waveform. In a narrow window they're on it.
     var beside: Bool
-    /// "Back to 42:10"
+    /// The plus is above the minus.
+    var stacked: Bool
+    /// "42:10", or nothing.
     var back: String
+    var backBeside: Bool
 }
 
 /// Which frequencies are in the song. The core makes the picture, with a number that's another one
@@ -127,7 +130,7 @@ struct WaveformView: View {
     }
 }
 
-/// The minus and the plus, and "Back to 42:10". They come with the pointer, and stay while it's zoomed in.
+/// The plus and the minus, and the way back to "42:10". They come with the pointer, and stay while it's zoomed in.
 struct WaveformToolsView: View {
     let waveform: Waveform
     let tools: WaveformTools
@@ -137,42 +140,63 @@ struct WaveformToolsView: View {
     private let high: CGFloat = 28
 
     var body: some View {
-        let side: CGFloat = tools.beside ? 150 : 0
-        HStack(spacing: 0) {
-            ZStack {
-                if !tools.back.isEmpty {
-                    Button { model.goBackInWaveform() } label: {
-                        Label(tools.back, systemImage: "arrow.uturn.backward")
-                            .font(.callout)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 10)
-                            .frame(height: high)
-                            .modifier(OverWaveform(shape: Capsule()))
-                    }
-                    .help("Go back to where you were")
-                    .transition(.opacity)
+        // As much as the core keeps for them.
+        let left: CGFloat = tools.backBeside ? 116 : 0
+        let right: CGFloat = !tools.beside ? 0 : tools.stacked ? 48 : 82
+        ZStack {
+            HStack(spacing: 0) {
+                ZStack {
+                    if !tools.back.isEmpty { wayBack.transition(.opacity) }
                 }
+                .frame(width: tools.backBeside ? left - gap : nil, alignment: .trailing)
+                Spacer(minLength: 0)
             }
-            .frame(width: tools.beside ? side - gap : nil, alignment: .trailing)
-            Spacer(minLength: 0)
-            ZStack {
-                if tools.buttons {
-                    HStack(spacing: 6) {
-                        round("minus", "Zoom out", tools.zoomed) { model.zoomWaveform(closer: false) }
-                        round("plus", "Zoom in", tools.closer) { model.zoomWaveform(closer: true) }
-                    }
-                    .transition(.opacity)
+            .padding(.horizontal, tools.backBeside ? 0 : 6)
+            .frame(width: waveform.size.width + 2 * left)
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ZStack {
+                    if tools.buttons { buttons.transition(.opacity) }
                 }
+                .frame(width: tools.beside ? right - gap : nil, alignment: .leading)
             }
-            .frame(width: tools.beside ? side - gap : nil, alignment: .leading)
+            .padding(.horizontal, tools.beside ? 0 : 6)
+            .frame(width: waveform.size.width + 2 * right)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, tools.beside ? 0 : 6)
-        .frame(width: waveform.size.width + 2 * side)
-        .padding(.bottom, waveform.bottom + (waveform.size.height - high) / 2)
+        .frame(height: waveform.size.height)
+        .padding(.bottom, waveform.bottom)
         .animation(.easeOut(duration: 0.15), value: tools)
+    }
+
+    /// Only the time, to save room. The rest is said when somebody asks.
+    private var wayBack: some View {
+        Button { model.goBackInWaveform() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.uturn.backward")
+                Text(tools.back).monospacedDigit()
+            }
+            .font(.callout)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .frame(height: high)
+            .modifier(OverWaveform(shape: Capsule()))
+        }
+        .help("Back to \(tools.back)")
+        .accessibilityLabel("Back to \(tools.back)")
+    }
+
+    private var buttons: some View {
+        let closer = round("plus", "Zoom in", tools.closer) { model.zoomWaveform(closer: true) }
+        let further = round("minus", "Zoom out", tools.zoomed) { model.zoomWaveform(closer: false) }
+        return Group {
+            if tools.stacked {
+                VStack(spacing: 4) { closer; further }
+            } else {
+                HStack(spacing: 6) { further; closer }
+            }
+        }
     }
 
     private func round(_ symbol: String, _ name: String, _ works: Bool, _ act: @escaping () -> Void) -> some View {

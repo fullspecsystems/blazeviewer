@@ -1892,6 +1892,17 @@ impl AppCoreHandle {
             .handle(CoreEvent::Scroll(contract::ScrollDelta::Pixels { x, y }));
     }
 
+    /// Two fingers came down on the trackpad (0), left it (1), or what they moved has stopped gliding (2).
+    fn scroll_touch(&mut self, touch: u8) {
+        self.core.now = Instant::now();
+        let touch = match touch {
+            0 => contract::Touch::Down,
+            1 => contract::Touch::Lifted,
+            _ => contract::Touch::Over,
+        };
+        self.core.handle(CoreEvent::Touch(touch));
+    }
+
     /// Trackpad twist: `degrees` is the incremental rotation (`NSEvent.rotation`,
     /// counterclockwise positive). Rolls a 3D model; a photo ignores it.
     fn twist(&mut self, degrees: f32) {
@@ -3503,10 +3514,12 @@ impl AppCoreHandle {
             buttons: view.buttons,
             closer: view.closer,
             beside: view.beside,
+            stacked: view.stacked,
+            back_beside: view.back_beside,
         }
     }
 
-    /// "Back to 42:10", or nothing.
+    /// "42:10", if there's a way back to it.
     fn waveform_back(&self) -> String {
         let view = self.core.waveform_view(Instant::now());
         view.back.unwrap_or_default()
@@ -6996,6 +7009,8 @@ mod ffi {
         buttons: bool,
         closer: bool,
         beside: bool,
+        stacked: bool,
+        back_beside: bool,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -7106,6 +7121,7 @@ mod ffi {
         fn scroll_lines(&mut self, x: f32, y: f32);
         fn scroll_pixels(&mut self, x: f32, y: f32);
         fn pinch(&mut self, delta: f32);
+        fn scroll_touch(&mut self, touch: u8);
         fn twist(&mut self, degrees: f32);
         fn double_tap(&mut self);
         fn work_pending(&self) -> bool;

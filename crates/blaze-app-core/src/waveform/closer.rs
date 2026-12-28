@@ -54,9 +54,14 @@ impl<T: Copy> Long<T> {
 /// How loud a hundredth of a second is, its peak and its level, from 0 to 65535.
 type Cell = [u16; 2];
 
+/// So many cells together, for a wide view of a long recording: ten hours are 3.6 million cells.
+const MANY: usize = 64;
+
 #[derive(Clone, Debug)]
 pub struct Closer {
     cells: Long<Cell>,
+    /// Each stands for [`MANY`] of those.
+    wide: Long<Cell>,
     /// Frames.
     per_cell: u64,
     /// The one that isn't full yet, and how many frames it has.
@@ -69,6 +74,7 @@ impl Closer {
     pub fn new(channels: usize, rate: u32) -> Closer {
         Closer {
             cells: Long::default(),
+            wide: Long::default(),
             per_cell: u64::from((rate / CELLS).max(1)),
             open: Bin::default(),
             has: 0,
@@ -88,6 +94,11 @@ impl Closer {
         if self.has >= self.per_cell {
             self.cells.push(self.cell());
             (self.open, self.has) = (Bin::default(), 0);
+            if self.cells.len().is_multiple_of(MANY) {
+                let last = self.cells.len() - MANY;
+                self.wide
+                    .push(together(self.cells.between(last, last + MANY)));
+            }
         }
     }
 
@@ -110,19 +121,38 @@ impl Closer {
                 return None;
             }
             let open = (to > self.cells.len() && self.has > 0).then(|| self.cell());
-            let (mut peak, mut sum, mut n) = (0, 0.0, 0);
-            for [p, level] in self.cells.between(from, to).chain(open) {
-                peak = peak.max(p);
-                sum += f64::from(level) * f64::from(level);
-                n += 1;
-            }
-            Some(Bar {
-                peak: f32::from(peak) / 65_535.0,
-                level: ((sum / f64::from(n.max(1))).sqrt() / 65_535.0) as f32,
-            })
+            // Whole groups in the middle, and single ones at both ends.
+            let (first, last) = (from.div_ceil(MANY), (to / MANY).min(self.wide.len()));
+            let bar = if last > first + 1 {
+                let before = self.cells.between(from, first * MANY);
+                let after = self.cells.between(last * MANY, to).chain(open);
+                let sides = before.chain(after).map(|c| (c, 1));
+                let groups = self.wide.between(first, last).map(|c| (c, MANY));
+                weighed(groups.chain(sides))
+            } else {
+                together(self.cells.between(from, to).chain(open))
+            };
+            let [peak, level] = bar.map(|x| f32::from(x) / 65_535.0);
+            Some(Bar { peak, level })
         };
         (first..first + count).map(bar).collect()
     }
+}
+
+/// As one: the highest peak, and how loud they are together.
+fn together(cells: impl Iterator<Item = Cell>) -> Cell {
+    weighed(cells.map(|c| (c, 1)))
+}
+
+/// The same for some that stand for several.
+fn weighed(cells: impl Iterator<Item = (Cell, usize)>) -> Cell {
+    let (mut highest, mut sum, mut n) = (0, 0.0, 0);
+    for ([peak, level], times) in cells {
+        highest = highest.max(peak);
+        sum += f64::from(level) * f64::from(level) * times as f64;
+        n += times;
+    }
+    [highest, (sum / n.max(1) as f64).sqrt().round() as u16]
 }
 
 #[cfg(test)]
@@ -200,6 +230,36 @@ mod tests {
                 let next = rest.iter().position(|b| b.unwrap().peak > 0.2).unwrap();
                 assert!((8..=13).contains(&next), "{next}");
                 assert_eq!(rest[next / 2].unwrap().peak, 0.0);
+            }
+        }
+    }
+
+    /// Groups of cells are only quicker: the bars are the same as from single ones.
+    #[test]
+    fn a_wide_view_is_the_same() {
+        let mut w = Waveform::new(1).in_detail(8000);
+        let samples: Vec<f32> = (0..4_000_000)
+            .map(|i| (i / 977 * 7919 % 1000) as f32 / 1000.0)
+            .collect();
+        w.add(&samples);
+        let close = w.closer().unwrap();
+        assert_eq!(close.wide.len(), close.cells.len() / MANY);
+        let single = Closer {
+            wide: Long::default(),
+            ..close.clone()
+        };
+        for per_bar in [80.0, 5_000.0, 11_000.5, 150_000.0, 4_000_000.0] {
+            let count = (4_100_000.0 / per_bar) as usize + 1;
+            let (a, b) = (
+                close.bars(0, count.min(2000), per_bar),
+                single.bars(0, count.min(2000), per_bar),
+            );
+            for (a, b) in a.iter().zip(&b) {
+                let same = match (a, b) {
+                    (Some(a), Some(b)) => a.peak == b.peak && (a.level - b.level).abs() < 1e-4,
+                    _ => a == b,
+                };
+                assert!(same, "{per_bar}: {a:?} {b:?}");
             }
         }
     }

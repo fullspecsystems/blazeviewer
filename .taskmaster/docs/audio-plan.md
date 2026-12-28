@@ -1700,4 +1700,18 @@ has paused, it's once a second now (`ActiveAudio::rests`), only to notice an out
 - **Windows and Linux:** textures in the overlay, no wider than 2,048 pixels, or egui panics. The overlay is drawn again for every half pixel, at
   most 60 times a second. **Owed (Ember):** what that costs, a pinch and a swipe on a precision touchpad, and a look.
 - `--egui-shot` with `PB_SHOT_WAVEFORM=plain` or `colored` makes a picture of it.
+- **On JD's trackpad (1bf8b2b5):** "it kinda 'resists' scrolling sideways and squishes a bit... then it moves. Then it snaps back." The first event of a
+  swipe decided its direction, and macOS begins with one that goes nowhere, so it counted as a zoom. Now it's decided by where the fingers have gone
+  altogether, after 8 points, and once it's zoomed in only a movement that's clearly up or down zooms. The Mac says when the fingers come down, leave,
+  and stop gliding (`CoreEvent::Touch`), so a rest in the middle doesn't end it. Without that, 180 ms without an event do. The snap: the strip's
+  place got to the screen before its new picture, so for a moment the old one was up to a view too far back. They go together now.
+- **Owed (Ember):** `CoreEvent::Touch` from Direct Manipulation's states in `touchpad.rs`, tried on a real touchpad. Until then it goes by the 180 ms.
+- **Layout (JD):** + above -, and only the arrow and the time for the way back ("Yeah, let's try that"), with "Back to 42:10" when somebody asks. The core
+  says what there's room for: the buttons need 48 points on each side, the way back 116. In a low window the buttons are side by side.
 - **Not yet:** the spectrogram, which needs finer data of its own.
+- **Codex's review of 1bf8b2b5** found 11 bugs, all fixed right after, each with a test where the core has it: a click on the way out went to
+  where the place would have been; a wheel while the button is down lost the drag; the playback bar let go of the waveform's knob; a release
+  counted for the next recording; it asked to be looked at again without a pause near the end; two strips could have the same number, so
+  Windows showed another recording's; a pinch that began sideways became a seek; the Mac slid on for a moment after a stall; a wide view of a
+  long recording read every hundredth of a second; chapters that came late had no lines; and the buttons took no clicks in fullscreen with the bar
+  hidden. The last one and the Mac's have no test.

@@ -13,6 +13,8 @@ use crate::waveform::zoom::{times, View, Zoom};
 
 /// The strip goes on for so many views on each side.
 const BESIDE: f64 = 1.0;
+/// And there's a new one when less than this of a view is left.
+const EDGE: f64 = 0.05;
 /// A button's press.
 const STEP: f64 = 2.0;
 /// One notch of a wheel, and a point of a swipe up or down.
@@ -20,16 +22,29 @@ const NOTCH: f64 = 1.4;
 const SWIPED: f64 = 1.0032;
 /// The pointer moves this far, in points, before a press is a drag.
 const DRAG: f32 = 3.0;
-/// A gesture of two fingers has ended when nothing has come for so long. Nobody says so.
+/// A gesture of two fingers has ended when nothing has come for so long, where nobody says so.
 const SWIPE_ENDS: Duration = Duration::from_millis(180);
 /// Zoomed out, a touch isn't meant as a zoom before it's this much of one.
 const MEANT: f64 = 1.08;
+/// While they're known to be down they may rest. But if nobody ever says that they've left, it ends as well.
+const RESTS: Duration = Duration::from_secs(3);
+/// Two fingers have to go so many points before it's clear where they're going.
+const DECIDES: f64 = 8.0;
+/// Up and down has to be so much more than sideways, once it's zoomed in: a slide always has some of it, and a pinch zooms too.
+const UPRIGHT: f64 = 1.5;
+/// A pinch may begin with a slide of so many points without anybody wanting one. After a longer one it's a pinch of its own.
+const UNEVEN: f64 = 24.0;
+/// Colors in a view. More than anyone can tell apart, and in between they're blended.
+const COLORS: usize = 256;
 /// The way back is offered for so long, after a jump that's at least so far.
 const BACK: Duration = Duration::from_secs(12);
 const FAR: Duration = Duration::from_secs(5);
-/// Room for the buttons on the right, and for the way back on the left.
-const BUTTONS: f32 = 90.0;
-const WAY_BACK: f32 = 150.0;
+/// Room for the buttons on the right, one above the other or side by side, and for the way back on the left.
+const STACK: f32 = 48.0;
+const ROW: f32 = 82.0;
+const WAY_BACK: f32 = 116.0;
+/// A waveform has to be so high for a stack of them.
+const STACKS: f32 = 52.0;
 
 /// What a shell draws, and only draws again when the number is another one. In points from its left edge.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,6 +59,8 @@ pub struct WaveformStrip {
     pub marks: Vec<f32>,
     /// Zoomed in: the times to write below it, and where their middles are.
     pub times: Vec<(f32, String)>,
+    /// For the colored waveform: how high it sounds from left to right, evenly spread.
+    pub(super) heights: Vec<f32>,
     /// In seconds.
     from: f64,
     across: f64,
@@ -64,8 +81,11 @@ pub struct WaveformView {
     pub closer: bool,
     /// They're beside the waveform, and in a narrow window on top of it.
     pub beside: bool,
-    /// "Back to 42:10", or nothing.
+    /// The plus is above the minus. In a low window there's only room for them side by side.
+    pub stacked: bool,
+    /// "42:10", if there's a way back to it, and whether that's beside the waveform.
     pub back: Option<String>,
+    pub back_beside: bool,
 }
 
 /// What a strip was made of.
@@ -75,6 +95,9 @@ struct Made {
     pixels: usize,
     across: Option<f64>,
     length: Duration,
+    /// Where the chapters begin, added up. They may come later than the waveform.
+    chapters: u64,
+    colored: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,13 +108,28 @@ struct Grab {
     moved: bool,
 }
 
-/// Two fingers on a trackpad.
+/// What two fingers on a trackpad do. One doesn't become the other on the way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// They've hardly moved yet.
+    Unclear,
+    Slides,
+    Zooms,
+    Pinches,
+    /// Sideways, with all of it in view.
+    Nowhere,
+}
+
+/// Two fingers on a trackpad, from when they come down until the waveform doesn't glide any more.
 #[derive(Clone, Copy, Debug)]
 struct Swipe {
-    /// It slides the waveform. Otherwise it zooms. One doesn't become the other on the way.
-    sideways: bool,
+    way: Way,
+    /// How far they've gone, in points.
+    gone: [f64; 2],
     /// What it has come to while it was still too little to zoom in.
     gathered: f64,
+    /// They're down, as far as the shell has said.
+    down: bool,
     ends: Instant,
 }
 
@@ -116,7 +154,41 @@ pub struct WaveformZoom {
     held_from: Option<Duration>,
 }
 
+fn buttons_room(frame: &WaveformFrame) -> f32 {
+    if frame.height >= STACKS {
+        STACK
+    } else {
+        ROW
+    }
+}
+
 impl AppCore {
+    /// Whether what's known of the zoom is about the recording on screen. After a step to another one it isn't, until the
+    /// next tick.
+    fn waveform_zoom_is_here(&self) -> bool {
+        let song = self.displayed_item.map(|i| (self.content_gen, i));
+        song.is_some() && self.waveform_zoom.of == song
+    }
+
+    /// How the recording on screen is zoomed.
+    fn waveform_zoom_here(&self) -> Zoom {
+        if self.waveform_zoom_is_here() {
+            self.waveform_zoom.zoom
+        } else {
+            Zoom::default()
+        }
+    }
+
+    /// Begin zoomed out, with `song`. No strip ever has the number of another one, since shells go by that.
+    pub(super) fn forget_waveform_zoom(&mut self, song: Option<crate::waveform::Song>) {
+        self.waveform_zoom = WaveformZoom {
+            of: song,
+            strips: self.waveform_zoom.strips,
+            near: self.waveform_zoom.near,
+            ..Default::default()
+        };
+    }
+
     /// A closer look needs the finer data, and there's none for a spectrogram.
     fn can_zoom_waveform(&self) -> bool {
         let song = self.displayed_item.map(|i| (self.content_gen, i));
@@ -137,13 +209,15 @@ impl AppCore {
     /// The place that's played, or that it was dragged to.
     fn waveform_place(&self, now: Instant) -> f64 {
         let dragged = self.waveform_zoom.dragged;
+        let dragged = dragged.filter(|_| self.waveform_zoom_is_here());
         let playing = || self.audio_here().map(|a| a.place_now(now).as_secs_f64());
         dragged.or_else(playing).unwrap_or(0.0)
     }
 
     fn zoom_view(&self, now: Instant) -> View {
         let place = self.waveform_place(now);
-        self.waveform_zoom.zoom.view(place, self.waveform_seconds())
+        self.waveform_zoom_here()
+            .view(place, self.waveform_seconds())
     }
 
     /// The strip to draw. Another one has another key.
@@ -155,11 +229,11 @@ impl AppCore {
             columns: Vec::new(),
             marks: Vec::new(),
             times: Vec::new(),
+            heights: Vec::new(),
             from: 0.0,
             across: 0.0,
         };
-        let song = self.displayed_item.map(|i| (self.content_gen, i));
-        if self.waveform_zoom.of == song {
+        if self.waveform_zoom_is_here() {
             &self.waveform_zoom.strip
         } else {
             &NONE
@@ -200,23 +274,24 @@ impl AppCore {
         let Some(frame) = self.waveform_frame() else {
             return WaveformView::default();
         };
-        let state = &self.waveform_zoom;
-        let (strip, view) = (&state.strip, self.zoom_view(now));
-        let zoomed = state.zoom.is_in();
+        let (state, zoom) = (&self.waveform_zoom, self.waveform_zoom_here());
+        let (strip, view) = (self.waveform_strip(), self.zoom_view(now));
+        let zoomed = zoom.is_in();
         let width = f64::from(frame.width);
         let points = |seconds: f64| (seconds / view.across.max(1e-9) * width) as f32;
         let whole = strip.across == 0.0;
-        let rests = state.zoom.is_moving() || state.grab.is_some_and(|g| g.moved);
+        let rests = zoom.is_moving() || self.waveform_is_carried();
         let speed = self.audio_here().map_or(0.0, |a| a.pace());
         let zooms = self.can_zoom_waveform();
         let back = state.back.filter(|b| now < b.1);
+        let back = back.filter(|_| self.waveform_zoom_is_here());
         WaveformView {
             strip: if whole {
                 0.0
             } else {
                 points(strip.from - view.from)
             },
-            line: (self.audio_bar().is_some() || zoomed || state.zoom.is_moving())
+            line: (self.audio_bar().is_some() || zoomed || zoom.is_moving())
                 .then_some((view.line * width) as f32),
             speed: if zoomed && !rests {
                 points(f64::from(speed))
@@ -225,15 +300,24 @@ impl AppCore {
             },
             zoomed,
             buttons: zooms && (zoomed || state.near),
-            closer: state.zoom.can_go_closer(self.waveform_seconds()),
-            beside: self.waveform_has_sides(&frame),
-            back: back.map(|b| format!("Back to {}", crate::video::format_video_duration(b.0))),
+            closer: zoom.can_go_closer(self.waveform_seconds()),
+            beside: self.waveform_has_room(&frame, buttons_room(&frame)),
+            stacked: frame.height >= STACKS,
+            back: back.map(|b| crate::video::format_video_duration(b.0)),
+            back_beside: self.waveform_has_room(&frame, WAY_BACK),
         }
     }
 
-    fn waveform_has_sides(&self, frame: &WaveformFrame) -> bool {
+    /// Whether there's a button beside the waveform right now.
+    pub fn waveform_has_buttons(&self) -> bool {
+        let view = self.waveform_view(self.at_this_moment());
+        view.buttons || view.back.is_some()
+    }
+
+    /// Whether there's so much beside it.
+    fn waveform_has_room(&self, frame: &WaveformFrame, room: f32) -> bool {
         let window = self.viewport.width as f32 / self.viewport.scale_factor.max(0.1);
-        window >= frame.width + 2.0 * WAY_BACK
+        window >= frame.width + 2.0 * room
     }
 
     /// Look after the zoom of the song on screen, and make a strip when there's none for what's in view. Says whether
@@ -243,11 +327,7 @@ impl AppCore {
         let frame = self.waveform_frame();
         let song = song.filter(|_| frame.is_some());
         if self.waveform_zoom.of != song {
-            self.waveform_zoom = WaveformZoom {
-                of: song,
-                strips: self.waveform_zoom.strips,
-                ..Default::default()
-            };
+            self.forget_waveform_zoom(song);
         }
         let Some((frame, song)) = frame.zip(song) else {
             return (false, None);
@@ -258,7 +338,7 @@ impl AppCore {
             news = true;
         }
         if let Some(swipe) = self.waveform_zoom.swipe.take_if(|s| now >= s.ends) {
-            if swipe.sideways {
+            if swipe.way == Way::Slides {
                 self.waveform_let_go();
             }
         }
@@ -287,10 +367,14 @@ impl AppCore {
         if strip.across == 0.0 || speed <= 0.0 {
             return None;
         }
-        let left = strip.from + strip.across - (view.from + view.across);
-        // A tenth of a view before, so nobody sees it.
-        let left = (left - view.across * 0.1).max(0.0);
-        Some(now + Duration::from_secs_f64((left / speed).min(3600.0)))
+        let ends = strip.from + strip.across;
+        if ends >= self.waveform_seconds() - 1e-6 {
+            return None; // there's nothing after it
+        }
+        let left = ends - (view.from + view.across * (1.0 + EDGE));
+        // A moment later, or it might be just too early and come again and again.
+        let left = (left / speed).clamp(0.0, 3600.0) + 0.02;
+        Some(now + Duration::from_secs_f64(left))
     }
 
     fn make_waveform_strip(
@@ -314,10 +398,15 @@ impl AppCore {
             pixels,
             across: close.map(|_| view.across),
             length: Duration::from_secs_f64(length),
+            chapters: self.video_chapters().iter().fold(0, |all, c| {
+                all.wrapping_mul(31)
+                    .wrapping_add(c.start.as_millis() as u64 + 1)
+            }),
+            colored: self.settings.sound_picture == SoundPicture::ColoredWaveform,
         };
         let old = &self.waveform_zoom.strip;
         let (from, to) = (view.from.max(0.0), (view.from + view.across).min(length));
-        let edge = view.across * 0.05;
+        let edge = view.across * EDGE;
         let covers = made.across.is_none()
             || (old.from <= (from - edge).max(0.0)
                 && old.from + old.across >= (to + edge).min(length));
@@ -358,21 +447,22 @@ impl AppCore {
                 at += step;
             }
         }
+        if let Some(sound) = wave.spectrogram.as_ref().filter(|_| made.colored) {
+            let rate = f64::from(wave.rate);
+            strip.heights = if made.across.is_some() {
+                let part = strip.across / view.across;
+                let count = (part * COLORS as f64).ceil() as usize;
+                let to = strip.from + strip.across;
+                sound.heights_between(strip.from * rate, to * rate, count, view.across * rate)
+            } else {
+                sound.heights(wave.total, COLORS)
+            };
+        }
         self.waveform_zoom.strips += 1;
         strip.key = self.waveform_zoom.strips;
         self.waveform_zoom.strip = strip;
         self.waveform_zoom.made = Some(made);
         true
-    }
-
-    /// The part of the recording that the strip shows, in frames, and how many are in view. `None` for all of it.
-    pub(super) fn waveform_strip_part(&self) -> Option<(f64, f64, f64)> {
-        let song = self.displayed_item.map(|i| (self.content_gen, i))?;
-        let rate = f64::from(self.waveform.wave(song)?.rate);
-        let strip = &self.waveform_zoom.strip;
-        let view = self.waveform_zoom.made?.across?;
-        let to = strip.from + strip.across;
-        Some((strip.from * rate, to * rate, view * rate))
     }
 
     /// Where the pointer is on the waveform: how far along, which may be past its ends, and whether it's on it.
@@ -399,7 +489,8 @@ impl AppCore {
             let above = (self.viewport.height as f32 - y) / scale - frame.bottom;
             let high = (-REACH..=frame.height + REACH).contains(&above);
             let beside = (along - 1.0) * frame.width;
-            on || high && self.waveform_has_sides(&frame) && (0.0..=BUTTONS).contains(&beside)
+            let room = buttons_room(&frame);
+            on || high && self.waveform_has_room(&frame, room) && (0.0..=room).contains(&beside)
         });
         if near != self.waveform_zoom.near {
             self.waveform_zoom.near = near;
@@ -408,7 +499,7 @@ impl AppCore {
     }
 
     pub(super) fn waveform_is_zoomed(&self) -> bool {
-        self.waveform_zoom.zoom.is_in()
+        self.waveform_zoom_here().is_in()
     }
 
     /// Whether it has been pressed, and whether it's being dragged by now.
@@ -417,9 +508,12 @@ impl AppCore {
     }
 
     fn zoom_waveform(&mut self, factor: f64) {
+        // While it's held, the hand has it.
+        if self.waveform_zoom.grab.is_some() || !self.waveform_zoom_is_here() {
+            return;
+        }
         let length = self.waveform_seconds();
         self.waveform_zoom.zoom.by(factor, length);
-        self.waveform_zoom.grab = None;
         self.emit_panels_changed();
     }
 
@@ -436,32 +530,85 @@ impl AppCore {
     }
 
     /// The gesture of two fingers that's going on, or a new one.
-    fn waveform_gesture(&mut self, sideways: bool) -> Swipe {
+    fn waveform_gesture(&mut self) -> &mut Swipe {
         let now = self.at_this_moment();
         let going = self.waveform_zoom.swipe.filter(|s| now < s.ends);
         let mut swipe = going.unwrap_or(Swipe {
-            sideways,
+            way: Way::Unclear,
+            gone: [0.0; 2],
             gathered: 1.0,
+            down: false,
             ends: now,
         });
-        swipe.ends = now + SWIPE_ENDS;
-        self.waveform_zoom.swipe = Some(swipe);
-        swipe
+        swipe.ends = now + if swipe.down { RESTS } else { SWIPE_ENDS };
+        self.waveform_zoom.swipe.insert(swipe)
+    }
+
+    /// The fingers came down or left, from a shell that's told. What comes in between is one movement, however long they rest.
+    pub(super) fn waveform_touch(&mut self, touch: contract::Touch) {
+        use contract::Touch;
+        if touch != Touch::Lifted {
+            // What was still gliding stops there.
+            let old = self.waveform_zoom.swipe.take();
+            if old.is_some_and(|s| s.way == Way::Slides) {
+                self.waveform_let_go();
+            }
+        }
+        match touch {
+            Touch::Down if self.waveform_takes_gestures() => {
+                self.waveform_gesture().down = true;
+                self.waveform_gesture(); // and now it may rest
+            }
+            // It may glide on for a while, and the shell says when that's over. If it doesn't glide, nothing more comes.
+            Touch::Lifted if self.waveform_zoom.swipe.is_some() => {
+                let ends = self.at_this_moment() + SWIPE_ENDS;
+                if let Some(swipe) = &mut self.waveform_zoom.swipe {
+                    (swipe.down, swipe.ends) = (false, ends);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Two fingers zoom by `factor`. Nothing happens for a touch that's too little to be meant.
     fn waveform_zoom_by_touch(&mut self, factor: f64) {
-        let swipe = self.waveform_gesture(false);
-        if swipe.sideways {
-            return;
-        }
+        let zoomed = self.waveform_is_zoomed();
+        let swipe = self.waveform_gesture();
         let all = swipe.gathered * factor;
-        if self.waveform_is_zoomed() {
+        if zoomed {
             self.zoom_waveform(factor);
         } else if all >= MEANT {
             self.zoom_waveform(all);
-        } else if let Some(swipe) = &mut self.waveform_zoom.swipe {
+        } else {
             swipe.gathered = all.max(1.0);
+        }
+    }
+
+    /// Two fingers have gone by so many points. Where they've gone altogether says what it is, and not the first bit of it, or
+    /// the two ways would get into each other's way.
+    fn waveform_two_fingers(&mut self, by: [f64; 2]) {
+        let zoomed = self.waveform_is_zoomed();
+        let swipe = self.waveform_gesture();
+        swipe.gone = [swipe.gone[0] + by[0], swipe.gone[1] + by[1]];
+        let ([x, y], mut by) = (swipe.gone, by);
+        if swipe.way == Way::Unclear {
+            if x.hypot(y) < DECIDES {
+                return;
+            }
+            swipe.way = match zoomed {
+                true if y.abs() > x.abs() * UPRIGHT => Way::Zooms,
+                true => Way::Slides,
+                false if y.abs() > x.abs() => Way::Zooms,
+                false => Way::Nowhere,
+            };
+            by = [x, y]; // with what has gathered, so it doesn't seem to stick
+        }
+        match swipe.way {
+            Way::Slides => self.waveform_swipe(by[0]),
+            Way::Zooms if by[1] != 0.0 => {
+                self.waveform_zoom_by_touch(SWIPED.powf(by[1].clamp(-120.0, 120.0)));
+            }
+            _ => {}
         }
     }
 
@@ -477,18 +624,18 @@ impl AppCore {
                 let notches = f64::from(y).clamp(-3.0, 3.0);
                 if notches != 0.0 {
                     self.zoom_waveform(NOTCH.powf(notches));
-                } else if self.waveform_is_zoomed() && self.waveform_gesture(true).sideways {
-                    self.waveform_swipe(f64::from(x) * 30.0);
+                } else if x != 0.0 && self.waveform_is_zoomed() {
+                    let points = f64::from(x) * 30.0;
+                    let swipe = self.waveform_gesture();
+                    swipe.way = Way::Slides;
+                    swipe.gone[0] += points;
+                    self.waveform_swipe(points);
                 }
             }
+            // One without any way comes when the fingers touch. It says nothing about where they'll go.
+            ScrollDelta::Pixels { x: 0.0, y: 0.0 } => {}
             ScrollDelta::Pixels { x, y } => {
-                let swipe = self.waveform_gesture(x.abs() > y.abs());
-                if swipe.sideways && self.waveform_is_zoomed() {
-                    self.waveform_swipe(f64::from(x) / scale);
-                } else if !swipe.sideways && y != 0.0 {
-                    let points = (f64::from(y) / scale).clamp(-120.0, 120.0);
-                    self.waveform_zoom_by_touch(SWIPED.powf(points));
-                }
+                self.waveform_two_fingers([f64::from(x) / scale, f64::from(y) / scale]);
             }
         }
         true
@@ -503,6 +650,14 @@ impl AppCore {
     pub(super) fn waveform_pinch(&mut self, factor: f32) -> bool {
         let mine = self.waveform_takes_gestures();
         if mine {
+            // Two fingers are never put down quite evenly, so a pinch may begin sideways. That wasn't meant.
+            let swipe = *self.waveform_gesture();
+            if swipe.way == Way::Slides && swipe.gone[0].abs() < UNEVEN {
+                self.waveform_stay_here();
+            } else if swipe.way == Way::Slides {
+                self.waveform_let_go();
+            }
+            self.waveform_gesture().way = Way::Pinches;
             self.waveform_zoom_by_touch(f64::from(factor.clamp(0.2, 5.0)));
         }
         mine
@@ -543,8 +698,29 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// Back to where the sound is: the waveform wasn't meant to be moved.
+    fn waveform_stay_here(&mut self) {
+        self.waveform_zoom.dragged = None;
+        self.waveform_zoom.held_from = None;
+        self.audio_forget_knob();
+        self.emit_panels_changed();
+    }
+
+    /// Whether the waveform is being moved, so that nobody else may let go of its place.
+    pub(super) fn waveform_is_carried(&self) -> bool {
+        let state = &self.waveform_zoom;
+        self.waveform_zoom_is_here()
+            && (state.grab.is_some_and(|g| g.moved)
+                || state.swipe.is_some_and(|s| s.way == Way::Slides))
+    }
+
     /// The sound goes to where the waveform has been moved.
     fn waveform_let_go(&mut self) {
+        if !self.waveform_zoom_is_here() {
+            // It was another recording's, and that's gone.
+            self.waveform_zoom.dragged = None;
+            return;
+        }
         let dragged = self.waveform_zoom.dragged.take();
         match dragged.zip(self.displayed_item) {
             Some((to, item)) => self.audio_go_to(item, Duration::from_secs_f64(to)),
@@ -563,7 +739,8 @@ impl AppCore {
         };
         let view = self.zoom_view(self.at_this_moment());
         // A finger that comes down stops what was still sliding.
-        if self.waveform_zoom.swipe.take().is_some_and(|s| s.sideways) {
+        let swipe = self.waveform_zoom.swipe.take();
+        if swipe.is_some_and(|s| s.way == Way::Slides) {
             self.waveform_let_go();
         }
         self.waveform_zoom.grab = Some(Grab {
@@ -574,10 +751,26 @@ impl AppCore {
         true
     }
 
+    /// A press while it's on its way out: what's under the pointer, and it's all there at once.
+    pub(super) fn waveform_pressed_on_the_way_out(&mut self) -> Option<Duration> {
+        let zoom = self.waveform_zoom_here();
+        let (along, on) = self.waveform_pointer()?;
+        if !on || zoom.is_in() || !zoom.is_moving() {
+            return None;
+        }
+        let view = self.zoom_view(self.at_this_moment());
+        let at = view.from + f64::from(along) * view.across;
+        self.waveform_zoom.zoom = Zoom::default();
+        Some(Duration::from_secs_f64(
+            at.clamp(0.0, self.waveform_seconds()),
+        ))
+    }
+
     /// The pointer moved while it's grabbed. Whether it's grabbed at all.
     pub(super) fn waveform_pull(&mut self) -> bool {
-        let Some(((along, _), mut grab)) = self.waveform_pointer().zip(self.waveform_zoom.grab)
-        else {
+        let grab = self.waveform_zoom.grab;
+        let grab = grab.filter(|_| self.waveform_zoom_is_here());
+        let Some(((along, _), mut grab)) = self.waveform_pointer().zip(grab) else {
             return false;
         };
         let width = self.waveform_frame().map_or(1.0, |f| f.width);
@@ -597,7 +790,9 @@ impl AppCore {
         let Some(grab) = self.waveform_zoom.grab.take() else {
             return false;
         };
-        if grab.moved {
+        if !self.waveform_zoom_is_here() {
+            self.waveform_let_go(); // pressed on another one
+        } else if grab.moved {
             self.waveform_let_go();
         } else if let Some(item) = self.displayed_item {
             let to = grab.at.clamp(0.0, self.waveform_seconds());
@@ -629,7 +824,9 @@ impl AppCore {
 
     /// "Back to 42:10".
     pub fn waveform_go_back(&mut self) {
-        let Some(((to, _), item)) = self.waveform_zoom.back.take().zip(self.displayed_item) else {
+        let back = self.waveform_zoom.back.take();
+        let back = back.filter(|_| self.waveform_zoom_is_here());
+        let Some(((to, _), item)) = back.zip(self.displayed_item) else {
             return;
         };
         let place = self.waveform_place(self.at_this_moment());
@@ -647,7 +844,7 @@ mod tests {
     use super::super::waveform::tests::{long_song, read};
     use super::*;
     use crate::video::AudioClockState;
-    use contract::{CoreEvent, ScrollDelta};
+    use contract::{CoreEvent, ScrollDelta, Touch};
 
     struct Rig {
         core: AppCore,
@@ -792,7 +989,6 @@ mod tests {
             ..Default::default()
         });
         rig.core.exif_cache.insert(0, details);
-        rig.core.waveform_zoom.made = None;
         rig.core.tick_waveform_zoom(rig.now);
         let strip = rig.core.waveform_strip();
         assert_eq!(strip.marks.len(), 1);
@@ -875,7 +1071,7 @@ mod tests {
         rig.core.set_dragging(false);
         assert_eq!(seeks(&mut rig), 1);
         assert!((rig.place() - 30.0).abs() < 0.01);
-        assert_eq!(rig.view().back.as_deref(), Some("Back to 0:20"));
+        assert_eq!(rig.view().back.as_deref(), Some("0:20"));
         rig.hear(30.0);
         // Two fingers sideways do the same, and nobody says when they're lifted.
         rig.point(0.5, 20.0);
@@ -919,10 +1115,10 @@ mod tests {
         assert!(rig.core.waveform_zoom.zoom.is_moving(), "it slides there");
         rig.settle();
         assert!(near(rig.seen(), (17.0, 47.0)), "{:?}", rig.seen());
-        assert_eq!(rig.view().back.as_deref(), Some("Back to 0:20"));
+        assert_eq!(rig.view().back.as_deref(), Some("0:20"));
         // Looking around some more, it's still about where it was first.
         rig.core.audio_seek_fraction(0.9, false);
-        assert_eq!(rig.view().back.as_deref(), Some("Back to 0:20"));
+        assert_eq!(rig.view().back.as_deref(), Some("0:20"));
         rig.core.waveform_go_back();
         assert_eq!((rig.place(), rig.view().back), (20.0, None));
         // It's only there for a while, and not for a small step.
@@ -935,6 +1131,332 @@ mod tests {
         assert_eq!(rig.view().back, None);
         rig.core.audio_seek_fraction(0.95, false);
         assert_eq!(rig.view().back, None);
+    }
+
+    /// On the way out it's all of it already, but what's under the pointer counts, not where that will be.
+    #[test]
+    fn a_click_on_the_way_out() {
+        let mut rig = rig(true);
+        rig.core.waveform_zoom_by_button(true);
+        rig.settle();
+        rig.core.waveform_zoom_by_button(false);
+        for _ in 0..3 {
+            rig.now += Duration::from_millis(16);
+            rig.core.now = rig.now;
+            rig.core.tick_waveform_zoom(rig.now);
+        }
+        let view = rig.core.zoom_view(rig.now);
+        assert!(rig.core.waveform_zoom.zoom.is_moving() && view.across < 50.0);
+        rig.point(0.75, 20.0);
+        rig.core.set_dragging(true);
+        let shown = view.from + 0.75 * view.across;
+        assert!((rig.place() - shown).abs() < 0.1, "{} {shown}", rig.place());
+        assert!(
+            (shown - 45.0).abs() > 2.0,
+            "that's where it will be: {shown}"
+        );
+        // It's all there now, and the drag goes on as it always did.
+        rig.point(0.5, 20.0);
+        assert!((rig.place() - 30.0).abs() < 0.05, "{}", rig.place());
+        rig.core.set_dragging(false);
+    }
+
+    /// A wheel that's turned while the button is down doesn't lose the drag.
+    #[test]
+    fn the_wheel_while_its_held() {
+        let mut rig = rig(true);
+        rig.core.waveform_zoom_by_button(true);
+        rig.settle();
+        rig.point(0.5, 20.0);
+        rig.core.set_dragging(true);
+        rig.point(0.4, 20.0);
+        rig.wheel(1.0);
+        rig.settle();
+        assert_eq!(rig.core.zoom_view(rig.now).across, 30.0);
+        rig.point(0.3, 20.0);
+        rig.core.set_dragging(false);
+        assert!((rig.place() - 26.0).abs() < 0.05);
+        // The sound is there, too, and nothing is held any more.
+        rig.hear(26.0);
+        rig.hear(27.0);
+        assert!((rig.place() - 27.0).abs() < 0.05, "{}", rig.place());
+    }
+
+    /// The pointer crosses the bar on its way, and the bar lets go of its own knob then.
+    #[test]
+    fn the_bar_doesnt_let_go_of_the_waveform() {
+        let mut rig = rig(true);
+        rig.core.waveform_zoom_by_button(true);
+        rig.settle();
+        rig.point(0.5, 20.0);
+        rig.core.set_dragging(true);
+        rig.point(0.4, 20.0);
+        effects(&mut rig.core);
+        rig.core.set_video_controls_held(true);
+        rig.core.set_video_controls_held(false);
+        let seeks =
+            |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::SeekVideoAudio { .. });
+        assert!(!effects(&mut rig.core).iter().any(seeks));
+        rig.core.set_dragging(false);
+        assert!(effects(&mut rig.core).iter().any(seeks));
+    }
+
+    /// Pressed on one recording and let go on another, which came before the next tick.
+    #[test]
+    fn a_press_belongs_to_its_recording() {
+        for moved in [false, true] {
+            let mut rig = rig(false);
+            rig.core.waveform_zoom_by_button(true);
+            rig.settle();
+            rig.point(0.9, 20.0);
+            rig.core.set_dragging(true);
+            if moved {
+                rig.point(0.6, 20.0);
+            }
+            effects(&mut rig.core);
+            // The same file, as another one.
+            rig.core.content_gen += 1;
+            rig.core.set_dragging(false);
+            let starts =
+                |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::StartAudio { .. });
+            assert!(!effects(&mut rig.core).iter().any(starts), "{moved}");
+            assert!(!rig.core.waveform_is_zoomed() && !rig.core.waveform_is_held());
+            assert_eq!(rig.core.waveform_strip().key, 0);
+        }
+    }
+
+    /// It never asks to be looked at again right away for nothing, and least of all until the end.
+    #[test]
+    fn it_rests_between_two_strips() {
+        let mut rig = rig(true);
+        rig.core.waveform_zoom_by_button(true);
+        rig.settle();
+        let (mut at, mut looks) = (20.0, 0);
+        while at < 59.5 {
+            rig.hear(at);
+            let (_, wake) = rig.core.tick_waveform_zoom(rig.now);
+            looks += 1;
+            // As the shell does: then, or when the player says something, twice a second.
+            let next = wake.map_or(0.5, |w| (w - rig.now).as_secs_f64());
+            assert!(
+                next > 0.01,
+                "at {at} it wants to be looked at again in {next}"
+            );
+            let next = next.min(0.5);
+            rig.now += Duration::from_secs_f64(next);
+            at += next;
+        }
+        assert!(looks < 90, "{looks}");
+        // From here on the strip has all there is.
+        assert_eq!(rig.core.next_waveform_strip(rig.now), None);
+    }
+
+    /// Shells go by the strip's number, so there are never two with the same one.
+    #[test]
+    fn every_strip_has_its_own_number() {
+        let mut rig = rig(false);
+        let first = rig.core.waveform_strip().key;
+        assert!(first > 0);
+        // A photo, for some time, and back.
+        rig.core.displayed_item = Some(1);
+        for _ in 0..3 {
+            rig.core.tick_waveform(rig.now, false);
+            assert_eq!(rig.core.waveform_strip().key, 0);
+        }
+        rig.core.displayed_item = Some(0);
+        rig.core.tick_waveform(rig.now, false);
+        assert!(rig.core.waveform_strip().key > first);
+    }
+
+    /// Two fingers never touch quite evenly: a pinch may begin sideways, and the place stays where it was.
+    #[test]
+    fn a_pinch_that_begins_sideways() {
+        let mut rig = rig(true);
+        rig.core.waveform_zoom_by_button(true);
+        rig.settle();
+        rig.point(0.5, 20.0);
+        effects(&mut rig.core);
+        let slide = |x| CoreEvent::Scroll(ScrollDelta::Pixels { x, y: 0.0 });
+        rig.core.handle(slide(-6.0));
+        assert_eq!(rig.place(), 20.0, "too little to be meant");
+        rig.core.handle(slide(-14.0));
+        assert!((rig.place() - 20.47).abs() < 0.01, "{}", rig.place());
+        rig.core.handle(CoreEvent::Pinch { delta: 0.2 });
+        assert_eq!(rig.place(), 20.0);
+        rig.now += SWIPE_ENDS * 2;
+        rig.settle();
+        assert!(rig.core.zoom_view(rig.now).across < 29.0);
+        let seeks =
+            |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::SeekVideoAudio { .. });
+        assert!(!effects(&mut rig.core).iter().any(seeks));
+        assert_eq!(rig.view().back, None);
+    }
+
+    /// Zoomed in to half a minute, with the pointer on it and the fingers down.
+    fn touched() -> Rig {
+        let mut rig = rig(true);
+        rig.core.waveform_zoom_by_button(true);
+        rig.settle();
+        rig.point(0.5, 20.0);
+        effects(&mut rig.core);
+        rig.core.handle(CoreEvent::Touch(Touch::Down));
+        rig
+    }
+
+    impl Rig {
+        fn slide(&mut self, x: f32, y: f32) {
+            self.core
+                .handle(CoreEvent::Scroll(ScrollDelta::Pixels { x, y }));
+        }
+
+        fn across(&self) -> f64 {
+            self.core.zoom_view(self.now).across
+        }
+
+        /// Time goes by in steps, as it does.
+        fn wait(&mut self, by: Duration) {
+            let until = self.now + by;
+            while self.now < until {
+                self.now += Duration::from_millis(20);
+                self.core.now = self.now;
+                self.core.tick_waveform_zoom(self.now);
+            }
+        }
+
+        fn seeks(&mut self) -> usize {
+            let seek =
+                |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::SeekVideoAudio { .. });
+            effects(&mut self.core).into_iter().filter(seek).count()
+        }
+    }
+
+    /// The owner, 2026-12-27: it "resists" sideways and squishes a bit. The first bit of a movement decided, and macOS begins
+    /// with one that goes nowhere.
+    #[test]
+    fn the_way_they_go_altogether_decides() {
+        let firsts: [&[(f32, f32)]; 4] = [
+            &[(0.0, 0.0)],
+            &[(0.0, 2.0)],
+            &[(0.0, 0.0), (1.0, -3.0), (0.0, 4.0)],
+            &[(-2.0, 6.0), (-6.0, 4.0)],
+        ];
+        for first in firsts {
+            let mut rig = touched();
+            for (x, y) in first {
+                rig.slide(*x, *y);
+            }
+            // Mostly sideways, with some of the other in it, and even more of that later.
+            for i in 0..20 {
+                rig.slide(-10.0, if i % 3 == 0 { 7.0 } else { -4.0 });
+            }
+            for _ in 0..10 {
+                rig.slide(-4.0, 12.0);
+            }
+            rig.wait(Duration::from_millis(100));
+            assert_eq!(rig.across(), 30.0, "{first:?}: it doesn't zoom");
+            // 240 pixels are 120 points, and what came first isn't lost.
+            let gone = 240.0 - first.iter().map(|f| f64::from(f.0)).sum::<f64>();
+            let there = 20.0 + gone / 2.0 / 640.0 * 30.0;
+            assert!(
+                (rig.place() - there).abs() < 0.01,
+                "{first:?}: {} {there}",
+                rig.place()
+            );
+        }
+        // Up and down with a little sideways in it zooms, and the place stays.
+        let mut rig = touched();
+        for _ in 0..20 {
+            rig.slide(3.0, 10.0);
+        }
+        for _ in 0..5 {
+            rig.slide(12.0, 1.0);
+        }
+        rig.wait(Duration::from_millis(500));
+        assert!(rig.across() < 25.0, "{}", rig.across());
+        assert_eq!(rig.place(), 20.0);
+        // A diagonal is a slide, since a pinch can zoom.
+        let mut rig = touched();
+        rig.slide(-40.0, 40.0);
+        assert!(rig.place() > 20.5 && rig.across() == 30.0);
+    }
+
+    /// The fingers may rest on the way, and then glide on after they've left. The sound goes there once.
+    #[test]
+    fn one_slide_from_touch_to_rest() {
+        let mut rig = touched();
+        rig.slide(-64.0, 0.0);
+        rig.wait(SWIPE_ENDS * 4);
+        assert_eq!(rig.seeks(), 0, "they're still down");
+        assert!((rig.place() - 21.5).abs() < 0.01, "{}", rig.place());
+        // It goes on as a slide, even if this bit of it goes up.
+        rig.slide(0.0, 30.0);
+        rig.slide(-64.0, 9.0);
+        rig.core.handle(CoreEvent::Touch(Touch::Lifted));
+        for _ in 0..8 {
+            rig.wait(Duration::from_millis(100));
+            rig.slide(-16.0, 0.0);
+        }
+        assert_eq!((rig.seeks(), rig.across()), (0, 30.0));
+        rig.core.handle(CoreEvent::Touch(Touch::Over));
+        assert_eq!(rig.seeks(), 1, "at once");
+        assert!((rig.place() - 26.0).abs() < 0.01, "{}", rig.place());
+
+        // Without a glide, nothing more comes after they've left.
+        let mut rig = touched();
+        rig.slide(-64.0, 0.0);
+        rig.core.handle(CoreEvent::Touch(Touch::Lifted));
+        rig.wait(SWIPE_ENDS / 2);
+        assert_eq!(rig.seeks(), 0);
+        rig.wait(SWIPE_ENDS);
+        assert_eq!(rig.seeks(), 1);
+
+        // And if nobody says that they've left, it isn't held forever.
+        let mut rig = touched();
+        rig.slide(-64.0, 0.0);
+        rig.wait(RESTS + Duration::from_millis(100));
+        assert_eq!(rig.seeks(), 1);
+        assert!(!rig.core.waveform_is_carried());
+
+        // Fingers that come down stop it where it is.
+        let mut rig = touched();
+        rig.slide(-64.0, 0.0);
+        rig.core.handle(CoreEvent::Touch(Touch::Lifted));
+        rig.core.handle(CoreEvent::Touch(Touch::Down));
+        assert_eq!(rig.seeks(), 1);
+        rig.slide(0.0, 40.0);
+        rig.wait(Duration::from_millis(500));
+        assert!(rig.across() < 30.0, "that's a new one");
+    }
+
+    /// What's left of a movement after a pinch isn't a zoom or a slide of its own.
+    #[test]
+    fn a_pinch_stays_one() {
+        let mut rig = touched();
+        rig.core.handle(CoreEvent::Pinch { delta: 0.1 });
+        rig.wait(Duration::from_millis(500));
+        let across = rig.across();
+        assert!(across < 29.0);
+        rig.slide(-60.0, 3.0);
+        rig.slide(2.0, 60.0);
+        rig.wait(Duration::from_millis(100));
+        assert_eq!((rig.across(), rig.place()), (across, 20.0));
+    }
+
+    /// A slide that was meant stays, also when a pinch comes while it's still gliding.
+    #[test]
+    fn a_pinch_after_a_flick() {
+        let mut rig = rig(true);
+        rig.core.waveform_zoom_by_button(true);
+        rig.settle();
+        rig.point(0.5, 20.0);
+        effects(&mut rig.core);
+        let slide = |x| CoreEvent::Scroll(ScrollDelta::Pixels { x, y: 0.0 });
+        rig.core.handle(slide(-128.0));
+        rig.core.handle(CoreEvent::Pinch { delta: 0.2 });
+        assert!((rig.place() - 23.0).abs() < 0.01, "{}", rig.place());
+        let seeks =
+            |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::SeekVideoAudio { .. });
+        assert!(effects(&mut rig.core).iter().any(seeks));
     }
 
     /// Before it plays, it can be looked at as well, and it starts where it was dragged to.
@@ -1013,17 +1535,24 @@ mod tests {
         assert!(!rig.view().buttons);
         rig.point(0.5, 20.0);
         assert!(rig.view().buttons && rig.view().beside);
+        assert!(rig.view().stacked && rig.view().back_beside);
         // On the way to them, and on them.
-        rig.point(1.1, 20.0);
+        rig.point(1.06, 20.0);
         assert!(rig.view().buttons);
-        rig.point(1.3, 20.0);
-        assert!(!rig.view().buttons);
-        // In a narrow window they're on the waveform.
-        rig.core.viewport.width = 1500;
-        assert!(!rig.view().beside);
         rig.point(1.1, 20.0);
+        assert!(!rig.view().buttons);
+        // They need less room than the way back.
+        rig.core.viewport.width = 1500;
+        assert!(rig.view().beside && !rig.view().back_beside);
+        // In a narrow window they're on the waveform.
+        rig.core.viewport.width = 1400;
+        assert!(!rig.view().beside);
+        rig.point(1.06, 20.0);
         assert!(!rig.view().buttons);
         rig.point(0.98, 20.0);
         assert!(rig.view().buttons);
+        // And in a low one there's no room for one above the other.
+        rig.core.fit.as_mut().unwrap().max_height = 900;
+        assert!(!rig.view().stacked);
     }
 }
