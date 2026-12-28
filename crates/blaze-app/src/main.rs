@@ -2497,7 +2497,7 @@ impl App {
                 });
             }
         }
-        self.core.movie_bar = movie_bar;
+        self.core.set_movie_bar(movie_bar);
         // Hand the (retained) texture to the renderer for compositing. `pointer_over_panel` is
         // NOT refreshed here — it tracks the *live* pointer in the event handler; deriving it from
         // egui's stored (one-frame-late) pointer here was the source of the right-to-left flicker.

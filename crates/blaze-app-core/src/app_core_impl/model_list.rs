@@ -70,8 +70,12 @@ impl AppCore {
     }
 
     /// Model `m` with what it needs, as one: on its way while any of them is (as far as the least), wrong when one
-    /// went wrong, there when all are.
+    /// went wrong, there when all are. But a model nobody asked for is missing, whatever its parts are doing: the
+    /// engine coming for another model isn't this one coming.
     fn speech_model_state(&self, m: &SpeechModel) -> State {
+        if self.unasked(m) {
+            return State::Missing;
+        }
         let states: Vec<State> = (self.ids(m).iter())
             .map(|id| self.components.state(id))
             .collect();
@@ -90,8 +94,18 @@ impl AppCore {
         }
     }
 
-    /// Why model `m` or a part of it didn't come.
+    /// Whether model `m`'s own file is neither here nor asked for.
+    fn unasked(&self, m: &SpeechModel) -> bool {
+        self.components.state(m.component.id) == State::Missing
+            && self.components.trouble(m.component.id, self.now).is_none()
+            && !self.transcription.list.choose.contains(&m.component.id)
+    }
+
+    /// Why model `m` or a part of it didn't come. Not a part's, for a model nobody asked for.
     fn speech_model_trouble(&self, m: &SpeechModel) -> Option<String> {
+        if self.unasked(m) {
+            return None;
+        }
         let ids = self.ids(m);
         let why = ids
             .iter()
@@ -335,7 +349,11 @@ mod tests {
 
     /// Two models, one on the graphics card, and the engine and its graphics-card part as the host's components.
     fn core_with_parts(name: &str) -> (AppCore, PathBuf) {
-        let (address, _) = server(Does::Well);
+        core_with_parts_from(name, Does::Well)
+    }
+
+    fn core_with_parts_from(name: &str, does: Does) -> (AppCore, PathBuf) {
+        let (address, _) = server(does);
         let quick = component("quick", Kind::Data, set(address, &["quick.bin"]), &[]);
         let big = component("big", Kind::Data, set(address, &["big.bin"]), &[]);
         let engine = component(
@@ -419,6 +437,27 @@ mod tests {
             ModelState::InUse,
             "Download brought the engine"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The engine downloading for one model isn't the other model downloading: that one still says Download (JD saw
+    /// both rows count up when only Whisper Turbo was clicked).
+    #[test]
+    fn a_model_nobody_asked_for_isnt_downloading_with_the_engine() {
+        let (mut core, dir) = core_with_parts_from("list-shared-engine", Does::Sleeps);
+        core.download_speech_model(1);
+        let mut saw_big = false;
+        let end = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < end {
+            core.now = Instant::now();
+            core.components.tick(core.now);
+            let rows = core.speech_model_rows();
+            assert_eq!(rows[0].state, ModelState::Missing, "{rows:?}");
+            saw_big |= matches!(rows[1].state, ModelState::Fetching(_));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(saw_big, "the clicked one shows its download");
+        core.cancel_speech_model(1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

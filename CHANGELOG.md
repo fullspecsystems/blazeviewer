@@ -54,7 +54,7 @@ with any pre-release suffix carried only by the tag.
   recording the words appear under the cover. Apple's speech engine does it on your Mac, and nothing is sent anywhere.
 - **Transcription on Windows** (x64). Settings > Playback > Transcription Models lists two speech models: Parakeet v3
   (356 MB), quick on any PC, and Whisper Turbo (574 MB), the most accurate for English, which uses the graphics card.
-  Click Download, and Blaze fetches the model from Hugging Face and its speech engine from our server (3 MB, and 12 MB
+  Click Download, and Blaze fetches the model from Hugging Face and its speech engine from our server (4 MB, and 12 MB
   more for the graphics card), then uses it right away and remembers it. Press W for the Transcript tab or C for
   subtitles, or turn on Automatic transcription. Speech is recognized on your PC, and nothing is sent anywhere. Remove
   takes a model away, and the engine with the last model that needs it. The installer stays as small as before.

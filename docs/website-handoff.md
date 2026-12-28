@@ -82,7 +82,7 @@ the published manual. Use the Git history of this file for earlier releases.
   until Blaze is quit: a video that has its own subtitles shows those, and the others are transcribed. For one recording: **C**, or the subtitle button in the bar,
   which only podcasts and long recordings have. The words are between the cover and the waveform.
 - **Windows x64 (Ember):** Settings ▸ Playback ▸ **Transcription Models** lists Parakeet v3 (356 MB, quick on any PC) and Whisper
-  Turbo (574 MB, uses the graphics card), with Download, Cancel, Use and Remove. The engine (3 MB, plus 12 MB for the graphics card)
+  Turbo (574 MB, uses the graphics card), with Download, Cancel, Use and Remove. The engine (4 MB, plus 12 MB for the graphics card)
   downloads with the model from downloads.blazeviewer.app, the model from Hugging Face; nothing is in the installer. The Transcript
   tab is **W** there too. Windows ARM64 and Linux follow; please wait with Windows pictures until JD has tried a real download.
 

@@ -29,10 +29,15 @@
   -NoNative leaves them in; -NoCodecs leaves them out (PNG, JPEG, TIFF and AVIF still export; JPEG with the `image` crate's
   encoder).
 
+  Transcription (`speech`, the Transcript tab, W) is on as well, as in the release. It builds blaze-speech.dll against
+  whisper.cpp (scripts/setup-whisper.ps1 -Vulkan puts it in ~\build-deps; BLAZE_WHISPER_ROOT names another folder) and
+  needs FFmpeg, so -NoFfmpeg and -NoNative leave it out too. -NoSpeech leaves out only it.
+
 .EXAMPLE
-  pwsh scripts/build-windows.ps1               # debug build, libheif + dav1d + ffprobe (film audio)
+  pwsh scripts/build-windows.ps1               # debug build, libheif + dav1d + ffprobe (film audio) + speech
   pwsh scripts/build-windows.ps1 -Run          # ...then launch it
   pwsh scripts/build-windows.ps1 -Release -Run # optimized build, then launch
+  pwsh scripts/build-windows.ps1 -NoSpeech -Run # without transcription (no whisper.cpp needed)
   pwsh scripts/build-windows.ps1 -NoFfmpeg -Run # no FFmpeg (films silent), no Developer shell
   pwsh scripts/build-windows.ps1 -NoNative -Run # skip the vcpkg libs (no vcpkg needed)
   pwsh scripts/build-windows.ps1 -NoNative -NoCodecs -Run # no native code at all (no vcpkg, no CMake)
@@ -44,6 +49,7 @@ param(
     [switch]$NoFfmpeg,
     [switch]$NoNative,
     [switch]$NoCodecs,
+    [switch]$NoSpeech,
     [switch]$NoHeif # legacy alias for -NoNative
 )
 $ErrorActionPreference = "Stop"
@@ -92,6 +98,21 @@ if (-not ($NoNative -or $NoHeif)) {
         }
         $features += "ffprobe"
         $withFfmpeg = $true
+
+        # Transcription (`speech`, tasks #293, #305), as the release has it. It needs FFmpeg for the sound and
+        # whisper.cpp's headers and import libs to build blaze-speech.dll against; blaze-speech/build.rs finds them
+        # in BLAZE_WHISPER_ROOT or ~\build-deps\whisper-<version>-<arch>.
+        if (-not $NoSpeech) {
+            $whisper = if ($env:BLAZE_WHISPER_ROOT) { $env:BLAZE_WHISPER_ROOT } else { Join-Path $HOME "build-deps\whisper-1.9.6-$arch" }
+            $why = "whisper.cpp isn't in $whisper. Run ``scripts/setup-whisper.ps1 -Vulkan``, set BLAZE_WHISPER_ROOT, or pass -NoSpeech to build without transcription."
+            if (Test-Path (Join-Path $whisper "include\whisper.h")) {
+                $features += "speech"
+            } elseif ($arch -eq "x64") {
+                throw $why # the release has it on x64
+            } else {
+                Write-Host "    (no transcription: $why)" -ForegroundColor Yellow # ARM64 doesn't ship it yet
+            }
+        }
     }
 }
 

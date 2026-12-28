@@ -116,12 +116,41 @@ impl AppCore {
             t.uploaded_alpha = alpha;
             (scale_alpha(&t.rgba, alpha), t.w, t.h)
         };
-        // The toast rides a fixed 64px bottom margin — always well above the info line
-        // (which sits at the small `overlay_margin` inset), so the two never collide
-        // vertically even when both are centered. No line reserve needed here.
-        let margin = (64.0 * self.viewport.scale_factor).round().max(8.0) as u32;
+        let margin = self.toast_margin(w);
         if let Some(a) = self.renderer.as_mut() {
             a.set_toast(Some((&faded, w, h)), margin);
+        }
+    }
+
+    /// How far above the window's bottom edge a toast `w` physical pixels wide rides, in physical pixels. Normally 64
+    /// points, which clears the plain info line. A movie's or song's bar is much taller and is drawn over the toast,
+    /// so when the two would overlap the toast goes above the bar instead.
+    pub(super) fn toast_margin(&self, w: u32) -> u32 {
+        const LIFT: f32 = 64.0;
+        let scale = self.viewport.scale_factor.max(0.1);
+        let half = w as f32 / scale / 2.0;
+        let center = self.viewport.width as f32 / scale / 2.0;
+        let lift = match self.movie_bar {
+            Some(bar) if center - half < bar.right && bar.left < center + half => {
+                LIFT.max(bar.inset)
+            }
+            _ => LIFT,
+        };
+        (lift * scale).round().max(8.0) as u32
+    }
+
+    /// Where the movie bar is this frame (the shell measures it as it draws it). A toast on screen moves when the bar
+    /// comes, goes or changes height under it.
+    pub fn set_movie_bar(&mut self, bar: Option<crate::subtitle_engine::MovieBar>) {
+        let Some((w, alpha)) = self.toast.as_ref().map(|t| (t.w, t.uploaded_alpha)) else {
+            self.movie_bar = bar;
+            return;
+        };
+        let before = self.toast_margin(w);
+        self.movie_bar = bar;
+        if self.toast_margin(w) != before && alpha >= 0.0 {
+            self.push_toast(alpha);
+            self.draw();
         }
     }
 
@@ -289,6 +318,35 @@ mod tests {
         std::mem::take(&mut core.effects)
             .iter()
             .any(|e| matches!(e, contract::CoreEffect::PanelsChanged))
+    }
+
+    /// A message rides above a movie's bar when the two would overlap, and in its usual place otherwise (the bar is
+    /// drawn over it). Measured in points, placed in pixels.
+    #[test]
+    fn a_message_rides_above_the_movie_bar_it_would_be_under() {
+        use crate::subtitle_engine::MovieBar;
+        let mut core = test_core();
+        core.viewport = crate::Viewport {
+            width: 2000,
+            height: 1200,
+            scale_factor: 2.0,
+        };
+        let w = 400; // 200 points, centred on 500
+        assert_eq!(core.toast_margin(w), 128, "64 points without a bar");
+        let bar = |left, right| MovieBar {
+            left,
+            right,
+            inset: 150.0,
+        };
+        core.movie_bar = Some(bar(100.0, 900.0));
+        assert_eq!(core.toast_margin(w), 300, "above the bar");
+        core.movie_bar = Some(bar(10.0, 380.0));
+        assert_eq!(core.toast_margin(w), 128, "a bar off to the side leaves it");
+        core.movie_bar = Some(MovieBar {
+            inset: 40.0,
+            ..bar(100.0, 900.0)
+        });
+        assert_eq!(core.toast_margin(w), 128, "never lower than usual");
     }
 
     /// The keys in the blank window make room for a message, and come back after it.

@@ -61,6 +61,8 @@ pub struct Search {
 
 /// The field's row.
 const FIELD_H: f32 = 40.0;
+/// The width the search field's clear button takes at its right end.
+const CLEAR_W: f32 = 20.0;
 
 /// A paragraph's heading, if a chapter begins there, and its time.
 type Headings = Arc<Vec<(Option<String>, String)>>;
@@ -170,11 +172,44 @@ fn field(
     let search = &view.search;
     let mut text = search.text.clone();
     let count = search.found.as_ref().map_or(0, |(n, _)| *n);
-    let extra = if text.is_empty() { 0.0 } else { 112.0 };
-    let edit = blaze_ui::text_field(&ui, &mut text, "Search")
+    // Room beside the field for "12 of 140" and the two arrows.
+    let extra = if text.is_empty() { 0.0 } else { 104.0 };
+    let mut edit = blaze_ui::text_field(&ui, &mut text, "Search")
         .id(egui::Id::new("blaze_transcript_search"))
         .desired_width((ui.available_width() - extra).max(60.0));
+    if !search.text.is_empty() {
+        // The × inside the field's right end, like a search box on a web page: the text stops short of it.
+        let row = ui.text_style_height(&egui::TextStyle::Body);
+        let pad = ((blaze_ui::CONTROL_H - row) * 0.5).max(0.0);
+        edit = edit.margin(egui::Margin {
+            left: blaze_ui::FIELD_MARGIN.left,
+            right: blaze_ui::FIELD_MARGIN.right + CLEAR_W,
+            top: pad,
+            bottom: pad,
+        });
+    }
     let r = ui.add(edit);
+    if !search.text.is_empty() {
+        let at = egui::pos2(r.rect.right() - CLEAR_W / 2.0 - 4.0, r.rect.center().y);
+        let hit = egui::Rect::from_center_size(at, egui::vec2(CLEAR_W, r.rect.height()));
+        let clear = ui.interact(
+            hit,
+            egui::Id::new("blaze_transcript_clear"),
+            egui::Sense::click(),
+        );
+        let tint = if clear.hovered() {
+            p.text
+        } else {
+            p.text_secondary
+        };
+        if clear.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+        }
+        blaze_ui::icon::paint_tinted(&ui, sq(at.x, at.y, 10.0), Icon::Xmark, tint);
+        if clear.on_hover_text("Clear").clicked() {
+            actions.push(PanelAction::TranscriptSearch(String::new()));
+        }
+    }
     if search.focused && !r.has_focus() {
         r.request_focus();
     }
@@ -216,11 +251,6 @@ fn field(
                 "Next",
                 PanelAction::TranscriptPlace((search.at + 1).min(count.saturating_sub(1))),
             ),
-            (
-                Icon::Xmark,
-                "Clear",
-                PanelAction::TranscriptSearch(String::new()),
-            ),
         ] {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
             let tint = if resp.hovered() {
@@ -234,7 +264,7 @@ fn field(
                 icon,
                 tint,
             );
-            if resp.on_hover_text(label).clicked() && (count > 0 || label == "Clear") {
+            if resp.on_hover_text(label).clicked() && count > 0 {
                 actions.push(action);
             }
         }

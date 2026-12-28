@@ -4,7 +4,7 @@
   built-in auto-update), locally. Replaces the retired WiX/MSI flow. Twin of scripts/release-macos.sh.
 
 .DESCRIPTION
-  Pipeline: cargo build --release (libheif,dav1d,ffprobe + export-codecs) → `vpk pack` (Azure Trusted Signing signs the
+  Pipeline: cargo build --release (libheif,dav1d,ffprobe + export-codecs, + speech on x64) → `vpk pack` (Azure Trusted Signing signs the
   app exe + Setup.exe + Update.exe; bundles the icon, install splash, and the VC++ redist check) →
   the flat feed lands in dist\feed (releases.win.json + .nupkg packages + BlazeViewer-win-Setup.exe).
   Pass -Upload to rsync that feed to the downloads.blazeviewer.app web root, which the app reads over
@@ -60,7 +60,11 @@ param(
     # ARM64 for libjxl's CMake build, libwebp and jpegli). Without them a release exports PNG,
     # JPEG (the `image` crate's encoder, ~14% bigger files), TIFF and AVIF, and the CHANGELOG
     # line about WebP / JPEG XL on Windows must say so.
-    [switch]$NoCodecs
+    [switch]$NoCodecs,
+    # Leave out transcription (`speech`, tasks #293, #305), on by default for x64 since JD's word on 2026-12-27. Building it
+    # needs whisper.cpp's headers and import libs (scripts/setup-whisper.ps1 -Vulkan, or BLAZE_WHISPER_ROOT). The engine
+    # downloads with the first speech model, and step 6a' checks that our server has it. ARM64 leaves it out for now.
+    [switch]$NoSpeech
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -213,6 +217,11 @@ if (-not $NoCodecs) {
             Write-Warning "No NASM 2.15+ on PATH: this release's AVIF exports use rav1e's pure-Rust path (several times slower). winget install NASM.NASM"
         }
     }
+}
+# Transcription on x64 (the CHANGELOG says x64). ARM64 has no published engine and has never been tried there; step 6a'
+# can already ship it beside the exe, so ARM64 turns this on once someone has transcribed on that box.
+if (-not $NoSpeech -and $Arch -eq "x64") {
+    $Features += "speech"
 }
 $FeatureList = $Features -join ","
 

@@ -238,3 +238,13 @@ one of them removed. A full disk. Quitting in the middle.
   compiled-in table and that a list made of it has no `faults()`. `release-windows.ps1` asks `parts_list -- release` after the Developer shell and throws
   when it fails (`-AllowDirty` only warns), like `release-preflight.sh`; run alone it answers yes (no key). With Rowan's new download code,
   `the_published_engine_downloads_checks_and_loads` passes against `-2` (6.6 s). The release script itself wasn't run (that's a release).
+- 2026-12-27, Ember (Windows x64): **voice detection tried, and parked for a switch.** Whisper writes lines over music and silence
+  ("We'll see you next time." over 7 s of music, "Thank you." over 10 s of silence, "The End" over a film's music intro; Parakeet never
+  does). whisper.cpp's own Silero VAD (`ggml-silero-v6.2.0.bin`, 885 KB, MIT) stops that, keeps speech over music (a workout: 703 to 712
+  words with and without, run-to-run noise) and times words right, but drops sung lyrics: Sia's *Sunday* 97 words without, 4 with; Beth
+  Orton 208 and 0 (thresholds down to 0.05 gave back a fifth at most and let "*Dramatic Music*" through). JD would rather keep the words,
+  so the app stays on the `-2` engine, without detection. The work (shim, build, setup, publish, notices) is on Gremlin's local branch
+  `whisper-vad` (afca454c); an engine built from it was uploaded as `speech-1.9.6-x64-3`, which nothing points to. **Next (Ember):** a
+  setting, off by default, "turn on if Whisper writes words over music or silence; leave off for song lyrics": a `set_vad` function
+  appended to the shim's table (interface stays 1; the app calls it only when the table is long enough), and a `-4` engine with the
+  model (JD's yes to the upload first).
