@@ -144,7 +144,8 @@ holds up the window or the photos on your other drives.
   If the drive never answers, what you had open stays, and a short message says that Blaze couldn't find the files.
 - Playing a Blu-ray folder that's still copy-protected says so, and so does one whose files are empty because copying
   didn't finish. On Windows, Blaze blamed the video container.
-- A damaged or malicious `.tar.zst` archive or SVG picture can no longer use up all memory or keep Blaze busy for hours.
+- Crafted `.tar.zst`, SVG, STEP and 3MF files can no longer crash Blaze, use up all memory or keep it busy for hours.
+- Opening an archive that begins with a film no longer holds up the window while the film is unpacked.
 - On Linux, Describe could stop with a connection error when nothing was wrong with the connection.
 - **A question for the AI is always about the photo you asked it for.** If another one came up while you were typing,
   Blaze sent that one. Now it says that the photo is gone.

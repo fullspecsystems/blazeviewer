@@ -50,6 +50,7 @@ fn an_archive_on_another_drive_is_opened_by_a_worker() {
 
 /// An archive that gives a photo away when it's told to, and remembers who asked.
 struct Slow {
+    name: &'static str,
     container: PathBuf,
     asked: Arc<Mutex<Vec<ThreadId>>>,
     gate: Mutex<Receiver<()>>,
@@ -60,7 +61,7 @@ impl ItemSource for Slow {
         1
     }
     fn name(&self, _: usize) -> &str {
-        "photo.jpg"
+        self.name
     }
     fn container(&self) -> Option<&Path> {
         Some(&self.container)
@@ -86,6 +87,7 @@ fn with_a_slow_archive(at: PathBuf) -> (AppCore, Arc<Slow>, Sender<()>) {
     core.renderer = Some(Box::new(DeriveOk));
     let (go, gate) = channel();
     let slow = Slow {
+        name: "photo.jpg",
         container: at,
         asked: Default::default(),
         gate: Mutex::new(gate),
@@ -133,6 +135,23 @@ fn an_archive_on_this_computer_shows_its_first_photo_at_once() {
     assert!(core.target_caught_up() && core.current.is_some());
     let me = std::thread::current().id();
     assert!(slow.asked.lock().unwrap().contains(&me));
+}
+
+/// All of a film is unpacked for its picture, and the window would stand still meanwhile.
+#[test]
+fn a_film_or_song_in_an_archive_doesnt_hold_up_the_window() {
+    let _on = crate::audio::force(true);
+    for name in ["clip.mkv", "song.flac", "photo.jpg"] {
+        let here = std::env::temp_dir().join("films.zip");
+        let (mut core, slow, _go) = with_a_slow_archive(here);
+        core.source = Arc::new(Slow {
+            name,
+            container: slow.container.clone(),
+            asked: Arc::clone(&slow.asked),
+            gate: Mutex::new(channel().1),
+        });
+        assert_eq!(core.shows_at_once(0), name == "photo.jpg", "{name}");
+    }
 }
 
 /// At launch the window waited for its first photo before it came up.

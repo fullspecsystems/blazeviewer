@@ -497,6 +497,8 @@ fn decode_audio_inner(path: &Path) -> Result<Result<MotionAudio, DecodeError>, f
     let mut sample_rate: u32 = 0;
     let mut samples: Vec<f32> = Vec::new();
     let mut unsupported: Option<String> = None;
+    // A Live Photo lasts three seconds. Silence packs so well that a small file could fill all memory.
+    const LONGEST: usize = 60 * 48_000 * 8;
 
     let mut pump = |decoder: &mut ff::decoder::Audio| {
         let mut decoded = ff::frame::Audio::empty();
@@ -504,6 +506,13 @@ fn decode_audio_inner(path: &Path) -> Result<Result<MotionAudio, DecodeError>, f
             if channels == 0 {
                 channels = decoded.channels().max(1);
                 sample_rate = decoded.rate();
+            }
+            if decoded.channels() != channels || channels > 8 {
+                unsupported.get_or_insert("its channels change".into());
+                return;
+            }
+            if samples.len() > LONGEST {
+                return;
             }
             if let Err(fmt) = append_interleaved_f32(&decoded, channels as usize, &mut samples) {
                 unsupported.get_or_insert(fmt);

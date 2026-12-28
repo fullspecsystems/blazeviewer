@@ -364,6 +364,9 @@ pub struct Limits {
     pub max_parts: usize,
 }
 
+/// How many parts an assembly may come to, placed as often as it says. A ship has a few hundred thousand.
+pub(crate) const MAX_PLACED: usize = 1_000_000;
+
 impl Default for Limits {
     fn default() -> Limits {
         Limits {

@@ -88,6 +88,7 @@ pub(crate) fn parse(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
         colors: Vec::new(),
         any_color: false,
         stack: Vec::new(),
+        placed: 0,
     };
     for item in &root.build {
         let path = item.path.as_deref().unwrap_or(&root_name);
@@ -541,6 +542,8 @@ struct Assembly<'p> {
     any_color: bool,
     /// The (part, object) chain being placed, for cycle detection.
     stack: Vec<(&'p str, u32)>,
+    /// How many have been placed. 32 objects that each have the next one in them twice would be four billion.
+    placed: usize,
 }
 
 impl<'p> Assembly<'p> {
@@ -564,6 +567,10 @@ impl<'p> Assembly<'p> {
         let Some(object) = part.objects.get(&id) else {
             return Ok(()); // a dangling reference: skip it, keep the rest of the scene
         };
+        self.placed += 1;
+        if self.placed > crate::MAX_PLACED {
+            return Err(MeshError::TooLarge("too many parts once placed".into()));
+        }
         self.stack.push((path, id));
         if let Some(mesh) = &object.mesh {
             self.append_mesh(part, object, mesh, transform)?;
@@ -596,6 +603,12 @@ impl<'p> Assembly<'p> {
         }
         let base = self.model.positions.len();
         let n = mesh.vertices.len();
+        if mesh.triangles.is_empty() {
+            return Ok(()); // points alone, which nobody sees
+        }
+        if base + n > 3 * self.limits.max_triangles {
+            return Err(MeshError::TooLarge("too many points once placed".into()));
+        }
         self.model
             .positions
             .extend(mesh.vertices.iter().map(|&p| t.apply(p)));
@@ -700,6 +713,34 @@ pub(crate) mod tests {
             m.facts.thumbnail.is_none(),
             "rels names one but the part is absent"
         );
+    }
+
+    /// Each object has the next one in it twice, so it doubles with every level.
+    #[test]
+    fn parts_that_place_each_other_stay_within_limits() {
+        let pair = |id: u32| {
+            let next = format!(r#"<component objectid="{}"/>"#, id + 1);
+            format!(
+                r#"<object id="{id}" type="model"><components>{next}{next}</components></object>"#
+            )
+        };
+        let points = r#"<object id="25" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/></vertices>
+            <triangles></triangles></mesh></object>"#;
+        for (last, start) in [
+            (points.to_string(), 1),
+            (tetra(25, ""), 1),
+            (tetra(25, ""), 20),
+        ] {
+            let all: String = (1..25).map(pair).collect();
+            let xml = model_xml(&(all + &last), &format!(r#"<item objectid="{start}"/>"#));
+            let since = std::time::Instant::now();
+            let read = parse_default(&package(&[("3D/3dmodel.model", xml.as_bytes())]));
+            assert!(since.elapsed().as_secs() < 10, "{:?}", since.elapsed());
+            match start {
+                20 => assert_eq!(read.unwrap().triangles.len(), 32 * 4),
+                _ => assert!(matches!(read, Err(MeshError::TooLarge(_))), "{read:?}"),
+            }
+        }
     }
 
     #[test]

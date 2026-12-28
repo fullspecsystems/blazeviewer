@@ -116,11 +116,14 @@ impl AppCore {
     }
 
     /// Whether an item may be read on the window's own thread, so that it's there at once. Nothing from another drive
-    /// may, and no design that OpenSCAD has to build first.
+    /// may, and no design that OpenSCAD has to build first. A film in an archive isn't either: all of it is unpacked for
+    /// its picture. And a song asks what kind of disk its archive is on.
     pub(super) fn shows_at_once(&self, item: usize) -> bool {
         !self.source.remote()
             && !blaze_decode::pdf::is_pdf(self.source.name(item))
             && !crate::engine::is_scad(self.source.name(item))
+            && !(self.source.container().is_some()
+                && (self.item_is_video(item) || self.item_is_audio(item)))
             && !self.is_elsewhere(item)
     }
 

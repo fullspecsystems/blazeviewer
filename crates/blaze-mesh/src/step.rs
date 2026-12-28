@@ -93,11 +93,42 @@ const PART_CHORD: f64 = 1e-4;
 /// aren't each meshed as finely as the frame they hold. A single part is unaffected.
 const LARGEST_CHORD: f64 = 5e-5;
 
+/// The reader calls itself for each list in a list, and nothing catches it when its stack is full. Real files have three or
+/// four of them.
+fn nests_too_deeply(bytes: &[u8]) -> bool {
+    const DEEPEST: usize = 100;
+    let (mut depth, mut at) = (0usize, 0);
+    let after = |from: usize, end: &[u8]| {
+        let rest = bytes.get(from..).unwrap_or_default();
+        let found = rest.windows(end.len()).position(|w| w == end);
+        found.map_or(bytes.len(), |i| from + i + end.len())
+    };
+    while let Some(&b) = bytes.get(at) {
+        at = match b {
+            b'\'' => after(at + 1, b"'"),
+            b'/' if bytes.get(at + 1) == Some(&b'*') => after(at + 2, b"*/"),
+            _ => at + 1,
+        };
+        match b {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth > DEEPEST {
+            return true;
+        }
+    }
+    false
+}
+
 /// Read the B-rep, mesh each part once and place it once per instance. The assembly tree
 /// gives the placements; when it yields nothing (monstertruck doesn't follow every exporter's
 /// product structure), every shell is meshed where it stands. Two passes either way: read and
 /// measure every part, then mesh each to a tolerance that knows the largest.
 fn tessellate(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
+    if nests_too_deeply(bytes) {
+        return Err(MeshError::Malformed("STEP: lists nested too deeply".into()));
+    }
     let table =
         Table::from_step_bytes(bytes).map_err(|e| MeshError::Malformed(format!("STEP: {e}")))?;
     let mut model = Model::new(ModelFormat::Step);
@@ -143,8 +174,13 @@ fn tessellate(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
                 limits.max_triangles
             )));
         }
+        let mut placed = 0;
         for top in meshed.top_nodes() {
             for path in meshed.paths_iter(top.index()) {
+                placed += 1;
+                if placed > crate::MAX_PLACED {
+                    return Err(MeshError::TooLarge("too many parts once placed".into()));
+                }
                 let shells = path.terminal_node().shape();
                 if shells.is_empty() {
                     continue;
@@ -506,6 +542,24 @@ mod tests {
 
     fn near(a: f32, b: f32, tol: f32) -> bool {
         (a - b).abs() <= tol
+    }
+
+    #[test]
+    fn lists_inside_lists_dont_overflow() {
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let worker = small.spawn(|| {
+            let file = format!("ISO-10303-21;HEADER;A({}", "(".repeat(200_000));
+            parse(file.as_bytes(), &Limits::default()).err().unwrap()
+        });
+        let said = worker.unwrap().join().unwrap();
+        assert!(matches!(said, MeshError::Malformed(_)), "{said:?}");
+        assert!(!nests_too_deeply(BOX) && !nests_too_deeply(CYLINDER));
+        assert!(!nests_too_deeply(
+            "A('((((((');/*(((*/".repeat(99).as_bytes()
+        ));
+        assert!(nests_too_deeply(
+            format!("/*'*/{}", "(".repeat(101)).as_bytes()
+        ));
     }
 
     #[test]

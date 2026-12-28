@@ -59,7 +59,13 @@ pub(crate) fn draw_whole(
         Some(f) => (f.max_width as f32 / sw)
             .min(f.max_height as f32 / sh)
             .min(MAX_SCALE),
-        None => ((MAX_NATURAL_PIXELS / (f64::from(sw) * f64::from(sh))).sqrt() as f32).min(natural),
+        None => {
+            let (w, h) = (f64::from(sw), f64::from(sh));
+            // A side that's less than a pixel is drawn as one.
+            let thin = MAX_NATURAL_PIXELS / w.max(h);
+            (MAX_NATURAL_PIXELS / (w * h)).sqrt().min(thin) as f32
+        }
+        .min(natural),
     };
     let tw = (sw * scale).round().max(1.0) as u32;
     let th = (sh * scale).round().max(1.0) as u32;
@@ -74,7 +80,13 @@ pub(crate) fn draw_whole(
 /// them would take hours. The most that a program for drawings writes is a few dozen.
 const MAX_ATTRIBUTES: usize = 5_000;
 
-fn has_too_many_attributes(xml: &[u8]) -> bool {
+/// How deep elements may be inside one another, those of drawings inside the drawing included. Each is a call inside the
+/// one around it, and a worker has 2 MB for them.
+const MAX_LEVELS: usize = 1_000;
+
+/// How deep its elements go, or why nobody should read it.
+fn levels(xml: &[u8]) -> Result<usize, DecodeError> {
+    let (mut level, mut deepest) = (0usize, 0);
     let mut rest = xml;
     while let Some(at) = rest.iter().position(|&b| b == b'<') {
         rest = &rest[at..];
@@ -101,23 +113,29 @@ fn has_too_many_attributes(xml: &[u8]) -> bool {
             }
         }
         if count > MAX_ATTRIBUTES {
-            return true;
+            let why = "svg element with too many attributes";
+            return Err(DecodeError::Corrupt(why.into()));
         }
+        if rest.starts_with(b"</") {
+            level = level.saturating_sub(1);
+        } else if !entity && rest[..end].last() != Some(&b'/') {
+            level += 1;
+        }
+        deepest = deepest.max(level);
         rest = &rest[end..];
     }
-    false
+    match deepest > MAX_LEVELS {
+        true => Err(DecodeError::Corrupt("svg nests too deeply".into())),
+        false => Ok(deepest),
+    }
 }
 
 /// Parse SVG or SVGZ `bytes`.
 pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, DecodeError> {
     let bytes = svg_bytes(bytes)?;
-    if has_too_many_attributes(&bytes) {
-        return Err(DecodeError::Corrupt(
-            "svg element with too many attributes".into(),
-        ));
-    }
+    let left = MAX_LEVELS - levels(&bytes)?;
     let options = usvg::Options {
-        image_href_resolver: pictures_inside(),
+        image_href_resolver: pictures_inside(left),
         ..Default::default()
     };
     usvg::Tree::from_data(bytes.as_ref(), &options).map_err(|e| DecodeError::Corrupt(e.to_string()))
@@ -133,11 +151,12 @@ const MAX_NESTED: usize = 4;
 /// Opens what an SVG has inside it. A picture past a limit is left out, and the rest shows.
 ///
 /// One named by path never is: a picture must not make us open other files, or a share on someone else's server.
-fn pictures_inside() -> usvg::ImageHrefResolver<'static> {
+fn pictures_inside(levels_left: usize) -> usvg::ImageHrefResolver<'static> {
     let open = usvg::ImageHrefResolver::default_data_resolver();
     let pixels = AtomicU64::new(MAX_PICTURE_PIXELS);
     let unpacked = AtomicU64::new(MAX_SVG_BYTES);
     let depth = AtomicUsize::new(0);
+    let left = AtomicUsize::new(levels_left);
     let spend = |from: &AtomicU64, n: u64| {
         from.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(n))
             .ok()
@@ -155,9 +174,17 @@ fn pictures_inside() -> usvg::ImageHrefResolver<'static> {
             if depth.load(Relaxed) == MAX_NESTED {
                 return None;
             }
+            // A picture's bytes may look like anything. A drawing's are text.
+            let levels = match std::str::from_utf8(&data) {
+                Ok(_) => levels(&data).ok()?,
+                Err(_) => 0,
+            };
+            let before = left.load(Relaxed);
+            left.store(before.checked_sub(levels)?, Relaxed);
             depth.fetch_add(1, Relaxed);
             let kind = open(mime, data, options);
             depth.fetch_sub(1, Relaxed);
+            left.store(before, Relaxed);
             let kind = kind?;
             use usvg::ImageKind as K;
             if let K::PNG(file) | K::JPEG(file) | K::GIF(file) | K::WEBP(file) = &kind {
@@ -200,34 +227,82 @@ pub(crate) fn draw(
         -uv[0] * bw * kx,
         -uv[1] * bh * ky,
     );
-    if !Tiles::fit(tree, transform) {
-        return Err(DecodeError::Corrupt("svg pattern is too large".into()));
-    }
+    Cost::check(tree, transform, out)
+        .map_err(|what| DecodeError::Corrupt(format!("svg {what}")))?;
     resvg::render(tree, transform, &mut pixmap.as_mut());
     // tiny-skia stores premultiplied RGBA; the renderer's alpha blend expects straight RGBA,
     // so demultiply on handoff instead of baking in black.
     Ok(pixmap.take_demultiplied())
 }
 
-/// What the tiles of all patterns come to when a drawing is drawn. resvg makes a picture of a tile for each shape that's
-/// filled with it, as large as the file says, and asks for the memory without a limit.
-struct Tiles {
-    pixels: f64,
+/// What a drawing takes to be drawn, as resvg goes about it. It makes a picture of a pattern's tile for each shape that's
+/// filled with it, as large as the file says, and one of each group that's see-through, up to 25 times what's drawn. It asks
+/// for the memory without a limit, and can't be stopped.
+struct Cost {
+    /// Of all tiles so far.
+    tiles: f64,
     nodes: u32,
+    /// What a group's picture can have at most.
+    layer: f64,
+    /// Of the pictures of the groups around the one that's looked at. They're all there at the same time.
+    layers: f64,
+    why: &'static str,
 }
 
-impl Tiles {
+impl Cost {
     /// One tile. It's as much as the largest picture we'd draw.
-    const LARGEST: f64 = MAX_NATURAL_PIXELS;
+    const TILE: f64 = MAX_NATURAL_PIXELS;
     /// All of them, which takes seconds. They aren't there at the same time.
-    const ALL: f64 = 40.0 * Self::LARGEST;
+    const TILES: f64 = 40.0 * Self::TILE;
+    /// 4 GB.
+    const LAYERS: f64 = 10.0 * Self::TILE;
+    /// Each is half as visible as the one before it, so after 24 there's nothing left to see.
+    const OCTAVES: u32 = 64;
 
-    fn fit(tree: &usvg::Tree, transform: tiny_skia::Transform) -> bool {
-        let mut tiles = Tiles {
-            pixels: 0.0,
+    fn check(
+        tree: &usvg::Tree,
+        transform: tiny_skia::Transform,
+        out: (u32, u32),
+    ) -> Result<(), &'static str> {
+        let mut cost = Cost {
+            tiles: 0.0,
             nodes: 10_000_000, // patterns can be in patterns, over and over
+            layer: 25.0 * f64::from(out.0) * f64::from(out.1),
+            layers: 0.0,
+            why: "has too much in it",
         };
-        tiles.group(tree.root(), transform)
+        match cost.group(tree.root(), transform) {
+            true => Ok(()),
+            false => Err(cost.why),
+        }
+    }
+
+    /// A group that's drawn by itself first.
+    fn layer(&mut self, group: &usvg::Group, transform: tiny_skia::Transform) -> bool {
+        let noise = |f: &std::sync::Arc<usvg::filter::Filter>| {
+            f.primitives().iter().any(|p| match p.kind() {
+                usvg::filter::Kind::Turbulence(t) => t.num_octaves() > Self::OCTAVES,
+                _ => false,
+            })
+        };
+        if group.filters().iter().any(noise) {
+            self.why = "filter is too much work";
+            return false;
+        }
+        if !group.should_isolate() {
+            return self.group(group, transform);
+        }
+        let room = group.layer_bounding_box().transform(transform);
+        let room = room.map_or(0.0, |r| f64::from(r.width()) * f64::from(r.height()));
+        let pixels = room.min(self.layer);
+        self.layers += pixels;
+        if self.layers > Self::LAYERS {
+            self.why = "has too many layers";
+            return false;
+        }
+        let fits = self.group(group, transform);
+        self.layers -= pixels;
+        fits
     }
 
     fn group(&mut self, group: &usvg::Group, transform: tiny_skia::Transform) -> bool {
@@ -249,7 +324,7 @@ impl Tiles {
                 });
             }
             let inside = match node {
-                usvg::Node::Group(g) => self.group(g, transform),
+                usvg::Node::Group(g) => self.layer(g, transform),
                 _ => true,
             };
             // Masks, pictures that are drawings themselves, and text.
@@ -263,11 +338,13 @@ impl Tiles {
         let (sx, sy) = transform.pre_concat(pattern.transform()).get_scale();
         let (w, h) = (pattern.rect().width() * sx, pattern.rect().height() * sy);
         let pixels = f64::from(w) * f64::from(h);
-        self.pixels += pixels;
+        self.tiles += pixels;
         // Written so that something that's no number doesn't fit.
-        pixels <= Self::LARGEST
-            && self.pixels <= Self::ALL
-            && self.group(pattern.root(), tiny_skia::Transform::from_scale(sx, sy))
+        let fits = pixels <= Self::TILE && self.tiles <= Self::TILES;
+        if !fits {
+            self.why = "pattern is too large";
+        }
+        fits && self.group(pattern.root(), tiny_skia::Transform::from_scale(sx, sy))
     }
 }
 
@@ -405,5 +482,91 @@ mod tests {
         let px = &img.pixels[0..4];
         assert!(px[3] > 0 && px[3] < 255, "alpha = {}", px[3]);
         assert!(px[0] > 240, "red should be straight, got {:?}", px);
+    }
+
+    /// Workers have 2 MB for their calls. Reading an XML element inside another used to be a call inside another.
+    #[test]
+    fn elements_inside_elements_dont_overflow() {
+        let svg = |inside: String| {
+            format!("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='7'>{inside}</svg>")
+        };
+        let deep =
+            |n: usize, inside: &str| format!("{}{inside}{}", "<g>".repeat(n), "</g>".repeat(n));
+        let base64 = |bytes: &[u8]| -> String {
+            const LETTERS: &[u8] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let three = |c: &[u8]| {
+                let n = (0..3).fold(0, |n, i| n << 8 | usize::from(*c.get(i).unwrap_or(&b' ')));
+                [18, 12, 6, 0].map(|by| char::from(LETTERS[n >> by & 63]))
+            };
+            bytes.chunks(3).flat_map(three).collect()
+        };
+        // As deep as they may be together, in drawings inside drawings, and then each of them.
+        let chain = |each: usize| {
+            let mut all = svg(deep(each, "<path d='M0 0h9v7h-9z'/>"));
+            for _ in 0..MAX_NESTED {
+                let data = base64(all.as_bytes());
+                let image = format!(
+                    "<image width='9' height='7' href='data:image/svg+xml;base64,{data}'/>"
+                );
+                all = svg(deep(each, &image));
+            }
+            all
+        };
+        let (fine, nested) = (
+            chain(MAX_LEVELS / (MAX_NESTED + 1) - 2),
+            chain(MAX_LEVELS - 2),
+        );
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let worker = small.spawn(move || {
+            let black = |svg: &str| {
+                let img = SvgDecoder.decode(&req(svg.as_bytes())).unwrap();
+                img.pixels[..4] == [0, 0, 0, 255]
+            };
+            assert!(black(&fine), "all of it is there");
+            assert!(!black(&nested), "what's too deep is left out");
+            assert!(black(&svg(deep(
+                MAX_LEVELS - 2,
+                "<path d='M0 0h9v7h-9z'/>"
+            ))));
+            assert!(said(&svg(deep(200_000, ""))).contains("too deeply"));
+        });
+        worker.unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn what_takes_forever_or_all_memory_isnt_drawn() {
+        let svg = |w: &str, h: &str, inside: &str| {
+            format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'>{inside}</svg>"
+            )
+        };
+        let start = std::time::Instant::now();
+        let noise = |octaves: u64| {
+            let filter = format!(
+                "<filter id='f'><feTurbulence baseFrequency='1' numOctaves='{octaves}'/></filter>\
+                 <rect width='10' height='10' filter='url(#f)'/>"
+            );
+            said(&svg("10", "10", &filter))
+        };
+        assert_eq!(noise(8), "10 x 10");
+        assert!(noise(4_000_000_000).contains("filter"));
+        // Each is as large as a layer gets.
+        let layers = |n: usize| {
+            let one = "<g opacity='.9'><rect x='-9000' y='-9000' width='20000' height='20000'/>";
+            said(&svg(
+                "2000",
+                "1500",
+                &format!("{}{}", one.repeat(n), "</g>".repeat(n)),
+            ))
+        };
+        assert_eq!(layers(2), "2000 x 1500");
+        assert!(layers(100).contains("layers"));
+        // Side by side they're made one after another.
+        let beside = "<g opacity='.9'><rect width='2000' height='1500'/><rect width='9'/></g>";
+        assert_eq!(said(&svg("200", "150", &beside.repeat(500))), "200 x 150");
+        let thin = said(&svg("5e8", "0.01", "<rect width='9' height='9'/>"));
+        assert_eq!(thin, "100000000 x 1");
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     }
 }

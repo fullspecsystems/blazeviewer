@@ -235,6 +235,11 @@ pub(crate) fn links(input: &AudioInput, cancel: Option<&AtomicBool>) -> Option<L
         let Some(length) = facts.duration.filter(|d| !d.is_zero()) else {
             continue;
         };
+        // Only a file that says nonsense is longer than time goes.
+        let Some(next) = at.checked_add(length) else {
+            cut = true;
+            break;
+        };
         chapters.push((at, names(&part, until, cancel)));
         bits += facts.bitrate.unwrap_or_default() as f64 * length.as_secs_f64();
         whole = whole.or(Some(facts));
@@ -242,7 +247,7 @@ pub(crate) fn links(input: &AudioInput, cancel: Option<&AtomicBool>) -> Option<L
             input: part,
             start: at,
         });
-        at += length;
+        at = next;
     }
     let mut facts = whole?;
     facts.bitrate = Some((bits / at.as_secs_f64()) as u64).filter(|&b| b > 0);

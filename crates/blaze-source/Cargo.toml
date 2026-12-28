@@ -7,7 +7,7 @@ description = "Photo source abstraction for Blaze Viewer: a uniform 'encoded byt
 
 [dependencies]
 blaze-dvd.workspace = true
-roxmltree = "0.20"
+roxmltree = "0.21.3"
 # ZIP archive reading. Lean, pure-Rust feature set: `deflate-flate2` (inflate via
 # flate2, whose default miniz_oxide backend the `flate2` line below selects — the
 # only common photo-zip codec besides stored) + `aes-crypto` (pure-Rust AES for

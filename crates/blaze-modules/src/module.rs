@@ -87,11 +87,43 @@ pub fn is_module(start: &[u8], len: u64) -> bool {
     found == 1
 }
 
+/// What the samples of a module may take in memory, all together.
+const MOST_SOUND: u64 = 512 << 20;
+
+/// What an Impulse Tracker file's samples take once they're unpacked. Thousands of them can be the same few bytes, and
+/// libopenmpt makes room for each. Other kinds can't do that, or have few samples: 0.
+fn unpacked(file: &[u8]) -> u64 {
+    const HEADER: usize = 0xc0;
+    let number = |at: usize, len: usize| {
+        let bytes = file.get(at..at.checked_add(len)?)?;
+        Some(bytes.iter().rev().fold(0u64, |n, &b| n << 8 | u64::from(b)))
+    };
+    let sum = || {
+        let kind = file.get(..4)?;
+        if kind != b"IMPM" && kind != b"tpm." {
+            return None;
+        }
+        let (orders, instruments) = (number(0x20, 2)?, number(0x22, 2)?);
+        let table = HEADER + (orders + 4 * instruments) as usize;
+        let sample = |i: u64| {
+            let at = number(table + 4 * i as usize, 4)? as usize;
+            let (flags, frames) = (number(at.checked_add(0x12)?, 1)?, number(at + 0x30, 4)?);
+            // 16 bits, and two channels.
+            Some(frames << (flags >> 1 & 1) << (flags >> 2 & 1))
+        };
+        Some((0..number(0x24, 2)?).filter_map(sample).sum())
+    };
+    sum().unwrap_or(0)
+}
+
 impl Module {
     /// The bytes aren't needed afterwards.
     pub fn open(bytes: &[u8]) -> Result<Module, NotAModule> {
         if bytes.len() > LARGEST {
             return Err(NotAModule("it's too large for a module".into()));
+        }
+        if unpacked(bytes) > MOST_SOUND {
+            return Err(NotAModule("its samples are too large".into()));
         }
         let mut why = std::ptr::null();
         // SAFETY: the pointer and the size are the slice's, and libopenmpt copies what it needs. No
@@ -378,6 +410,33 @@ fn seconds(n: f64) -> Duration {
 mod tests {
     use super::*;
     use crate::greetings;
+
+    /// Four thousand samples of 1 MB that are all the same place in a file of 17 KB.
+    #[test]
+    fn a_small_file_cant_unpack_to_gigabytes() {
+        let file = |samples: u16| {
+            let mut it = vec![0u8; 0xc0];
+            it[..4].copy_from_slice(b"IMPM");
+            it[0x20..0x22].copy_from_slice(&2u16.to_le_bytes());
+            it[0x24..0x26].copy_from_slice(&samples.to_le_bytes());
+            it[0x28..0x2c].copy_from_slice(&[0x14, 0x02, 0x14, 0x02]);
+            it.extend([255, 255]);
+            let header = it.len() as u32 + 4 * u32::from(samples);
+            it.extend((0..samples).flat_map(|_| header.to_le_bytes()));
+            let mut sample = [0u8; 0x50];
+            sample[..4].copy_from_slice(b"IMPS");
+            sample[0x12] = 0b0111;
+            sample[0x30..0x34].copy_from_slice(&262_144u32.to_le_bytes());
+            it.extend(sample);
+            it
+        };
+        assert_eq!(unpacked(&file(3)), 3 << 20);
+        let said = Module::open(&file(3999)).err().unwrap();
+        assert!(said.to_string().contains("too large"), "{said}");
+        for damaged in [&file(9)[..0xc4], &file(9)[..0x21], b"IMPM"] {
+            let _ = (unpacked(damaged), Module::open(damaged));
+        }
+    }
 
     #[test]
     fn what_its_author_left_in_it() {

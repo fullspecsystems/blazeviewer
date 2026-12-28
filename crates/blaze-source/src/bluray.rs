@@ -419,6 +419,7 @@ fn parse_disc_metadata(xml: &str) -> Option<(Option<String>, Vec<String>)> {
         roxmltree::ParsingOptions {
             allow_dtd: false,
             nodes_limit: 4096,
+            ..Default::default()
         },
     )
     .ok()?;
