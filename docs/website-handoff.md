@@ -17,7 +17,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - Not yet: GS1 DataBar, MaxiCode, MicroPDF417, QR model 1, and text along other curves. Details says which of them a label has, in a row
   called "Not drawn".
 - A letter that the label's font doesn't have, such as an ohm sign, is taken from another font, and Details says from which. Chinese, Japanese, Korean,
-  Cyrillic, Greek, Thai and Hindi work that way too. Emoji show as a box.
+  Cyrillic, Greek, Thai, Hindi, Hebrew and Arabic work that way too. Emoji show as a box.
 - The Text tab and Copy Text take the words, the dates and what's in the codes from the file itself. So they're exact and there at once.
 - Open With lists Blaze. P-touch Editor stays the default.
 - Guides: Formats, Quick Look. Pictures only of labels made for them.

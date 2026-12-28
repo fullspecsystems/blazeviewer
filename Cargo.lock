@@ -3910,8 +3910,8 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
 name = "lbx-render"
-version = "0.12.2"
-source = "git+https://github.com/jdlien/lbx-render?tag=v0.12.2#16782a97647808f534a78b9bd370409d754f2b96"
+version = "0.12.3"
+source = "git+https://github.com/jdlien/lbx-render?tag=v0.12.3#5097d6b7c5f9ddcabaf49011403ace4116bb2016"
 dependencies = [
  "base64",
  "flate2",
@@ -3921,6 +3921,7 @@ dependencies = [
  "qrcode",
  "roxmltree 0.21.1",
  "skrifa 0.40.0",
+ "unicode-bidi",
  "zip 9.8.2",
 ]
 
