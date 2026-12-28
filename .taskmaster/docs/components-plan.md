@@ -293,3 +293,9 @@ one of them removed. A full disk. Quitting in the middle.
   `-Verify` passes. From the downloaded `-6`: the download test with the profile in `Téléchargé 中文 6` (and the published card
   part passes the late check), the late part used from `引擎六-中` (Turbo 0.44 s for 30 s), Skip music and silence. Nothing on
   the server points to `-1` to `-5` any more; they stay (nothing is removed).
+- 2026-12-28, Ember: **the card is asked for only when its part has been checked** (Rowan's review of ad83d6fd). A wrong part
+  that couldn't be deleted (held open, no permission) was still opened with `gpu = true`, so the engine loaded it as it was.
+  Now `let gpu = wants_gpu(..) && card_before_loading()`: yes for a development build's engine or a checked part, otherwise the
+  processor, and the engine never looks at the file (nor at one that comes between the app's look and its own). Test
+  `the_card_is_asked_for_only_when_its_part_has_been_checked`: a wrong part held open without share-delete (a read-only folder
+  elsewhere) gets no; a gate that ignored the check fails it. App only: `-6` stays the engine.

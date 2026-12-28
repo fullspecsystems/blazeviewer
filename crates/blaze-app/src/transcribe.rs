@@ -162,21 +162,37 @@ fn card_files(
         .collect()
 }
 
-/// Before a model that wants the graphics card opens: a graphics-card part downloaded after the engine was loaded is
-/// loaded by the engine then (`bs_open`), so it's checked first, as [`verified`] checks one that's there at the start.
-fn card_before_loading() {
-    if CARD_CHECKED.load(Ordering::Relaxed) {
-        return;
+/// Whether a model that wants the graphics card may ask for it: only when its part has been checked. The engine loads
+/// a part that came after it was loaded in `bs_open`, so it's checked first, as [`verified`] checks one that's there at
+/// the start. Not there yet, deleted, or wrong and still there (it couldn't be deleted): no, and the model runs on the
+/// processor, so the engine never looks at the file (nor at one that comes between this look and its own). An engine
+/// that isn't a downloaded one (a development build's): yes.
+fn card_before_loading() -> bool {
+    let parts = parts().zip(blaze_app_core::components_dir());
+    card_may_load(
+        &CARD_CHECKED,
+        LOADED_FROM.get().map(PathBuf::as_path),
+        parts,
+    )
+}
+
+fn card_may_load(
+    checked: &AtomicBool,
+    loaded_from: Option<&Path>,
+    parts: Option<([&blaze_app_core::components::Component; 2], PathBuf)>,
+) -> bool {
+    if checked.load(Ordering::Relaxed) {
+        return true;
     }
-    let Some(dir) = LOADED_FROM.get() else {
-        return; // not a downloaded engine
+    let Some(dir) = loaded_from else {
+        return true; // not a downloaded engine
     };
-    let (Some([engine, gpu]), Some(root)) = (parts(), blaze_app_core::components_dir()) else {
-        return;
+    let Some(([engine, gpu], root)) = parts else {
+        return false;
     };
-    if card_checked(dir, &root, engine, gpu) {
-        CARD_CHECKED.store(true, Ordering::Relaxed);
-    }
+    let right = card_checked(dir, &root, engine, gpu);
+    checked.store(right, Ordering::Relaxed);
+    right
 }
 
 /// Whether the graphics-card part in `dir` is there and right: every file the one this app expects (its SHA-256) and
@@ -335,10 +351,7 @@ impl Transcriber for GgmlSpeech {
             })?;
         install().map_err(EngineError::Unusable)?;
         let family = Family::from_name(&path);
-        let gpu = wants_gpu(&path, family);
-        if gpu {
-            card_before_loading();
-        }
+        let gpu = wants_gpu(&path, family) && card_before_loading();
         let engine =
             Engine::open(&path, family, gpu).map_err(|e| EngineError::Unusable(e.to_string()))?;
         Ok(Box::new(GgmlEngine {
@@ -489,6 +502,83 @@ mod tests {
             dir.join("blaze-speech.dll").exists(),
             "the engine's own files stay"
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The card is asked for only when its part has been checked: a wrong part that can't be deleted (held open, or in a
+    /// folder that can't be written) would otherwise be loaded by the engine as it is.
+    #[test]
+    fn the_card_is_asked_for_only_when_its_part_has_been_checked() {
+        use blaze_app_core::components::{Component, Kind};
+        use blaze_app_core::model_files::{ModelFile, ModelSet};
+        const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let part = |id, path| -> &'static Component {
+            let files = vec![ModelFile {
+                path,
+                size: 0,
+                sha256: EMPTY,
+                packed: None,
+            }];
+            Box::leak(Box::new(Component {
+                id,
+                kind: Kind::Code(1),
+                needs: &[],
+                set: ModelSet {
+                    folder: "speech",
+                    address: "https://example.invalid",
+                    files: files.leak(),
+                },
+            }))
+        };
+        let parts = [
+            part("speech-engine", "blaze-speech.dll"),
+            part("speech-gpu", "ggml-vulkan.dll"),
+        ];
+        let root = std::env::temp_dir().join(format!("blaze-card-gate-{}", std::process::id()));
+        let dir = root.join("speech");
+        std::fs::create_dir_all(&dir).unwrap();
+        let card = dir.join("ggml-vulkan.dll");
+        let ask =
+            |checked: &AtomicBool| card_may_load(checked, Some(&dir), Some((parts, root.clone())));
+
+        assert!(
+            card_may_load(&AtomicBool::new(false), None, None),
+            "a development build's engine"
+        );
+        assert!(
+            card_may_load(&AtomicBool::new(true), Some(&dir), None),
+            "checked already"
+        );
+        assert!(!ask(&AtomicBool::new(false)), "not there yet");
+
+        std::fs::write(&card, b"not what we published").unwrap();
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1; // no FILE_SHARE_DELETE: it can't be deleted while this is open
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&card)
+                .unwrap()
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        let checked = AtomicBool::new(false);
+        assert!(!ask(&checked), "wrong and still there");
+        assert!(!checked.load(Ordering::Relaxed));
+        #[cfg(windows)] // as root a Unix folder without write permission can still lose it, and that's fine too
+        assert!(card.exists(), "it couldn't be deleted");
+        #[cfg(windows)]
+        drop(held);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
