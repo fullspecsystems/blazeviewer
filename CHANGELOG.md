@@ -58,6 +58,9 @@ with any pre-release suffix carried only by the tag.
   more for the graphics card), then uses it right away and remembers it. Press W for the Transcript tab or C for
   subtitles, or turn on Automatic transcription. Speech is recognized on your PC, and nothing is sent anywhere. Remove
   takes a model away, and the engine with the last model that needs it. The installer stays as small as before.
+- The parts you download, such as a speech model, can be repaired without waiting for the next version of Blaze. If you have
+  one, Blaze asks our server once a day whether there's a repaired version. It sends nothing about you or your files, and only
+  takes what we have signed. Without such a part it doesn't ask.
 - View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Play a folder of music.** Turn on Playback > Play Folder, and when a song or recording has played to its end,
   the next one in the folder starts, passing over photos and videos, and stopping at the end of the folder. Each

@@ -23,8 +23,12 @@ use crate::model_files::{Fetch, ModelFile, ModelSet, Packed};
 /// Where the list is.
 pub const ADDRESS: &str = "https://downloads.blazeviewer.app/components/parts.txt";
 
-/// Who signs it. `None`: there's no key yet, so nobody is asked for a list.
-pub const KEY: Option<[u8; 32]> = None;
+/// Who signs it: the public half of the key that the owner made on 2026-12-27, from `scripts/parts-list.sh public`. A Blaze
+/// takes lists from nobody else, so another key here leaves out everybody who has this one. `None`: nobody is asked for a list.
+pub const KEY: Option<[u8; 32]> = Some([
+    171, 158, 150, 254, 135, 164, 217, 73, 191, 252, 29, 183, 104, 60, 156, 216, 129, 252, 224, 76,
+    29, 35, 103, 125, 132, 70, 46, 113, 32, 23, 124, 30,
+]);
 
 /// The number of what's compiled in. A list with a higher one counts instead. It goes up with every release that changes a
 /// component, and lists go on from there.

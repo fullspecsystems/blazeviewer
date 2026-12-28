@@ -61,7 +61,7 @@ Components can share files. A file goes when the last one that needs it is remov
 - **Later, if it's worth it:** the updater gets the next version's components together with the update, before it installs.
 - Files for older versions stay on our server for as long as those versions are used. Names have the version in them and never change their content.
 
-## 4a. Updating a component without a new Blaze (built, waiting for its key)
+## 4a. Updating a component without a new Blaze (on since 2026-12-27, no list yet)
 
 The owner, 2026-12-26, on uploading the speech engine outside a release: "I think we should be able to update those things independently."
 
@@ -107,7 +107,7 @@ person or their files. When it can't be had or isn't right, the last good one co
 - **A list says everything.** What isn't in it any more goes back to what's compiled in, for every Blaze it was for. So it has a part for each interface that's still in use.
 - `Kind::Code(number)` has the interface now. Our server can't send a download on to another one, and only Hugging Face can. An unpacked file never gets larger than it should be.
 - **A release** has to know at least the number of the list on the server (`BUILT_IN`). `release-preflight.sh` refuses to build otherwise, also when it can't find out.
-- **Until there's a key** (`KEY` is `None`) nothing of this happens, and no server is asked.
+- **Until there's a list** the server answers 404. That counts as asked for the day, and nothing is said about it.
 
 **Making a list:** `scripts/parts-list.sh`. `new-key` once (the owner), `backup`, `public`, `sign LIST.json`, `show FILE`. A list is a JSON file with a number and the parts,
 each with `id`, `platform` (`windows-x86_64`, `macos-aarch64`, `any` for models), `interface` for code, `folder`, `address` and `files` (`path`, `size`, `sha256`, and
@@ -117,8 +117,8 @@ each with `id`, `platform` (`windows-x86_64`, `macos-aarch64`, `any` for models)
 to different versions, one of which crashes in that second, can leave a mixed one behind (code is checked before each load, so it's never loaded like that). Whoever controls our server on
 the day of a release can hide a list from the release check. A graphics-card part should stay one file, or a transcription that begins while it's coming takes it for damaged.
 
-**Still to do:** the owner's key, uploading it, and a line in the
-Privacy guide once it's on.
+**The owner made the key on 2026-12-27**, and its public half is in `parts_list.rs`. There's no list yet: one is needed only when a
+component has to change between two releases, and each upload needs the owner's go. The line for the Privacy guide is in the website handoff.
 
 **The key** is a new one and not Sparkle's, so that one of them can be replaced without the other. It's kept in the release Mac's keychain, with a backup where the
 owner keeps Sparkle's. Making it is the owner's step.

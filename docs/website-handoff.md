@@ -6,6 +6,15 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Repaired downloads between two versions (all platforms)**
+
+- Whoever has downloaded an optional part (a speech model, the speech engine, the models that tell speakers apart) gets a repaired one
+  without waiting for the next version of Blaze. It comes by itself, and counts from the next start.
+- **For the Privacy guide:** with such a part on the computer, Blaze asks downloads.blazeviewer.app once a day whether there's a repaired
+  one. It's the same server as for updates, and nothing about the person or their files is sent. Without such a part it never asks. On the
+  Mac, turning off "Automatically check for updates" stops this, too.
+- Only lists that FullSpec Systems has signed count, and every file is checked before it's used.
+
 **Unreleased · Rowan · Panels that can be read over a white photo (Windows, Linux)**
 
 - **Info panel opacity** in Settings ▸ Appearance is called **Panel opacity** now, as on the Mac. It goes from 50% to 100% and
