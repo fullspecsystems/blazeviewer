@@ -118,20 +118,18 @@ impl<S: ByteSource> OggGuard<S> {
     }
 
     fn unhide(&mut self, r: Range<u64>) {
-        let mut out = Vec::with_capacity(self.hidden.len() + 1);
-        for h in self.hidden.drain(..) {
-            if h.end <= r.start || h.start >= r.end {
-                out.push(h);
-                continue;
-            }
-            if h.start < r.start {
-                out.push(h.start..r.start);
-            }
-            if h.end > r.end {
-                out.push(r.end..h.end);
-            }
-        }
-        self.hidden = out;
+        // There can be one for every other page, so only those that `r` meets are looked at.
+        let from = self.hidden.partition_point(|h| h.end <= r.start);
+        let meets = self.hidden[from..].iter().take_while(|h| h.start < r.end);
+        let to = from + meets.count();
+        let left = self.hidden[from..to].iter().flat_map(|h| {
+            [
+                h.start..r.start.min(h.end),
+                r.end.max(h.start)..h.end, // what's before `r`, and what's after it
+            ]
+        });
+        let left: Vec<_> = left.filter(|h| h.start < h.end).collect();
+        self.hidden.splice(from..to, left);
     }
 
     fn read_exact_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -147,15 +145,16 @@ impl<S: ByteSource> OggGuard<S> {
     }
 
     /// The next page sync at or after `from`, looking at most one page ahead. `None`: none
-    /// there (the rest is hidden up to where it looked).
+    /// there (the rest is hidden up to where it looked). With the version after it, or a file full of
+    /// others would be read once more for each of them.
     fn resync(&mut self, from: u64) -> io::Result<Option<u64>> {
         let len = self.src.len();
         let span = MAX_PAGE.min(len.saturating_sub(from)) as usize;
         let mut buf = vec![0u8; span];
         let got = self.read_exact_at(from, &mut buf)?;
         Ok(buf[..got]
-            .windows(4)
-            .position(|w| w == b"OggS")
+            .windows(5)
+            .position(|w| w == b"OggS\0")
             .map(|i| from + i as u64))
     }
 
@@ -555,5 +554,58 @@ mod tests {
         assert_eq!(header_packets(b"OpusHead..."), 2);
         assert_eq!(header_packets(b"\x7fFLAC\x01\x00\x01\x2c"), 301);
         assert_eq!(header_packets(b"something"), 1);
+    }
+
+    /// Small pages by the hundred thousand, and what only looks like pages. The time and the reading go by the size.
+    #[test]
+    fn many_tiny_pages_take_no_longer_than_large_ones() {
+        struct Counted(Mem, u64);
+        impl ByteSource for Counted {
+            fn len(&self) -> u64 {
+                self.0.len()
+            }
+            fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+                let n = self.0.read_at(at, buf)?;
+                self.1 += n as u64;
+                Ok(n)
+            }
+        }
+        let start = page(1, 2, &[30], b"\x01vorbis");
+        let turns: Vec<u8> = (0..150_000)
+            .flat_map(|i| page(1 + i % 2, 0, &[], b""))
+            .collect();
+        let alike = b"OggSx".repeat(800_000);
+        for rest in [turns, alike] {
+            let file = [start.clone(), rest].concat();
+            let len = file.len();
+            let since = std::time::Instant::now();
+            let (mut guard, _) = OggGuard::new(Counted(Mem(file), 0));
+            let (mut at, mut buf) = (0, vec![0; 1 << 16]);
+            loop {
+                match guard.read_at(at, &mut buf).unwrap() {
+                    0 => break,
+                    n => at += n as u64,
+                }
+            }
+            assert_eq!(at as usize, len);
+            assert!(guard.src.1 < 20 * len as u64, "{} of {len}", guard.src.1);
+            assert!(since.elapsed().as_secs() < 5, "{:?}", since.elapsed());
+        }
+    }
+
+    #[test]
+    fn whats_shown_again_is_cut_out() {
+        let (mut guard, _) = OggGuard::new(Mem(vec![]));
+        for r in [10..20, 30..40, 50..60, 70..80] {
+            guard.hide(r);
+        }
+        guard.unhide(35..55);
+        assert_eq!(guard.hidden, [10..20, 30..35, 55..60, 70..80]);
+        guard.unhide(12..14);
+        assert_eq!(guard.hidden, [10..12, 14..20, 30..35, 55..60, 70..80]);
+        guard.unhide(20..30);
+        guard.unhide(0..12);
+        guard.unhide(56..100);
+        assert_eq!(guard.hidden, [14..20, 30..35, 55..56]);
     }
 }

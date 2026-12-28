@@ -84,9 +84,65 @@ const MAX_ATTRIBUTES: usize = 5_000;
 /// one around it, and a worker has 2 MB for them.
 const MAX_LEVELS: usize = 1_000;
 
+/// How many elements the markers on all lines may come to. A marker's contents are read again for each point of a line that
+/// has it, and nothing stops that.
+const MAX_MARKED: usize = 10_000_000;
+
+/// What the scan of an SVG's text finds out about its markers.
+#[derive(Default)]
+struct Markers {
+    elements: usize,
+    /// Of the marker that's being read, and of the largest: how many elements, and how many that stand for others.
+    now: Option<(usize, usize)>,
+    largest: (usize, usize),
+    /// Points on lines, or a few times as many: a number for each coordinate.
+    points: usize,
+}
+
+impl Markers {
+    fn see(&mut self, tag: &[u8]) {
+        let end = tag
+            .iter()
+            .position(|b| b.is_ascii_whitespace() || b"/>".contains(b));
+        let closes = tag.first() == Some(&b'/');
+        let name = match closes {
+            true => &tag[1..],
+            false => &tag[..end.unwrap_or(tag.len())],
+        };
+        let name = name.rsplit(|&b| b == b':').next().unwrap_or(name);
+        if closes {
+            if name.starts_with(b"marker") {
+                self.now = None;
+            }
+            return;
+        }
+        self.elements += 1;
+        if name == b"marker" {
+            self.now = Some((0, 0));
+        } else if let Some((elements, uses)) = &mut self.now {
+            *elements += 1;
+            *uses += usize::from(name == b"use");
+            self.largest = self.largest.max((*elements, *uses));
+        }
+        if [&b"path"[..], b"polyline", b"polygon", b"line"].contains(&name) {
+            let digit = |b: &u8| b.is_ascii_digit();
+            let numbers = tag.chunk_by(|a, b| digit(a) == digit(b));
+            self.points += numbers.filter(|n| digit(&n[0])).count();
+        }
+    }
+
+    fn multiply(&self) -> bool {
+        let (elements, uses) = self.largest;
+        // A line can have three, and one that stands for another may stand for all there are.
+        let each = elements.saturating_add(uses.saturating_mul(self.elements));
+        each.saturating_mul(3).saturating_mul(self.points) > MAX_MARKED
+    }
+}
+
 /// How deep its elements go, or why nobody should read it.
 fn levels(xml: &[u8]) -> Result<usize, DecodeError> {
     let (mut level, mut deepest) = (0usize, 0);
+    let mut markers = Markers::default();
     let mut rest = xml;
     while let Some(at) = rest.iter().position(|&b| b == b'<') {
         rest = &rest[at..];
@@ -122,7 +178,13 @@ fn levels(xml: &[u8]) -> Result<usize, DecodeError> {
             level += 1;
         }
         deepest = deepest.max(level);
+        if !entity {
+            markers.see(&rest[1..end.max(1)]);
+        }
         rest = &rest[end..];
+    }
+    if markers.multiply() {
+        return Err(DecodeError::Corrupt("svg has too many markers".into()));
     }
     match deepest > MAX_LEVELS {
         true => Err(DecodeError::Corrupt("svg nests too deeply".into())),
@@ -568,5 +630,26 @@ mod tests {
         let thin = said(&svg("5e8", "0.01", "<rect width='9' height='9'/>"));
         assert_eq!(thin, "100000000 x 1");
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+    }
+
+    /// 70 KB that would become 25 million shapes.
+    #[test]
+    fn markers_cant_multiply_without_end() {
+        let svg = |before: &str, inside: &str, points: usize| {
+            let line = "h1v1".repeat(points / 2);
+            format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='99' height='99'><g id='x'>{before}</g>\
+                 <marker id='m' markerWidth='3' markerHeight='3'>{inside}</marker>\
+                 <path d='M0 0{line}' stroke='red' marker-mid='url(#m)' marker-end='url(#m)'/></svg>"
+            )
+        };
+        let dot = "<path d='M0 0h1v1z'/>";
+        assert_eq!(said(&svg(dot, dot, 5_000)), "99 x 99");
+        assert_eq!(said(&svg(dot, &dot.repeat(200), 20)), "99 x 99");
+        let since = std::time::Instant::now();
+        assert!(said(&svg(dot, &dot.repeat(1000), 25_000)).contains("markers"));
+        let another = svg(&dot.repeat(1000), "<use href='#x'/>", 25_000);
+        assert!(said(&another).contains("markers"));
+        assert!(since.elapsed().as_secs() < 5, "{:?}", since.elapsed());
     }
 }
