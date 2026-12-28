@@ -22,9 +22,9 @@ the published manual. Use the Git history of this file for earlier releases.
   the transcript do the same.
 - Guides: Audio (Chapters, Audiobooks, and Albums in One File; Read a Song's Details). A picture of Details with chapters would show it.
 
-**Unreleased · Ember · Shortcuts on other keyboards (Windows and Linux; the Mac follows)**
+**Unreleased · Ember and Fabio · Shortcuts on other keyboards (all platforms)**
 
-- With Ctrl, a shortcut goes by the letter or punctuation printed on the key: Ctrl+A is the key marked A on a French keyboard. Without
+- With Ctrl (Command or Control on the Mac), a shortcut goes by the letter or punctuation printed on the key: Ctrl+A is the key marked A on a French keyboard. Without
   Ctrl, keys keep their place, so Z and X stay side by side. The digit row and the number pad always keep their place.
 - Keyboards without Latin letters (Russian, Greek, Hebrew) use the keys where a US keyboard has the letters.
 - Guides: Keyboard shortcuts, if it says anything about other keyboards. No pictures.

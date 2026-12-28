@@ -2232,16 +2232,6 @@
         "subtasks": []
       },
       {
-        "id": 343,
-        "title": "Command and Ctrl shortcuts go by the letter on the key",
-        "description": "On a French keyboard Command-Q selects every photo and doesn't quit, because keys go by their position. Confirmed on the Mac 2026-12-28, since 0.10.0. On Windows and Linux Select All, Undo and Settings are on the wrong keys (read in the code).",
-        "status": "in-progress",
-        "priority": "high",
-        "dependencies": [],
-        "subtasks": [],
-        "details": "For 0.11.2 (the owner, 2026-12-28). Ember writes the shared rule, a pure function in blaze-app-core with tables for French, German, Dvorak, Russian and US, and uses it in the winit shell. Fabio uses the same one on the Mac.\n\nThe rule: without Command or Ctrl a key counts by its position, as today, so that Z and X are side by side everywhere. With either of them:\n1. The digit row, the number pad and keys that print nothing keep their position. (On a French keyboard the 6 key prints \"-\", and Ctrl+6 has to stay Ctrl+6.)\n2. A key that prints a Latin letter without Shift counts as that letter.\n3. A key that prints a comma, a period, a slash, a semicolon, \"=\", \"-\" or a bracket counts as that one, and \"+\" counts as \"=\". So do \"'\", \"\\\" and \"`\" (Ember, 2026-12-28): on Dvorak the apostrophe is where US has Q, and Command+' mustn't quit.\n4. Everything else keeps its position, such as Russian letters and dead keys.\n\nShift and Option don't change which key it is. The key that was pressed stays the same until it's let go, whatever happens to Command or Ctrl meanwhile, or a held key gets stuck. The same rule goes for the Shortcuts editor (what it records is what works) and for the search field of the transcript. On a US keyboard nothing may change. A shortcut that somebody recorded on another layout may move to the key that prints its letter, which belongs in the changelog. AltGr on Windows is Ctrl and Alt together, and typing with it isn't a shortcut."
-      },
-      {
         "id": 345,
         "title": "Mac: the title-bar icon asks no disk on the main thread",
         "description": "Each photo that's stayed on for 0.2 s makes about 11 small questions to the disk on the main thread, all from setting the window's representedURL. On a share that stops answering this can hold the window.",
@@ -2270,6 +2260,26 @@
         "dependencies": [],
         "subtasks": [],
         "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Last in the order. Also: whether the audio engine rests once the last song of a folder has ended."
+      },
+      {
+        "id": 353,
+        "title": "Show a key by what's printed on it",
+        "description": "Menus, Settings > Shortcuts and Help name every key by its US letter. On a French keyboard the key that's called Z there is the one that prints W, so somebody looks for the wrong key.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Seen by Fabio while building #343. Keys without Command or Ctrl go by their place, which is right, but then the name has to be what's on that key. The Mac can already read the layout's table (KeyPrint.swift), and winit can say what a key prints. The keymap file keeps the US names. The names change when somebody switches the keyboard layout. Not decided by the owner yet."
+      },
+      {
+        "id": 354,
+        "title": "Tests that fail on a busy PC",
+        "description": "A few tests of the core wait only a moment for something, and fail when the computer is busy with other work.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Found by Ember on Windows, 2026-12-28. Two of six normal runs were slowed down by CI on the same PC, and these failed: library_change (deleting, favorites, a new album, a burst) and details_read (a file that can't be read is tried once). Under a deliberate load of 32 processes it was a different one to three each time, also from thumbs, decode_pool (stuck_walks), audio_play, library_file and export. Start with details_read and library_file, which were in both. The cure is mostly the one from several_dead_drives (9ddc9ff5): wait for the thing itself, with a long limit, not for a few milliseconds."
       },
       {
         "id": 348,
