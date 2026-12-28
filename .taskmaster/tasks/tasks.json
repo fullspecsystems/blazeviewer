@@ -2232,16 +2232,6 @@
         "subtasks": []
       },
       {
-        "id": 342,
-        "title": "Mac: Globe-F starts the Mac's own full screen",
-        "description": "Globe-F in a normal window starts Blaze's F mode today, although the menu promises the Mac's own full screen for that key. The owner has decided that it may start the Mac's.",
-        "status": "in-progress",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": [],
-        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Only F together with the Globe key counts: the arrows, Home, End and the page keys always carry the same flag. In the Mac's full screen Globe-F leaves it, as today, and F alone keeps doing what it does. In Blaze's own F mode Globe-F needs a clear answer, too, without a window that's half of each. The Escape question and the menu name the key, so they have to stay true."
-      },
-      {
         "id": 343,
         "title": "Command and Ctrl shortcuts go by the letter on the key",
         "description": "On a French keyboard Command-Q selects every photo and doesn't quit, because keys go by their position. Confirmed on the Mac 2026-12-28, since 0.10.0. On Windows and Linux Select All, Undo and Settings are on the wrong keys (read in the code).",

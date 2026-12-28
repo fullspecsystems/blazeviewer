@@ -13,10 +13,14 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- **Mac: Globe-F enters the Mac's own full screen,** as the View menu shows. F alone is still Quick Full Screen.
 - A shortcut with Ctrl that you recorded on a French, German or other non-US keyboard may now be on the key that prints its letter. If one moved, record it again in Settings > Shortcuts.
 
 ### Fixed
 
+- Mac: The Globe key with a letter belongs to macOS again. Globe-D starts dictation instead of Describe, Globe-E opens Emoji & Symbols instead of Export mode, and Globe-Control-C no longer copies the photo.
+- Mac: You can go from Quick Full Screen straight into the Mac's own full screen. View > Enter Full Screen and Control-Command-F did nothing there.
+- Mac: In the Mac's own full screen, the View menu now says Exit Full Screen.
 - On Windows and Linux, shortcuts with Ctrl go by the letter printed on the key, on French, German, Dvorak and other keyboards. Ctrl+A selects everything from the key marked A, and Ctrl+Z, Ctrl+, and the others work from their own keys. The digit row and the keys without Ctrl stay where they are.
 - In a small window, the times under a zoomed-in waveform no longer print over the title of the chapter or track that's playing. The waveform is a little shorter instead.
 - Before a song or module plays, the bar shows the same length as its card and as while it plays. It could say a second more until then.

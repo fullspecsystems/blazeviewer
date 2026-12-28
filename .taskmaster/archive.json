@@ -6089,6 +6089,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "The Transcript tab's headings and the waveform's lines already go to a place, so use the same way: a parked item moves there and stays paused, and a playing one plays on. It needs a visible sign that it can be clicked (the owner: no mystery meat), such as the accent color and the pointing hand. The keyboard and VoiceOver should reach it. Mac, Windows and Linux. The chapter that's playing could be marked, too.\n\nOn main since 2026-12-28 for 0.11.2 (67b28733): in Details, a chapter's time is a link in the accent color. It starts there, goes on from there, or stays paused there, as the chapter menu does. Clicked in the app on macOS 27 in both themes; on Windows checked in pictures made without a window. Films don't list their chapters in Details."
+      },
+      {
+        "id": 342,
+        "title": "Mac: Globe-F starts the Mac's own full screen",
+        "description": "Globe-F in a normal window starts Blaze's F mode today, although the menu promises the Mac's own full screen for that key. The owner has decided that it may start the Mac's.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Only F together with the Globe key counts: the arrows, Home, End and the page keys always carry the same flag. In the Mac's full screen Globe-F leaves it, as today, and F alone keeps doing what it does. In Blaze's own F mode Globe-F needs a clear answer, too, without a window that's half of each. The Escape question and the menu name the key, so they have to stay true.\n\nOn main since 2026-12-28 for 0.11.2 (c31e86ba, 16c63ace, a7faa306, by Fabio). Globe-F starts the Mac's own full screen and leaves it, from Blaze's F mode as well. The Globe key with any letter is left to macOS. The View menu says Exit Full Screen there. Open and accepted: Window > Fill and Center work by their keys only once that menu has been opened, because macOS adds them then."
       }
     ]
   }

@@ -6,6 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Fabio · Globe-F and the Mac's own full screen (Mac)**
+
+- Globe-F enters the Mac's own full screen and leaves it, as the View menu shows. F alone is still Quick Full Screen, and it leaves the
+  Mac's full screen, too.
+- From Quick Full Screen, Globe-F, Control-Command-F and View > Enter Full Screen go straight into the Mac's.
+- The Globe key with a letter belongs to macOS (dictation, emoji, Fill and Center), and can't be recorded in Settings > Shortcuts.
+- Guides: Shortcuts, Zoom and Pan, and wherever full screen on the Mac is explained. No pictures.
+
 **Unreleased · Rowan · Chapter times in Details (all platforms)**
 
 - In Details, the time of each chapter is a link: a click goes there. That's for audiobooks, podcasts and albums in one file. Films don't
