@@ -790,9 +790,10 @@ mod tests {
     }
 
     /// The graphics-card part downloaded after the engine was loaded (Parakeet first, then Whisper Turbo) is used without a
-    /// restart (review, 2026-12-28). `BLAZE_SPEECH_ENGINE`: a copy of the engine without `ggml-vulkan.dll`;
-    /// `BLAZE_SPEECH_CARD`: that file, copied in after the engine has loaded; `BLAZE_SPEECH_PARAKEET` and
-    /// `BLAZE_SPEECH_MODEL` (Whisper Turbo); `BLAZE_SPEECH_WAV`. On the card Turbo takes about half a second for 30 s.
+    /// restart (review, 2026-12-28), also from a folder named with é or 中. `BLAZE_SPEECH_ENGINE`: a copy of the engine
+    /// without `ggml-vulkan.dll`; `BLAZE_SPEECH_CARD`: that file, still named `ggml-vulkan.dll`, copied in after the engine
+    /// has loaded; `BLAZE_SPEECH_PARAKEET` and `BLAZE_SPEECH_MODEL` (Whisper Turbo); `BLAZE_SPEECH_WAV`. On the card Turbo
+    /// takes about half a second for 30 s of speech, on the processor 4 to 11 s.
     #[test]
     #[ignore = "needs models, a graphics card and a copy of the engine"]
     fn a_graphics_card_part_that_comes_later_is_used() {

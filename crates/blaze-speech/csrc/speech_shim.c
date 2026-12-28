@@ -161,7 +161,30 @@ static void gpu_backend_if_new(void) {
     snprintf(file, sizeof file, "%s/%s", backend_dir, name);
     if (!readable(file)) return; // not here yet: asked again next time
     tried = 1;
+#if defined(_WIN32)
+    // Not ggml_backend_load(): it makes its path with fs::path(const char *), which takes the bytes in the ANSI code page,
+    // so the UTF-8 path of a folder like C:\Users\José missed and the card went unused until the next start (ggml's
+    // folder load at the start uses u8path). Loaded by its wide name instead, and registered as ggml does it.
+    wchar_t wide[1100];
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, file, -1, wide, 1100) == 0) return;
+    UINT mode = SetErrorMode(SEM_FAILCRITICALERRORS);
+    SetErrorMode(mode | SEM_FAILCRITICALERRORS);
+    HMODULE lib = LoadLibraryW(wide);
+    SetErrorMode(mode);
+    if (!lib) return;
+    typedef int (*score_fn)(void);
+    typedef ggml_backend_reg_t (*init_fn)(void);
+    score_fn score = (score_fn)(void *)GetProcAddress(lib, "ggml_backend_score");
+    init_fn init = (init_fn)(void *)GetProcAddress(lib, "ggml_backend_init");
+    ggml_backend_reg_t reg = (!init || (score && score() == 0)) ? NULL : init();
+    if (!reg) {
+        FreeLibrary(lib);
+        return;
+    }
+    ggml_backend_register(reg); // stays loaded for the life of the process, like the backends loaded at the start
+#else
     ggml_backend_load(file);
+#endif
 }
 
 static void *bs_open(const char *path, int kind, int use_gpu) {

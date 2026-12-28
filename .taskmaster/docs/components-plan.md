@@ -274,4 +274,6 @@ one of them removed. A full disk. Quitting in the middle.
   `ggml_backend_load(path)` makes the path with `fs::path(const char*)`, the ANSI code page, so the shim's UTF-8 bytes miss for
   C:\Users\José too (é fails as well as 中). From `engine5-ascii` Turbo takes 0.43 s for 30 s of speech; from `moteur5-é` and
   `引擎五-中` 4.6 s, on the processor. Only after Parakeet was used first in that run; the next start loads the whole folder with
-  `u8path` and uses the card. The fix: on Windows, `LoadLibraryW` the file and register it with `ggml_backend_register`.
+  `u8path` and uses the card. Fixed in the source the same night: on Windows the shim `LoadLibraryW`s the file by its wide name and registers it with `ggml_backend_register`.
+  (score, init, register, as ggml does). From all three folders Turbo now takes 0.41 s, and Skip music and silence still works
+  from `引擎五-中`. **The uploaded `-5` doesn't have it:** a `-6` needs JD's yes, then the table.
