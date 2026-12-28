@@ -547,6 +547,40 @@ mod tests {
             .starts_with("Can't read this label"));
     }
 
+    /// The privacy rule (AGENTS.md): a label is a package that's unpacked in memory, with fonts from all over the system.
+    #[test]
+    fn viewing_a_label_writes_nothing_to_disk() {
+        use crate::decode_pool::Purpose;
+        let dir = tempfile::tempdir().unwrap();
+        let tape = dir.path().join("tape.lbx");
+        std::fs::write(&tape, include_bytes!("../testdata/parts.lbx")).unwrap();
+        let seen = || {
+            let file = std::fs::metadata(&tape).unwrap();
+            (std::fs::read(&tape).unwrap(), file.modified().unwrap())
+        };
+        let before = seen();
+        let source = blaze_source::FsSource::new(vec![tape.clone()]);
+        let fit = |edge| {
+            Some(blaze_decode::FitBox {
+                max_width: edge,
+                max_height: edge,
+            })
+        };
+        let go = std::sync::atomic::AtomicBool::new(false);
+        for (purpose, edge) in [(Purpose::Thumb, 200), (Purpose::Display, 2000)] {
+            let img = crate::engine::decode_item_for(&source, 0, fit(edge), true, purpose, &go);
+            assert!(img.unwrap().width > 0);
+        }
+        let still = crate::frame_capture::FrameSource::Still;
+        assert!(!scan_job(&source, 0, &still, Rotation::default()).is_empty());
+        assert_eq!(seen(), before);
+        let names = std::fs::read_dir(dir.path()).unwrap().flatten();
+        assert_eq!(
+            names.map(|e| e.file_name()).collect::<Vec<_>>(),
+            ["tape.lbx"]
+        );
+    }
+
     #[test]
     fn clipboard_text_lists_qr_payloads_above_the_text() {
         let r = result(&["https://example.com"], &["Hello", "World"]);
