@@ -54,6 +54,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     func install(on window: NSWindow) {
         if toolbar.items.isEmpty { makeItems() }
         window.toolbar = toolbar
+        // A hidden toolbar's items are asked for only when somebody looks at them, so that's now.
+        _ = toolbar.items
         ready = [:]
         window.toolbarStyle = .unified
     }

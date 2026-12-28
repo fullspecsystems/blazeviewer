@@ -1184,9 +1184,13 @@ final class CoreModel {
     /// per-drain clobber re-assert must stay its hand (it would set `window.toolbar`
     /// synchronously, re-triggering the very crash the defer avoids).
     @ObservationIgnored private var toolbarInstalled = false
+    /// The window it's for.
+    @ObservationIgnored private weak var toolbarWindow: NSWindow?
 
     func installToolbarIfNeeded() {
-        guard toolbarController == nil, let window = hostWindow else { return }
+        guard let window = hostWindow, toolbarWindow !== window else { return }
+        toolbarWindow = window
+        // A new one for each window: a viewer that's closed while Settings is open may come back as another window.
         let tc = ToolbarController(model: self)
         toolbarController = tc
         // Defer the `window.toolbar =` assignment off the window-realization callstack.
@@ -1196,7 +1200,7 @@ final class CoreModel {
         // re-entrantly mid-realization and crashes in `-[NSToolbar _loadAllPlaceholderItems]`
         // (SIGTRAP). One runloop hop lands the install after the window is fully realized.
         DispatchQueue.main.async { [weak self, weak window] in
-            guard let self, let window else { return }
+            guard let self, let window, self.toolbarWindow === window else { return }
             tc.install(on: window)
             self.toolbarInstalled = true
             self.syncToolbar()
@@ -4307,6 +4311,8 @@ final class CoreModel {
     @ObservationIgnored weak var hostWindow: NSWindow? {
         didSet {
             guard oldValue !== hostWindow else { return }
+            // Until the new window has a toolbar, nobody may set one: it's still being built.
+            if toolbarWindow !== hostWindow { toolbarInstalled = false }
             installScreenChangeClamp()
         }
     }
@@ -5641,7 +5647,7 @@ final class CoreModel {
                 button.isHidden = fs
             }
         }
-        WindowCloser.shared.adopt(window, model: self)
+        WindowCloser.shared.adopt(window) { [weak self] in self?.asksAboutSelection() == true }
         // Re-assert the toolbar if SwiftUI swapped its own in during a scene update — the
         // same defeat-the-framework pattern used above (identity check preserves the user's
         // Hide-Toolbar choice, which keeps *our* object, just hidden). Only after the
