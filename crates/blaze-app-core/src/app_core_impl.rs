@@ -814,7 +814,7 @@ impl AppCore {
             // track stays loaded while it's off; only drawing stops.
             // On a recording it's about what's said there.
             Action::ToggleSubtitles
-                if self.transcription_available()
+                if (self.transcription_available() || self.needs_a_model().is_some())
                     && self.displayed_item.is_some_and(|i| self.item_is_audio(i)) =>
             {
                 self.displayed_item

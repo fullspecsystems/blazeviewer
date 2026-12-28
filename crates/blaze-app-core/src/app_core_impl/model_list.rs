@@ -49,7 +49,7 @@ pub struct ModelList {
 }
 
 impl AppCore {
-    fn speech_downloads(&self) -> &'static [SpeechModel] {
+    pub(super) fn speech_downloads(&self) -> &'static [SpeechModel] {
         self.transcription
             .host
             .as_ref()

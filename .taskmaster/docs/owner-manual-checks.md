@@ -12,10 +12,14 @@ judge, and remove it when it's ticked or no longer applies. Say what is already 
 so JD never repeats a test. This replaces the subtasks of #168. Private file names
 and paths go in `.taskmaster/local/notes.md`, never here.
 
-## For the next version, about ten minutes
+## For 0.11.0, about 15 minutes
 
 Everything else in this file can wait until after it.
 
+- [ ] **39. A podcast on the Mac.** Play one, press W, click around in the waveform and in the text, and switch to 2x. *Expect* the words
+  to match what you hear, wherever you land. (#293, #305. Fixed on 2026-12-28 and covered by tests; the agents don't listen.)
+- [ ] **40. Sound on Windows, over Remote Desktop is fine.** Play a song, pause, mute, play, and unmute. *Expect* nothing left over from
+  before the pause, and the right pitch. (#179. Measured with a test tone, always muted.)
 - [ ] **35. Windows, in the virtual machine on the Studio.** The PC itself is out of reach, and Remote Desktop shows neither smooth
   movement nor touchpad gestures. Play a podcast, zoom into its waveform until you see single words, and let it run. *Expect* it to glide
   without stuttering. If there's a trackpad at the Studio: a pinch zooms, two fingers sideways slide it, and nothing jumps when you let go.

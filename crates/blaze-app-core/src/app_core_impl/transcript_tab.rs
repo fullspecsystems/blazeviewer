@@ -93,8 +93,11 @@ impl AppCore {
         if !not_known && !self.inspector_tabs().contains(&InspectorTab::Transcript) {
             let media = |i| self.item_is_audio(i) || self.item_is_video(i);
             let could = self.displayed_item.is_some_and(media);
+            let tracker = self.displayed_item.is_some_and(|i| self.is_module(i));
+            let none = "Transcripts aren't available on this computer";
             self.show_toast(match could {
-                true => "Transcripts aren't available on this computer",
+                _ if tracker => "Tracker music has no transcript",
+                true => self.needs_a_model().unwrap_or(none),
                 false => "Only videos and recordings have a transcript",
             });
         } else {
@@ -603,6 +606,55 @@ mod tests {
         assert_eq!(shown(&mut core, 0, Action::DescribeImage), None);
         core.set_transcriber(None);
         assert_eq!(shown(&mut core, 1, Action::ShowTranscript), None);
+    }
+
+    /// On Windows nobody has a speech model before they've downloaded one. W said "Transcripts aren't available on this
+    /// computer" there, and C "Subtitles on", and nothing came (Armin, 2026-12-28).
+    #[test]
+    fn without_a_model_w_and_c_say_where_to_get_one() {
+        let said = |downloads, item: usize, action: Action| {
+            let mut host = FakeHost::with_engine(Behaviour::Answers, false);
+            Arc::get_mut(&mut host).unwrap().downloads = downloads;
+            let (mut core, _on, _) = playing(&host, 0.0);
+            core.native_toast = true;
+            core.source = photos_named(&["song.flac", "film.mp4", "tune.mod"]);
+            core.displayed_item = Some(item);
+            let details = crate::app_core::ItemDetails {
+                probe_state: ProbeState::Ready,
+                media: Some(MediaTrackCatalog::new(
+                    1,
+                    blaze_decode::MediaBackend::FFmpeg,
+                    blaze_decode::TrackSet::complete(vec![]),
+                    blaze_decode::TrackSet::complete(vec![]),
+                )),
+                ..Default::default()
+            };
+            core.exif_cache.insert(item, details);
+            core.dispatch_action(action);
+            assert!(!core.transcript_open());
+            core.toast_native.take().unwrap().message
+        };
+        let some = &crate::transcription::catalog::SPEECH_MODELS[..];
+        for item in [0, 1] {
+            for action in [Action::ShowTranscript, Action::ToggleSubtitles] {
+                let said = said(some, item, action);
+                assert!(
+                    said.contains("Settings ▸ Playback"),
+                    "{item} {action:?}: {said}"
+                );
+            }
+        }
+        let none = "Transcripts aren't available on this computer";
+        assert_eq!(said(&[], 1, Action::ShowTranscript), none);
+        assert_eq!(said(&[], 1, Action::ToggleSubtitles), "Subtitles on");
+        for downloads in [some, &[]] {
+            let said = said(downloads, 2, Action::ShowTranscript);
+            assert_eq!(said, "Tracker music has no transcript");
+        }
+        assert_eq!(
+            said(some, 2, Action::ToggleSubtitles),
+            "Tracker music has no subtitles"
+        );
     }
 
     /// A folder with a film in it, up on screen with the tab open, and a host with or without an engine.

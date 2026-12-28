@@ -114,7 +114,12 @@ impl AppCore {
         if self.persist_prefs {
             self.settings.save();
         }
+        // "Subtitles on" is no help where nothing can come.
+        let film = self.displayed_item.filter(|&i| self.item_is_video(i));
+        let bare = film.is_some_and(|i| self.has_own_subtitles(i) == Some(false));
+        let how = self.needs_a_model().filter(|_| bare);
         let (label, icon) = match on {
+            true if how.is_some() => (how.unwrap_or_default().into(), ToastIcon::Captions),
             true if video.is_some_and(|i| own.is_some() && self.transcription_shown(i)) => {
                 (self.transcribed_label(), ToastIcon::Captions)
             }

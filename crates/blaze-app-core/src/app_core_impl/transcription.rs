@@ -491,6 +491,18 @@ impl AppCore {
             .is_some_and(|h| !h.models().is_empty())
     }
 
+    /// What to tell someone who asks for the words of a file while there's no model yet to hear them with, but one can be
+    /// downloaded.
+    pub(super) fn needs_a_model(&self) -> Option<&'static str> {
+        if self.transcription_available() || self.speech_downloads().is_empty() {
+            return None;
+        }
+        Some(match self.speech_downloading() {
+            true => "The speech model is still downloading",
+            false => "To transcribe this, download a speech model (Settings ▸ Playback)",
+        })
+    }
+
     /// The models on offer, and the one in use.
     pub fn transcription_models(&self) -> (Vec<String>, Option<String>) {
         let models = self
@@ -572,6 +584,10 @@ impl AppCore {
     pub(super) fn toggle_words(&mut self, item: usize) {
         if self.is_module(item) {
             self.show_toast("Tracker music has no subtitles");
+            return;
+        }
+        if let Some(how) = self.needs_a_model() {
+            self.show_toast_icon(how, ToastIcon::Captions);
             return;
         }
         let on = !self.words_shown(item);

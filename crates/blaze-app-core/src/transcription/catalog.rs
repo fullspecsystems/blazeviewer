@@ -60,7 +60,12 @@ pub static SPEECH_MODELS: [SpeechModel; 2] = [
     },
     SpeechModel {
         name: "Whisper Turbo",
-        about: "The most accurate for English, and 99 languages. Keeps up with playback when the graphics card helps.",
+        // The engine for ARM64 has no graphics-card part. On six of an Apple chip's cores it just kept up.
+        about: if cfg!(all(windows, target_arch = "aarch64")) {
+            "The most accurate for English, and 99 languages. Slow on this computer: it may not keep up with playback."
+        } else {
+            "The most accurate for English, and 99 languages. Keeps up with playback when the graphics card helps."
+        },
         credit: "Whisper by OpenAI, MIT",
         gpu: true,
         component: &Component {

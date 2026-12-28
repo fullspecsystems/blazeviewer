@@ -77,12 +77,14 @@ holds up the window or the photos on your other drives.
   Automatic transcription, and Blaze shows what's said while it plays. Or press C, and it holds for the next videos
   until you quit: those with subtitles of their own show them, and the others are transcribed. On a podcast or another
   recording the words appear under the cover. Apple's speech engine does it on your Mac, and nothing is sent anywhere.
-- **Transcription on Windows** (x64). Settings > Playback > Transcription Models lists two speech models: Parakeet v3
+- **Transcription on Windows.** Settings > Playback > Transcription Models lists two speech models: Parakeet v3
   (356 MB), quick on any PC, and Whisper Turbo (574 MB), the most accurate for English, which uses the graphics card.
   Click Download, and Blaze fetches the model from Hugging Face and its speech engine from our server (5 MB, and 12 MB
   more for the graphics card), then uses it right away and remembers it. Press W for the Transcript tab or C for
   subtitles, or turn on Automatic transcription. Speech is recognized on your PC, and nothing is sent anywhere. Remove
   takes a model away, and the engine with the last model that needs it. The installer stays as small as before.
+  On Windows on ARM the engine comes with Blaze (3 MB) and runs on the processor. Parakeet is the one to choose there,
+  since Whisper Turbo may not keep up with playback.
   Whisper sometimes writes words over music or silence: with Whisper downloaded, **Skip music and silence** in the same
   place has it listen for voices first. Songs keep their lyrics either way.
 - The parts you download, such as a speech model, can be repaired without waiting for the next version of Blaze. If you have
