@@ -101,6 +101,9 @@ pub fn scan_job(
     frame: &crate::frame_capture::FrameSource,
     rot: Rotation,
 ) -> ImageText {
+    if blaze_decode::is_label(source.name(item)) {
+        return label_text(source, item, frame.key());
+    }
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let img = match crate::frame_capture::capture(source, item, frame, &cancel) {
         Ok(img) => img,
@@ -119,6 +122,29 @@ pub fn scan_job(
     ImageText {
         frame: frame.key(),
         ..analyze_rgba(rgba, w, h)
+    }
+}
+
+/// A label says in its file what's on it, so nothing has to be recognized (task #330).
+fn label_text(
+    source: &dyn ItemSource,
+    item: usize,
+    frame: crate::frame_capture::FrameKey,
+) -> ImageText {
+    let bytes = source.bytes(item).map_err(|e| e.to_string());
+    let text = bytes.and_then(|b| blaze_decode::label_text(&b).map_err(|e| e.to_string()));
+    let (text, error) = match text {
+        Ok(text) => (text, None),
+        Err(e) => (
+            Default::default(),
+            Some(format!("Can't read this label ({e})")),
+        ),
+    };
+    ImageText {
+        qr: text.qr,
+        lines: text.lines,
+        ocr_error: error,
+        frame,
     }
 }
 
@@ -490,6 +516,35 @@ mod tests {
             ocr_error: None,
             frame: Default::default(),
         }
+    }
+
+    /// The code in this one can't be drawn, so no recognition would ever find what it says.
+    #[test]
+    fn a_labels_words_come_from_its_file() {
+        struct One(&'static str, &'static [u8]);
+        impl ItemSource for One {
+            fn len(&self) -> usize {
+                1
+            }
+            fn name(&self, _: usize) -> &str {
+                self.0
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                Ok(self.1.to_vec())
+            }
+        }
+        let read = |name, bytes| {
+            let still = crate::frame_capture::FrameSource::Still;
+            scan_job(&One(name, bytes), 0, &still, Rotation::default())
+        };
+        let text = read("tape.LBX", include_bytes!("../testdata/parts.lbx"));
+        assert_eq!(text, result(&[], &["secret"]));
+        let broken = read("tape.lbx", b"PK");
+        assert!(broken.is_empty());
+        assert!(broken
+            .ocr_error
+            .unwrap()
+            .starts_with("Can't read this label"));
     }
 
     #[test]

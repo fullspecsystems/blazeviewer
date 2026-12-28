@@ -175,7 +175,7 @@ mod dxf;
 mod label;
 // Vector pictures (SVG, DXF) kept parsed so a zoomed view redraws sharp (task #169.5).
 mod vector;
-pub use label::{is_label, LabelInfo};
+pub use label::{is_label, label_text, LabelInfo, LabelText};
 pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through blaze-mesh.
 mod model;

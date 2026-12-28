@@ -90,8 +90,8 @@ with any pre-release suffix carried only by the tag.
 - **Brother P-touch labels** (`.lbx`) show as they print: text, pictures, barcodes, QR codes, tables and shapes, in the
   tape's colors and sharp at any zoom. Details has the label's size on tape and lists what can't be drawn. A date that's
   set at printing shows today. Where P-touch Editor is installed, on Mac or Windows, Blaze uses its fonts, borders and
-  clip art. Elsewhere it uses similar fonts and leaves fancy borders and clip art out. On the Mac, Quick Look shows
-  labels, too.
+  clip art. Elsewhere it uses similar fonts and leaves fancy borders and clip art out. The Text tab (T) has a label's words
+  and what's in its barcodes, exact and ready to copy. On the Mac, Quick Look shows labels, too.
 
 ### Changed
 

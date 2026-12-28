@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{Datelike, Local, NaiveDateTime, Timelike};
-use lbx_render::{Approximation, DateTime, Label, Missing, Mode, SystemFonts, Warning};
+use lbx_render::{Approximation, DateTime, Label, Missing, Mode, Source, SystemFonts, Warning};
 use resvg::usvg;
 
 use crate::{svg, DecodeError, DecodeRequest, DecodedImage, ModelInfo};
@@ -79,6 +79,10 @@ impl LabelInfo {
                 Warning::FontMissing { wanted } => {
                     (&mut info.fonts, format!("{wanted} isn't installed"))
                 }
+                Warning::LettersReplaced { font, used } => (
+                    &mut info.fonts,
+                    format!("{used} for letters missing in {font}"),
+                ),
                 Warning::LettersMissing { font } => {
                     (&mut info.fonts, format!("letters missing in {font}"))
                 }
@@ -132,6 +136,29 @@ pub(crate) fn open(bytes: &[u8]) -> Result<(usvg::Tree, LabelInfo), DecodeError>
     let mut info = LabelInfo::new(drawing.width_mm, drawing.height_mm, &drawing.warnings);
     info.shows_today = drawing.shows_now;
     Ok((svg::parse(drawing.svg.as_bytes())?, info))
+}
+
+/// What a label says, in the order somebody would read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LabelText {
+    /// What's in its QR codes.
+    pub qr: Vec<String>,
+    /// The words of each text, with its line breaks, dates as they show, and what's in the other barcodes.
+    pub lines: Vec<String>,
+}
+
+/// The words of a label, from the file and not from a picture of it. So they're exact, also where the font has no such
+/// letter, and there at once.
+pub fn label_text(bytes: &[u8]) -> Result<LabelText, DecodeError> {
+    let label = Label::parse(bytes).map_err(|e| DecodeError::Corrupt(e.to_string()))?;
+    let mut text = LabelText::default();
+    for words in label.texts(Some(moment())) {
+        match &words.source {
+            Source::Barcode { protocol } if protocol == "QRCODE" => text.qr.push(words.text),
+            _ => text.lines.push(words.text),
+        }
+    }
+    Ok(text)
 }
 
 pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
@@ -212,6 +239,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_words_come_from_the_file() {
+        let words = |x: u32, y: u32, text: &str| {
+            format!(
+                r##"<text:text><pt:objectStyle x="{x}pt" y="{y}pt" width="30pt" height="9pt"/><text:ptFontInfo><text:logFont name="Helsinki" italic="false" weight="400"/><text:fontExt effect="NOEFFECT" size="9pt" textColor="#000000"/></text:ptFontInfo><pt:data>{text}</pt:data></text:text>"##
+            )
+        };
+        let code = |x: u32, kind: &str, data: &str| {
+            format!(
+                r##"<barcode:barcode><pt:objectStyle x="{x}pt" y="30pt" width="15pt" height="15pt"/><barcode:barcodeStyle protocol="{kind}"/><pt:data>{data}</pt:data></barcode:barcode>"##
+            )
+        };
+        let bytes = label(
+            &[
+                code(60, "QRCODE", "https://example.com/?a=1&amp;b=2"),
+                code(10, "CODE128", "4711"),
+                words(50, 2, "抵抗\nשלום 123"),
+                words(5, 2, "R1 = 47 kΩ"),
+                date(false),
+            ]
+            .concat(),
+        );
+        let text = label_text(&bytes).unwrap();
+        assert_eq!(text.qr, ["https://example.com/?a=1&b=2"]);
+        let lines: Vec<&str> = text.lines.iter().map(String::as_str).collect();
+        assert_eq!(lines[..2], ["R1 = 47 kΩ", "抵抗\nשלום 123"]);
+        assert_eq!(lines.len(), 4, "a date and a code as well: {lines:?}");
+        assert!(lines.contains(&"4711"), "{lines:?}");
+        assert_eq!(label_text(&label("")).unwrap(), LabelText::default());
+        assert!(label_text(b"PK").is_err());
+    }
+
+    #[test]
     fn a_label_knows_its_size_on_tape() {
         let img = decode_named_bytes("a.lbx", &label(""), None, false).unwrap();
         let info = info(&img);
@@ -247,6 +306,10 @@ pub(crate) mod tests {
                 Warning::LettersMissing {
                     font: name("Arial"),
                 },
+                Warning::LettersReplaced {
+                    font: name("Helsinki"),
+                    used: name("Helvetica"),
+                },
                 Warning::FontReplaced {
                     wanted: name("Helsinki"),
                     used: name("Arial"),
@@ -279,6 +342,7 @@ pub(crate) mod tests {
             info.fonts,
             [
                 "letters missing in Arial",
+                "Helvetica for letters missing in Helsinki",
                 "Arial instead of Helsinki",
                 "Arial for the barcode's digits",
                 "no bold in Zapfino"
