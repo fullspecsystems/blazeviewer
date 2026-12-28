@@ -2221,16 +2221,6 @@
         "subtasks": []
       },
       {
-        "id": 337,
-        "title": "Mac: Blaze crashes at every start in Quick Full Screen",
-        "description": "With Startup on Remember (the default) and Blaze quit in Quick Full Screen, or with Startup on Full Screen, every start on macOS 27.2 crashes while the window is laid out, so Blaze can't be opened again. In 0.10.0, 0.11.0 and main. Found on 2026-12-28 by running it.",
-        "status": "in-progress",
-        "priority": "high",
-        "dependencies": [],
-        "subtasks": [],
-        "details": "The borderless style is set while the window is still being built, which frees the frame view that the pending layout pass still uses. Fabio fixes it on a branch for 0.11.1. Way out until then: `blaze --windowed`, or fullscreen = false in settings.toml. Someone who is stuck can't update from inside Blaze and has to download it. #264 is probably the same crash."
-      },
-      {
         "id": 338,
         "title": "Running Setup again keeps the downloaded speech models and engine",
         "description": "Models and components are kept in %LOCALAPPDATA%\\BlazeViewer\\models and \\components, which is Velopack's own install folder. Velopack's Setup, run over an existing install (repair), moves that whole folder aside and deletes it once the new install is in (install.rs on Velopack's develop branch; check the 1.2 tag we ship). So a repair deletes hundreds of MB that then have to be downloaded again. Found in the 0.11.1 review.",
@@ -2251,6 +2241,16 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 340,
+        "title": "Mac: Blaze's full screen and the Mac's own get in each other's way",
+        "description": "Two things confirmed by running on 2026-12-28. After quitting in the Mac's own full screen, the next window is as large as the screen and the old size is gone. And F pressed in the Mac's own full screen makes Blaze believe it's in its own: after leaving, the window has no title and no traffic lights until F is pressed again.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "noteWindowGeometry and set_window_geometry should ignore the Mac's full screen. F, Globe+F and the toolbar's button should leave the Mac's full screen when it's on. Both older than 0.10.0. For the version after 0.11.1."
       }
     ],
     "metadata": {

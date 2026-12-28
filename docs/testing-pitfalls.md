@@ -85,7 +85,8 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 
 - **A crash that looks like quitting:** Blaze was to close, and it was gone, so the test passed. Count the crash reports in
   `~/Library/Logs/DiagnosticReports` before and after. And after a crash or a `kill -9`, macOS asks whether to reopen the windows. That
-  question takes the next key presses, so later tries look fine. In a test VM, `ApplePersistenceIgnoreState` turns it off. (Hit 2026-12-28.)
+  question takes the next key presses, so later tries look fine. In a test VM, `ApplePersistenceIgnoreState` turns it off, and
+  `defaults write com.apple.CrashReporter DialogType none` does the same for "quit unexpectedly". (Hit 2026-12-28.)
 - **The same app crashes on every start under one bundle identifier and never under another:** macOS keeps window state for each
   identifier outside the home folder (on macOS 27 with its `talagent`, under `~/Library/Daemon Containers`), so a throwaway `HOME`
   doesn't reset it and deleting the preferences doesn't either. When it remembers the app as having had no window, AppKit opens none
