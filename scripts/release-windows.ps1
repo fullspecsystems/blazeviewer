@@ -61,9 +61,10 @@ param(
     # JPEG (the `image` crate's encoder, ~14% bigger files), TIFF and AVIF, and the CHANGELOG
     # line about WebP / JPEG XL on Windows must say so.
     [switch]$NoCodecs,
-    # Leave out transcription (`speech`, tasks #293, #305), on by default for x64 since JD's word on 2026-12-27. Building it
-    # needs whisper.cpp's headers and import libs (scripts/setup-whisper.ps1 -Vulkan, or BLAZE_WHISPER_ROOT). The engine
-    # downloads with the first speech model, and step 6a' checks that our server has it. ARM64 leaves it out for now.
+    # Leave out transcription (`speech`, tasks #293, #305), on by default since JD's word on 2026-12-27. Building it needs
+    # whisper.cpp's headers and import libs (scripts/setup-whisper.ps1, with -Vulkan on x64, or BLAZE_WHISPER_ROOT). On x64
+    # the engine downloads with the first speech model, and step 6a' checks that our server has it. On ARM64 it's in the
+    # package (5.4 MB, 2.7 MB packed), on the processor alone.
     [switch]$NoSpeech
 )
 $ErrorActionPreference = "Stop"
@@ -218,9 +219,8 @@ if (-not $NoCodecs) {
         }
     }
 }
-# Transcription on x64 (the CHANGELOG says x64). ARM64 has no published engine and has never been tried there; step 6a'
-# can already ship it beside the exe, so ARM64 turns this on once someone has transcribed on that box.
-if (-not $NoSpeech -and $Arch -eq "x64") {
+# Transcription. The x64 engine is downloaded, the ARM64 one ships beside the exe (step 6a').
+if (-not $NoSpeech) {
     $Features += "speech"
 }
 $FeatureList = $Features -join ","
@@ -344,8 +344,8 @@ Write-Host "==> staged $($dllSeen.Count) native DLLs: $($dllSeen.Keys -join ', '
 #       package: it downloads with the first speech model, from the folder scripts/publish-speech-engine.ps1
 #       uploaded, and the app loads only the files whose checksums it has compiled in
 #       (crates/blaze-app/src/speech_parts_x64.rs). So a release is refused unless the server serves exactly
-#       those files: an app whose engine can't be downloaded can't transcribe. ARM64 has no published engine
-#       yet and still carries it beside the exe (the graphics-card part excepted), with blaze-speech.dll, the
+#       those files: an app whose engine can't be downloaded can't transcribe. ARM64 has no published engine:
+#       it carries it beside the exe (the graphics-card part excepted), with blaze-speech.dll, the
 #       engine's side of the interface, which the build put in target\release.
 #       whisper.cpp's MIT licence ships either way (below). The exe imports none of them (it loads
 #       blaze-speech.dll by its path), so the feature list tells whether the build has transcription.

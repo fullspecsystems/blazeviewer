@@ -1,0 +1,17 @@
+diff --git a/ggml/src/CMakeLists.txt b/ggml/src/CMakeLists.txt
+index 5ff78f2..b961b99 100644
+--- a/ggml/src/CMakeLists.txt
++++ b/ggml/src/CMakeLists.txt
+@@ -544,6 +544,12 @@ if (GGML_CPU_ALL_VARIANTS)
+             ggml_add_cpu_backend_variant(apple_m1             DOTPROD)
+             ggml_add_cpu_backend_variant(apple_m2_m3          DOTPROD MATMUL_INT8)
+             ggml_add_cpu_backend_variant(apple_m4             DOTPROD MATMUL_INT8 NOSVE SME)
++        elseif (WIN32)
++            # Blaze Viewer: ggml-feats.h detects these on Windows. No SVE: it can't tell the vector length there.
++            ggml_add_cpu_backend_variant(armv8.0_1)
++            ggml_add_cpu_backend_variant(armv8.2_1    DOTPROD)
++            ggml_add_cpu_backend_variant(armv8.2_2    DOTPROD FP16_VECTOR_ARITHMETIC)
++            ggml_add_cpu_backend_variant(armv8.6_1    DOTPROD FP16_VECTOR_ARITHMETIC MATMUL_INT8)
+         else()
+             message(FATAL_ERROR "Unsupported ARM target OS: ${CMAKE_SYSTEM_NAME}")
+         endif()

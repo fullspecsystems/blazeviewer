@@ -22,6 +22,11 @@
   libraries (vulkan-headers, vulkan-loader, shaderc): no Vulkan SDK, no installer, no admin rights.
   Running it needs only the vulkan-1.dll every graphics driver installs; the app ships no Vulkan loader.
 
+  On ARM64 it builds with Visual Studio's clang (the "C++ Clang tools for Windows" component), because ggml
+  refuses Microsoft's compiler there, and without OpenMP, whose clang runtime would be one more DLL (ggml has its
+  own threads). whisper-arm64-windows.patch adds the instruction sets for Windows, which ggml only lists for
+  Linux, Android and Apple: ggml-cpu-armv8.0_1.dll runs on every ARM64 PC, the others on newer processors.
+
   Prerequisites: a VS 2022 Developer environment (scripts/vs-dev-env.ps1 is entered if needed),
   CMake, Ninja and git.
 
@@ -34,6 +39,8 @@ param(
     [string]$Source = (Join-Path $HOME "build-deps\whisper.cpp"),
     [string]$Prefix,
     [switch]$Vulkan,
+    # How many files to compile at once; 0 leaves it to Ninja. Use a small number on a machine short of memory.
+    [int]$Jobs = 0,
     # The vcpkg tree -Vulkan installs into: the codec libraries' (VCPKG_ROOT, else ~/vcpkg). Never CI's C:\vcpkg-pb.
     [string]$VcpkgRoot = $(if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { Join-Path $HOME "vcpkg" })
 )
@@ -55,6 +62,16 @@ if ($head -ne $Commit) {
     throw "$Source is at $head, not whisper.cpp v$Version ($Commit). Check it out, or pass another -Source."
 }
 
+if ($arch -eq "arm64") {
+    # Applied once: a tree that already has it takes the patch in reverse.
+    $patch = Join-Path $PSScriptRoot "whisper-arm64-windows.patch"
+    git -C $Source apply --ignore-whitespace --reverse --check $patch 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        git -C $Source apply --ignore-whitespace $patch
+        if ($LASTEXITCODE -ne 0) { throw "$patch doesn't apply to $Source" }
+    }
+}
+
 if (-not $env:INCLUDE) { & "$PSScriptRoot\vs-dev-env.ps1" | Out-Null }
 
 $build = Join-Path (Split-Path $Source) ("whisper-build-$arch" + $(if ($Vulkan) { "-vulkan" } else { "" }))
@@ -73,6 +90,20 @@ $cmakeArgs = @(
     "-DWHISPER_CURL=OFF",
     "-DCMAKE_INSTALL_PREFIX=$Prefix"
 )
+if ($arch -eq "arm64") {
+    $llvm = Join-Path $env:VCINSTALLDIR "Tools\Llvm\ARM64\bin"
+    if (-not (Test-Path (Join-Path $llvm "clang++.exe"))) { throw "No clang in ${llvm}: add 'C++ Clang tools for Windows' in the Visual Studio Installer." }
+    $cmakeArgs += @(
+        "-DGGML_OPENMP=OFF",
+        # Named outright, because Visual Studio's CMake may be an x64 program that takes this PC for one.
+        "-DCMAKE_SYSTEM_NAME=Windows",
+        "-DCMAKE_SYSTEM_PROCESSOR=ARM64",
+        "-DCMAKE_C_COMPILER=$((Join-Path $llvm 'clang.exe') -replace '\\', '/')",
+        "-DCMAKE_CXX_COMPILER=$((Join-Path $llvm 'clang++.exe') -replace '\\', '/')",
+        "-DCMAKE_C_COMPILER_TARGET=arm64-pc-windows-msvc",
+        "-DCMAKE_CXX_COMPILER_TARGET=arm64-pc-windows-msvc"
+    )
+}
 if ($Vulkan) {
     $triplet = "$arch-windows"
     & (Join-Path $VcpkgRoot "vcpkg.exe") install vulkan-headers vulkan-loader shaderc --triplet $triplet
@@ -93,12 +124,13 @@ if ($Vulkan) {
 }
 cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
-cmake --build $build --parallel
+if ($Jobs -gt 0) { cmake --build $build --parallel $Jobs } else { cmake --build $build --parallel }
 if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
 cmake --install $build
 if ($LASTEXITCODE -ne 0) { throw "cmake install failed" }
 
-foreach ($f in "include\whisper.h", "include\parakeet.h", "lib\whisper.lib", "lib\parakeet.lib", "bin\whisper.dll", "bin\ggml-cpu-x64.dll") {
+$baseline = if ($arch -eq "arm64") { "bin\ggml-cpu-armv8.0_1.dll" } else { "bin\ggml-cpu-x64.dll" }
+foreach ($f in "include\whisper.h", "include\parakeet.h", "lib\whisper.lib", "lib\parakeet.lib", "bin\whisper.dll", $baseline) {
     if (-not (Test-Path (Join-Path $Prefix $f))) { throw "$f is missing from $Prefix" }
 }
 

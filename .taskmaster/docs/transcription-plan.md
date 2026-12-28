@@ -591,3 +591,28 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   does, with C or in the menu.
 - A video with subtitles of its own is as it was. `has_own_subtitles` asks what would show if subtitles were on, since the selection says "none" while they're off.
 - Seen in the macOS 27 test Mac with a video that has none. All hosts get it as soon as they have an engine.
+
+### Armin · 2026-12-28 · Windows ARM64, on the processor (#305)
+
+- **The engine builds with `setup-whisper.ps1`** (32 s in the ARM64 VM), with Visual Studio's clang, because ggml refuses MSVC on ARM without
+  `GGML_NATIVE`, and without OpenMP. The x64 arguments are as they were.
+- **Four processor versions, chosen by ggml when it starts:** armv8.0_1 (needs nothing special), armv8.2_1 (dotprod), armv8.2_2 (dotprod, fp16) and
+  armv8.6_1 (also i8mm). `ggml-feats.h` detects these on Windows, only the list in ggml's CMake lacks it, so `whisper-arm64-windows.patch` adds it; no
+  engine source is changed. Reason: Microsoft's Windows 11 list has the Snapdragon 850, and pytorch/cpuinfo's test for the related 845 expects no
+  dotprod. Nothing was found about the 850 itself.
+- **Timings** (ARM64 VM on an Apple chip, 6 cores, 3 threads, the first 30 s of the Alice recording, the slower of two rounds, loading not included):
+
+  | Model | armv8.2_2 | armv8.0_1 |
+  |---|---|---|
+  | Parakeet v3 q4_0 | 1.3 s | 3.4 s |
+  | Whisper turbo q5_0 | 24.2 s | 29.9 s |
+  | Whisper base.en | 2.4 s | 2.4 s |
+
+  Turbo barely keeps up with playback here, and there's no graphics-card part for ARM64. ggml's own ARM flags (`-ffp-model=fast`) helped only base.en,
+  so they're left out.
+- **Size:** 5.4 MB with `blaze-speech.dll` and the voice detector, 2.7 MB packed. `release-windows.ps1` builds ARM64 with `speech` now and puts the
+  engine beside the exe (step 6a'). That step was tried alone; the whole script hasn't run.
+- **Seen in the app** at 1d25b0a1 (muted, disposable profile): both models offered, Parakeet downloaded, transcript, subtitles with C, and in a 21-minute
+  recording a jump to 15:00 had the right words from there about a second later. No transcript on disk afterwards.
+- **Open:** before a model is downloaded, W says "Transcripts aren't available on this computer", though a download would do. That's shared code.
+- **Not tested:** real ARM64 hardware, armv8.6_1 (the VM reports no i8mm), Turbo in the app, automatic transcription, a video, the packaged app.

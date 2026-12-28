@@ -110,7 +110,7 @@ if (-not ($NoNative -or $NoHeif)) {
             } elseif ($arch -eq "x64") {
                 throw $why # the release has it on x64
             } else {
-                Write-Host "    (no transcription: $why)" -ForegroundColor Yellow # ARM64 doesn't ship it yet
+                Write-Host "    (no transcription: $why)" -ForegroundColor Yellow # an ARM64 box may not have built the engine
             }
         }
     }

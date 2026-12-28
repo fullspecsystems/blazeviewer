@@ -9,3 +9,6 @@ crates/blaze-modules/vendor/libopenmpt/** -text linguist-vendored
 
 # MPEG transport streams share the TypeScript extension; never treat them as text.
 crates/blaze-decode/tests/fixtures/video/*.ts binary
+
+# Applied with git, which wants the line endings it was made with.
+*.patch text eol=lf
