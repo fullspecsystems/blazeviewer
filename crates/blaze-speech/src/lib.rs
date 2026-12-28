@@ -789,6 +789,47 @@ mod tests {
         }
     }
 
+    /// The graphics-card part downloaded after the engine was loaded (Parakeet first, then Whisper Turbo) is used without a
+    /// restart (review, 2026-12-28). `BLAZE_SPEECH_ENGINE`: a copy of the engine without `ggml-vulkan.dll`;
+    /// `BLAZE_SPEECH_CARD`: that file, copied in after the engine has loaded; `BLAZE_SPEECH_PARAKEET` and
+    /// `BLAZE_SPEECH_MODEL` (Whisper Turbo); `BLAZE_SPEECH_WAV`. On the card Turbo takes about half a second for 30 s.
+    #[test]
+    #[ignore = "needs models, a graphics card and a copy of the engine"]
+    fn a_graphics_card_part_that_comes_later_is_used() {
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k}"));
+        let dir = std::path::PathBuf::from(var("BLAZE_SPEECH_ENGINE"));
+        let card = std::path::PathBuf::from(var("BLAZE_SPEECH_CARD"));
+        let in_dir = dir.join(card.file_name().unwrap());
+        let _ = std::fs::remove_file(&in_dir);
+        install_beside_the_test();
+        let parakeet = Path::new(&var("BLAZE_SPEECH_PARAKEET")).to_path_buf();
+        drop(Engine::open(&parakeet, Family::Parakeet, false).unwrap());
+        std::fs::copy(&card, &in_dir).unwrap(); // it has just been downloaded
+        let wav = std::fs::read(var("BLAZE_SPEECH_WAV")).unwrap();
+        let speech: Vec<f32> = wav[44..]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+            .take(30 * RATE as usize)
+            .collect();
+        let model = var("BLAZE_SPEECH_MODEL");
+        let mut turbo = Engine::open(Path::new(&model), Family::Whisper, true).unwrap();
+        turbo
+            .transcribe(&speech[..RATE as usize], "en", &AtomicBool::new(false))
+            .unwrap(); // warm
+        let started = std::time::Instant::now();
+        let words = turbo
+            .transcribe(&speech, "en", &AtomicBool::new(false))
+            .unwrap();
+        let took = started.elapsed();
+        eprintln!("{} words in {took:?}", words.len());
+        drop(turbo);
+        let _ = std::fs::remove_file(&in_dir);
+        assert!(
+            took < std::time::Duration::from_secs(3),
+            "{took:?}: on the processor, not the card"
+        );
+    }
+
     /// Whether a prompt with names helps, and whether it makes up words where nobody speaks:
     /// `BLAZE_SPEECH_MODEL`, `BLAZE_SPEECH_WAV`, `BLAZE_SPEECH_PROMPT`, and `BLAZE_SPEECH_QUIET` as
     /// "from-to" seconds. Synthetic or freely licensed speech only. Prints; asserts nothing about quality.
