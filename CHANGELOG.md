@@ -9,23 +9,36 @@ with any pre-release suffix carried only by the tag.
 
 ## [0.11.1] - 2026-12-28
 
-For the Mac only. On Windows and Linux, 0.11.0 is still the latest version.
-
 ### Highlights
 
-**Blaze starts reliably.** It could quit unexpectedly the first time you
-opened it on a Mac.
+**Blaze doesn't crash on the Mac anymore when you close its window** with
+Command-W or the red button, or when you open it for the first time.
+
+**Music plays on when Blaze is hidden.** On the Mac, Play Folder stopped
+after the current song once nobody could see the window.
+
+**Camera data you can read.** Details says f/1.78 and 1/700 s, without a
+dozen decimals.
 
 **Small labels stay small in Quick Look.** A P-touch label is shown at no
 more than four times its size on tape.
 
 ### Changed
 
-- Quick Look shows a small P-touch label at no more than four times its size on tape, instead of filling the window with it.
+- Details rounds camera data: f/1.78 instead of f/1.7799999713880652, 0.6 s for a long exposure, and coordinates as 43.65247° N.
+- Quick Look on the Mac shows a small P-touch label at no more than four times its size on tape, instead of filling the window with it.
+- When some of the files you open together are missing, Blaze shows just the others. It used to open the whole folder when only one was left.
 
 ### Fixed
 
-- Blaze could quit unexpectedly while it was starting, mostly the first time it was opened on a Mac. Opening it again worked.
+- Mac: Blaze quit unexpectedly when its window was closed with Command-W or the red button.
+- Mac: Blaze could quit unexpectedly the first time it was opened.
+- Mac: Play Folder goes on, and a transcript gets finished, while Blaze is hidden, minimized or covered by another window.
+- Mac: when macOS lacks the language for a transcript, Blaze says so at once and offers to download it, instead of staying at "Listening…".
+- Going back to another language or audio track shows its transcript and subtitles again, not those of the last one.
+- A film that you'd started and that can't be reached anymore is no longer opened again and again.
+- Windows and Linux: a long message takes a second line in a small window instead of losing both its ends.
+- A default shortcut that you clear stays cleared after a restart.
 
 ## [0.11.0] - 2026-12-28
 

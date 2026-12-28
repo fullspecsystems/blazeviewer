@@ -1720,16 +1720,6 @@
         "testStrategy": "Headless session test: seek three times, pause while a seek is in flight, and check that wants_display_awake is false once paused. Then read the power requests on Windows."
       },
       {
-        "id": 248,
-        "title": "A cleared Shift+arrow shortcut comes back after a restart",
-        "description": "Clear the second key of Pan Right (Shift+Right) in the Shortcuts editor and restart: it's back. Keymap::migrate_seek_chords adds it to any file that has bare Right on Pan Right and no Shift+Right, so it can't tell an old file from one where it was cleared.",
-        "status": "pending",
-        "priority": "low",
-        "dependencies": [],
-        "details": "Found by the Codex review of 0.9.1 (2026-12-22). Older than 0.9.1. Write a version number into keymap.toml on save and run the migration only for files without one. migrate_fullscreen_f has the same shape.",
-        "testStrategy": "Clear Shift+Right, save, load: still cleared. A file from before the chord existed still gets it."
-      },
-      {
         "id": 249,
         "title": "Extract files from an archive",
         "description": "Blaze opens archives but can't take a file out of one. Let the person save the picture, video or document on screen, or everything in the archive, to a folder they choose, so other apps can open it.",
@@ -1947,7 +1937,8 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": "The numbers are done in 0.11.1 (2026-12-28): rounded fractions, exposures and coordinates, and names for unknown tags. Left: the short block on top, plain names for the tags, their order, and the date that's there four times. Mockup first."
       },
       {
         "id": 270,
@@ -2212,17 +2203,6 @@
         "description": "Found by a review on 2026-12-28, by reading only.",
         "details": "1. A cue sheet that lists two files (CD1.flac, CD2.ape) goes along with the one that has its name, and the other loses its chapters. 2. With A.JPG and A.MOV as a real Live Photo and another A.HEIC beside them, sorting the HEIC takes the movie along. Deleting already looks at the identifiers in the files (live_pair.rs), sorting goes by the ending. 3. A destination on a disk that isn't connected is made anew at the place where the disk would be, if that can be written to, and the photo is moved there. Mostly on Linux.",
         "testStrategy": "One test each, as described.",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": []
-      },
-      {
-        "id": 335,
-        "title": "A long message is cut off at both sides of a small window",
-        "description": "Seen while trying the ARM64 package of 0.11.0 in a window of 650 points: \"To transcribe this, download a speech model (Settings\", and the rest is gone.",
-        "details": "toast.rs draws one line and doesn't look at the window's width (Windows and Linux). Break it into two lines, or make it smaller, when it doesn't fit. Check the same message on the Mac.",
-        "testStrategy": "A headless picture of the longest message in a window of 600 points: all of it is there.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
