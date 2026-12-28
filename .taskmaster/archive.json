@@ -5947,6 +5947,16 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 255,
+        "title": "Windows: some 4K HEVC Blu-rays don't play",
+        "description": "A real 4K HEVC Blu-ray folder opens as its film with extras, but shows no poster, and P says this video container is not supported by Windows Media Foundation. Another real Blu-ray plays. 0.9.0 does the same.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Found by Ember on Windows x64, 2026-12-22, while testing 0.9.1. HEVC in ordinary files goes through FFmpeg on Windows (ffmpeg::dovi::HevcRoute), but a disc's .m2ts seems to reach Media Foundation. Check the route for a disc title and a loose .m2ts, for the poster, playback, Copy and Export.\n\nNot a playback problem: the video files of that disc folder hold nothing but zeros, so the copy was never finished (Ember, 2026-12-28). Other 4K HEVC discs play. Blaze now says that there's no video in the file, and says so, too, when a disc is still copy-protected. Windows' player used to blame the container.",
+        "subtasks": []
       }
     ]
   }

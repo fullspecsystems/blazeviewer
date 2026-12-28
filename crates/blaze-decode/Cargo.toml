@@ -47,7 +47,7 @@ resvg = { version = "0.47.0", default-features = false, features = ["raster-imag
 # Brother P-touch labels, laid out as an SVG (MIT, our own).
 # Without its `tiff` feature: P-touch Editor turns a TIFF into a BMP, so labels have none. `nimbus` is a font of 56 KB that
 # stands in for Brother's (OFL-1.1). If the download has to get smaller, leave it out first: then it's Arial.
-lbx-render = { git = "https://github.com/jdlien/lbx-render", tag = "v0.12.4", default-features = false, features = ["system-fonts", "nimbus"] }
+lbx-render = { git = "https://github.com/jdlien/lbx-render", tag = "v0.12.5", default-features = false, features = ["system-fonts", "nimbus"] }
 # DWG drawings (task #169): AutoCAD's binary format, read by acadrust (MPL-2.0; its DWG code is
 # ported from ACadSharp, MIT) and drawn by our DXF code. Pinned exactly, as a parser of hostile
 # bytes: a bump is re-checked with spikes/dwg-reader. No default features: `parallel` adds
