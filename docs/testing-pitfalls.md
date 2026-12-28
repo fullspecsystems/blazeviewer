@@ -71,6 +71,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   right after its startup in none of six, so three good tries there said nothing. The timing of a cold start decides.
   So try a release's first start on a clean snapshot several times, with different waits, in the front and in the background. (Hit 2026-12-28: the toolbar.)
 
+- **A crash that looks like quitting:** Blaze was to close, and it was gone, so the test passed. Count the crash reports in
+  `~/Library/Logs/DiagnosticReports` before and after. And after a crash or a `kill -9`, macOS asks whether to reopen the windows. That
+  question takes the next key presses, so later tries look fine. In a test VM, `ApplePersistenceIgnoreState` turns it off. (Hit 2026-12-28.)
+- **Works until you look away:** on the Mac the display link is silent for a window that's hidden, covered or minimized, and a test with
+  the window in front never shows it. Try anything that goes on by itself with the window hidden, too. (Hit 2026-12-28: Play Folder.)
+
 ## When something only appears after a click
 
 - **Work is done, but the screen shows it once the mouse moves or a key is pressed.** That's a real bug, and tests rarely see
