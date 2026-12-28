@@ -326,6 +326,34 @@ mod tests {
         assert_eq!(place.as_secs(), 1298, "a moment before, as ever");
     }
 
+    /// A film on a drive that has gone was opened again and again, with a message each time.
+    #[cfg(all(target_os = "macos", feature = "ffvideo"))]
+    #[test]
+    fn a_parked_film_that_cant_be_opened_is_left_alone() {
+        let mut core = crate::app_core_impl::test_support::test_core();
+        let film = std::path::PathBuf::from("/nope/film.mkv");
+        core.source = Arc::new(blaze_source::FsSource::new(vec![film]));
+        core.displayed_item = Some(0);
+        core.target_item = Some(0);
+        core.native_toast = true;
+        core.last_present = Some(core.now);
+        core.keep_place(0, PLACE);
+        core.park_film(0);
+        assert!(core.film_is_parked());
+        let opened = core.video_seq;
+        let end = Instant::now() + Duration::from_secs(5);
+        while core.video.is_some() && Instant::now() < end {
+            core.now = Instant::now();
+            core.poll_video();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(core.video.is_none(), "it can't be opened");
+        assert!(core.toast_native.is_none() && core.toast.is_none());
+        core.now += Duration::from_secs(10);
+        still(&mut core);
+        assert_eq!(core.video_seq, opened, "it isn't tried again by itself");
+    }
+
     #[test]
     fn play_counts_while_a_parked_film_is_still_opening() {
         let mut core = core_with_a_native_video();

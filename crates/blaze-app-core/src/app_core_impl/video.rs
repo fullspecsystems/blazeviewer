@@ -1873,8 +1873,13 @@ impl AppCore {
                         .session_ref()
                         .and_then(|v| v.session.error.clone())
                         .unwrap_or_else(|| "Video playback failed".into());
-                    self.video = None;
+                    let parked = self.video.take().filter(ActiveVideoBackend::parked);
                     self.effects.push(contract::CoreEffect::StopVideoAudio);
+                    if let Some(film) = parked {
+                        // Nobody asked for it, as in `native_video_failed`. P says what's wrong.
+                        self.forget_place(film.item());
+                        return;
+                    }
                     let codec = blaze_decode::video::missing_store_codec(&msg);
                     match codec.filter(|_| !self.slide_plays()) {
                         Some(codec) => {

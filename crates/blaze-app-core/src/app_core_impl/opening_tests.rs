@@ -443,14 +443,12 @@ fn what_isnt_there_takes_nothings_place() {
         .map(|i| core.source.name(i))
         .collect();
     assert_eq!(names, ["x.jpg", "y.jpg"]);
-    // One is left of two. It opens as part of its folder, like any single file.
+    // One is left of two. Only that one opens, since nobody chose the rest of its folder.
     core.toast_native = None;
     core.open_paths(vec![gone[0].clone(), open[1].clone()], None);
-    until(&mut core, |c| scans(c).is_some());
-    let at = Cursor::At(open[1].clone());
-    assert_eq!(scans(&core).map(|(_, c)| c), Some(&at));
-    assert_eq!(
-        said(&core).as_deref(),
-        Some("Couldn't find 1 of the 2 files")
-    );
+    until(&mut core, |c| {
+        said(c).as_deref() == Some("Couldn't find 1 of the 2 files")
+    });
+    assert!(scans(&core).is_none());
+    assert_eq!((core.source.len(), core.source.name(0)), (1, "y.jpg"));
 }

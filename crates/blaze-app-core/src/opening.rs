@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use blaze_core::open::{plan_with, LaunchInput, OpenPlan, Source};
+use blaze_core::open::{plan_with, Cursor, LaunchInput, OpenPlan, Source};
 
 use crate::readers::{Place, Readers};
 use crate::scan::{opens_as_folder, resolve_playlist, Resolved, Shown};
@@ -111,7 +111,12 @@ pub(crate) fn find(
     };
     let there: Vec<_> = paths.into_iter().filter_map(look).collect();
     let missing = of - there.len();
-    let plan = plan_for(sort(there), folder_recursive, typed);
+    let mut plan = plan_for(sort(there), folder_recursive, typed);
+    // What's left of several files is still what somebody chose. One file alone would open its whole folder.
+    if let (true, Cursor::At(file)) = (of > 1, &plan.cursor) {
+        plan.source = Source::Explicit(vec![file.clone()]);
+        plan.cursor = Cursor::First;
+    }
     let answer = match plan.source {
         _ if missing == of => Answer::Nothing,
         // The size of each archive in the list is asked for, too.
@@ -142,7 +147,6 @@ pub fn first_missing(paths: &[PathBuf]) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use blaze_core::open::Cursor;
 
     fn full(p: &str) -> PathBuf {
         std::path::absolute(p).unwrap()
@@ -230,6 +234,33 @@ mod tests {
         assert_eq!(bare.cursor, Cursor::At(cwd.join("a.jpg")));
         let (roots, recursive) = (vec![cwd], false);
         assert_eq!(bare.source, Source::Scan { roots, recursive });
+    }
+
+    /// Two photos were chosen and one is gone: the other opened its whole folder, which nobody had chosen.
+    #[test]
+    fn what_is_left_of_a_selection_stays_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (chosen, private) = (dir.path().join("a.jpg"), dir.path().join("b.jpg"));
+        for photo in [&chosen, &private] {
+            std::fs::write(photo, "").unwrap();
+        }
+        let gone = dir.path().join("gone.jpg");
+        let shown = crate::settings::Settings::default().shown();
+        let open = |paths: &[&PathBuf]| {
+            let paths = paths.iter().map(|p| p.to_path_buf()).collect();
+            find(paths, true, None, shown)
+        };
+        let found = open(&[&gone, &chosen]);
+        assert_eq!((found.missing, found.of), (1, 2));
+        let Answer::List(list) = found.answer else {
+            panic!("it opened the folder");
+        };
+        assert_eq!(list.source.len(), 1);
+        assert_eq!(list.source.path(0), Some(chosen.as_path()));
+        // One file by itself still opens its folder, and a folder is a folder.
+        assert!(matches!(open(&[&chosen]).answer, Answer::Plan(_)));
+        let folder = dir.path().to_path_buf();
+        assert!(matches!(open(&[&gone, &folder]).answer, Answer::Plan(_)));
     }
 
     #[test]
