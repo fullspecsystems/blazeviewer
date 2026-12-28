@@ -112,6 +112,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A menu item's title is right in the list and wrong on screen, or the other way round:** AppKit renames some items, like Enter and
   Exit Full Screen, when the menu validates its items, and a menu with `autoenablesItems` off never does. The accessibility title is
   what VoiceOver reads, and Help's search shows what a person finds. Look at all three. (Hit 2026-12-28.)
+- **The window comes back from the Mac's full screen at a size nobody set, in one test and not in the next:** it depends on how the
+  app was started. After a start without a file, SwiftUI shows the window at its own size and Blaze moves it afterwards. AppKit keeps
+  where a window first appeared, or where a person last put it, and goes back to that when the screens change, which going into full
+  screen is. With a file, Blaze's frame is there before the window appears, and the test passes. So try window sizes after a start
+  without a file, too, and don't move the window by hand first. To see who sets a frame, replace `-[NSWindow setFrame:display:]` in a
+  test library and print the call stack. (Hit 2026-12-28: 900 x 450 after every trip into full screen.)
 - **The app forgets every setting, but only in the test VM:** it was opened with `launchctl asuser 501 sudo -u test open …`, so its `HOME`
   was `/`, where it can't write. `sudo -H` sets it right. `ps eww -p PID` shows what the app got. (Hit 2026-12-28.)
 - **An update "didn't install":** the key that was to quit the app never reached it, and Sparkle installs only when it ends. Check
