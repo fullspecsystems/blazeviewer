@@ -192,8 +192,10 @@ impl AppCore {
         let id = m.component.id;
         self.transcription.list.choose.retain(|w| *w != id);
         self.components.stop(id);
+        // Each part alone: stopping the graphics-card part as a whole would take the engine with it, which the catalog
+        // doesn't know another model is still waiting for (review, 2026-12-28).
         for part in self.parts_only_for(m) {
-            self.components.stop(part);
+            self.components.stop_alone(part);
         }
     }
 
@@ -461,6 +463,34 @@ mod tests {
         }
         assert!(saw_big, "the clicked one shows its download");
         core.cancel_speech_model(1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Cancelling the big model while both are coming leaves the engine to the quick one, which still needs it (review,
+    /// 2026-12-28): only the big one's graphics-card part stops.
+    #[test]
+    fn cancelling_one_model_keeps_the_engine_the_other_is_waiting_for() {
+        let (mut core, dir) = core_with_parts_from("list-cancel-shared", Does::Sleeps);
+        core.download_speech_model(0);
+        core.download_speech_model(1);
+        core.now = Instant::now();
+        core.components.tick(core.now);
+        core.cancel_speech_model(1);
+        core.components.tick(core.now);
+        let coming = |id| {
+            matches!(
+                core.components.state(id),
+                State::Fetching(_) | State::Waiting
+            )
+        };
+        assert!(coming("quick"), "{:?}", core.components.state("quick"));
+        assert!(coming("engine"), "{:?}", core.components.state("engine"));
+        assert!(!coming("card"), "{:?}", core.components.state("card"));
+        assert!(matches!(
+            core.speech_model_rows()[0].state,
+            ModelState::Fetching(_)
+        ));
+        core.cancel_speech_model(0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

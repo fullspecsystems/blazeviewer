@@ -79,6 +79,9 @@ static int readable(const char *path) {
     return 1;
 }
 
+// The folder the backends came from, for a graphics-card part that arrives later (gpu_backend_if_new).
+static char backend_dir[1024];
+
 // Load ggml's backends (the CPU variants, and a GPU one if built) from `dir`, or from beside the
 // program when NULL. Once per process; later calls do nothing. The voice detector is looked for in `dir`, too.
 static void bs_load_backends(const char *dir) {
@@ -89,6 +92,7 @@ static void bs_load_backends(const char *dir) {
     if (dir && dir[0]) {
         ggml_backend_load_all_from_path(dir);
         size_t len = strlen(dir);
+        if (len < sizeof backend_dir) memcpy(backend_dir, dir, len + 1);
         if (len + 1 + sizeof BS_VAD_MODEL < sizeof vad_model) {
             memcpy(vad_model, dir, len);
             vad_model[len] = '/';
@@ -139,8 +143,30 @@ static int best_gpu(void) {
     return integrated < 0 ? 0 : integrated;
 }
 
+// The graphics-card part downloaded after the backends were loaded: Parakeet transcribed first, then Whisper Turbo came
+// with ggml-vulkan.dll. Loaded once, when a model asks for the card and no Vulkan backend is there yet, so it's used
+// without a restart (it took 11 s for 30 s of speech on the processor, half a second on the card). Only this one file:
+// loading the whole folder again would register the processor's backends twice.
+static void gpu_backend_if_new(void) {
+#if defined(_WIN32)
+    const char *name = "ggml-vulkan.dll";
+#elif defined(__APPLE__)
+    const char *name = NULL; // Metal is built in there
+#else
+    const char *name = "libggml-vulkan.so";
+#endif
+    static int tried = 0;
+    if (!name || tried || !backend_dir[0] || ggml_backend_reg_by_name("Vulkan")) return;
+    char file[1100];
+    snprintf(file, sizeof file, "%s/%s", backend_dir, name);
+    if (!readable(file)) return; // not here yet: asked again next time
+    tried = 1;
+    ggml_backend_load(file);
+}
+
 static void *bs_open(const char *path, int kind, int use_gpu) {
     load_backends();
+    if (use_gpu) gpu_backend_if_new();
     bs_engine *e = calloc(1, sizeof(bs_engine));
     if (!e) return NULL;
     e->kind = kind;

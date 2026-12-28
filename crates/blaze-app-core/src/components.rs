@@ -641,6 +641,17 @@ impl Components {
         self.version += 1;
     }
 
+    /// Call off this one download only, not what it needs: for a caller that knows better than the catalog what's still
+    /// wanted (the speech models need the engine, which the catalog doesn't say; `model_list.rs`).
+    pub fn stop_alone(&mut self, id: &str) {
+        self.fetches.remove(id);
+        self.trouble.remove(id);
+        if let Some(shelf) = &self.shelf {
+            let _ = shelf.change(|r| r.components.retain(|c, e| e.done || c != id));
+        }
+        self.version += 1;
+    }
+
     /// Delete it, and what only it needed. Not while another one needs it.
     pub fn remove(&mut self, id: &'static str, now: Instant) {
         self.look_now(now);

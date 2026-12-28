@@ -173,7 +173,10 @@ $env:BLAZE_WHISPER_ROOT = $WhisperRoot
 Write-Host "==> cargo build --release -p blaze-speech --features ggml" -ForegroundColor Cyan
 & cargo build --locked --release -p blaze-speech --features ggml
 if ($LASTEXITCODE -ne 0) { throw "Building $Shim failed." }
-$shimFile = Join-Path $RepoRoot "target\release\$Shim"
+# Where Cargo just built it: CARGO_TARGET_DIR when it's set. A fixed target\release would sign and upload an old shim
+# lying there (review, 2026-12-28). blaze-speech/build.rs refreshes the copy there whenever the build's bytes differ.
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
+$shimFile = Join-Path $targetDir "release\$Shim"
 if (-not (Test-Path $shimFile)) { throw "$shimFile wasn't built." }
 $src = Get-Content -Raw (Join-Path $RepoRoot "crates\blaze-speech\csrc\speech_shim.c")
 if ($src -notmatch '#define BS_INTERFACE (\d+)') { throw "No BS_INTERFACE in speech_shim.c." }
