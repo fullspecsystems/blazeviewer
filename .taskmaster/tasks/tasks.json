@@ -2300,6 +2300,66 @@
         "dependencies": [],
         "subtasks": [],
         "details": "Ember has it, after #341. Reproduce each one first, and note whether it needs Remote Desktop: that repaints differently, and the PC is only used that way. If it's the same cause for all three, the fix is probably one more redraw once the size has settled, not a steady one."
+      },
+      {
+        "id": 349,
+        "title": "Export audio: a song or recording in another format",
+        "description": "Export works for images only. The owner would like it for audio, too, in a later major release, Monkey's Audio included (2026-12-28).",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "For a later major release. The easier half of the two (the other is #350), so it could come first.\n\nWhat follows is a first proposal. Nothing of it is decided:\n- Export mode and its panel as they are for images: a format, one or two choices, Save. Mockup first.\n- Formats: FLAC, WAV, AAC, Opus, MP3, and Monkey's Audio (APE).\n- Tags, cover and chapters come along. The same choices about what's kept as for images.\n- From a lossy file to a lossless one is allowed, with a word that it gets bigger and not better. Tell, don't block.\n- The sound of a film as an audio file, a part of a recording, and a whole folder at once could follow.\n- A copy-protected file can't be exported, as it can't be played.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Which encoders may ship",
+            "description": "Shipped encoders have to be permissively licensed, and LGPL parts have to stay replaceable. To check for each format: what the systems bring (AudioToolbox on the Mac, Media Foundation on Windows), what our FFmpeg build could add, and the license of an MP3 and of a Monkey's Audio encoder. FFmpeg only reads APE. Measure what each adds to the download, and make the big ones components.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Mockup of the panel for audio",
+            "description": "Before anything visible is built.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Tags, cover and chapters in each format",
+            "description": "What each format can hold, and what's said when something can't come along.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 350,
+        "title": "Export video: a few easy presets",
+        "description": "Export works for images and for one frame of a video. The owner would like to export videos as well, in a later major release, with at least a couple of easy presets (2026-12-28).",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          349
+        ],
+        "details": "For a later major release. The owner knows that it's a can of worms, so it stays small: presets, not a page of settings.\n\nWhat follows is a first proposal. Nothing of it is decided:\n- Without re-encoding: put the same video and sound into an MP4. Takes seconds and loses nothing, for a film whose formats fit.\n- Plays anywhere: H.264 and AAC in an MP4, at most 1080p.\n- Smaller: HEVC or AV1.\n- Later, perhaps: only a part of it, and a GIF or an animated WebP of a short one.\n\nIt needs answers for HDR and Dolby Vision, rotation, interlaced films, frame rates that vary, several soundtracks, subtitles, chapters, and a disk that fills up. The original is never changed. It runs in the background, can be called off, and shows how long it still takes. Watching something else meanwhile has to stay smooth. Copy-protected films can't be exported.\n\nThe encoders come from the system or are permissively licensed. x264 and x265 are GPL, so they can't ship.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Which encoders each system has",
+            "description": "VideoToolbox on the Mac and Media Foundation on Windows, with the graphics card and without one. What Linux can do without GPL encoders is open, and may be less. Try them with real films: speed, quality and size.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Prove the simplest one first: the same streams in an MP4",
+            "description": "No encoder at all. It shows what the plumbing needs: progress, calling it off, a full disk, sound that stays in step.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Mockup: the presets, and how a running export is shown",
+            "description": "Before anything visible is built.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
