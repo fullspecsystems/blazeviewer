@@ -346,11 +346,10 @@ pub struct Settings {
     pub letterbox: [u8; 3],
     /// The **light**-mode letterbox / background fill (task #46).
     pub letterbox_light: [u8; 3],
-    /// Info-panel background opacity, `0` (transparent) – `100` (opaque).
-    pub info_opacity: u8,
-    /// Native rich-panel (folder tree / inspector / scan pill / toast) background opacity,
-    /// `50`–`100` — lets the user see more of the photo through the chrome. Defaults high to
-    /// preserve contrast (roughly the pre-slider look). Only the macOS native panels read it.
+    /// How solid the panels, the info line and (on Windows and Linux) the toolbar are, `50`–`100`:
+    /// how little of the photo shows through. High, so their text can be read over a white photo
+    /// (#325). Windows and Linux went by `info_opacity` up to 0.10, see
+    /// [`settings_text`](crate::settings_text).
     pub panel_opacity: u8,
     /// The colour (sRGB) a 3D model is drawn in when its file colours nothing (task #153;
     /// owner decision D3: neutral grey by default, customizable). A 3MF's own filament
@@ -537,7 +536,6 @@ impl Default for Settings {
             info_show_codec: true,
             letterbox: [10, 10, 12],          // blaze_render::LETTERBOX (rgb)
             letterbox_light: [240, 241, 245], // the light-mode analog (#46)
-            info_opacity: 75,                 // 60% was too see-through to read
             panel_opacity: 92,                // conservative-high (≈ today's material look)
             model_color: blaze_mesh::DEFAULT_COLOR, // neutral grey (owner D3)
             model_cut_color: blaze_mesh::OPENSCAD_CUT_COLOR, // OpenSCAD's green
@@ -645,7 +643,6 @@ impl Settings {
         self.ramp_secs = self.ramp_secs.clamp(0.0, 30.0);
         self.max_advance_rate = self.max_advance_rate.min(1000);
         self.hold_delay_ms = self.hold_delay_ms.min(2000);
-        self.info_opacity = self.info_opacity.min(100);
         self.panel_opacity = self.panel_opacity.clamp(50, 100);
         self.model_spin_rpm = clamp_spin_rpm(self.model_spin_rpm);
         // Keep the response cap sane (a stray 0 would ask for an empty reply; a huge value
@@ -1034,6 +1031,27 @@ mod tests {
         assert_eq!(back.cursor_auto_hide, CursorAutoHide::Never);
     }
 
+    /// The see-through setting Windows and Linux had before (#325) comes along once. Setting the new
+    /// one back to its default afterwards holds, as nothing of the old one is left in the file.
+    #[test]
+    fn the_old_panel_opacity_is_gone_after_a_save() {
+        let old = "# mine\nfullscreen = true\ninfo_opacity = 88\n";
+        let mut s = settings_text::read(old).unwrap().settings;
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(s.panel_opacity, if mac { 92 } else { 88 });
+        let base = toml::Table::try_from(&s).unwrap();
+        s.panel_opacity = 92;
+        let file = s.merged_body(Some(old), Some(&base)).unwrap();
+        assert!(
+            !file.contains("info_opacity") && file.contains("# mine"),
+            "{file}"
+        );
+        assert_eq!(
+            settings_text::read(&file).unwrap().settings.panel_opacity,
+            92
+        );
+    }
+
     #[test]
     fn saving_unchanged_settings_writes_nothing() {
         let text = hand_edited();
@@ -1253,7 +1271,7 @@ mod tests {
         assert!(s.fullscreen);
         assert_eq!(s.start_speed, Settings::default().start_speed);
         assert_eq!(s.scale_mode, ScaleModePref::Fit);
-        assert_eq!(s.info_opacity, 75);
+        assert_eq!(s.panel_opacity, 92);
     }
 
     #[test]
@@ -1288,7 +1306,7 @@ mod tests {
             ramp_secs: -5.0,
             max_advance_rate: 99_999,
             hold_delay_ms: 60_000,
-            info_opacity: 200,
+            panel_opacity: 200,
             ..Settings::default()
         };
         s.clamp();
@@ -1296,7 +1314,7 @@ mod tests {
         assert_eq!(s.ramp_secs, 0.0);
         assert_eq!(s.max_advance_rate, 1000);
         assert_eq!(s.hold_delay_ms, 2000);
-        assert_eq!(s.info_opacity, 100);
+        assert_eq!(s.panel_opacity, 100);
     }
 
     #[test]

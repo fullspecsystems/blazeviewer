@@ -500,7 +500,7 @@ impl AppCore {
         // The info / EXIF panels honor the user's opacity setting; the help overlay
         // keeps the standard translucency. Both take the active theme's panel color.
         let theme = self.hud.as_ref().map_or(hud::Theme::DARK, |h| h.theme());
-        let info_bg = theme.bg_for_opacity(self.settings.info_opacity);
+        let info_bg = theme.bg_for_opacity(self.settings.panel_opacity);
         // Resolve the Live Photo pairing (cached; one stat) so the detailed table can
         // label it.
         if let Some(item) = self.displayed_item {
@@ -940,7 +940,7 @@ impl AppCore {
         let px = (15.0 * self.viewport.scale_factor).max(8.0);
         let pad = (7.0 * self.viewport.scale_factor).round().max(2.0) as u32;
         let theme = hud.theme();
-        let info_bg = theme.bg_for_opacity(self.settings.info_opacity);
+        let info_bg = theme.bg_for_opacity(self.settings.panel_opacity);
         // While a video session is live on the displayed item, the line gains its
         // playback row (`0:42 ▰▰▰▱▱ 9:01`, task #79 — owner design): one block,
         // one `i` toggle, the bar filling whatever width the summary establishes.

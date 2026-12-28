@@ -511,11 +511,8 @@ pub struct PanelFrame {
     /// What a recording says, between its cover and its waveform (task #305).
     pub song_words: Option<blaze_app_core::app_core_impl::song_words::SongWords>,
     pub dark: bool,
-    /// The panel surface alpha (0–255), from Settings ▸ Appearance ▸ *Info panel opacity*
-    /// (`info_opacity` — the old HUD opacity). The winit shell has no separate `panel_opacity`
-    /// slider (that field is macOS-only), and the CPU HUD's winit panels used `info_opacity`
-    /// too, so this restores that behavior *and* makes the existing slider actually move these
-    /// panels. egui alpha is linear, so no material-style remap is needed.
+    /// The panel surface alpha (0–255), from Settings ▸ Appearance ▸ *Panel opacity*, by
+    /// [`opacity_to_alpha`].
     pub panel_alpha: u8,
     /// Top strip (logical px) reserved by an in-client menu bar that the top-anchored panels
     /// must clear — the Linux egui menu bar ([`menu_bar`]). Shell-owned (menu visibility lives
@@ -675,7 +672,7 @@ impl PanelFrame {
                 }
             }),
             dark: core.hud_dark,
-            panel_alpha: opacity_to_alpha(core.settings.info_opacity),
+            panel_alpha: opacity_to_alpha(core.settings.panel_opacity, core.hud_dark),
             // Shell-owned (menu-bar visibility lives in the shell); set in render_overlay_frame.
             top_inset: 0.0,
             // Shell-owned fade ramps; set in render_overlay_frame.
@@ -689,20 +686,49 @@ impl PanelFrame {
     }
 }
 
-/// Map an opacity percentage (0–100) to a 0–255 alpha — straight linear, since egui just
-/// alpha-blends (no frosted material to compensate for).
-fn opacity_to_alpha(opacity: u8) -> u8 {
-    ((opacity.min(100) as f32 / 100.0) * 255.0).round() as u8
+/// Map *Panel opacity* (0–100) to a 0–255 alpha.
+///
+/// The panels are blended in linear light, where a white photo gets much further through a dark panel
+/// than the number says: a plain 90% comes out as light over white as 75% does in a drawing program,
+/// and the names in Details fall to a contrast of 3:1 (#325). So a dark panel gets the alpha that makes
+/// it look as solid over white as its number. A light panel over a black photo errs the other way,
+/// towards solid, so it keeps the plain number.
+pub(crate) fn opacity_to_alpha(opacity: u8, dark: bool) -> u8 {
+    let opacity = f32::from(opacity.min(100)) / 100.0;
+    let alpha = if dark {
+        let surface = egui::Rgba::from(panel_surface_of(true)).r();
+        let encoded = f32::from(panel_surface_of(true).r()) / 255.0;
+        let seen = egui::ecolor::linear_from_gamma(encoded * opacity + 1.0 - opacity);
+        (1.0 - seen) / (1.0 - surface)
+    } else {
+        opacity
+    };
+    (alpha * 255.0).round() as u8
+}
+
+/// The palette for whatever lies over a photo. In the dark theme the small gray text is lighter than
+/// in a dialog, whose background is always solid: over a white photo it has to stand out as well (#325).
+pub(crate) fn panel_palette(dark: bool) -> Palette {
+    let p = Palette::new(dark);
+    let text_secondary = if dark {
+        panel_secondary(&p)
+    } else {
+        p.text_secondary
+    };
+    Palette {
+        text_secondary,
+        ..p
+    }
 }
 
 /// The movie bar holds controls and white text over moving pictures, which can be as
 /// bright as the text itself (white or saturated frames), so it is never lighter than
-/// this, whatever the Info panel opacity setting. The plain info line keeps the setting.
+/// this, whatever the Panel opacity setting. The plain info line keeps the setting.
 const MOVIE_BAR_MIN_OPACITY: u8 = 88;
 
-fn info_alpha(alpha: u8, movie_bar: bool) -> u8 {
+fn info_alpha(alpha: u8, movie_bar: bool, dark: bool) -> u8 {
     if movie_bar {
-        alpha.max(opacity_to_alpha(MOVIE_BAR_MIN_OPACITY))
+        alpha.max(opacity_to_alpha(MOVIE_BAR_MIN_OPACITY, dark))
     } else {
         alpha
     }
@@ -714,7 +740,7 @@ pub fn build(
     frame: &PanelFrame,
     actions: &mut Vec<PanelAction>,
 ) -> Option<blaze_app_core::subtitle_engine::MovieBar> {
-    let p = Palette::new(frame.dark);
+    let p = panel_palette(frame.dark);
     let alpha = frame.panel_alpha;
     let screen = ctx.screen_rect();
     // The info readout's bottom footprint `(x0, x1, height)` — panels above it that overlap
@@ -1438,7 +1464,7 @@ fn info_line(
     actions: &mut Vec<PanelAction>,
 ) {
     use blaze_app_core::settings::InfoLineAlign as A;
-    let alpha = info_alpha(alpha, info.progress.is_some());
+    let alpha = info_alpha(alpha, info.progress.is_some(), p.dark);
     let (w, pill_h) = info_pill_size(ctx, info);
     // Position by an explicit `fixed_pos` from the *known* pill width — NOT `Area::anchor`,
     // which positions off the previous frame's size (immediate-mode). Since the overlay is
@@ -3061,7 +3087,11 @@ fn play_hint_panel(
 /// lifted above `page`/`card` so text stays high-contrast over a photo (dark mode's
 /// `card` at 0x2b reads too murky through the translucency).
 fn panel_surface(p: &Palette) -> Color32 {
-    if p.dark {
+    panel_surface_of(p.dark)
+}
+
+fn panel_surface_of(dark: bool) -> Color32 {
+    if dark {
         Color32::from_gray(0x33)
     } else {
         Color32::from_gray(0xf8)
@@ -6603,18 +6633,70 @@ mod tests {
 
     #[test]
     fn the_movie_bar_is_never_lighter_than_88_percent() {
-        let sixty = opacity_to_alpha(60);
-        assert_eq!(info_alpha(sixty, true), opacity_to_alpha(88));
-        assert_eq!(
-            info_alpha(sixty, false),
-            sixty,
-            "the plain info line keeps the setting"
-        );
-        assert_eq!(
-            info_alpha(255, true),
-            255,
-            "a more opaque setting still wins"
-        );
+        for dark in [true, false] {
+            let sixty = opacity_to_alpha(60, dark);
+            assert_eq!(info_alpha(sixty, true, dark), opacity_to_alpha(88, dark));
+            assert_eq!(
+                info_alpha(sixty, false, dark),
+                sixty,
+                "the plain info line keeps the setting"
+            );
+            assert_eq!(
+                info_alpha(255, true, dark),
+                255,
+                "a more opaque setting still wins"
+            );
+        }
+    }
+
+    /// Every kind of text in the panels has the contrast small text needs (4.5:1), over a photo that's
+    /// white, black or anything between, blended as the renderer does it: in linear light (#325).
+    #[test]
+    fn text_in_the_panels_can_be_read_over_any_photo() {
+        let opacity = blaze_app_core::settings::Settings::default().panel_opacity;
+        for dark in [true, false] {
+            let p = panel_palette(dark);
+            let alpha = opacity_to_alpha(opacity, dark);
+            let bar = info_alpha(0, true, dark);
+            // The third kind, the names of rows, is in the panels only.
+            let texts = [p.text, p.text_secondary, panel_secondary(&p)];
+            for (what, base, alpha, texts) in [
+                ("panel", panel_surface(&p), alpha, &texts[..]),
+                ("playback bar", panel_surface(&p), bar, &texts[..2]),
+                ("toolbar", p.page, alpha, &texts[..2]),
+            ] {
+                let fill = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha);
+                for photo in 0..=255 {
+                    let seen = egui::Rgba::from(fill)
+                        + egui::Rgba::from(Color32::from_gray(photo))
+                            * (1.0 - f32::from(alpha) / 255.0);
+                    for &text in texts {
+                        let (a, b) = (egui::Rgba::from(text).g() + 0.05, seen.g() + 0.05);
+                        let contrast = a.max(b) / a.min(b);
+                        assert!(
+                            contrast >= 4.5,
+                            "{what}, dark {dark}, over {photo}: {text:?} has {contrast}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The number in Settings is what a dark panel looks like over white, and both ends are what they say.
+    #[test]
+    fn a_panel_is_as_solid_as_its_number() {
+        for dark in [true, false] {
+            assert_eq!(opacity_to_alpha(100, dark), 255);
+            assert_eq!(opacity_to_alpha(0, dark), 0);
+            let alphas: Vec<u8> = (0..=100).map(|o| opacity_to_alpha(o, dark)).collect();
+            assert!(alphas.is_sorted());
+        }
+        // 50% of gray 51 over white, mixed the ordinary way: (51 + 255) / 2.
+        let alpha = f32::from(opacity_to_alpha(50, true)) / 255.0;
+        let surface = egui::Rgba::from(panel_surface_of(true)).r();
+        let seen = egui::ecolor::gamma_u8_from_linear_f32(surface * alpha + 1.0 - alpha);
+        assert!((152..=154).contains(&seen), "{seen}");
     }
 
     #[test]

@@ -355,6 +355,8 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
     let mut renderer =
         egui_wgpu::Renderer::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, None, 1, false);
 
+    // The picture is of the end of every fade, or the panels come out paler than they are.
+    ctx.style_mut(|s| s.animation_time = 0.0);
     let mut frame = sample_frame(dark, tab, welcome);
     // The date going by (task #274) in the info line's place: `PB_SHOT_DATE="2019-08-04 14:05"`
     // (empty for a photo without a date), written as `PB_SHOT_DATE_STYLE` says: system (the
@@ -453,7 +455,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         song_words: None,
         door: None,
         dark,
-        panel_alpha: 242,
+        panel_alpha: shot_alpha(dark),
         top_inset: frame.top_inset,
         tree_fade: 1.0,
         inspector_fade: 1.0,
@@ -589,7 +591,11 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
 
     // Composite premultiplied-over a diagonal gray gradient, in linear light (the
     // pipeline: sRGB-decode → blend → sRGB-encode). Opaque output → premultiplied ==
-    // straight, which is what tiny_skia's Pixmap wants.
+    // straight, which is what tiny_skia's Pixmap wants. `PB_SHOT_BACKDROP=255` puts them over
+    // plain white instead, the worst case for the dark theme (0 is the light theme's).
+    let backdrop: Option<u8> = std::env::var("PB_SHOT_BACKDROP")
+        .ok()
+        .and_then(|v| v.parse().ok());
     let mut px = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         for x in 0..w {
@@ -601,7 +607,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
                 data[si + 3] as f32 / 255.0,
             );
             let t = (x as f32 / w as f32 + y as f32 / h as f32) * 0.5;
-            let bg = srgb_to_lin((60.0 + t * 90.0) as u8);
+            let bg = srgb_to_lin(backdrop.unwrap_or((60.0 + t * 90.0) as u8));
             let out = |p: f32| lin_to_srgb(p + bg * (1.0 - pa));
             let di = ((y * w + x) * 4) as usize;
             px[di] = out(pr);
@@ -641,6 +647,15 @@ fn lin_to_srgb(x: f32) -> u8 {
     (s * 255.0).round() as u8
 }
 
+/// The panels as solid as they are by default, or by `PB_SHOT_OPACITY` (in percent).
+fn shot_alpha(dark: bool) -> u8 {
+    let asked = std::env::var("PB_SHOT_OPACITY")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let default = blaze_app_core::settings::Settings::default().panel_opacity;
+    panels_ui::opacity_to_alpha(asked.unwrap_or(default), dark)
+}
+
 /// Representative panel data so every panel + row kind shows.
 fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
     // Welcome preview: the empty-state buttons alone (no photo, no other panels).
@@ -671,7 +686,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             song_words: None,
             door: None,
             dark,
-            panel_alpha: 242,
+            panel_alpha: shot_alpha(dark),
             top_inset: 0.0,
             tree_fade: 1.0,
             inspector_fade: 1.0,
@@ -936,7 +951,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 shortcut: "P".into(),
             }),
             dark,
-            panel_alpha: 242,
+            panel_alpha: shot_alpha(dark),
             top_inset: 0.0,
             tree_fade: 1.0,
             inspector_fade: 1.0,
@@ -1004,8 +1019,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         song_words: None,
         door: None,
         dark,
-        panel_alpha: 242, // ≈95% — the shot previews the panels near-opaque
-        top_inset: 0.0,   // Linux overrides this in `run()` (menu bar reserves the top strip)
+        panel_alpha: shot_alpha(dark),
+        top_inset: 0.0, // Linux overrides this in `run()` (menu bar reserves the top strip)
         tree_fade: 1.0,
         inspector_fade: 1.0,
         pane_width: 280.0,

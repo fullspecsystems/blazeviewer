@@ -51,8 +51,8 @@ const EDGE_PAD: f32 = 8.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ToolbarState {
     pub dark: bool,
-    /// Surface alpha (0–255), from the shared *Info panel opacity* slider so the toolbar and the
-    /// info panels stay in visual lockstep (translucency experiment, #61).
+    /// Surface alpha (0–255), from the shared *Panel opacity* slider so the toolbar and the
+    /// panels stay in visual lockstep (#61).
     pub alpha: u8,
     /// `(idx+1, count)` of the *displayed* photo, or `None` before the first present.
     pub counter: Option<(usize, usize)>,
@@ -312,7 +312,7 @@ pub fn toolbar(
     nav_held: &mut Option<Action>,
     actions: &mut Vec<PanelAction>,
 ) {
-    let p = Palette::new(st.dark);
+    let p = crate::panels_ui::panel_palette(st.dark);
     let base = p.page;
     let bg = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), st.alpha);
     let plan = plan(ctx.screen_rect().width());

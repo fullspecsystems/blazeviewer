@@ -152,7 +152,7 @@ struct SettingsDraft {
     model_color: [u8; 3],     // 3D models the file leaves uncoloured (task #153)
     model_cut_color: [u8; 3], // an OpenSCAD design's cut faces (task #171)
     model_spin_rpm: f32,      // `P`'s turntable, turns per minute
-    info_opacity: u8,         // 0..100
+    panel_opacity: u8,        // 50..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
     esc_fullscreen: settings::EscFullscreen,
     copy_photo: settings::CopyPhoto,
@@ -261,7 +261,7 @@ impl SettingsDraft {
             model_color: s.model_color,
             model_cut_color: s.model_cut_color,
             model_spin_rpm: s.model_spin_rpm,
-            info_opacity: s.info_opacity,
+            panel_opacity: s.panel_opacity,
             startup_mode: match s.startup_mode {
                 settings::StartupMode::Fullscreen => 0,
                 settings::StartupMode::Windowed => 1,
@@ -350,7 +350,7 @@ impl SettingsDraft {
         s.model_color = self.model_color;
         s.model_cut_color = self.model_cut_color;
         s.model_spin_rpm = settings::clamp_spin_rpm(self.model_spin_rpm);
-        s.info_opacity = self.info_opacity;
+        s.panel_opacity = self.panel_opacity;
         s.startup_mode = match self.startup_mode {
             0 => settings::StartupMode::Fullscreen,
             1 => settings::StartupMode::Windowed,
@@ -3978,10 +3978,10 @@ fn display_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             ui,
             p,
             None,
-            "Info panel opacity",
-            Some("How solid the info and EXIF panels look over an image"),
+            "Panel opacity",
+            Some("How solid the panels and the toolbar look over an image"),
             |ui| {
-                pbui::slider(ui, &mut d.info_opacity, 0..=100, "%");
+                pbui::slider(ui, &mut d.panel_opacity, 50..=100, "%");
             },
         );
         pbui::card_row(

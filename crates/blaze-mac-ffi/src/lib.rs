@@ -3796,7 +3796,6 @@ impl AppCoreHandle {
             letterbox_light_r: s.letterbox_light[0],
             letterbox_light_g: s.letterbox_light[1],
             letterbox_light_b: s.letterbox_light[2],
-            info_opacity: s.info_opacity,
             panel_opacity: s.panel_opacity,
             model_color_r: s.model_color[0],
             model_color_g: s.model_color[1],
@@ -5214,7 +5213,6 @@ fn fold_settings_form(
         form.letterbox_light_g,
         form.letterbox_light_b,
     ];
-    s.info_opacity = form.info_opacity;
     s.panel_opacity = form.panel_opacity;
     s.model_color = [form.model_color_r, form.model_color_g, form.model_color_b];
     s.model_cut_color = [
@@ -6767,7 +6765,6 @@ mod ffi {
         letterbox_light_r: u8,
         letterbox_light_g: u8,
         letterbox_light_b: u8,
-        info_opacity: u8,
         panel_opacity: u8,
         // The 3D model look (task #153): uncoloured models' colour, and `P`'s spin speed in
         // turns per minute (MODEL_SPIN_RPM_MIN..=MAX, in quarter steps).

@@ -81,6 +81,10 @@ with any pre-release suffix carried only by the tag.
 
 - Settings > Video is called Settings > Playback now, since it's for music as well. The font, size and colors
   of subtitles are under Subtitle Appearance there.
+- **Details, Help, Folders and the other panels are easier to read over a bright photo** (Windows, Linux). They let
+  much less of it through, the toolbar and the info line too, and the small gray text in the dark theme is lighter.
+  The setting is called Settings > Appearance > Panel opacity now, as on the Mac, and starts at 92% instead of 75%. If
+  you had picked a value of your own, it's kept, but goes no lower than 50%.
 
 ### Fixed
 

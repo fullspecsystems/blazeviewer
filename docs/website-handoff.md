@@ -6,6 +6,15 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Panels that can be read over a white photo (Windows, Linux)**
+
+- **Info panel opacity** in Settings ▸ Appearance is called **Panel opacity** now, as on the Mac. It goes from 50% to 100% and
+  starts at **92%** instead of 75%. It counts for the panels, the info line and the toolbar.
+- The same number looks more solid than before in the dark theme, and the small gray text there is lighter.
+- A value somebody chose is kept (at least 50%). One that was still at a former default, 60% or 75%, becomes 92%.
+- Guides: Settings ▸ Appearance names the setting and its 75% for Windows and Linux. With this, both platforms have the same
+  sentence. Pictures of Windows and Linux that show a panel over a photo look a little different, so take them with the next round.
+
 **Unreleased · Rowan · Pictures inside an SVG (all platforms)**
 
 - An SVG with a photo or a logo embedded in it shows them now, also when zoomed and exported. Before, they were left out.

@@ -999,7 +999,6 @@ struct SettingsDraft: Equatable {
     var infoShowCodec = true
     var letterbox: Color = .black
     var letterboxLight: Color = .white
-    var infoOpacity: Double = 75
     var panelOpacity: Double = 92
     var modelColor: Color = Color(red: 200 / 255, green: 204 / 255, blue: 210 / 255)
     var modelCutColor: Color = Color(red: 157 / 255, green: 203 / 255, blue: 81 / 255)
@@ -1058,7 +1057,6 @@ struct SettingsDraft: Equatable {
             green: Double(form.letterbox_light_g) / 255.0,
             blue: Double(form.letterbox_light_b) / 255.0
         )
-        infoOpacity = Double(form.info_opacity)
         panelOpacity = Double(form.panel_opacity)
         modelColor = Color(
             red: Double(form.model_color_r) / 255.0,
@@ -1139,7 +1137,6 @@ struct SettingsDraft: Equatable {
             letterbox_light_r: UInt8((rgbLight.redComponent * 255).rounded().clamped(0, 255)),
             letterbox_light_g: UInt8((rgbLight.greenComponent * 255).rounded().clamped(0, 255)),
             letterbox_light_b: UInt8((rgbLight.blueComponent * 255).rounded().clamped(0, 255)),
-            info_opacity: UInt8(infoOpacity.rounded()),
             panel_opacity: UInt8(panelOpacity.rounded()),
             model_color_r: UInt8((rgbModel.redComponent * 255).rounded().clamped(0, 255)),
             model_color_g: UInt8((rgbModel.greenComponent * 255).rounded().clamped(0, 255)),

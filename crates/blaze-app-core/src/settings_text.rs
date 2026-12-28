@@ -22,12 +22,28 @@ pub(crate) fn read(text: &str) -> Option<Read> {
     let table: Table = toml::from_str(text).ok()?;
     let mut unusable = Vec::new();
     let fits = |t: Table| t.try_into::<Settings>().is_ok();
-    let table = usable(table, "", &fits, &mut unusable);
+    let mut table = usable(table, "", &fits, &mut unusable);
+    take_info_opacity(&mut table, cfg!(target_os = "macos"));
     Some(Read {
         settings: table.clone().try_into().ok()?,
         table,
         unusable,
     })
+}
+
+/// Up to 0.10 the panels on Windows and Linux went by `info_opacity`. A value somebody chose moves to
+/// `panel_opacity`, unless they've set that one since. The two former defaults (60 and 75) don't: they
+/// were too see-through to read (#325), and a saved file holds them whether anybody chose them or not.
+/// The old key goes with the next save, so this happens once. On the Mac nothing went by it.
+fn take_info_opacity(table: &mut Table, mac: bool) {
+    let Some(old) = table.remove("info_opacity").and_then(|v| v.as_integer()) else {
+        return;
+    };
+    let default = i64::from(Settings::default().panel_opacity);
+    let now = table.get("panel_opacity").and_then(Value::as_integer);
+    if !mac && !matches!(old, 60 | 75) && now.is_none_or(|now| now == default) {
+        table.insert("panel_opacity".into(), Value::Integer(old.clamp(50, 100)));
+    }
 }
 
 /// [`read`] for a damaged file: skip the lines that aren't TOML by themselves. Settings are one
@@ -215,6 +231,33 @@ folder = "/Rejects"
         let short = "[[quick_sort]]\nfolder = \"/Rejects\"\n";
         let slots = read(short).unwrap().settings.quick_sort;
         assert_eq!(slots[0].folder, Some(PathBuf::from("/Rejects")));
+    }
+
+    /// Windows and Linux: what was chosen as "Info panel opacity" (#325).
+    #[test]
+    fn a_chosen_panel_opacity_comes_along_and_the_old_defaults_dont() {
+        let after = |text: &str, mac| {
+            let mut table: Table = toml::from_str(text).unwrap();
+            take_info_opacity(&mut table, mac);
+            assert!(!table.contains_key("info_opacity"), "{text}");
+            table.get("panel_opacity").and_then(Value::as_integer)
+        };
+        let both = |old: &str, new: &str| format!("info_opacity = {old}\npanel_opacity = {new}");
+        assert_eq!(after("info_opacity = 88", false), Some(88));
+        assert_eq!(after(&both("88", "92"), false), Some(88)); // a file has every setting
+        assert_eq!(after("info_opacity = 20", false), Some(50)); // as low as it goes now
+        assert_eq!(after("info_opacity = 900", false), Some(100));
+        for former_default in ["60", "75"] {
+            assert_eq!(after(&both(former_default, "92"), false), Some(92));
+        }
+        assert_eq!(after(&both("88", "70"), false), Some(70), "chosen since");
+        assert_eq!(
+            after(&both("88", "92"), true),
+            Some(92),
+            "the Mac has its own"
+        );
+        assert_eq!(after("info_opacity = \"x\"", false), None);
+        assert_eq!(after("fullscreen = true", false), None);
     }
 
     #[test]
