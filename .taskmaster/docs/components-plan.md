@@ -16,6 +16,10 @@ and Parakeet (356 and 574 MB, #305).
   highlighting for text files, for example, should be small enough to be built in. Measure it when it comes.
 - **Ours, or a file we have pinned.** No third-party plugins, no interface for them, and no list that anyone but us could change (§4a).
 
+**A slim edition** is only an idea (the owner, 2026-12-28): "if I have a blaze light or something, I could drop the exotic codec support and features like this
+one so I can get it into a 2 megabyte download or whatever". "This one" is the P-touch labels, just under 1 MB in the program. They stay in for now, and are among
+the first to go in such an edition. So a feature that few people need sits behind one module and its own crate, where it can be left out.
+
 ## 2. What one is
 
 A name, a version, a size, where it comes from, its licence, and its files with their sizes and SHA-256, for each platform. All of that is **compiled
