@@ -117,6 +117,9 @@ pub struct AppCoreHandle {
     keymap_dirty: bool,
     /// The transient editor note ("Moved ⌘C from Copy Image") — pulled after a capture.
     keymap_note: String,
+    /// The name each held key was pressed with, for the shortcuts (task #343): the key monitor asks
+    /// `key_pressed` and `key_released`, and a key's repeats and release keep that name.
+    pressed_keys: blaze_app_core::PressedKeys,
     /// Flattened Help-panel rows `(is_header, text, shortcut)` (task #54, mac-first):
     /// snapshotted by `help_refresh` on a `PanelsChanged` marker, then read by the
     /// indexed `help_row_*` accessors — the keymap-editor pull pattern, avoiding a
@@ -310,6 +313,24 @@ impl VideoBytes {
     }
 }
 
+/// The one character a key prints, as the key rule wants it: nothing for a dead key (an empty
+/// string from the host) or for more than one character.
+fn one_char(printed: &str) -> Option<char> {
+    let mut chars = printed.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+/// The key a press counts as for the shortcuts (task #343), for the Shortcuts editor, which
+/// holds nothing: what it records is what works. See `AppCoreHandle::key_pressed`.
+fn shortcut_key_name(position: &str, printed: &str, command: bool) -> String {
+    match BlazeKey::from_name(position) {
+        Some(at) => blaze_app_core::shortcut_key(at, one_char(printed), command)
+            .as_str()
+            .to_string(),
+        None => position.to_string(),
+    }
+}
+
 impl AppCoreHandle {
     /// Construct the real engine (decode pool, user settings + keymap, HUD compositor) at
     /// the given drawable size (`width`×`height` in physical pixels, `scale` = backing
@@ -356,6 +377,7 @@ impl AppCoreHandle {
             album_choices: Vec::new(),
             password_error: String::new(),
             keymap_draft: None,
+            pressed_keys: blaze_app_core::PressedKeys::default(),
             keymap_dirty: false,
             keymap_note: String::new(),
             help_snapshot: Vec::new(),
@@ -4441,6 +4463,35 @@ impl AppCoreHandle {
         }
     }
 
+    /// Which key a press counts as for the shortcuts (task #343, `blaze_app_core::shortcut_key`),
+    /// noted until the key is let go. `position` is the key's place as the host's table names it,
+    /// `printed` what the key prints without Shift (empty for a dead key), `command` whether ⌘ or
+    /// ⌃ is held. The host hands the answer to `key_down` and uses it for its own questions.
+    /// A name the keymap doesn't know comes back as it is.
+    fn key_pressed(
+        &mut self,
+        position: &str,
+        printed: &str,
+        command: bool,
+        is_repeat: bool,
+    ) -> String {
+        let Some(at) = BlazeKey::from_name(position) else {
+            return position.to_string();
+        };
+        self.pressed_keys
+            .press(at, one_char(printed), command, is_repeat)
+            .as_str()
+            .to_string()
+    }
+
+    /// The key at `position` was let go: the name it was pressed with, for `key_up`.
+    fn key_released(&mut self, position: &str) -> String {
+        match BlazeKey::from_name(position) {
+            Some(at) => self.pressed_keys.release(at).as_str().to_string(),
+            None => position.to_string(),
+        }
+    }
+
     /// A physical key was released.
     fn key_up(&mut self, key: &str) {
         self.core.now = Instant::now();
@@ -4501,6 +4552,8 @@ impl AppCoreHandle {
     /// The window lost key focus — the core clears held keys (the focus-loss release net).
     fn focus_lost(&mut self) {
         self.core.now = Instant::now();
+        // The releases of what's held now go to whoever has the keyboard next.
+        self.pressed_keys.clear();
         self.core.handle(CoreEvent::FocusLost);
     }
 
@@ -7156,6 +7209,15 @@ mod ffi {
             is_repeat: bool,
         );
         fn key_up(&mut self, key: &str);
+        // Which key a press counts as for the shortcuts (task #343), and what it was when it's let go.
+        fn key_pressed(
+            &mut self,
+            position: &str,
+            printed: &str,
+            command: bool,
+            is_repeat: bool,
+        ) -> String;
+        fn key_released(&mut self, position: &str) -> String;
         // Does the core own this chord? The host consumes the event if so — see the impl:
         // it is how a bound ⌘ chord acts without AppKit beeping at the unmatched equivalent.
         fn key_is_bound(&self, key: &str, ctrl: bool, shift: bool, alt: bool, logo: bool) -> bool;
@@ -7265,6 +7327,8 @@ mod ffi {
         fn set_playback_speed(&mut self, speed: f32);
         fn playback_speeds() -> Vec<f32>;
         fn playback_speed_label(speed: f32) -> String;
+        // The key a press counts as for the shortcuts (task #343), without a core: the Shortcuts editor.
+        fn shortcut_key_name(position: &str, printed: &str, command: bool) -> String;
         fn video_controls_session_id(&self) -> u64;
         fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
@@ -8093,6 +8157,66 @@ mod tests {
         // Bare P is bound (and consumed); an unknown key name never claims anything.
         assert!(h.key_is_bound("P", false, false, false, false));
         assert!(!h.key_is_bound("NotAKey", false, false, false, true));
+    }
+
+    /// On a French keyboard the key printed Q is where US has A (task #343). With ⌘ it's Q, so that ⌘Q
+    /// reaches the menu and quits. Before, it was ⌘A and selected every photo.
+    #[test]
+    fn with_command_a_key_counts_as_the_letter_on_it() {
+        let mut h = test_handle(1920, 1080, 2.0);
+        assert_eq!(h.key_pressed("A", "q", true, false), "Q");
+        assert!(
+            !h.key_is_bound("Q", false, false, false, true),
+            "⌘Q is the menu's"
+        );
+        assert!(
+            h.key_is_bound("A", false, false, false, true),
+            "and ⌘A is the keymap's"
+        );
+        assert_eq!(h.key_released("A"), "Q");
+        // Without ⌘ or ⌃ the key keeps its place, so that Z and X stay side by side.
+        assert_eq!(h.key_pressed("A", "q", false, false), "A");
+        assert_eq!(h.key_released("A"), "A");
+        // The digits keep their place whatever they print, and a dead key prints nothing.
+        assert_eq!(h.key_pressed("6", "§", true, false), "6");
+        assert_eq!(h.key_pressed("[", "", true, false), "[");
+        // The French comma is right of N, where US has M. The answer is in the keymap's own
+        // spelling, which `key_down` reads like the host's.
+        assert_eq!(h.key_pressed("M", ",", true, false), ",");
+        assert!(
+            h.key_is_bound(",", true, false, false, false),
+            "⌃, is Settings"
+        );
+        assert!(h.key_is_bound("Comma", true, false, false, false));
+        // A key the host's table has and the keymap hasn't is passed back as it came.
+        assert_eq!(h.key_pressed("NotAKey", "x", true, false), "NotAKey");
+        assert_eq!(h.key_released("NotAKey"), "NotAKey");
+    }
+
+    /// ⌘ is let go before the key: its repeats and its release keep the name it was pressed with.
+    /// And when the window loses the keyboard, the releases go elsewhere, so nothing is kept.
+    #[test]
+    fn a_held_key_keeps_its_name_until_it_is_let_go_or_the_focus_is_lost() {
+        let mut h = test_handle(1920, 1080, 2.0);
+        assert_eq!(h.key_pressed("A", "q", true, false), "Q");
+        assert_eq!(h.key_pressed("A", "q", false, true), "Q");
+        assert_eq!(h.key_released("A"), "Q");
+        assert_eq!(h.key_pressed("A", "q", true, false), "Q");
+        h.focus_lost();
+        assert_eq!(h.key_pressed("A", "q", false, true), "A");
+        assert_eq!(h.key_released("A"), "A");
+    }
+
+    /// The Shortcuts editor asks the same rule without holding anything, so what it records is
+    /// what works.
+    #[test]
+    fn the_shortcuts_editor_names_a_key_by_the_same_rule() {
+        assert_eq!(shortcut_key_name("A", "q", true), "Q");
+        assert_eq!(shortcut_key_name("A", "q", false), "A");
+        assert_eq!(shortcut_key_name("W", "z", true), "Z");
+        assert_eq!(shortcut_key_name("Slash", "=", true), "=");
+        assert_eq!(shortcut_key_name("Down", "", true), "Down");
+        assert_eq!(shortcut_key_name("NotAKey", "x", true), "NotAKey");
     }
 
     /// Someone has put Delete Selected on ⌘E, and types a size into Export.

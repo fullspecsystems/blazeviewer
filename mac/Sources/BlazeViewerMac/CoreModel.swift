@@ -701,10 +701,10 @@ final class CoreModel {
         // falls through to the bare key — the contract's logo rule) but ALSO passed on to
         // AppKit, so the standard menu shortcuts (⌘Q, ⌘W, ⌘M, …) keep working.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard let self, let name = KeyMap.blazeKeyName(for: event.keyCode) else { return event }
+            guard let self, let position = KeyMap.blazeKeyName(for: event.keyCode) else { return event }
             // Escape tracing for the owner-reported "second Esc quits, first is ignored"
             // — shows exactly which gate (panel/alert/sheet) or state ate the press.
-            if name == "Escape" {
+            if position == "Escape" {
                 self.log(
                     "Esc \(event.type == .keyDown ? "dn" : "up") repeat=\(event.isARepeat) "
                         + "gate: panel=\(self.panelOpen) alert=\(self.alertUp) "
@@ -731,6 +731,16 @@ final class CoreModel {
                 return event
             }
             let f = event.modifierFlags
+            // Which key this counts as (task #343): its place, but with ⌘ or ⌃ held the letter printed on it, so that
+            // ⌘Q on a French keyboard is ⌘Q and not ⌘A. The core keeps the name until the key is let go, whatever
+            // happens to ⌘ meanwhile, and everything below goes by it.
+            let name: String
+            if event.type == .keyDown {
+                let (printed, command) = KeyPrint.printed(for: event)
+                name = self.core.key_pressed(position, printed, command, event.isARepeat).toString()
+            } else {
+                name = self.core.key_released(position).toString()
+            }
             // Full Keyboard Access in Export mode (task #89 Q9). With it on, Tab moves focus
             // into the panel (it hides panels otherwise). While a panel control has focus,
             // keys are the control's: Space toggles, arrows step, Tab moves on, Esc hands

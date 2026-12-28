@@ -13,8 +13,11 @@
 //!
 //! Without Command or Ctrl, every key keeps its position, as before.
 //!
-//! The shell passes the character the key prints without Shift (winit's `key_without_modifiers`,
-//! AppKit's `charactersIgnoringModifiers`), or `None` for a dead key or a key that prints nothing.
+//! The shell passes the character the key prints without Shift, or `None` for a dead key or a key
+//! that prints nothing. On Windows and Linux that's winit's `key_without_modifiers`. On the Mac the
+//! host reads the keyboard layout's own table (`KeyPrint.swift`), with Command held when it is:
+//! AppKit's `charactersIgnoringModifiers` keeps Shift, and a layout may print something else with
+//! Command, as "Dvorak - QWERTY ⌘" and the Russian one do. There both Command and Control count.
 //! On Windows, AltGr arrives as Ctrl and Alt together. Typing with it is the text field's business,
 //! decided by the shell before a key gets here.
 //!
@@ -28,7 +31,7 @@
 use crate::blaze_key::BlazeKey;
 
 /// The key a press counts as: `position` is where the key is, `printed` what it prints without
-/// Shift, and `command` whether Command (Mac) or Ctrl (Windows, Linux) is held.
+/// Shift, and `command` whether Command or Control (Mac) or Ctrl (Windows, Linux) is held.
 pub fn shortcut_key(position: BlazeKey, printed: Option<char>, command: bool) -> BlazeKey {
     if !command || !may_follow_its_print(position) {
         return position;
@@ -267,6 +270,59 @@ mod tests {
         (Slash, Some('!')),
     ];
 
+    /// French AZERTY as Apple has it, read off macOS's own layout (`com.apple.keylayout.French`, an
+    /// ANSI keyboard). It differs from the one of Windows: "-" is where US has "=", "=" where US has
+    /// "/", and the 6 and 8 keys print "§" and "!".
+    const APPLE_FRENCH: Layout = &[
+        (Backquote, Some('<')),
+        (Digit1, Some('&')),
+        (Digit2, Some('é')),
+        (Digit3, Some('"')),
+        (Digit4, Some('\'')),
+        (Digit5, Some('(')),
+        (Digit6, Some('§')),
+        (Digit7, Some('è')),
+        (Digit8, Some('!')),
+        (Digit9, Some('ç')),
+        (Digit0, Some('à')),
+        (Minus, Some(')')),
+        (Equal, Some('-')),
+        (KeyQ, Some('a')),
+        (KeyW, Some('z')),
+        (KeyE, Some('e')),
+        (KeyR, Some('r')),
+        (KeyT, Some('t')),
+        (KeyY, Some('y')),
+        (KeyU, Some('u')),
+        (KeyI, Some('i')),
+        (KeyO, Some('o')),
+        (KeyP, Some('p')),
+        (BracketLeft, None), // ^, a dead key
+        (BracketRight, Some('$')),
+        (Backslash, None), // `, a dead key
+        (KeyA, Some('q')),
+        (KeyS, Some('s')),
+        (KeyD, Some('d')),
+        (KeyF, Some('f')),
+        (KeyG, Some('g')),
+        (KeyH, Some('h')),
+        (KeyJ, Some('j')),
+        (KeyK, Some('k')),
+        (KeyL, Some('l')),
+        (Semicolon, Some('m')),
+        (Quote, Some('ù')),
+        (KeyZ, Some('w')),
+        (KeyX, Some('x')),
+        (KeyC, Some('c')),
+        (KeyV, Some('v')),
+        (KeyB, Some('b')),
+        (KeyN, Some('n')),
+        (KeyM, Some(',')),
+        (Comma, Some(';')),
+        (Period, Some(':')),
+        (Slash, Some('=')),
+    ];
+
     /// German QWERTZ.
     const GERMAN: Layout = &[
         (Backquote, None), // ^, a dead key
@@ -415,6 +471,50 @@ mod tests {
             assert_eq!(ctrl(FRENCH, p), p, "{p:?}");
         }
         assert_eq!(ctrl(FRENCH, Equal), Equal);
+    }
+
+    /// The Mac's French keyboard, where the report came from: Command+Q selected every photo.
+    #[test]
+    fn on_apples_french_keyboard_the_letter_counts_and_so_do_the_signs_it_prints() {
+        let cmd = |position| ctrl(APPLE_FRENCH, position);
+        assert_eq!(cmd(KeyA), KeyQ, "Command+Q quits");
+        assert_eq!(cmd(KeyQ), KeyA, "Command+A selects all");
+        assert_eq!(cmd(KeyW), KeyZ, "Command+Z undoes");
+        assert_eq!(cmd(KeyZ), KeyW, "Command+W closes");
+        assert_eq!(cmd(Semicolon), KeyM);
+        assert_eq!(cmd(KeyM), Comma, "Command+, is right of N");
+        assert_eq!(cmd(Comma), Semicolon);
+        assert_eq!(cmd(Slash), Equal, "= is where US has /");
+        assert_eq!(cmd(Equal), Minus, "and - where US has =");
+        // The key that prints ")" has no sign of its own to count as, so it keeps its place:
+        // two keys are Minus there.
+        assert_eq!(cmd(Minus), Minus);
+        // The digits need Shift and keep their place, and so does what prints an accent or a
+        // sign the keymap has no key for.
+        for stays in [
+            Digit1,
+            Digit6,
+            Digit8,
+            Digit0,
+            Backquote,
+            BracketLeft,
+            BracketRight,
+            Backslash,
+            Quote,
+            Period,
+        ] {
+            assert_eq!(cmd(stays), stays);
+        }
+        // Every other letter is where US has it.
+        for same in [
+            KeyE, KeyR, KeyT, KeyS, KeyD, KeyF, KeyX, KeyC, KeyV, KeyB, KeyN,
+        ] {
+            assert_eq!(cmd(same), same);
+        }
+        // Without Command nothing moves.
+        for &(position, printed) in APPLE_FRENCH {
+            assert_eq!(shortcut_key(position, printed, false), position);
+        }
     }
 
     #[test]

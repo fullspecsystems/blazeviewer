@@ -935,8 +935,8 @@ struct ShortcutsPane: View {
         guard let a = armed else { return event }
         // A key the Carbon table can't name can't form a persistable binding — swallow
         // it and stay armed for one the keymap can express (egui parity).
-        guard let name = KeyMap.blazeKeyName(for: event.keyCode) else { return nil }
-        if name == "Escape" {
+        guard let position = KeyMap.blazeKeyName(for: event.keyCode) else { return nil }
+        if position == "Escape" {
             disarm() // cancel, leave the binding unchanged
             return nil
         }
@@ -948,6 +948,9 @@ struct ShortcutsPane: View {
         }
         macsKey = false
         let f = event.modifierFlags
+        // What it records is what works: with ⌘ or ⌃, the key that the letter on it names (task #343).
+        let (printed, command) = KeyPrint.printed(for: event)
+        let name = KeyPrint.name(position, printing: printed, command: command)
         if model.keymapCapture(
             id: a.id, slot: a.slot, key: name,
             ctrl: f.contains(.control), shift: f.contains(.shift),
