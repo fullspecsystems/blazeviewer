@@ -11,8 +11,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Highlights
 
-**Blaze doesn't crash on the Mac anymore when you close its window** with
-Command-W or the red button, or when you open it for the first time.
+**Three crashes on the Mac are fixed:** when you closed the window with
+Command-W or the red button, when you opened Blaze for the first time, and
+when it started in full screen.
 
 **Music plays on when Blaze is hidden.** On the Mac, Play Folder stopped
 after the current song once nobody could see the window.
@@ -33,6 +34,7 @@ more than four times its size on tape.
 
 - Mac: Blaze quit unexpectedly when its window was closed with Command-W or the red button.
 - Mac: Blaze could quit unexpectedly the first time it was opened.
+- Mac: Blaze could quit unexpectedly every time it was opened, when it had last been used in full screen or was set to start in full screen.
 - Mac: Play Folder goes on, and a transcript gets finished, while Blaze is hidden, minimized or covered by another window.
 - Mac: when macOS lacks the language for a transcript, Blaze says so at once and offers to download it, instead of staying at "Listening…".
 - Going back to another language or audio track shows its transcript and subtitles again, not those of the last one.

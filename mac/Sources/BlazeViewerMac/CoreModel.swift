@@ -3604,7 +3604,10 @@ final class CoreModel {
                 guard let window else { return }
                 window.alphaValue = alpha
                 // Not if F was pressed meanwhile, or the canvas has moved to another window.
-                guard let self, self.startupFullscreenPending, window === self.hostWindow else { return }
+                guard let self, self.startupFullscreenPending, window === self.hostWindow else {
+                    self?.startupSettled = true
+                    return
+                }
                 self.setWindowMode(fullscreen: true)
                 self.beginLaunchFrameGuard(target: window.frame, window: window, expectFullscreen: true)
             }

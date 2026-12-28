@@ -230,6 +230,8 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
   `open -g`. 0.11.0 went out with a crash that showed in three of three starts after two minutes and in none right after the startup.
 - **Quit it every way there is, and look for crash reports:** Esc, Command-Q, Command-W and the red button, with and without Settings open.
   Command-W and the red button crashed 0.10.0 and 0.11.0 every time, and the window was gone as expected, so nobody noticed.
+- **Start it many times:** `scripts/mac-launch-check.sh "target/swift-host/release/Blaze Viewer.app"` with a new Mac's settings and into
+  full screen. 0.11.0 couldn't be opened anymore on some Macs once it had been quit in full screen.
 - **Hide it while it works:** Play Folder with three short songs, then Command-H. `PB_AUDIO_TRACE=1` shows whether the next one starts.
 - **A fresh Mac download needs a person's way of opening it.** `open` from `prlctl exec` is refused
   for a quarantined app, and Spotlight with injected keys works. On macOS 27 the question about the
