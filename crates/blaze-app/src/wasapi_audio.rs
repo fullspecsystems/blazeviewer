@@ -175,6 +175,15 @@ struct Shared {
     /// Tests: the first channel of everything handed to the endpoint, before the volume.
     #[cfg(test)]
     tap: std::sync::Mutex<Vec<f32>>,
+    /// Tests: the same, with the volume it was written at.
+    #[cfg(test)]
+    tap_out: std::sync::Mutex<Vec<f32>>,
+    /// Tests: the next output opened is in the device's own format, as PB_AUDIO_MIX_SINK makes it.
+    #[cfg(test)]
+    force_mix: AtomicBool,
+    /// Tests: the rate of the last output opened after a loss.
+    #[cfg(test)]
+    sink_rate: AtomicU64,
 }
 
 impl Shared {
@@ -294,6 +303,12 @@ impl WasapiAudio {
             recoveries: AtomicU64::new(0),
             #[cfg(test)]
             tap: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            tap_out: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            force_mix: AtomicBool::new(false),
+            #[cfg(test)]
+            sink_rate: AtomicU64::new(0),
         });
         let thread_shared = shared.clone();
         std::thread::Builder::new()
@@ -375,6 +390,17 @@ impl WasapiAudio {
         self.shared.active_mf.load(Ordering::Acquire)
     }
 
+    /// Tests: the output opened after the next loss is in the device's own format; the rate it has.
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn force_mix_sink(&self) {
+        self.shared.force_mix.store(true, Ordering::Release);
+    }
+
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn sink_rate(&self) -> u32 {
+        self.shared.sink_rate.load(Ordering::Acquire) as u32
+    }
+
     /// Tests: the next call to the device fails as if it had been unplugged.
     #[cfg(all(test, feature = "ffprobe"))]
     pub fn lose_device(&self) {
@@ -391,6 +417,12 @@ impl WasapiAudio {
     #[cfg(all(test, feature = "ffprobe"))]
     pub fn tapped(&self) -> Vec<f32> {
         self.shared.tap.lock().unwrap().clone()
+    }
+
+    /// Tests: what was handed to the endpoint so far, at the volume it was written with (first channel).
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn tapped_out(&self) -> Vec<f32> {
+        self.shared.tap_out.lock().unwrap().clone()
     }
 
     /// Tests: how many times the engine opened an output again and went on.
@@ -973,6 +1005,7 @@ unsafe fn drive(
 
         let mut engine = Engine {
             mix: decoder.mix(&sink, night_mode),
+            resampler: resampler_for(&sink, &decoder),
             paced: Paced::new(decoder.rate(), decoder.channels(), Duration::ZERO),
             places: Places::new(Duration::ZERO, 1.0),
             decoder,
@@ -1094,7 +1127,25 @@ unsafe fn drive(
                         engine.note_heard(&sink);
                         shared.set_state(ST_PAUSED);
                     }
-                    Ok(Cmd::SetGain(m)) => gain = m,
+                    Ok(Cmd::SetGain(m)) => {
+                        let changed = m != gain;
+                        gain = m;
+                        // Paused, the endpoint still holds about LEAD of sound written at the old volume, and it
+                        // would be heard first after Play: unmuted for a moment after muting (review, 2026-12-28).
+                        // So it's written again, from the place heard. Playing, the new volume follows within LEAD.
+                        if changed && !playing {
+                            engine.note_heard(&sink);
+                            let heard = engine.heard;
+                            let _ = sink.client.Reset();
+                            engine.reseek(heard)?;
+                            let refilled =
+                                injected_loss(shared).and_then(|()| engine.fill(&sink, gain));
+                            let Some(()) = lost(refilled, &mut lost_why)? else {
+                                continue 'run;
+                            };
+                            shared.set_position(heard);
+                        }
+                    }
                     Ok(Cmd::Seek(pos)) => {
                         // Wall time of the reseek — the term that stacks on the core's
                         // settle residual (PB_AV_SYNC) to make the felt A/V gap. The
@@ -1587,12 +1638,28 @@ unsafe fn reopen(
     *found = true;
     let rate = mix_rate(&device)?;
     let decoder = &ctx.engine.decoder;
+    #[cfg(test)]
+    let fresh = if run.shared.force_mix.load(Ordering::Acquire) {
+        Sink::build_mix(&device)?
+    } else {
+        Sink::build(
+            &device,
+            decoder.rate(),
+            decoder.channels(),
+            decoder.layout_mask(),
+        )?
+    };
+    #[cfg(not(test))]
     let fresh = Sink::build(
         &device,
         decoder.rate(),
         decoder.channels(),
         decoder.layout_mask(),
     )?;
+    #[cfg(test)]
+    run.shared
+        .sink_rate
+        .store(u64::from(fresh.fmt.sample_rate), Ordering::Release);
     let play = *ctx.want_play;
     match go_on(ctx.engine, &fresh, run, place, speed, *ctx.gain, play) {
         Ok(()) => {
@@ -1609,6 +1676,15 @@ unsafe fn reopen(
             Err(e)
         }
     }
+}
+
+/// A converter to the sink's rate, for a sink in the device's own format whose rate isn't the sound's. The direct sink
+/// takes any rate (Windows converts), and Media Foundation decodes to the sink's rate itself. Without it a 44.1 kHz song
+/// on a 48 kHz device played 9% too fast and too high (`PB_AUDIO_MIX_SINK=1` shows it; review, 2026-12-28).
+fn resampler_for(sink: &Sink, decoder: &AudioDecoder) -> Option<crate::stream_resample::Resampler> {
+    let (from, to) = (decoder.rate(), sink.fmt.sample_rate);
+    (!sink.direct && from != to && from > 0)
+        .then(|| crate::stream_resample::Resampler::new(from, to, usize::from(decoder.channels())))
 }
 
 /// Make the engine ready on `sink` from `place`, and start it if it's to play.
@@ -1634,6 +1710,7 @@ unsafe fn go_on(
         }
     }
     engine.mix = engine.decoder.mix(sink, engine.mix.night_mode());
+    engine.resampler = resampler_for(sink, &engine.decoder);
     // A seek asked for meanwhile moves the decoder: what Paced remembers ends where it had got to.
     if place != engine.heard {
         engine.reseek(place)?;
@@ -1732,6 +1809,8 @@ struct Engine {
     paced: Paced,
     /// The place and speed of each piece of listening since `base_position` (task #201).
     places: Places,
+    /// On a sink in the device's own format at another rate: the sound converted to it ([`resampler_for`]).
+    resampler: Option<crate::stream_resample::Resampler>,
     /// Interleaved frames after channel mapping, before gain, from `pending_pos`.
     pending: Vec<f32>,
     pending_pos: usize,
@@ -1798,7 +1877,10 @@ impl Engine {
                         // Compact and append (drop the consumed prefix).
                         self.pending.drain(..self.pending_pos);
                         self.pending_pos = 0;
-                        self.mix.append(&chunk, &mut self.pending);
+                        match &mut self.resampler {
+                            Some(r) => self.mix.append(&r.process(&chunk), &mut self.pending),
+                            None => self.mix.append(&chunk, &mut self.pending),
+                        }
                     }
                     Err(NoSound::Yet) => {
                         // A gap tick (no data yet) — bounded retry, else silence.
@@ -1808,8 +1890,17 @@ impl Engine {
                         }
                     }
                     Ok(_) => {
+                        // The converter's last few frames, before the end.
+                        if let Some(r) = &mut self.resampler {
+                            let tail = r.flush();
+                            if !tail.is_empty() {
+                                self.pending.drain(..self.pending_pos);
+                                self.pending_pos = 0;
+                                self.mix.append(&tail, &mut self.pending);
+                            }
+                        }
                         self.eos = true;
-                        break;
+                        continue;
                     }
                     Err(NoSound::Failed(e)) => {
                         if self.track {
@@ -1831,6 +1922,11 @@ impl Engine {
                 .lock()
                 .unwrap()
                 .extend(pending[..take].iter().step_by(channels));
+            #[cfg(test)]
+            self.shared.tap_out.lock().unwrap().extend(
+                (pending[..take].iter().step_by(channels))
+                    .map(|s| crate::video_audio::scaled_sample(*s, gain)),
+            );
             for frame in pending[..take].chunks_exact(channels) {
                 write_frame(sink, ptr, produced, frame, gain);
                 produced += 1;
@@ -1886,6 +1982,9 @@ impl Engine {
     /// What comes next is the sound at `pos`.
     fn count_from(&mut self, pos: Duration) {
         self.mix.reset();
+        if let Some(r) = &mut self.resampler {
+            r.reset();
+        }
         self.pending.clear();
         self.pending_pos = 0;
         self.base_position = pos;
@@ -1903,6 +2002,7 @@ impl Engine {
     /// normal case, not an edge.
     fn swap_decoder(&mut self, next: AudioDecoder, at: Duration, sink: &Sink) {
         self.mix = next.mix(sink, self.mix.night_mode());
+        self.resampler = resampler_for(sink, &next);
         self.paced.restart(next.rate(), next.channels(), at);
         self.decoder = next;
         self.pending.clear();
@@ -2388,6 +2488,87 @@ mod tests {
             faults.len(),
             &faults[..faults.len().min(12)]
         );
+    }
+
+    /// Paused, muted, played again: what the endpoint holds was written at the old volume, and about `LEAD` of it was
+    /// heard after the resume (review, 2026-12-28). A new volume while paused rewrites it at once, from the place heard.
+    /// Inaudible either way: from 0.001 to silence.
+    #[test]
+    fn a_new_volume_while_paused_rewrites_what_the_endpoint_holds() {
+        let a = WasapiAudio::open_track(&tone(30), SID, 0.001, Duration::ZERO).expect("a thread");
+        wait(&a, Duration::from_secs(5), |s, _| {
+            s != AudioClockState::Opening
+        });
+        if state(&a).0 != AudioClockState::Paused {
+            eprintln!("no output to play on: skipped");
+            return;
+        }
+        a.resume();
+        wait(&a, Duration::from_secs(5), |s, at| {
+            s == AudioClockState::Playing && at >= Duration::from_millis(500)
+        })
+        .expect("it plays");
+        a.pause();
+        wait(&a, Duration::from_secs(2), |s, _| {
+            s == AudioClockState::Paused
+        })
+        .expect("paused");
+        std::thread::sleep(Duration::from_millis(50));
+        let heard = state(&a).1;
+        let written = a.tapped_out().len();
+        a.set_gain(0.0);
+        std::thread::sleep(Duration::from_millis(200));
+        let out = a.tapped_out();
+        let rewritten = &out[written..];
+        let lead = (LEAD.as_secs_f64() * 44_100.0 * 0.9) as usize;
+        assert!(
+            rewritten.len() >= lead,
+            "{} frames written again while paused, not the {lead} the endpoint holds",
+            rewritten.len()
+        );
+        assert!(rewritten.iter().all(|s| *s == 0.0), "at the new volume");
+        assert_eq!(
+            state(&a).1,
+            heard,
+            "from the place heard, not after what was queued"
+        );
+    }
+
+    /// An output in the device's own format at another rate (the fallback, as PB_AUDIO_MIX_SINK forces it): a 440 Hz
+    /// tone at 44.1 kHz stays 440 Hz on a 48 kHz device, not 479, and its clock keeps time (review, 2026-12-28). Muted.
+    #[test]
+    fn a_song_on_the_mix_format_keeps_its_pitch_and_time() {
+        let Some(a) = playing(Duration::from_millis(400)) else {
+            return;
+        };
+        a.force_mix_sink();
+        a.lose_device();
+        wait(&a, RECOVER_FOR, |s, _| s == AudioClockState::Playing).expect("plays on");
+        std::thread::sleep(Duration::from_millis(300));
+        let rate = a.sink_rate();
+        if rate == 44_100 {
+            eprintln!("the device mixes at 44.1 kHz itself: nothing to convert, skipped");
+            return;
+        }
+        let (t0, p0) = (Instant::now(), state(&a).1);
+        let from = a.tapped().len();
+        std::thread::sleep(Duration::from_millis(1_000));
+        let (t1, p1) = (Instant::now(), state(&a).1);
+        let tap = a.tapped();
+        let piece = &tap[from..];
+        let ups: Vec<f64> = piece
+            .windows(2)
+            .enumerate()
+            .filter(|(_, p)| p[0] < 0.0 && p[1] >= 0.0)
+            .map(|(i, p)| i as f64 + f64::from(p[0] / (p[0] - p[1])))
+            .collect();
+        let pitch = (ups.len() - 1) as f64 * f64::from(rate) / (ups[ups.len() - 1] - ups[0]);
+        assert!(
+            (pitch - 440.0).abs() < 3.0,
+            "{pitch:.1} Hz on a {rate} Hz output"
+        );
+        let pace = (p1 - p0).as_secs_f64() / (t1 - t0).as_secs_f64();
+        assert!((pace - 1.0).abs() < 0.04, "the clock goes at {pace:.3}");
     }
 
     #[test]
