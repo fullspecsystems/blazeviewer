@@ -6,6 +6,19 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Zooming into the waveform (all platforms)**
+
+- **In:** the wheel over the waveform (up is closer), a pinch, a swipe up with two fingers, or the **-** and **+** that come with the
+  pointer. They're to the right of the waveform, and in a narrow window on it. From half of the recording down to 10 seconds.
+- **Zoomed in:** the line stays in the middle and the waveform glides by under it, with times below. A click goes to that moment. Dragging the
+  waveform, or sliding it with two fingers sideways, moves the moment that's played: the sound follows once it's let go. There's no separate
+  view that could be somewhere else than the sound.
+- **Out:** the same ways, or a double-tap with two fingers for all of it. The next file starts zoomed out.
+- **"Back to 42:10"** on the left, for 12 seconds after a jump of at least 5 seconds: on the waveform, on the playback bar, to a chapter or
+  from the transcript. Also zoomed out.
+- For the waveform and the colored one. The spectrogram can't be zoomed yet. The wheel anywhere else still does what Settings says.
+- No new keys. Guides: Audio. **Pictures of a song or a podcast:** one zoomed in would be nice, colored, with someone talking.
+
 **Unreleased · Rowan · Repaired downloads between two versions (all platforms)**
 
 - Whoever has downloaded an optional part (a speech model, the speech engine, the models that tell speakers apart) gets a repaired one

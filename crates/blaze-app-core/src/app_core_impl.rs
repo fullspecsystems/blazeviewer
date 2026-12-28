@@ -80,7 +80,9 @@ mod vector_detail;
 mod video;
 mod view;
 mod waveform;
+mod waveform_zoom;
 pub use waveform::WaveformFrame;
+pub use waveform_zoom::{WaveformStrip, WaveformView, WaveformZoom};
 
 #[cfg(test)]
 mod beside_tests;
@@ -440,6 +442,7 @@ impl AppCore {
             waveform: Default::default(),
             chapter_art: Default::default(),
             waveform_drawn: None,
+            waveform_zoom: Default::default(),
             module_beginning: Default::default(),
             vector_detail: Default::default(),
             scad_watch: Default::default(),
@@ -1034,6 +1037,7 @@ impl AppCore {
                 }
                 self.last_cursor = Some(p);
                 self.waveform_drag();
+                self.waveform_hover();
                 self.pdf_text_pointer_moved(x, y);
                 self.update_tree_hover();
                 self.refresh_cursor();
@@ -1041,18 +1045,29 @@ impl AppCore {
             }
             // Trackpad pinch (macOS): magnify about the cursor (+ spread in / − pinch out).
             CoreEvent::Pinch { delta } => {
-                self.zoom_about_cursor(1.0 + delta * PINCH_GAIN);
+                let factor = 1.0 + delta * PINCH_GAIN;
+                if !self.waveform_pinch(factor) {
+                    self.zoom_about_cursor(factor);
+                }
             }
             // Trackpad twist: roll a 3D model (a photo has nothing to roll).
             CoreEvent::Twist { degrees } => {
                 self.live_model_roll(degrees.to_radians());
             }
             // Trackpad double-tap ("smart magnify"): toggle 100%, sharing the `0` / menu path.
-            CoreEvent::DoubleTap => self.dispatch_action(Action::ToggleOriginal),
+            CoreEvent::DoubleTap => {
+                if !self.waveform_double_tap() {
+                    self.dispatch_action(Action::ToggleOriginal);
+                }
+            }
             // A touch pan ended in a flick — glide on, decaying (see `PanInertia`).
             CoreEvent::PanFling { vx, vy } => self.fling_pan(vx, vy),
             // A pinch was released mid-scale — keep zooming, decaying (see `ZoomInertia`).
-            CoreEvent::ZoomFling { v_log } => self.fling_zoom(v_log),
+            CoreEvent::ZoomFling { v_log } => {
+                if !self.waveform_takes_gestures() {
+                    self.fling_zoom(v_log);
+                }
+            }
             // The per-tick core loop (hold-to-blaze / slideshow / prefetch / animation), stamping
             // `now` from the event. Emits `SetWake` with the core's next deadline.
             CoreEvent::Tick(now) => {
@@ -1507,6 +1522,10 @@ impl AppCore {
     /// carries which it is.
     pub fn scroll(&mut self, delta: contract::ScrollDelta) {
         use contract::ScrollDelta;
+        // Over a recording's waveform it's for that (task #326), whatever the setting says about photos.
+        if self.waveform_scroll(&delta) {
+            return;
+        }
         // A mouse wheel over a ready 3D model zooms it (task #153), whatever the setting below
         // says and with or without Ctrl: every 3D app zooms on the wheel, and that setting is a
         // choice about photos. Sideways scrolling still turns the model. A pixel-precise swipe

@@ -1682,3 +1682,22 @@ The first slice of Play Folder is Ember's. Moving on by hand still stops the mus
 Giz measured 1.4% of a core for a paused module on the M5, where a paused podcast takes 0.4%. A paused song was looked at as often as one
 that plays, for every half point of its waveform: 13 times a second for a tune of 100 s, 4 times for an hour. Once the player says that it
 has paused, it's once a second now (`ActiveAudio::rests`), only to notice an output that goes away. To be measured again on the M5.
+
+### Rowan · 2026-12-27 · Zooming into the waveform (#326)
+
+- **JD:** "the ability to expand/zoom into the waveform", with the wheel and translucent - and + on hover, around the current position. A mockup
+  first (private). Dragging moves the place that's played: a view of its own "is way out of scope for blaze. This is about getting a good, quick
+  view of your files, not editing them". A pinch zooms, and two fingers sideways slide it.
+- **Finer data:** `waveform/closer.rs` has a value for every hundredth of a second (1.4 MB for an hour, 6 ms more to make it, next to 230 ms for
+  the samples), and `Spectrogram::tones` how high each 23 ms sound, for the colors (0.3 MB). In parts that are shared, since what's made so far
+  is copied twenty times a second. A bar always begins at a multiple of its length, or it would flicker when the view moves.
+- **The view** is `waveform/zoom.rs`: from half of the recording to 10 seconds, or 2 s of one that's 4 s long. In seconds, without a shell.
+- **The core's half** is `app_core_impl/waveform_zoom.rs`. `waveform_strip()` is what's drawn: three views wide, so it lasts. `waveform_view(now)`
+  says where it is, how fast it goes, and what's around it. `waveform_picture()` paints it (`waveform/paint.rs`, 1.5 ms), the same in every shell.
+- **Mac:** `WaveformStrip.swift` puts the picture into layers, and Core Animation slides them for 12 seconds at a time. It's only told again when it's
+  off by half a point. In the virtual Mac, Blaze took 2.2% of a core zoomed in and 1.9% zoomed out, and WindowServer 12% and 3%. To be measured on
+  JD's MacBook.
+- **Windows and Linux:** textures in the overlay, no wider than 2,048 pixels, or egui panics. The overlay is drawn again for every half pixel, at
+  most 60 times a second. **Owed (Ember):** what that costs, a pinch and a swipe on a precision touchpad, and a look.
+- `--egui-shot` with `PB_SHOT_WAVEFORM=plain` or `colored` makes a picture of it.
+- **Not yet:** the spectrogram, which needs finer data of its own.

@@ -3470,9 +3470,56 @@ impl AppCoreHandle {
         self.core.audio_track_ended_early(session);
     }
 
-    /// Where its chapters begin, from 0 to 1.
+    /// Where chapters begin on the strip, in points from its left edge.
     fn waveform_marks(&self) -> Vec<f32> {
-        self.core.waveform_marks()
+        self.core.waveform_strip().marks.clone()
+    }
+
+    /// The times below it, zoomed in, and where their middles are.
+    fn waveform_times(&self) -> Vec<String> {
+        let times = self.core.waveform_strip().times.iter();
+        times.map(|t| t.1.clone()).collect()
+    }
+
+    fn waveform_time_places(&self) -> Vec<f32> {
+        let times = self.core.waveform_strip().times.iter();
+        times.map(|t| t.0).collect()
+    }
+
+    /// In points.
+    fn waveform_width(&self) -> f32 {
+        self.core.waveform_strip().width
+    }
+
+    /// Where the strip and the line are right now, and the buttons around it.
+    fn waveform_view(&self) -> ffi::WaveformViewFfi {
+        let view = self.core.waveform_view(Instant::now());
+        ffi::WaveformViewFfi {
+            strip: view.strip,
+            has_line: view.line.is_some(),
+            line: view.line.unwrap_or(0.0),
+            speed: view.speed,
+            zoomed: view.zoomed,
+            buttons: view.buttons,
+            closer: view.closer,
+            beside: view.beside,
+        }
+    }
+
+    /// "Back to 42:10", or nothing.
+    fn waveform_back(&self) -> String {
+        let view = self.core.waveform_view(Instant::now());
+        view.back.unwrap_or_default()
+    }
+
+    fn waveform_go_back(&mut self) {
+        self.core.now = Instant::now();
+        self.core.waveform_go_back();
+    }
+
+    fn waveform_zoom(&mut self, closer: bool) {
+        self.core.now = Instant::now();
+        self.core.waveform_zoom_by_button(closer);
     }
 
     /// Where the waveform of the song on screen goes (task #179).
@@ -3494,17 +3541,25 @@ impl AppCoreHandle {
         title.map_or_else(Vec::new, |(place, title)| vec![place, title.into()])
     }
 
-    fn waveform_columns(&self) -> Vec<f32> {
-        self.core.waveform_columns().concat()
-    }
-
-    /// Red, green and blue of each.
-    fn waveform_colors(&self, dark: bool) -> Vec<u8> {
-        self.core.waveform_colors(dark).concat()
+    /// The strip on `rows` pixels, one wide for each column: red, green, blue and alpha from the top left. For the part
+    /// that's played or for what's to come. The plain waveform is in this `color` (0xRRGGBB), its peaks and its loudness
+    /// this strong.
+    fn waveform_picture(
+        &self,
+        rows: usize,
+        played: bool,
+        color: u32,
+        peaks: f32,
+        levels: f32,
+        dark: bool,
+    ) -> Vec<u8> {
+        let [_, red, green, blue] = color.to_be_bytes();
+        let ink = ([red, green, blue], [peaks, levels]);
+        self.core.waveform_picture(rows, played, ink, dark)
     }
 
     fn waveform_key(&self) -> u64 {
-        self.core.waveform_key()
+        self.core.waveform_strip().key
     }
 
     fn spectrogram_key(&self) -> u64 {
@@ -6929,6 +6984,20 @@ mod ffi {
         colored: bool,
     }
 
+    // Where the waveform's strip is, and what's around it (task #326). In points from the waveform's left edge.
+    #[swift_bridge(swift_repr = "struct")]
+    pub struct WaveformViewFfi {
+        strip: f32,
+        has_line: bool,
+        line: f32,
+        // The strip goes to the left by so much in a second.
+        speed: f32,
+        zoomed: bool,
+        buttons: bool,
+        closer: bool,
+        beside: bool,
+    }
+
     #[swift_bridge(swift_repr = "struct")]
     struct MenuStateFfi {
         scale: u8,
@@ -7521,14 +7590,28 @@ mod ffi {
         fn song_card_height(&self) -> f32;
         fn song_card_bottom(&self) -> f32;
         fn waveform_frame(&self) -> WaveformFrameFfi;
+        // The strip: what's drawn once and then only moved. In points from its left edge.
         fn waveform_marks(&self) -> Vec<f32>;
+        fn waveform_times(&self) -> Vec<String>;
+        fn waveform_time_places(&self) -> Vec<f32>;
+        fn waveform_width(&self) -> f32;
+        fn waveform_view(&self) -> WaveformViewFfi;
+        fn waveform_back(&self) -> String;
+        fn waveform_go_back(&mut self);
+        fn waveform_zoom(&mut self, closer: bool);
         // "3 of 9" and the title of the chapter or track that's playing, or nothing.
         fn playing_title(&self) -> Vec<String>;
-        // For each pixel the height of its peak and of its loudness, from 0 to 1, or -1 where the song
-        // hasn't been read yet. The key is another number whenever they're others.
-        fn waveform_columns(&self) -> Vec<f32>;
+        // Another number whenever the strip is another one. 0 for none.
         fn waveform_key(&self) -> u64;
-        fn waveform_colors(&self, dark: bool) -> Vec<u8>;
+        fn waveform_picture(
+            &self,
+            rows: usize,
+            played: bool,
+            color: u32,
+            peaks: f32,
+            levels: f32,
+            dark: bool,
+        ) -> Vec<u8>;
         // Another number whenever the picture is another one, and 0 for a waveform.
         fn spectrogram_key(&self) -> u64;
         // Red, green, blue and alpha, `spectrogram_rows` of them from the top.

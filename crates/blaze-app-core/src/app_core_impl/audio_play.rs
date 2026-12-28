@@ -91,6 +91,17 @@ impl ActiveAudio {
         heard.place + since.mul_f32(heard.speed)
     }
 
+    /// How many seconds of it go by in a second. 0 while it stands still or its knob is dragged.
+    pub(super) fn pace(&self) -> f32 {
+        let valid = |h: &Heard| self.knob.is_none() && h.generation == self.session.generation();
+        let heard = self.heard.filter(valid).map_or(0.0, |h| h.speed);
+        if self.session.is_playing() && !self.rests {
+            heard
+        } else {
+            0.0
+        }
+    }
+
     /// Whether it should be moving, but isn't as far as is known. The player will say so any moment.
     fn is_starting(&self) -> bool {
         let stands = self.heard.is_none_or(|h| h.speed == 0.0);
@@ -248,8 +259,10 @@ impl AppCore {
             return self.start_audio_at(item, to);
         }
         if let Some(a) = self.audio_play.as_mut() {
+            let place = a.session.position();
             a.knob = None;
             a.session.seek(to, now);
+            self.left_place(place, to);
         }
         self.flush_audio();
         self.arm_video_line_flash();
@@ -687,10 +700,14 @@ impl AppCore {
             .audio_play
             .as_mut()
             .expect("audio_here said there is one");
-        let to = d.mul_f32(frac.clamp(0.0, 1.0));
+        let to = d.mul_f64(f64::from(frac.clamp(0.0, 1.0)));
+        let place = a.session.position();
         a.knob = moving.then_some(to);
-        if !moving {
+        if moving {
+            self.hold_place(place);
+        } else {
             a.session.seek(to, now);
+            self.left_place(place, to);
             self.flush_audio();
         }
         self.update_video_progress();
@@ -702,7 +719,9 @@ impl AppCore {
         let now = self.audio_now().unwrap_or_default();
         let knob = self.audio_play.as_mut().and_then(|a| a.knob.take());
         if let (Some(to), Some(a)) = (knob, self.audio_play.as_mut()) {
+            let place = a.session.position();
             a.session.seek(to, now);
+            self.left_place(place, to);
             self.flush_audio();
             self.update_video_progress();
         }
@@ -1226,7 +1245,6 @@ pub(super) mod tests {
         });
         core.exif_cache.insert(0, details);
         assert_eq!(core.video_chapters().len(), 3);
-        assert_eq!(core.waveform_marks(), [0.3, 0.6]);
         assert!(core.session_chapters().is_none(), "there's no bar yet");
         let start = |fx: &[contract::CoreEffect]| {
             fx.iter().find_map(|e| match e {

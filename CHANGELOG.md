@@ -17,6 +17,10 @@ with any pre-release suffix carried only by the tag.
   recording. Click it to go somewhere else. If you'd rather
   see the song's frequencies, choose Colored waveform or Spectrogram under Show audio as in Settings > Playback.
   Colors go from red for low tones to violet for high ones. With None, there's only the cover.
+- **Zoom into the waveform.** Turn the mouse wheel over it, pinch, or use the - and + beside it, until you see single
+  words and the pauses between them. It glides along while it plays. Drag it, or slide it with two fingers, to move
+  to another moment, or click one.
+- After a jump to somewhere else in a recording, "Back to 42:10" is there for a few seconds, in case it was a slip.
 - Audiobooks, podcasts and albums in a single file have their chapters in the bar and the Playback menu.
   The title of the one that's playing is under the waveform.
   That includes cue sheets and Ogg files made of several songs. Podcast chapters that come with a picture

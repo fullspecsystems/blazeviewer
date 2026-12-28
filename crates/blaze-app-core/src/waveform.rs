@@ -19,13 +19,18 @@ use blaze_source::ItemSource;
 use crate::song_file::SongFile;
 use crate::spectrogram::Spectrogram;
 
+pub mod closer;
+pub mod paint;
+pub mod zoom;
+use closer::Closer;
+
 /// Enough for a bar per pixel in a wide window.
 const BINS: usize = 4096;
 /// Frames in a bin to begin with.
 const FINEST: u64 = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Bin {
+pub(crate) struct Bin {
     peak: f32,
     /// Of the squares of all its samples.
     sum: f64,
@@ -54,6 +59,8 @@ pub struct Waveform {
     bins: Vec<Bin>,
     per_bin: u64,
     frames: u64,
+    /// For whoever zooms in.
+    closer: Option<Closer>,
 }
 
 impl Waveform {
@@ -63,7 +70,23 @@ impl Waveform {
             bins: Vec::with_capacity(BINS),
             per_bin: FINEST,
             frames: 0,
+            closer: None,
         }
+    }
+
+    /// Fine enough to zoom in, at `rate` frames in a second.
+    pub fn in_detail(mut self, rate: u32) -> Waveform {
+        self.closer = Some(Closer::new(self.channels, rate));
+        self
+    }
+
+    pub fn closer(&self) -> Option<&Closer> {
+        self.closer.as_ref()
+    }
+
+    /// The loudest moment of what there is.
+    pub fn highest(&self) -> f32 {
+        self.bins.iter().map(|b| b.peak).fold(0.0, f32::max)
     }
 
     /// How much of the song is in it.
@@ -82,11 +105,17 @@ impl Waveform {
                 }
                 self.bins.push(Bin::default());
             }
-            let room = usize::try_from(self.per_bin - used).unwrap_or(usize::MAX);
+            let room = self.per_bin - used;
+            let room = self.closer.as_ref().map_or(room, |c| room.min(c.room()));
+            let room = usize::try_from(room).unwrap_or(usize::MAX);
             let frames = room.min(samples.len() / self.channels);
             let (now, later) = samples.split_at(frames * self.channels);
+            let new = measure(now);
             if let Some(bin) = self.bins.last_mut() {
-                *bin = bin.and(measure(now));
+                *bin = bin.and(new);
+            }
+            if let Some(closer) = &mut self.closer {
+                closer.add(new, frames as u64);
             }
             self.frames += frames as u64;
             samples = later;
@@ -364,7 +393,7 @@ fn read(file: SongFile<'_>, local: bool, shared: &Shared, longest: Duration, spe
     song.arm_cancel(shared.stop.clone());
     let length = song.facts().and_then(|f| f.duration).unwrap_or_default();
     let mut wave = Wave {
-        form: Waveform::new(song.channels()),
+        form: Waveform::new(song.channels()).in_detail(song.rate()),
         total: (length.as_secs_f64() * f64::from(song.rate())) as u64,
         rate: song.rate(),
         length: None,
@@ -453,12 +482,17 @@ pub(crate) fn is_local(path: &Path) -> bool {
 /// How high each bar's peak and its loudness are drawn, from 0 to 1, or -1 where the song hasn't been
 /// read yet. A short click in a quiet recording has to be seen as well as a drum in loud music.
 pub fn heights(bars: &[Option<Bar>]) -> Vec<[f32; 2]> {
+    let highest = bars.iter().flatten().map(|b| b.peak).fold(0.0, f32::max);
+    heights_in(bars, highest)
+}
+
+/// The same for a part of a song whose loudest moment is as loud as `highest`.
+pub fn heights_in(bars: &[Option<Bar>], highest: f32) -> Vec<[f32; 2]> {
     /// A quiet song uses the height, too, but near silence still looks like it.
     const MOST: f32 = 8.0;
     /// Halfway between straight, which leaves all but the loudest flat, and decibels, which make a
     /// solid block of it.
     const BEND: f32 = 0.55;
-    let highest = bars.iter().flatten().map(|b| b.peak).fold(0.0, f32::max);
     let gain = (1.0 / highest).min(MOST);
     let height = |of: f32| (of * gain).min(1.0).powf(BEND);
     let one = |b: &Option<Bar>| b.map_or([-1.0; 2], |b| [height(b.peak), height(b.level)]);
@@ -844,7 +878,7 @@ pub(crate) mod tests {
     fn an_hour_takes() {
         let second = stereo(44_100, |f| (f % 100) as f32 / 100.0);
         let start = std::time::Instant::now();
-        let mut w = Waveform::new(2);
+        let mut w = Waveform::new(2).in_detail(44_100);
         for _ in 0..3600 {
             for part in second.chunks(2 * 1152) {
                 w.add(part);
@@ -854,6 +888,15 @@ pub(crate) mod tests {
         let start = std::time::Instant::now();
         std::hint::black_box(w.bars(640, w.frames()));
         println!("bars: {:?}", start.elapsed());
+        for across in [3600.0, 60.0] {
+            let start = std::time::Instant::now();
+            let per_bar = across * 44_100.0 / 1280.0;
+            std::hint::black_box(w.closer().unwrap().bars(0, 1280, per_bar));
+            println!("{across} s close: {:?}", start.elapsed());
+        }
+        let start = std::time::Instant::now();
+        std::hint::black_box(w.clone());
+        println!("a copy: {:?}", start.elapsed());
     }
 
     #[test]

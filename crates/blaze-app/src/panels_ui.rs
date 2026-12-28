@@ -152,6 +152,10 @@ pub enum PanelAction {
         paragraph: usize,
         offset: usize,
     },
+    /// Closer to the waveform, or further away (task #326).
+    WaveformZoom(bool),
+    /// Back to where it was before a jump.
+    WaveformBack,
     /// Keep the heard sentence in view, or stop (someone scrolled away).
     TranscriptFollow(bool),
     /// What's looked for in the transcript changed.
@@ -640,28 +644,7 @@ impl PanelFrame {
             selected_count: Count::snapshot(core),
             door: core.door_card(),
             notes: module_notes::NotesPanel::of(core),
-            waveform: core.waveform_frame().map(|f| WaveformPanel {
-                width: f.width,
-                height: f.height,
-                bottom: f.bottom,
-                title: core.playing_title().map(|(n, title)| (n, title.into())),
-                title_bottom: f.title_bottom,
-                over_cover: f.over_cover,
-                columns: core.waveform_columns(),
-                colors: if f.colored {
-                    core.waveform_colors(core.hud_dark)
-                } else {
-                    Vec::new()
-                },
-                marks: core.waveform_marks(),
-                spectrogram: spectrogram(core),
-                // In half points, so it isn't drawn again for less.
-                played: core.audio_bar().and_then(|b| {
-                    let length = b.length.filter(|l| !l.is_zero())?;
-                    let x = b.position.div_duration_f32(length).min(1.0) * f.width;
-                    Some((x * 2.0).round() / 2.0)
-                }),
-            }),
+            waveform: WaveformPanel::of(core),
             song_words: core.song_words().filter(|w| !w.lines.is_empty()),
             song: core.song_card().map(|card| {
                 let (height, bottom) = core.song_card_room();
@@ -803,7 +786,8 @@ pub fn build(
         song_card(ctx, &p, alpha, content, song);
     }
     if let Some(wave) = &frame.waveform {
-        waveform(ctx, &p, alpha, content, wave);
+        waveform::waveform(ctx, &p, alpha, content, wave);
+        waveform::waveform_tools(ctx, &p, content, wave, actions);
     }
     if let Some(words) = &frame.song_words {
         song_words(ctx, &p, content, words);
@@ -1326,6 +1310,7 @@ mod module_notes;
 mod playback;
 mod selection;
 pub mod transcript;
+mod waveform;
 pub use date_pill::DatePill;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use playback::picker_popup;
@@ -1334,6 +1319,7 @@ use playback::PlaybackLayout;
 use playback::CONTROL_HEIGHT;
 pub use playback::{MoviePicker, PickerKind};
 pub use selection::Count;
+pub use waveform::WaveformPanel;
 
 fn paint_chapters(
     ui: &egui::Ui,
@@ -2389,58 +2375,6 @@ pub fn bar_session(core: &AppCore) -> u64 {
     }
 }
 
-/// Where a song's waveform goes and how high each bar is (task #179), from the core.
-#[derive(Clone, PartialEq)]
-pub struct WaveformPanel {
-    /// In points: the size, and how far its bottom is above the window's. It's centred.
-    pub width: f32,
-    pub height: f32,
-    pub bottom: f32,
-    /// "3 of 9" and the title of the chapter or track that's playing, and how far below it is.
-    pub title: Option<(String, String)>,
-    pub title_bottom: f32,
-    /// The cover reaches under it, so it sits on a panel to be seen.
-    pub over_cover: bool,
-    /// For each pixel how high its peak and its loudness are, from 0 to 1, or -1 where the song hasn't
-    /// been read yet (a thin line).
-    pub columns: Vec<[f32; 2]>,
-    /// Drawn instead of those, if that's what the person chose.
-    pub spectrogram: Option<Spectrogram>,
-    /// Where chapters begin, from 0 to 1.
-    pub marks: Vec<f32>,
-    /// How far it has been played, in points from the left, while a session is open.
-    pub played: Option<f32>,
-    /// Colored by pitch (task #301): colors spread evenly over its width, to be blended in between.
-    /// Empty for the plain waveform.
-    pub colors: Vec<[u8; 3]>,
-}
-
-/// The picture, under a number that says whether it's still the same one.
-#[derive(Clone)]
-pub struct Spectrogram(u64, std::sync::Arc<egui::ColorImage>);
-
-impl PartialEq for Spectrogram {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-/// The overlay asks for every frame, so the last picture is kept.
-fn spectrogram(core: &AppCore) -> Option<Spectrogram> {
-    thread_local! {
-        static LAST: std::cell::RefCell<Option<Spectrogram>> = const { std::cell::RefCell::new(None) };
-    }
-    let (key, draw) = core.spectrogram()?;
-    LAST.with_borrow_mut(|last| {
-        if last.as_ref().is_none_or(|s| s.0 != key) {
-            let p = draw();
-            let image = egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba);
-            *last = Some(Spectrogram(key, image.into()));
-        }
-        last.clone()
-    })
-}
-
 /// A song without a cover (task #179): what the core says about it, and its room.
 #[derive(Clone, PartialEq)]
 pub struct SongPanel {
@@ -2448,191 +2382,6 @@ pub struct SongPanel {
     /// The cover's room in points: its height, and how far it is above the window's bottom.
     pub height: f32,
     pub bottom: f32,
-}
-
-/// Its columns as one shape, on whole pixels: anything smoother would blur a click that's one pixel wide.
-/// `colors` are the peaks' and the loudness's at a distance from the left, in points.
-/// The color at `along` (0 to 1) of colors spread evenly over a waveform's width, blended between the
-/// two nearest.
-fn pitch_color(colors: &[[u8; 3]], along: f32) -> [u8; 3] {
-    let last = colors.len().saturating_sub(1);
-    let at = along.clamp(0.0, 1.0) * last as f32;
-    let (i, f) = (at.floor() as usize, at.fract());
-    let (a, b) = (colors[i.min(last)], colors[(i + 1).min(last)]);
-    std::array::from_fn(|k| {
-        (f32::from(a[k]) + (f32::from(b[k]) - f32::from(a[k])) * f).round() as u8
-    })
-}
-
-fn waveform_mesh(
-    columns: &[[f32; 2]],
-    rect: egui::Rect,
-    pixels: f32,
-    colors: impl Fn(f32) -> [Color32; 2],
-) -> egui::Shape {
-    let mut mesh = egui::Mesh::default();
-    mesh.reserve_vertices(columns.len() * 8);
-    mesh.reserve_triangles(columns.len() * 4);
-    let left = (rect.left() * pixels).round() / pixels;
-    let step = rect.width() / columns.len().max(1) as f32;
-    for (i, column) in columns.iter().enumerate() {
-        let x = i as f32 * step;
-        for (height, color) in column.iter().zip(colors(x)) {
-            // A pixel at least, so silence is a line.
-            let half = (height * rect.height() / 2.0).max(0.5 / pixels);
-            let y = rect.center().y;
-            let place = egui::Rect::from_min_max(
-                egui::pos2(left + x, y - half),
-                egui::pos2(left + x + step, y + half),
-            );
-            mesh.add_colored_rect(place, color);
-        }
-    }
-    egui::Shape::mesh(mesh)
-}
-
-/// A song's waveform (task #179), between its cover and the info line; the same drawing as
-/// the Mac's `WaveformView`: a column for every pixel, its peak behind its loudness.
-fn waveform(
-    ctx: &egui::Context,
-    p: &Palette,
-    base_alpha: u8,
-    content: egui::Rect,
-    w: &WaveformPanel,
-) {
-    const PAD: egui::Vec2 = egui::vec2(18.0, 14.0);
-    /// How far the line for the current place stands out, above and below.
-    const REACH: f32 = 8.0;
-    if w.columns.is_empty() || w.width <= 0.0 || w.height <= 0.0 {
-        return;
-    }
-    // The title is below it, in the same panel.
-    let below = w.title.as_ref().map_or(0.0, |_| w.bottom - w.title_bottom);
-    let size = egui::vec2(w.width, w.height + below);
-    let min = egui::pos2(
-        content.center().x - w.width / 2.0,
-        content.bottom() - w.bottom - w.height,
-    );
-    let texture = w.spectrogram.as_ref().map(|s| {
-        // Read, load and insert each on their own, as in `art_texture`.
-        let id = egui::Id::new("blaze_spectrogram");
-        let old = ctx.data(|d| d.get_temp::<(u64, egui::TextureHandle)>(id));
-        let (_, handle) = old.filter(|(key, _)| *key == s.0).unwrap_or_else(|| {
-            let linear = egui::TextureOptions::LINEAR;
-            let new = (
-                s.0,
-                ctx.load_texture("blaze_spectrogram", s.1.clone(), linear),
-            );
-            ctx.data_mut(|d| d.insert_temp(id, new.clone()));
-            new
-        });
-        handle.id()
-    });
-    let paint = |ui: &egui::Ui, whole: egui::Rect| {
-        let rect = whole.with_max_y(whole.bottom() - below);
-        if let Some((place, title)) = &w.title {
-            const GAP: f32 = 8.0;
-            let small = FontId::new(12.0, FontFamily::Proportional);
-            let place = galley(ui, place, small, p.text_secondary, rect.width());
-            let room = rect.width() - place.size().x - GAP;
-            let bold = FontId::new(14.0, FontFamily::Name(blaze_ui::SEMIBOLD.into()));
-            let title = galley(ui, title, bold, p.text, room);
-            let x = rect.center().x - (place.size().x + GAP + title.size().x) / 2.0;
-            let y = whole.bottom() - 9.0;
-            for (x, line) in [(x, &place), (x + place.size().x + GAP, &title)] {
-                let at = egui::pos2(x, y - line.size().y / 2.0);
-                ui.painter().galley(at, line.clone(), p.text);
-            }
-        }
-        let shade = |a: f32| {
-            let c = p.text;
-            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8)
-        };
-        let fill = |x: f32, width: f32, h: f32, color: Color32| {
-            let y = rect.center().y - h / 2.0;
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(egui::pos2(rect.left() + x, y), egui::vec2(width, h)),
-                width / 2.0,
-                color,
-            );
-        };
-        let played = w.played.unwrap_or(0.0);
-        if let Some(texture) = texture {
-            let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            ui.painter().image(texture, rect, whole, Color32::WHITE);
-        }
-        let columns = texture.is_none().then_some(&w.columns[..]);
-        if let Some(columns) = columns {
-            let width = rect.width().max(1.0);
-            let colors = |x: f32| {
-                if !w.colors.is_empty() {
-                    // Colored by pitch, as on the Mac: the loudness at full strength and the peak
-                    // at 45%, and what has been played at 38% of that.
-                    let c = pitch_color(&w.colors, x / width);
-                    let strength = if x < played { 0.38 } else { 1.0 };
-                    let at = |a: f32| {
-                        Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (a * 255.0) as u8)
-                    };
-                    return [at(0.45 * strength), at(strength)];
-                }
-                if x < played {
-                    [p.accent.gamma_multiply(0.45), p.accent]
-                } else {
-                    [shade(0.3), shade(0.55)]
-                }
-            };
-            ui.painter().add(waveform_mesh(
-                columns,
-                rect,
-                ui.ctx().pixels_per_point(),
-                colors,
-            ));
-        }
-        // A line through it where each chapter begins, standing out a little.
-        for &mark in &w.marks {
-            fill(
-                mark * rect.width() - 0.5,
-                1.0,
-                rect.height() + REACH,
-                shade(0.35),
-            );
-        }
-        // The current place, standing out further.
-        if let Some(x) = w.played {
-            fill(x - 1.0, 2.0, rect.height() + 2.0 * REACH, p.text);
-        }
-    };
-    if w.over_cover {
-        let offset = (min - PAD) - ctx.screen_rect().left_top();
-        let bottom = if below > 0.0 { 8.0 } else { PAD.y };
-        sdf_window(
-            ctx,
-            p,
-            base_alpha,
-            "blaze_waveform",
-            (Align2::LEFT_TOP, offset, size.y + PAD.y + bottom),
-            PANEL_RADIUS,
-            egui::Margin {
-                bottom,
-                ..egui::Margin::symmetric(PAD.x, PAD.y)
-            },
-            1.0,
-            false,
-            |ui| {
-                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                paint(ui, rect);
-            },
-        );
-    } else {
-        egui::Area::new(egui::Id::new("blaze_waveform"))
-            .order(egui::Order::Background)
-            .fixed_pos(min)
-            .interactable(false)
-            .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                paint(ui, rect);
-            });
-    }
 }
 
 /// What a recording says (task #305), in the room the core keeps for it between the cover and the waveform;
@@ -6396,34 +6145,12 @@ mod tests {
 
     /// A song's card and waveform are part of the picture: a click goes to the canvas, which seeks.
     #[test]
-    fn a_pitch_color_is_blended_between_its_neighbours() {
-        let colors = [[0, 0, 0], [200, 100, 50], [100, 100, 100]];
-        assert_eq!(pitch_color(&colors, 0.0), [0, 0, 0]);
-        assert_eq!(pitch_color(&colors, 0.25), [100, 50, 25]);
-        assert_eq!(pitch_color(&colors, 0.5), [200, 100, 50]);
-        assert_eq!(pitch_color(&colors, 1.0), [100, 100, 100]);
-        assert_eq!(pitch_color(&colors, 1.5), [100, 100, 100], "past the end");
-    }
-
-    #[test]
     fn clicks_go_through_a_songs_card_and_waveform() {
         let ctx = egui::Context::default();
         blaze_ui::install_fonts(&ctx);
         let p = Palette::new(true);
         let content = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
-        let wave = WaveformPanel {
-            width: 640.0,
-            height: 64.0,
-            bottom: 200.0,
-            title: Some(("3 of 9".into(), "A title that's long ".repeat(9))),
-            title_bottom: 168.0,
-            over_cover: true,
-            columns: vec![[0.5, 0.3]; 1280],
-            spectrogram: None,
-            marks: vec![],
-            played: None,
-            colors: vec![],
-        };
+        let wave = waveform::tests::panel(Default::default());
         let song = SongPanel {
             card: blaze_decode::SongCard {
                 format: "MP3".into(),
@@ -6441,7 +6168,7 @@ mod tests {
                 ..Default::default()
             };
             let _ = ctx.run(input, |ctx| {
-                waveform(ctx, &p, 230, content, &wave);
+                waveform::waveform(ctx, &p, 230, content, &wave);
                 song_card(ctx, &p, 230, content, &song);
             });
         }

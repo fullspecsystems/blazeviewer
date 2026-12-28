@@ -1,28 +1,8 @@
-// The waveform of the song on screen (task #179), between its cover and the info line. The core says
-// how high it is in every pixel and where all of it goes. Its peaks are behind its loudness, and a
-// thin line is what hasn't been read yet.
+// The waveform of the song on screen (task #179), between its cover and the info line, and the buttons that zoom into it
+// (task #326). The core says where all of it goes. `WaveformStrip.swift` draws the waveform itself.
 
-import BlazeMacFfi
-import BlazeSong
+import AppKit
 import SwiftUI
-
-/// The outlines of the peaks and of the loudness, a column for every pixel.
-struct WaveformColumns: Equatable {
-    let key: UInt64
-    let peaks: [Float]
-    let levels: [Float]
-
-    init() { (key, peaks, levels) = (0, [], []) }
-
-    init(key: UInt64, _ said: RustVec<Float>) {
-        let all = UnsafeBufferPointer(start: said.as_ptr(), count: Int(said.len()))
-        self.key = key
-        peaks = stride(from: 0, to: all.count, by: 2).map { all[$0] }
-        levels = stride(from: 1, to: all.count, by: 2).map { all[$0] }
-    }
-
-    static func == (a: Self, b: Self) -> Bool { a.key == b.key }
-}
 
 /// The chapter or track that's playing.
 struct PlayingTitle: Equatable {
@@ -36,58 +16,31 @@ struct PlayingTitle: Equatable {
     }
 }
 
-/// How high the song sounds, as colors from left to right.
-struct WaveformColors: Equatable {
-    let key: UInt64
-    let dark: Gradient
-    let light: Gradient
-
-    init(key: UInt64, _ colors: (Bool) -> RustVec<UInt8>) {
-        let gradient = { (said: RustVec<UInt8>) in
-            let all = Array(said)
-            return Gradient(
-                colors: stride(from: 0, to: all.count - 2, by: 3).map {
-                    Color(
-                        .sRGB, red: Double(all[$0]) / 255, green: Double(all[$0 + 1]) / 255,
-                        blue: Double(all[$0 + 2]) / 255)
-                })
-        }
-        (self.key, dark, light) = (key, gradient(colors(true)), gradient(colors(false)))
-    }
-
-    static func == (a: Self, b: Self) -> Bool { a.key == b.key }
-}
-
 struct Waveform: Equatable {
-    var columns: WaveformColumns
-    var colors: WaveformColors?
-    /// Instead of those, if that's what the person chose.
+    /// Another number whenever the strip is another one.
+    var key: UInt64
+    var colored: Bool
+    /// Instead of the strip, if that's what the person chose.
     var spectrogram: Spectrogram?
-    /// Where chapters begin, from 0 to 1.
-    var marks: [Float]
     var size: CGSize
     /// How far it is above the bottom of the window.
     var bottom: CGFloat
     var title: PlayingTitle?
     var titleBottom: CGFloat
     var overCover: Bool
+}
 
-    /// How far it has been played, in points. Halves, so it doesn't move for less.
-    func points(_ played: Double) -> CGFloat { (CGFloat(played) * size.width * 2).rounded() / 2 }
-
-    init(
-        columns: WaveformColumns, colors: WaveformColors?, spectrogram: Spectrogram?, marks: [Float], size: CGSize, bottom: CGFloat, title: PlayingTitle?, titleBottom: CGFloat, overCover: Bool
-    ) {
-        self.columns = columns
-        self.colors = colors
-        self.spectrogram = spectrogram
-        self.marks = marks
-        self.size = size
-        self.bottom = bottom
-        self.title = title
-        self.titleBottom = titleBottom
-        self.overCover = overCover
-    }
+/// What's around it: the buttons, and the way back after a jump.
+struct WaveformTools: Equatable {
+    /// They can be seen.
+    var buttons: Bool
+    var zoomed: Bool
+    /// There's more to see closer up.
+    var closer: Bool
+    /// They go beside the waveform. In a narrow window they're on it.
+    var beside: Bool
+    /// "Back to 42:10"
+    var back: String
 }
 
 /// Which frequencies are in the song. The core makes the picture, with a number that's another one
@@ -113,108 +66,29 @@ struct Spectrogram: Equatable {
     static func == (a: Self, b: Self) -> Bool { a.key == b.key }
 }
 
-/// The song's outline in one color, or in its own. Its thousands of corners are only drawn when the song or the place
-/// changes, not when it plays.
-private struct WaveformShape: View, Equatable {
-    @Environment(\.colorScheme) private var scheme
-    let columns: WaveformColumns
-    var colors: WaveformColors?
-    let size: CGSize
-    let color: Color
-    let faint: Double
-    let strong: Double
-
-    nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.columns == b.columns && a.colors == b.colors && a.size == b.size && a.color == b.color
-            && a.faint == b.faint && a.strong == b.strong
-    }
-
-    var body: some View {
-        Canvas { context, canvas in
-            let start = CGPoint(x: 0, y: canvas.height / 2)
-            let outline = { waveformOutline($0, at: start, size) }
-            var shading = GraphicsContext.Shading.color(color)
-            if let colors {
-                shading = .linearGradient(
-                    scheme == .dark ? colors.dark : colors.light, startPoint: start,
-                    endPoint: CGPoint(x: size.width, y: start.y))
-            }
-            for (columns, opacity) in [(columns.peaks, faint), (columns.levels, strong)] {
-                var layer = context
-                layer.opacity = opacity
-                layer.fill(outline(columns), with: shading)
-            }
-        }
-        .frame(width: size.width)
-    }
-}
-
-/// What's played and what isn't, and the line between them. The only part that looks at the place, which
-/// changes all the time.
-private struct WaveformProgress: View {
-    let waveform: Waveform
-    let model: CoreModel
-    let reach: CGFloat
-
-    var body: some View {
-        let (size, played) = (waveform.size, model.songPlayed.map(waveform.points))
-        ZStack(alignment: .leading) {
-            if waveform.spectrogram == nil {
-                let place = min(max(played ?? 0, 0), size.width)
-                let colored = waveform.colors != nil
-                // In color, what's to come is what someone looks at, and what's over steps back.
-                shape(.accentColor, 0.45, 1).frame(width: place, alignment: .leading).clipped()
-                    .opacity(colored ? 0.38 : 1)
-                shape(.primary, colored ? 0.45 : 0.3, colored ? 1 : 0.45)
-                    .frame(width: size.width - place, alignment: .trailing).clipped()
-                    .offset(x: place)
-            }
-            if let played {
-                Capsule().fill(.primary)
-                    .frame(width: 2, height: size.height + 2 * reach)
-                    .offset(x: played - 1)
-            }
-        }
-        .frame(width: size.width, alignment: .leading)
-    }
-
-    private func shape(_ color: Color, _ faint: Double, _ strong: Double) -> some View {
-        WaveformShape(
-            columns: waveform.columns, colors: waveform.colors, size: waveform.size, color: color, faint: faint,
-            strong: strong
-        )
-        .equatable()
-    }
-}
-
 struct WaveformView: View {
     let waveform: Waveform
     let model: CoreModel
     let panelOpacity: Double
 
     private let padding = CGSize(width: 18, height: 14)
-    /// How far the line for the current place stands out, above and below.
-    private let reach: CGFloat = 8
 
     var body: some View {
         let size = waveform.size
-        let picture = ZStack(alignment: .leading) {
+        let picture = ZStack(alignment: .top) {
             if let spectrogram = waveform.spectrogram {
                 Image(decorative: spectrogram.image, scale: 1)
                     .resizable()
                     .frame(width: size.width, height: size.height)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .padding(.top, WaveformStripView.reach)
             }
-            WaveformProgress(waveform: waveform, model: model, reach: reach)
-            ForEach(Array(waveform.marks.enumerated()), id: \.offset) { _, mark in
-                Rectangle().fill(.primary.opacity(0.35))
-                    .frame(width: 1, height: size.height + reach)
-                    .offset(x: CGFloat(mark) * size.width - 0.5)
-            }
+            WaveformStrip(waveform: waveform, model: model)
+                .frame(width: size.width, height: size.height + WaveformStripView.reach + WaveformStripView.below)
         }
-        // The line may be at either end.
-        .frame(width: size.width, height: size.height + 2 * reach)
-        .padding(.vertical, -reach)
+        // The line and the times stand out.
+        .padding(.top, -WaveformStripView.reach)
+        .padding(.bottom, -WaveformStripView.below)
         .accessibilityHidden(true)
         let bottom = waveform.title == nil ? waveform.bottom : waveform.titleBottom
         let whole = VStack(spacing: 0) {
@@ -250,5 +124,82 @@ struct WaveformView: View {
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The minus and the plus, and "Back to 42:10". They come with the pointer, and stay while it's zoomed in.
+struct WaveformToolsView: View {
+    let waveform: Waveform
+    let tools: WaveformTools
+    let model: CoreModel
+
+    private let gap: CGFloat = 14
+    private let high: CGFloat = 28
+
+    var body: some View {
+        let side: CGFloat = tools.beside ? 150 : 0
+        HStack(spacing: 0) {
+            ZStack {
+                if !tools.back.isEmpty {
+                    Button { model.goBackInWaveform() } label: {
+                        Label(tools.back, systemImage: "arrow.uturn.backward")
+                            .font(.callout)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .frame(height: high)
+                            .modifier(OverWaveform(shape: Capsule()))
+                    }
+                    .help("Go back to where you were")
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: tools.beside ? side - gap : nil, alignment: .trailing)
+            Spacer(minLength: 0)
+            ZStack {
+                if tools.buttons {
+                    HStack(spacing: 6) {
+                        round("minus", "Zoom out", tools.zoomed) { model.zoomWaveform(closer: false) }
+                        round("plus", "Zoom in", tools.closer) { model.zoomWaveform(closer: true) }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: tools.beside ? side - gap : nil, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, tools.beside ? 0 : 6)
+        .frame(width: waveform.size.width + 2 * side)
+        .padding(.bottom, waveform.bottom + (waveform.size.height - high) / 2)
+        .animation(.easeOut(duration: 0.15), value: tools)
+    }
+
+    private func round(_ symbol: String, _ name: String, _ works: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .opacity(works ? 1 : 0.35)
+                .frame(width: high, height: high)
+                .modifier(OverWaveform(shape: Circle()))
+        }
+        .disabled(!works)
+        .help(name)
+        .accessibilityLabel("\(name) on the waveform")
+    }
+}
+
+/// Translucent, and a little less so under the pointer.
+private struct OverWaveform<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(.primary)
+            .background(.regularMaterial.opacity(hovered ? 1 : 0.7), in: shape)
+            .overlay(shape.strokeBorder(.separator, lineWidth: 0.5))
+            .contentShape(shape)
+            .onHover { hovered = $0 }
     }
 }

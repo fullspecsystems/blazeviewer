@@ -128,7 +128,9 @@ impl AppCore {
             .is_some_and(|[x, y]| self.folder_tree_hit(x, y).is_some());
         let kind = if self.dragging {
             contract::CursorKind::Grabbing
-        } else if over_button || self.waveform_cursor() {
+        } else if let Some(over_waveform) = self.waveform_cursor() {
+            over_waveform
+        } else if over_button {
             contract::CursorKind::Pointer
         } else if self.cursor_hidden {
             contract::CursorKind::Hidden

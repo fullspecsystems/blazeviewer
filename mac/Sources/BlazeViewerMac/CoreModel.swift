@@ -256,12 +256,11 @@ final class CoreModel {
     /// These show them without going through SwiftUI.
     @ObservationIgnored weak var noteRows: NoteRowsView?
     @ObservationIgnored weak var levelBars: LevelBarsView?
-    /// How much of the song on screen has been played, from 0 to 1.
-    private(set) var songPlayed: Double?
     /// Under the cover of a song, once it has been read.
     private(set) var waveform: Waveform?
-    @ObservationIgnored private var waveformColumns = WaveformColumns()
-    @ObservationIgnored private var waveformColors: WaveformColors?
+    private(set) var waveformTools: WaveformTools?
+    /// It's told where it is without drawing anything else.
+    @ObservationIgnored weak var waveformStrip: WaveformStripView?
     @ObservationIgnored private var spectrogram: Spectrogram?
     private(set) var infoLineAlign = 2
 
@@ -3246,23 +3245,21 @@ final class CoreModel {
                 key: picture, pixels: Array(core.spectrogram_pixels()),
                 rows: Int(core.spectrogram_rows()))
         }
-        let waveKey = core.waveform_key()
-        if waveKey != waveformColumns.key {
-            waveformColumns = WaveformColumns(key: waveKey, core.waveform_columns())
-        }
-        if waveFrame.colored, waveKey != waveformColors?.key {
-            waveformColors = WaveformColors(key: waveKey) { core.waveform_colors($0) }
-        }
         let wave = waveFrame.valid ? Waveform(
-            columns: waveformColumns, colors: waveFrame.colored ? waveformColors : nil, spectrogram: spectrogram, marks: Array(core.waveform_marks()),
+            key: core.waveform_key(), colored: waveFrame.colored, spectrogram: spectrogram,
             size: CGSize(width: Double(waveFrame.width), height: Double(waveFrame.height)),
             bottom: CGFloat(waveFrame.bottom),
             title: PlayingTitle(core.playing_title().map { $0.as_str().toString() }),
             titleBottom: CGFloat(waveFrame.title_bottom), overCover: waveFrame.over_cover
         ) : nil
         if wave != waveform { waveform = wave }
-        let played = playedOfSong()
-        if played != songPlayed { songPlayed = played }
+        let view = core.waveform_view()
+        waveformStrip?.follow(WaveformPlace(
+            strip: CGFloat(view.strip), line: view.has_line ? CGFloat(view.line) : nil, speed: CGFloat(view.speed)))
+        let tools = waveFrame.valid ? WaveformTools(
+            buttons: view.buttons, zoomed: view.zoomed, closer: view.closer, beside: view.beside,
+            back: core.waveform_back().toString()) : nil
+        if tools != waveformTools { waveformTools = tools }
         // The native one-line info readout.
         let infoVis = core.info_line_visible()
         if infoVis {
@@ -5042,9 +5039,40 @@ final class CoreModel {
     }
 
     /// How much of the song on screen has been played, from 0 to 1, if it was started.
-    private func playedOfSong() -> Double? {
-        let length = core.song_showing() ? core.video_session_duration_secs() : 0
-        return length > 0 ? min(core.video_session_elapsed_secs() / length, 1) : nil
+    /// The strip that's to be drawn: how wide it is, its chapters, and the times below it.
+    func waveformStripOfCore() -> (width: CGFloat, marks: [CGFloat], times: [(CGFloat, String)]) {
+        let texts = core.waveform_times().map { $0.as_str().toString() }
+        let times = zip(core.waveform_time_places().map { CGFloat($0) }, texts)
+        return (CGFloat(core.waveform_width()), core.waveform_marks().map { CGFloat($0) }, Array(times))
+    }
+
+    /// Painted by the core, in this color if it has none of its own.
+    func waveformPicture(rows: Int, played: Bool, color: NSColor, strong: (Double, Double), dark: Bool) -> CGImage? {
+        let alpha = color.alphaComponent
+        let part = { (c: CGFloat) in UInt32((min(max(c, 0), 1) * 255).rounded()) }
+        let packed = part(color.redComponent) << 16 | part(color.greenComponent) << 8 | part(color.blueComponent)
+        let pixels = Array(core.waveform_picture(
+            UInt(rows), played, packed, Float(strong.0 * alpha), Float(strong.1 * alpha), dark))
+        let width = pixels.count / 4 / max(rows, 1)
+        guard width > 0, let data = CGDataProvider(data: Data(pixels) as CFData),
+            let space = CGColorSpace(name: CGColorSpace.sRGB)
+        else { return nil }
+        return CGImage(
+            width: width, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: data, decode: nil,
+            shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    func zoomWaveform(closer: Bool) {
+        core.waveform_zoom(closer)
+        kick()
+        drainEffects()
+    }
+
+    func goBackInWaveform() {
+        core.waveform_go_back()
+        kick()
+        drainEffects()
     }
 
     func scrubVideo(_ step: MovieScrub.Step) {

@@ -386,6 +386,11 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottom) {
+                if let waveform = model.waveform, let tools = model.waveformTools {
+                    WaveformToolsView(waveform: waveform, tools: tools, model: model)
+                }
+            }
+            .overlay(alignment: .bottom) {
                 if let words = model.songWords {
                     SongWordsView(words: words).allowsHitTesting(false)
                 }

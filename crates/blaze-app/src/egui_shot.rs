@@ -376,6 +376,13 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             align,
         ));
     }
+    // A recording's waveform, zoomed in (task #326): `PB_SHOT_WAVEFORM=plain`, or `colored`. Nothing else is there.
+    if let Ok(look) = std::env::var("PB_SHOT_WAVEFORM") {
+        (frame.help, frame.inspector, frame.tree) = (None, None, None);
+        (frame.scan, frame.play_hint) = (None, None);
+        let colored = look == "colored";
+        frame.waveform = Some(panels_ui::WaveformPanel::sample(dark, colored));
+    }
     if std::env::var_os("PB_SHOT_DISC_NOTICE").is_some() {
         frame.scan = None;
         frame.disc_notice = Some((1, "This Blu-ray movie spans several clips."));

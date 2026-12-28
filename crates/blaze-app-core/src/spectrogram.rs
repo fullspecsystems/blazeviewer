@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use crate::waveform::closer::Long;
+
 /// From bottom to top.
 pub const BANDS: usize = 128;
 /// Enough for one per pixel in the largest place it gets.
@@ -28,6 +30,10 @@ pub struct Spectrogram {
     /// [`BANDS`] for each column, from the lowest.
     levels: Arc<[u8]>,
     per_column: u64,
+    /// For whoever zooms in: how loud a moment is, weighed as in [`weights`](Self::weights), and how high, from the lowest
+    /// to the highest frequency (task #326). 0.3 MB for an hour.
+    tones: Long<[u8; 2]>,
+    per_tone: u64,
 }
 
 /// Pixels from the top left, with red, green, blue and alpha.
@@ -75,32 +81,7 @@ impl Spectrogram {
     /// as they do for people. Neighbours are averaged, or it would flicker like a barcode. What hasn't
     /// been read yet has the last one's.
     pub fn heights(&self, total: u64, count: usize) -> Vec<f32> {
-        /// The lowest and the highest that have a color of their own.
-        const SHOWN: (f32, f32) = (110.0, 2600.0);
-        /// It makes up for a band being the strongest tone in it, not all of them: with this the colors are
-        /// those of the pictures the owner chose from.
-        const TILT: f32 = 1.12;
-        /// Of the whole width, one standard deviation.
-        const BLUR: f32 = 0.0035;
-        let (low, high) = (RANGE.0.log2(), RANGE.1.log2());
-        let pitch = |band: usize| low + (high - low) * (band as f32 + 0.5) / BANDS as f32;
-        let weights: Vec<(f32, f32)> = (0..BANDS)
-            .map(|band| {
-                (
-                    pitch(band),
-                    2f32.powf((pitch(band) - 1000f32.log2()) * TILT),
-                )
-            })
-            .collect();
-        let powers: Vec<f32> = (0..=255_u8)
-            .map(|l| {
-                if l == 0 {
-                    0.0
-                } else {
-                    10f32.powf(f32::from(l) * STEP / 10.0)
-                }
-            })
-            .collect();
+        let (weights, powers) = (weights(), powers());
         // For each column its loudness, and that times its pitch.
         let sums: Vec<[f32; 2]> = self
             .levels
@@ -114,26 +95,27 @@ impl Spectrogram {
             })
             .collect();
         let columns = (total as f32 / self.per_column.max(1) as f32).max(sums.len() as f32);
-        let blur = (BLUR * columns).max(0.3);
-        let mut last = 0.5;
-        (0..count)
-            .map(|i| {
-                let middle = (i as f32 + 0.5) / count as f32 * columns - 0.5;
-                let from = (middle - 3.0 * blur).ceil().max(0.0) as usize;
-                let to = ((middle + 3.0 * blur) as usize + 1).min(sums.len());
-                let mut near = [0.0f32; 2];
-                for (c, sum) in sums.iter().enumerate().take(to).skip(from) {
-                    let away = (c as f32 - middle) / blur;
-                    let share = (-0.5 * away * away).exp();
-                    near = [near[0] + sum[0] * share, near[1] + sum[1] * share];
-                }
-                if near[0] > 0.0 {
-                    let (low, high) = (SHOWN.0.log2(), SHOWN.1.log2());
-                    last = ((near[1] / near[0] - low) / (high - low)).clamp(0.0, 1.0);
-                }
-                last
-            })
-            .collect()
+        blurred(&sums, 0.0, columns, count, columns)
+    }
+
+    /// The same for the part from `from` to `to`, in frames, when `across` of them are in view.
+    pub fn heights_between(&self, from: f64, to: f64, count: usize, across: f64) -> Vec<f32> {
+        let per_tone = self.per_tone.max(1) as f64;
+        let powers = powers();
+        // With enough on both sides for the blur.
+        let beyond = across / per_tone * f64::from(BLUR) * 3.0 + 2.0;
+        let first = (from / per_tone - beyond).max(0.0) as usize;
+        let last = (to / per_tone + beyond).max(0.0) as usize;
+        let (low, high) = (RANGE.0.log2(), RANGE.1.log2());
+        let sum = |[loud, pitch]: [u8; 2]| {
+            let power = powers[usize::from(loud)];
+            let pitch = low + (high - low) * f32::from(pitch) / 255.0;
+            [power, power * pitch]
+        };
+        let sums: Vec<[f32; 2]> = self.tones.between(first, last).map(sum).collect();
+        let begins = (from / per_tone - first as f64) as f32;
+        let columns = ((to - from) / per_tone) as f32;
+        blurred(&sums, begins, columns, count, (across / per_tone) as f32)
     }
 
     /// The mean of those columns that share a pixel, when `all` of them would need more than `width`.
@@ -158,6 +140,55 @@ impl Spectrogram {
         }
         Some(levels)
     }
+}
+
+/// Of what's in view, one standard deviation.
+const BLUR: f32 = 0.0035;
+
+/// How high each band is, and what it counts for.
+fn weights() -> Vec<(f32, f32)> {
+    /// It makes up for a band being the strongest tone in it, not all of them: with this the colors are
+    /// those of the pictures the owner chose from.
+    const TILT: f32 = 1.12;
+    let (low, high) = (RANGE.0.log2(), RANGE.1.log2());
+    let pitch = |band: usize| low + (high - low) * (band as f32 + 0.5) / BANDS as f32;
+    let weight = |band| 2f32.powf((pitch(band) - 1000f32.log2()) * TILT);
+    (0..BANDS).map(|band| (pitch(band), weight(band))).collect()
+}
+
+/// What each level stands for.
+fn powers() -> Vec<f32> {
+    let power = |level: u8| 10f32.powf(f32::from(level) * STEP / 10.0);
+    (0..=255)
+        .map(|l| if l == 0 { 0.0 } else { power(l) })
+        .collect()
+}
+
+/// `count` heights from 0 to 1, evenly over `columns` of `sums` from `begins` on. Each sum is a loudness, and that times
+/// its pitch. `across` columns are in view, which says how much is blurred.
+fn blurred(sums: &[[f32; 2]], begins: f32, columns: f32, count: usize, across: f32) -> Vec<f32> {
+    /// The lowest and the highest that have a color of their own.
+    const SHOWN: (f32, f32) = (110.0, 2600.0);
+    let blur = (BLUR * across).max(0.3);
+    let mut last = 0.5;
+    (0..count)
+        .map(|i| {
+            let middle = begins + (i as f32 + 0.5) / count as f32 * columns - 0.5;
+            let from = (middle - 3.0 * blur).ceil().max(0.0) as usize;
+            let to = ((middle + 3.0 * blur).max(0.0) as usize + 1).min(sums.len());
+            let mut near = [0.0f32; 2];
+            for (c, sum) in sums.iter().enumerate().take(to).skip(from) {
+                let away = (c as f32 - middle) / blur;
+                let share = (-0.5 * away * away).exp();
+                near = [near[0] + sum[0] * share, near[1] + sum[1] * share];
+            }
+            if near[0] > 0.0 {
+                let (low, high) = (SHOWN.0.log2(), SHOWN.1.log2());
+                last = ((near[1] / near[0] - low) / (high - low)).clamp(0.0, 1.0);
+            }
+            last
+        })
+        .collect()
 }
 
 /// From the panels' dark over violet to Blaze's orange. `v` is from 0 to 1.
@@ -224,6 +255,11 @@ pub struct Maker {
     /// The sum of each band's powers in a column, and how many looks are in it.
     sums: Vec<f32>,
     looks: Vec<u32>,
+    weights: Vec<(f32, f32)>,
+    tones: Long<[u8; 2]>,
+    /// The loudness of the looks in the next tone, that times their pitch, and how many there are.
+    tone: [f64; 2],
+    tone_looks: u32,
 }
 
 #[cfg(feature = "ffprobe")]
@@ -244,6 +280,10 @@ impl Maker {
             per_column: scale(FINEST),
             sums: Vec::with_capacity(COLUMNS * BANDS),
             looks: Vec::with_capacity(COLUMNS),
+            weights: weights(),
+            tones: Long::default(),
+            tone: [0.0; 2],
+            tone_looks: 0,
         })
     }
 
@@ -289,11 +329,26 @@ impl Maker {
             .spectrum
             .powers(&self.samples[at..at + self.spectrum.len()]);
         let sums = &mut self.sums[column * BANDS..][..BANDS];
-        for (sum, band) in sums.iter_mut().zip(&self.bands) {
-            *sum += match *band {
+        for ((sum, band), (pitch, weight)) in sums.iter_mut().zip(&self.bands).zip(&self.weights) {
+            let power = match *band {
                 Band::Most(from, to) => powers[from..to].iter().copied().fold(0.0, f32::max),
                 Band::Between(i, part) => powers[i] * (1.0 - part) + powers[i + 1] * part,
             };
+            *sum += power;
+            let power = f64::from(power * weight);
+            self.tone[0] += power;
+            self.tone[1] += power * f64::from(*pitch);
+        }
+        self.tone_looks += 1;
+        // A hop is never longer than a tone, and there's always a whole number of them in it.
+        if (self.next + self.hop).is_multiple_of(self.longest) {
+            let (low, high) = (f64::from(RANGE.0.log2()), f64::from(RANGE.1.log2()));
+            let [loud, pitch] = self.tone;
+            let pitch = if loud > 0.0 { pitch / loud } else { low };
+            let loud = level((loud / f64::from(self.tone_looks) / f64::from(LOUDEST)) as f32);
+            let pitch = ((pitch - low) / (high - low) * 255.0).round() as u8;
+            self.tones.push([loud, pitch]);
+            (self.tone, self.tone_looks) = ([0.0; 2], 0);
         }
     }
 
@@ -322,9 +377,15 @@ impl Maker {
         Spectrogram {
             levels: levels.into(),
             per_column: self.per_column,
+            tones: self.tones.clone(),
+            per_tone: self.longest,
         }
     }
 }
+
+/// The weighed power of a full scale of everything, about, so that a tone's loudness fits into a [`level`].
+#[cfg(feature = "ffprobe")]
+const LOUDEST: f32 = 100.0;
 
 /// A full-scale tone is 240, and 120 dB below that is 0.
 #[cfg(feature = "ffprobe")]
@@ -472,6 +533,41 @@ mod tests {
                 assert!(seen[x].unwrap().abs_diff(same) <= 1, "at {x}");
             }
         }
+    }
+
+    /// Two people who take turns every second: over ten minutes that's a blend, and close up it's two colors.
+    #[test]
+    fn close_up_each_moment_has_its_own_color() {
+        let hertz = |t: f32| [200.0, 1200.0][t as usize % 2];
+        let song = tone(44_100, 600.0, hertz);
+        let s = make(44_100, &song, 8192);
+        let total = song.len() as f64 / 2.0;
+        let tones = s.tones.len() as f64 * s.per_tone as f64;
+        assert!((tones - total).abs() <= 2.0 * s.per_tone as f64, "{tones}");
+        // All of it is as it was drawn before.
+        let near = |a: f32, b: f32| (a - b).abs() < 0.06;
+        let (whole, same) = (
+            s.heights(total as u64, 100),
+            s.heights_between(0.0, total, 100, total),
+        );
+        let good = whole.iter().zip(&same).filter(|(a, b)| near(**a, **b));
+        assert!(good.count() > 95, "{whole:?} {same:?}");
+        // Ten seconds from the middle, in halves of a second.
+        let at = |seconds: f64| seconds * 44_100.0;
+        let close = s.heights_between(at(300.0), at(310.0), 20, at(10.0));
+        for (i, h) in close.iter().enumerate() {
+            let low = i / 2 % 2 == 0;
+            assert!(if low { *h < 0.3 } else { *h > 0.65 }, "{i}: {close:?}");
+        }
+        // It's the same moment wherever the view begins, also before the beginning.
+        let moved = s.heights_between(at(299.0), at(309.0), 20, at(10.0));
+        assert!((0..18).all(|i| near(moved[i + 2], close[i])), "{moved:?}");
+        let early = s.heights_between(at(-5.0), at(5.0), 20, at(10.0));
+        assert!(early[10] < 0.3 && early[13] > 0.65, "{early:?}");
+        assert_eq!(
+            s.heights_between(at(700.0), at(710.0), 3, at(10.0)),
+            [0.5; 3]
+        );
     }
 
     #[test]

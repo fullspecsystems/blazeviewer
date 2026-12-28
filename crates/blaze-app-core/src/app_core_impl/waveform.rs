@@ -9,7 +9,7 @@ use crate::waveform::{place, STEP};
 const SETTLED: Duration = Duration::from_millis(120);
 
 /// How far above and below it a click still counts, in points: as far as the line for the place reaches.
-const REACH: f32 = 8.0;
+pub(super) const REACH: f32 = 8.0;
 /// The height of the title of what's playing, below it, and the space between them.
 const TITLE: f32 = 18.0;
 const TITLE_GAP: f32 = 6.0;
@@ -38,6 +38,7 @@ impl AppCore {
         let here = self.displayed_item;
         let here = here.filter(|&i| wanted != SoundPicture::None && self.item_is_audio(i));
         if here.is_none() && !self.waveform.is_working() && self.waveform_drawn.is_none() {
+            self.waveform_zoom = Default::default();
             return None;
         }
         let song = here.map(|i| (self.content_gen, i));
@@ -46,6 +47,8 @@ impl AppCore {
         // A zoom or another window size moves it.
         let news = self.waveform.collect();
         let news = self.correct_song_length() | news;
+        let (zoomed, zoom_wake) = self.tick_waveform_zoom(now);
+        let news = zoomed | news;
         let frame = self.waveform_frame();
         if news || frame != self.waveform_drawn {
             self.waveform_drawn = frame;
@@ -59,13 +62,14 @@ impl AppCore {
             if still && !self.waveform.is_done(song, spectrogram) {
                 let since = self.last_present.unwrap_or(now) + SETTLED;
                 if now < since {
-                    return Some(since);
+                    return Some(zoom_wake.map_or(since, |z| z.min(since)));
                 }
                 self.waveform
                     .begin(song, self.source.clone(), item, spectrogram);
             }
         }
-        self.waveform.is_working().then(|| now + STEP)
+        let working = self.waveform.is_working().then(|| now + STEP);
+        [working, zoom_wake].into_iter().flatten().min()
     }
 
     /// How long the song on screen is, counted. `None` until all of it has been read.
@@ -127,27 +131,35 @@ impl AppCore {
     /// held, it may be anywhere.
     fn waveform_under_pointer(&self) -> Option<f32> {
         let held = self.waveform_is_held();
-        let ([x, y], frame) = self.last_cursor.zip(self.waveform_frame())?;
-        let scale = self.viewport.scale_factor.max(0.1);
-        let (w, h) = (self.viewport.width as f32, self.viewport.height as f32);
-        let along = (x - w / 2.0) / scale / frame.width + 0.5;
-        let above = (h - y) / scale - frame.bottom;
-        let on = (0.0..=1.0).contains(&along) && (-REACH..=frame.height + REACH).contains(&above);
+        let (along, on) = self.waveform_pointer()?;
         (on || held).then_some(along.clamp(0.0, 1.0))
     }
 
     /// Whether the pointer is dragging along the waveform.
     pub fn waveform_is_held(&self) -> bool {
-        self.audio_play.as_ref().is_some_and(|a| a.holds_waveform)
+        self.waveform_grabbed().is_some()
+            || self.audio_play.as_ref().is_some_and(|a| a.holds_waveform)
     }
 
-    /// Whether a click would go somewhere in the song.
-    pub(super) fn waveform_cursor(&self) -> bool {
-        !self.dragging && self.waveform_under_pointer().is_some()
+    /// What a click would do: go somewhere in the song, or grab it, once it's zoomed in.
+    pub(super) fn waveform_cursor(&self) -> Option<contract::CursorKind> {
+        use contract::CursorKind;
+        if self.dragging || self.waveform_under_pointer().is_none() {
+            return None;
+        }
+        Some(match (self.waveform_is_zoomed(), self.waveform_grabbed()) {
+            (_, Some(true)) => CursorKind::Grabbing,
+            (true, _) => CursorKind::Grab,
+            _ => CursorKind::Pointer,
+        })
     }
 
-    /// A press on the waveform goes to that place, and starts the song there if it isn't playing yet.
+    /// A press on the waveform goes to that place, and starts the song there if it isn't playing yet. Zoomed in, it may be
+    /// the beginning of a drag, so that waits until the button is up.
     pub(super) fn waveform_press(&mut self) -> bool {
+        if self.waveform_grab() {
+            return true;
+        }
         let Some((at, item)) = self.waveform_under_pointer().zip(self.displayed_item) else {
             return false;
         };
@@ -168,6 +180,9 @@ impl AppCore {
 
     /// The pointer moved. Whether that moved the place in the song.
     pub(super) fn waveform_drag(&mut self) -> bool {
+        if self.waveform_pull() {
+            return true;
+        }
         let held = self.waveform_is_held();
         let at = self.waveform_under_pointer().filter(|_| held);
         at.is_some_and(|at| self.audio_seek_fraction(at, true))
@@ -175,6 +190,9 @@ impl AppCore {
 
     /// The button came up. Whether it had been holding the waveform.
     pub(super) fn waveform_release(&mut self) -> bool {
+        if self.waveform_drop() {
+            return true;
+        }
         let held = self.audio_play.as_mut();
         let held = held.is_some_and(|a| std::mem::take(&mut a.holds_waveform));
         if held {
@@ -210,18 +228,6 @@ impl AppCore {
         (height * room.height, height * bottom)
     }
 
-    /// Where its chapters begin, from 0 to 1. The first one's start says nothing.
-    pub fn waveform_marks(&self) -> Vec<f32> {
-        let Some(length) = self.song_length().filter(|l| !l.is_zero()) else {
-            return Vec::new();
-        };
-        let starts = self.video_chapters().iter().map(|c| c.start);
-        let starts = starts.filter(|s| !s.is_zero());
-        starts
-            .map(|s| s.div_duration_f32(length).min(1.0))
-            .collect()
-    }
-
     /// The spectrogram that goes there instead of bars, if that's what's wanted: a number that's
     /// another one whenever the picture is, and how to draw it. Making it takes a moment.
     pub fn spectrogram(&self) -> Option<(u64, impl FnOnce() -> Picture + '_)> {
@@ -234,20 +240,9 @@ impl AppCore {
         Some((key, move || spectrogram.picture(wave.total)))
     }
 
-    /// One for every pixel from left to right: how high its peak and its loudness are, from 0 to 1, or
-    /// -1 where the song hasn't been read yet.
-    pub fn waveform_columns(&self) -> Vec<[f32; 2]> {
-        let song = self.displayed_item.map(|i| (self.content_gen, i));
-        let wave = song.and_then(|song| self.waveform.wave(song));
-        let Some((wave, count)) = wave.zip(self.waveform_pixels()) else {
-            return Vec::new();
-        };
-        crate::waveform::heights(&wave.form.bars(count, wave.total))
-    }
-
-    /// The colors of the colored waveform from left to right, evenly spread. None if it isn't wanted.
+    /// The colors of the strip from left to right, evenly spread, for the colored waveform. None if it isn't wanted.
     pub fn waveform_colors(&self, dark: bool) -> Vec<[u8; 3]> {
-        /// More than anyone can tell apart. In between, shells blend them.
+        /// In a view. More than anyone can tell apart, and in between shells blend them.
         const COUNT: usize = 256;
         if self.settings.sound_picture != SoundPicture::ColoredWaveform {
             return Vec::new();
@@ -257,39 +252,40 @@ impl AppCore {
             return Vec::new();
         };
         let heights = wave.spectrogram.as_ref();
-        let heights = heights.map(|s| s.heights(wave.total, COUNT));
+        let heights = heights.map(|s| match self.waveform_strip_part() {
+            None => s.heights(wave.total, COUNT),
+            Some((from, to, across)) => {
+                let count = ((to - from) / across * COUNT as f64).ceil() as usize;
+                s.heights_between(from, to, count, across)
+            }
+        });
         let color = |h| crate::spectrogram::height_color(h, dark);
         heights.unwrap_or_default().into_iter().map(color).collect()
     }
 
-    fn waveform_pixels(&self) -> Option<usize> {
+    pub(super) fn waveform_pixels(&self) -> Option<usize> {
         let width = self.waveform_frame()?.width;
         Some((width * self.viewport.scale_factor.max(0.1)).round() as usize)
-    }
-
-    /// Another number whenever [`waveform_columns`](Self::waveform_columns) are others. 0 for none.
-    pub fn waveform_key(&self) -> u64 {
-        let what = self.displayed_item.zip(self.waveform_pixels());
-        what.map_or(0, |(item, count)| {
-            // Songs one after the other don't always bring news.
-            (self.waveform.news() + 1) << 36
-                | (item as u64 & 0xF_FFFF) << 16
-                | count as u64 & 0xFFFF
-        })
     }
 }
 
 #[cfg(all(test, feature = "ffprobe"))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
 
     /// Ten seconds of sound, on screen.
     fn song() -> (crate::audio::Forced, tempfile::TempDir, AppCore) {
+        long_song(10)
+    }
+
+    pub(in crate::app_core_impl) fn long_song(
+        seconds: u32,
+    ) -> (crate::audio::Forced, tempfile::TempDir, AppCore) {
         let on = crate::audio::force(true);
         let dir = tempfile::tempdir().unwrap();
         let song = dir.path().join("song.wav");
-        crate::waveform::tests::wav(&song, 80_000, |i| (i / 100 % 2) as f32 * 0.5);
+        crate::waveform::tests::wav(&song, seconds * 8000, |i| (i / 100 % 2) as f32 * 0.5);
         let mut core = test_core();
         let photo = dir.path().join("photo.jpg");
         core.source = Arc::new(blaze_source::FsSource::new(vec![song, photo]));
@@ -341,7 +337,7 @@ mod tests {
     }
 
     /// Wait until it has been read.
-    fn read(core: &mut AppCore, now: Instant, spectrogram: bool) {
+    pub(in crate::app_core_impl) fn read(core: &mut AppCore, now: Instant, spectrogram: bool) {
         for _ in 0..500 {
             core.tick_waveform(now, false);
             if core.waveform.is_done((core.content_gen, 0), spectrogram) {
@@ -361,8 +357,11 @@ mod tests {
         assert!(!core.waveform.is_working(), "not while it's going by");
         assert_eq!(core.tick_waveform(now + SETTLED, true), None, "blazing");
         read(&mut core, now + SETTLED, false);
-        let (frame, bars) = (core.waveform_frame().unwrap(), core.waveform_columns());
-        let key = core.waveform_key();
+        let (frame, bars) = (
+            core.waveform_frame().unwrap(),
+            core.waveform_strip().columns.clone(),
+        );
+        let key = core.waveform_strip().key;
         assert_eq!((bars.len(), frame.width, frame.height), (1280, 640.0, 64.0));
         // It's on and off, faster than a pixel most of the time.
         let high = bars.iter().filter(|b| b[0] > 0.99 && b[1] > 0.6).count();
@@ -387,9 +386,9 @@ mod tests {
         assert!(core.waveform_frame().unwrap().colored && core.spectrogram().is_none());
         assert_eq!(core.waveform_colors(true).len(), 256);
         assert_ne!(core.waveform_colors(true), core.waveform_colors(false));
-        assert_eq!(core.waveform_columns(), bars);
+        assert_eq!(core.waveform_strip().columns, bars);
         core.settings.sound_picture = SoundPicture::Waveform;
-        assert!(core.spectrogram().is_none() && core.waveform_columns() == bars);
+        assert!(core.spectrogram().is_none() && core.waveform_strip().columns == bars);
         assert!(core.waveform_colors(true).is_empty());
         core.tick_waveform(now + SETTLED, false);
 
@@ -404,7 +403,7 @@ mod tests {
         assert_eq!((told(&mut core), told(&mut core)), (1, 0));
         core.displayed_item = Some(1);
         assert_eq!(
-            (core.waveform_frame(), core.waveform_columns().len()),
+            (core.waveform_frame(), core.waveform_strip().columns.len()),
             (None, 0)
         );
         assert_eq!((told(&mut core), told(&mut core)), (1, 0));
@@ -492,13 +491,13 @@ mod tests {
         let secs = |core: &AppCore| core.audio_bar().map(|b| b.position.as_secs_f32());
         // Beside it a press pans, as everywhere.
         to(&mut core, 0.5, frame.height + 30.0);
-        assert!(!core.waveform_cursor());
+        assert_eq!(core.waveform_cursor(), None);
         core.set_dragging(true);
         assert!(core.dragging && core.audio_bar().is_none());
         core.set_dragging(false);
 
         to(&mut core, 0.25, 10.0);
-        assert!(core.waveform_cursor());
+        assert_eq!(core.waveform_cursor(), Some(contract::CursorKind::Pointer));
         core.set_dragging(true);
         assert!(!core.dragging);
         let start = core.effects.iter().find_map(|e| match e {

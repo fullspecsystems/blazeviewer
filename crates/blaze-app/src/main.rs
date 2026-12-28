@@ -1316,6 +1316,7 @@ impl App {
             waveform: Default::default(),
             chapter_art: Default::default(),
             waveform_drawn: None,
+            waveform_zoom: Default::default(),
             module_beginning: Default::default(),
             vector_detail: Default::default(),
             scad_watch: Default::default(),
@@ -2645,6 +2646,8 @@ impl App {
                 self.core.transcript_go(paragraph, offset);
                 self.transcript_follows = true;
             }
+            A::WaveformZoom(closer) => self.core.waveform_zoom_by_button(closer),
+            A::WaveformBack => self.core.waveform_go_back(),
             A::TranscriptFollow(on) => self.transcript_follows = on,
             A::TranscriptSearch(text) => {
                 self.search.text = text;
