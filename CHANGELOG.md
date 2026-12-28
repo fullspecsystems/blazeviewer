@@ -7,6 +7,8 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
 ### Highlights
 
 **Music, podcasts and audiobooks.** They show up among your photos and
@@ -22,6 +24,9 @@ plays.
 
 **Faster and slower.** Play anything at half to four times the speed,
 without voices getting higher or lower.
+
+**Brother P-touch labels.** They open like any picture and look the way
+they print, barcodes and all.
 
 **No waiting for slow drives.** A drive that's asleep or gone no longer
 holds up the window or the photos on your other drives.
@@ -2700,7 +2705,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.8.0...v0.9.0
