@@ -465,6 +465,18 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
 
 ## Handoff
 
+### Rowan · 2026-12-28 · labels (#330) on macOS 27 · `430a5ab6`
+
+- A clean macOS 27.3.1 VM, release build (`--bundle-ffmpeg`), one made-up `.lbx` with the name token and the content token.
+  Space opens it through `BlazeQuickLook.appex`, and it looks as it does in the app.
+- `fs_usage` over three previews: 3,670 lines from the extension, and the only files it opened for writing are `/dev/null` and
+  `/dev/dtracehelper`. Neither token is in the 13 files changed under `/private/var`, `/Library` and `/private/tmp`, or in the
+  unified log. The user's `~/Library` was left alone, so what macOS itself keeps there isn't covered.
+- **Still owed on macOS 27:** the whole gate (`scripts/quicklook-gate.sh`, which drives Finder by script), column view, Gallery and
+  Get Info.
+- How: `open` the folder, type the file's first letter, then Space. `open -R` alone came up without a window, and a trace of that
+  looks just as clean. Check with `ps` that `BlazeQuickLook` runs before believing a result.
+
 ### Rowan · 2026-12-18 · #175 short dark clips · `d6e0ec83`
 
 The shared FFmpeg and Media Foundation poster walk tries one midpoint seek
