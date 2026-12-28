@@ -1029,6 +1029,7 @@ final class CoreModel {
         guard menuBar == nil else { return }
         menuBar = MenuBar(model: self)
         menuBar?.sync(core.menu_state())
+        nameFullScreenItem()
         // SwiftUI keeps rewriting the menu bar on scene updates — not just at launch
         // (the F-mode toggle was the repro: its observable flip re-evaluates the window
         // scene). Crucially it guts the installed NSMenu IN PLACE (--pb-f-smoke showed
@@ -1071,6 +1072,7 @@ final class CoreModel {
         if menuBar?.reassert() == true {
             // The rebuild starts from defaults — re-apply the live checks/enables.
             menuBar?.sync(core.menu_state())
+            nameFullScreenItem()
             log("main menu was clobbered — rebuilt + reinstalled ours")
         }
     }
@@ -1157,6 +1159,12 @@ final class CoreModel {
     private func tellAboutNativeFullScreen() {
         let on = inNativeFullScreen
         core.set_native_fullscreen(on, on ? FullScreenShortcut.current(in: NSApp.mainMenu) : "")
+    }
+
+    /// The View menu's item for the Mac's own full screen says what it would do now.
+    private func nameFullScreenItem() {
+        FullScreenShortcut.name(
+            in: NSApp.mainMenu, inFullScreen: hostWindow?.styleMask.contains(.fullScreen) ?? false)
     }
 
     /// The Mac's own full screen, asked for by its menu item or its shortcut (#342). From Blaze's F mode the window
@@ -4456,6 +4464,7 @@ final class CoreModel {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.nativeFullScreen.hasMoved()
+                    self?.nameFullScreenItem()
                     self?.noteWindowGeometry()
                 }
             })

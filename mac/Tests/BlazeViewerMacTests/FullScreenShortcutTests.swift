@@ -68,6 +68,19 @@ final class FullScreenShortcutTests: XCTestCase {
         XCTAssertFalse(FullScreenShortcut.mayBe(key: "", modifiers: .function))
     }
 
+    /// In the Mac's own full screen the item says Exit, the hidden twin with it, and nothing else is renamed.
+    func testTheItemIsNamedForWhatItWouldDo() {
+        let main = menu(.function, hiddenTwin: true)
+        let view = main.items[1].submenu!
+        view.addItem(NSMenuItem(title: "Quick Full Screen", action: nil, keyEquivalent: ""))
+        FullScreenShortcut.name(in: main, inFullScreen: true)
+        XCTAssertEqual(view.items.map(\.title), ["Exit Full Screen", "Exit Full Screen", "Quick Full Screen"])
+        XCTAssertEqual(main.items[0].title, "File")
+        FullScreenShortcut.name(in: main, inFullScreen: false)
+        XCTAssertEqual(view.items.map(\.title), ["Enter Full Screen", "Enter Full Screen", "Quick Full Screen"])
+        FullScreenShortcut.name(in: nil, inFullScreen: true)
+    }
+
     func testNoShortcutIsEmpty() {
         XCTAssertEqual(FullScreenShortcut.current(in: nil), "")
         XCTAssertEqual(FullScreenShortcut.current(in: NSMenu()), "")

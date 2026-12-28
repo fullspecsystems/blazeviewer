@@ -35,6 +35,18 @@ enum FullScreenShortcut {
         return false
     }
 
+    /// Names the items for the Mac's own full screen for what they'd do now, the hidden twins with them. AppKit does that
+    /// only in menus that validate their items. Ours don't, so the item said "Enter Full Screen" in full screen.
+    static func name(in menu: NSMenu?, inFullScreen: Bool) {
+        guard let menu else { return }
+        for item in menu.items {
+            if item.action == #selector(NSWindow.toggleFullScreen(_:)) {
+                item.title = inFullScreen ? "Exit Full Screen" : "Enter Full Screen"
+            }
+            name(in: item.submenu, inFullScreen: inFullScreen)
+        }
+    }
+
     /// Whether a press without ⌘ is worth asking the menu about. A plain key or an arrow never is, and those are the keys
     /// held to blaze. The arrows, Home, End and the page keys carry the Globe key's flag on every press, so the flag alone
     /// says nothing: they type a character from AppKit's own range instead of a letter.
