@@ -739,6 +739,26 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                     label: "Dimensions".into(),
                     value: "6048 × 4024".into(),
                 },
+                // Chapters (task #341): the time is a link, from "0:00" to the longest, "10:01:01".
+                DetailRow::Span {
+                    text: "Chapters".into(),
+                    bold: true,
+                },
+                DetailRow::Chapter {
+                    row: 0,
+                    time: "0:00".into(),
+                    title: "Opening".into(),
+                },
+                DetailRow::Chapter {
+                    row: 1,
+                    time: "42:10".into(),
+                    title: "A chapter with a title long enough to wrap onto a second line".into(),
+                },
+                DetailRow::Chapter {
+                    row: 2,
+                    time: "10:01:01".into(),
+                    title: "The end".into(),
+                },
                 DetailRow::Pair {
                     label: "Codec".into(),
                     value: "HEIC → JPEG".into(),
