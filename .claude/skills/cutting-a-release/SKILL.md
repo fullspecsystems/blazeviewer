@@ -226,7 +226,8 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
   owner's account.
 - **Platforms can go live one after another.** Each has its own feed. Publish what has passed, and the site when the downloads are there.
 - **Try the first start on a new Mac, before publishing:** switch the macOS VM to its clean snapshot, start it up, install the package and open
-  it, three times normally and three times with `open -g`. 0.11.0 went out with a crash in the second case that no other test could show.
+  it. Do that at least three times with the Mac on for two minutes before, three times right after its startup, and three times with
+  `open -g`. 0.11.0 went out with a crash that showed in three of three starts after two minutes and in none right after the startup.
 - **A fresh Mac download needs a person's way of opening it.** `open` from `prlctl exec` is refused
   for a quarantined app, and Spotlight with injected keys works. On macOS 27 the question about the
   photo library takes only the mouse, so try the library with the signed build on the macOS 15 VM.

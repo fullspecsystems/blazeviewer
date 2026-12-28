@@ -67,8 +67,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **AVPlayer doesn't get ready in a test:** it needs the main run loop to turn. Waiting on a semaphore there blocks it.
 
 - **A crash on the first start that never comes back:** wiping the preferences, the settings and the graphics cache wasn't enough to
-  see it again. It took a snapshot of a new Mac, started up a minute before, and `open -g`. A slow first start shifts the order of things.
-  So try a release's first start on a clean snapshot a few times, in the front and in the background. (Hit 2026-12-28: the toolbar.)
+  see it again. It took a snapshot of a new Mac. With the Mac on for two minutes, a normal `open` crashed in three of three tries, and
+  right after its startup in none of six, so three good tries there said nothing. The timing of a cold start decides.
+  So try a release's first start on a clean snapshot several times, with different waits, in the front and in the background. (Hit 2026-12-28: the toolbar.)
 
 ## When something only appears after a click
 

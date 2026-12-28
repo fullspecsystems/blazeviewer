@@ -65,8 +65,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
     /// AppKit asks for the items one by one while the toolbar goes on. Making a group measures its buttons, and that lets
     /// SwiftUI catch up on an update of the window it still owes. That update asks for all items too, in the middle of it,
-    /// and AppKit aborts: "index < [_currentItems count]". It hit the first start on a new Mac when Blaze was opened in the
-    /// background (macOS 27, 2026-12-28). With finished items there's nothing to measure then.
+    /// and AppKit aborts: "index < [_currentItems count]". It hit the first start on a new Mac
+    /// (macOS 27, 2026-12-28). With finished items there's nothing to measure then.
     private func makeItems() {
         // As the user has arranged them, where AppKit keeps that.
         let saved = UserDefaults.standard.dictionary(forKey: "NSToolbar Configuration \(toolbar.identifier)")

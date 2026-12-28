@@ -7,13 +7,25 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-28
+
+For the Mac only. On Windows and Linux, 0.11.0 is still the latest version.
+
+### Highlights
+
+**Blaze starts reliably.** It could quit unexpectedly the first time you
+opened it on a Mac.
+
+**Small labels stay small in Quick Look.** A P-touch label is shown at no
+more than four times its size on tape.
+
 ### Changed
 
 - Quick Look shows a small P-touch label at no more than four times its size on tape, instead of filling the window with it.
 
 ### Fixed
 
-- On a new Mac, Blaze could quit unexpectedly on its first start when it was opened in the background.
+- Blaze could quit unexpectedly while it was starting, mostly the first time it was opened on a Mac. Opening it again worked.
 
 ## [0.11.0] - 2026-12-28
 
@@ -2713,7 +2725,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.0...v0.9.1
