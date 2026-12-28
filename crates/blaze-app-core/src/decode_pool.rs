@@ -2732,11 +2732,19 @@ mod tests {
             stuck, 4,
             "two for each of two drives, and none for the others"
         );
-        let here = On::new("here", false);
+        // Each read here waits until there are two, however late the second thread comes. A few milliseconds each weren't
+        // enough for that on a busy PC.
+        let here = On::new("here", true);
         let source: Arc<dyn ItemSource> = here.clone();
         pool.set_targets(9, 9, &source, &targets(&[0, 1, 2, 3, 4, 5]));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while here.now.load(Ordering::SeqCst) < 2 {
+            assert!(std::time::Instant::now() < end, "only one thread for here");
+            ticks(&pool, Duration::from_millis(2));
+        }
+        here.back.store(true, Ordering::SeqCst);
         ticking(&pool, &rx, 6);
-        assert_eq!(here.most.load(Ordering::SeqCst), 2);
+        assert_eq!(here.most.load(Ordering::SeqCst), 2, "and no more");
         assert!(pool.threads() <= 6, "{}", pool.threads());
         dead.iter()
             .for_each(|d| d.back.store(true, Ordering::SeqCst));
