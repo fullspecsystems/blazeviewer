@@ -112,9 +112,7 @@ impl AppCore {
         };
         let state = contract::ContextMenuState {
             has_image: true,
-            has_motion: self.has_motion(item)
-                || self.item_is_video(item)
-                || self.library_live_photo(item),
+            has_motion: self.current_has_motion(),
             selected: self.is_selected(item),
             can_reveal: self.can_reveal(),
             can_modify_file: self.can_modify_file(),

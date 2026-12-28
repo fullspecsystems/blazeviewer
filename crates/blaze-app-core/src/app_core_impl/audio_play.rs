@@ -924,9 +924,9 @@ pub(super) mod tests {
         ));
     }
 
-    /// The toolbar's button is for songs, too.
+    /// The buttons that play are for songs, too.
     #[test]
-    fn the_toolbar_can_play_a_song() {
+    fn the_toolbar_and_the_menu_can_play_a_song() {
         let (mut core, _on) = song_core();
         assert!(core.current_has_motion() && !core.motion_playing());
         core.toggle_play_pause();
@@ -935,6 +935,12 @@ pub(super) mod tests {
         assert!(core.current_has_motion() && core.motion_playing());
         core.toggle_play_pause();
         assert!(!core.motion_playing());
+        // And so is the one in the menu of a right-click.
+        core.show_context_menu();
+        assert!(has(
+            &effects(&mut core),
+            |e| matches!(e, contract::CoreEffect::ShowContextMenu(menu) if menu.has_motion)
+        ));
     }
 
     /// The clock is only asked four times a second, and at 4x a second has gone by until then.
