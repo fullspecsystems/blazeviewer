@@ -38,7 +38,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// look oversized next to thin chevrons; a fixed point size evens them out.)
     private static let symbolConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
 
-    init(model: CoreModel) {
+    init(model: CoreModel?) {
         self.model = model
         self.toolbar = NSToolbar(identifier: "BlazeViewerToolbar")
         super.init()
@@ -52,8 +52,28 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// "N of M" subtitle sit leading (`CoreModel.applyWindowTitle`), the centered nav cluster
     /// follows.
     func install(on window: NSWindow) {
+        if toolbar.items.isEmpty { makeItems() }
         window.toolbar = toolbar
+        ready = [:]
         window.toolbarStyle = .unified
+    }
+
+    /// Items that are finished before the toolbar goes on the window.
+    private var ready: [NSToolbarItem.Identifier: NSToolbarItem] = [:]
+    /// How many had to be made while it did.
+    private(set) var madeLate = 0
+
+    /// AppKit asks for the items one by one while the toolbar goes on. Making a group measures its buttons, and that lets
+    /// SwiftUI catch up on an update of the window it still owes. That update asks for all items too, in the middle of it,
+    /// and AppKit aborts: "index < [_currentItems count]". It hit the first start on a new Mac when Blaze was opened in the
+    /// background (macOS 27, 2026-12-28). With finished items there's nothing to measure then.
+    private func makeItems() {
+        // As the user has arranged them, where AppKit keeps that.
+        let saved = UserDefaults.standard.dictionary(forKey: "NSToolbar Configuration \(toolbar.identifier)")
+        let theirs = saved?["TB Item Identifiers"] as? [String]
+        let ids = theirs?.map { NSToolbarItem.Identifier($0) } ?? toolbarDefaultItemIdentifiers(toolbar)
+        madeLate = 0
+        for id in ids where ready[id] == nil { ready[id] = make(id) }
     }
 
     /// Heal a SwiftUI clobber (identity check preserves the user's Hide-Toolbar choice, which
@@ -211,6 +231,13 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         itemForItemIdentifier id: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
+        // The Customize sheet's copies are always new ones.
+        if flag, let item = ready.removeValue(forKey: id) { return item }
+        madeLate += 1
+        return make(id)
+    }
+
+    private func make(_ id: NSToolbarItem.Identifier) -> NSToolbarItem? {
         switch id {
         case .navigation:
             // Hold-capable (task #55): press-and-hold blazes like holding Space (the core's

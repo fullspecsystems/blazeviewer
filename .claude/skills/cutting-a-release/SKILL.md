@@ -225,6 +225,8 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
   scripts are in `.taskmaster/local/release-0.11.0`. The GitHub job for ARM64 is red for lack of codecs (#336): run blaze-decode in the
   owner's account.
 - **Platforms can go live one after another.** Each has its own feed. Publish what has passed, and the site when the downloads are there.
+- **Try the first start on a new Mac, before publishing:** switch the macOS VM to its clean snapshot, start it up, install the package and open
+  it, three times normally and three times with `open -g`. 0.11.0 went out with a crash in the second case that no other test could show.
 - **A fresh Mac download needs a person's way of opening it.** `open` from `prlctl exec` is refused
   for a quarantined app, and Spotlight with injected keys works. On macOS 27 the question about the
   photo library takes only the mouse, so try the library with the signed build on the macOS 15 VM.
