@@ -47,6 +47,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A panel looks washed out over something white, in a virtual Mac:** it may be drawn paler there than on a real screen. The gray names
   in Details had a contrast of 1.9:1 in the virtual Mac at the default opacity, and about that on a MacBook only at the lowest one. The cause
   isn't known. Measure colors and contrast of the system's materials on a real Mac. (Hit 2026-12-27.)
+- **A command in a Windows VM prints nothing, or only its first lines:** `prlctl exec` can come back before a hidden process has written
+  its output. Let the command write to a file and a marker after it, and wait for the marker. (Hit 2026-12-28.)
+- **A capture of a Windows app's window shows only its upper left corner:** the capturing process isn't aware of the display's scaling.
+  Call `SetProcessDpiAwarenessContext(-4)` before `GetWindowRect` and `PrintWindow`. (Hit 2026-12-28.)
 - **`prlctl exec` says "PrlJob_GetRetCode: Invalid argument":** a long command lost its connection, or it never ran. Look at what it should have
   changed before starting it again.
 - **The window stands still on a slow or dead share, and no Rust code is waiting:** Apple's own calls ask the disk, too.

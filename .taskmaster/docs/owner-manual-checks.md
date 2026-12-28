@@ -12,25 +12,6 @@ judge, and remove it when it's ticked or no longer applies. Say what is already 
 so JD never repeats a test. This replaces the subtasks of #168. Private file names
 and paths go in `.taskmaster/local/notes.md`, never here.
 
-## For 0.11.0, about 15 minutes
-
-Everything else in this file can wait until after it.
-
-- [ ] **39. A podcast on the Mac.** Play one, press W, click around in the waveform and in the text, and switch to 2x. *Expect* the words
-  to match what you hear, wherever you land. (#293, #305. Fixed on 2026-12-28 and covered by tests; the agents don't listen.)
-- [ ] **40. Sound on Windows, over Remote Desktop is fine.** Play a song, pause, mute, play, and unmute. *Expect* nothing left over from
-  before the pause, and the right pitch. (#179. Measured with a test tone, always muted.)
-- [ ] **35. Windows, in the virtual machine on the Studio.** The PC itself is out of reach, and Remote Desktop shows neither smooth
-  movement nor touchpad gestures. Play a podcast, zoom into its waveform until you see single words, and let it run. *Expect* it to glide
-  without stuttering. If there's a trackpad at the Studio: a pinch zooms, two fingers sideways slide it, and nothing jumps when you let go.
-  (#326. The wheel is tried on the PC over Remote Desktop.)
-- [ ] **36. Windows, over Remote Desktop is fine.** Open Details and Folders over a bright photo, in the dark theme. *Expect* all the text
-  to be easy to read. (#325)
-- [ ] **37. Your own labels.** On the Mac, one with a fancy border or clip art, in Blaze and with Space in Finder. *Expect* the same picture
-  in both. On Windows, copy one into another app, export one, and look for `.lbx` files in the Open dialog. (#330)
-- [ ] **38. Apple Photos, if you like.** Turn a Live Photo that's only in iCloud and save the rotation. Delete a photo you don't mind losing,
-  and recover it in Photos while Blaze is open. *Expect* both to show in Blaze. (#258)
-
 ## Pinned by JD
 
 - [ ] **4. Night mode, with a variety of content.** Turn it on in Settings → Video, then
@@ -173,6 +154,9 @@ Everything else in this file can wait until after it.
 - A UHD Blu-ray folder without Dolby Vision.
 
 ## Already checked by JD, no need to repeat
+
+- 0.11.0, 2026-12-28, before the launch: podcasts and transcripts, the waveform, sound and panels on Windows, own labels, Apple Photos.
+  "I've tried most of them and haven't noticed any issues." Labels on the MacBook in detail: letters, the Text tab and the width are right.
 
 - The concert DVD across its layer change: no audible or visible glitch (2026-12-21, Mac).
 - Movies through changing room light on the real displays, with a flashlight (Mac).

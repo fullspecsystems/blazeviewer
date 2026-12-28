@@ -2030,32 +2030,6 @@
         "subtasks": []
       },
       {
-        "id": 293,
-        "title": "Transcripts of audio and video made on this computer: a Transcribe tab and subtitles",
-        "description": "The owner, 2026-12-24: \"I also _really_ like the idea of a feature that uses some kind of decent transcription model (probably a separate install with homebrew or whatever) and can show subtitles for audio... especially neat for podcasts.\" Pinned for later. The speech-to-text model runs on the device and is installed separately, so the download stays small and nothing leaves the computer: whisper.cpp or WhisperKit on the Mac, whisper.cpp or faster-whisper elsewhere (also look at Apple's own SpeechAnalyzer on macOS 26 and later, which needs no install). The transcript stays in RAM like other derived content, and is only saved by an explicit export. It draws through the existing subtitle path, and the Subtitles button in the playback row offers it. A cancellable low-priority worker that stays ahead of the playhead. See audio-plan.md 1.1.11. The owner, 2026-12-25: \"One thing I actually do kind of like the idea of is having a transcript that you can click to navigate to that part of the media. Overcast added something like this, and it's brilliant.\" So every line has its time, a click goes there, and the line that's heard is marked. A film with text subtitles has all of that already, without any speech recognition, so that part can come first. ITS OWN TAB, the owner, 2026-12-25: \"displaying the subtitles as a method of navigation for film could be really useful. You could even add a search. That probably means that we need another tab, not just replacing the description tab with transcription.\" This replaces the earlier idea that Describe turns into Transcribe for a song. One Transcript tab: a film's subtitles, speech recognition, or a song's own lyrics, with a search. Mockup first. BEFORE THE NEXT RELEASE (the owner, 2026-12-26): \"I think we want to have another tab in the sidebar for transcriptions. [...] I'd like to be able to show the whole transcription and click any part of it to navigate to that part of the file. This would be very handy for podcasts, could be pretty handy for movies, and very handy for like educational content.\" Not for photos. \"Arguably, live photos could use it.\" Mockups first: drawn on 2026-12-26 (paragraphs with chapters for recordings, lines for films, search, tabs that fit), ANSWERED: \"this looks pretty good, but why only use single lines for films? [...] a YouTube video and a podcast are basically the same thing in terms of the type of content [...] I think the example you've used for podcasts would make more sense if we only had to pick one.\" So ONE layout for all, the podcast's: paragraphs with times, chapters as headings. No Live Photos (\"unless we are going to try to use it for some kind of search index, but that's a totally different project\"). The key W was accepted on 2026-12-26: \"At some point we might have to rethink our UI paradigms and keyboard shortcuts as we evolve this app, but sure, W works for now for word search.\" BUILT ON THE MAC 2026-12-26 (W): the video's own subtitles first, else Apple's engine. Films in archives work once they play. Built for Windows and Linux too, waiting for their engine. Videos in Apple Photos are built, for those on the Mac; to be tried with a real library. Tried: names from the tags make no difference to Apple's engine.",
-        "status": "in-progress",
-        "priority": "high",
-        "dependencies": [
-          179
-        ],
-        "subtasks": [],
-        "details": "JD, 2026-12-25: \"the describe panel probably needs to turn into a transcribe panel, and we can implement support for transcription models, including the one built into macOS these days. But we'll probably also have to add support for downloading an external model or installing, Whisper or whatever.\" So for a song or a podcast the Describe tab says Transcribe: the text with times, the line being spoken marked, a click goes there, Copy takes it all. For a video both make sense, so the mockup decides where Transcribe goes. Engines behind one boundary, as for Describe: Apple's SpeechAnalyzer on macOS 26 and later (its model comes from the system), and Whisper elsewhere and on older Macs, from a model that Blaze downloads after asking (size and source shown, removable, never bundled) or an installed one. Measure size, speed and languages before choosing. Until this exists, Describe is of no use for a song: check what the tab says there now. Mockup first.",
-        "testStrategy": "A synthetic recording in two languages gives the right words with times within half a second; a song without words says so; cancelling, leaving the item and a second song stop the worker; the transcript stays in memory; nothing leaves the computer; no download without asking."
-      },
-      {
-        "id": 294,
-        "title": "Tracker modules (MOD, XM, IT, S3M) through libopenmpt, with a pattern view",
-        "description": "Play tracker modules like any other audio file, with the song's message and instrument names in Details and, in place of the waveform, a pattern view of the notes going by.",
-        "details": "JD, 2026-12-24: \"Ohhh, I have a softspot in my heart for tracker modules ... I'm totally down to add support for these\", and: \"this is more of a passion project component than 'Yeah, this is the reason people will pay money for it'\". Reference: Rachel's Cyber Tracker (github.com/rachelbotley/cyber-tracker, a React app on libopenmpt compiled to WebAssembly through chiptune3), for its pattern view and channel visualizer; its code is not reused. Engine: libopenmpt (BSD-3-Clause, C API), linked dynamically like FFmpeg, through a thin Rust wrapper of our own in blaze-decode. Not a Rust port: libopenmpt's value is its faithful replay of each tracker's quirks. libopenmpt's API gives what FFmpeg's libopenmpt demuxer would not: pattern data (order, pattern, row, channel cells) for the pattern view, and the song message, instrument and sample names, where module authors left greetings, for Details. Size, measured 2026-12-24 on Gremlin from vcpkg libopenmpt 0.8.7 (x64-windows): openmpt.dll 1,753,600 bytes (815,776 gzipped); with the DLLs it needs as vcpkg builds it (mpg123, ogg, vorbis, vorbisfile, zlib) about 2.94 MB raw and 1.23 MB gzipped. mpg123 and libvorbis are only for compressed samples (MO3, Ogg samples in IT/XM); a build of our own with libopenmpt's bundled minimp3 and stb_vorbis would come near openmpt.dll alone (not yet measured). For comparison, ATRAC (872 KB) was left out of #179 for its size, so whether it is built in or an optional add-on is JD's call. Chiptunes (SID, NSF, SPC, through libgme or similar) and MIDI stay out unless asked for. Depends on #179's audio item kind, playback and Details. JD, 2026-12-25: \"I'm also pretty interested in getting the tracker music support working as well ... there are other considerations there, like all the metadata for the instruments and scene greetings and whatever else. That can wait until we are pretty thoroughly completed our audio support\". So: right after #179.",
-        "testStrategy": "A corpus of freely licensed modules in each format, including one with compressed samples; play, seek, end; Details shows title, message and instrument names; the pattern view keeps up while playing; browsing past modules reads nothing (the same movement gate as audio); a malformed module is refused cleanly (fuzz the open path).",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [
-          179
-        ],
-        "subtasks": []
-      },
-      {
         "id": 298,
         "title": "Describe and Ask with powerful paid models, such as Claude Opus",
         "description": "A cloud backend for descriptions and questions, chosen by the person with their own API key.",
@@ -2198,28 +2172,6 @@
         "subtasks": []
       },
       {
-        "id": 325,
-        "title": "Windows and Linux: panels are hard to read over a white photo",
-        "description": "The text in Details, Help and Folders gets pale where the panel lies over something white.",
-        "details": "Measured by Ember on Windows x64, 2026-12-27, dark theme, everything at its default: over white the names of the rows have a contrast of 2.2:1 and the values 3.3:1 (over dark 7.5:1 and 11.2:1). 4.5:1 is what text this small should have. The panels go by \"Info opacity\" there (75%), which was made for the small info line, and they are blended in linear light, which lets more of a bright photo through than the number suggests. The Mac has a setting of its own for the panels (panel_opacity, 92%). Proposal: give Windows and Linux the same one, with a default that reads well over white, and leave the info line alone. The owner, 2026-12-27: something like 90%, \"because some of them are in fact very hard to read\". Done: Windows and Linux go by panel_opacity (92%, shown as \"Panel opacity\", 50 to 100%) for the panels, the info line and the toolbar. A dark panel's alpha is worked out so that it looks as solid over white as the number says (opacity_to_alpha), and the small gray text over photos is lighter in the dark theme (panel_palette). A chosen info_opacity moves over once, the former defaults 60 and 75 don't (settings_text). Still to do: a look at it on Windows.",
-        "testStrategy": "Work out the contrast of the panel texts over white and over black from the theme and the default opacity, in both themes, and fail below 4.5:1. A picture of each over a white and a dark photo for the owner.",
-        "status": "in-progress",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": []
-      },
-      {
-        "id": 326,
-        "title": "Zoom into a recording's waveform",
-        "description": "The wheel, a pinch or small minus and plus buttons zoom the waveform in around the play position. It glides along while it plays, and dragging it moves the play position.",
-        "details": "The owner, 2026-12-27, while listening to a podcast with automatic subtitles: \"the ability to expand/zoom into the waveform\", with the wheel and translucent - and + on hover, around the current position. Decided: dragging moves the play position, and there's no separate view. \"This is about getting a good, quick view of your files, not editing them or doing exhaustive analysis.\"\n\nHow: zoomed out it's as before (a click and a drag go to a place). Zoomed in, the line stays in the middle and the recording slides under it, from half of it down to 10 seconds across, with times below. A click goes there. After a jump, \"Back to 42:10\" is there for a while, also zoomed out. The next file starts zoomed out. No new keys.\n\nWork: (1) finer data: today a recording has at most 4,096 bars, 1.4 s each in an hour. About 100 values a second, in RAM, from the same reading. (2) The core's part: zoom, drag, click, back. (3) Mac. (4) Windows and Linux. (5) CPU while it glides, on the owner's MacBook and on Windows. The spectrogram comes later: it needs finer data of its own.\n\n2026-12-27: Built on all systems. The owner on a MacBook's trackpad, after the fixes: \"this looks and feels fantastic now.\" CPU there, with a podcast of two hours, zoomed out and all the way in: Blaze 2.6% and 4.2% of a core. Left: a look on Windows with a real touchpad, what it costs there, and CoreEvent::Touch from Direct Manipulation.",
-        "testStrategy": "The core's tests: the same picture zoomed out as before, a bar for a short sound at every zoom, a drag that keeps the sound under the pointer, the ends of the recording, the way back. CPU while playing zoomed in, next to zoomed out.",
-        "status": "in-progress",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": []
-      },
-      {
         "id": 328,
         "title": "Let people choose to have Blaze remember things, transcripts and speaker names first",
         "description": "Off by default, and only for whoever turns it on. Today transcripts and the names given to speakers are gone when another folder is opened or Blaze quits. A plan and a privacy decision come first, and no code before that.",
@@ -2244,17 +2196,6 @@
         "subtasks": []
       },
       {
-        "id": 330,
-        "title": "Brother P-touch labels (.lbx) open like any picture",
-        "description": "Text, pictures, barcodes, QR codes, tables and shapes as they print, with sharp zoom, Export, Details and Quick Look on the Mac.",
-        "details": "The owner asked for it on 2026-12-27. The crate lbx-render (github.com/jdlien/lbx-render, MIT) lays a label out as an SVG, and blaze-decode/src/label.rs draws it. Pinned by tag. Its `tiff` feature is off, and `nimbus` is on: a font of 56 KB that stands in where P-touch Editor's Helsinki isn't installed. If the download has to get smaller, that one goes first.\n\nBrother's fonts, borders and clip art are only read from P-touch Editor where it's installed. None of them, nor any of its templates or pictures of those, may ever get into this repository.\n\nOpen: the owner tries it on the Mac and on Windows, also where P-touch Editor isn't installed. On Windows Export, Copy and the Open dialog haven't been tried yet. Not drawn: GS1 DataBar, MaxiCode, MicroPDF417, QR model 1, and text along curves that aren't circles or ellipses. Details names those in a row called \"Not drawn\", which is enough for the owner.\n\n2026-12-27, the owner's first tries: (1) Most of their labels came out a metre long, since the file only says how long one with an automatic length may get. Fixed with lbx-render 0.12.1. All 39 labels of theirs have been looked at with it (examples/label_png.rs). (2) A letter that the label's font lacks, such as Ω, is an empty box. Comes with 0.12.2, going by what P-touch Editor does. (3) The Text tab reads a picture of the label with text recognition, which takes long. It should show the words from the file, with dates and what's in the codes: Label::texts in 0.12.2, to be used at the start of image_text::scan_job. Copy Text goes the same way.\n\nWith lbx-render 0.12.2: (2) is done, also for other scripts, looked at in 18 kinds of text in Helsinki and Arial. (3) is done: blaze_decode::label_text, about 17 microseconds for a label. Right-to-left text was still wrong then (a number in a Hebrew line came out reversed), and is right since 0.12.3: eight lines with prices, phone numbers and brackets were compared with macOS, in Arial and Helsinki. A line always starts at the left, as in P-touch Editor. Along a curve that prints a number beside Hebrew backwards, and we draw it the right way round. With 0.12.4: emoji are pictures, letters come from the fonts that P-touch Editor takes for each script, Thai and Hindi have fonts on Windows and Linux (they were boxes in the first try there), and lines break like in P-touch Editor in most texts.\n\n2026-12-28, with 0.12.5: limits for files made to do harm. Quick Look on a clean macOS 27: a label with a marker in its name and one in its text, opened three times with Space. Blaze's preview wrote nothing, and neither marker was in the files changed outside the user's library or in the system log. A test says the same for the app (viewing_a_label_writes_nothing_to_disk). Left: Export, Copy and the Open dialog on Windows with P-touch Editor, a look without it on ARM64, and the owner's own labels.",
-        "testStrategy": "cargo test -p blaze-decode label, and the crate's own tests. By hand: a label with and without P-touch Editor installed.",
-        "status": "in-progress",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": []
-      },
-      {
         "id": 332,
         "title": "Quick Look for music: time that runs on through silence, and previews nobody waits for",
         "description": "Found by a review on 2026-12-28, by reading only. Three small things in the music preview.",
@@ -2271,6 +2212,39 @@
         "description": "Found by a review on 2026-12-28, by reading only.",
         "details": "1. A cue sheet that lists two files (CD1.flac, CD2.ape) goes along with the one that has its name, and the other loses its chapters. 2. With A.JPG and A.MOV as a real Live Photo and another A.HEIC beside them, sorting the HEIC takes the movie along. Deleting already looks at the identifiers in the files (live_pair.rs), sorting goes by the ending. 3. A destination on a disk that isn't connected is made anew at the place where the disk would be, if that can be written to, and the photo is moved there. Mostly on Linux.",
         "testStrategy": "One test each, as described.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 334,
+        "title": "Quick Look shows a small label much too tall",
+        "description": "The owner, 2026-12-28: \"quickview makes the tiny labels hilariously tall. Maybe we should consider quickview limiting how tal it makes a label?\" First on the list for the version after 0.11.0.",
+        "details": "Labels are drawn as vectors to fill the box that Quick Look asks for (draw_whole in blaze-decode/src/svg.rs), and pointSize in mac/Sources/BlazeQuickLook/PreviewProvider.swift only limits the result to 1280 x 800 points. Giz's suggestion: for labels only, about four times the size on tape, at most about 300 points tall, still drawn at 2x. The size on tape is known in label.rs. Look at Quick Look's own smallest window first.",
+        "testStrategy": "A 12 mm label comes out about 136 points tall, a long one still fits the width, and both are sharp. A look in the macOS 27 VM.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 335,
+        "title": "A long message is cut off at both sides of a small window",
+        "description": "Seen while trying the ARM64 package of 0.11.0 in a window of 650 points: \"To transcribe this, download a speech model (Settings\", and the rest is gone.",
+        "details": "toast.rs draws one line and doesn't look at the window's width (Windows and Linux). Break it into two lines, or make it smaller, when it doesn't fit. Check the same message on the Mac.",
+        "testStrategy": "A headless picture of the longest message in a window of 600 points: all of it is there.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 336,
+        "title": "The ARM64 test account lacks the video extensions",
+        "description": "GitHub's windows-arm64 job is red on every run: the runner's account has no HEVC, AV1, HEIF or MPEG-2 extension, and 15 tests of blaze-decode need them. In the owner's account all 752 pass (2026-12-28).",
+        "details": "Either install the four extensions for gh-runner, or skip these tests by name when the job's first step finds none, saying so. Changing the account is the owner's decision.",
+        "testStrategy": "The job is green on main, or it names what it skipped.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],

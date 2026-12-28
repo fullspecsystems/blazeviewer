@@ -216,6 +216,15 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
   needs the owner's confirmation in its own session, and so does the site push: ask for both along
   with the go. If the share with the x64 files isn't mounted on the release Mac, the ARM64 VM can
   copy them over.
+- **What took the time on 0.11.0 (2026-12-28, from the release commit to live: 75 minutes, ARM64 90).** A late fix after the release commit
+  means every package again, so ask the owner "anything else?" before it. The ARM64 session didn't get a single message after the VM was
+  restarted, and nobody noticed for an hour. So after a restart, and before counting on another session, get an answer from it. A session
+  that's listed as idle while it should be building hasn't heard you.
+- **Building ARM64 from the Mac** takes 8 minutes with everything compiled: tests, signed package, try, update. `prlctl exec` cuts long
+  commands short and comes back before the output is written, so send scripts as files over `\\Mac\Home` and wait for a marker file. The 0.11.0
+  scripts are in `.taskmaster/local/release-0.11.0`. The GitHub job for ARM64 is red for lack of codecs (#336): run blaze-decode in the
+  owner's account.
+- **Platforms can go live one after another.** Each has its own feed. Publish what has passed, and the site when the downloads are there.
 - **A fresh Mac download needs a person's way of opening it.** `open` from `prlctl exec` is refused
   for a quarantined app, and Spotlight with injected keys works. On macOS 27 the question about the
   photo library takes only the mouse, so try the library with the signed build on the macOS 15 VM.
