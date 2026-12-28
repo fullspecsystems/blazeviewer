@@ -7,6 +7,25 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Highlights
+
+**Music, podcasts and audiobooks.** They show up among your photos and
+videos, with their cover and a waveform you can click, drag and zoom into.
+Blaze plays nearly everything, even old tracker modules.
+
+**Read what's said.** Press W for a transcript of a podcast or a video.
+Click a word to go there, search it, or copy it. It's made on your own
+computer, and on the Mac Blaze can tell the speakers apart.
+
+**Subtitles for videos that have none.** Press C, and they appear while it
+plays.
+
+**Faster and slower.** Play anything at half to four times the speed,
+without voices getting higher or lower.
+
+**No waiting for slow drives.** A drive that's asleep or gone no longer
+holds up the window or the photos on your other drives.
+
 ### Added
 
 - **Play your music and other audio files.** Songs show up among your photos and videos, with their cover, or
@@ -123,6 +142,7 @@ with any pre-release suffix carried only by the tag.
   lists of files, whether you launch Blaze with them, drop them or choose them in the Open dialog. What you had open
   stays on screen meanwhile. After a moment a small note at the top says what's being opened, with a Cancel button.
   If the drive never answers, what you had open stays, and a short message says that Blaze couldn't find the files.
+- A damaged or malicious `.tar.zst` archive can no longer use up all memory.
 - `--start-at`, `--shuffle` and `--reverse` work with several files on the Mac, too.
 - Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - The numbers beside the folders in the Folders panel keep up while Blaze is still finding photos. They could stay at

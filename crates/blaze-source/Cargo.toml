@@ -43,7 +43,7 @@ tar = { version = "0.4.46", default-features = false }
 #    XzReader, which is what puts .tar.xz in scope at zero new dependencies.
 flate2 = "1"
 bzip2 = "0.6"
-ruzstd = "0.8"
+ruzstd = "0.9.1"
 lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "xz", "optimization"] }
 # RAR5 + RAR4 decode: pure-Rust, MIT, clean-room, decode-only. The container
 # parsers are OURS (src/rar.rs = RAR5, src/rar4.rs = RAR4); compcol supplies only

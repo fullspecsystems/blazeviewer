@@ -894,7 +894,7 @@ fn xz_first_dict_precheck<R: Read>(inner: &mut R) -> io::Result<Vec<u8>> {
 /// across frames: at each frame boundary it probes for EOF, replays the probed
 /// bytes into the header parse, and drains skippable frames.
 ///
-/// Two integrity gaps in ruzstd 0.8.3 are closed here (plan #102 rev2 §4):
+/// Two integrity gaps seen in ruzstd 0.8.3 are closed here (plan #102 rev2 §4), whatever a newer one does:
 /// the declared window is pre-checked **before** `init` can allocate it (the
 /// upstream 100 MB cap is enforced on `reset` but not on a decoder's first
 /// frame), and each frame's stored checksum is compared against the calculated
@@ -1129,6 +1129,28 @@ mod tests {
     fn temp_path(tag: &str, ext: &str) -> PathBuf {
         let n = NONCE.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!("blaze_tar_{tag}_{}_{n}.{ext}", std::process::id()))
+    }
+
+    /// A block may unpack to 128 KiB at most. One that claims more could take gigabytes out of a file that's smaller than a
+    /// photo, before anybody sees a byte of it (RUSTSEC-2026-0344).
+    #[test]
+    fn a_zstd_block_cant_grow_without_a_limit() {
+        // A window of 1 MiB, and a raw block with something to copy.
+        let mut bomb = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x50, 64, 0, 0];
+        bomb.extend([b'x'; 8]);
+        // 40 times "go back by one and copy 65,539 bytes": no literals, and each number as short as it gets.
+        let (copies, bits) = (40u8, 40 * 18);
+        let mut block = vec![0x00, copies, 0b0101_0100, 0, 2, 52];
+        block.extend(std::iter::repeat_n(0, bits / 8));
+        block.push(1 << (bits % 8));
+        let header = (block.len() as u32) << 3 | 2 << 1 | 1;
+        bomb.extend(&header.to_le_bytes()[..3]);
+        bomb.extend(block);
+        assert!(bomb.len() < 130);
+        let mut out = Vec::new();
+        let read = MultiFrameZstd::new(&bomb[..]).read_to_end(&mut out);
+        assert!(read.is_err(), "it unpacked to {} bytes", out.len());
+        assert!(out.len() <= 8);
     }
 
     /// A plain tar (in memory) from (name, bytes) file entries.

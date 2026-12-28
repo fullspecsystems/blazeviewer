@@ -12,6 +12,19 @@ judge, and remove it when it's ticked or no longer applies. Say what is already 
 so JD never repeats a test. This replaces the subtasks of #168. Private file names
 and paths go in `.taskmaster/local/notes.md`, never here.
 
+## For the next version, about ten minutes
+
+Everything else in this file can wait until after it.
+
+- [ ] **35. At the Windows PC itself, not over Remote Desktop.** Play a podcast, zoom into its waveform until you see single words, and let it
+  run. *Expect* it to glide without stuttering. With a precision touchpad or the Magic Trackpad: a pinch zooms, two fingers sideways slide
+  it, and nothing jumps when you let go. (#326)
+- [ ] **36. Windows PC.** Open Details and Folders over a bright photo, in the dark theme. *Expect* all the text to be easy to read. (#325)
+- [ ] **37. Your own labels.** On the Mac, one with a fancy border or clip art, in Blaze and with Space in Finder. *Expect* the same picture
+  in both. On Windows, copy one into another app, export one, and look for `.lbx` files in the Open dialog. (#330)
+- [ ] **38. Apple Photos, if you like.** Turn a Live Photo that's only in iCloud and save the rotation. Delete a photo you don't mind losing,
+  and recover it in Photos while Blaze is open. *Expect* both to show in Blaze. (#258)
+
 ## Pinned by JD
 
 - [ ] **4. Night mode, with a variety of content.** Turn it on in Settings → Video, then
