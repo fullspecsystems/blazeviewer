@@ -2239,6 +2239,17 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 328,
+        "title": "Let people choose to have Blaze remember things, transcripts and speaker names first",
+        "description": "Off by default, and only for whoever turns it on. Today transcripts and the names given to speakers are gone when another folder is opened or Blaze quits. A plan and a privacy decision come first, and no code before that.",
+        "details": "The owner, 2026-12-27, on speaker names being forgotten: \"that could absolutely get annoying\", and \"we might want to give the option of saving transcripts. Now... this is a pretty major philosophical shift because Blaze's whole design emphasized maximal privacy and keeping no records about anything. So I'd want it to be explicit opt in for each item.\" \"For now, Blaze being privacy-focused means we drop these when a user closes the app.\"\n\nDecided: off by default, explicit opt-in, and nothing changes for now.\n\nThe owner's ideas, names not final: a setting with \"Do not keep transcripts\", \"Ask to Remember\" and \"Always cache transcripts\". It probably comes with other things Blaze might remember, and it matters for Blaze Search.\n\nTo decide (from Giz):\n1. Opt-in for each item, or is \"Always\" a choice somebody can make once?\n2. What else: where somebody left off in a film or a podcast, for one. One setting for all, or one for each kind?\n3. Where it's kept: in a store of Blaze's own or in a file beside the recording. A list of remembered files is a viewing history in itself, so people have to see what's kept, and delete one thing or everything.\n4. How a file is known again after it's moved, renamed or changed (ADR-025). Videos in Photos and files in archives need an answer, too.\n5. Names and corrected text are somebody's own work, and a transcript can be made again. They may need different rules.\n\nTo be settled together with the Blaze Search plan (\"Explicit reuse\"), so that there aren't two stores with two sets of rules. It needs an ADR of its own, and the Privacy section of AGENTS.md changes with it.\n\nA smaller first step could be Export Transcript, as text or subtitles with the names of the speakers: that's an export somebody asks for, and changes none of the rules.",
+        "testStrategy": "With everything at its default, viewing_a_*_writes_nothing_to_disk stays as it is.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
