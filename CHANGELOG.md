@@ -143,6 +143,7 @@ holds up the window or the photos on your other drives.
   stays on screen meanwhile. After a moment a small note at the top says what's being opened, with a Cancel button.
   If the drive never answers, what you had open stays, and a short message says that Blaze couldn't find the files.
 - A damaged or malicious `.tar.zst` archive can no longer use up all memory.
+- On Linux, Describe could stop with a connection error when nothing was wrong with the connection.
 - `--start-at`, `--shuffle` and `--reverse` work with several files on the Mac, too.
 - Hiding Folders while a slow drive was still being read kept Blaze busy until you quit. Now it rests.
 - The numbers beside the folders in the Folders panel keep up while Blaze is still finding photos. They could stay at
