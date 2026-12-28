@@ -70,7 +70,10 @@ impl AppCore {
             ToastIcon::Sorted => Some(icon::assets::FOLDER_DOWN),
         };
         if let Some(hud) = self.hud.as_ref() {
-            if let Some((rgba, w, h)) = hud.render_panel_icon(msg, px, pad, fa, hud.theme().bg) {
+            // A little of the window stays free on both sides.
+            let most = (self.viewport.width).saturating_sub(4 * pad).max(8 * pad);
+            let pill = hud.render_message(msg, px, pad, fa, hud.theme().bg, most);
+            if let Some((rgba, w, h)) = pill {
                 self.toast = Some(Toast {
                     rgba,
                     w,

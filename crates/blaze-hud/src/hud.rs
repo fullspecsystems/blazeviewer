@@ -462,6 +462,32 @@ impl Hud {
         icon: Option<&str>,
         bg: [u8; 4],
     ) -> Option<(Vec<u8>, u32, u32)> {
+        self.render_message(text, px, pad, icon, bg, u32::MAX)
+    }
+
+    /// `text` in as few lines as fit into `room`, and those about equally long, instead of one word left for the last.
+    fn even_lines(&self, text: &str, px: f32, room: f32) -> Vec<String> {
+        let measure = |s: &str| self.layout(s, px, Weight::Regular).1;
+        let lines = wrap_line_with(text, room, &measure);
+        if lines.len() < 2 {
+            return lines;
+        }
+        let narrower = (10..20).map(|n| wrap_line_with(text, room * n as f32 / 20.0, &measure));
+        let mut even = narrower.filter(|l| l.len() == lines.len());
+        even.next().unwrap_or(lines)
+    }
+
+    /// [`render_panel_icon`](Self::render_panel_icon) for a window that has room for `most` pixels: a longer text takes
+    /// as many lines as it needs, each about as long as the others (task #335).
+    pub fn render_message(
+        &self,
+        text: &str,
+        px: f32,
+        pad: u32,
+        icon: Option<&str>,
+        bg: [u8; 4],
+        most: u32,
+    ) -> Option<(Vec<u8>, u32, u32)> {
         let line_h = self.line_height(px)?;
         let icon_h = (px * tokens::PILL_ICON).round().max(1.0) as u32;
         let rasterized = icon.and_then(|svg| crate::icon::rasterize(svg, icon_h, self.theme.text));
@@ -479,7 +505,6 @@ impl Hud {
             return Some((canvas.into_rgba(), side, side));
         }
 
-        let (glyphs, advance) = self.layout(text, px, Weight::Regular);
         let (icon_w, gap) = match &rasterized {
             Some((_, w, _)) => (*w, (px * tokens::PILL_ICON_GAP).round().max(3.0) as u32),
             None => (0, 0),
@@ -489,24 +514,29 @@ impl Hud {
         // the text (the line box pads the top/bottom for free; the sides don't). See `PAD_X`.
         let pad_x = ((pad as f32) * tokens::PAD_X).round() as u32;
         let text_x = pad_x + icon_w + gap;
-        let pw = text_x + advance.ceil() as u32 + pad_x;
-        let ph = line_h + 2 * pad;
+        let room = (most.saturating_sub(text_x + pad_x) as f32).max(px);
+        let laid: Vec<(Vec<Glyph>, f32)> = self
+            .even_lines(text, px, room)
+            .iter()
+            .map(|line| self.layout(line, px, Weight::Regular))
+            .collect();
+        let text_w = laid.iter().map(|(_, adv)| *adv).fold(0.0f32, f32::max);
+        let text_h = laid.len() as u32 * line_h;
+        let pw = text_x + text_w.ceil() as u32 + pad_x;
+        let ph = text_h + 2 * pad;
         let mut canvas = Canvas::new(pw, ph, bg, (px * tokens::RADIUS_PANEL).round());
 
         if let Some((rgba, iw, ih)) = &rasterized {
-            // Vertically center the icon on the text line.
-            let iy = pad as i32 + (line_h as i32 - *ih as i32) / 2;
+            // Vertically center the icon on the text.
+            let iy = pad as i32 + (text_h as i32 - *ih as i32) / 2;
             self.draw_icon(&mut canvas, rgba, *iw, *ih, pad_x as i32, iy, px);
         }
-        let baseline = pad as f32 + self.ascent(px)?;
-        self.draw_line(
-            &mut canvas,
-            text_x as f32,
-            baseline,
-            &glyphs,
-            self.theme.text,
-            px,
-        );
+        let ascent = self.ascent(px)?;
+        for (i, (glyphs, adv)) in laid.iter().enumerate() {
+            let x = text_x as f32 + (text_w - adv) * 0.5;
+            let baseline = pad as f32 + i as f32 * line_h as f32 + ascent;
+            self.draw_line(&mut canvas, x, baseline, glyphs, self.theme.text, px);
+        }
         Some((canvas.into_rgba(), pw, ph))
     }
 
@@ -2296,6 +2326,32 @@ fn bold_font_faces() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Task #335: a long message lost both its ends in a small window.
+    #[test]
+    fn a_long_message_takes_more_lines_in_a_small_window() {
+        let hud = Hud::load().expect("a font");
+        let bg = [0, 0, 0, 200];
+        let long = "To transcribe this, download a speech model (Settings \u{203a} Transcripts)";
+        let size = |text: &str, icon, most| {
+            let pill = hud.render_message(text, 26.0, 12, icon, bg, most);
+            pill.map(|(_, w, h)| (w, h)).unwrap()
+        };
+        let line = size(long, None, 4000);
+        assert!(line.0 > 700);
+        let two = size(long, None, 600);
+        assert!(two.0 <= 600 && two.1 > line.1, "{two:?} of {line:?}");
+        // The lines are about as long as each other, so the pill isn't wider than it has to be.
+        assert!(two.0 < line.0 * 2 / 3, "{two:?} of {line:?}");
+        let icon = Some(crate::icon::assets::FLOPPY);
+        let narrow = size(long, icon, 300);
+        assert!(narrow.0 <= 300 && narrow.1 > two.1);
+        // What fits looks as it did.
+        for icon in [None, icon] {
+            let was = hud.render_panel_icon("Saved", 26.0, 12, icon, bg);
+            assert_eq!(hud.render_message("Saved", 26.0, 12, icon, bg, 600), was);
+        }
+    }
 
     /// A Linux with no DejaVu Sans, or no fonts at all, still shows messages.
     #[cfg(all(unix, not(target_os = "macos")))]

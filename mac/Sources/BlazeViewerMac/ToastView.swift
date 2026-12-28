@@ -31,6 +31,7 @@ struct ToastView: View {
     var body: some View {
         content
             .foregroundStyle(.primary)
+            .multilineTextAlignment(.center)
             .panelBackground(opacity: model.panelOpacity)
     }
 

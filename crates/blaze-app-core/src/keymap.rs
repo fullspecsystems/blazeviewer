@@ -394,6 +394,9 @@ pub struct Keymap {
     by_action: HashMap<Action, Vec<KeyChord>>,
 }
 
+/// What `keymap.toml` says it is. 1, or nothing: before 0.11.1, when a key that a later Blaze added could be missing.
+const VERSION: i64 = 2;
+
 impl Keymap {
     /// The built-in defaults (today's hardcoded bindings). Always valid.
     pub fn defaults() -> Keymap {
@@ -412,15 +415,27 @@ impl Keymap {
     /// over them. Best-effort + privacy-safe (read-only); a missing or unreadable or
     /// malformed file just means "use defaults." Any validation issues are logged.
     pub fn load() -> Keymap {
+        let Some(text) = read_config() else {
+            return Keymap::defaults();
+        };
+        let (km, warnings) = Keymap::from_config(&text);
+        for w in warnings {
+            eprintln!("{} keymap: {w}", crate::APP_NAME);
+        }
+        km
+    }
+
+    fn from_config(text: &str) -> (Keymap, Vec<String>) {
         let mut km = Keymap::defaults();
-        if let Some(text) = read_config() {
-            for w in km.merge_toml(&text) {
-                eprintln!("{} keymap: {w}", crate::APP_NAME);
-            }
+        let warnings = km.merge_toml(text);
+        // A newer file lacks one of these keys only because somebody cleared it (task #248).
+        let table = text.parse::<toml::Table>().unwrap_or_default();
+        let version = table.get("version").and_then(toml::Value::as_integer);
+        if version.unwrap_or(1) < VERSION {
             km.migrate_seek_chords();
             km.migrate_fullscreen_f();
         }
-        km
+        (km, warnings)
     }
 
     /// Heal saved keymaps that predate the `Shift+Left`/`Shift+Right` defaults:
@@ -553,7 +568,7 @@ impl Keymap {
         *self = Keymap::defaults();
     }
 
-    /// Serialize to the `keymap.toml` schema (`[keys]` = id → array of chord strings),
+    /// Serialize to the `keymap.toml` schema (`version`, and `[keys]` = id → array of chord strings),
     /// writing **every** action — including ones the user cleared (as `[]`) — so a
     /// reload reproduces the exact map (a cleared default stays cleared). Stable
     /// [`Action::ALL`] order for a clean, reviewable diff.
@@ -568,6 +583,7 @@ impl Keymap {
             keys.insert(action.id().to_string(), toml::Value::Array(arr));
         }
         let mut root = toml::map::Map::new();
+        root.insert("version".to_string(), toml::Value::Integer(VERSION));
         root.insert("keys".to_string(), toml::Value::Table(keys));
         let body = toml::to_string_pretty(&toml::Value::Table(root)).unwrap_or_default();
         format!(
@@ -1171,6 +1187,34 @@ mod tests {
         let _ = km.merge_toml("[keys]\npan_left = []\nprev = [\"Backspace\", \"Left\"]\n");
         km.migrate_seek_chords();
         assert_eq!(km.action_for(&shl), None, "no pan on Left → no shift chord");
+    }
+
+    /// Task #248: the second key of Pan Right was cleared in Settings, and it was back after a restart.
+    #[test]
+    fn a_cleared_default_stays_cleared_after_a_restart() {
+        let chord = |s: &str| KeyChord::parse(s).unwrap();
+        let mut km = Keymap::defaults();
+        km.clear_slot(Action::PanRight, 1);
+        let f = (0..3).find(|&n| km.slot(Action::Fullscreen, n) == Some(chord("F")));
+        km.clear_slot(Action::Fullscreen, f.unwrap());
+        let saved = km.to_toml();
+        let (back, warnings) = Keymap::from_config(&saved);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(back.action_for(&chord("Shift+Right")), None);
+        assert_eq!(back.action_for(&chord("F")), None);
+        assert_eq!(back.action_for(&chord("Shift+Left")), Some(Action::PanLeft));
+        // A file from before these keys existed still gets them, and then says so.
+        let old = "[keys]\npan_right = [\"Right\"]\nfullscreen = [\"F11\"]\n";
+        let (healed, _) = Keymap::from_config(old);
+        assert_eq!(
+            healed.action_for(&chord("Shift+Right")),
+            Some(Action::PanRight)
+        );
+        assert_eq!(healed.action_for(&chord("F")), Some(Action::Fullscreen));
+        let mut healed = healed;
+        healed.clear_slot(Action::PanRight, 1);
+        let (again, _) = Keymap::from_config(&healed.file_body(Some(old)).unwrap());
+        assert_eq!(again.action_for(&chord("Shift+Right")), None);
     }
 
     /// A `keymap.toml` saved before `F` became the primary fullscreen key froze Fullscreen at
