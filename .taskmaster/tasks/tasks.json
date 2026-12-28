@@ -2241,16 +2241,6 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
-      },
-      {
-        "id": 340,
-        "title": "Mac: Blaze's full screen and the Mac's own get in each other's way",
-        "description": "Two things confirmed by running on 2026-12-28. After quitting in the Mac's own full screen, the next window is as large as the screen and the old size is gone. And F pressed in the Mac's own full screen makes Blaze believe it's in its own: after leaving, the window has no title and no traffic lights until F is pressed again.",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": [],
-        "details": "noteWindowGeometry and set_window_geometry should ignore the Mac's full screen. F, Globe+F and the toolbar's button should leave the Mac's full screen when it's on. Both older than 0.10.0. For the version after 0.11.1."
       }
     ],
     "metadata": {

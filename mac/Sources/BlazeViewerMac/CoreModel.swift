@@ -798,12 +798,8 @@ final class CoreModel {
             if event.type == .keyDown {
                 // ⌘↩ exports and ⇧⌘E may: a size typed into the Custom field goes first.
                 if f.contains(.command), self.exportSizeEdit != nil { self.flushExportSizeEdit() }
-                // Only the window knows about its own full screen, where Esc may ask first.
-                if name == "Escape" {
-                    self.core.set_native_fullscreen(
-                        host.styleMask.contains(.fullScreen),
-                        FullScreenShortcut.current(in: NSApp.mainMenu))
-                }
+                // Only the window knows about its own full screen, where Esc may ask first and F leaves it.
+                if !event.isARepeat { self.tellAboutNativeFullScreen() }
                 self.core.key_down(
                     name,
                     f.contains(.control),
@@ -1143,13 +1139,24 @@ final class CoreModel {
         dispatchMenuAction(id)
     }
 
+    @ObservationIgnored private var nativeFullScreen = NativeFullScreen()
+    private var inNativeFullScreen: Bool {
+        hostWindow.map { nativeFullScreen.isOn($0.styleMask) } ?? false
+    }
+
+    private func tellAboutNativeFullScreen() {
+        let on = inNativeFullScreen
+        core.set_native_fullscreen(on, on ? FullScreenShortcut.current(in: NSApp.mainMenu) : "")
+    }
+
     /// Settings, on the tab with Quick Sort's folders.
     nonisolated static let configureSlots = "configure_slots"
     var settingsTab = SettingsTab.general
 
     private func dispatchMenuAction(_ id: String) {
         flushExportSizeEdit()
-        if id == "fullscreen" { fullscreenHintFromMouse = true }
+        tellAboutNativeFullScreen()
+        if id == "fullscreen" { fullscreenHintFromMouse = !inNativeFullScreen }
         if id == Self.configureSlots { settingsTab = .quickSort }
         core.menu_action(id == Self.configureSlots ? "settings" : id)
         kick()
@@ -3733,7 +3740,8 @@ final class CoreModel {
     /// `track_windowed_geometry` — the core dedupes and owns the debounced save).
     /// Suppressed until the startup restore settles — see `startupSettled`.
     private func noteWindowGeometry() {
-        guard startupSettled, !speedModeFullscreen, let window = hostWindow else { return }
+        // The Mac's own full screen isn't a size anybody chose, nor is the way in and out (task #340).
+        guard startupSettled, !speedModeFullscreen, !inNativeFullScreen, let window = hostWindow else { return }
         let scale = window.backingScaleFactor
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
         let f = window.frame
@@ -4080,7 +4088,8 @@ final class CoreModel {
         case .ShowDialog(let kind):
             showDialog(kind.toString())
         case .LeaveNativeFullscreen:
-            if let window = hostWindow, window.styleMask.contains(.fullScreen) {
+            // On the way in or out there's nothing to do: it's leaving, or can't turn round.
+            if let window = hostWindow, window.styleMask.contains(.fullScreen), !nativeFullScreen.isMoving() {
                 window.toggleFullScreen(nil)
             }
         case .Other:
@@ -4398,6 +4407,23 @@ final class CoreModel {
                 forName: name, object: window, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.noteWindowGeometry() }
+            })
+        }
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
+            geometryObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.nativeFullScreen.beginsToMove() }
+            })
+        }
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            geometryObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.nativeFullScreen.hasMoved()
+                    self?.noteWindowGeometry()
+                }
             })
         }
         // DEBUG forensics for the owner-reported cross-monitor size weirdness: log every

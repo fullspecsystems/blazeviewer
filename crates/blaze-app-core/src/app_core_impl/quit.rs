@@ -266,6 +266,32 @@ mod tests {
         }
     }
 
+    /// F in the Mac's own full screen switched to Blaze's as well, and the window that came back had no title (#340).
+    #[test]
+    fn f_leaves_the_macs_full_screen_and_stays_out_of_blazes() {
+        for key in [true, false] {
+            let press = |core: &mut AppCore| match key {
+                true => {
+                    let (key, mods) = (crate::BlazeKey::KeyF, Modifiers::NONE);
+                    let repeat = false;
+                    core.handle(CoreEvent::KeyDown { key, mods, repeat });
+                    core.handle(CoreEvent::KeyUp { key });
+                }
+                false => core.handle(CoreEvent::MenuAction(Action::Fullscreen)),
+            };
+            let leaves = |e: &E| matches!(e, E::LeaveNativeFullscreen);
+            let switches = |e: &E| matches!(e, E::SetWindowMode(_));
+            let mut c = core(EscFullscreen::Ask, true, true);
+            press(&mut c);
+            assert!(c.effects.iter().any(leaves) && !c.effects.iter().any(switches));
+            assert!(c.windowed && !c.settings.fullscreen, "nothing to remember");
+            // Out of it, F is Blaze's own again.
+            let mut c = core(EscFullscreen::Ask, true, false);
+            press(&mut c);
+            assert!(c.effects.iter().any(switches) && !c.windowed);
+        }
+    }
+
     /// ⌘Q, the menu and the close button mean it.
     #[test]
     fn other_ways_to_quit_never_ask() {

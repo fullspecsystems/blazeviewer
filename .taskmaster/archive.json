@@ -6058,6 +6058,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "The borderless style is set while the window is still being built, which frees the frame view that the pending layout pass still uses. Fabio fixes it on a branch for 0.11.1. Way out until then: `blaze --windowed`, or fullscreen = false in settings.toml. Someone who is stuck can't update from inside Blaze and has to download it. #264 is probably the same crash.\n\nFixed on 2026-12-28 for 0.11.1 by Fabio (5661a8b1): the switch runs after the layout, and the old frame view is kept for a second. It needs macOS to remember Blaze as an app without a window. Five ordinary ways to end it in full screen didn't lead there on a clean macOS 27.3.1, so only some Macs are hit."
+      },
+      {
+        "id": 340,
+        "title": "Mac: Blaze's full screen and the Mac's own get in each other's way",
+        "description": "Two things confirmed by running on 2026-12-28. After quitting in the Mac's own full screen, the next window is as large as the screen and the old size is gone. And F pressed in the Mac's own full screen makes Blaze believe it's in its own: after leaving, the window has no title and no traffic lights until F is pressed again.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "noteWindowGeometry and set_window_geometry should ignore the Mac's full screen. F, Globe+F and the toolbar's button should leave the Mac's full screen when it's on. Both older than 0.10.0. For the version after 0.11.1.\n\nDone on 2026-12-28 for 0.11.1: the window's size isn't recorded in the Mac's own full screen or on the way in and out, and F, Globe+F and the toolbar's button leave it."
       }
     ]
   }

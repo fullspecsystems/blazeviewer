@@ -35,6 +35,8 @@ more than four times its size on tape.
 - Mac: Blaze quit unexpectedly when its window was closed with Command-W or the red button.
 - Mac: Blaze could quit unexpectedly the first time it was opened.
 - Mac: Blaze could quit unexpectedly every time it was opened, when it had last been used in full screen or was set to start in full screen.
+- Mac: after quitting in macOS's own full screen, the next window has its old size again instead of filling the screen.
+- Mac: F leaves macOS's own full screen. It used to leave a window without a title bar behind.
 - Mac: Play Folder goes on, and a transcript gets finished, while Blaze is hidden, minimized or covered by another window.
 - Mac: when macOS lacks the language for a transcript, Blaze says so at once and offers to download it, instead of staying at "Listening…".
 - Going back to another language or audio track shows its transcript and subtitles again, not those of the last one.

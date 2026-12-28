@@ -870,6 +870,11 @@ impl AppCore {
             // Toggle borderless fullscreen ⇄ windowed (NS0 5.6): flip the live mode + the
             // persistent preference; the shell applies the window ops (and snapshots/persists the
             // windowed geometry) when it drains the `SetWindowMode` effect (`apply_window_mode`).
+            // In the Mac's own full screen, F leaves that one. Blaze's own on top of it left a window without a title.
+            Action::Fullscreen if self.windowed && self.native_fullscreen.is_some() => {
+                self.effects
+                    .push(contract::CoreEffect::LeaveNativeFullscreen);
+            }
             Action::Fullscreen => {
                 self.fullscreen_toggled_at = Some(self.now); // → short resize settle (#110 §4)
                 self.windowed = !self.windowed;
