@@ -328,6 +328,7 @@ impl ItemDetails {
                 Span { text, .. } | Section { text, .. } | Body { text } => text.capacity(),
                 Pair { label, value } => label.capacity() + value.capacity(),
                 Note { label, text } => label.capacity() + text.capacity(),
+                Chapter { time, title, .. } => time.capacity() + title.capacity(),
             };
             let facts = t.facts.as_ref().map_or(0, |f| {
                 // A module's list of names, which its rows show as well.

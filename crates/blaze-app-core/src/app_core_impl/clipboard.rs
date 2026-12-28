@@ -189,14 +189,7 @@ impl AppCore {
             // what stops the two disagreeing about the same file, including the
             // order the rows come in.
             if let Some(gen) = &details.gen {
-                for row in crate::genmeta::detail_rows(gen) {
-                    lines.push(match row {
-                        DetailRow::Span { text, .. } | DetailRow::Section { text, .. } => text,
-                        DetailRow::Pair { label, value } => format!("{label}: {value}"),
-                        DetailRow::Note { label, text } => format!("{label}: {text}"),
-                        DetailRow::Body { text } => text,
-                    });
-                }
+                lines.extend(crate::genmeta::detail_rows(gen).iter().map(DetailRow::line));
             }
             for (tag, val) in &details.fields {
                 // Skip binary blobs (Apple MakerNote/Padding) that render as meaningless hex.
@@ -208,17 +201,8 @@ impl AppCore {
             // The audio/subtitle tracks (task #98) — the same rows the panel shows, so
             // "Copy Image Details" and the panel can't disagree about the same file.
             if let Some(catalog) = &details.media {
-                for row in crate::tracks::track_rows(catalog, details.has_audio) {
-                    lines.push(match row {
-                        DetailRow::Span { text, .. } | DetailRow::Section { text, .. } => text,
-                        DetailRow::Pair { label, value } => format!("{label}: {value}"),
-                        DetailRow::Note { label, text } => format!("{label}: {text}"),
-                        // Track rows never produce these, but the match stays
-                        // exhaustive so a new row kind is a compile error here
-                        // rather than a silently dropped line.
-                        DetailRow::Body { text } => text,
-                    });
-                }
+                let rows = crate::tracks::track_rows(catalog, details.has_audio);
+                lines.extend(rows.iter().map(DetailRow::line));
             }
         }
         let details = self.exif_cache.get(&item);

@@ -317,6 +317,15 @@ struct InspectorPanelView: View {
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+        case 7:
+            // A chapter. Its time takes one there.
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                ChapterTime(time: row.a, title: row.b) { model.goToChapter(inRow: row.id) }
+                    .frame(width: 116, alignment: .leading)
+                Text(row.b)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         case 3:
             // A muted status line (scanning / idle / error).
             Text(OnDeviceReadiness.linked(row.a))
@@ -359,5 +368,36 @@ struct InspectorPanelView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+/// The time of a chapter in Details, which looks and works like a link.
+private struct ChapterTime: View {
+    let time: String
+    let title: String
+    let go: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: go) {
+            Text(time)
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(Color.accentColor)
+                .underline(hovered)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onContinuousHover { phase in
+            switch phase {
+            case .active:
+                hovered = true
+                NSCursor.pointingHand.set()
+            case .ended:
+                hovered = false
+                NSCursor.arrow.set()
+            }
+        }
+        .help("Go to \(title)")
+        .accessibilityLabel("Go to \(title), \(time)")
     }
 }

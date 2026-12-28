@@ -1332,9 +1332,7 @@ mod tests {
                 DetailRow::Span { text, .. } | DetailRow::Section { text, .. } => {
                     format!("[{text}]")
                 }
-                DetailRow::Pair { label, value } => format!("{label}: {value}"),
-                DetailRow::Note { label, text } => format!("{label}: {text}"),
-                DetailRow::Body { text } => text.clone(),
+                other => other.line(),
             })
             .collect()
     }
@@ -1620,14 +1618,7 @@ mod tests {
         assert_eq!(gen.tool, crate::genmeta::GenTool::Automatic1111);
 
         let rows = core.exif_rows();
-        let text = |r: &DetailRow| match r {
-            DetailRow::Span { text, .. }
-            | DetailRow::Section { text, .. }
-            | DetailRow::Body { text } => text.clone(),
-            DetailRow::Pair { label, value } => format!("{label}: {value}"),
-            DetailRow::Note { label, text } => format!("{label}: {text}"),
-        };
-        let flat: Vec<String> = rows.iter().map(text).collect();
+        let flat: Vec<String> = rows.iter().map(DetailRow::line).collect();
         let heading = flat
             .iter()
             .position(|r| r.contains("Generation"))

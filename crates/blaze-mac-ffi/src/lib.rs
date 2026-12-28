@@ -140,6 +140,8 @@ pub struct AppCoreHandle {
     /// room for them, so they ride here and are read by the `inspector_row_action_*` accessors.
     /// Rebuilt with the snapshot each `inspector_refresh`.
     inspector_actions: Vec<(usize, String, String)>,
+    /// The chapters among the rows, whose times can be clicked (task #341): `(row_index, chapter)`, and whose they are.
+    inspector_chapters: (Option<(u64, usize)>, Vec<(usize, usize)>),
     /// The places that were last searched for in the transcript.
     /// Which recording it was found in, and where.
     transcript_found: (
@@ -353,6 +355,7 @@ impl AppCoreHandle {
             audio_picker_snapshot: Vec::new(),
             inspector_snapshot: Vec::new(),
             inspector_actions: Vec::new(),
+            inspector_chapters: Default::default(),
             transcript_found: Default::default(),
             export_snapshot: None,
             tree_snapshot: TreeRows::Listed(Vec::new()),
@@ -847,6 +850,7 @@ impl AppCoreHandle {
         use blaze_app_core::panels::{DescribeBody, DetailRow, TextBody};
         let mut rows: Vec<(u8, String, String)> = Vec::new();
         self.inspector_actions.clear();
+        self.inspector_chapters = (self.core.listed_item(), Vec::new());
         match Some(self.core.inspector_tab()) {
             // It has a view of its own.
             Some(InspectorTab::Transcript) => {}
@@ -902,6 +906,10 @@ impl AppCoreHandle {
                             rows.push((if bold { 0 } else { 4 }, text, String::new()))
                         }
                         DetailRow::Pair { label, value } => rows.push((1, label, value)),
+                        DetailRow::Chapter { row, time, title } => {
+                            self.inspector_chapters.1.push((rows.len(), row));
+                            rows.push((7, time, title));
+                        }
                         // A Section is a bold kind-0 heading whose inline buttons (Copy prompt /
                         // Copy JSON|parameters, task #137) can't fit the flattened row tuple, so
                         // they ride the parallel `inspector_actions` channel keyed by row index —
@@ -942,7 +950,8 @@ impl AppCoreHandle {
 
     /// Row kind: 0 header, 1 label/value pair, 2 body paragraph, 3 status/muted,
     /// 4 sub-header (regular-weight span under a header, e.g. the folder path),
-    /// 5 italic note (label + italic secondary explanation, task #137).
+    /// 5 italic note (label + italic secondary explanation, task #137), 6 status that ends by itself,
+    /// 7 a chapter: its time, for [`inspector_go`](Self::inspector_go), and its title.
     fn inspector_row_kind(&self, i: usize) -> u8 {
         self.inspector_snapshot.get(i).map(|r| r.0).unwrap_or(0)
     }
@@ -961,6 +970,15 @@ impl AppCoreHandle {
             .get(i)
             .map(|r| r.2.clone())
             .unwrap_or_default()
+    }
+
+    /// The time of the chapter in row `i` was clicked (task #341).
+    fn inspector_go(&mut self, i: usize) {
+        let (list, chapters) = &self.inspector_chapters;
+        let chapter = chapters.iter().find(|(row, _)| *row == i);
+        if let Some((list, &(_, chapter))) = list.zip(chapter) {
+            self.core.go_to_listed_chapter(list, chapter);
+        }
     }
 
     /// How many inline actions row `i` carries (task #137) — non-zero only on a generation
@@ -7394,6 +7412,7 @@ mod ffi {
         fn inspector_row_kind(&self, i: usize) -> u8;
         fn inspector_row_a(&self, i: usize) -> String;
         fn inspector_row_b(&self, i: usize) -> String;
+        fn inspector_go(&mut self, i: usize);
         // Per-row inline actions (task #137) — a generation Section heading's Copy buttons.
         fn inspector_row_action_count(&self, i: usize) -> usize;
         fn inspector_row_action_label(&self, i: usize, j: usize) -> String;

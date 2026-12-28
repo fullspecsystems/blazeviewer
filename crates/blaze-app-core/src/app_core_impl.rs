@@ -162,6 +162,11 @@ fn hud_row(r: DetailRow) -> Row {
     match r {
         DetailRow::Span { text, bold } => Row::Span { text, bold },
         DetailRow::Pair { label, value } => Row::Pair { label, value },
+        // Nothing in the HUD can be clicked.
+        DetailRow::Chapter { time, title, .. } => Row::Pair {
+            label: time,
+            value: title,
+        },
         // The HUD is a static raster with no hit-testing, so a Section's buttons
         // cannot exist here — it degrades to the bold heading it also is. The
         // commands remain on the Edit menu for this path.

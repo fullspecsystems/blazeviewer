@@ -2656,6 +2656,11 @@ impl App {
                 self.core.transcript_go(paragraph, offset);
                 self.transcript_follows = true;
             }
+            A::ListedChapter(row) => {
+                if let Some(list) = self.core.listed_item() {
+                    self.core.go_to_listed_chapter(list, row);
+                }
+            }
             A::WaveformZoom(closer) => self.core.waveform_zoom_by_button(closer),
             A::WaveformBack => self.core.waveform_go_back(),
             A::TranscriptFollow(on) => self.transcript_follows = on,

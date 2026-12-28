@@ -80,6 +80,13 @@ pub enum DetailRow {
         text: String,
         actions: Vec<RowAction>,
     },
+    /// A chapter, or a track of an album in one file: its time takes one there (task #341), so it has to look as if it
+    /// could be clicked. `row` is its place in the list, for [`AppCore::go_to_listed_chapter`](crate::AppCore).
+    Chapter {
+        row: usize,
+        time: String,
+        title: String,
+    },
     /// A label plus an **italic, muted note** — not a value, but an explanation of
     /// why there is no value (task #137): *Prompt — assembled by PromptCombinator*.
     ///
@@ -98,6 +105,21 @@ pub enum DetailRow {
     /// than a blind delete; a Windows session can remove it wholesale if it stays unwanted.
     #[allow(dead_code)]
     Body { text: String },
+}
+
+impl DetailRow {
+    /// As a line of text, to be copied.
+    pub fn line(&self) -> String {
+        match self {
+            DetailRow::Span { text, .. } | DetailRow::Section { text, .. } => text.clone(),
+            DetailRow::Pair { label, value } => format!("{label}: {value}"),
+            DetailRow::Chapter { time, title, .. } => format!("{time}: {title}"),
+            DetailRow::Note { label, text } => format!("{label}: {text}"),
+            // Body text is already the value — a `label:` prefix would be
+            // inventing one, and a pasted prompt must be paste-ready.
+            DetailRow::Body { text } => text.clone(),
+        }
+    }
 }
 
 /// One inline button on a [`DetailRow::Section`] heading (task #137).
@@ -121,14 +143,7 @@ impl DetailsPanel {
     pub fn copy_text(&self) -> String {
         self.rows
             .iter()
-            .map(|r| match r {
-                DetailRow::Span { text, .. } | DetailRow::Section { text, .. } => text.clone(),
-                DetailRow::Pair { label, value } => format!("{label}: {value}"),
-                DetailRow::Note { label, text } => format!("{label}: {text}"),
-                // Body text is already the value — a `label:` prefix would be
-                // inventing one, and a pasted prompt must be paste-ready.
-                DetailRow::Body { text } => text.clone(),
-            })
+            .map(DetailRow::line)
             .collect::<Vec<_>>()
             .join("\n")
     }

@@ -246,6 +246,23 @@ impl AppCore {
         self.go_to_time(position);
     }
 
+    /// Whose chapters Details lists right now. Whoever shows that list keeps this with it: by the time somebody clicks in
+    /// it, another song can be on screen.
+    pub fn listed_item(&self) -> Option<(u64, usize)> {
+        self.displayed_item.map(|item| (self.details_gen, item))
+    }
+
+    /// The time of a chapter in Details was clicked (task #341).
+    pub fn go_to_listed_chapter(&mut self, list: (u64, usize), row: usize) {
+        if self.listed_item() != Some(list) {
+            return;
+        }
+        let chapter = self.song_here().and_then(|s| s.chapters.get(row));
+        if let Some(at) = chapter.map(|c| c.start) {
+            self.go_to_time(at);
+        }
+    }
+
     /// Go to a place in the film or the recording on screen, and start there if it doesn't play yet.
     pub(super) fn go_to_time(&mut self, position: Duration) {
         if let Some(item) = self.displayed_item.filter(|&i| self.item_is_audio(i)) {

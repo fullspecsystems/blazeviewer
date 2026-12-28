@@ -1390,6 +1390,74 @@ pub(super) mod tests {
         assert_eq!(core.media_session_id(), 0, "it's over");
     }
 
+    /// A chapter's time in Details takes one there (task #341).
+    #[test]
+    fn a_chapters_time_in_details_goes_there() {
+        use crate::panels::DetailRow;
+        use blaze_decode::chapters::Chapter;
+        let (mut core, _on) = song_core();
+        let secs = Duration::from_secs;
+        let mark = |s, title: &str| Chapter::new(secs(s), title);
+        let facts = blaze_decode::AudioFacts {
+            duration: Some(secs(4000)),
+            chapters: vec![mark(0, "Intro"), mark(30, ""), mark(3661, "Mail")],
+            ..Default::default()
+        };
+        let known = Some(facts.clone());
+        let track =
+            crate::track_details::Track::new(&Default::default(), &facts, known, Vec::new, 7);
+        let mut details = crate::app_core::ItemDetails::ready(0, Vec::new());
+        details.track = Some(track);
+        core.exif_cache.insert(0, details);
+        let panel = core.details_panel();
+        let listed = panel.rows.iter().filter_map(|r| match r {
+            DetailRow::Chapter { row, time, title } => Some((*row, &time[..], &title[..])),
+            _ => None,
+        });
+        assert_eq!(
+            listed.collect::<Vec<_>>(),
+            [
+                (0, "0:00", "Intro"),
+                (1, "0:30", "Chapter 2"),
+                (2, "1:01:01", "Mail")
+            ]
+        );
+        assert!(panel.copy_text().contains("1:01:01: Mail"));
+        // It hasn't been played yet, so it starts there.
+        let list = core.listed_item().unwrap();
+        core.go_to_listed_chapter(list, 1);
+        let starts = |e: &_| matches!(e, contract::CoreEffect::StartAudio { .. });
+        let from = |e: &_| matches!(e, contract::CoreEffect::StartAudio { start, .. } if *start == secs(30));
+        let fx = effects(&mut core);
+        assert!(has(&fx, from), "{fx:?}");
+        // While it plays it goes there, and the list from before is still good.
+        let id = core.audio_bar().unwrap().session;
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 30.0));
+        effects(&mut core);
+        core.go_to_listed_chapter(list, 2);
+        let to = |e: &_| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if *position == secs(3661));
+        let fx = effects(&mut core);
+        assert!(has(&fx, to) && !has(&fx, starts), "{fx:?}");
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 3661.0));
+        // Paused, it goes there and stays paused.
+        core.toggle_play_pause();
+        core.video_audio_clock(sample(id, AudioClockState::Paused, 3661.0));
+        effects(&mut core);
+        core.go_to_listed_chapter(list, 0);
+        assert!(effects(&mut core).iter().any(
+            |e| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if position.is_zero())
+        ));
+        let session = &core.audio_play.as_ref().unwrap().session;
+        assert_eq!(session.intent(), Intent::Pause);
+        core.video_audio_clock(sample(id, AudioClockState::Paused, 0.0));
+        effects(&mut core);
+        // A row that isn't there, and the list of another song or folder, do nothing.
+        core.go_to_listed_chapter(list, 3);
+        core.go_to_listed_chapter((list.0, 1), 0);
+        core.go_to_listed_chapter((list.0 + 1, list.1), 0);
+        assert!(effects(&mut core).is_empty());
+    }
+
     /// The title of the part that's playing, for under the waveform.
     #[test]
     fn the_title_of_whats_playing() {

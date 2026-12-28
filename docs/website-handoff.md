@@ -6,6 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Chapter times in Details (all platforms)**
+
+- In Details, the time of each chapter is a link: a click goes there. That's for audiobooks, podcasts and albums in one file. Films don't
+  list their chapters in Details.
+- What plays goes on from there, what's paused stays paused, and what hasn't been played yet starts there. The chapter menu, the waveform and
+  the transcript do the same.
+- Guides: Audio (Chapters, Audiobooks, and Albums in One File; Read a Song's Details). A picture of Details with chapters would show it.
+
 **Unreleased · Ember · Shortcuts on other keyboards (Windows and Linux; the Mac follows)**
 
 - With Ctrl, a shortcut goes by the letter or punctuation printed on the key: Ctrl+A is the key marked A on a French keyboard. Without

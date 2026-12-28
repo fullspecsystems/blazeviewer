@@ -299,7 +299,10 @@ pub fn rows(tags: &Tags, facts: Option<&AudioFacts>, chapters: &[Chapter]) -> Ve
     section(&mut out, "Audio", audio(tags, facts));
     module(&mut out, facts);
     section(&mut out, "Pictures", pictures(tags));
-    section(&mut out, "Chapters", chapter_rows(chapters));
+    if !chapters.is_empty() {
+        out.push(heading("Chapters"));
+        out.extend(chapter_rows(chapters));
+    }
     section(&mut out, "Tags", {
         let mut found = tags.found.clone();
         found.dedup();
@@ -440,15 +443,15 @@ fn picture(kind: u8) -> &'static str {
     }
 }
 
-fn chapter_rows(marks: &[Chapter]) -> Vec<(String, String)> {
-    let one = |(i, c): (usize, &Chapter)| {
-        let title = match c.title.as_str() {
-            "" => format!("Chapter {}", i + 1),
+fn chapter_rows(marks: &[Chapter]) -> impl Iterator<Item = DetailRow> + '_ {
+    marks.iter().enumerate().map(|(row, c)| DetailRow::Chapter {
+        row,
+        time: format_video_duration(c.start),
+        title: match c.title.as_str() {
+            "" => format!("Chapter {}", row + 1),
             title => title.into(),
-        };
-        (format_video_duration(c.start), title)
-    };
-    marks.iter().enumerate().map(one).collect()
+        },
+    })
 }
 
 #[cfg(test)]
@@ -480,6 +483,7 @@ mod tests {
         let line = |r: &DetailRow| match r {
             DetailRow::Span { text, .. } => format!("# {text}"),
             DetailRow::Pair { label, value } => format!("{label}: {value}"),
+            DetailRow::Chapter { .. } => r.line(),
             DetailRow::Body { text } => text.clone(),
             other => panic!("{other:?}"),
         };

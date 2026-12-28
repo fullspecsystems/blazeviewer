@@ -1658,6 +1658,13 @@ final class CoreModel {
         if here != transcriptHere { transcriptHere = here }
     }
 
+    /// The time of a chapter in Details was clicked.
+    func goToChapter(inRow row: Int) {
+        core.inspector_go(UInt(row))
+        kick()
+        drainEffects()
+    }
+
     func goInTranscript(_ paragraph: Int, _ offset: Int) {
         core.transcript_go(UInt32(paragraph), UInt32(offset))
         kick()

@@ -1029,9 +1029,7 @@ mod tests {
                 DetailRow::Span { text, .. } | DetailRow::Section { text, .. } => {
                     format!("[{text}]")
                 }
-                DetailRow::Pair { label, value } => format!("{label}: {value}"),
-                DetailRow::Note { label, text } => format!("{label}: {text}"),
-                DetailRow::Body { text } => text.clone(),
+                other => other.line(),
             })
             .collect()
     }

@@ -152,6 +152,8 @@ pub enum PanelAction {
         paragraph: usize,
         offset: usize,
     },
+    /// The time of a chapter in Details was clicked (task #341).
+    ListedChapter(usize),
     /// Closer to the waveform, or further away (task #326).
     WaveformZoom(bool),
     /// Back to where it was before a jump.
@@ -4202,6 +4204,25 @@ fn details_body(
                     // Value fills the remaining width and wraps.
                     ui.add(
                         egui::Label::new(RichText::new(value).size(DETAIL_SIZE).color(p.text))
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+            }
+            // A chapter (task #341): its time is a link that takes one there.
+            DetailRow::Chapter { row, time, title } => {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.allocate_ui(egui::vec2(PAIR_LABEL_W, 0.0), |ui| {
+                        ui.set_width(PAIR_LABEL_W);
+                        let time = RichText::new(time).size(DETAIL_SIZE).color(p.accent);
+                        let link = ui.add(egui::Link::new(time));
+                        if link.on_hover_text(format!("Go to {title}")).clicked() {
+                            actions.push(PanelAction::ListedChapter(*row));
+                        }
+                    });
+                    ui.add(
+                        egui::Label::new(RichText::new(title).size(DETAIL_SIZE).color(p.text))
                             .wrap()
                             .selectable(true),
                     );

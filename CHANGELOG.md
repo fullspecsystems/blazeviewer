@@ -7,6 +7,10 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Added
+
+- **Go to a chapter from Details.** In an audiobook, a podcast, or an album in one file, click a chapter's time to go there.
+
 ### Changed
 
 - A shortcut with Ctrl that you recorded on a French, German or other non-US keyboard may now be on the key that prints its letter. If one moved, record it again in Settings > Shortcuts.
@@ -14,7 +18,6 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - On Windows and Linux, shortcuts with Ctrl go by the letter printed on the key, on French, German, Dvorak and other keyboards. Ctrl+A selects everything from the key marked A, and Ctrl+Z, Ctrl+, and the others work from their own keys. The digit row and the keys without Ctrl stay where they are.
-
 - In a small window, the times under a zoomed-in waveform no longer print over the title of the chapter or track that's playing. The waveform is a little shorter instead.
 - Before a song or module plays, the bar shows the same length as its card and as while it plays. It could say a second more until then.
 
