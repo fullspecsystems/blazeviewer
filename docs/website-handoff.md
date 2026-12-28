@@ -25,7 +25,7 @@ the published manual. Use the Git history of this file for earlier releases.
 **Unreleased · Rowan · Zooming into the waveform (all platforms)**
 
 - **In:** the wheel over the waveform (up is closer), a pinch, a swipe up with two fingers, or the **+** and **-** that come with the
-  pointer. They're to the right of the waveform, one above the other, and in a narrow window on it. From half of the recording down to 10 seconds.
+  pointer. They're to the right of the waveform, one above the other (side by side when the window is too low for that), and in a narrow window on it. From half of the recording down to 10 seconds.
 - **Zoomed in:** the line stays in the middle and the waveform glides by under it, with times below. A click goes to that moment. Dragging the
   waveform, or sliding it with two fingers sideways, moves the moment that's played: the sound follows once it's let go. There's no separate
   view that could be somewhere else than the sound.

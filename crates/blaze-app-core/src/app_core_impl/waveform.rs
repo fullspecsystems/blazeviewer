@@ -111,13 +111,24 @@ impl AppCore {
         let sh = sh.saturating_sub(self.content_top_inset);
         let h = sh as f32 / scale;
         let tall = self.waveform_is_tall();
-        let [_, y, width, height] = place(sw as f32 / scale, h, tall)?;
+        let [_, y, width, mut height] = place(sw as f32 / scale, h, tall)?;
         let cover = self.view.placement(iw, ih, sw, sh);
+        // The title keeps its row below the times of a zoomed waveform and above the bar, also in a small window: the
+        // waveform gives up height for it, and its top stays where it is.
+        let below = REACH + TITLE_GAP + TITLE;
+        let short = BAR + below - (h - y - height);
+        if short > 0.0 {
+            height -= short;
+            if height < 16.0 {
+                return None; // as `place` does
+            }
+        }
+        let bottom = h - y - height;
         Some(WaveformFrame {
             width,
             height,
-            bottom: h - y - height,
-            title_bottom: (h - y - height - REACH - TITLE_GAP - TITLE).max(BAR),
+            bottom,
+            title_bottom: (bottom - below).max(BAR),
             over_cover: self.song_card().is_none() && (cover.y + cover.h) / scale > y - 1.0,
             colored: self.settings.sound_picture == SoundPicture::ColoredWaveform,
         })
@@ -293,6 +304,37 @@ pub(super) mod tests {
         core.view_for(0);
         core.last_present = Some(core.now);
         (on, dir, core)
+    }
+
+    /// In a small window the title was kept above the bar by moving it up, into the row where a zoomed waveform shows its
+    /// times: "3:50" printed over "3 of 6" (Windows, 900 × 585 at 175%, 0.11.1 review). The waveform gives up some height
+    /// instead.
+    #[test]
+    fn in_a_small_window_the_title_keeps_its_row_below_the_times() {
+        let (_on, _dir, mut core) = song();
+        let now = core.now;
+        read(&mut core, now + SETTLED, false);
+        core.viewport.scale_factor = 1.75;
+        let mut seen = 0;
+        for tall in (380..=1100).step_by(15) {
+            let inset = 160;
+            core.fit = Some(FitBox {
+                max_width: (900.0 * 1.75) as u32,
+                max_height: (tall as f32 * 1.75) as u32 + inset,
+            });
+            core.content_top_inset = inset;
+            let Some(frame) = core.waveform_frame() else {
+                continue;
+            };
+            seen += 1;
+            let room = frame.bottom - frame.title_bottom;
+            assert!(room >= REACH + TITLE_GAP + TITLE, "{tall}: {frame:?}");
+            assert!(
+                frame.title_bottom >= BAR && frame.height >= 16.0,
+                "{tall}: {frame:?}"
+            );
+        }
+        assert!(seen > 20, "{seen}");
     }
 
     /// Someone who wants none has none, and the song isn't read for it.

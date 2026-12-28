@@ -7,6 +7,10 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- In a small window, the times under a zoomed-in waveform no longer print over the title of the chapter or track that's playing. The waveform is a little shorter instead.
+
 ## [0.11.1] - 2026-12-28
 
 ### Highlights
