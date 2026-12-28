@@ -8,6 +8,29 @@ struct NativeFullScreen {
     static let longest: TimeInterval = 3
 
     private var movingUntil: Date?
+    /// Where the window was when it went in.
+    private var windowed: NSRect?
+
+    /// On the way in, before AppKit has resized the window.
+    mutating func goesIn(from frame: NSRect) {
+        windowed = frame
+    }
+
+    /// Where to put the window once it's out, if AppKit brought it back somewhere else: where it was when it went in
+    /// (task #344). AppKit brings a window back to where the person last put it by hand. A frame Blaze set itself, like
+    /// the remembered one at the start, doesn't count for it, so the window came back at SwiftUI's own size, and that
+    /// was remembered. Nil when the window is there already, or when that place is on no screen any more and AppKit
+    /// has found it another. Answers once for each way in.
+    mutating func frameToPutBack(from frame: NSRect, screens: [NSRect]) -> NSRect? {
+        defer { windowed = nil }
+        guard let windowed, windowed != frame else { return nil }
+        // Enough of it to see and to grab, as for the remembered window at the start.
+        let reachable = screens.contains { screen in
+            let seen = screen.intersection(windowed)
+            return seen.width >= 100 && seen.height >= 40
+        }
+        return reachable ? windowed : nil
+    }
 
     mutating func beginsToMove(at now: Date = Date()) {
         movingUntil = now.addingTimeInterval(Self.longest)

@@ -1157,6 +1157,17 @@ final class CoreModel {
         core.set_native_fullscreen(on, on ? FullScreenShortcut.current(in: NSApp.mainMenu) : "")
     }
 
+    /// Out of the Mac's own full screen, the window goes back to where it was when it went in (task #344). AppKit's own
+    /// way out has ended by now, so this is one more step and not a fight with it.
+    private func putBackAfterNativeFullScreen() {
+        guard let window = hostWindow, !window.styleMask.contains(.fullScreen), !speedModeFullscreen,
+            let frame = nativeFullScreen.frameToPutBack(
+                from: window.frame, screens: NSScreen.screens.map(\.visibleFrame))
+        else { return }
+        log("out of the Mac's full screen at \(window.frame), back to \(frame)")
+        window.setFrame(frame, display: true)
+    }
+
     /// The View menu's item for the Mac's own full screen says what it would do now.
     private func nameFullScreenItem() {
         FullScreenShortcut.name(
@@ -4447,6 +4458,14 @@ final class CoreModel {
                 MainActor.assumeIsolated { self?.noteWindowGeometry() }
             })
         }
+        geometryObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main
+        ) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let self, let window, !self.speedModeFullscreen else { return }
+                self.nativeFullScreen.goesIn(from: window.frame)
+            }
+        })
         for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
             geometryObservers.append(NotificationCenter.default.addObserver(
                 forName: name, object: window, queue: .main
@@ -4460,6 +4479,7 @@ final class CoreModel {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.nativeFullScreen.hasMoved()
+                    self?.putBackAfterNativeFullScreen()
                     self?.nameFullScreenItem()
                     self?.noteWindowGeometry()
                 }
