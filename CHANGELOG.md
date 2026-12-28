@@ -7,6 +7,14 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Changed
+
+- Quick Look shows a small P-touch label at no more than four times its size on tape, instead of filling the window with it.
+
+### Fixed
+
+- On a new Mac, Blaze could quit unexpectedly on its first start when it was opened in the background.
+
 ## [0.11.0] - 2026-12-28
 
 ### Highlights

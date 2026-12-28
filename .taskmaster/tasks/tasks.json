@@ -2218,17 +2218,6 @@
         "subtasks": []
       },
       {
-        "id": 334,
-        "title": "Quick Look shows a small label much too tall",
-        "description": "The owner, 2026-12-28: \"quickview makes the tiny labels hilariously tall. Maybe we should consider quickview limiting how tal it makes a label?\" First on the list for the version after 0.11.0.",
-        "details": "Labels are drawn as vectors to fill the box that Quick Look asks for (draw_whole in blaze-decode/src/svg.rs), and pointSize in mac/Sources/BlazeQuickLook/PreviewProvider.swift only limits the result to 1280 x 800 points. Giz's suggestion: for labels only, about four times the size on tape, at most about 300 points tall, still drawn at 2x. The size on tape is known in label.rs. Look at Quick Look's own smallest window first.",
-        "testStrategy": "A 12 mm label comes out about 136 points tall, a long one still fits the width, and both are sharp. A look in the macOS 27 VM.",
-        "status": "pending",
-        "priority": "high",
-        "dependencies": [],
-        "subtasks": []
-      },
-      {
         "id": 335,
         "title": "A long message is cut off at both sides of a small window",
         "description": "Seen while trying the ARM64 package of 0.11.0 in a window of 650 points: \"To transcribe this, download a speech model (Settings\", and the rest is gone.",

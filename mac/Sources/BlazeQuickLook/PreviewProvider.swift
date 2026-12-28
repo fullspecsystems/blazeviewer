@@ -10,6 +10,7 @@ import Foundation
 import ImageIO
 import BlazeQuickLookPages
 import QuickLookUI
+import RustXcframework
 import UniformTypeIdentifiers
 
 @objc(BlazeQuickLookPreviewProvider)
@@ -54,19 +55,12 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
         let (image, owned) = try await Core.render(
             url, format: format, byPath: byPath,
             maxWidth: Self.maxPixels.width, maxHeight: Self.maxPixels.height)
-        let size = Self.pointSize(width: image.width, height: image.height)
+        let size = PictureSize.points(
+            width: image.width, height: image.height, perPoint: Int(blaze_preview_per_point(owned.handle)))
         return QLPreviewReply(contextSize: size, isBitmap: true) { context, _ in
             _ = owned  // the pixels live as long as this reply might draw
             context.draw(image, in: CGRect(origin: .zero, size: size))
         }
-    }
-
-    /// Fit within 1280 x 800 points without enlarging: a full-size render is shown at 2x (sharp
-    /// on Retina), a small raster at one pixel per point, as Quick Look shows a small PNG.
-    static func pointSize(width: Int, height: Int) -> CGSize {
-        let w = CGFloat(max(width, 1)), h = CGFloat(max(height, 1))
-        let s = min(1, 1280 / w, 800 / h)
-        return CGSize(width: (w * s).rounded(), height: (h * s).rounded())
     }
 
     /// A video macOS can't play: its poster above its facts. If Apple's player can play this one

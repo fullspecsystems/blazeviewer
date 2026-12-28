@@ -52,6 +52,8 @@ int32_t blaze_preview_render_file(uint32_t format, const char *path,
 const uint8_t *blaze_preview_pixels(const BlazePreview *p, size_t *len);
 uint32_t blaze_preview_width(const BlazePreview *p);
 uint32_t blaze_preview_height(const BlazePreview *p);
+// How many pixels at least go into a point on screen: 2 for one that's as large as it should get at 2x (a label), else 1.
+uint32_t blaze_preview_per_point(const BlazePreview *p);
 void blaze_preview_free(BlazePreview *p);
 
 // A video's facts for its preview: lines of "H\t<heading>" or "P\t<label>\t<value>", UTF-8.

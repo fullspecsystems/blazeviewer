@@ -241,6 +241,17 @@ pub unsafe extern "C" fn blaze_preview_height(p: *const BlazePreview) -> u32 {
     unsafe { p.as_ref() }.map_or(0, |p| p.0.height)
 }
 
+/// How many pixels of `p` at least go into a point on screen: 2 for a picture that's as large as it should get at
+/// 2x (a label), else 1; 0 for null.
+///
+/// # Safety
+/// `p` must be null or a live `BlazePreview`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn blaze_preview_per_point(p: *const BlazePreview) -> u32 {
+    // SAFETY: by contract, `p` is null or live.
+    unsafe { p.as_ref() }.map_or(0, |p| p.0.per_point)
+}
+
 /// Free a preview. Null is a no-op.
 ///
 /// # Safety
@@ -323,6 +334,7 @@ mod tests {
             assert_eq!(len, 0);
             assert_eq!(blaze_preview_width(std::ptr::null()), 0);
             assert_eq!(blaze_preview_height(std::ptr::null()), 0);
+            assert_eq!(blaze_preview_per_point(std::ptr::null()), 0);
             blaze_preview_free(std::ptr::null_mut());
         }
     }

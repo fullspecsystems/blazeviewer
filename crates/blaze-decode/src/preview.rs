@@ -110,12 +110,18 @@ impl PreviewLimits {
     }
 }
 
+/// How many times its size on tape a label is shown at most. Most tape is 12 mm high, and a preview has room for 280.
+const LABEL_ZOOM: f64 = 4.0;
+
 /// A preview: tightly packed, **premultiplied**, sRGB-encoded RGBA8 (CoreGraphics'
 /// `kCGImageAlphaPremultipliedLast`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewImage {
     pub width: u32,
     pub height: u32,
+    /// How many of its pixels at least go into a point (1/72 inch) on screen: 2 for one that's as large as it should get,
+    /// so it's sharp on a Retina display.
+    pub per_point: u32,
     pub rgba: Box<[u8]>,
 }
 
@@ -174,7 +180,7 @@ pub fn render(
             model::decode_model_with(ModelFormat::ThreeMf, &req, &limits.mesh)
         }
         PreviewFormat::Step => model::decode_model_with(ModelFormat::Step, &req, &limits.mesh),
-        PreviewFormat::Label => crate::label::decode(&req),
+        PreviewFormat::Label => crate::label::decode_at_most(&req, LABEL_ZOOM * 2.0),
         // Handled above.
         PreviewFormat::Qoi
         | PreviewFormat::Pnm
@@ -184,7 +190,11 @@ pub fn render(
         | PreviewFormat::Video => Err(DecodeError::Unsupported),
     })
     .map_err(classify)?;
-    normalize(img, fit).ok_or(PreviewError::Unreadable)
+    let mut img = normalize(img, fit).ok_or(PreviewError::Unreadable)?;
+    if format == PreviewFormat::Label {
+        img.per_point = 2;
+    }
+    Ok(img)
 }
 
 /// The extensions a comic page may have. Anything else in the archive (text, `.scad`, a model,
@@ -308,6 +318,7 @@ fn normalize(img: DecodedImage, fit: FitBox) -> Option<PreviewImage> {
     Some(PreviewImage {
         width: img.width,
         height: img.height,
+        per_point: 1,
         rgba: rgba.into_boxed_slice(),
     })
 }
@@ -445,6 +456,27 @@ mod tests {
             render(PreviewFormat::Label, b"hello", &limits(400, 300)),
             Err(PreviewError::Unreadable)
         );
+    }
+
+    /// The owner, 2026-12-28: "quickview makes the tiny labels hilariously tall". This one is 100 x 50 points on tape.
+    #[test]
+    fn a_label_is_at_most_four_times_as_large_as_on_tape() {
+        let size = |max_w, max_h| {
+            let label = crate::label::tests::label("");
+            let img = render(PreviewFormat::Label, &label, &limits(max_w, max_h)).unwrap();
+            assert_eq!(img.per_point, 2);
+            (img.width, img.height)
+        };
+        assert_eq!(size(2560, 1600), (800, 400), "400 x 200 points");
+        // A long one is held back by the box, as before.
+        assert_eq!(size(600, 1600), (600, 300));
+        // Nothing else has a size of its own.
+        let png = render(
+            PreviewFormat::Qoi,
+            &raster(image::ImageFormat::Qoi),
+            &limits(99, 99),
+        );
+        assert_eq!(png.unwrap().per_point, 1);
     }
 
     /// A 4 x 3 picture, opaque red except one half-transparent green pixel, in `fmt`.

@@ -162,8 +162,24 @@ pub fn label_text(bytes: &[u8]) -> Result<LabelText, DecodeError> {
 }
 
 pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
+    decode_at_most(req, f64::INFINITY)
+}
+
+/// The same, with no more than `per_point` pixels for each point (1/72 inch) of its size on tape, whatever would fit.
+pub(crate) fn decode_at_most(
+    req: &DecodeRequest,
+    per_point: f64,
+) -> Result<DecodedImage, DecodeError> {
     let (tree, info) = open(req.bytes)?;
-    let mut img = svg::draw_whole(&tree, req.fit, NATURAL_DPI / 96.0, CODEC)?;
+    let side = |mm: f64, fit: u32| {
+        let most = (mm / 25.4 * 72.0 * per_point).round().max(1.0);
+        fit.min(most as u32) // what's too large for it is the largest there is
+    };
+    let fit = req.fit.map(|f| crate::FitBox {
+        max_width: side(info.width_mm, f.max_width),
+        max_height: side(info.height_mm, f.max_height),
+    });
+    let mut img = svg::draw_whole(&tree, fit, NATURAL_DPI / 96.0, CODEC)?;
     img.model = Some(Arc::new(ModelInfo {
         source_bytes: req.bytes.len() as u64,
         geometry: None,
