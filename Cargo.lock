@@ -3911,8 +3911,8 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
 name = "lbx-render"
-version = "0.12.5"
-source = "git+https://github.com/jdlien/lbx-render?tag=v0.12.5#50c84324f81ef9488c540b5c0c55ffed3ac2fcea"
+version = "0.12.6"
+source = "git+https://github.com/jdlien/lbx-render?tag=v0.12.6#48f43ff1fd90008aaf73bcb95e7f383be76d9731"
 dependencies = [
  "base64",
  "flate2",
