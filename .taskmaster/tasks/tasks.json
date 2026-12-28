@@ -2253,13 +2253,13 @@
       },
       {
         "id": 343,
-        "title": "Mac: Command shortcuts go by the letter on the key",
-        "description": "On a French keyboard Command-Q selects every photo and doesn't quit, because keys go by their position. Confirmed 2026-12-28, since 0.10.0.",
+        "title": "Command and Ctrl shortcuts go by the letter on the key",
+        "description": "On a French keyboard Command-Q selects every photo and doesn't quit, because keys go by their position. Confirmed on the Mac 2026-12-28, since 0.10.0. On Windows and Linux Select All, Undo and Settings are on the wrong keys (read in the code).",
         "status": "pending",
         "priority": "high",
         "dependencies": [],
         "subtasks": [],
-        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. With Command held, a key counts by its letter, as in the menus of other Mac apps, and by its position only where the layout has no Latin letters. Keys without Command stay by position, so that Z and X are side by side everywhere. To check: Command with W, A, Z, comma and the digits on a French layout, the same on a German one, Shift, Option and Dvorak - QWERTY Command, the Shortcuts editor (what it records and shows has to be what works), and a keymap of one's own. Windows and Linux may have the same with Ctrl: Ember is asked about that."
+        "details": "For 0.11.2 (the owner, 2026-12-28). Ember writes the shared rule, a pure function in blaze-app-core with tables for French, German, Dvorak, Russian and US, and uses it in the winit shell. Fabio uses the same one on the Mac.\n\nThe rule: without Command or Ctrl a key counts by its position, as today, so that Z and X are side by side everywhere. With either of them:\n1. The digit row, the number pad and keys that print nothing keep their position. (On a French keyboard the 6 key prints \"-\", and Ctrl+6 has to stay Ctrl+6.)\n2. A key that prints a Latin letter without Shift counts as that letter.\n3. A key that prints a comma, a period, a slash, a semicolon, \"=\", \"-\" or a bracket counts as that one, and \"+\" counts as \"=\".\n4. Everything else keeps its position, such as Russian letters and dead keys.\n\nShift and Option don't change which key it is. The key that was pressed stays the same until it's let go, whatever happens to Command or Ctrl meanwhile, or a held key gets stuck. The same rule goes for the Shortcuts editor (what it records is what works) and for the search field of the transcript. On a US keyboard nothing may change. A shortcut that somebody recorded on another layout may move to the key that prints its letter, which belongs in the changelog. AltGr on Windows is Ctrl and Alt together, and typing with it isn't a shortcut."
       },
       {
         "id": 344,
