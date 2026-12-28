@@ -175,6 +175,9 @@ struct Shared {
     /// Tests: the first channel of everything handed to the endpoint, before the volume.
     #[cfg(test)]
     tap: std::sync::Mutex<Vec<f32>>,
+    /// Tests: the same, with the volume it was written at.
+    #[cfg(test)]
+    tap_out: std::sync::Mutex<Vec<f32>>,
 }
 
 impl Shared {
@@ -294,6 +297,8 @@ impl WasapiAudio {
             recoveries: AtomicU64::new(0),
             #[cfg(test)]
             tap: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            tap_out: std::sync::Mutex::new(Vec::new()),
         });
         let thread_shared = shared.clone();
         std::thread::Builder::new()
@@ -391,6 +396,12 @@ impl WasapiAudio {
     #[cfg(all(test, feature = "ffprobe"))]
     pub fn tapped(&self) -> Vec<f32> {
         self.shared.tap.lock().unwrap().clone()
+    }
+
+    /// Tests: what was handed to the endpoint so far, at the volume it was written with (first channel).
+    #[cfg(all(test, feature = "ffprobe"))]
+    pub fn tapped_out(&self) -> Vec<f32> {
+        self.shared.tap_out.lock().unwrap().clone()
     }
 
     /// Tests: how many times the engine opened an output again and went on.
@@ -1094,7 +1105,25 @@ unsafe fn drive(
                         engine.note_heard(&sink);
                         shared.set_state(ST_PAUSED);
                     }
-                    Ok(Cmd::SetGain(m)) => gain = m,
+                    Ok(Cmd::SetGain(m)) => {
+                        let changed = m != gain;
+                        gain = m;
+                        // Paused, the endpoint still holds about LEAD of sound written at the old volume, and it
+                        // would be heard first after Play: unmuted for a moment after muting (review, 2026-12-28).
+                        // So it's written again, from the place heard. Playing, the new volume follows within LEAD.
+                        if changed && !playing {
+                            engine.note_heard(&sink);
+                            let heard = engine.heard;
+                            let _ = sink.client.Reset();
+                            engine.reseek(heard)?;
+                            let refilled =
+                                injected_loss(shared).and_then(|()| engine.fill(&sink, gain));
+                            let Some(()) = lost(refilled, &mut lost_why)? else {
+                                continue 'run;
+                            };
+                            shared.set_position(heard);
+                        }
+                    }
                     Ok(Cmd::Seek(pos)) => {
                         // Wall time of the reseek — the term that stacks on the core's
                         // settle residual (PB_AV_SYNC) to make the felt A/V gap. The
@@ -1831,6 +1860,11 @@ impl Engine {
                 .lock()
                 .unwrap()
                 .extend(pending[..take].iter().step_by(channels));
+            #[cfg(test)]
+            self.shared.tap_out.lock().unwrap().extend(
+                (pending[..take].iter().step_by(channels))
+                    .map(|s| crate::video_audio::scaled_sample(*s, gain)),
+            );
             for frame in pending[..take].chunks_exact(channels) {
                 write_frame(sink, ptr, produced, frame, gain);
                 produced += 1;
@@ -2388,6 +2422,43 @@ mod tests {
             faults.len(),
             &faults[..faults.len().min(12)]
         );
+    }
+
+    /// Paused, muted, played again: what the endpoint holds was written at the old volume, and about `LEAD` of it was
+    /// heard after the resume (review, 2026-12-28). A new volume while paused rewrites it at once, from the place heard.
+    /// Inaudible either way: from 0.001 to silence.
+    #[test]
+    fn a_new_volume_while_paused_rewrites_what_the_endpoint_holds() {
+        let a = WasapiAudio::open_track(&tone(30), SID, 0.001, Duration::ZERO).expect("a thread");
+        wait(&a, Duration::from_secs(5), |s, _| {
+            s != AudioClockState::Opening
+        });
+        if state(&a).0 != AudioClockState::Paused {
+            eprintln!("no output to play on: skipped");
+            return;
+        }
+        a.resume();
+        wait(&a, Duration::from_secs(5), |s, at| {
+            s == AudioClockState::Playing && at >= Duration::from_millis(500)
+        })
+        .expect("it plays");
+        a.pause();
+        wait(&a, Duration::from_secs(2), |s, _| s == AudioClockState::Paused).expect("paused");
+        std::thread::sleep(Duration::from_millis(50));
+        let heard = state(&a).1;
+        let written = a.tapped_out().len();
+        a.set_gain(0.0);
+        std::thread::sleep(Duration::from_millis(200));
+        let out = a.tapped_out();
+        let rewritten = &out[written..];
+        let lead = (LEAD.as_secs_f64() * 44_100.0 * 0.9) as usize;
+        assert!(
+            rewritten.len() >= lead,
+            "{} frames written again while paused, not the {lead} the endpoint holds",
+            rewritten.len()
+        );
+        assert!(rewritten.iter().all(|s| *s == 0.0), "at the new volume");
+        assert_eq!(state(&a).1, heard, "from the place heard, not after what was queued");
     }
 
     #[test]
