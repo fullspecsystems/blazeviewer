@@ -2101,9 +2101,12 @@ impl App {
         // frame composite the stale, old-size overlay texture — stretched to the new
         // viewport by the 1:1 fullscreen-triangle compositor. Only when a panel or the
         // info line is actually shown; nothing composites otherwise.
+        //
+        // It stays dirty, so the panels are laid out once more on the next frame (task #348): a
+        // scroll area, such as a long Details, sizes itself from the frame before, so the first
+        // pass at a taller size leaves the newly shown part blank until something else redraws.
         if self.overlay_visible() {
             self.render_overlay_frame();
-            self.overlay_dirty = false;
         }
     }
 

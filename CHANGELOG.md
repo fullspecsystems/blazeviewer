@@ -25,6 +25,7 @@ with any pre-release suffix carried only by the tag.
 - In a small window, the times under a zoomed-in waveform no longer print over the title of the chapter or track that's playing. The waveform is a little shorter instead.
 - Before a song or module plays, the bar shows the same length as its card and as while it plays. It could say a second more until then.
 - On Windows, a window restored from the taskbar is drawn again at once. It could stay pale, without its toolbar, until the pointer moved over it.
+- On Windows, when the window grows, a long Details panel is drawn down to its new bottom at once. The new part stayed blank until the pointer was over it.
 - In a narrow Details panel, the Copy prompt and Copy parameters buttons of a generated picture go on a line under their heading instead of over its end.
 
 ## [0.11.1] - 2026-12-28
