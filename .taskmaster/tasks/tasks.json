@@ -2263,17 +2263,6 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
-      },
-      {
-        "id": 331,
-        "title": "Mac: the gray names in Details are hard to read over something white",
-        "description": "In the dark theme, over a white label or page, the panel turns gray, and the names of the rows are gray as well.",
-        "details": "Measured in the virtual Mac with macOS 27 on 2026-12-27, dark theme, panel opacity at its default of 92%, over a white label: the panel is (116, 115, 115), the names of the rows have a contrast of 1.9:1 and the values 3.9:1. Over something dark it's 5.9:1 and 11.2:1. Text this small should have 4.5:1. The same find as #325 on Windows, where a dark panel's alpha is worked out by how solid it looks over white (opacity_to_alpha), and the gray is lighter.\n\nFirst: whether it's as pale on a real screen, since the material may be drawn differently there. Then a proposal to the owner, with pictures of both. PanelChrome.swift draws all of them: the system's regularMaterial with that opacity.",
-        "testStrategy": "Measure the contrast over white, gray and black in both themes, on a real Mac as well.",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": []
       }
     ],
     "metadata": {
