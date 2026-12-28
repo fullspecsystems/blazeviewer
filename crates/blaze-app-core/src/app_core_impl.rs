@@ -5630,6 +5630,13 @@ fn run_platform_video_producer(
     options: blaze_decode::VideoProducerOptions,
     hevc_route: Option<bool>,
 ) {
+    if crate::video::is_encrypted(input) {
+        let _ = events.send(crate::video::VideoProducerEvent::Failed {
+            session_id: id,
+            error: "This video is copy-protected, so Blaze can't play it".into(),
+        });
+        return;
+    }
     // The FFmpeg reader honors `cancel` via its interrupt callback (plan 1F). The
     // Windows MF reader has its own Stop/disconnect teardown and isn't wired to
     // this flag yet — its reads are local and don't block on network the way SMB
@@ -5679,6 +5686,48 @@ mod tests {
         rgba_full, seed_details, stuck_preview_core, test_core, text_result, track, DeriveOk,
         FakeArchive,
     };
+
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+    #[test]
+    fn a_locked_disc_says_so() {
+        use crate::video::{SeekGeneration, VideoInput, VideoProducerEvent, VideoSessionId};
+        // Of each 6,144 bytes, 16 are readable: the mark, a time, and the start of a packet.
+        let mut locked = vec![0x99; 3 * 6144];
+        for unit in locked.chunks_mut(6144) {
+            unit[..5].copy_from_slice(&[0xc0, 0, 0, 0, 0x47]);
+        }
+        let mut other = locked.clone();
+        other[0] = 0; // not marked, so it's just a broken file
+        for (name, bytes, says_so) in [("locked", locked, true), ("other", other, false)] {
+            let file = format!("blaze_{name}_{}.m2ts", std::process::id());
+            let path = std::env::temp_dir().join(file);
+            std::fs::write(&path, bytes).unwrap();
+            let input = VideoInput::BluRay {
+                path: path.clone(),
+                stream_languages: Default::default(),
+            };
+            let (events, heard) = std::sync::mpsc::channel();
+            let (_msgs, from_us) = std::sync::mpsc::channel();
+            let options = blaze_decode::VideoProducerOptions {
+                planar: false,
+                supports_p010: false,
+                deinterlace: false,
+                decoder: Default::default(),
+            };
+            let (id, first) = (VideoSessionId(1), SeekGeneration::FIRST);
+            let stop = Default::default();
+            run_platform_video_producer(
+                &input, None, id, first, events, from_us, stop, options, None,
+            );
+            let _ = std::fs::remove_file(&path);
+            let why = heard.iter().find_map(|event| match event {
+                VideoProducerEvent::Failed { error, .. } => Some(error),
+                _ => None,
+            });
+            let why = why.expect("it can't be played");
+            assert_eq!(why.contains("copy-protected"), says_so, "{why}");
+        }
+    }
 
     #[test]
     fn odd_display_poster_finishes_sharpening_even_below_fit() {

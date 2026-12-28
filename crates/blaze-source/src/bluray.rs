@@ -1100,9 +1100,49 @@ pub fn report(folder: &Path, playlists_only: bool, out: &mut dyn io::Write) -> i
     Ok(())
 }
 
+/// Whether a transport stream from a disc is still encrypted (AACS). Without its key nothing in it can be read, and players
+/// blame the container. Of each 6,144 bytes only the first 16 are readable then, and the first two bits say that it's so.
+pub fn is_encrypted(path: &Path) -> bool {
+    let mut unit = Vec::with_capacity(UNIT);
+    let read = fs::File::open(path).and_then(|f| f.take(UNIT as u64).read_to_end(&mut unit));
+    read.is_ok() && unit_is_encrypted(&unit)
+}
+
+/// 32 packets of 192 bytes, each with its time in front of it.
+const UNIT: usize = 32 * 192;
+
+fn unit_is_encrypted(unit: &[u8]) -> bool {
+    let sync = |packet: &[u8]| packet[4] == 0x47;
+    let mut packets = unit.chunks_exact(192);
+    let marked = packets.next().is_some_and(|p| p[0] & 0xc0 != 0 && sync(p));
+    // Some of the others have the right byte by chance.
+    marked && packets.len() == 31 && packets.filter(|p| sync(p)).count() < 16
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encrypted_stream_is_told_from_a_plain_one() {
+        let mut plain = vec![0x5a; UNIT];
+        plain.chunks_mut(192).for_each(|p| (p[0], p[4]) = (0, 0x47));
+        assert!(!unit_is_encrypted(&plain));
+        // Marked as protected, but it can be read: a decrypted copy.
+        plain[0] = 0xc0;
+        assert!(!unit_is_encrypted(&plain));
+        let mut locked = plain.clone();
+        let mut noise = 7u32;
+        for byte in &mut locked[16..] {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *byte = (noise >> 24) as u8;
+        }
+        assert!(unit_is_encrypted(&locked));
+        // Without the mark it's just a broken file. A short or an empty one is, too.
+        assert!(!unit_is_encrypted(&locked[..UNIT - 192]) && !unit_is_encrypted(&[]));
+        locked[0] = 0;
+        assert!(!unit_is_encrypted(&locked));
+    }
 
     fn title(id: u32, clips: &[u32], seconds: u32) -> Title {
         Title {

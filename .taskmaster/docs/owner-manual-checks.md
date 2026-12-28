@@ -16,10 +16,12 @@ and paths go in `.taskmaster/local/notes.md`, never here.
 
 Everything else in this file can wait until after it.
 
-- [ ] **35. At the Windows PC itself, not over Remote Desktop.** Play a podcast, zoom into its waveform until you see single words, and let it
-  run. *Expect* it to glide without stuttering. With a precision touchpad or the Magic Trackpad: a pinch zooms, two fingers sideways slide
-  it, and nothing jumps when you let go. (#326)
-- [ ] **36. Windows PC.** Open Details and Folders over a bright photo, in the dark theme. *Expect* all the text to be easy to read. (#325)
+- [ ] **35. Windows, in the virtual machine on the Studio.** The PC itself is out of reach, and Remote Desktop shows neither smooth
+  movement nor touchpad gestures. Play a podcast, zoom into its waveform until you see single words, and let it run. *Expect* it to glide
+  without stuttering. If there's a trackpad at the Studio: a pinch zooms, two fingers sideways slide it, and nothing jumps when you let go.
+  (#326. The wheel is tried on the PC over Remote Desktop.)
+- [ ] **36. Windows, over Remote Desktop is fine.** Open Details and Folders over a bright photo, in the dark theme. *Expect* all the text
+  to be easy to read. (#325)
 - [ ] **37. Your own labels.** On the Mac, one with a fancy border or clip art, in Blaze and with Space in Finder. *Expect* the same picture
   in both. On Windows, copy one into another app, export one, and look for `.lbx` files in the Open dialog. (#330)
 - [ ] **38. Apple Photos, if you like.** Turn a Live Photo that's only in iCloud and save the rotation. Delete a photo you don't mind losing,

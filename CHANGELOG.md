@@ -142,6 +142,7 @@ holds up the window or the photos on your other drives.
   lists of files, whether you launch Blaze with them, drop them or choose them in the Open dialog. What you had open
   stays on screen meanwhile. After a moment a small note at the top says what's being opened, with a Cancel button.
   If the drive never answers, what you had open stays, and a short message says that Blaze couldn't find the files.
+- Playing a Blu-ray folder that's still copy-protected says so. On Windows, Blaze blamed the video container.
 - A damaged or malicious `.tar.zst` archive can no longer use up all memory.
 - On Linux, Describe could stop with a connection error when nothing was wrong with the connection.
 - `--start-at`, `--shuffle` and `--reverse` work with several files on the Mac, too.

@@ -245,6 +245,16 @@ pub(crate) fn file_input(source: &dyn ItemSource, item: usize, path: &Path) -> V
     }
 }
 
+/// Whether this comes from a disc and is still encrypted. It reads the first 6 KB of an `.m2ts`, and nothing of any other file.
+#[cfg(any(windows, feature = "ffvideo"))]
+pub(crate) fn is_encrypted(input: &VideoInput) -> bool {
+    let (VideoInput::Path(path) | VideoInput::BluRay { path, .. }) = input else {
+        return false;
+    };
+    let ext = path.extension().and_then(|e| e.to_str());
+    ext.is_some_and(|e| e.eq_ignore_ascii_case("m2ts")) && blaze_source::bluray::is_encrypted(path)
+}
+
 /// What item `item` of `source` *is* — the dispatch the decode scheduler runs **before**
 /// any `source.bytes()` request. A virtual disc item is an MPEG program or transport
 /// stream. Other video is decided by the item **name's**
