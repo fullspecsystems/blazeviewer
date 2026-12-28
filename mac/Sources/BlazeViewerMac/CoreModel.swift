@@ -4530,7 +4530,9 @@ final class CoreModel {
     }
 
     private func clampToScreenNow() {
-        guard !speedModeFullscreen, let window = hostWindow, let screen = window.screen
+        // Not in the Mac's own full screen either: AppKit sizes that window, taller than what the screen calls visible
+        // there, and a clamp shrank it by the menu bar's height for a moment each time the window went in.
+        guard !speedModeFullscreen, !inNativeFullScreen, let window = hostWindow, let screen = window.screen
         else { return }
         let visible = screen.visibleFrame
         let frame = window.frame
