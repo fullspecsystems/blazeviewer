@@ -230,8 +230,22 @@ $FeatureList = $Features -join ","
 Write-Host "==> cargo build --release -p blaze-app --features $FeatureList" -ForegroundColor Cyan
 cargo build --release -p blaze-app --features $FeatureList
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
-$Exe = "target\release\blazeviewer.exe"
+# Where Cargo just built: CARGO_TARGET_DIR when it's set, as build-windows.ps1 does. A fixed target\release would sign
+# and pack whatever old exe lay there (review, 2026-12-28).
+$Release = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }) "release"
+$Exe = Join-Path $Release "blazeviewer.exe"
 if (-not (Test-Path $Exe)) { throw "$Exe not found after build" }
+# And it's this commit's exe: build.rs stamps `git rev-parse --short HEAD` into it (PB_BUILD_ID, the About dialog), once,
+# as plain text. A stale exe from any other cause fails here, before anything is signed.
+$Head = (git rev-parse --short HEAD).Trim()
+$Bytes = [System.Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($Exe))
+if (-not $Bytes.Contains($Head)) {
+    throw "$Exe doesn't carry this commit's build id ($Head): it wasn't built from this tree. Nothing was signed."
+}
+if ($Bytes.Contains("$Head-dirty") -and -not $AllowDirty) {
+    throw "$Exe carries $Head-dirty: it was built from a dirty tree. Nothing was signed."
+}
+Write-Host "==> $Exe carries build id $Head" -ForegroundColor Green
 
 # ── 3b. Gate 2 of 2: the build we just ran is itself what rewrites Cargo.lock after a version
 #       bump, so a tree that passed the preflight can be dirty NOW — and build.rs stamped that
@@ -350,7 +364,7 @@ if ($importsWhisper -and $Arch -eq "x64") {
         if (-not ($engineDlls | Where-Object Name -eq $need)) { throw "$need not found in $WhisperBin. Run scripts/setup-whisper.ps1." }
     }
     if (-not ($engineDlls | Where-Object Name -like "ggml-cpu-*.dll")) { throw "No ggml CPU backend in ${WhisperBin}, so transcription would find no device." }
-    $shim = Join-Path $RepoRoot "target\release\blaze-speech.dll"
+    $shim = Join-Path $Release "blaze-speech.dll"
     if (-not (Test-Path $shim)) { throw "$shim wasn't built: blaze-speech builds it with the ``speech`` feature." }
     # Silero's voice detector, for Settings' "Skip music and silence" (blaze_speech::VAD); setup-whisper.ps1 put it in bin.
     $vad = Join-Path $WhisperBin "ggml-silero-v6.2.0.bin"
