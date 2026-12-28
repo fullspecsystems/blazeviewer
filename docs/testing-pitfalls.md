@@ -114,6 +114,8 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **"Access is denied" on Windows for a file you've just made, and never on a Mac:** a file opened with `append(true)` may only grow there, so
   `set_len(0)` fails. Open it with `write(true).truncate(false)` and seek. Mac and Linux tests can't show it, so wait for the Windows run
   before anyone builds on new file code. (Hit 2026-12-26: every download failed there.)
+- **`swift test` can't open its test bundle, "Library not loaded: @rpath/libavutil":** the last host build was `--release --bundle-ffmpeg`,
+  whose libraries are only inside the app. Run `scripts/build-swift-host.sh --debug --ffvideo` first. (Hit 2026-12-28.)
 
 ## Comparing pictures with a reference
 

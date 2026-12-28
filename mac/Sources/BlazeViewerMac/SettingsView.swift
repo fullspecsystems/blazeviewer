@@ -530,11 +530,13 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                Text("Apple's on-device model runs on this Mac — nothing is sent anywhere. "
+                Text("Apple's on-device model runs on this Mac, and nothing is sent anywhere. "
                     + "With a model server, images are sent to the address you set above, so "
-                    + "keep it local (this Mac or your own network) and one you trust — with "
-                    + "auto-describe on, each image is sent automatically. Online services may "
-                    + "keep images and use them to train.")
+                    + "keep it local (this Mac or your own network) and one you trust. With "
+                    + "auto-describe on, each image is sent automatically. Unless you write "
+                    + "your own prompt, the names of the file and its folder, the date, the "
+                    + "camera and the location go with it. Online services may keep all of "
+                    + "this and use it to train.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

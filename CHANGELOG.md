@@ -114,6 +114,8 @@ holds up the window or the photos on your other drives.
 
 ### Changed
 
+- Settings says what Describe sends to your model server along with a photo: its name and folder, date, camera and location,
+  unless you write your own prompt.
 - Settings > Video is called Settings > Playback now, since it's for music as well. The font, size and colors
   of subtitles are under Subtitle Appearance there.
 - **Details, Help, Folders and the other panels are easier to read over a bright photo** (Windows, Linux). They let
