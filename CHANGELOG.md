@@ -39,10 +39,10 @@ more than four times its size on tape.
 - A film that you'd started and that can't be reached anymore is no longer opened again and again.
 - Windows and Linux: a long message takes a second line in a small window instead of losing both its ends.
 - A default shortcut that you clear stays cleared after a restart.
-- Windows: Blaze opened again in the seconds after quitting with an update ready now opens, as the new version. It used to close without a window while the update went in. This works from the update after 0.11.1 on, since it's the copy you open that waits.
-- Windows: choosing Transcribe for a video with subtitles, before any speech model is downloaded, says where to get one instead of staying at "Listening…". Without a model to download, Transcribe isn't offered there.
-- Windows: a speech model download that can't come by itself, for example because the disk is full, keeps saying why instead of later saying it waits for an internet connection, and it can be cancelled.
-- Windows: a new default sound device chosen while Blaze is reopening the sound is followed.
+- Windows: Blaze opens again right after you quit it with an update ready, as the new version. It used to close without a word while the update went in. This helps from the next update on.
+- Windows: choosing Transcribe for a video with subtitles says where to get a speech model when there's none, instead of staying at "Listening…".
+- Windows: a speech model that can't be downloaded, for example because the disk is full, keeps saying why, and it can be canceled.
+- Windows: sound follows a default device that changes while Blaze is still switching to another one.
 
 ## [0.11.0] - 2026-12-28
 
