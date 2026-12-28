@@ -2235,7 +2235,7 @@
         "id": 341,
         "title": "Details: a chapter's time takes you there",
         "description": "The times in the list of chapters in Details become links: a click moves the play position to that chapter, in audiobooks, podcasts, albums in one file and films. The owner's idea, 2026-12-28, after trying an audiobook. For 0.11.2 or 0.12, whichever comes first.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
@@ -2300,6 +2300,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Last in the order. Also: whether the audio engine rests once the last song of a folder has ended."
+      },
+      {
+        "id": 348,
+        "title": "Windows: parts of the window aren't redrawn after a resize or a restore",
+        "description": "Seen on 0.11.0 while taking pictures for the guides: a ghost of the menu labels in light mode, rows of Details that stay blank until the pointer is over them, and a washed-out window after it's restored, until the pointer moves.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Ember has it, after #341. Reproduce each one first, and note whether it needs Remote Desktop: that repaints differently, and the PC is only used that way. If it's the same cause for all three, the fix is probably one more redraw once the size has settled, not a steady one."
       }
     ],
     "metadata": {
