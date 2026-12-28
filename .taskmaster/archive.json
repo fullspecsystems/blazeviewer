@@ -6079,6 +6079,16 @@
         "dependencies": [],
         "subtasks": [],
         "testStrategy": "Synthetic speech with a known text (word error rate), a film with its own subtitles to compare times, and the owner's ears and eyes."
+      },
+      {
+        "id": 341,
+        "title": "Details: a chapter's time takes you there",
+        "description": "The times in the list of chapters in Details become links: a click moves the play position to that chapter, in audiobooks, podcasts, albums in one file and films. The owner's idea, 2026-12-28, after trying an audiobook. For 0.11.2 or 0.12, whichever comes first.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "The Transcript tab's headings and the waveform's lines already go to a place, so use the same way: a parked item moves there and stays paused, and a playing one plays on. It needs a visible sign that it can be clicked (the owner: no mystery meat), such as the accent color and the pointing hand. The keyboard and VoiceOver should reach it. Mac, Windows and Linux. The chapter that's playing could be marked, too.\n\nOn main since 2026-12-28 for 0.11.2 (67b28733): in Details, a chapter's time is a link in the accent color. It starts there, goes on from there, or stays paused there, as the chapter menu does. Clicked in the app on macOS 27 in both themes; on Windows checked in pictures made without a window. Films don't list their chapters in Details."
       }
     ]
   }
