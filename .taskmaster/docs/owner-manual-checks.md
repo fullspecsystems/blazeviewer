@@ -123,6 +123,13 @@ and paths go in `.taskmaster/local/notes.md`, never here.
   the window at once, a small note "Opening ..." with Cancel after a moment, and the photo as soon as the drive is awake, without
   touching the mouse. (#317, #322. Drives that never answer are checked on the Mac and on Windows, with what Blaze says about them.)
 
+- [ ] **35. A window nobody sees.** With Play Folder on and a song playing, cover Blaze with another window for a song's length,
+  then lock the PC for one. *Expect* the next song each time. Then open a video with the Transcript tab, minimize Blaze, and come back
+  after the video's length. *Expect* "All transcribed". (0.11.1 review. Already seen: Play Folder goes on in a minimized window.)
+- [ ] **36. Full screen on the other display.** Move Blaze to a display that isn't the main one, press **F**, quit, and open Blaze
+  again, once with Startup set to Remember and once with Full Screen. *Expect* it opens full screen on that display, and doesn't crash.
+  (0.11.1 review. Already seen on the main display: six starts in full screen, no crash.)
+
 ## Linux, if you feel like it
 
 - [ ] **27. AppImage.** Open a folder, page through a PDF, copy its text into another app, and
