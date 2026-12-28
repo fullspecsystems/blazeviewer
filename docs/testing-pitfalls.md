@@ -101,6 +101,17 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A crash in AppKit's layout with none of our code on the stack** (`-[NSView _layoutSubtreeWithOldSize:]`, `objc_msgSend`): something
   of ours ran inside that layout earlier and freed a view it was working on. `viewDidMoveToWindow` and `layout()` are called from
   there. Start the app with `NSZombieEnabled=YES`: it names the freed object. (Hit 2026-12-28: the window's frame view.)
+- **A menu made for a test loses the Globe key from its shortcuts:** AppKit takes `NSEvent.ModifierFlags.function` only on items it
+  knows, such as the one for the Mac's own full screen, and drops it from any other with a line in the log ("only supported for
+  system-provided menu items"). So a test of what a press with the Globe key does can't build the Edit or Window menu as macOS fills
+  them. Test the decision on the key and its modifiers. (Hit 2026-12-28.)
+- **Fill and Center are in the Window menu on one run and missing on the next,** when a check reads the menu's items or asks it to
+  perform a shortcut: macOS adds them, with Move & Resize, when the menu is opened, and again after the menu bar has been rebuilt.
+  `NSMenu.update()` doesn't bring them. To see what a person sees, open the menu (`popUp(positioning:at:in:)` shows the same items)
+  and look at a capture. (Hit 2026-12-28: Globe-Control-C still copied the photo, because the item for Center wasn't there yet.)
+- **A menu item's title is right in the list and wrong on screen, or the other way round:** AppKit renames some items, like Enter and
+  Exit Full Screen, when the menu validates its items, and a menu with `autoenablesItems` off never does. The accessibility title is
+  what VoiceOver reads, and Help's search shows what a person finds. Look at all three. (Hit 2026-12-28.)
 - **The app forgets every setting, but only in the test VM:** it was opened with `launchctl asuser 501 sudo -u test open …`, so its `HOME`
   was `/`, where it can't write. `sudo -H` sets it right. `ps eww -p PID` shows what the app got. (Hit 2026-12-28.)
 - **An update "didn't install":** the key that was to quit the app never reached it, and Sparkle installs only when it ends. Check
