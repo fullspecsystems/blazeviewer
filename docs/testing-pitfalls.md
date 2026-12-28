@@ -97,6 +97,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A crash in AppKit's layout with none of our code on the stack** (`-[NSView _layoutSubtreeWithOldSize:]`, `objc_msgSend`): something
   of ours ran inside that layout earlier and freed a view it was working on. `viewDidMoveToWindow` and `layout()` are called from
   there. Start the app with `NSZombieEnabled=YES`: it names the freed object. (Hit 2026-12-28: the window's frame view.)
+- **The app forgets every setting, but only in the test VM:** it was opened with `launchctl asuser 501 sudo -u test open …`, so its `HOME`
+  was `/`, where it can't write. `sudo -H` sets it right. `ps eww -p PID` shows what the app got. (Hit 2026-12-28.)
+- **An update "didn't install":** the key that was to quit the app never reached it, and Sparkle installs only when it ends. Check
+  that the process is gone before looking at the version. (Hit 2026-12-28.)
 - **Works until you look away:** on the Mac the display link is silent for a window that's hidden, covered or minimized, and a test with
   the window in front never shows it. Try anything that goes on by itself with the window hidden, too. (Hit 2026-12-28: Play Folder.)
 

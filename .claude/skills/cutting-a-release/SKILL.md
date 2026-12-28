@@ -228,6 +228,8 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
 - **Try the first start on a new Mac, before publishing:** switch the macOS VM to its clean snapshot, start it up, install the package and open
   it. Do that at least three times with the Mac on for two minutes before, three times right after its startup, and three times with
   `open -g`. 0.11.0 went out with a crash that showed in three of three starts after two minutes and in none right after the startup.
+- **A patch release keeps the news of the big one:** `update-site-version.sh` replaces What's New on the download page. For 0.11.1 the notes
+  of 0.11.0 were put back by hand, with one line about the patch above them. No list of crashes there (the owner, 2026-12-28).
 - **Quit it every way there is, and look for crash reports:** Esc, Command-Q, Command-W and the red button, with and without Settings open.
   Command-W and the red button crashed 0.10.0 and 0.11.0 every time, and the window was gone as expected, so nobody noticed.
 - **Start it many times:** `scripts/mac-launch-check.sh "target/swift-host/release/Blaze Viewer.app"` with a new Mac's settings and into
