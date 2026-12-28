@@ -86,6 +86,16 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A crash that looks like quitting:** Blaze was to close, and it was gone, so the test passed. Count the crash reports in
   `~/Library/Logs/DiagnosticReports` before and after. And after a crash or a `kill -9`, macOS asks whether to reopen the windows. That
   question takes the next key presses, so later tries look fine. In a test VM, `ApplePersistenceIgnoreState` turns it off. (Hit 2026-12-28.)
+- **The same app crashes on every start under one bundle identifier and never under another:** macOS keeps window state for each
+  identifier outside the home folder (on macOS 27 with its `talagent`, under `~/Library/Daemon Containers`), so a throwaway `HOME`
+  doesn't reset it and deleting the preferences doesn't either. When it remembers the app as having had no window, AppKit opens none
+  and Blaze makes its own a moment later (`openViewerIfMissing`), in another turn of the run loop, where a view that's let go of is
+  freed on the spot. A new test copy always gets its window the first way. So keep the identifier that showed a crash
+  (`scripts/mac-launch-check.sh -i`), and before calling something fixed or gone, compare how the window was made: a call stack at
+  the first `setStyleMask:` tells. (Hit 2026-12-28: a start into full screen died 3 of 3 under one identifier, 0 of 3 under two new ones.)
+- **A crash in AppKit's layout with none of our code on the stack** (`-[NSView _layoutSubtreeWithOldSize:]`, `objc_msgSend`): something
+  of ours ran inside that layout earlier and freed a view it was working on. `viewDidMoveToWindow` and `layout()` are called from
+  there. Start the app with `NSZombieEnabled=YES`: it names the freed object. (Hit 2026-12-28: the window's frame view.)
 - **Works until you look away:** on the Mac the display link is silent for a window that's hidden, covered or minimized, and a test with
   the window in front never shows it. Try anything that goes on by itself with the window hidden, too. (Hit 2026-12-28: Play Folder.)
 
