@@ -266,3 +266,12 @@ one of them removed. A full disk. Quitting in the middle.
   switch on. Fixed with `_wfopen` after `MultiByteToWideChar(CP_UTF8)`; both folders now pass, and Whisper and Parakeet models load
   and hear from a `模型-é` folder (whisper.cpp opens those paths itself). **The uploaded `-4` still has the bug**: a `-5` built from
   this source needs JD's yes before it's uploaded and the table points at it.
+- 2026-12-28, Ember: **`-5` is uploaded and the table points at it** (JD's direct yes). Built from a clean main at 2c7ef16d, so it
+  has both repairs: the detector found in a folder with é or 中 (9f7fc8b1) and the graphics-card part that comes later (fd123565).
+  16 files, 16.3 MB; `-Verify` passes; `the_published_engine_downloads_checks_and_loads` passes with the profile in `Téléchargé 中文`,
+  and Skip music and silence works from that downloaded engine (silence and chords give nothing with Whisper base.en).
+  **Still owed (a `-6`):** the late graphics-card part is used only when the engine's folder is plain ASCII. ggml's
+  `ggml_backend_load(path)` makes the path with `fs::path(const char*)`, the ANSI code page, so the shim's UTF-8 bytes miss for
+  C:\Users\José too (é fails as well as 中). From `engine5-ascii` Turbo takes 0.43 s for 30 s of speech; from `moteur5-é` and
+  `引擎五-中` 4.6 s, on the processor. Only after Parakeet was used first in that run; the next start loads the whole folder with
+  `u8path` and uses the card. The fix: on Windows, `LoadLibraryW` the file and register it with `ggml_backend_register`.
