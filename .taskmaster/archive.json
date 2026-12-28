@@ -6099,6 +6099,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Only F together with the Globe key counts: the arrows, Home, End and the page keys always carry the same flag. In the Mac's full screen Globe-F leaves it, as today, and F alone keeps doing what it does. In Blaze's own F mode Globe-F needs a clear answer, too, without a window that's half of each. The Escape question and the menu name the key, so they have to stay true.\n\nOn main since 2026-12-28 for 0.11.2 (c31e86ba, 16c63ace, a7faa306, by Fabio). Globe-F starts the Mac's own full screen and leaves it, from Blaze's F mode as well. The Globe key with any letter is left to macOS. The View menu says Exit Full Screen there. Open and accepted: Window > Fill and Center work by their keys only once that menu has been opened, because macOS adds them then."
+      },
+      {
+        "id": 344,
+        "title": "Mac: the empty window keeps its size after the Mac's own full screen",
+        "description": "With no photo open, going into the Mac's own full screen and out again brings the window back at 900 x 450 in the middle of the screen, and that's remembered. With a photo open it doesn't happen. Older than 0.11.1.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Perhaps SwiftUI fits the window to the empty view's own size on the way out. That's a guess.\n\nOn main since 2026-12-28 for 0.11.2 (93a05fe5, c4727ef9, by Fabio). It was every start without a file, not only the empty window. AppKit goes back to where the window first appeared, so Blaze puts it back once after the way out. In the first tenth of a second the small size can still be seen."
       }
     ]
   }
