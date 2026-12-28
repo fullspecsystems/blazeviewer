@@ -288,3 +288,8 @@ one of them removed. A full disk. Quitting in the middle.
   backslashes: its own DLLs never from the current folder or PATH. 16 runs from é, 中 and plain folders, from two working
   folders, all on the card (0.45 to 0.61 s); one earlier batch ran é and 中 on the processor and didn't come back. JD said yes
   to `-6` (2026-12-28).
+- 2026-12-28, Ember: **`-6` is uploaded and the table points at it** (JD's direct yes). Built from main at ad83d6fd: the
+  detector in a folder with é or 中, the late graphics-card part, and that part loaded by its wide name. 16 files, 16.3 MB;
+  `-Verify` passes. From the downloaded `-6`: the download test with the profile in `Téléchargé 中文 6` (and the published card
+  part passes the late check), the late part used from `引擎六-中` (Turbo 0.44 s for 30 s), Skip music and silence. Nothing on
+  the server points to `-1` to `-5` any more; they stay (nothing is removed).
