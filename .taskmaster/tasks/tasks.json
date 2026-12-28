@@ -2241,6 +2241,17 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 326,
+        "title": "Zoom into a recording's waveform",
+        "description": "The wheel, a pinch or small minus and plus buttons zoom the waveform in around the play position. It glides along while it plays, and dragging it moves the play position.",
+        "details": "The owner, 2026-12-27, while listening to a podcast with automatic subtitles: \"the ability to expand/zoom into the waveform\", with the wheel and translucent - and + on hover, around the current position. Decided: dragging moves the play position, and there's no separate view. \"This is about getting a good, quick view of your files, not editing them or doing exhaustive analysis.\"\n\nHow: zoomed out it's as before (a click and a drag go to a place). Zoomed in, the line stays in the middle and the recording slides under it, from half of it down to 10 seconds across, with times below. A click goes there. After a jump, \"Back to 42:10\" is there for a while, also zoomed out. The next file starts zoomed out. No new keys.\n\nWork: (1) finer data: today a recording has at most 4,096 bars, 1.4 s each in an hour. About 100 values a second, in RAM, from the same reading. (2) The core's part: zoom, drag, click, back. (3) Mac. (4) Windows and Linux. (5) CPU while it glides, on the owner's MacBook and on Windows. The spectrogram comes later: it needs finer data of its own.",
+        "testStrategy": "The core's tests: the same picture zoomed out as before, a bar for a short sound at every zoom, a drag that keeps the sound under the pointer, the ends of the recording, the way back. CPU while playing zoomed in, next to zoomed out.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

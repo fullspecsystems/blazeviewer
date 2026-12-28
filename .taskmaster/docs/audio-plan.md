@@ -221,7 +221,8 @@ The mockups (§1.2) decide the details:
   artwork.** The waveform and info line keep their size and place. Fit: artwork above, waveform
   below, nothing overlaps (`Room::SONG` in `blaze-render/src/view.rs`). Where the artwork reaches
   under the waveform, it gets the panels' background. The mode stays shared with photos and videos.
-  **Zooming into the waveform is out of scope:** too close to an audio editor.
+  Zooming into the waveform was out of scope then ("too close to an audio editor"). Since 2026-12-27 JD wants it as a quick
+  look, with nothing of an editor (#326).
 - **Without a cover** (JD, 2026-12-25, mockup approved): the song's details on a card that looks like
   the Details and Thumbnails panels, and nothing that pretends to be an album cover. Its icon is a
   little waveform, not a note, since many files aren't music, with the format's name under it. No
