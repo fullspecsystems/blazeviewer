@@ -64,6 +64,15 @@ use blaze_render::Renderer as _;
 // the winit shell's copy. Both are gone; the core owns the open
 // (`blaze_app_core::archive_open`), including the SecretString it carries.
 
+/// The chapters among the rows of Details, whose times can be clicked (task #341).
+#[derive(Default)]
+struct ListedChapters {
+    /// Whose they are.
+    of: Option<(u64, usize)>,
+    /// Where each one is among the rows, and in the list of chapters.
+    rows: Vec<(usize, usize)>,
+}
+
 /// The opaque handle the Swift host holds — it owns the entire `AppCore` engine **plus the
 /// shell's Rust half**: the scan/archive worker threads the `Begin*` effects spawn. Those
 /// effects never cross to Swift — this crate handles them exactly like the winit shell
@@ -140,8 +149,7 @@ pub struct AppCoreHandle {
     /// room for them, so they ride here and are read by the `inspector_row_action_*` accessors.
     /// Rebuilt with the snapshot each `inspector_refresh`.
     inspector_actions: Vec<(usize, String, String)>,
-    /// The chapters among the rows, whose times can be clicked (task #341): `(row_index, chapter)`, and whose they are.
-    inspector_chapters: (Option<(u64, usize)>, Vec<(usize, usize)>),
+    inspector_chapters: ListedChapters,
     /// The places that were last searched for in the transcript.
     /// Which recording it was found in, and where.
     transcript_found: (
@@ -850,7 +858,10 @@ impl AppCoreHandle {
         use blaze_app_core::panels::{DescribeBody, DetailRow, TextBody};
         let mut rows: Vec<(u8, String, String)> = Vec::new();
         self.inspector_actions.clear();
-        self.inspector_chapters = (self.core.listed_item(), Vec::new());
+        self.inspector_chapters = ListedChapters {
+            of: self.core.listed_item(),
+            rows: Vec::new(),
+        };
         match Some(self.core.inspector_tab()) {
             // It has a view of its own.
             Some(InspectorTab::Transcript) => {}
@@ -907,7 +918,7 @@ impl AppCoreHandle {
                         }
                         DetailRow::Pair { label, value } => rows.push((1, label, value)),
                         DetailRow::Chapter { row, time, title } => {
-                            self.inspector_chapters.1.push((rows.len(), row));
+                            self.inspector_chapters.rows.push((rows.len(), row));
                             rows.push((7, time, title));
                         }
                         // A Section is a bold kind-0 heading whose inline buttons (Copy prompt /
@@ -974,10 +985,10 @@ impl AppCoreHandle {
 
     /// The time of the chapter in row `i` was clicked (task #341).
     fn inspector_go(&mut self, i: usize) {
-        let (list, chapters) = &self.inspector_chapters;
-        let chapter = chapters.iter().find(|(row, _)| *row == i);
-        if let Some((list, &(_, chapter))) = list.zip(chapter) {
-            self.core.go_to_listed_chapter(list, chapter);
+        let ListedChapters { of, rows } = &self.inspector_chapters;
+        let chapter = rows.iter().find(|(row, _)| *row == i);
+        if let Some((of, &(_, chapter))) = of.zip(chapter) {
+            self.core.go_to_listed_chapter(of, chapter);
         }
     }
 
