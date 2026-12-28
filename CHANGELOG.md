@@ -10,6 +10,7 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - In a small window, the times under a zoomed-in waveform no longer print over the title of the chapter or track that's playing. The waveform is a little shorter instead.
+- Before a song or module plays, the bar shows the same length as its card and as while it plays. It could say a second more until then.
 
 ## [0.11.1] - 2026-12-28
 

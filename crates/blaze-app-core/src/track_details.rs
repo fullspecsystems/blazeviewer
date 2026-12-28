@@ -38,6 +38,12 @@ pub fn same_length(said: Option<Duration>, counted: Duration) -> bool {
     said.is_some_and(|d| d.abs_diff(counted) <= Duration::from_millis(500))
 }
 
+/// The length to show: what was counted, unless that's only the rounding of what the file says. The same before a song
+/// plays and while it does, and on its card.
+pub fn shown_length(said: Option<Duration>, counted: Option<Duration>) -> Option<Duration> {
+    counted.filter(|&c| !same_length(said, c)).or(said)
+}
+
 impl Track {
     /// Replace a guess, or what the file says if that's wrong, with the length that was counted.
     /// Whether that changed anything.
@@ -447,6 +453,27 @@ fn chapter_rows(marks: &[Chapter]) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A module counted at 61.6 s and said to be 61.4 s showed 1:02 on the bar until it played, then 1:01, as its card
+    /// did (Windows, 0.11.1 review).
+    #[test]
+    fn a_length_is_shown_the_same_before_and_while_it_plays() {
+        let s = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(
+            shown_length(s(61_400), s(61_600)),
+            s(61_400),
+            "only the rounding"
+        );
+        assert_eq!(
+            shown_length(s(61_400), s(70_000)),
+            s(70_000),
+            "the file is wrong"
+        );
+        assert_eq!(shown_length(None, s(61_600)), s(61_600));
+        assert_eq!(shown_length(s(61_400), None), s(61_400));
+        assert_eq!(shown_length(None, None), None);
+    }
+
     use super::*;
 
     fn text(rows: &[DetailRow]) -> Vec<String> {

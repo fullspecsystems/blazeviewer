@@ -56,10 +56,10 @@ impl AppCore {
         playing.or_else(|| self.unplayed_length())
     }
 
-    /// What counting it says, or the file.
+    /// What counting it says, unless that's only the rounding of what the file says (as while it plays).
     pub(super) fn unplayed_length(&self) -> Option<Duration> {
-        let said = || self.song_here()?.facts.as_ref()?.duration;
-        self.counted_length().or_else(said)
+        let said = self.song_here().and_then(|s| s.facts.as_ref()?.duration);
+        crate::track_details::shown_length(said, self.counted_length())
     }
 
     /// One wake per settled poster. A track picker, Details or Play can
