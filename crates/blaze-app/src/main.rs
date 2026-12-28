@@ -801,6 +801,8 @@ struct App {
     search: panels_ui::transcript::Search,
     /// The name each held key was pressed with: with Ctrl, the letter it prints (task #343).
     pressed_keys: blaze_app_core::PressedKeys,
+    /// The window is minimized: its last `Resized` was 0×0 (task #348).
+    minimized: bool,
     /// The input method is on for the search field (a window allows it only while someone types there).
     ime_allowed: bool,
     /// What the Transcript tab shows: how many paragraphs, sentences in the last, and the heard sentence.
@@ -1475,6 +1477,7 @@ impl App {
             transcript_follows: true,
             search: Default::default(),
             pressed_keys: Default::default(),
+            minimized: false,
             ime_allowed: false,
             transcript_sig: None,
             notes_sig: None,
@@ -5348,14 +5351,25 @@ impl ApplicationHandler for App {
                 // and (see `AppCore::resize`) clamp the fit to 1×1, which flashes a solid color on
                 // restore. Ignore it; the resident texture and fit survive, so restore is instant.
                 if size.width == 0 || size.height == 0 {
+                    self.minimized = true;
                     return;
                 }
+                let restored = std::mem::take(&mut self.minimized);
                 // `handle_resized` resizes + re-lays-out the egui overlay first, *before* its
                 // synchronous redraw, so the frame it presents composites the overlay at the
                 // new size instead of stretching the previous (old-size) texture across the
                 // new viewport. egui already recorded the new size from the same event above
                 // (the `track` branch), so the re-layout reflows correctly.
                 self.handle_resized(size.width, size.height);
+                // Restored at the size it had: `handle_resized` redraws only for a new fit, so
+                // nothing would be presented, and the window kept the pale frame Windows shows
+                // while it restores, without the toolbar, until the pointer moved (task #348).
+                if restored {
+                    self.overlay_dirty = true;
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                    }
+                }
             }
 
             // The window's backing scale factor changed — a move to a monitor with a
