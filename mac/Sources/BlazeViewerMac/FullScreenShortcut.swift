@@ -18,6 +18,33 @@ enum FullScreenShortcut {
         return ""
     }
 
+    /// Whether a key press is the menu's shortcut for the Mac's own full screen, the one it shows or a hidden twin. Then
+    /// the press is the Mac's and not Blaze's F (#342). `key` is the letter the press types, as AppKit matches menus.
+    static func isPressed(key: String, modifiers: NSEvent.ModifierFlags, in menu: NSMenu?) -> Bool {
+        guard let menu, !key.isEmpty else { return false }
+        let held = modifiers.intersection(counted)
+        for item in menu.items {
+            if item.action == #selector(NSWindow.toggleFullScreen(_:)),
+                item.keyEquivalent.caseInsensitiveCompare(key) == .orderedSame,
+                item.keyEquivalentModifierMask.intersection(counted) == held
+            {
+                return true
+            }
+            if isPressed(key: key, modifiers: modifiers, in: item.submenu) { return true }
+        }
+        return false
+    }
+
+    /// Whether a press without ⌘ is worth asking the menu about. A plain key or an arrow never is, and those are the keys
+    /// held to blaze. The arrows, Home, End and the page keys carry the Globe key's flag on every press, so the flag alone
+    /// says nothing: they type a character from AppKit's own range instead of a letter.
+    static func mayBe(key: String, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard let first = key.unicodeScalars.first, !(0xF700...0xF8FF).contains(first.value) else { return false }
+        return !modifiers.intersection([.function, .control, .option]).isEmpty
+    }
+
+    private static let counted: NSEvent.ModifierFlags = [.function, .control, .option, .shift, .command]
+
     /// In the order menus use. The mark after the globe asks for the plain one, not the emoji.
     static func label(key: String, modifiers: NSEvent.ModifierFlags) -> String {
         guard !key.isEmpty else { return "" }

@@ -144,6 +144,16 @@ final class MenuBar: NSObject {
         model?.menuAction(id)
     }
 
+    /// The Mac's own full screen, from the menu or its shortcut. The viewer's goes through the model, which knows
+    /// about Blaze's F mode (#342). Another window's stays its own affair.
+    @objc func toggleFullScreen(_ sender: Any?) {
+        if let key = NSApp.keyWindow, let model, key !== model.hostWindow {
+            key.toggleFullScreen(sender)
+            return
+        }
+        model?.toggleNativeFullScreen()
+    }
+
     /// A standard text command. It goes to whatever has the keyboard, so it only does something
     /// in a text field.
     private func textItem(
@@ -678,14 +688,17 @@ final class MenuBar: NSObject {
             sep(),
             item("fullscreen", "Quick Full Screen"),
             // Native (Spaces) fullscreen — the ⌃⌘F / green-button behavior, a deliberate
-            // alternative to the borderless speed mode above (winit-menu parity). AppKit
-            // manages the Enter/Exit title itself for toggleFullScreen: items, and
-            // providing one stops it auto-injecting a duplicate at the end of View.
+            // alternative to the borderless speed mode above (winit-menu parity). Providing
+            // an item with this action stops AppKit auto-injecting a duplicate at the end of
+            // View, and AppKit turns its shortcut into Globe-F where the keyboard has that key.
+            // It comes to us and not straight to the window, which can't go while it's in
+            // Blaze's F mode (#342).
             {
                 let fs = system(
                     "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), key: "f"
                 )
                 fs.keyEquivalentModifierMask = [.command, .control]
+                fs.target = self
                 return fs
             }(),
             item("recursive", "Recursive (This Folder)"),

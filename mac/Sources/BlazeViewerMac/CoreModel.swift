@@ -795,6 +795,16 @@ final class CoreModel {
             {
                 return event
             }
+            // Globe-F, where the menu shows that for the Mac's own full screen, is the menu's and not Blaze's F (#342).
+            // A held key doesn't go in and out again.
+            if event.type == .keyDown, !f.contains(.command) {
+                let typed = event.charactersIgnoringModifiers ?? ""
+                if FullScreenShortcut.mayBe(key: typed, modifiers: f),
+                    FullScreenShortcut.isPressed(key: typed, modifiers: f, in: NSApp.mainMenu)
+                {
+                    return event.isARepeat ? nil : event
+                }
+            }
             if event.type == .keyDown {
                 // ⌘↩ exports and ⇧⌘E may: a size typed into the Custom field goes first.
                 if f.contains(.command), self.exportSizeEdit != nil { self.flushExportSizeEdit() }
@@ -1147,6 +1157,23 @@ final class CoreModel {
     private func tellAboutNativeFullScreen() {
         let on = inNativeFullScreen
         core.set_native_fullscreen(on, on ? FullScreenShortcut.current(in: NSApp.mainMenu) : "")
+    }
+
+    /// The Mac's own full screen, asked for by its menu item or its shortcut (#342). From Blaze's F mode the window
+    /// first becomes a window again: without a title bar it can't go there, and the menu item did nothing.
+    func toggleNativeFullScreen() {
+        guard let window = hostWindow, !nativeFullScreen.isMoving() else { return }
+        guard speedModeFullscreen else {
+            window.toggleFullScreen(nil)
+            return
+        }
+        dispatchMenuAction("fullscreen")
+        // The window gets its title bar back in this turn of the run loop. The Mac's own way in starts in the next.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.hostWindow, !self.speedModeFullscreen, !self.inNativeFullScreen
+            else { return }
+            window.toggleFullScreen(nil)
+        }
     }
 
     /// Settings, on the tab with Quick Sort's folders.
