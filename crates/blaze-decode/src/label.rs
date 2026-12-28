@@ -156,8 +156,13 @@ pub(crate) mod tests {
 
     /// A label 100 by 50 points: a black square in the left half, and whatever `more` adds.
     pub(crate) fn label(more: &str) -> Vec<u8> {
+        label_on(r#"width="50pt" height="100pt""#, more)
+    }
+
+    /// The same on paper that's described by `paper`.
+    fn label_on(paper: &str, more: &str) -> Vec<u8> {
         let xml = format!(
-            r##"<pt:document xmlns:pt="p" xmlns:style="s" xmlns:text="t" xmlns:draw="d" xmlns:barcode="b"><pt:body><style:sheet><style:paper width="50pt" height="100pt" orientation="landscape" paperColor="#FFFFFF"/><pt:objects>
+            r##"<pt:document xmlns:pt="p" xmlns:style="s" xmlns:text="t" xmlns:draw="d" xmlns:barcode="b"><pt:body><style:sheet><style:paper {paper} orientation="landscape" paperColor="#FFFFFF"/><pt:objects>
 <draw:rect><pt:objectStyle x="10pt" y="10pt" width="30pt" height="30pt"><pt:pen style="NULL"/><pt:brush style="PATTERN" id="1" color="#000000"/></pt:objectStyle><draw:rectStyle shape="RECTANGLE"/></draw:rect>{more}</pt:objects></style:sheet></pt:body></pt:document>"##
         );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -185,6 +190,25 @@ pub(crate) mod tests {
         assert_eq!((img.width, img.height, img.codec), (400, 200, "LBX"));
         let at = |x: usize, y: usize| img.pixels[(y * 400 + x) * 4];
         assert_eq!((at(100, 100), at(300, 100), at(20, 100)), (0, 255, 255));
+    }
+
+    /// The owner's first label from Finder, 2026-12-27: a thin line across the screen. With an automatic length the file only
+    /// says how long it may get, which is a metre, and that's most of their labels.
+    #[test]
+    fn an_automatic_length_ends_with_the_content() {
+        let bytes = label_on(
+            r##"width="50pt" height="2834.4pt" marginLeft="2.8pt" marginTop="5.6pt" marginRight="2.8pt" marginBottom="5.6pt" autoLength="true""##,
+            r##"<draw:rect><pt:objectStyle x="50pt" y="10pt" width="25pt" height="30pt"><pt:pen style="NULL"/><pt:brush style="PATTERN" id="1" color="#000000"/></pt:objectStyle><draw:rectStyle shape="RECTANGLE"/></draw:rect>"##,
+        );
+        let img = decode_named_bytes("a.lbx", &bytes, None, false).unwrap();
+        // The last one ends at 75 points, and a margin follows. The first one leaves a gap of 4.4 after the margin, and
+        // P-touch Editor leaves the same at the end.
+        let long = 75.0 + 5.6 + 4.4;
+        let info = info(&img);
+        assert!((info.width_mm - long / 72.0 * 25.4).abs() < 0.2, "{info:?}");
+        assert!((info.height_mm - 17.64).abs() < 0.01, "{info:?}");
+        let shape = f64::from(img.width) / f64::from(img.height);
+        assert!((shape - long / 50.0).abs() < 0.02, "{shape}");
     }
 
     #[test]

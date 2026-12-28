@@ -44,6 +44,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **No Neural Engine in a virtual Mac.** Core ML then uses the processor, which rounds a little differently, so a close
   decision can turn out otherwise. Apple's SpeechTranscriber isn't there at all. To tell: run the same thing on the real Mac with
   `computeUnits = .cpuOnly`. (Hit 2026-12-26: two voices in the virtual Mac and three on the real one, for the same recording.)
+- **A panel looks washed out over something white, in a virtual Mac:** it may be drawn paler there than on a real screen. The gray names
+  in Details had a contrast of 1.9:1 in the virtual Mac at the default opacity, and about that on a MacBook only at the lowest one. The cause
+  isn't known. Measure colors and contrast of the system's materials on a real Mac. (Hit 2026-12-27.)
 - **`prlctl exec` says "PrlJob_GetRetCode: Invalid argument":** a long command lost its connection, or it never ran. Look at what it should have
   changed before starting it again.
 - **The window stands still on a slow or dead share, and no Rust code is waiting:** Apple's own calls ask the disk, too.
@@ -111,3 +114,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **"Access is denied" on Windows for a file you've just made, and never on a Mac:** a file opened with `append(true)` may only grow there, so
   `set_len(0)` fails. Open it with `write(true).truncate(false)` and seek. Mac and Linux tests can't show it, so wait for the Windows run
   before anyone builds on new file code. (Hit 2026-12-26: every download failed there.)
+
+## Comparing pictures with a reference
+
+- **Nearly every picture matches its reference, and real files still come out wrong.** Three things together hid that most labels were
+  drawn a metre long: the references had the same mistake, since they came from an engine that leaves the length to the program around it.
+  The comparison cut both pictures to the same size without a word. And all files made for the tests had the one setting that worked.
+  So a wrong size has to fail on its own, a reference needs a second source now and then (the real program's window), and before a format
+  is called done, somebody looks at a folder of real files, every one of them. For labels that's `label_png` in `blaze-decode/examples`.
+  (Hit 2026-12-27.)
