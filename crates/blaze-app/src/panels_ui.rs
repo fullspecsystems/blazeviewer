@@ -4268,25 +4268,39 @@ fn details_body(
                     FontFamily::Name(blaze_ui::SEMIBOLD.into()),
                 );
                 let row_h = ui.text_style_height(&egui::TextStyle::Body).max(18.0);
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), row_h),
-                    egui::Sense::hover(),
-                );
-                let cy = rect.center().y;
                 let g = galley(ui, text, font, p.text, f32::INFINITY);
+                let btn_font = FontId::new(DETAIL_SIZE, FontFamily::Proportional);
+                let buttons: Vec<_> = acts
+                    .iter()
+                    .map(|a| galley(ui, &a.label, btn_font.clone(), p.accent, f32::INFINITY))
+                    .collect();
+                // A narrow panel puts the buttons on a line of their own, under the heading,
+                // rather than over its end (task #348: "Generation (Automatic1111)").
+                let gap = 12.0;
+                let buttons_w = buttons.iter().map(|b| b.size().x + gap).sum::<f32>();
+                let width = ui.available_width();
+                let one_line = buttons.is_empty() || g.size().x + 4.0 + buttons_w <= width;
+                let lines = if one_line { 1.0 } else { 2.0 };
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(width, row_h * lines), egui::Sense::hover());
+                let cy = rect.top() + row_h / 2.0;
                 paint_vtext(ui, rect.left(), cy, &g);
+                // The buttons' line: the heading's, or the one under it.
+                let (top, cy) = if one_line {
+                    (rect.top(), cy)
+                } else {
+                    (rect.top() + row_h, cy + row_h)
+                };
                 // Right-to-left so the rightmost button keeps its edge as labels
                 // change width (the prompt button is present only sometimes).
-                let btn_font = FontId::new(DETAIL_SIZE, FontFamily::Proportional);
                 let mut right = rect.right();
-                for (i, a) in acts.iter().enumerate().rev() {
-                    let bg = galley(ui, &a.label, btn_font.clone(), p.accent, f32::INFINITY);
+                for (i, (a, bg)) in acts.iter().zip(buttons).enumerate().rev() {
                     let bw = bg.size().x;
                     let x = right - bw;
                     paint_vtext(ui, x, cy, &bg);
                     let hit = egui::Rect::from_min_max(
-                        egui::pos2(x - 4.0, rect.top()),
-                        egui::pos2(right + 2.0, rect.bottom()),
+                        egui::pos2(x - 4.0, top),
+                        egui::pos2(right + 2.0, top + row_h),
                     );
                     let resp = ui.interact(
                         hit,
@@ -4299,7 +4313,7 @@ fn details_body(
                     if resp.clicked() {
                         actions.push(PanelAction::DispatchAction(a.action));
                     }
-                    right = x - 12.0;
+                    right = x - gap;
                 }
             }
             // A wrapped paragraph (a generation prompt, task #137): full width,

@@ -774,9 +774,19 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 // A generation prompt (task #137) — the screenshot's only
                 // multi-line body row, so the shot exercises paragraph wrapping
                 // rather than only the label/value grid.
-                DetailRow::Span {
-                    text: "Generation (ComfyUI)".into(),
-                    bold: true,
+                // With its two buttons, as genmeta builds it: in a narrow panel they go under it.
+                DetailRow::Section {
+                    text: "Generation (Automatic1111)".into(),
+                    actions: vec![
+                        blaze_app_core::panels::RowAction {
+                            label: "Copy prompt".into(),
+                            action: blaze_app_core::Action::CopyGenerationPrompt,
+                        },
+                        blaze_app_core::panels::RowAction {
+                            label: "Copy parameters".into(),
+                            action: blaze_app_core::Action::CopyGenerationData,
+                        },
+                    ],
                 },
                 DetailRow::Body {
                     text: "a red bird on a wire at golden hour, shallow depth of field, \
