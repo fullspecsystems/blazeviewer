@@ -16,20 +16,26 @@ struct NativeFullScreen {
         windowed = frame
     }
 
+    /// The screen the window is on when it starts to leave.
+    private var leavesOn: NSRect?
+
+    /// On the way out, while the window still fills its screen.
+    mutating func goesOut(on screen: NSRect?) {
+        leavesOn = screen
+    }
+
     /// Where to put the window once it's out, if AppKit brought it back somewhere else: where it was when it went in
     /// (task #344). AppKit brings a window back to where the person last put it by hand. A frame Blaze set itself, like
     /// the remembered one at the start, doesn't count for it, so the window came back at SwiftUI's own size, and that
-    /// was remembered. Nil when the window is there already, or when that place is on no screen any more and AppKit
-    /// has found it another. Answers once for each way in.
-    mutating func frameToPutBack(from frame: NSRect, screens: [NSRect]) -> NSRect? {
-        defer { windowed = nil }
-        guard let windowed, windowed != frame else { return nil }
+    /// was remembered. Nil when the window is there already. Nil, too, when too little of the old place is on the
+    /// screen the window left full screen on: that screen has changed, or somebody moved the full screen to another
+    /// display, and AppKit has found the window a place there. Answers once for each way in.
+    mutating func frameToPutBack(from frame: NSRect) -> NSRect? {
+        defer { (windowed, leavesOn) = (nil, nil) }
+        guard let windowed, windowed != frame, let screen = leavesOn else { return nil }
         // Enough of it to see and to grab, as for the remembered window at the start.
-        let reachable = screens.contains { screen in
-            let seen = screen.intersection(windowed)
-            return seen.width >= 100 && seen.height >= 40
-        }
-        return reachable ? windowed : nil
+        let seen = screen.intersection(windowed)
+        return seen.width >= 100 && seen.height >= 40 ? windowed : nil
     }
 
     mutating func beginsToMove(at now: Date = Date()) {

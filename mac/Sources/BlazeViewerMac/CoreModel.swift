@@ -1161,8 +1161,7 @@ final class CoreModel {
     /// way out has ended by now, so this is one more step and not a fight with it.
     private func putBackAfterNativeFullScreen() {
         guard let window = hostWindow, !window.styleMask.contains(.fullScreen), !speedModeFullscreen,
-            let frame = nativeFullScreen.frameToPutBack(
-                from: window.frame, screens: NSScreen.screens.map(\.visibleFrame))
+            let frame = nativeFullScreen.frameToPutBack(from: window.frame)
         else { return }
         log("out of the Mac's full screen at \(window.frame), back to \(frame)")
         window.setFrame(frame, display: true)
@@ -4465,6 +4464,11 @@ final class CoreModel {
                 guard let self, let window, !self.speedModeFullscreen else { return }
                 self.nativeFullScreen.goesIn(from: window.frame)
             }
+        })
+        geometryObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willExitFullScreenNotification, object: window, queue: .main
+        ) { [weak self, weak window] _ in
+            MainActor.assumeIsolated { self?.nativeFullScreen.goesOut(on: window?.screen?.frame) }
         })
         for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
             geometryObservers.append(NotificationCenter.default.addObserver(
