@@ -47,7 +47,8 @@ with any pre-release suffix carried only by the tag.
 - **See who says what in a transcript** (Mac, macOS 26 or later). Choose Tell Speakers Apart in the menu at the bottom of the
   Transcript tab, and each paragraph has its speaker above it, in a color of their own: Speaker 1, Speaker 2. Click a
   name, or the pencil beside it, to change it in the whole recording. The first time, Blaze downloads two small models
-  (20 MB) from Hugging Face. After that it all happens on your Mac. With only one voice there are no names.
+  (20 MB) from Hugging Face. After that it all happens on your Mac. A small circle at the bottom shows how far it is.
+  With only one voice there are no names, and the line there says so.
 - **Subtitles for videos and podcasts that have none** (Mac, macOS 26 or later). Turn on Settings > Playback >
   Automatic transcription, and Blaze shows what's said while it plays. Or press C, and it holds for the next videos
   until you quit: those with subtitles of their own show them, and the others are transcribed. On a podcast or another

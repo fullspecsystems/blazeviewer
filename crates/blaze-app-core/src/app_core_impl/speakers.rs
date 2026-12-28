@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::transcription::{SoundAccess, Transcriber};
@@ -50,6 +50,9 @@ pub struct Speaker {
 struct Job {
     item: usize,
     stop: Arc<AtomicBool>,
+    /// How much of the recording it has listened to, in milliseconds.
+    heard: Arc<AtomicU64>,
+    began: Instant,
     result: Receiver<Result<Vec<Turn>, Unheard>>,
 }
 
@@ -169,6 +172,35 @@ impl AppCore {
         }
     }
 
+    /// While it listens to the recording on screen: how far it is, in percent. A recording that doesn't say how long it
+    /// is stays at 0.
+    pub fn speakers_heard(&self) -> Option<u8> {
+        /// What's left is for comparing the voices, which nobody can measure.
+        const LISTENING: f64 = 95.0;
+        let job = self.transcription.speakers.job.as_ref()?;
+        if self.displayed_item != Some(job.item) {
+            return None;
+        }
+        let heard = job.heard.load(Ordering::Relaxed) as f64 / 1000.0;
+        let length = self.transcript_length().filter(|l| !l.is_zero());
+        let part = length.map_or(0.0, |l| (heard / l.as_secs_f64()).min(1.0));
+        Some((part * LISTENING) as u8)
+    }
+
+    /// What to say when it's done and there are no names.
+    pub(super) fn why_no_speakers(&self) -> Option<&'static str> {
+        let item = self.displayed_item?;
+        if self.speakers_offer() != SpeakersOffer::On {
+            return None;
+        }
+        let speakers = &self.transcription.speakers;
+        if speakers.failed.contains(&item) {
+            return Some("The speakers couldn't be told apart");
+        }
+        let one = speakers.heard.get(&item).is_some_and(Vec::is_empty);
+        one.then_some("All transcribed, only one voice")
+    }
+
     /// Who speaks when in this item, if that's to be shown.
     pub(super) fn speaker_turns(&self, item: usize) -> &[Turn] {
         let heard = self.transcription.speakers.heard.get(&item);
@@ -254,6 +286,9 @@ impl AppCore {
             let folder = self.components.dir(models)?;
             let film = self.film_in_memory(item);
             let fetch = self.fetches_from_icloud();
+            if blaze_trace() {
+                eprintln!("[speakers] item {item}: it listens");
+            }
             let job = start(host, folder, Arc::clone(&self.source), item, film, fetch);
             self.transcription.speakers.job = Some(job);
         }
@@ -263,7 +298,16 @@ impl AppCore {
             Err(TryRecvError::Empty) => return Some(now + LOOK),
             Err(TryRecvError::Disconnected) => Err("it stopped".to_string().into()),
         };
-        speakers.job = None;
+        let began = speakers.job.take().map(|j| j.began);
+        if blaze_trace() {
+            let voices = answer.as_ref().map(|turns| {
+                let voices: HashSet<usize> = turns.iter().map(|t| t.voice).collect();
+                voices.len().max(1)
+            });
+            let voices = voices.map_err(|e| &e.why);
+            let took = began.map(|b| now.saturating_duration_since(b).as_secs_f32());
+            eprintln!("[speakers] item {item}: voices {voices:?}, after {took:?} s");
+        }
         match answer {
             Ok(turns) => {
                 speakers.heard.insert(item, turns);
@@ -296,6 +340,8 @@ fn start(
     let (send, result) = std::sync::mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
+    let heard = Arc::new(AtomicU64::new(0));
+    let said = Arc::clone(&heard);
     let listen = move || -> Result<Vec<Turn>, Unheard> {
         let how = SoundAccess {
             playing,
@@ -306,7 +352,8 @@ fn start(
         let mut sound = host.sound(&source, item, how).map_err(|e| e.to_string())?;
         let engine = host.speaker_engine(&models);
         let (mut networks, plda) = engine.map_err(|why| Unheard { why, models: true })?;
-        let turns = crate::speakers::listen(&mut *sound, &mut *networks, &plda, &stopped)?;
+        let tell = |to: Duration| said.store(to.as_millis() as u64, Ordering::Relaxed);
+        let turns = crate::speakers::listen(&mut *sound, &mut *networks, &plda, &stopped, &tell)?;
         Ok(turns)
     };
     let spawned = std::thread::Builder::new()
@@ -317,7 +364,13 @@ fn start(
     if let Err(e) = spawned {
         eprintln!("speakers: no thread for them: {e}");
     }
-    Job { item, stop, result }
+    Job {
+        item,
+        stop,
+        heard,
+        began: Instant::now(),
+        result,
+    }
 }
 
 #[cfg(test)]
@@ -416,6 +469,7 @@ mod tests {
         assert_eq!(rig.core.speakers_offer(), SpeakersOffer::Missing(size));
         assert_eq!(named(&rig.core), ["-"]);
         assert!(!rig.dir.exists(), "nobody asked");
+        assert_eq!(rig.core.speakers_heard(), None);
         rig.core.toggle_speakers();
         assert!(matches!(
             rig.core.speakers_offer(),
@@ -539,10 +593,47 @@ mod tests {
         assert!(rig.core.transcription.speakers.heard.is_empty());
     }
 
+    /// It took two minutes and looked as if nothing happened (#327).
+    #[test]
+    fn it_shows_how_far_it_is() {
+        let mut rig = with_models("far", TALK);
+        let long: u64 = TALK.iter().map(|t| t.1).sum();
+        let (_answer, result) = std::sync::mpsc::channel();
+        let heard = Arc::new(AtomicU64::new(0));
+        let item = rig.core.displayed_item.unwrap();
+        rig.core.transcription.speakers.heard.clear();
+        rig.core.transcription.speakers.job = Some(Job {
+            item,
+            stop: Arc::default(),
+            heard: heard.clone(),
+            began: Instant::now(),
+            result,
+        });
+        let mut shown = Vec::new();
+        for quarter in 0..=5 {
+            heard.store(long * 250 * quarter, Ordering::Relaxed);
+            assert_eq!(rig.core.transcript_status(), "Telling speakers apart…");
+            // The panel is drawn again when this is another one.
+            assert_eq!(
+                rig.core.transcript_panel().speakers,
+                rig.core.speakers_heard()
+            );
+            shown.push(rig.core.speakers_heard().unwrap());
+        }
+        // Not full before the names are there, and a length that was a guess doesn't make it more than full.
+        assert_eq!(shown, [0, 23, 47, 71, 95, 95]);
+        // Of another recording it says nothing.
+        rig.core.transcription.speakers.job.as_mut().unwrap().item += 1;
+        assert_eq!(rig.core.speakers_heard(), None);
+        assert_ne!(rig.core.transcript_status(), "Telling speakers apart…");
+    }
+
     #[test]
     fn one_voice_has_no_name() {
         let rig = with_models("one", &[(Some(2), 90)]);
         assert_eq!(named(&rig.core), ["-"]);
+        let status = rig.core.transcript_status();
+        assert_eq!(status, "All transcribed, only one voice");
         assert_eq!(rig.host.listened.load(Ordering::Relaxed), 1);
         assert!(!rig.core.transcript_page().is_empty());
     }
@@ -592,6 +683,10 @@ mod tests {
         let failed = |c: &AppCore| !c.transcription.speakers.failed.is_empty();
         look(&mut rig, "it gives up", failed);
         assert_eq!(rig.core.speakers_offer(), SpeakersOffer::On);
+        let status = rig.core.transcript_status();
+        assert_eq!(status, "The speakers couldn't be told apart");
+        rig.core.toggle_speakers();
+        assert_eq!(rig.core.transcript_status(), "All transcribed");
     }
 
     #[test]

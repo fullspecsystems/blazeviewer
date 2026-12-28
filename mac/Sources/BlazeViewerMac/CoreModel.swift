@@ -453,6 +453,8 @@ final class CoreModel {
     private(set) var transcriptStatus = ""
     /// How much of it there is, from 0 to 1, until all of it is there.
     private(set) var transcriptProgress: Double?
+    /// While speakers are told apart: how far that is, from 0 to 1.
+    private(set) var speakersHeard: Double?
     /// It can't be transcribed. The status says why.
     private(set) var transcriptTrouble = false
     /// The language it's in, as a tag, and the one that was chosen in the menu, if any.
@@ -1611,6 +1613,9 @@ final class CoreModel {
         let done = core.transcript_progress()
         let progress = done <= 1 ? done : nil
         if progress != transcriptProgress { transcriptProgress = progress }
+        let percent = core.speakers_heard()
+        let heard = percent < 0 ? nil : Double(percent) / 100
+        if heard != speakersHeard { speakersHeard = heard }
         let trouble = core.transcript_trouble()
         if trouble != transcriptTrouble { transcriptTrouble = trouble }
         let language = core.transcription_language().toString()

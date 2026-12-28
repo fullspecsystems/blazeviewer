@@ -733,6 +733,7 @@ mod tests {
                 model: Some("model".into()),
                 own: false,
                 models: None,
+                speakers: None,
             },
             here: Some((0, 0, 10)),
             here_time: Some("0:04".into()),

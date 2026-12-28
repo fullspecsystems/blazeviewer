@@ -352,6 +352,7 @@ impl AppCore {
             model: self.transcription_models().1.filter(|_| !own),
             own,
             models: self.speakers_status(),
+            speakers: self.speakers_heard(),
         }
     }
 
@@ -371,7 +372,7 @@ impl AppCore {
         inside && self.reading.page.is_empty() && self.film_in_memory(item).is_none()
     }
 
-    fn transcript_length(&self) -> Option<Duration> {
+    pub(super) fn transcript_length(&self) -> Option<Duration> {
         let song = self.audio_bar().and_then(|a| a.length);
         song.or_else(|| self.displayed_movie()?.duration())
             .or_else(|| self.transcribed_spans().1)
@@ -466,7 +467,16 @@ impl AppCore {
         if let (TranscriptState::Text, Some(models)) = (&panel.state, &panel.models) {
             return models.clone();
         }
+        if let (TranscriptState::Text, Some(_)) = (&panel.state, panel.speakers) {
+            // How far the words are is the line above it.
+            return "Telling speakers apart…".into();
+        }
         let all = panel.all();
+        if let (TranscriptState::Text, true, Some(why)) =
+            (&panel.state, all, self.why_no_speakers())
+        {
+            return why.into();
+        }
         match (panel.state, panel.length) {
             (TranscriptState::Failed(why), _) => why,
             _ if all => "All transcribed".into(),

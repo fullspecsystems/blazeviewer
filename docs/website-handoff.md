@@ -112,6 +112,8 @@ the published manual. Use the Git history of this file for earlier releases.
   while it's a number, and later when the pointer is on the name): Return keeps it, Esc doesn't, and an empty one is the
   number again. Names are forgotten with the transcript when the folder is left. Off until it's switched on, then on for every recording.
   A recording with one voice has no names. Copy has the names too.
+  - While it listens, a small circle at the bottom left fills up beside "Telling speakers apart…". If there's one voice only, the line
+    says "All transcribed, only one voice" in the end.
   - The first time the menu says **Tell Speakers Apart (20 MB)…** and downloads two models from Hugging Face. That's the only thing it uses the
     internet for. For the Privacy guide: the sound and the voices never leave the Mac, and nothing about a voice is saved.
   - It's good with a podcast of three, and can be wrong when people talk over each other or say very little. Please don't promise more.

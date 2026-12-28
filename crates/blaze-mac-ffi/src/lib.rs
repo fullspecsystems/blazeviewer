@@ -670,6 +670,11 @@ impl AppCoreHandle {
         }
     }
 
+    /// While they're told apart, how far that is in percent, or -1.
+    fn speakers_heard(&self) -> i32 {
+        self.core.speakers_heard().map_or(-1, i32::from)
+    }
+
     fn toggle_speakers(&mut self) {
         self.core.now = Instant::now();
         self.core.toggle_speakers();
@@ -7251,6 +7256,7 @@ mod ffi {
         fn transcript_speakers(&self) -> Vec<String>;
         fn speakers_offer(&self) -> u8;
         fn speakers_size(&self) -> u64;
+        fn speakers_heard(&self) -> i32;
         fn toggle_speakers(&mut self);
         fn name_speaker(&mut self, voice: u32, name: String);
         fn transcript_status(&self) -> String;

@@ -822,6 +822,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 model: None,
                 own: false,
                 models: None,
+                speakers: None,
             })
         }
         InspectorTab::Describe => InspectorSnapshot::Describe(DescribePanel {

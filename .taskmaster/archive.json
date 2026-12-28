@@ -5899,6 +5899,32 @@
           317
         ],
         "subtasks": []
+      },
+      {
+        "id": 307,
+        "title": "Tell speakers apart in a transcript",
+        "description": "The owner, 2026-12-26, after trying transcription: \"transcription works. And it's glorious. Very very nice results for a first pass. An improvement that'd be great if it's not heroic to add - speaker detection/differentiation.\" A new paragraph when somebody else speaks, under \"Speaker 1\", \"Speaker 2\". After a podcast with three hosts: \"speaker 1, speaker 2 would be a big improvement\", and \"not everything will have multiple speakers\". On how much it matters: \"I think we should still allow support for the built-in transcription model and things like this, so speaker detection might be optional when supported by the available model. But how do you think we should approach this feature? I would say it's a nice to have more than something essential, but if we can land it well, it would make certain contexts way more useful for reading a transcription.\" The mockup, same day: \"I do like the idea of color names. The only thing is that maybe longer term I might want to give the ability to customize that to give people more memorable names, or be able to match the color of their shirts, or make it more consistent between different podcast episodes or something like that. And yes, I think it would be a fairly simple thing to rename the speakers, which would make it way easier to follow along. Your mock-up of the switch at the bottom looks pretty good, so I think you can go ahead and build that.\"",
+        "details": "ON THE MAC since 2026-12-26 (plan: Handoff \"speakers, on the Mac\"). The owner on renaming by a click: \"I wonder if that's kind of a mystery meat, hard to discover user interface. Maybe like an unnamed speaker gets a little pencil icon after the name\". Built that way. Open: names in the Windows and Linux tab, a host for the networks there, speakers for a film's own subtitles, choosing colors, and the same people across episodes, which needs saving something. EARLIER: BUILT on the Mac 2026-12-26. Open: the egui tab (Ember) and something to run the two networks on Windows and Linux. Later, when the owner asks: choosing a speaker's color, and the same people with the same names and colors in the next episode. That needs voice prints or names on the disk, which is a privacy decision. TRIED 2026-12-26 with good results, see the plan's Handoff: three hosts of a podcast told apart in 15 s for 2 h 7 min, and one reader stays one voice. The mockup is with the owner, and nothing is built before the answer. Rowan's approach, given to the owner on 2026-12-26: a step of its own beside the engine, so it works with Apple's engine and with loaded ones, and is optional. No labels when only one voice is found. First a trial, then a mockup. Looked up on 2026-12-26, nothing tried yet. Apple's speech engine doesn't do it (Giz looked in the macOS 27.3 SDK). It takes two small models beside any engine: pyannote segmentation-3.0 (MIT, about 6 MB) hears where voices change, and a WeSpeaker voice print (CC-BY-4.0, about 28 MB) tells whose voice it is. Our own code then groups the prints. pyannote's community-1 set is newer and somewhat better (CC-BY-4.0). FluidInference has Core ML conversions for macOS 14 and later. sherpa-onnx (Apache-2.0) runs such models on Windows x64 and ARM64 and Linux, but it brings ONNX Runtime. Reverb's segmentation is non-commercial, so not that. NVIDIA's Sortformer is bigger and stops at four voices. Published error rates for community-1: 11% of the time on VoxConverse, 17 to 20% on meetings. The text side is half there: `Page` already begins a paragraph at `other_voice`, which subtitles use. Open: numbers have to stay the same while the transcript grows, films with music and many voices, whether models ship with Blaze or are downloaded, names for speakers. A mockup before new UI.\n\nCLOSED 2026-12-27: the owner has tried it with their own recordings: \"Speaker detection is fantastic. Being able to name the speakers is a really nice touch with the pencil for unnamed speakers.\" Speaker names on Windows are for later.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          305
+        ],
+        "subtasks": [],
+        "testStrategy": "Made-up conversations with known turns, silent (`say -o`) and public-domain recordings: how much of the time has the right speaker, how many speakers were found, and the time and memory it takes. Then the owner's own podcasts, by the owner."
+      },
+      {
+        "id": 327,
+        "title": "Tell Speakers Apart shows how far it is",
+        "description": "It listened for about two minutes and looked as if nothing happened.",
+        "details": "The owner, 2026-12-27: \"it looked like it was doing nothing for a long while. I suppose we need to show a process bar - maybe one of those circles that fills in gradually with the accent color could be a nice touch.\" Now a small circle fills up beside \"Telling speakers apart…\" at the bottom of the Transcript tab. 95% is listening, and comparing the voices takes a second at most (4,000 prints). With one voice the line says \"All transcribed, only one voice\", and when it failed \"The speakers couldn't be told apart\". PB_TRACE says when it begins and ends, and how many voices it found.",
+        "testStrategy": "it_shows_how_far_it_is, and speakers::listen says how far it is after every piece.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          307
+        ],
+        "subtasks": []
       }
     ]
   }

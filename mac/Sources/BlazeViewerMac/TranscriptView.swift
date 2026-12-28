@@ -152,6 +152,7 @@ struct TranscriptView: View {
                 } else if !search.text.isEmpty {
                     Text(search.total == 0 ? "Not found" : search.total == 1 ? "1 place" : "\(search.total) places")
                 } else if hasText {
+                    if let heard = model.speakersHeard { FillingCircle(part: heard) }
                     Text(model.transcriptStatus)
                 }
             }
@@ -258,6 +259,25 @@ struct TranscriptView: View {
             if search.text.isEmpty { model.focusPhoto() } else { search.clear() }
         case nil: break
         }
+    }
+}
+
+/// A small circle that fills in the accent color, clockwise from the top.
+struct FillingCircle: View {
+    let part: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.quaternary, lineWidth: 2.5)
+            Circle().trim(from: 0, to: part)
+                .stroke(Color.accentColor, lineWidth: 2.5)
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.3), value: part)
+        }
+        .frame(width: 11, height: 11)
+        .accessibilityElement()
+        .accessibilityLabel("Progress")
+        .accessibilityValue("\(Int(part * 100)) percent")
     }
 }
 

@@ -77,12 +77,14 @@ impl Plda {
 }
 
 /// Who speaks when in the whole recording. The voices are numbered in the order in which they first speak. Nothing at
-/// all if it's one voice from beginning to end: then there's nobody to tell apart.
+/// all if it's one voice from beginning to end: then there's nobody to tell apart. It says how far it has listened. Then
+/// the voices are compared, which takes a moment more.
 pub fn listen(
     sound: &mut dyn SoundSource,
     networks: &mut dyn VoiceNetworks,
     plda: &Plda,
     stop: &AtomicBool,
+    heard_to: &dyn Fn(Duration),
 ) -> Result<Vec<Turn>, String> {
     let step = STEP.as_secs() as usize * RATE as usize;
     let mut windows: Vec<Window> = Vec::new();
@@ -158,6 +160,7 @@ pub fn listen(
         }
         here.truncate(real);
         here.drain(..(count * step).min(real));
+        heard_to(STEP * windows.len() as u32);
     }
     let apart = prints.len().div_ceil(COMPARED).max(1);
     let some: Vec<&[f32]> = prints.iter().step_by(apart).map(|p| &p.2[..]).collect();
@@ -364,7 +367,21 @@ pub(crate) mod tests {
     fn heard(parts: &[(Option<usize>, u64)]) -> Vec<(u64, u64, usize)> {
         let mut networks = FakeNetworks::default();
         let go = AtomicBool::new(false);
-        let turns = listen(&mut talk(parts), &mut networks, &plda(), &go).unwrap();
+        // It says how far it is after every piece, and in the end that's all of it.
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |at| told.borrow_mut().push(at);
+        let turns = listen(&mut talk(parts), &mut networks, &plda(), &go, &tell).unwrap();
+        let told = told.into_inner();
+        let long: u64 = parts.iter().map(|p| p.1).sum();
+        assert!(told.is_sorted_by(|a, b| a < b), "{told:?}");
+        assert_eq!(
+            told.len(),
+            (long as usize).div_ceil(AT_ONCE * STEP.as_secs() as usize)
+        );
+        assert!(
+            told.last().is_none_or(|t| *t >= Duration::from_secs(long)),
+            "{told:?}"
+        );
         let second = |d: Duration| d.as_secs_f64().round() as u64;
         turns
             .iter()
@@ -433,7 +450,7 @@ pub(crate) mod tests {
         let go = std::sync::Arc::new(AtomicBool::new(false));
         let mut networks = Stops(FakeNetworks::default(), go.clone());
         let mut sound = talk(&[(Some(0), 300), (Some(1), 300)]);
-        assert!(listen(&mut sound, &mut networks, &plda(), &go).is_err());
+        assert!(listen(&mut sound, &mut networks, &plda(), &go, &|_| ()).is_err());
         assert_eq!(networks.0.asked, 1);
     }
 

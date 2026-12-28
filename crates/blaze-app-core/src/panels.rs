@@ -35,6 +35,8 @@ pub struct TranscriptPanel {
     /// A line about the models that tell speakers apart, while they come or when they didn't. It takes the place of
     /// the one about the transcript.
     pub models: Option<String>,
+    /// While speakers are told apart: how far that is, in percent.
+    pub speakers: Option<u8>,
 }
 
 impl TranscriptPanel {
