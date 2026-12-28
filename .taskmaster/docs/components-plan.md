@@ -277,3 +277,14 @@ one of them removed. A full disk. Quitting in the middle.
   `u8path` and uses the card. Fixed in the source the same night: on Windows the shim `LoadLibraryW`s the file by its wide name and registers it with `ggml_backend_register`.
   (score, init, register, as ggml does). From all three folders Turbo now takes 0.41 s, and Skip music and silence still works
   from `引擎五-中`. **The uploaded `-5` doesn't have it:** a `-6` needs JD's yes, then the table.
+- 2026-12-28, Ember: **a graphics-card part that comes later is checked before it can be loaded** (Rowan's review). `install()`
+  runs once, so since fd123565 a `ggml-vulkan.dll` that came after the engine was loaded went into `bs_open` with nobody
+  comparing its SHA-256 or asking for our signature. `GgmlSpeech::engine()` now calls `card_before_loading()` before a model that
+  wants the card opens: once per run, for a downloaded engine, the part's checksum and `signed_by_us`; one that isn't right is
+  deleted (downloads arrive as `.part`, so a file under its own name is complete) and the model runs on the processor. A part
+  that was there when the engine loaded counts as checked by `verified()`. Test: a changed one is deleted, an unsigned one too
+  (Windows), one not there yet is asked about again, the engine's files stay; the download test checks that the published part
+  passes. The shim now loads it with `LoadLibraryExW(full path, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`,
+  backslashes: its own DLLs never from the current folder or PATH. 16 runs from é, 中 and plain folders, from two working
+  folders, all on the card (0.45 to 0.61 s); one earlier batch ran é and 中 on the processor and didn't come back. JD said yes
+  to `-6` (2026-12-28).

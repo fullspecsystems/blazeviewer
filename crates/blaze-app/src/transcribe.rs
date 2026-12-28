@@ -7,8 +7,8 @@
 //! is sent anywhere.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use blaze_app_core::app_core_impl::transcription::{NoSound, SoundAccess, Transcriber};
@@ -132,7 +132,83 @@ fn install() -> Result<(), String> {
     if downloaded {
         verified(&dir)?;
     }
-    blaze_speech::install_from(&dir).map_err(|e| e.to_string())
+    blaze_speech::install_from(&dir).map_err(|e| e.to_string())?;
+    if downloaded {
+        // verified() has checked the graphics-card part if it was there: then ggml has loaded it already.
+        let card = parts().map(|[engine, gpu]| card_files(&dir, engine, gpu));
+        let here = card.is_some_and(|card| card.iter().any(|f| f.exists()));
+        CARD_CHECKED.store(here, Ordering::Relaxed);
+        let _ = LOADED_FROM.set(dir);
+    }
+    Ok(())
+}
+
+/// The downloaded engine's folder, once the engine is loaded from there.
+static LOADED_FROM: OnceLock<PathBuf> = OnceLock::new();
+/// The graphics-card part in that folder has been checked in this run: it was there when the engine was loaded, or
+/// came later and was checked before a model could load it.
+static CARD_CHECKED: AtomicBool = AtomicBool::new(false);
+
+/// The graphics-card part's own files in the engine's folder `dir`.
+fn card_files(
+    dir: &Path,
+    engine: &blaze_app_core::components::Component,
+    gpu: &blaze_app_core::components::Component,
+) -> Vec<PathBuf> {
+    let of_the_engine = |path: &str| engine.set.files.iter().any(|f| f.path == path);
+    let card = gpu.set.files.iter().map(|f| f.path);
+    card.filter(|f| !of_the_engine(f))
+        .map(|f| dir.join(f))
+        .collect()
+}
+
+/// Before a model that wants the graphics card opens: a graphics-card part downloaded after the engine was loaded is
+/// loaded by the engine then (`bs_open`), so it's checked first, as [`verified`] checks one that's there at the start.
+fn card_before_loading() {
+    if CARD_CHECKED.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(dir) = LOADED_FROM.get() else {
+        return; // not a downloaded engine
+    };
+    let (Some([engine, gpu]), Some(root)) = (parts(), blaze_app_core::components_dir()) else {
+        return;
+    };
+    if card_checked(dir, &root, engine, gpu) {
+        CARD_CHECKED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether the graphics-card part in `dir` is there and right: every file the one this app expects (its SHA-256) and
+/// every DLL of it signed by us. One that isn't is deleted, so the engine can't load it, and the model runs on the
+/// processor; the list then offers the part again. Not there yet: false, and asked again next time. Downloads come in
+/// under another name (`.part`) and are renamed only when their checksum is right, so a file under its own name is
+/// never one that's still coming.
+fn card_checked(
+    dir: &Path,
+    root: &Path,
+    engine: &blaze_app_core::components::Component,
+    gpu: &blaze_app_core::components::Component,
+) -> bool {
+    let card = card_files(dir, engine, gpu);
+    if !card.iter().any(|f| f.exists()) {
+        return false;
+    }
+    let dll = |f: &&PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"));
+    let right = gpu
+        .set
+        .check(root)
+        .and_then(|()| card.iter().filter(dll).try_for_each(|f| signed(f)));
+    if let Err(why) = right {
+        eprintln!("transcription: the graphics-card part isn't right, so it's deleted: {why}");
+        for file in card.iter().filter(|f| f.exists()) {
+            if let Err(e) = std::fs::remove_file(file) {
+                eprintln!("transcription: {}: {e}", file.display());
+            }
+        }
+        return false;
+    }
+    true
 }
 
 fn verified(dir: &Path) -> Result<(), String> {
@@ -144,12 +220,7 @@ fn verified(dir: &Path) -> Result<(), String> {
         .set
         .check(&root)
         .map_err(|why| format!("the downloaded speech engine isn't right: {why}"))?;
-    let of_the_engine = |path: &str| engine.set.files.iter().any(|f| f.path == path);
-    let card = gpu.set.files.iter().map(|f| f.path);
-    let card: Vec<PathBuf> = card
-        .filter(|f| !of_the_engine(f))
-        .map(|f| dir.join(f))
-        .collect();
+    let card = card_files(dir, engine, gpu);
     if card.iter().any(|f| f.exists()) {
         if let Err(why) = gpu.set.check(&root) {
             eprintln!("transcription: the graphics-card part isn't right, so it's deleted: {why}");
@@ -172,7 +243,7 @@ fn ours(dir: &Path) -> Result<(), String> {
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
             {
-                crate::code_trust::signed_by_us(&path)?;
+                signed(&path)?;
             }
         }
         Ok(())
@@ -180,6 +251,17 @@ fn ours(dir: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = dir;
+        Ok(())
+    }
+}
+
+/// `path` is signed by us. Only Windows has the engine as downloaded code.
+fn signed(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    return crate::code_trust::signed_by_us(path);
+    #[cfg(not(windows))]
+    {
+        let _ = path;
         Ok(())
     }
 }
@@ -253,8 +335,12 @@ impl Transcriber for GgmlSpeech {
             })?;
         install().map_err(EngineError::Unusable)?;
         let family = Family::from_name(&path);
-        let engine = Engine::open(&path, family, wants_gpu(&path, family))
-            .map_err(|e| EngineError::Unusable(e.to_string()))?;
+        let gpu = wants_gpu(&path, family);
+        if gpu {
+            card_before_loading();
+        }
+        let engine =
+            Engine::open(&path, family, gpu).map_err(|e| EngineError::Unusable(e.to_string()))?;
         Ok(Box::new(GgmlEngine {
             model: model.to_string(),
             english_only: name(&path).ends_with(".en"),
@@ -347,6 +433,64 @@ impl SpeechEngine for GgmlEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A graphics-card part that comes after the engine was loaded is checked before a model can load it (the engine
+    /// loads it in `bs_open`): a changed one, or one without our signature, is deleted; one that isn't there yet is
+    /// asked about again; the engine's own files in the folder are left alone.
+    #[test]
+    fn a_graphics_card_part_that_comes_later_is_checked_before_it_can_be_loaded() {
+        use blaze_app_core::components::{Component, Kind};
+        use blaze_app_core::model_files::{ModelFile, ModelSet};
+        const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let file = |path, sha256| ModelFile {
+            path,
+            size: 0,
+            sha256,
+            packed: None,
+        };
+        let part = |id, files: Vec<ModelFile>| -> &'static Component {
+            Box::leak(Box::new(Component {
+                id,
+                kind: Kind::Code(1),
+                needs: &[],
+                set: ModelSet {
+                    folder: "speech",
+                    address: "https://example.invalid",
+                    files: files.leak(),
+                },
+            }))
+        };
+        let engine = part("speech-engine", vec![file("blaze-speech.dll", EMPTY)]);
+        let root = std::env::temp_dir().join(format!("blaze-late-card-{}", std::process::id()));
+        let dir = root.join("speech");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("blaze-speech.dll"), b"").unwrap();
+        let card = dir.join("ggml-vulkan.dll");
+
+        let published = part("speech-gpu", vec![file("ggml-vulkan.dll", EMPTY)]);
+        assert!(
+            !card_checked(&dir, &root, engine, published),
+            "not there yet"
+        );
+
+        std::fs::write(&card, b"not what we published").unwrap();
+        assert!(!card_checked(&dir, &root, engine, published));
+        assert!(
+            !card.exists(),
+            "a changed one is deleted before the engine can load it"
+        );
+
+        std::fs::write(&card, b"").unwrap(); // the published bytes
+        let checked = card_checked(&dir, &root, engine, published);
+        // On Windows it must carry our signature too, and this one carries none.
+        assert_eq!(checked, cfg!(not(windows)));
+        assert_eq!(card.exists(), cfg!(not(windows)));
+        assert!(
+            dir.join("blaze-speech.dll").exists(),
+            "the engine's own files stay"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// The downloaded engine has the library the app loads.
     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -445,6 +589,12 @@ mod tests {
         verified(&dir).unwrap();
         let gpu = dir.join("ggml-vulkan.dll");
         assert!(gpu.exists(), "the graphics-card part passed too");
+        let root = blaze_app_core::components_dir().unwrap();
+        let (engine, card) = (&crate::speech_parts::ENGINE, &crate::speech_parts::GPU);
+        assert!(
+            card_checked(&dir, &root, engine, card),
+            "the published part passes the check one that comes later gets"
+        );
         install().unwrap();
         assert!(blaze_speech::installed());
         assert!(

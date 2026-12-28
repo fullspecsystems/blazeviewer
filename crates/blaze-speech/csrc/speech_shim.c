@@ -167,9 +167,13 @@ static void gpu_backend_if_new(void) {
     // folder load at the start uses u8path). Loaded by its wide name instead, and registered as ggml does it.
     wchar_t wide[1100];
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, file, -1, wide, 1100) == 0) return;
+    for (wchar_t *c = wide; *c; c++)
+        if (*c == L'/') *c = L'\\'; // LoadLibrary wants backslashes
     UINT mode = SetErrorMode(SEM_FAILCRITICALERRORS);
     SetErrorMode(mode | SEM_FAILCRITICALERRORS);
-    HMODULE lib = LoadLibraryW(wide);
+    // Its full path. Its own DLLs (ggml-base, the C++ runtime, vulkan-1) come from its folder, the program's and System32,
+    // never the current folder or PATH. DLL_LOAD_DIR refuses a path that isn't full.
+    HMODULE lib = LoadLibraryExW(wide, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     SetErrorMode(mode);
     if (!lib) return;
     typedef int (*score_fn)(void);
