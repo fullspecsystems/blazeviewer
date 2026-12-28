@@ -2241,6 +2241,16 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 341,
+        "title": "Details: a chapter's time takes you there",
+        "description": "The times in the list of chapters in Details become links: a click moves the play position to that chapter, in audiobooks, podcasts, albums in one file and films. The owner's idea, 2026-12-28, after trying an audiobook. For 0.11.2 or 0.12, whichever comes first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "The Transcript tab's headings and the waveform's lines already go to a place, so use the same way: a parked item moves there and stays paused, and a playing one plays on. It needs a visible sign that it can be clicked (the owner: no mystery meat), such as the accent color and the pointing hand. The keyboard and VoiceOver should reach it. Mac, Windows and Linux. The chapter that's playing could be marked, too."
       }
     ],
     "metadata": {
