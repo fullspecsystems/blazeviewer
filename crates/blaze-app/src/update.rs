@@ -506,6 +506,135 @@ mod win {
         }
 
         VelopackApp::build().run();
+        hand_off_to_an_update_in_progress();
+    }
+
+    /// Set on the Update.exe this launch hands itself to, so the Blaze it starts doesn't hand off again.
+    const HANDED_OFF: &str = "BLAZE_AFTER_UPDATE";
+
+    /// Opened again in the seconds after quitting with an update ready: Update.exe ends every Blaze of the
+    /// install while it puts the new files in, and `--norestart` keeps it from starting one again, so this
+    /// window would never come (0.11.1 review). A copy of Update.exe starts the new version instead, with
+    /// the same arguments, once the one at work is done. A copy outside the install, since the one at work
+    /// ends everything running from there, an Update.exe waiting to start Blaze included. A launch that
+    /// Update.exe makes itself (its hooks, `start`) is its child.
+    fn hand_off_to_an_update_in_progress() {
+        if std::env::var_os(HANDED_OFF).is_some() {
+            std::env::remove_var(HANDED_OFF); // not for whatever this Blaze starts later
+            return;
+        }
+        let waiters = std::env::temp_dir().join("BlazeViewer-handoff");
+        let Ok(install) = velopack::locator::auto_locate() else {
+            return; // not installed: a dev build, or a copy somewhere else
+        };
+        let Some(updater) = updater_at_work(&install.update_exe_path) else {
+            // The copies of earlier hand-offs, if any: one still waiting is in use, and stays.
+            if waiters.exists() {
+                let _ = std::fs::remove_dir_all(&waiters);
+            }
+            return;
+        };
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let waiter = waiters
+            .join(std::process::id().to_string())
+            .join("Update.exe");
+        let copied = waiter
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::copy(&install.update_exe_path, &waiter));
+        if copied.is_err() {
+            return; // then as before
+        }
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        let started = std::process::Command::new(&waiter)
+            .args(start_args(updater, &install.root_app_dir, &args))
+            .env(HANDED_OFF, "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        if started.is_ok() {
+            std::process::exit(0);
+        }
+    }
+
+    /// Update.exe's command line: start the version installed in `root` with `args` once process `pid` has
+    /// exited.
+    fn start_args(
+        pid: u32,
+        root: &std::path::Path,
+        args: &[std::ffi::OsString],
+    ) -> Vec<std::ffi::OsString> {
+        let mut all: Vec<std::ffi::OsString> = vec![
+            "start".into(),
+            "--rootDir".into(),
+            root.into(),
+            "--waitPid".into(),
+            pid.to_string().into(),
+        ];
+        if !args.is_empty() {
+            all.push("--".into());
+            all.extend(args.iter().cloned());
+        }
+        all
+    }
+
+    /// A process running `update_exe` that didn't start this one, if there is one.
+    fn updater_at_work(update_exe: &std::path::Path) -> Option<u32> {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let name = update_exe.file_name()?.to_string_lossy().to_lowercase();
+        let wanted = update_exe.to_string_lossy().to_lowercase();
+        let me = std::process::id();
+        let mut found = Vec::new();
+        let mut parent = 0;
+        // SAFETY: a snapshot walked with a correctly sized entry, and closed.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+            let mut e = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut more = Process32FirstW(snap, &mut e).is_ok();
+            while more {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+                let exe = String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase();
+                if e.th32ProcessID == me {
+                    parent = e.th32ParentProcessID;
+                } else if exe == name {
+                    found.push(e.th32ProcessID);
+                }
+                more = Process32NextW(snap, &mut e).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+        let path_of = |pid: u32| -> Option<String> {
+            // SAFETY: the handle is only queried, then closed.
+            unsafe {
+                let h: HANDLE = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+                let mut buf = [0u16; 1024];
+                let mut len = buf.len() as u32;
+                let ok = QueryFullProcessImageNameW(
+                    h,
+                    PROCESS_NAME_WIN32,
+                    windows::core::PWSTR(buf.as_mut_ptr()),
+                    &mut len,
+                )
+                .is_ok();
+                let _ = CloseHandle(h);
+                ok.then(|| String::from_utf16_lossy(&buf[..len as usize]).to_lowercase())
+            }
+        };
+        found
+            .into_iter()
+            .filter(|&pid| pid != parent)
+            .find(|&pid| path_of(pid).as_deref() == Some(wanted.as_str()))
     }
 
     /// Spawn the background update check + download. Cheap and non-blocking; returns immediately.
@@ -616,6 +745,48 @@ mod win {
     #[cfg(test)]
     mod tests {
         use std::path::Path;
+
+        /// A Blaze opened while an update goes in hands its files to Update.exe, which starts the new
+        /// version with them once the one at work has finished.
+        #[test]
+        fn a_launch_during_an_update_is_started_again_after_it() {
+            let args = ["--new-window".into(), r"D:\x\é 中.jpg".into()];
+            let root = Path::new(r"C:\Users\u\AppData\Local\BlazeViewer");
+            let all: Vec<String> = super::start_args(4242, root, &args)
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let root = root.to_string_lossy();
+            assert_eq!(all[..5], ["start", "--rootDir", &root, "--waitPid", "4242"]);
+            assert_eq!(all[5..], ["--", "--new-window", r"D:\x\é 中.jpg"]);
+            let bare = super::start_args(7, Path::new("r"), &[]);
+            assert_eq!(bare.len(), 5, "no `--` without arguments");
+        }
+
+        /// The updater is found by its path, not its name: another app's Update.exe isn't ours.
+        #[test]
+        fn the_updater_at_work_is_the_one_of_this_install() {
+            let dir = std::env::temp_dir().join(format!("blaze-updater-{}", std::process::id()));
+            let (ours, theirs) = (dir.join("ours"), dir.join("theirs"));
+            for d in [&ours, &theirs] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            // Something that runs a few seconds and then ends by itself, by the updater's name.
+            let ping = Path::new(r"C:\Windows\System32\PING.EXE");
+            std::fs::copy(ping, ours.join("Update.exe")).unwrap();
+            let mut running = std::process::Command::new(ours.join("Update.exe"))
+                .args(["-n", "30", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let found = super::updater_at_work(&ours.join("Update.exe"));
+            let other = super::updater_at_work(&theirs.join("Update.exe"));
+            let _ = running.kill();
+            let _ = running.wait();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(found, Some(running.id()));
+            assert_eq!(other, None);
+        }
 
         /// Quitting installs the update and stays quit: Update.exe from vpk 1.2 relaunches the
         /// app after an apply unless it is told `--norestart`.

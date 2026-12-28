@@ -1630,6 +1630,8 @@ unsafe fn reopen(
     if run.shared.no_output.load(Ordering::Acquire) {
         return Err(classify(NOT_FOUND, "no output (test)".into()));
     }
+    // The changes this move answers: those before it looks. One that comes while it opens is followed next.
+    let answers = ctx.out.watch.changes.load(Ordering::Acquire);
     let device = ctx
         .out
         .enumerator
@@ -1667,8 +1669,7 @@ unsafe fn reopen(
             ctx.out.id = device_id(&device);
             ctx.out.device = device;
             ctx.out.mf_rate = rate;
-            // This move answers the notifications so far.
-            ctx.out.seen = ctx.out.watch.changes.load(Ordering::Acquire);
+            ctx.out.seen = answers;
             Ok(())
         }
         Err(e) => {

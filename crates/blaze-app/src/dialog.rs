@@ -3396,6 +3396,12 @@ fn speech_models_card(
                 {
                     speech.actions.push(SpeechAction::Remove(i));
                 }
+                // One that will be tried again can be called off, too.
+                if matches!(row.state, ModelState::Failed(_))
+                    && pbui::secondary_button(ui, "Cancel").clicked()
+                {
+                    speech.actions.push(SpeechAction::Cancel(i));
+                }
                 if pbui::secondary_button(ui, label).clicked() {
                     speech.actions.push(action);
                 }

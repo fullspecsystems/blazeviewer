@@ -299,3 +299,11 @@ one of them removed. A full disk. Quitting in the middle.
   processor, and the engine never looks at the file (nor at one that comes between the app's look and its own). Test
   `the_card_is_asked_for_only_when_its_part_has_been_checked`: a wrong part held open without share-delete (a read-only folder
   elsewhere) gets no; a gate that ignored the check fails it. App only: `-6` stays the engine.
+- 2026-12-28, Ember (Windows x64, branch `fix/0.11.1-windows-leads`): the 0.11.1 review's leads. A record that can't be read
+  (`installed.json` there but not JSON, or not readable) kept the engine and the models (they're found again from their files),
+  but a download that was begun was taken for one called off and its `.part` files deleted; now a component with `.part` files
+  is begun again when the record is broken (`a_broken_record_keeps_the_engine_and_what_was_begun`, failed first). A failure that
+  won't pass by itself (404, full disk) kept its reason for `SAID` only, then the row said it would come with an internet
+  connection; `Components::lasting_trouble` keeps it, and a failed row offers Cancel (`..._keeps_its_reason_and_can_be_called_off`,
+  failed first). Not done: Setup run again deletes `models` and `components`, since they're inside Velopack's install folder (task
+  338).

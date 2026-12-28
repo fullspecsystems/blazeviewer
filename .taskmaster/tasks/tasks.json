@@ -2229,6 +2229,28 @@
         "dependencies": [],
         "subtasks": [],
         "details": "The borderless style is set while the window is still being built, which frees the frame view that the pending layout pass still uses. Fabio fixes it on a branch for 0.11.1. Way out until then: `blaze --windowed`, or fullscreen = false in settings.toml. Someone who is stuck can't update from inside Blaze and has to download it. #264 is probably the same crash."
+      },
+      {
+        "id": 338,
+        "title": "Running Setup again keeps the downloaded speech models and engine",
+        "description": "Models and components are kept in %LOCALAPPDATA%\\BlazeViewer\\models and \\components, which is Velopack's own install folder. Velopack's Setup, run over an existing install (repair), moves that whole folder aside and deletes it once the new install is in (install.rs on Velopack's develop branch; check the 1.2 tag we ship). So a repair deletes hundreds of MB that then have to be downloaded again. Found in the 0.11.1 review.",
+        "details": "Move both folders out of the install folder (for example %LOCALAPPDATA%\\BlazeViewer Data, or under the publisher), in config.rs models_dir/components_dir. Move what's there once at start (a rename on the same disk), and keep reading the old place until it's moved. Uninstall empties the install folder today, which removes them; after the move, the --veloapp-uninstall hook must delete the new folder, or they'd be left behind. Check the Mac and Linux paths aren't changed.",
+        "testStrategy": "A test of the paths (and the one-time move with a throwaway LOCALAPPDATA). Then, with the owner's OK since it rewrites the uninstall entry, shortcuts and file types (back up the registry first): install to a scratch folder with --installto, download a model, run Setup again, and the model is still there; uninstall, and it's gone.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 339,
+        "title": "Tapping through recordings with the Transcript tab open loads the model once",
+        "description": "Each recording on screen starts a transcription Job, and each Job calls host.engine(model) on its own thread, which opens the model again: hundreds of MB, and the graphics card where it's used. A Job that's dropped can't stop a load that has begun, so tapping through recordings can have several loads at once. Found in the 0.11.1 review (transcription.rs Job::start, blaze-app transcribe.rs engine()).",
+        "details": "Hand the open engine from a Job that ends to the next one with the same model (a slot in TranscriptionState the worker puts it back into), and start a Job only once a recording has been on screen a moment while it isn't playing. Keep loading cancellable where the engine allows it.",
+        "testStrategy": "With FakeHost counting engine() calls: five recordings shown 100 ms each with the tab open load the engine at most once, and the one that stays is transcribed. On Gremlin, PB_PERF timing and RAM while tapping through a folder of recordings.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

@@ -24,8 +24,15 @@ pub enum ModelState {
     Here,
     /// Here, and the one transcribing.
     InUse,
-    /// It was wanted and didn't come, and why, in a sentence: Try Again.
+    /// It was wanted and didn't come, and why, in a sentence: Try Again, or Cancel.
     Failed(String),
+}
+
+impl ModelState {
+    /// Whether the row offers Cancel: it's on its way, or will be tried again.
+    pub fn may_be_called_off(&self) -> bool {
+        matches!(self, ModelState::Fetching(_) | ModelState::Failed(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,9 +116,12 @@ impl AppCore {
             return None;
         }
         let ids = self.ids(m);
-        let why = ids
-            .iter()
-            .find_map(|id| self.components.trouble(id, self.now));
+        let why = (ids.iter())
+            .find_map(|id| self.components.trouble(id, self.now))
+            .or_else(|| {
+                ids.iter()
+                    .find_map(|id| self.components.lasting_trouble(id))
+            });
         why.map(str::to_string)
     }
 
@@ -324,6 +334,32 @@ mod tests {
         assert!(!why.is_empty());
         core.cancel_speech_model(0);
         assert!(core.transcription.list.choose.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A download that can't come by itself, such as one the server doesn't have or one with no room on the disk: its
+    /// reason was said for 12 seconds, then the row said it would come with an internet connection, and only Try Again
+    /// was offered (0.11.1 review). The reason stays, and it can be called off.
+    #[test]
+    fn a_download_that_wont_come_by_itself_keeps_its_reason_and_can_be_called_off() {
+        let (mut core, dir) = core_with(Does::Status(404), "list-gone");
+        core.download_speech_model(0);
+        let rows = until(&mut core, |r| matches!(r[0].state, ModelState::Failed(_)));
+        let ModelState::Failed(why) = &rows[0].state else {
+            panic!("{rows:?}");
+        };
+        assert!(why.contains("404"), "{why}");
+        core.now += crate::components::SAID * 2;
+        core.components.tick(core.now);
+        let rows = core.speech_model_rows();
+        assert_eq!(
+            rows[0].state,
+            ModelState::Failed(why.clone()),
+            "the same reason, later"
+        );
+        assert!(rows[0].state.may_be_called_off());
+        core.cancel_speech_model(0);
+        assert_eq!(core.speech_model_rows()[0].state, ModelState::Missing);
         let _ = std::fs::remove_dir_all(dir);
     }
 

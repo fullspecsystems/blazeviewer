@@ -94,10 +94,9 @@ impl AppCore {
             let media = |i| self.item_is_audio(i) || self.item_is_video(i);
             let could = self.displayed_item.is_some_and(media);
             let tracker = self.displayed_item.is_some_and(|i| self.is_module(i));
-            let none = "Transcripts aren't available on this computer";
             self.show_toast(match could {
                 _ if tracker => "Tracker music has no transcript",
-                true => self.needs_a_model().unwrap_or(none),
+                true => self.no_engine_yet(),
                 false => "Only videos and recordings have a transcript",
             });
         } else {
@@ -197,6 +196,18 @@ impl AppCore {
             (t.id, crate::tracks::track_summary(t), shown)
         };
         self.own_texts(item).iter().map(name).collect()
+    }
+
+    /// Whether the tab can offer to transcribe a file that has its own subtitles: there's a model, or one can be
+    /// downloaded, which choosing it then says.
+    pub fn transcript_offers_speech(&self) -> bool {
+        self.transcription_available() || self.needs_a_model().is_some()
+    }
+
+    /// Why nothing is heard without a model.
+    fn no_engine_yet(&self) -> &'static str {
+        self.needs_a_model()
+            .unwrap_or("Transcripts aren't available on this computer")
     }
 
     /// Read this text of the file on screen, or have its speech recognized.
@@ -344,7 +355,10 @@ impl AppCore {
         let trouble = trouble.filter(|u| !own && here(&u.key) && !self.will_fetch(u));
         // One that's only in iCloud is fetched once it plays.
         let away = trouble.is_some_and(|u| u.in_cloud) && self.video.is_none();
+        // Nothing can hear it yet: say where to get a model, not "Listening…" for ever.
+        let deaf = from == Some(TextFrom::Speech) && !self.transcription_available();
         let state = match trouble {
+            _ if deaf => TranscriptState::Failed(self.no_engine_yet().into()),
             _ if away || self.waits_for_play() => {
                 TranscriptState::Failed("Play this video to see its transcript".into())
             }
@@ -753,6 +767,38 @@ mod tests {
         2\n00:00:01,000 --> 00:00:01,500\nIt's still there.\n";
     const DIT: &[u8] =
         b"1\n00:00:00,100 --> 00:00:00,900\nJe t'avais dit que le bac\nn'attendrait pas.\n";
+
+    /// A film with subtitles and no speech model yet: Transcribe was offered beside them, and then said "Listening…"
+    /// for as long as anyone looked (review for 0.11.1).
+    #[test]
+    fn transcribe_without_a_model_says_why_and_is_offered_only_when_one_can_be_had() {
+        let some = &crate::transcription::catalog::SPEECH_MODELS[..];
+        for downloads in [some, &[]] {
+            let files: &[(&str, &[u8])] = &[("f.mp4", FILM), ("f.en.srt", SAID)];
+            let name = format!("no-model-{}", downloads.len());
+            let (mut core, _) = film_folder(&name, false, files);
+            let mut host = FakeHost::with_engine(Behaviour::Answers, false);
+            Arc::get_mut(&mut host).unwrap().downloads = downloads;
+            core.set_transcriber(Some(host));
+            read(&mut core, |c| {
+                c.transcript_status() == "From the video's subtitles"
+            });
+            assert_eq!(core.transcript_offers_speech(), !downloads.is_empty());
+            core.choose_transcript(TextFrom::Speech);
+            for _ in 0..5 {
+                core.tick();
+            }
+            let status = core.transcript_status();
+            assert!(
+                matches!(core.transcript_panel().state, TranscriptState::Failed(_)),
+                "{status}"
+            );
+            match downloads.is_empty() {
+                false => assert!(status.contains("Settings ▸ Playback"), "{status}"),
+                true => assert_eq!(status, "Transcripts aren't available on this computer"),
+            }
+        }
+    }
 
     #[test]
     fn a_film_with_subtitles_beside_it_needs_no_engine() {

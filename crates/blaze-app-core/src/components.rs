@@ -127,6 +127,15 @@ impl Roots {
         serde_json::from_slice(&std::fs::read(self.record()).ok()?).ok()
     }
 
+    /// There's a record, and it can't be read: what it said has to be found again from the files.
+    fn record_is_broken(&self) -> bool {
+        let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        match std::fs::read(self.record()) {
+            Ok(bytes) => serde_json::from_slice::<Record>(&bytes).is_err(),
+            Err(e) => !gone(&e),
+        }
+    }
+
     fn of(&self, kind: Kind) -> &Path {
         match kind {
             Kind::Data => &self.models,
@@ -578,6 +587,14 @@ impl Components {
         Some(&new.why)
     }
 
+    /// Why it, or what it needs, didn't come, if that won't go away by itself (a full disk, a file the server doesn't
+    /// have): it stays said, unlike [`Self::trouble`], since nothing will try again before the next start.
+    pub fn lasting_trouble(&self, id: &str) -> Option<&str> {
+        let all = self.with_needs(id).into_iter();
+        let mut all = all.filter_map(|c| self.trouble.get(c.id));
+        all.find(|t| !t.passes).map(|t| t.why.as_str())
+    }
+
     /// Somebody wants it.
     pub fn get(&mut self, id: &'static str, now: Instant) {
         self.look_now(now);
@@ -916,6 +933,13 @@ fn sweep(known: &[Known], record: &mut Record, roots: &Roots) {
     }
 }
 
+/// Whether some of its files have begun to arrive.
+fn begun(component: &Component, roots: &Roots) -> bool {
+    let paths = component.files().into_iter();
+    let mut paths = paths.filter_map(|f| roots.path(&f));
+    paths.any(|p| part(&p).is_file())
+}
+
 /// What there is.
 struct Looked {
     /// A signed list says what components consist of, and not what's compiled in.
@@ -942,6 +966,8 @@ fn compare(known: &[Known], shelf: &Shelf) -> Vec<&'static str> {
     let mut stale = Vec::new();
     let roots = &shelf.roots;
     let there = |file: &String| roots.path(file).is_some_and(|p| p.is_file());
+    // Without the record, a download that was begun looks like one that was called off.
+    let broken = roots.record_is_broken();
     let looked = shelf.change(|record| {
         // What nobody needs goes now. One that a component has again isn't left over any more.
         let ids = known.iter().map(|k| k.component);
@@ -959,6 +985,10 @@ fn compare(known: &[Known], shelf: &Shelf) -> Vec<&'static str> {
                     let of_others = |o: &&Known| o.component.needs.contains(&id);
                     let asked = !known.iter().any(|o| of_others(&o));
                     record.components.insert(id.into(), k.entry(asked, true));
+                }
+                // Begun, and the record that said so was lost: it goes on.
+                None if broken && begun(k.component, roots) => {
+                    record.components.insert(id.into(), k.entry(true, false));
                 }
                 // Called off, and nobody came back to it.
                 None => {
@@ -1469,6 +1499,45 @@ pub(crate) mod tests {
             assert_eq!((c.state("voices"), asked(&log)), (State::Ready, 1));
             assert!(room.record().components["voices"].asked);
         }
+    }
+
+    /// A record that can't be read: what's there is found again, the engine with the model that needs it, and a download
+    /// that was begun goes on (0.11.1 review).
+    #[test]
+    fn a_broken_record_keeps_the_engine_and_what_was_begun() {
+        let (room, (address, _)) = (Room::new("broken"), server(Does::Well));
+        let part = |folder, files| {
+            let ModelSet { address, files, .. } = *set(address, files);
+            &*Box::leak(Box::new(ModelSet {
+                folder,
+                address,
+                files,
+            }))
+        };
+        let engine = component("engine", Kind::Code(1), part("engine-1", &["a.dll"]), &[]);
+        let small = component("small", Kind::Data, part("", &["small.bin"]), &["engine"]);
+        let gone = server(Does::Status(503)).0;
+        let begun = ModelSet {
+            address: gone,
+            ..*part("", &["b.json"])
+        };
+        let begun = component("begun", Kind::Data, Box::leak(Box::new(begun)), &[]);
+        let known = [small, engine, begun];
+        let mut c = room.start(&known);
+        c.get("small", Instant::now());
+        c.get("begun", Instant::now());
+        wait(&mut c);
+        assert_eq!(c.state("small"), State::Ready);
+        assert_eq!(c.state("begun"), State::Waiting);
+        fs::write(room.0.join("components/installed.json"), "{ not json").unwrap();
+        let mut c = room.start(&known);
+        wait(&mut c);
+        assert_eq!(
+            (c.state("small"), c.state("engine")),
+            (State::Ready, State::Ready)
+        );
+        assert!(room.has("components/engine-1/a.dll"));
+        assert_ne!(c.state("begun"), State::Missing, "it was asked for");
     }
 
     /// The record is only a file that anyone could change.

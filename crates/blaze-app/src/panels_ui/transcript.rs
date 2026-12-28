@@ -42,6 +42,8 @@ pub struct TranscriptView {
     pub tracks: Vec<(TrackId, String, bool)>,
     /// The text is what an engine hears, and in which language: "English · ggml-parakeet-v3-q4_0".
     pub speech: Option<String>,
+    /// Beside the file's own subtitles, Transcribe is offered: there's a model, or one can be downloaded.
+    pub offers_speech: bool,
     /// The heard sentence is kept in view (the shell's, since the overlay is rebuilt each time).
     pub follows: bool,
     /// What's looked for, and where it's said: how often, and the first places. The shell's.
@@ -106,6 +108,7 @@ impl TranscriptView {
             progress: core.transcript_progress(),
             tracks: core.transcript_tracks(),
             speech,
+            offers_speech: core.transcript_offers_speech(),
             follows,
             page,
             headings,
@@ -685,7 +688,7 @@ fn footer(
                 if ui.add(egui::SelectableLabel::new(false, speech)).clicked() {
                     actions.push(PanelAction::TranscriptFrom(TextFrom::Speech));
                 }
-            } else if view.tracks.iter().any(|t| t.2) {
+            } else if view.offers_speech && view.tracks.iter().any(|t| t.2) {
                 ui.separator();
                 if ui
                     .add(egui::SelectableLabel::new(false, "Transcribe"))
@@ -741,6 +744,7 @@ mod tests {
             progress: Some(0.8),
             tracks: Vec::new(),
             speech: Some("English · model".into()),
+            offers_speech: true,
             follows,
             page: Arc::new(page),
             headings: Arc::new(headings),

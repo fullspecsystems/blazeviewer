@@ -689,15 +689,14 @@ impl AppCore {
 
     /// Which transcript the item on screen would have now.
     pub(super) fn transcript_key(&self) -> Option<(Key, Duration)> {
-        if !self.transcription_available() {
-            return None;
-        }
+        self.transcription.host.as_ref()?;
         let (item, heard) = self.read_now()?;
         let wanted = self.transcription.whole
             || self.transcription.wanted_for == Some(item)
             || self.transcription_shown(item)
             || (self.wants_speech() && !self.transcription.passing_by);
-        if !wanted {
+        // Only then the engines: the host looks at a folder for its models.
+        if !wanted || !self.transcription_available() {
             return None;
         }
         // Which transcript: the language asked for, else the tag. The job may still hear another.
@@ -1068,6 +1067,8 @@ pub(super) mod tests {
         pub talk: Vec<(Option<usize>, u64)>,
         /// How often somebody listened for that.
         pub listened: AtomicUsize,
+        /// How often the models were asked for: a real host may look at its folder for that.
+        pub models_asked: AtomicUsize,
         /// How many pieces don't come.
         pub lost: Arc<AtomicUsize>,
         /// Fetches that were called off.
@@ -1122,6 +1123,7 @@ pub(super) mod tests {
                 parts: (&[], &[]),
                 talk: Vec::new(),
                 listened: AtomicUsize::new(0),
+                models_asked: AtomicUsize::new(0),
                 lost: Arc::default(),
                 called_off: AtomicUsize::new(0),
                 asked: Arc::default(),
@@ -1152,6 +1154,7 @@ pub(super) mod tests {
 
     impl Transcriber for FakeHost {
         fn models(&self) -> Vec<String> {
+            self.models_asked.fetch_add(1, Ordering::Relaxed);
             self.models.clone()
         }
 
@@ -1280,6 +1283,25 @@ pub(super) mod tests {
         assert!(core.transcription_available());
         assert!(core.tick_transcription().is_none(), "nobody asked");
         assert_eq!(host.asked.load(Ordering::Acquire), 0);
+    }
+
+    /// Browsing photos asks the host nothing about speech: its models are a look at a folder, from the event thread
+    /// (0.11.1 review).
+    #[test]
+    fn browsing_photos_doesnt_ask_for_the_models() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let mut core = crate::app_core_impl::test_support::test_core();
+        core.source =
+            crate::app_core_impl::test_support::photos_named(&["a.jpg", "b.jpg", "c.jpg"]);
+        core.set_transcriber(Some(host.clone()));
+        for i in 0..300 {
+            core.displayed_item = Some(i % 3);
+            core.target_item = Some(i % 3);
+            core.now += Duration::from_millis(16);
+            core.tick();
+            let _ = core.inspector_tabs();
+        }
+        assert_eq!(host.models_asked.load(Ordering::Relaxed), 0);
     }
 
     #[test]

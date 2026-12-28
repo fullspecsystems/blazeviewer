@@ -29,6 +29,18 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   them, Windows reports the pointer leaving the window, because the real cursor is somewhere else, and egui sees no
   click. The same applies to a wheel: post a mouse move with each wheel message.
 - **Held modifiers** (Shift, Ctrl) don't come from a posted key-down alone; see the helpers in the test scripts.
+- **Clean up test copies by their path, not their name.** `Get-Process blazeviewer | Stop-Process` also ends the
+  owner's own Blaze. Filter on `$_.Path` under the test's folder.
+- **A menu's check mark moves when the item is chosen**, before the player has done anything. To see whether a
+  track switch was confirmed, read `PB_AUDIO_TRACE=1` output ("active row -> N") from the redirected stderr.
+
+## Updates (Velopack)
+
+- **Update.exe `apply` ends every process running from the install folder** before it swaps files, other
+  Update.exe processes included ("Killing process" in its `--verbose --log` output). Something meant to outlive an
+  update, such as a process waiting to start Blaze afterwards, has to run from outside that folder: a copy of
+  Update.exe with `start --rootDir <install>` works.
+- **Velopack writes no log unless asked.** Pass `--verbose --log <file>` to Update.exe to see what it did.
 
 ## On a Mac
 
