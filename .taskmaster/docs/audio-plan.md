@@ -1695,8 +1695,8 @@ has paused, it's once a second now (`ActiveAudio::rests`), only to notice an out
 - **The core's half** is `app_core_impl/waveform_zoom.rs`. `waveform_strip()` is what's drawn: three views wide, so it lasts. `waveform_view(now)`
   says where it is, how fast it goes, and what's around it. `waveform_picture()` paints it (`waveform/paint.rs`, 1.5 ms), the same in every shell.
 - **Mac:** `WaveformStrip.swift` puts the picture into layers, and Core Animation slides them for 12 seconds at a time. It's only told again when it's
-  off by half a point. In the virtual Mac, Blaze took 2.2% of a core zoomed in and 1.9% zoomed out, and WindowServer 12% and 3%. To be measured on
-  JD's MacBook.
+  off by half a point. In the virtual Mac, Blaze took 2.2% of a core zoomed in and 1.9% zoomed out, and WindowServer 12% and 3%. On JD's
+  MacBook Air (M5, a podcast of two hours, `ps` over 50 s) 4.2% and 2.6%. WindowServer had other apps to draw there as well: 48% and 35%.
 - **Windows and Linux:** textures in the overlay, no wider than 2,048 pixels, or egui panics. The overlay is drawn again for every half pixel, at
   most 60 times a second. **Owed (Ember):** what that costs, a pinch and a swipe on a precision touchpad, and a look.
 - `--egui-shot` with `PB_SHOT_WAVEFORM=plain` or `colored` makes a picture of it.
