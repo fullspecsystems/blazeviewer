@@ -795,15 +795,11 @@ final class CoreModel {
             {
                 return event
             }
-            // Globe-F, where the menu shows that for the Mac's own full screen, is the menu's and not Blaze's F (#342).
-            // A held key doesn't go in and out again.
-            if event.type == .keyDown, !f.contains(.command) {
-                let typed = event.charactersIgnoringModifiers ?? ""
-                if FullScreenShortcut.mayBe(key: typed, modifiers: f),
-                    FullScreenShortcut.isPressed(key: typed, modifiers: f, in: NSApp.mainMenu)
-                {
-                    return event.isARepeat ? nil : event
-                }
+            // The Globe key with a letter is the Mac's and not Blaze's key of that position: Globe-F for the Mac's full
+            // screen (#342), Globe-D for dictation and not Describe, Globe-Control-C for Window > Center and not Copy.
+            // A held key isn't the shortcut again and again.
+            if MacShortcut.owns(event, in: NSApp.mainMenu) {
+                return event.isARepeat ? nil : event
             }
             if event.type == .keyDown {
                 // ⌘↩ exports and ⇧⌘E may: a size typed into the Custom field goes first.

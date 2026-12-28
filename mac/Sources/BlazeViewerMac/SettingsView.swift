@@ -789,6 +789,8 @@ struct ShortcutsPane: View {
     @State private var groups: [CoreModel.ShortcutGroup] = []
     @State private var displays: [String: [String]] = [:]
     @State private var armed: Armed?
+    /// The key just pressed is one of the Mac's shortcuts and can't be given to a command.
+    @State private var macsKey = false
     @State private var note = ""
     @State private var monitor: Any?
 
@@ -857,7 +859,7 @@ struct ShortcutsPane: View {
         // row down). Floating: nothing moves, and the Form fills the pane like General.
         .overlay(alignment: .top) {
             if armed != nil || !note.isEmpty {
-                Text(armed != nil ? "Press a key to bind it. Esc cancels." : note)
+                Text(armed != nil ? (macsKey ? Self.macsKeyPrompt : "Press a key to bind it. Esc cancels.") : note)
                     .font(.callout)
                     .foregroundStyle(armed != nil ? Color.accentColor : Color.secondary)
                     .padding(.horizontal, 12)
@@ -910,8 +912,11 @@ struct ShortcutsPane: View {
         }
     }
 
+    static let macsKeyPrompt = "Shortcuts with the Globe key belong to macOS. Press another key. Esc cancels."
+
     private func arm(_ id: String, _ slot: Int) {
         armed = Armed(id: id, slot: slot)
+        macsKey = false
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             capture(event)
@@ -935,6 +940,13 @@ struct ShortcutsPane: View {
             disarm() // cancel, leave the binding unchanged
             return nil
         }
+        // The Globe key with a letter would be taken down as the plain letter, which isn't what was pressed and isn't
+        // what works: in the viewer that press is the Mac's.
+        if MacShortcut.owns(event, in: NSApp.mainMenu) {
+            macsKey = true
+            return nil
+        }
+        macsKey = false
         let f = event.modifierFlags
         if model.keymapCapture(
             id: a.id, slot: a.slot, key: name,
