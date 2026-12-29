@@ -221,6 +221,10 @@ windows = { version = "0.62", features = [
     "Win32_Media_Speech",
     # SetThreadExecutionState: keep the display on while a video plays.
     "Win32_System_Power",
+    # Browse in the system's list control (task #260, src/browse_native.rs): a file kind's icon by its extension
+    # (SHGetFileInfoW takes file attributes) and a date in the user's local time.
+    "Win32_Storage_FileSystem",
+    "Win32_System_Time",
 ] }
 
 # Test-only: build archive fixtures for the no-trace integration tests. Same crates

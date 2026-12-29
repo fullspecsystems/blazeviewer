@@ -58,6 +58,10 @@ use blaze_source::ItemSource;
 
 mod accent;
 mod blaze_key_winit;
+mod browse_egui;
+#[cfg(windows)]
+mod browse_native;
+mod browse_pane;
 mod clipboard;
 #[cfg(windows)]
 mod darkmode;
@@ -731,6 +735,12 @@ struct App {
     /// Session-only (not persisted — a pane width isn't a viewing trace, but there's no settings
     /// field for it yet); starts at the default and is updated by the pane's drag handle.
     tree_width: f32,
+    /// Browse in the system's own list control (task #260, `BLAZE_BROWSE=native`), made when it's first shown.
+    #[cfg(windows)]
+    browse_native: Option<browse_native::NativePane>,
+    /// Browse drawn with egui (`BLAZE_BROWSE=egui`), and what was done in it during the last frame.
+    browse_egui: browse_egui::EguiBrowse,
+    browse_egui_events: Vec<browse_pane::Event>,
     /// The user-resizable Inspector width (task #83), same session-only story as `tree_width`.
     inspector_width: f32,
     /// Whether the pointer is over an egui panel/area, from the **live** pointer position
@@ -1463,6 +1473,10 @@ impl App {
             date_fade: PanelFade::new(),
             thumb_strip: panels_ui::ThumbStripState::default(),
             tree_width: 280.0,
+            #[cfg(windows)]
+            browse_native: None,
+            browse_egui: browse_egui::EguiBrowse::default(),
+            browse_egui_events: Vec::new(),
             inspector_width: 360.0,
             pointer_over_panel: false,
             last_pointer: None,
@@ -1761,6 +1775,8 @@ impl App {
             // this, switching to it makes the gate false (tree_panel_visible is false on this
             // tab) and the overlay deactivates: the strip never composites and looks closed.
             || self.core.thumbs_visible()
+            // Browse drawn with egui (task #260).
+            || (browse_pane::kind() == Some(browse_pane::Kind::Egui) && self.core.browse_on_screen())
             // The scan pill is interactive (its Cancel button), so it joins the pointer-routing
             // gate — egui only *consumes* a click actually over the pill, so panning the photo
             // elsewhere during a scan still works.
@@ -1793,6 +1809,93 @@ impl App {
             || self.toolbar_visible()
     }
 
+    /// Ctrl+B shows and hides Browse, and Ctrl+F goes to its filter while it has the keys (task #260). Only with the
+    /// `BLAZE_BROWSE` switch. Whether the press was Browse's.
+    fn browse_key(&mut self, code: KeyCode, repeat: bool) -> bool {
+        let Some(kind) = browse_pane::kind() else {
+            return false;
+        };
+        let m = self.core.mods;
+        if !m.ctrl || m.alt || m.shift || repeat {
+            return false;
+        }
+        match code {
+            KeyCode::KeyB => {
+                self.core.toggle_browse();
+                self.sync_browse();
+                true
+            }
+            #[cfg(windows)]
+            KeyCode::KeyF
+                if kind == browse_pane::Kind::Native && self.core.browse_view().has_keys =>
+            {
+                if let Some(pane) = &self.browse_native {
+                    pane.focus_filter();
+                }
+                true
+            }
+            KeyCode::KeyF
+                if kind == browse_pane::Kind::Egui && self.core.browse_view().has_keys =>
+            {
+                self.browse_egui.focus_filter = true;
+                self.browse_redraw();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The overlay again, for Browse drawn with egui.
+    fn browse_redraw(&mut self) {
+        self.overlay_dirty = true;
+        if let Some(w) = self.window.as_ref() {
+            w.request_redraw();
+        }
+    }
+
+    /// What somebody did in Browse's pane since the last turn, for the core.
+    fn browse_events(&mut self) {
+        let drawn = std::mem::take(&mut self.browse_egui_events);
+        if !drawn.is_empty() {
+            for event in drawn {
+                browse_pane::apply(&mut self.core, event);
+            }
+            self.overlay_dirty = true;
+        }
+        #[cfg(windows)]
+        if self.browse_native.is_some() {
+            for event in browse_native::take_events() {
+                browse_pane::apply(&mut self.core, event);
+            }
+        }
+    }
+
+    /// Browse's pane and the room the picture leaves for it, after the core's turn.
+    fn sync_browse(&mut self) {
+        if browse_pane::kind().is_none() {
+            return;
+        }
+        if self.content_insets_px() != self.core.content_insets {
+            self.refresh_chrome_inset();
+        }
+        #[cfg(windows)]
+        if browse_pane::kind() == Some(browse_pane::Kind::Native) {
+            let Some(window) = self.window.clone() else {
+                return;
+            };
+            let scale = f64::from(self.core.viewport.scale_factor);
+            if self.browse_native.is_none() && self.core.browse_visible() {
+                self.browse_native =
+                    hwnd_of(&window).and_then(|h| browse_native::NativePane::new(h, scale));
+            }
+            let top = self.chrome_inset_px();
+            let size = window.inner_size();
+            if let Some(pane) = self.browse_native.as_mut() {
+                pane.sync(&mut self.core, (size.width, size.height), top, scale);
+            }
+        }
+    }
+
     /// Whether the docked toolbar (task #61) should show: the setting is on and we're in
     /// windowed mode. Hidden in the chrome-free fullscreen speed mode (like the menu bar).
     /// macOS uses its own native toolbar, so this winit strip is off there.
@@ -1816,14 +1919,29 @@ impl App {
         self.menu_inset_px() + self.toolbar_inset_px()
     }
 
+    /// What the picture leaves free: the chrome at the top, and Browse at the left while it's there (task #260).
+    fn content_insets_px(&self) -> blaze_render::Insets {
+        let left = if browse_pane::kind().is_some() && self.core.browse_on_screen() {
+            browse_pane::width_px(f64::from(self.core.viewport.scale_factor))
+        } else {
+            0
+        };
+        blaze_render::Insets {
+            left,
+            top: self.chrome_inset_px(),
+            right: 0,
+            bottom: 0,
+        }
+    }
+
     /// Re-reserve/free the top chrome band after something that can change it (a live
     /// `show_toolbar` settings toggle, task #61). Re-fits the photo below the new inset and
     /// re-renders the overlay so the strip appears/disappears on the same frame — the atomic
     /// swap the plan calls for. No-op when the inset is unchanged (the common settings edit).
     fn refresh_chrome_inset(&mut self) {
-        let inset = self.chrome_inset_px();
-        if self.core.content_insets.top != inset {
-            self.core.set_content_top_inset(inset);
+        let insets = self.content_insets_px();
+        if self.core.content_insets != insets {
+            self.core.set_content_insets(insets);
             // Re-push the current view so the renderer rebuilds the photo quad against the new
             // content region (the setter only stores the inset; `render` reuses the cached
             // geometry). Without this the image keeps its old fit and doesn't grow/shrink into
@@ -2494,6 +2612,10 @@ impl App {
             // cache inside the closure alongside the `&mut self.egui_overlay` borrow.
             let thumb_core = &self.core;
             let thumb_strip = &mut self.thumb_strip;
+            let browse_shown = browse_pane::kind() == Some(browse_pane::Kind::Egui)
+                && self.core.browse_on_screen();
+            let browse_state = &mut self.browse_egui;
+            let browse_events = &mut self.browse_egui_events;
             // The toolbar's held-nav slot (task #61), a disjoint field-local for the closure.
             let toolbar_nav_held = &mut self.toolbar_nav_held;
             // The live keymap, so the toolbar's tooltips show each action's real binding.
@@ -2508,6 +2630,16 @@ impl App {
             if let Some(ov) = self.egui_overlay.as_mut() {
                 ov.run(&window, device, queue, |ctx| {
                     panels_ui::pdf_text_highlights(ctx, frame.dark, &text_highlights);
+                    if browse_shown {
+                        browse_egui::pane(
+                            ctx,
+                            thumb_core,
+                            browse_state,
+                            frame.dark,
+                            frame.top_inset,
+                            browse_events,
+                        );
+                    }
                     movie_bar = panels_ui::build(ctx, &frame, &mut actions);
                     if thumbs_visible {
                         panels_ui::thumbs_panel(
@@ -2875,8 +3007,8 @@ impl App {
         // Re-reserve the top chrome strip (Linux menu bar + toolbar, task #61; 0 in fullscreen)
         // for the new size/DPI/mode before the redraw below picks up the new geometry — keeps the
         // photo below the in-client chrome.
-        let inset = self.chrome_inset_px();
-        self.core.set_content_top_inset(inset);
+        let insets = self.content_insets_px();
+        self.core.set_content_insets(insets);
         if fit_changed {
             self.core.draw();
         }
@@ -5045,7 +5177,7 @@ impl ApplicationHandler for App {
         // reveal. No-op in fullscreen / when the toolbar is off.
         // The renderer isn't attached to the core yet. Give both the same
         // origin now so PDF hits match the page before the first resize.
-        self.core.set_content_top_inset(self.chrome_inset_px());
+        self.core.set_content_insets(self.content_insets_px());
         renderer.set_content_insets(self.core.content_insets);
         // The inset setter only stores the height. Refit the initial quad below
         // the bars with the user's saved scale mode before the window appears.
@@ -5217,6 +5349,35 @@ impl ApplicationHandler for App {
         if let WindowEvent::CursorMoved { position, .. } = &event {
             self.last_cursor_moved = Some(*position);
         }
+        // A click in the window is outside the list control, which is a window of its own: the keys are the viewer's
+        // again (task #260).
+        #[cfg(windows)]
+        if matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+        ) && self.browse_native.is_some()
+        {
+            self.core.browse_take_keys(false);
+        }
+        if matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+        ) && browse_pane::kind() == Some(browse_pane::Kind::Egui)
+            && self.core.browse_on_screen()
+        {
+            let width = f64::from(browse_pane::width_px(f64::from(
+                self.core.viewport.scale_factor,
+            )));
+            if self.last_pointer.is_some_and(|(x, _)| x > width) {
+                self.core.browse_take_keys(false);
+            }
+        }
         // Reset before egui can consume input over the playback bar.
         if matches!(
             &event,
@@ -5260,22 +5421,30 @@ impl ApplicationHandler for App {
             // Typing in the transcript's search field (task #293, the exception to ADR-023): the presses
             // that are the field's, every release (so egui's own key state stays right; the core gets
             // them too, below), and the input method's text.
-            let typing = self.search.focused
-                && match &event {
-                    WindowEvent::KeyboardInput {
-                        event: KeyEvent { state, .. },
-                        ..
-                    } => key_code.is_some_and(|code| {
-                        let has_text = !self.search.text.is_empty();
-                        let mods = search_keys::chord_mods(self.core.mods, alt_gr);
-                        let pressed = *state == ElementState::Pressed;
-                        !pressed
-                            || search_keys::route(true, code, mods.ctrl, mods.alt, has_text)
-                                == search_keys::SearchKey::Field
-                    }),
-                    WindowEvent::Ime(_) | WindowEvent::ModifiersChanged(_) => true,
-                    _ => false,
-                };
+            let browse_typing = self.browse_egui.filter_focused
+                && matches!(
+                    &event,
+                    WindowEvent::KeyboardInput { .. }
+                        | WindowEvent::Ime(_)
+                        | WindowEvent::ModifiersChanged(_)
+                );
+            let typing = browse_typing
+                || self.search.focused
+                    && match &event {
+                        WindowEvent::KeyboardInput {
+                            event: KeyEvent { state, .. },
+                            ..
+                        } => key_code.is_some_and(|code| {
+                            let has_text = !self.search.text.is_empty();
+                            let mods = search_keys::chord_mods(self.core.mods, alt_gr);
+                            let pressed = *state == ElementState::Pressed;
+                            !pressed
+                                || search_keys::route(true, code, mods.ctrl, mods.alt, has_text)
+                                    == search_keys::SearchKey::Field
+                        }),
+                        WindowEvent::Ime(_) | WindowEvent::ModifiersChanged(_) => true,
+                        _ => false,
+                    };
             if typing {
                 let resp = ov.on_window_event(&win, &event);
                 if resp.repaint {
@@ -5461,6 +5630,8 @@ impl ApplicationHandler for App {
                 ..
             } if key_code.is_some() => match state {
                 ElementState::Pressed if self.search_takes(code, alt_gr, event_loop) => {}
+                // What's typed in Browse's filter is the field's (task #260).
+                ElementState::Pressed if self.browse_egui.filter_focused => self.browse_redraw(),
                 ElementState::Pressed => {
                     // Linux windowed menu bar: the keyboard drives the menus GTK-style —
                     // Alt+mnemonic (Alt+F → File) or F10 opens, arrows navigate, Enter
@@ -5484,6 +5655,10 @@ impl ApplicationHandler for App {
                                 return;
                             }
                         }
+                    }
+                    if self.browse_key(code, repeat) {
+                        self.drain_effects(event_loop);
+                        return;
                     }
                     if code == KeyCode::Escape {
                         // Held: only its first press counts. Closing a list, a dialog or the app
@@ -6304,6 +6479,7 @@ impl ApplicationHandler for App {
         // The per-tick CORE loop (hold-to-blaze / slideshow / prefetch / animation) — the SAME
         // entry the macOS Swift host drives. It pushes `SetWake(core_wake)` (stored in
         // `self.requested_wake` by the drain below).
+        self.browse_events();
         self.core.handle(contract::CoreEvent::Tick(now));
 
         // Execute the tick's effects (SetWake → `requested_wake`, StopLiveAudio, any
@@ -6312,6 +6488,7 @@ impl ApplicationHandler for App {
         if let Some(sound) = &mut self.live_audio {
             sound.join(self.core.live_sound());
         }
+        self.sync_browse();
 
         // If the tick's dropped-frame retry (core `redraw_pending`) is stuck because the
         // swapchain size drifted from the window, re-assert the true size so presents resume —
