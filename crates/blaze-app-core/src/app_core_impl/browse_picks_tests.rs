@@ -203,11 +203,7 @@ fn only_what_is_listed_is_selected() {
         (selected(&core), focused(&core).as_deref()),
         (vec!["lake.jpg".into()], Some("lake.jpg"))
     );
-    assert_eq!(
-        core.browse_view().opens,
-        "View Folder",
-        "it's one photo, and on screen"
-    );
+    assert_eq!(core.browse_view().opens, "View 1 File");
     // Another folder begins with none of them.
     filter(&mut core, "");
     toggle(&mut core, "a.jpg");
@@ -322,6 +318,34 @@ fn view_opens_what_is_selected() {
     core.browse_focus(at(&core, "in"));
     toggle(&mut core, "out");
     assert_eq!(says(&core), "View 2 Folders");
+    // With a filter it's what was found, and never a folder that's only there for that. Only a photo is on screen already.
+    core.browse_set_open(at(&core, "in"), true);
+    settle(&mut core);
+    filter(&mut core, "x");
+    assert_eq!(rows(&core), ["in", "x.jpg"]);
+    core.browse_pick_none();
+    assert_eq!(
+        (says(&core), core.browse_view().can_view),
+        ("View 1 File".into(), true)
+    );
+    filter(&mut core, "a");
+    core.browse_pick_none();
+    assert_eq!(rows(&core), ["a.jpg", "lake.jpg"]);
+    assert_eq!(says(&core), "View 2 Files");
+    core.browse_focus(at(&core, "lake.jpg"));
+    assert_eq!(says(&core), "View 2 Files");
+    assert!(core.browse_view_picked());
+    let deck = (0..core.source.len()).map(|i| core.source.path(i).unwrap().to_path_buf());
+    assert_eq!(
+        deck.collect::<Vec<_>>(),
+        [trip.join("a.jpg"), trip.join("lake.jpg")]
+    );
+    // Nothing but a folder is found: then it's this folder, as without a filter.
+    filter(&mut core, "out");
+    core.browse_pick_none();
+    assert_eq!(says(&core), "View Folder");
+    filter(&mut core, "");
+    assert_eq!(core.browse_view().folder.as_ref(), Some(&trip));
     // Right after a letter was typed, nobody has seen what that leaves.
     core.browse_set_filter("y");
     assert!(!core.browse_view_picked());

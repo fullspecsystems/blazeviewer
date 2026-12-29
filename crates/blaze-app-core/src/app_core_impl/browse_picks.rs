@@ -3,7 +3,7 @@
 //! Nothing here changes what the viewer shows, except [`AppCore::browse_view_picked`], which is for that.
 
 use super::*;
-use crate::browse::{At, Place, Spot};
+use crate::browse::{At, Place, Rows, Spot};
 use crate::browse_picks::{short, Many, Pick};
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -13,6 +13,8 @@ enum Opens {
     Nothing,
     /// The folder that's listed.
     Listed,
+    /// So many files that a filter has found in it.
+    Found(usize),
     Picked,
 }
 
@@ -286,9 +288,11 @@ impl AppCore {
     // ── View ──
 
     fn browse_opens(&self) -> Opens {
-        let listed = match &self.browse.place {
-            Place::Folder(_) => Opens::Listed,
-            Place::Deck => Opens::Nothing,
+        let listed = match (&self.browse.place, self.count_found()) {
+            _ if !self.browse.rows_match() => Opens::Nothing,
+            (Place::Folder(_), 0) => Opens::Listed,
+            (Place::Folder(_), found) => Opens::Found(found),
+            (Place::Deck, _) => Opens::Nothing,
         };
         let Some(listing) = self.browse_rows().and_then(|r| r.listing()) else {
             return listed;
@@ -305,6 +309,27 @@ impl AppCore {
         }
     }
 
+    /// How many files on disk a filter has found. Asked with every look at Browse, so it doesn't go through them.
+    fn count_found(&self) -> usize {
+        let on_disk = self.found_files().next().is_some();
+        let files = |r: &Rows| r.entries.len() - r.folders;
+        self.browse_rows().filter(|_| on_disk).map_or(0, files)
+    }
+
+    /// The files on disk that are listed with a filter. None without one: then it's the folder.
+    fn found_files(&self) -> impl Iterator<Item = &Path> {
+        let rows = self.browse_rows().filter(|_| self.browse_filters());
+        let rows = rows.and_then(|r| Some((r, r.listing()?)));
+        let files = rows.into_iter().flat_map(|(rows, listing)| {
+            let files = rows
+                .entries
+                .iter()
+                .filter(|&&e| listing.folder(e).is_none());
+            files.filter_map(|&e| listing.path(e))
+        });
+        files
+    }
+
     fn is_listed(&self, spot: &Spot) -> bool {
         self.browse_rows().is_some_and(|r| r.has(spot.entry))
     }
@@ -314,6 +339,8 @@ impl AppCore {
         let words = match (self.browse_opens(), &self.browse.picks.many) {
             (Opens::Nothing, _) => return ("View Folder".into(), false),
             (Opens::Listed, _) => "View Folder".into(),
+            (Opens::Found(1), _) => "View 1 File".into(),
+            (Opens::Found(n), _) => format!("View {n} Files"),
             (Opens::Picked, Some(many)) => {
                 let (n, what) = match (many.files(), many.folders) {
                     (n, 0) => (n, "Files"),
@@ -341,6 +368,13 @@ impl AppCore {
         match self.browse_opens() {
             Opens::Nothing => false,
             Opens::Listed => self.browse_view_folder(None),
+            // What somebody sees is what they get (Fabio, 2026-12-29): three were found, and the whole folder was opened.
+            Opens::Found(_) => {
+                let found = self.found_files().map(Path::to_path_buf).collect();
+                self.browse.strayed = true;
+                self.open_paths(found, None);
+                true
+            }
             Opens::Picked => {
                 let picked = self.browse_picked();
                 let some = !picked.is_empty();
