@@ -4,6 +4,7 @@
 //! keep waiting. What's in it goes by the same rules as when the viewer opens it, so the same files are there. Its
 //! subfolders are listed, too, and nothing in them is read.
 
+use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,15 +33,41 @@ pub(crate) struct Listing {
     pub folders: Arc<[Folder]>,
     /// Sizes and dates of all entries, if the system said them together with the names, or somebody has asked.
     pub facts: Option<Arc<[Facts]>>,
+    /// The folder each entry is in, as an entry of this listing, when folders are open in it ([`weave`]). `None` for the
+    /// whole of it: there's one level.
+    pub above: Option<Arc<[Option<usize>]>>,
 }
 
+/// What's in each folder that has been read, by itself. The one that's listed, and those that are open in it.
+pub(crate) type Parts = HashMap<PathBuf, Listing>;
+
 impl Listing {
+    fn nothing() -> Self {
+        Listing {
+            files: Arc::new(FsSource::new(Vec::new())),
+            folders: Vec::new().into(),
+            facts: Some(Vec::new().into()),
+            above: None,
+        }
+    }
+
     pub fn of_deck(deck: &Arc<dyn ItemSource>) -> Self {
         Listing {
             files: deck.clone(),
             folders: Vec::new().into(),
             facts: None,
+            above: None,
         }
+    }
+
+    /// The open folder that an entry is in. `None` when it's in the one that's listed.
+    pub fn above(&self, entry: usize) -> Option<usize> {
+        *self.above.as_ref()?.get(entry)?
+    }
+
+    /// How many open folders an entry is in.
+    pub fn depth(&self, entry: usize) -> usize {
+        std::iter::successors(self.above(entry), |&e| self.above(e)).count()
     }
 
     pub fn len(&self) -> usize {
@@ -183,13 +210,89 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         files: Arc::new(FsSource::new(paths)),
         folders: folders.into(),
         facts: facts.map(Into::into),
+        above: None,
     })
+}
+
+/// Read `folder` and those of the `open` ones that can be seen in it, apart from what's in `parts` already. What nobody
+/// needs any more leaves `parts`. An open folder that can't be read is empty.
+pub(crate) fn read_with(
+    folder: &Path,
+    open: &BTreeSet<PathBuf>,
+    parts: &mut Parts,
+    read: impl Fn(&Path) -> Read,
+) -> Read {
+    let mut had = std::mem::take(parts);
+    let top = match had.remove(folder) {
+        Some(top) => top,
+        None => read(folder)?,
+    };
+    // A folder that's open in a folder that's closed waits until that's opened.
+    let mut seen = vec![folder.to_path_buf()];
+    parts.insert(folder.to_path_buf(), top.clone());
+    let mut at = 0;
+    while let Some(part) = seen.get(at).and_then(|f| parts.get(f)) {
+        let inside: Vec<PathBuf> = part.folders.iter().map(|f| f.path.clone()).collect();
+        for path in inside.into_iter().filter(|p| open.contains(p)) {
+            let part = had.remove(&path).or_else(|| read(&path).ok());
+            parts.insert(path.clone(), part.unwrap_or_else(Listing::nothing));
+            seen.push(path);
+        }
+        at += 1;
+    }
+    Ok(match seen.len() {
+        1 => top,
+        _ => weave(&seen, parts),
+    })
+}
+
+/// One listing of several folders: `order` begins with the one that's listed, and every other one comes after the one it's
+/// in. The rows bring them into the order people see.
+fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
+    let parts: Vec<&Listing> = order.iter().filter_map(|f| parts.get(f)).collect();
+    let folders: Vec<Folder> = parts
+        .iter()
+        .flat_map(|p| p.folders.iter().cloned())
+        .collect();
+    let number: HashMap<&Path, usize> = (folders.iter().enumerate())
+        .map(|(i, f)| (f.path.as_path(), i))
+        .collect();
+    let of = |folder: &PathBuf| number.get(folder.as_path()).copied();
+    let (mut above, mut files) = (Vec::new(), Vec::new());
+    for (folder, part) in order.iter().zip(&parts) {
+        above.extend(std::iter::repeat_n(of(folder), part.folders.len()));
+    }
+    for (folder, part) in order.iter().zip(&parts) {
+        let all = (0..part.files.len()).filter_map(|i| part.files.path(i));
+        files.extend(all.map(Path::to_path_buf));
+        above.extend(std::iter::repeat_n(of(folder), part.files.len()));
+    }
+    let facts: Option<Vec<&[Facts]>> = parts.iter().map(|p| p.facts.as_deref()).collect();
+    let facts = facts.map(|facts| {
+        let split = || {
+            facts
+                .iter()
+                .zip(&parts)
+                .map(|(f, p)| f.split_at(p.folders.len()))
+        };
+        let of_folders = split().flat_map(|(folders, _)| folders);
+        of_folders
+            .chain(split().flat_map(|(_, files)| files))
+            .copied()
+            .collect()
+    });
+    Listing {
+        files: Arc::new(FsSource::new(files)),
+        folders: folders.into(),
+        facts,
+        above: Some(above.into()),
+    }
 }
 
 /// A folder that's being read. Dropped, nobody waits for it any more.
 pub(crate) struct Reading {
     pub off: Arc<AtomicBool>,
-    pub answer: Receiver<Read>,
+    pub answer: Receiver<(Read, Parts)>,
     pub asked: Instant,
 }
 

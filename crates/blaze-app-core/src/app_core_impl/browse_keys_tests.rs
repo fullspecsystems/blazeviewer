@@ -3,7 +3,7 @@ use super::super::browse::tests::{
     checked_names, filter, focused, looks_undisturbed, plays, rows, settle, Undisturbed,
 };
 use super::*;
-use crate::browse::Layout;
+use crate::browse::{At, Layout};
 use crate::contract::CoreEvent;
 
 const FILES: [&str; 8] = [
@@ -725,5 +725,266 @@ fn files_are_sorted_by_kind() {
     assert_eq!(
         by_kind(true),
         "zoo a.pdf c.mp4 g.mkv b.png d.JPEG e.jpg f.jpg"
+    );
+}
+
+/// The rows with their depth: "  x.jpg" is in the folder above it.
+fn outline(core: &AppCore) -> Vec<String> {
+    let row = |r| core.browse_row(r).unwrap();
+    let line =
+        |r: crate::browse::Row| "  ".repeat(r.depth) + &r.name + if r.is_open { "/" } else { "" };
+    (0..core.browse_view().rows).map(|r| line(row(r))).collect()
+}
+
+/// The owner, 2026-12-29: the right arrow opens a folder in the list without going into it, as in Finder, and the left one
+/// closes it. From a file in there, the left one goes to its folder first.
+#[test]
+fn a_folder_opens_in_the_list_with_the_arrows() {
+    let files = [
+        "trip/a.jpg",
+        "trip/b.mp4",
+        "trip/in/deep/z.jpg",
+        "trip/in/x.jpg",
+        "trip/in/y.jpg",
+        "trip/other/w.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    let film = plays(&mut core);
+    let before = Undisturbed::of(&core);
+    core.browse_take_keys(true);
+    press(&mut core, "Home");
+    let shut = ["in", "other", "a.jpg", "b.mp4"];
+    assert_eq!(outline(&core), shut);
+    press(&mut core, "Right");
+    let open = [
+        "in/", "  deep", "  x.jpg", "  y.jpg", "other", "a.jpg", "b.mp4",
+    ];
+    assert_eq!(outline(&core), open);
+    assert_eq!(
+        core.browse_view().folder,
+        Some(root.join("trip")),
+        "nobody goes in"
+    );
+    assert_eq!(focused(&core).as_deref(), Some("in"));
+    press(&mut core, "Right"); // it's open
+    assert_eq!(outline(&core), open);
+    press(&mut core, "Down");
+    press(&mut core, "Right");
+    assert_eq!(outline(&core)[..3], ["in/", "  deep/", "    z.jpg"]);
+    looks_undisturbed(&core, &before, film, "opened");
+    // Closed and opened again, it has what it had.
+    press(&mut core, "Left");
+    press(&mut core, "Left");
+    assert_eq!(
+        focused(&core).as_deref(),
+        Some("in"),
+        "from there to the one it's in"
+    );
+    press(&mut core, "Left");
+    assert_eq!(outline(&core), shut);
+    press(&mut core, "Left"); // nowhere to go
+    assert_eq!(focused(&core).as_deref(), Some("in"));
+    // Pictures side by side have no room for it, and the list has it again.
+    press(&mut core, "Right");
+    core.browse_set_layout(Layout::Grid);
+    settle(&mut core);
+    assert_eq!(outline(&core), shut);
+    core.browse_set_layout(Layout::List);
+    settle(&mut core);
+    assert_eq!(outline(&core), open);
+    // Elsewhere and back: it's as it was left.
+    core.browse_to(root.join("trip/other"));
+    settle(&mut core);
+    assert_eq!(outline(&core), ["w.jpg"]);
+    core.browse_back();
+    settle(&mut core);
+    assert_eq!(outline(&core), open);
+    looks_undisturbed(&core, &before, film, "and back");
+    // Closed with the pointer while somebody is at a photo in there: they're at the folder then.
+    let row = rows(&core).iter().position(|n| n == "y.jpg").unwrap();
+    let version = core.browse_view().version;
+    core.browse_focus(At { version, row });
+    core.browse_set_open(At { version, row: 0 }, false);
+    settle(&mut core);
+    assert_eq!(focused(&core).as_deref(), Some("in"));
+}
+
+/// Every folder is sorted by itself, and a filter keeps the folder of what it finds.
+#[test]
+fn open_folders_are_sorted_and_filtered_each_by_itself() {
+    use crate::browse::{Sort, SortBy};
+    use crate::media::{Media, Types};
+    let files = [
+        "trip/a.jpg",
+        "trip/lake.jpg",
+        "trip/in/b.mp4",
+        "trip/in/lake 2.jpg",
+        "trip/in/sea.jpg",
+        "trip/zoo/c.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    for name in ["zoo", "in"] {
+        let row = rows(&core).iter().position(|n| n == name).unwrap();
+        let version = core.browse_view().version;
+        assert!(core.browse_set_open(At { version, row }, true));
+        settle(&mut core);
+    }
+    let all = [
+        "in/",
+        "  b.mp4",
+        "  lake 2.jpg",
+        "  sea.jpg",
+        "zoo/",
+        "  c.jpg",
+        "a.jpg",
+        "lake.jpg",
+    ];
+    assert_eq!(outline(&core), all);
+    core.browse_set_sort(Sort {
+        by: SortBy::Name,
+        reversed: true,
+    });
+    settle(&mut core);
+    let back = [
+        "zoo/",
+        "  c.jpg",
+        "in/",
+        "  sea.jpg",
+        "  lake 2.jpg",
+        "  b.mp4",
+        "lake.jpg",
+        "a.jpg",
+    ];
+    assert_eq!(outline(&core), back);
+    core.browse_set_sort(Sort::default());
+    filter(&mut core, "lake");
+    assert_eq!(outline(&core), ["in/", "  lake 2.jpg", "lake.jpg"]);
+    filter(&mut core, "");
+    core.browse_set_types(Types::default().with(Media::Video, true));
+    settle(&mut core);
+    assert_eq!(outline(&core), ["in/", "  b.mp4", "zoo/"]);
+    core.browse_set_types(Types::default());
+    settle(&mut core);
+    assert_eq!(outline(&core), all);
+}
+
+/// A check is the file's, in the list of the folder around it and in its own.
+#[test]
+fn files_in_an_open_folder_are_checked_like_any_others() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "other", 0);
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    let at = |core: &AppCore, name: &str| At {
+        version: core.browse_view().version,
+        row: rows(core).iter().position(|n| n == name).unwrap(),
+    };
+    let folder = at(&core, "in");
+    core.browse_set_open(folder, true);
+    settle(&mut core);
+    // From one in the folder to one after it, with Shift. The folder in between can't be checked.
+    assert!(core.browse_check(at(&core, "y.jpg"), false));
+    assert!(core.browse_check(at(&core, "b.mp4"), true));
+    assert_eq!(checked_names(&core), ["y.jpg", "a.jpg", "b.mp4"]);
+    assert_eq!(core.browse_view().checked, 3);
+    // Closed, it's still checked, and one says so who goes there.
+    core.browse_set_open(at(&core, "in"), false);
+    settle(&mut core);
+    assert_eq!(checked_names(&core), ["a.jpg", "b.mp4"]);
+    core.browse_to(root.join("trip/in"));
+    settle(&mut core);
+    assert_eq!(checked_names(&core), ["y.jpg"]);
+    core.browse_back();
+    settle(&mut core);
+    core.browse_set_open(at(&core, "in"), true);
+    settle(&mut core);
+    core.browse_uncheck_all();
+    assert!(checked_names(&core).is_empty());
+    core.browse_to(root.join("trip/in"));
+    settle(&mut core);
+    assert!(checked_names(&core).is_empty(), "and nowhere else, either");
+}
+
+/// A photo in an open folder is shown at once, and Browse stays where it is. The mark goes along when somebody moves on.
+#[test]
+fn a_photo_in_an_open_folder_is_shown_right_there() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let at = |core: &AppCore, name: &str| At {
+        version: core.browse_view().version,
+        row: rows(core).iter().position(|n| n == name).unwrap(),
+    };
+    core.browse_set_open(at(&core, "in"), true);
+    settle(&mut core);
+    core.effects.clear();
+    assert!(core.browse_click(at(&core, "x.jpg")));
+    // What the app does then: it opens the folder, at that photo.
+    let asked = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
+    assert!(core.effects.iter().any(asked));
+    let inside = root.join("trip/in");
+    let photos = vec![inside.join("x.jpg"), inside.join("y.jpg")];
+    let deck = Arc::new(FsSource::new(photos));
+    core.rebuild_playlist(deck, inside.clone(), Some(inside.clone()), false, 0);
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(root.join("trip")));
+    let here = |core: &AppCore| {
+        let row = |r| core.browse_row(r).unwrap();
+        let here = (0..core.browse_view().rows).map(row).filter(|r| r.here);
+        here.map(|r| r.name).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (core.root.clone(), here(&core)),
+        (root.join("trip/in"), vec!["x.jpg".to_string()])
+    );
+    core.thumb_jump(1);
+    settle(&mut core);
+    assert_eq!(here(&core), ["y.jpg"]);
+    assert!(!core.browse_view().viewer_is_elsewhere);
+}
+
+/// Only what's new is read when a folder is opened: the one around it may be on a slow drive. Refresh reads all of them,
+/// and what came or went in an open folder shows.
+#[test]
+fn opening_a_folder_reads_nothing_twice() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let read = Arc::<std::sync::Mutex<Vec<String>>>::default();
+    let note = read.clone();
+    core.browse.read = Some(Arc::new(move |folder, shown, stop| {
+        let name = folder.file_name().unwrap().to_str().unwrap().to_string();
+        note.lock().unwrap().push(name);
+        crate::browse_folder::read(folder, shown, stop)
+    }));
+    let at = |core: &AppCore, name: &str| At {
+        version: core.browse_view().version,
+        row: rows(core).iter().position(|n| n == name).unwrap(),
+    };
+    let been = || std::mem::take(&mut *read.lock().unwrap());
+    core.browse_set_open(at(&core, "in"), true);
+    settle(&mut core);
+    assert_eq!(been(), ["in"]);
+    core.browse_set_open(at(&core, "in"), false);
+    settle(&mut core);
+    assert!(been().is_empty());
+    core.browse_set_open(at(&core, "in"), true);
+    settle(&mut core);
+    been();
+    std::fs::write(root.join("trip/in/new.jpg"), b"x").unwrap();
+    core.browse_hears_of(&[root.join("trip/in/new.jpg")]);
+    settle(&mut core);
+    assert_eq!(been(), ["trip", "in"]);
+    assert_eq!(
+        outline(&core)[..4],
+        ["in/", "  new.jpg", "  x.jpg", "  y.jpg"]
+    );
+    // One that's gone or can't be read is only empty, or away.
+    std::fs::remove_dir_all(root.join("trip/in")).unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(
+        outline(&core),
+        ["a.jpg", "b.mp4", "c.jpg", "d.jpg", "e.jpg"]
     );
 }

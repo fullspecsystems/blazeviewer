@@ -77,6 +77,7 @@ impl AppCore {
                 let row = focus.map(|row| line_from(row, by, self.browse.columns, view.rows));
                 self.browse_focus(to(row.unwrap_or(0)));
             }
+            Meaning::Unfold(open) => self.browse_unfold(open),
             Meaning::First => _ = self.browse_focus(to(0)),
             Meaning::Last => _ = self.browse_focus(to(view.rows.saturating_sub(1))),
             Meaning::Open => _ = self.browse_open_focus(),

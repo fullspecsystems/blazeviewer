@@ -539,6 +539,7 @@ fn nothing_random_in_folders_reaches_the_viewer() {
     };
     let mut checked = std::collections::BTreeSet::<PathBuf>::new();
     let mut types = crate::media::Types::default();
+    let mut deepest = 0;
     let in_viewer = |checked: &std::collections::BTreeSet<PathBuf>, core: &AppCore| {
         let all = 0..core.source.len();
         let there = all.filter(|&i| checked.contains(core.source.path(i).unwrap()));
@@ -556,8 +557,8 @@ fn nothing_random_in_folders_reaches_the_viewer() {
         let what = core
             .browse_row(row.row)
             .filter(|_| row.version == view.version);
-        let path = |name: &str| folder.as_ref().unwrap().join(name);
-        match random(12) {
+        let target = core.browse_path(row.row).map(Path::to_path_buf);
+        match random(17) {
             0 => core.browse_set_filter(["", "lake", "1", "o", "img", "zzz"][random(6)]),
             1 => {
                 types = crate::media::Types::from_bits([0, 0, 1, 2, 3, 4][random(6)]);
@@ -577,7 +578,7 @@ fn nothing_random_in_folders_reaches_the_viewer() {
                 if what.as_ref().is_some_and(|w| w.is_folder) {
                     assert!(core.browse_open(row), "{step}");
                     let went = core.browse_view().folder;
-                    assert_eq!(went, Some(path(&what.unwrap().name)), "{step}");
+                    assert_eq!(went, target, "{step}");
                 }
             }
             4 => {
@@ -600,8 +601,8 @@ fn nothing_random_in_folders_reaches_the_viewer() {
                 let on = core.browse_check(row, false);
                 let file = what.filter(|w| !w.is_folder);
                 assert_eq!(on, file.is_some(), "{step}");
-                if let Some(file) = file {
-                    let file = path(&file.name);
+                if file.is_some() {
+                    let file = target.unwrap();
                     if !checked.remove(&file) {
                         checked.insert(file);
                     }
@@ -617,6 +618,12 @@ fn nothing_random_in_folders_reaches_the_viewer() {
                 core.browse_move_focus([-1, 1, 5][random(3)]);
             }
             10 => core.browse_refresh(),
+            11..=15 => {
+                let open = random(4) > 0;
+                let folder = what.as_ref().filter(|w| w.is_folder);
+                let changes = folder.is_some_and(|f| f.is_open != open);
+                assert_eq!(core.browse_set_open(row, open), changes, "{step}");
+            }
             _ => core.tick(),
         }
         if random(4) > 0 {
@@ -626,12 +633,12 @@ fn nothing_random_in_folders_reaches_the_viewer() {
         looks_undisturbed(&core, &before, film, &format!("step {step}"));
         let view = core.browse_view();
         let folder = view.folder.clone().unwrap();
-        let there = |wanted: bool| {
-            let entries = std::fs::read_dir(&folder).unwrap().flatten();
+        let open = &core.browse.open;
+        let there = |folder: &Path, wanted: bool| {
+            let entries = std::fs::read_dir(folder).unwrap().flatten();
             let entries = entries.filter(|e| e.path().is_dir() == wanted);
             let names = entries.map(|e| e.file_name().into_string().unwrap());
             let mut names: Vec<_> = names
-                .filter(|n| n.to_lowercase().contains(&view.filter))
                 .filter(|n| {
                     let film = n.ends_with(".mp4");
                     wanted || types.is_empty() || types.bits() & (1 << film as u32) != 0
@@ -656,38 +663,70 @@ fn nothing_random_in_folders_reaches_the_viewer() {
             }
             names
         };
-        let (folders, files) = (there(true), there(false));
-        assert_eq!(
-            rows(&core),
-            [folders.clone(), files.clone()].concat(),
-            "{step}"
-        );
-        assert_eq!(view.folders, folders.len());
-        for row in 0..view.rows {
+        // What there has to be: the folders of each folder before its files, and what's in an open one right after it.
+        type There<'a> = &'a dyn Fn(&Path, bool) -> Vec<String>;
+        fn outline(
+            at: &Path,
+            depth: usize,
+            there: There,
+            open: &dyn Fn(&Path) -> bool,
+            has: &dyn Fn(&str) -> bool,
+        ) -> Vec<(PathBuf, usize)> {
+            let mut all = Vec::new();
+            for name in there(at, true) {
+                let path = at.join(&name);
+                let inside = match open(&path) {
+                    true => outline(&path, depth + 1, there, open, has),
+                    false => Vec::new(),
+                };
+                if has(&name) || !inside.is_empty() {
+                    all.push((path, depth));
+                    all.extend(inside);
+                }
+            }
+            let files = there(at, false).into_iter().filter(|n| has(n));
+            all.extend(files.map(|n| (at.join(n), depth)));
+            all
+        }
+        let has = |name: &str| name.to_lowercase().contains(&view.filter);
+        let want = outline(&folder, 0, &there, &|f| open.contains(f), &has);
+        let got: Vec<_> = (0..view.rows)
+            .map(|r| {
+                let path = core.browse_path(r).unwrap().to_path_buf();
+                (path, core.browse_row(r).unwrap().depth)
+            })
+            .collect();
+        assert_eq!(got, want, "{step}");
+        deepest = deepest.max(want.iter().map(|w| w.1).max().unwrap_or(0));
+        let listed = |file: &Path| {
+            // In the folder that's listed, or in one that's open in one that is.
+            let above = file.ancestors().skip(1).take_while(|f| **f != folder);
+            file.starts_with(&folder) && above.into_iter().all(|f| open.contains(f))
+        };
+        let mut shown = 0;
+        for (row, (file, _)) in want.iter().enumerate() {
             let row = core.browse_row(row).unwrap();
-            let file = folder.join(&row.name);
-            assert_eq!(row.checked, checked.contains(&file), "{step}: {}", row.name);
+            assert_eq!(row.is_folder, file.is_dir());
+            assert_eq!(row.checked, checked.contains(file), "{step}: {file:?}");
             assert_eq!(
                 row.here,
-                Some(&*file) == core.source.path(1),
-                "{step}: {}",
-                row.name
+                Some(&**file) == core.source.path(1),
+                "{step}: {file:?}"
             );
+            shown += usize::from(row.checked);
         }
-        let shown = files
-            .iter()
-            .filter(|f| checked.contains(&folder.join(f)))
-            .count();
-        let all = checked
-            .iter()
-            .filter(|f| f.parent() == Some(&folder))
-            .count();
+        assert_eq!(
+            view.folders,
+            want.iter().filter(|(f, _)| f.is_dir()).count()
+        );
+        let all = checked.iter().filter(|f| listed(f)).count();
         assert_eq!(
             (view.checked, view.checked_hidden),
             (shown, all - shown),
             "{step}"
         );
     }
+    assert!(deepest >= 2, "folders in folders were open: {deepest}");
 }
 
 /// By size and by date, whether the system says those together with the names or has to be asked about every file. Without

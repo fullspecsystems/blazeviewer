@@ -108,10 +108,10 @@ impl AppCore {
     /// Browse has read its folder, so the tree needn't.
     pub(super) fn browse_tree_learns(&mut self) {
         self.place_browse_tree();
-        let (Some(t), Some(listing)) = (&mut self.browse.tree, &self.browse.listing) else {
+        let Some(t) = &mut self.browse.tree else {
             return;
         };
-        if let Place::Folder(folder) = &self.browse.place {
+        for (folder, listing) in &self.browse.parts {
             let inside = listing.folders.iter().map(|f| f.path.clone());
             let inside = inside.map(DiskTarget::Directory).collect();
             t.tree.set_sorted_children(folder, inside);

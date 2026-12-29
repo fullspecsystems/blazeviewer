@@ -6886,6 +6886,9 @@ mod ffi {
         folder: String,
         checked: bool,
         here: bool,
+        // How many open folders it's in, and whether it's one itself.
+        depth: u32,
+        is_open: bool,
         // -1: not known, or a folder.
         size: i64,
         // Seconds since 1970, or 0.
@@ -7565,6 +7568,7 @@ mod ffi {
         fn browse_toggle(&mut self);
         fn browse_view(&self) -> BrowseViewFfi;
         fn browse_click(&mut self, version: u64, row: usize) -> bool;
+        fn browse_set_open(&mut self, version: u64, row: usize, open: bool) -> bool;
         fn browse_show_current(&mut self);
         fn browse_path(&self, row: usize) -> String;
         fn browse_tree_count(&self) -> usize;

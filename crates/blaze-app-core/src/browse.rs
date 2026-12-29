@@ -17,7 +17,7 @@
 //! an earlier question than the last one is thrown away. Until the answer is there, the old rows stay, together with the
 //! listing they were made from: a row's number then may mean another file in the one there is now.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +27,7 @@ use std::sync::{Arc, Weak};
 use blaze_source::ItemSource;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::browse_folder::{Listing, Reading, Trouble};
+use crate::browse_folder::{Listing, Parts, Reading, Trouble};
 use crate::media::{Counts, Media, Types};
 
 /// How the rows are ordered. By size and by date need to know about every file, which macOS and Windows say together with
@@ -87,7 +87,7 @@ pub struct View {
     pub sort: Sort,
     pub layout: Layout,
     pub rows: usize,
-    /// How many of them are folders. Those come first, in every order.
+    /// How many of them are folders. They're before the files next to them, in every order.
     pub folders: usize,
     /// How many rows there would be without the filter.
     pub of: usize,
@@ -126,6 +126,10 @@ pub struct Row {
     pub checked: bool,
     /// It's the one on screen, or the one playing.
     pub here: bool,
+    /// How many open folders it's in, for a list that shows what's in a folder below it.
+    pub depth: usize,
+    /// A folder that's open like that.
+    pub is_open: bool,
 }
 
 /// What's listed. Another folder, archive or album starts without a filter: one that nobody remembers would hide most
@@ -163,6 +167,8 @@ pub(crate) struct Stop {
     pub filter: String,
     pub focus: Option<Spot>,
     pub top: Option<Spot>,
+    /// The folders that were open in the list.
+    pub open: BTreeSet<PathBuf>,
 }
 
 /// How far back Back goes.
@@ -172,7 +178,7 @@ const STOPS: usize = 100;
 #[derive(Clone)]
 pub(crate) struct Rows {
     pub entries: Arc<[usize]>,
-    /// How many of them are folders. They're the first ones.
+    /// How many of them are folders.
     pub folders: usize,
     /// Which entries are among them, a bit for each.
     has: Arc<[u64]>,
@@ -239,6 +245,11 @@ pub struct Browse {
     /// What's in `place`, for a folder on disk. Names only, so it's kept while Browse is closed.
     pub(crate) listing: Option<Listing>,
     pub(crate) reading: Option<Reading>,
+    /// The folders that are open in the list, and what's in each folder that was read.
+    pub(crate) open: BTreeSet<PathBuf>,
+    pub(crate) parts: Parts,
+    /// One was opened or closed since the folder was read.
+    pub(crate) opened: bool,
     pub(crate) trouble: Option<Trouble>,
     /// Sizes and dates of all files of a listing that came without them, and which that is.
     pub(crate) known: Option<Known>,
@@ -352,6 +363,7 @@ impl Browse {
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
         (self.known, self.asking, self.waits_at) = (None, None, None);
+        (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
         self.stale = matches!(self.place, Place::Folder(_));
         self.version += 1;
         // Nobody wants the rows of the last place any more.
@@ -366,6 +378,7 @@ impl Browse {
             filter: self.filter.clone(),
             focus: self.focus.clone(),
             top: self.top.clone(),
+            open: self.open.clone(),
         }
     }
 
@@ -685,6 +698,16 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
             return None;
         }
     }
+    // A file in an open folder needs that folder above it, whatever it's called.
+    if listing.above.is_some() {
+        for entry in 0..count {
+            let mut at = Some(entry).filter(|e| has[e / 64] >> (e % 64) & 1 == 1);
+            while let Some(folder) = at.and_then(|e| listing.above(e)) {
+                has[folder / 64] |= 1 << (folder % 64);
+                at = Some(folder);
+            }
+        }
+    }
     let matches = |e: &usize| has[e / 64] >> (e % 64) & 1 == 1;
     let mut entries: Vec<usize> = match ask.sort.by {
         SortBy::Folder => (0..count).filter(matches).collect(),
@@ -713,6 +736,9 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
             by_fact(of_files, ask.sort.reversed, kind);
         }
     }
+    if listing.above.is_some() {
+        entries = below_their_folders(listing, &entries);
+    }
     let rows = Rows {
         entries: entries.into(),
         folders,
@@ -740,6 +766,23 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
         found,
         rows,
     })
+}
+
+/// The same entries, but what's in an open folder comes right after it. Among those of one folder the order stays.
+fn below_their_folders(listing: &Listing, entries: &[usize]) -> Vec<usize> {
+    let mut inside: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+    for &entry in entries {
+        inside.entry(listing.above(entry)).or_default().push(entry);
+    }
+    let mut rows = Vec::with_capacity(entries.len());
+    // Those still to come, the next one last.
+    let mut next = inside.remove(&None).unwrap_or_default();
+    next.reverse();
+    while let Some(entry) = next.pop() {
+        rows.push(entry);
+        next.extend(inside.remove(&Some(entry)).into_iter().flatten().rev());
+    }
+    rows
 }
 
 /// A file's ending, the same for two that mean the same.

@@ -87,6 +87,8 @@ impl AppCoreHandle {
                 folder: row.folder,
                 checked: row.checked,
                 here: row.here,
+                depth: u32::try_from(row.depth).unwrap_or(u32::MAX),
+                is_open: row.is_open,
                 size,
                 modified,
             },
@@ -96,6 +98,8 @@ impl AppCoreHandle {
                 folder: String::new(),
                 checked: false,
                 here: false,
+                depth: 0,
+                is_open: false,
                 size: -1,
                 modified: 0.0,
             },
@@ -201,6 +205,11 @@ impl AppCoreHandle {
     pub(crate) fn browse_click(&mut self, version: u64, row: usize) -> bool {
         self.core.now = Instant::now();
         self.core.browse_click(At { version, row })
+    }
+
+    pub(crate) fn browse_set_open(&mut self, version: u64, row: usize, open: bool) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_set_open(At { version, row }, open)
     }
 
     pub(crate) fn browse_show_current(&mut self) {

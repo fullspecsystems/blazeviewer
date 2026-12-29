@@ -22,6 +22,8 @@ pub enum Meaning {
     Line(isize),
     /// A page on, or back.
     Page(isize),
+    /// Show what's in the folder below its row, or hide it again.
+    Unfold(bool),
     /// The first row, or the last.
     First,
     Last,
@@ -80,6 +82,8 @@ pub fn of_key(
         }
         ArrowLeft if plain && grid => Meaning::Move(-1),
         ArrowRight if plain && grid => Meaning::Move(1),
+        ArrowLeft if plain => Meaning::Unfold(false),
+        ArrowRight if plain => Meaning::Unfold(true),
         ArrowUp if chord => Meaning::Up,
         ArrowDown if chord => Meaning::Open,
         BracketLeft if chord && mac => Meaning::Back,
@@ -204,7 +208,7 @@ mod tests {
         );
         assert_eq!(
             (list(ArrowLeft), list(ArrowRight)),
-            (Meaning::Nothing, Meaning::Nothing)
+            (Meaning::Unfold(false), Meaning::Unfold(true))
         );
         let grid = |key| of_key(key, NONE, None, Layout::Grid, true);
         assert_eq!(

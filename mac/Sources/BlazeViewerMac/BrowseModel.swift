@@ -19,6 +19,9 @@ struct BrowseRow: Equatable {
     /// `nil` until it's known, and for a folder.
     let size: Int64?
     let modified: Date?
+    /// How many open folders it's in, and whether it's one itself.
+    var depth = 0
+    var isOpen = false
 }
 
 /// A type of file that can be filtered by, as the core tells them apart.
@@ -149,7 +152,8 @@ final class BrowseModel {
         let r = core.browse_row(UInt(i))
         return BrowseRow(
             name: r.name.toString(), isFolder: r.is_folder, folder: r.folder.toString(), checked: r.checked, here: r.here,
-            size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil)
+            size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil,
+            depth: Int(r.depth), isOpen: r.is_open)
     }
 
     /// The file or folder on disk, or `nil` for one in an archive or a library. Nobody asks the disk about it: a share that
@@ -225,6 +229,8 @@ final class BrowseModel {
 
     func takeKeys() { self.do { core.browse_take_keys(true) } }
     func click(_ row: Int) { self.do { _ = core.browse_click(state.version, UInt(row)) } }
+    /// Show what's in a folder below its row, or hide it.
+    func setOpen(_ row: Int, _ open: Bool) { self.do { _ = core.browse_set_open(state.version, UInt(row), open) } }
     func open(_ row: Int) { self.do { _ = core.browse_open(state.version, UInt(row)) } }
     /// Only these types, or everything for none.
     func setTypes(_ types: [BrowseType]) {

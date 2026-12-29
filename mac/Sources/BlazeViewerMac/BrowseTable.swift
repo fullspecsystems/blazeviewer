@@ -134,7 +134,9 @@ private final class BrowseNameCell: NSTableCellView {
     private let name = browseLabel()
     private let dot = NSView()
     private let check = NSImageView()
-    private var file = ""
+    private let arrow = NSButton()
+    private var indent: NSLayoutConstraint?
+    private var toggled: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -144,16 +146,27 @@ private final class BrowseNameCell: NSTableCellView {
         image.layer?.masksToBounds = true
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 4
-        for v in [image, dot, check] { v.translatesAutoresizingMaskIntoConstraints = false }
+        arrow.isBordered = false
+        arrow.imagePosition = .imageOnly
+        arrow.target = self
+        arrow.action = #selector(press)
+        arrow.refusesFirstResponder = true
+        for v in [image, dot, check, arrow] { v.translatesAutoresizingMaskIntoConstraints = false }
         // A sign that isn't there takes no room from the name.
         let line = NSStackView(views: [name, dot, check])
         line.spacing = 5
         line.detachesHiddenViews = true
         line.translatesAutoresizingMaskIntoConstraints = false
-        for v in [image, line] { addSubview(v) }
+        for v in [arrow, image, line] { addSubview(v) }
         textField = name
+        let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
+        self.indent = indent
         NSLayoutConstraint.activate([
-            image.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            indent,
+            arrow.widthAnchor.constraint(equalToConstant: 14),
+            arrow.heightAnchor.constraint(equalToConstant: 24),
+            arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
+            image.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 1),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
             image.widthAnchor.constraint(equalToConstant: Self.picture.width),
             image.heightAnchor.constraint(equalToConstant: Self.picture.height),
@@ -168,7 +181,14 @@ private final class BrowseNameCell: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    func show(_ row: BrowseRow, _ picture: NSImage?) {
+    /// `toggled`: for a folder, whose triangle shows what's in it below its row.
+    func show(_ row: BrowseRow, _ picture: NSImage?, toggled: @escaping () -> Void) {
+        self.toggled = toggled
+        isOpen = row.isOpen
+        arrow.isHidden = !row.isFolder
+        arrow.setAccessibilityLabel(row.isOpen ? "Collapse \(row.name)" : "Expand \(row.name)")
+        // Deep down there'd be no room left for the names.
+        indent?.constant = CGFloat(min(row.depth, 8)) * 16 - 3
         name.stringValue = row.name
         toolTip = row.folder.isEmpty ? row.name : "\(row.folder)/\(row.name)"
         dot.isHidden = !row.here
@@ -178,8 +198,12 @@ private final class BrowseNameCell: NSTableCellView {
         paint()
     }
 
+    private var isOpen = false
+    @objc private func press() { toggled?() }
+
     private func paint() {
         let strong = backgroundStyle == .emphasized
+        arrow.image = browseSymbol(isOpen ? "chevron.down" : "chevron.right", size: 9, strong ? .white : .secondaryLabelColor)
         dot.layer?.backgroundColor = (strong ? NSColor.white : NSColor.systemOrange).cgColor
         let colours: [NSColor] = strong ? [.controlAccentColor, .white] : [.white, .controlAccentColor]
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
@@ -461,7 +485,8 @@ struct BrowseList: NSViewRepresentable {
         private func fill(_ cell: NSView, _ column: NSTableColumn, _ row: Int) {
             let r = model.row(row)
             switch (cell, Column(rawValue: column.identifier.rawValue)) {
-            case (let cell as BrowseNameCell, _): cell.show(r, r.isFolder ? nil : model.picture(row))
+            case (let cell as BrowseNameCell, _):
+                cell.show(r, r.isFolder ? nil : model.picture(row)) { [model] in model.setOpen(row, !r.isOpen) }
             case (let cell as BrowseTextCell, .size): cell.show(Self.size(r))
             case (let cell as BrowseTextCell, .kind): cell.show(BrowseIcon.kind(r), help: BrowseIcon.kind(r))
             case (let cell as BrowseTextCell, _):
