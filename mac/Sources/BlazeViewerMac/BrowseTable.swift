@@ -277,6 +277,41 @@ final class BrowseRowView: NSTableRowView {
     return text
 }
 
+/// How much is in a folder (task #365), as Browse writes and says it.
+enum BrowseCount {
+    /// "1,234", with the separator of the Mac's region.
+    static func words(_ count: Int?) -> String? { count.map { $0.formatted() } }
+    /// "Holiday, 12 items", for VoiceOver.
+    static func said(_ name: String, _ count: Int?) -> String {
+        guard let count else { return name }
+        return "\(name), \(count.formatted()) \(count == 1 ? "item" : "items")"
+    }
+    /// The number on a folder's icon: white with a shadow, so it reads on the folder's blue in either theme, and as
+    /// large as fits across the icon.
+    @MainActor static func onIcon() -> NSTextField {
+        let text = NSTextField(labelWithString: "")
+        text.alignment = .center
+        text.textColor = .white
+        text.lineBreakMode = .byClipping
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.55)
+        shadow.shadowBlurRadius = 1.5
+        shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+        text.shadow = shadow
+        text.identifier = onIconID
+        text.setAccessibilityElement(false)
+        return text
+    }
+    /// The font for these digits on an icon this wide and high.
+    @MainActor static func font(_ words: String, icon: NSSize) -> NSFont {
+        let most = min(max(icon.height * 0.3, 7), 22)
+        let fits = icon.width * 0.78 / (CGFloat(max(words.count, 1)) * 0.62)
+        return .monospacedDigitSystemFont(ofSize: max(6, min(most, fits)).rounded(), weight: .semibold)
+    }
+    static let atEndID = NSUserInterfaceItemIdentifier("BrowseCountAtEnd")
+    static let onIconID = NSUserInterfaceItemIdentifier("BrowseCountOnIcon")
+}
+
 /// What Finder shows for a file whose picture isn't there, by its name alone. Kept, because AppKit looks it up each time.
 @MainActor
 enum BrowseIcon {
@@ -486,7 +521,24 @@ final class BrowseHold {
 
 /// The first column: the small picture, with a check on its corner, and the name. Nothing beside the name comes and goes,
 /// so it's always where it was and as long (the owner, 2026-12-29).
-private final class BrowseNameCell: NSTableCellView {
+final class BrowseNameCell: NSTableCellView {
+    /// Where a folder's number is (task #365): grey at the end of the name's column, or small on the folder's icon
+    /// where the column is too narrow for that. The list says which, the same for every row, so nothing jumps from
+    /// row to row.
+    enum Counts { case atEnd, onIcon }
+
+    /// The room a number has at the end of a row: enough for "9,999". A folder's row keeps it while its number isn't
+    /// there yet, so that no name is shortened again when it arrives.
+    static let countRoom: CGFloat = {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
+        return ("9,999" as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+    }()
+    /// How wide the name's column has to be for the numbers at its end, with pictures of this size: the name keeps
+    /// room for some ten letters.
+    static func counts(column: CGFloat, size: CGFloat) -> Counts {
+        column >= nameLeading(size: size, depth: 0) + 72 + 6 + countRoom + 4 ? .atEnd : .onIcon
+    }
+
     /// How much room the picture gets in a row, and how high the row is. Three to two, as most photos are. At the smallest
     /// size a row is as high as Finder's.
     static func picture(_ size: CGFloat) -> NSSize { NSSize(width: (size * 1.5).rounded(), height: size) }
@@ -509,9 +561,26 @@ private final class BrowseNameCell: NSTableCellView {
     /// How far the check hangs below the picture.
     private var drop: NSLayoutConstraint?
     private var toggled: (() -> Void)?
+    private let count = browseLabel(NSFont.systemFontSize - 1)
+    private let onIcon = BrowseCount.onIcon()
+    /// The name ends at the row's end, or before the number.
+    private var nameToEnd: NSLayoutConstraint?
+    private var nameToCount: NSLayoutConstraint?
+    private var onIconDown: NSLayoutConstraint?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        count.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
+        count.alignment = .right
+        count.textColor = .secondaryLabelColor
+        count.lineBreakMode = .byClipping
+        // The name gives way, and the number stays whole.
+        count.setContentCompressionResistancePriority(.required, for: .horizontal)
+        count.identifier = BrowseCount.atEndID
+        count.setAccessibilityElement(false)
+        count.isHidden = true
+        onIcon.translatesAutoresizingMaskIntoConstraints = false
+        onIcon.isHidden = true
         image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true
         image.layer?.cornerRadius = 3
@@ -528,10 +597,15 @@ private final class BrowseNameCell: NSTableCellView {
         arrow.refusesFirstResponder = true
         eye.identifier = BrowseMark.eyeID
         for v in [image, check, arrow, eye] { v.translatesAutoresizingMaskIntoConstraints = false }
-        for v in [arrow, eye, image, name, check] { addSubview(v) }
+        for v in [arrow, eye, image, name, check, count, onIcon] { addSubview(v) }
         textField = name
         let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
         self.indent = indent
+        let nameToEnd = name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2)
+        let nameToCount = name.trailingAnchor.constraint(lessThanOrEqualTo: count.leadingAnchor, constant: -6)
+        (self.nameToEnd, self.nameToCount) = (nameToEnd, nameToCount)
+        let onIconDown = onIcon.centerYAnchor.constraint(equalTo: image.centerYAnchor)
+        self.onIconDown = onIconDown
         let drop = check.bottomAnchor.constraint(equalTo: image.bottomAnchor, constant: 2)
         self.drop = drop
         room = [image.widthAnchor, image.heightAnchor].map { $0.constraint(equalToConstant: 30) }
@@ -547,8 +621,13 @@ private final class BrowseNameCell: NSTableCellView {
             image.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 1),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
             name.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 9),
-            name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
+            nameToEnd,
             name.centerYAnchor.constraint(equalTo: centerYAnchor),
+            count.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            count.centerYAnchor.constraint(equalTo: centerYAnchor),
+            count.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.countRoom),
+            onIcon.centerXAnchor.constraint(equalTo: image.centerXAnchor),
+            onIconDown,
             // On the picture's lower corner, reaching a little into the space before the name. It takes no room.
             check.trailingAnchor.constraint(equalTo: image.trailingAnchor, constant: 4),
             drop,
@@ -558,9 +637,30 @@ private final class BrowseNameCell: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    /// `toggled`: for a folder, whose triangle shows what's in it below its row.
-    func show(_ row: BrowseRow, _ picture: NSImage?, size: CGFloat, toggled: @escaping () -> Void) {
+    /// `toggled`: for a folder, whose triangle shows what's in it below its row. `counts`: where a folder's number goes.
+    func show(
+        _ row: BrowseRow, _ picture: NSImage?, size: CGFloat, counts: Counts = .atEnd, toggled: @escaping () -> Void = {}
+    ) {
         self.toggled = toggled
+        // A number that isn't known draws nothing, and 0 is a number. At the row's end a folder keeps the room.
+        let words = row.isFolder ? BrowseCount.words(row.count) : nil
+        let atEnd = counts == .atEnd && row.isFolder
+        if count.isHidden == atEnd {
+            count.isHidden = !atEnd
+            // Never both at once, or they can't be met.
+            (atEnd ? nameToEnd : nameToCount)?.isActive = false
+            (atEnd ? nameToCount : nameToEnd)?.isActive = true
+        }
+        count.stringValue = atEnd ? words ?? "" : ""
+        let small = counts == .onIcon ? words : nil
+        onIcon.isHidden = small == nil
+        if let small {
+            // A folder's icon is as wide as it's high, in the middle of the picture's room.
+            onIcon.stringValue = small
+            onIcon.font = BrowseCount.font(small, icon: NSSize(width: size, height: size))
+            // On the folder's front, which begins below its tab.
+            onIconDown?.constant = (size * 0.09).rounded()
+        }
         let box = Self.picture(size)
         (room[0].constant, room[1].constant) = (box.width, box.height)
         isOpen = row.isOpen
@@ -574,7 +674,7 @@ private final class BrowseNameCell: NSTableCellView {
         badge = size < 24 ? 10 : size < 40 ? 12 : 14
         // In a low row there's no room below the picture, and the outline of the photo in the viewer runs there.
         drop?.constant = size < 24 ? 0 : 2
-        setAccessibilityLabel(row.here ? "\(row.name), in the viewer" : row.name)
+        setAccessibilityLabel(row.here ? "\(row.name), in the viewer" : BrowseCount.said(row.name, row.isFolder ? row.count : nil))
         image.image = picture ?? BrowseIcon.of(row)
         paint()
     }
@@ -593,6 +693,7 @@ private final class BrowseNameCell: NSTableCellView {
         arrow.image = browseSymbol(isOpen ? "chevron.down" : "chevron.right", size: 9, strong ? .white : .secondaryLabelColor)
         // In the colour of the name beside it.
         eye.image = browseSymbol("eye.fill", size: 9, strong ? .white : .labelColor)
+        count.textColor = strong ? .alternateSelectedControlTextColor.withAlphaComponent(0.85) : .secondaryLabelColor
         // Only a checked file has one to show.
         guard !check.isHidden else { return }
         let which = "\(badge) \(strong)"
@@ -1036,7 +1137,7 @@ struct BrowseList: NSViewRepresentable {
             switch (cell, Column(rawValue: column.identifier.rawValue)) {
             case (let cell as BrowseNameCell, _):
                 let at = at(row)
-                cell.show(r, r.isFolder ? nil : model.picture(row), size: size) { [model] in
+                cell.show(r, r.isFolder ? nil : model.picture(row), size: size, counts: counts) { [model] in
                     model.setOpen(at, !r.isOpen)
                 }
             case (let cell as BrowseTextCell, .size): cell.show(Self.size(r))
@@ -1049,6 +1150,13 @@ struct BrowseList: NSViewRepresentable {
                 cell.show(Self.date(r, time: column.width >= 150), help: Self.date(r, time: true))
             default: break
             }
+        }
+
+        /// Where the folders' numbers are: by how wide the name's column is and how large the pictures are. One answer
+        /// for all rows.
+        var counts: BrowseNameCell.Counts {
+            let column = table.tableColumn(withIdentifier: Column.name.id)?.width ?? 0
+            return BrowseNameCell.counts(column: column, size: size)
         }
 
         /// The folder a file is in, from where the file is. The row's own word for it is counted from the first file's

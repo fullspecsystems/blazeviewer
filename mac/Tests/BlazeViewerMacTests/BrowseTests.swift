@@ -728,6 +728,128 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(eyes(), ["viewing: 2 Files"])
     }
 
+    // MARK: How much is in a folder (task #365)
+
+    /// A view of this kind somewhere in that one, if it's shown.
+    private func shown(_ id: NSUserInterfaceItemIdentifier, in view: NSView?) -> NSTextField? {
+        guard let view else { return nil }
+        if view.identifier == id { return view.isHiddenOrHasHiddenAncestor ? nil : view as? NSTextField }
+        return view.subviews.lazy.compactMap { self.shown(id, in: $0) }.first
+    }
+
+    private func aRow(_ name: String, folder: Bool = true, count: Int?) -> BrowseRow {
+        BrowseRow(name: name, isFolder: folder, folder: "", checked: false, here: false, size: nil, modified: nil, count: count)
+    }
+
+    /// In the list a folder says how much is in it with a grey number at the end of its row, which stays whole while a
+    /// long name is shortened. Nothing is drawn for a number that isn't known, 0 is drawn, and no name is laid out
+    /// again when a number arrives. Where the column is narrow the number is small on the folder's icon instead.
+    func testAFolderSaysHowMuchIsInIt() throws {
+        let cell = BrowseNameCell()
+        func lay(_ row: BrowseRow, _ counts: BrowseNameCell.Counts, width: CGFloat = 300) -> (name: NSRect, end: NSTextField?, icon: NSTextField?) {
+            cell.frame = NSRect(x: 0, y: 0, width: width, height: 36)
+            cell.show(row, nil, size: 30, counts: counts)
+            cell.layoutSubtreeIfNeeded()
+            return (cell.textField?.frame ?? .zero, shown(BrowseCount.atEndID, in: cell), shown(BrowseCount.onIconID, in: cell))
+        }
+        let long = "A folder whose name is far too long for a row of this width"
+
+        // At the end of the row.
+        let unknown = lay(aRow(long, count: nil), .atEnd)
+        XCTAssertEqual(unknown.end?.stringValue, "", "nothing is drawn for what isn't known")
+        XCTAssertNil(unknown.icon)
+        let known = lay(aRow(long, count: 12), .atEnd)
+        XCTAssertEqual(known.end?.stringValue, "12")
+        XCTAssertEqual(known.end?.textColor, .secondaryLabelColor)
+        XCTAssertEqual(known.name, unknown.name, "no name moves when its number arrives")
+        let end = try XCTUnwrap(known.end)
+        XCTAssertLessThanOrEqual(known.name.maxX, end.frame.minX, "the name ends before the number")
+        XCTAssertEqual(end.frame.maxX, 297, accuracy: 2, "at the end of the row")
+        XCTAssertGreaterThanOrEqual(end.frame.width, end.intrinsicContentSize.width, "the number is whole")
+        XCTAssertEqual(lay(aRow(long, count: 0), .atEnd).end?.stringValue, "0", "0 is a number")
+        let many = lay(aRow(long, count: 1_234_567), .atEnd)
+        XCTAssertEqual(many.end?.stringValue, 1_234_567.formatted(), "with the separator of the Mac's region")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(many.end).frame.width, try XCTUnwrap(many.end).intrinsicContentSize.width)
+        XCTAssertLessThan(many.name.maxX, known.name.maxX, "the name gives way to a long number")
+        // A file has none, and its name has the whole row.
+        let file = lay(aRow(long, folder: false, count: nil), .atEnd)
+        XCTAssertNil(file.end)
+        XCTAssertGreaterThan(file.name.maxX, known.name.maxX)
+
+        // On the icon: the names have the whole row again, and a number that isn't known is still nothing.
+        let small = lay(aRow(long, count: 12), .onIcon, width: 160)
+        XCTAssertNil(small.end)
+        XCTAssertEqual(small.icon?.stringValue, "12")
+        XCTAssertEqual(small.name.maxX, lay(aRow(long, folder: false, count: nil), .onIcon, width: 160).name.maxX)
+        XCTAssertNil(lay(aRow(long, count: nil), .onIcon, width: 160).icon)
+        XCTAssertEqual(lay(aRow(long, count: 0), .onIcon, width: 160).icon?.stringValue, "0")
+        XCTAssertNil(lay(aRow(long, folder: false, count: nil), .onIcon, width: 160).icon)
+        // As large as fits across the icon: more digits are smaller.
+        let (few, lots) = (BrowseCount.font("7", icon: NSSize(width: 30, height: 30)), BrowseCount.font("12,345", icon: NSSize(width: 30, height: 30)))
+        XCTAssertGreaterThan(few.pointSize, lots.pointSize)
+
+        // Which of the two goes by the column's width and the pictures' size, for all rows alike.
+        XCTAssertEqual(BrowseNameCell.counts(column: 200, size: 30), .atEnd)
+        XCTAssertEqual(BrowseNameCell.counts(column: 150, size: 30), .onIcon)
+        XCTAssertEqual(BrowseNameCell.counts(column: 200, size: 64), .onIcon, "large pictures leave the names less")
+
+        // What VoiceOver says.
+        XCTAssertEqual(BrowseCount.said("Holiday", 12), "Holiday, 12 items")
+        XCTAssertEqual(BrowseCount.said("Holiday", 1), "Holiday, 1 item")
+        XCTAssertEqual(BrowseCount.said("Holiday", 0), "Holiday, 0 items")
+        XCTAssertEqual(BrowseCount.said("Holiday", nil), "Holiday")
+        _ = lay(aRow("Holiday", count: 12), .atEnd)
+        XCTAssertEqual(cell.accessibilityLabel(), "Holiday, 12 items")
+    }
+
+    /// The numbers come from the core with the rows, in the list and in the grid, where they're always on the icon.
+    func testTheListAndTheGridShowTheCoresNumbers() throws {
+        for name in ["a", "b", "c"] { try picture(1).write(to: root.appending(path: "Iceland/Day 2/\(name).jpg")) }
+        open("Iceland")
+        let (list, table, show) = try aList()
+        // The core counts the folders that are in sight, so the list has to have said what is.
+        wait("the folder is counted") {
+            show()
+            return browse.row(0).count == 3
+        }
+        XCTAssertNil(browse.row(1).count, "a file has none")
+        show()
+        XCTAssertEqual(list.counts, .atEnd)
+        let cell = table.view(atColumn: 0, row: 0, makeIfNecessary: true)
+        XCTAssertEqual(shown(BrowseCount.atEndID, in: cell)?.stringValue, "3")
+        XCTAssertNil(shown(BrowseCount.onIconID, in: cell))
+        XCTAssertNil(shown(BrowseCount.atEndID, in: table.view(atColumn: 0, row: 1, makeIfNecessary: true)))
+        // A narrow list: on the icon, for every row.
+        table.window?.setContentSize(NSSize(width: 200, height: 300))
+        list.show(browse.state, width: 200)
+        XCTAssertEqual(list.counts, .onIcon)
+        let narrow = table.view(atColumn: 0, row: 0, makeIfNecessary: true)
+        XCTAssertEqual(shown(BrowseCount.onIconID, in: narrow)?.stringValue, "3")
+        XCTAssertNil(shown(BrowseCount.atEndID, in: narrow))
+
+        browse.setGrid(true, columns: 3)
+        browse.setSize(124)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let tiles = try XCTUnwrap(scroll.documentView as? NSTableView)
+        grid.show(browse.state, width: 470)
+        draw(tiles, scroll)
+        let line = try XCTUnwrap(tiles.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        let (folder, file) = (try XCTUnwrap(line.subviews.first as? BrowseTile), try XCTUnwrap(line.subviews.dropFirst().first as? BrowseTile))
+        line.layoutSubtreeIfNeeded()
+        folder.layoutSubtreeIfNeeded()
+        let number = try XCTUnwrap(shown(BrowseCount.onIconID, in: folder))
+        XCTAssertEqual(number.stringValue, "3")
+        XCTAssertEqual(folder.accessibilityLabel(), "Day 2, 3 items")
+        let picture = try picture(in: folder)
+        XCTAssertTrue(picture.frame.insetBy(dx: -1, dy: -1).contains(number.frame), "on the icon: \(number.frame) in \(picture.frame)")
+        XCTAssertNil(shown(BrowseCount.onIconID, in: file))
+    }
+
     /// A new folder, and another name for it and for a file. In a folder of the test's own.
     func testRenameAndNewFolder() throws {
         open("Rome")
