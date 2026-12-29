@@ -1270,6 +1270,7 @@ impl App {
             last_open_visible: false,
             native_inspector: true,
             last_inspector_snap: None,
+            tools: Default::default(),
             // The egui overlay draws the Thumbnails strip (task #83 phase 7) — Shift+T
             // opens the left pane's second tab; the shell renders + hit-tests the cells.
             native_thumbs: true,

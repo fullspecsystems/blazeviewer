@@ -955,6 +955,9 @@ pub struct AppCore {
     /// content — so the marker fires on a real change (open/close, tab switch, or an
     /// async result landing), never per tick. `None` = the Inspector was hidden.
     pub last_inspector_snap: Option<crate::panels::InspectorSnapshot>,
+    /// The tools beside the picture, each answering for itself (task #351): which are on screen, and how often
+    /// each was made.
+    pub tools: crate::tools::Tools,
     /// The host presents the **Thumbnails strip** (task #83) natively: gates the
     /// `Shift+T` toggle so a shell without a strip presenter (the winit shell,
     /// until its egui parity phase) never enables capture / fills for a strip it

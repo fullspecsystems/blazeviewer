@@ -370,13 +370,7 @@ impl AppCore {
     /// change diff and (indirectly) the host's re-pull. Details when the Inspector is
     /// closed (only read while visible, i.e. on some tab).
     pub fn inspector_snapshot(&self) -> crate::panels::InspectorSnapshot {
-        use crate::panels::InspectorSnapshot;
-        match self.inspector_tab() {
-            InspectorTab::Text => InspectorSnapshot::Text(self.text_panel()),
-            InspectorTab::Describe => InspectorSnapshot::Describe(self.describe_panel()),
-            InspectorTab::Transcript => InspectorSnapshot::Transcript(self.transcript_panel()),
-            InspectorTab::Details => InspectorSnapshot::Details(self.details_panel()),
-        }
+        self.tool_snapshot(self.inspector_tab().into())
     }
 
     /// Whether the **native** Help panel should be visible right now — the signal the
@@ -415,6 +409,7 @@ impl AppCore {
     /// displayed photo, read from the RAM-only caches. Pure projection — building
     /// it kicks nothing off (the show path calls `ensure_text_scan` separately).
     pub fn text_panel(&self) -> TextPanel {
+        self.tools.built(crate::tools::Tool::Text);
         let body = match self.displayed_item {
             None => TextBody::NoPhoto,
             Some(_) if self.no_picture().is_some() => TextBody::Ready {
@@ -453,6 +448,7 @@ impl AppCore {
     /// The Inspector ▸ Describe tab model (task #54): the semantic describe state
     /// for the displayed photo. Pure projection of the RAM-only caches.
     pub fn describe_panel(&self) -> DescribePanel {
+        self.tools.built(crate::tools::Tool::Describe);
         let body = match self.displayed_item {
             None => DescribeBody::NoPhoto,
             Some(_) if self.no_picture().is_some() => {
@@ -475,6 +471,7 @@ impl AppCore {
 
     /// The Inspector ▸ Details tab model (task #54): the full metadata table.
     pub fn details_panel(&self) -> DetailsPanel {
+        self.tools.built(crate::tools::Tool::Details);
         DetailsPanel {
             rows: self.exif_rows(),
         }

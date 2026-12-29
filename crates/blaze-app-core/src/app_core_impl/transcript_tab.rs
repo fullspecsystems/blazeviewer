@@ -337,6 +337,7 @@ impl AppCore {
     }
 
     pub(super) fn transcript_panel(&self) -> TranscriptPanel {
+        self.tools.built(crate::tools::Tool::Transcript);
         let from = self.displayed_item.map(|i| self.text_from(i));
         let own = matches!(from, Some(TextFrom::Track(_)));
         let length = self.transcript_length();
@@ -548,7 +549,7 @@ fn clock(at: Duration) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::audio_play::tests::effects;
     use super::super::transcription::tests::{playing, until, FakeHost};
     use super::*;
@@ -730,7 +731,11 @@ mod tests {
     }
 
     /// A folder with a film in it, up on screen with the tab open, and a host with or without an engine.
-    fn film_folder(name: &str, engine: bool, files: &[(&str, &[u8])]) -> (AppCore, Arc<FakeHost>) {
+    pub(in crate::app_core_impl) fn film_folder(
+        name: &str,
+        engine: bool,
+        files: &[(&str, &[u8])],
+    ) -> (AppCore, Arc<FakeHost>) {
         let dir =
             std::env::temp_dir().join(format!("blaze-transcript-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -749,7 +754,7 @@ mod tests {
         (core, host)
     }
 
-    fn read(core: &mut AppCore, done: impl Fn(&AppCore) -> bool) {
+    pub(in crate::app_core_impl) fn read(core: &mut AppCore, done: impl Fn(&AppCore) -> bool) {
         // Apple's reader takes its time on a busy Mac.
         let end = Instant::now() + Duration::from_secs(30);
         while !done(core) {
@@ -760,9 +765,9 @@ mod tests {
         }
     }
 
-    const FILM: &[u8] =
+    pub(in crate::app_core_impl) const FILM: &[u8] =
         include_bytes!("../../../blaze-decode/tests/fixtures/video/color_with_tone.mp4");
-    const SAID: &[u8] =
+    pub(in crate::app_core_impl) const SAID: &[u8] =
         b"1\n00:00:00,100 --> 00:00:00,900\nI told you the ferry\nwouldn't wait for us.\n\n\
         2\n00:00:01,000 --> 00:00:01,500\nIt's still there.\n";
     const DIT: &[u8] =

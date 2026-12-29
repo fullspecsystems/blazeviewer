@@ -75,6 +75,7 @@ pub mod speakers;
 mod subtitles;
 mod thumbs;
 mod toast;
+mod tools;
 pub mod transcript_tab;
 pub mod transcription;
 mod tree;
@@ -97,6 +98,8 @@ mod opening_tests;
 pub(crate) mod song_archive_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod tools_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -399,6 +402,7 @@ impl AppCore {
             last_open_visible: false,
             native_inspector: false,
             last_inspector_snap: None,
+            tools: Default::default(),
             native_thumbs: false,
             native_tree: false,
             last_left_pane: None,
