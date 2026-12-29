@@ -185,6 +185,11 @@ impl Row {
 }
 
 impl File {
+    /// Its name without the ending.
+    pub fn stem(&self) -> &str {
+        self.split(&self.name).0
+    }
+
     /// A `name` for it without its ending, and the ending with its dot. A folder has none.
     fn split<'a>(&self, name: &'a str) -> (&'a str, &'a str) {
         match self.is_folder {
@@ -234,7 +239,7 @@ impl Fields for Filling<'_> {
 }
 
 /// Fields that need nobody to look into the file.
-pub const KNOWN: [&str; 5] = ["name", "folder", "counter", "date modified", "ending"];
+pub const KNOWN: [&str; 4] = ["name", "folder", "counter", "ending"];
 
 impl Way {
     /// The fields it asks for, each once.
@@ -455,8 +460,17 @@ pub fn new_names(
     }
 }
 
+/// The name that a file leaves and the one it takes, without endings, as a disk compares them.
+pub(crate) fn stem_ids(file: &File, row: &Row) -> (String, String) {
+    let of = |below: &[String], name: &str| {
+        let slash = if file.is_folder { "/" } else { "" };
+        id(&file.folder, below, file.split(name).0) + slash
+    };
+    (of(&[], &file.name), of(&row.folders, &row.name))
+}
+
 /// What has one name now keeps one: a photo with its film, RAW with JPEG. They count as one, too.
-fn together(files: &[File]) -> Vec<Vec<usize>> {
+pub(crate) fn together(files: &[File]) -> Vec<Vec<usize>> {
     let mut together: Vec<Vec<usize>> = Vec::new();
     let mut whose: HashMap<String, usize> = HashMap::new();
     for (n, file) in files.iter().enumerate() {

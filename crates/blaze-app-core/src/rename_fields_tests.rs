@@ -25,6 +25,7 @@ impl Drop for Folder {
 }
 
 const ALL: Wanted = Wanted {
+    changed: false,
     inside: true,
     sound: false,
 };
@@ -38,7 +39,7 @@ fn found(file: &File) -> Vec<String> {
     let mut all: Vec<String> = file
         .has
         .iter()
-        .filter(|(id, _)| !KNOWN.contains(id))
+        .filter(|(id, _)| !KNOWN.contains(id) && **id != "date modified")
         .map(|(id, text)| format!("{id}={text}"))
         .collect();
     all.sort();
@@ -239,7 +240,7 @@ fn what_nobody_can_read_is_not_missing_something() {
 #[test]
 fn only_what_is_asked_for_is_read() {
     let of = |ids: &[&str]| Wanted::of(&ids.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-    assert_eq!(of(&["name", "counter", "date modified"]), Wanted::default());
+    assert_eq!(of(&["name", "counter", "ending"]), Wanted::default());
     assert_eq!(of(&["title", "name"]), ALL);
     assert_eq!(
         (of(&["length"]).inside, of(&["length"]).sound),
@@ -367,6 +368,7 @@ fn every_format_gives_the_same_name() {
         path
     };
     let everything = Wanted {
+        changed: true,
         inside: true,
         sound: true,
     };

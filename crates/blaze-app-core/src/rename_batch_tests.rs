@@ -105,7 +105,7 @@ fn go(disk: &mut dyn Disk, units: &[Unit], answer: impl FnMut(Question) -> Answe
     let mut talk = Talk {
         stop: &stop,
         progress: &mut |n| {
-            assert!(n > last || n == last, "it only ever grows");
+            assert!(n >= last, "it only ever grows");
             last = n;
         },
         ask: &mut answer,

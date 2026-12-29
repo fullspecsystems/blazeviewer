@@ -20,6 +20,8 @@ type Has = HashMap<&'static str, String>;
 /// How far somebody has to look into the files. All that's found on the way is told, so that another field needs no other look.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wanted {
+    /// When it was changed last, which the folder knows.
+    pub changed: bool,
     pub inside: bool,
     /// How long a song is and the like, which only the decoder knows.
     pub sound: bool,
@@ -30,17 +32,27 @@ const OF_THE_SOUND: [&str; 3] = ["format", "bitrate", "length"];
 impl Wanted {
     pub fn of(fields: &[String]) -> Wanted {
         let sound = |id: &String| OF_THE_SOUND.contains(&id.as_str());
+        let changed = |id: &String| id == "date modified";
         Wanted {
+            changed: fields.iter().any(changed),
             inside: fields
                 .iter()
-                .any(|id| !sound(id) && !KNOWN.contains(&id.as_str())),
+                .any(|id| !sound(id) && !changed(id) && !KNOWN.contains(&id.as_str())),
             sound: fields.iter().any(sound),
         }
     }
 
     /// Whether what was read for `self` is enough for `other`.
     pub fn covers(&self, other: Wanted) -> bool {
-        (self.inside || !other.inside) && (self.sound || !other.sound)
+        self.and(other) == *self
+    }
+
+    pub fn and(self, other: Wanted) -> Wanted {
+        Wanted {
+            changed: self.changed || other.changed,
+            inside: self.inside || other.inside,
+            sound: self.sound || other.sound,
+        }
     }
 }
 
@@ -75,11 +87,12 @@ pub fn read(path: &Path, wanted: Wanted, offset: &dyn Fn(i64) -> i64, stop: &Ato
             stamp.split(' ').next().unwrap_or_default().into(),
         );
     }
-    if wanted == Wanted::default() {
+    file.is_folder = about.as_ref().is_ok_and(|a| a.is_dir());
+    if !wanted.inside && !wanted.sound {
         return file;
     }
     let looked = match about {
-        Ok(about) if about.is_dir() => Ok(()),
+        Ok(_) if file.is_folder => Ok(()),
         Ok(about) if crate::browse_counts::in_the_cloud(&about) => {
             file.unread = Some(Unread::Cloud);
             return file;
