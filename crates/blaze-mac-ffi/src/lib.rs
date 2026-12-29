@@ -7747,6 +7747,8 @@ mod ffi {
         // each PanelsChanged. row -1: none.
         fn browse_name_picked(&mut self);
         fn browse_name_now(&mut self) -> BrowseAtFfi;
+        // Move to Trash in a row's right-click menu: what's selected goes, as after Command-Delete, with its question for more than one.
+        fn browse_trash_picked(&mut self);
         // The button beside View Folder that leads to the viewer's place, with the eye and this name ("": they're together), and the folder in
         // the tree that has the eye ("": none).
         fn browse_viewer_name(&self) -> String;

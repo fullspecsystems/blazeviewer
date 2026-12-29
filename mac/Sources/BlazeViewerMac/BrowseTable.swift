@@ -405,10 +405,17 @@ final class BrowseMenu: NSObject {
         // The field opens on the name, as in Finder (the owner, 2026-12-29). One name at a time: on one of several
         // selected rows it's gray, as it is in Finder, where it renamed only the row that was clicked ("it just renames
         // the first thing selected"). A row outside the selection still means that row alone.
-        if r.selected && model.state.selected > 1 {
+        let several = r.selected && model.state.selected > 1
+        if several {
             menu.addItem(NSMenuItem(title: "Rename", action: nil, keyEquivalent: ""))
         } else {
             add("Rename") { model.name(path: url.path, near: at.row) }
+        }
+        // As in Finder, and as Command-Delete: one of several selected rows means all of them, and the core asks first
+        // and says how many. Any other row means that row alone.
+        menu.addItem(.separator())
+        add(several ? "Move \(model.state.selected) Items to Trash" : "Move to Trash") {
+            model.trash(path: url.path, near: at.row)
         }
         place(menu, url, isFolder: r.isFolder, model)
     }
