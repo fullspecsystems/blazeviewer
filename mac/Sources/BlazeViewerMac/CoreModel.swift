@@ -514,7 +514,10 @@ final class CoreModel {
     var transcriptHereTime: String? {
         transcriptHere.flatMap { transcript.paragraphs.indices.contains($0.paragraph) ? transcript.paragraphs[$0.paragraph].time : nil }
     }
-    private(set) var inspectorRows: [InspectorRow] = []
+    /// What each tool beside the picture shows, by the core's number for it: 0 Details, 1 Text, 2 Describe,
+    /// 3 Transcript, which has a view of its own and no rows (task #351). A tool's rows are its own: they're
+    /// laid out again only when the core has others for it, and another tool's stay as they are.
+    private(set) var toolRows: [[InspectorRow]] = Array(repeating: [], count: 4)
     /// Export mode's panel (task #89, rung 2) — it takes the Inspector's slot. Visibility and
     /// the model, refreshed on `PanelsChanged` (`refreshExportPanel`).
     private(set) var exportVisible = false
@@ -796,7 +799,7 @@ final class CoreModel {
                 }
             }
             // ⌘F with the transcript open, unless somebody is at work in Browse.
-            if event.type == .keyDown, name.uppercased() == "F", self.inspectorVisible, self.inspectorTab == 3,
+            if event.type == .keyDown, name.uppercased() == "F", self.toolOnScreen(InspectorTool.transcript),
                 !self.browse.state.hasKeys,
                 f.intersection([.command, .control, .option, .shift]) == .command,
                 !self.core.key_is_bound(name, false, false, false, true)
@@ -1517,32 +1520,45 @@ final class CoreModel {
         let tabs = core.inspector_tabs().map(Int.init)
         if tabs != inspectorTabs { inspectorTabs = tabs }
         refreshTranscript()
-        core.inspector_refresh()
-        let n = Int(core.inspector_row_count())
+        refreshTool(inspectorTab)
+    }
+
+    /// Whether a tool is on screen: it's the Inspector's open tab (task #351).
+    func toolOnScreen(_ tool: Int) -> Bool {
+        inspectorVisible && inspectorTab == tool
+    }
+
+    /// One tool's rows, when the core has others for it than the ones here (task #351). The core keeps what
+    /// each tool shows and says when that's something else, so rows that haven't changed aren't laid out again.
+    private func refreshTool(_ tool: Int) {
+        guard toolRows.indices.contains(tool) else { return }
+        let which = UInt8(tool)
+        guard core.tool_refresh(which) else { return }
+        let n = Int(core.tool_row_count(which))
         var rows: [InspectorRow] = []
         rows.reserveCapacity(n)
         for i in 0..<n {
             let idx = UInt(i)
             // Inline heading actions (task #137) — usually none; a generation Section carries 1–2.
             var actions: [InspectorRowAction] = []
-            let ac = Int(core.inspector_row_action_count(idx))
+            let ac = Int(core.tool_row_action_count(which, idx))
             for j in 0..<ac {
                 actions.append(
                     InspectorRowAction(
-                        id: core.inspector_row_action_id(idx, UInt(j)).toString(),
-                        label: core.inspector_row_action_label(idx, UInt(j)).toString()
+                        id: core.tool_row_action_id(which, idx, UInt(j)).toString(),
+                        label: core.tool_row_action_label(which, idx, UInt(j)).toString()
                     ))
             }
             rows.append(
                 InspectorRow(
                     id: i,
-                    kind: Int(core.inspector_row_kind(idx)),
-                    a: core.inspector_row_a(idx).toString(),
-                    b: core.inspector_row_b(idx).toString(),
+                    kind: Int(core.tool_row_kind(which, idx)),
+                    a: core.tool_row_a(which, idx).toString(),
+                    b: core.tool_row_b(which, idx).toString(),
                     actions: actions
                 ))
         }
-        inspectorRows = rows
+        toolRows[tool] = rows
     }
 
     /// Switch the Inspector to a tab from its tab bar (0 Details / 1 Text / 2 Describe).
@@ -1719,7 +1735,12 @@ final class CoreModel {
     /// the core's existing per-tab copy command (details / recognized text / description),
     /// which writes the clipboard and shows the confirming toast.
     func copyInspectorTab() {
-        switch inspectorTab {
+        copyTool(inspectorTab)
+    }
+
+    /// Copy all that one tool shows: each has a command of its own for it (task #351).
+    func copyTool(_ tool: Int) {
+        switch tool {
         case 1: menuAction("copy_text")  // Action::CopyImageText's id is "copy_text"
         case 2: menuAction("copy_description")
         case 3: copyTranscript()
@@ -1729,7 +1750,11 @@ final class CoreModel {
 
     /// The active tab's copy tooltip / accessibility label.
     var inspectorCopyLabel: String {
-        switch inspectorTab {
+        copyLabel(forTool: inspectorTab)
+    }
+
+    func copyLabel(forTool tool: Int) -> String {
+        switch tool {
         case 1: return pdfText.documentText == nil ? "Copy all text" : "Copy recognized text and QR codes"
         case 2: return "Copy description"
         case 3: return "Copy transcript"
@@ -1739,7 +1764,7 @@ final class CoreModel {
 
     /// The transcript's text when it's another one, and its line about how far it is.
     private func refreshTranscript() {
-        guard inspectorTab == 3 else {
+        guard inspectorTab == InspectorTool.transcript else {
             if !transcript.paragraphs.isEmpty { transcript = Transcript() }
             if transcriptHere != nil { transcriptHere = nil }
             return
@@ -1784,15 +1809,15 @@ final class CoreModel {
 
     /// The sentence that's heard. With every frame while it plays, so it only says what's new.
     private func followTranscript() {
-        guard inspectorVisible, inspectorTab == 3 else { return }
+        guard toolOnScreen(InspectorTool.transcript) else { return }
         let place = Array(core.transcript_here()).map(Int.init)
         let here = place.count == 3 ? Transcript.Place(paragraph: place[0], range: NSRange(location: place[1], length: place[2] - place[1])) : nil
         if here != transcriptHere { transcriptHere = here }
     }
 
-    /// The time of a chapter in Details was clicked.
-    func goToChapter(inRow row: Int) {
-        core.inspector_go(UInt(row))
+    /// The time of a chapter was clicked, in this tool's rows. The core knows which file they're about.
+    func goToChapter(tool: Int, row: Int) {
+        core.tool_go(UInt8(tool), UInt(row))
         kick()
         drainEffects()
     }
@@ -3305,7 +3330,7 @@ final class CoreModel {
         // Export's rendered preview can appear or disappear without a page change.
         // The panel may already be closed when the original becomes visible again.
         let previewCoversPage = core.export_preview_covering()
-        let textTab = inspectorVisible && inspectorTab == 1
+        let textTab = toolOnScreen(InspectorTool.text)
         switch pdfVisibility.update(covered: previewCoversPage, textTab: textTab) {
         case .none: break
         case .refresh: pdfText.update(core)

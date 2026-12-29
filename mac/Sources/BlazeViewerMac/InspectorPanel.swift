@@ -41,6 +41,14 @@ struct InspectorRowAction: Identifiable {
     let label: String
 }
 
+/// The core's numbers for the tools beside the picture (task #351). They're the Inspector's tabs as well.
+enum InspectorTool {
+    static let details = 0
+    static let text = 1
+    static let describe = 2
+    static let transcript = 3
+}
+
 /// The floating Inspector card: a custom icon+text tab bar (Details / Text / Describe)
 /// with an inline ✕, over the active tab's scrollable rows. Top-right anchored (parallel
 /// to the folder tree, no layout shift on tab switch); content is selectable.
@@ -52,18 +60,13 @@ struct InspectorPanelView: View {
     /// The widest the panel may be dragged (the window minus a margin).
     let maxWidth: CGFloat
 
+    /// How high the open tab's rows are. Kept here, so it outlasts a look at the Transcript.
     @State private var contentHeight: CGFloat = 0
     /// The copy button briefly swaps to a checkmark to confirm the copy landed.
     @State private var copied = false
 
     /// Tab bar + groove — subtracted from `maxHeight` for the scroll budget.
     private let chromeHeight = PanelMetrics.headerHeight + 2  // header + groove
-
-    private var scrollHeight: CGFloat {
-        let available = max(140, maxHeight - chromeHeight)
-        let content = contentHeight > 0 ? contentHeight : available
-        return min(content, available)
-    }
 
     /// Below this width the segmented control's icon + label pair overflows (the
     /// "Describe" segment is the tightest), so drop the icons and keep the labels —
@@ -138,10 +141,12 @@ struct InspectorPanelView: View {
 
             PanelDivider()
 
-            if model.inspectorTab == 3 {
+            if model.inspectorTab == InspectorTool.transcript {
                 TranscriptView(model: model, height: max(140, maxHeight - chromeHeight))
             } else {
-                rows
+                ToolRowsView(
+                    model: model, tool: model.inspectorTab, maxHeight: maxHeight - chromeHeight,
+                    contentHeight: $contentHeight)
             }
         }
         .frame(width: min(model.inspectorWidth, maxWidth))
@@ -156,68 +161,6 @@ struct InspectorPanelView: View {
                 minWidth: 260, maxWidth: maxWidth, sign: -1)
         }
         .arrowCursorOnHover()
-    }
-
-    private var rows: some View {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let guide = model.contextGuide,
-                       model.inspectorTab == 0 || (guide == .pdf && model.inspectorTab == 1) {
-                        guide.link
-                            .font(.callout)
-                    } else if model.inspectorTab == 1 || model.inspectorTab == 2 {
-                        Link("Text and Describe guide ↗", destination: Documentation.text)
-                            .font(.callout)
-                    }
-                    if model.inspectorTab == 1, let text = model.pdfText.documentText {
-                        HStack(alignment: .firstTextBaseline) {
-                            DisclosureGroup("PDF text") {
-                                Text(verbatim: text)
-                                    .font(.callout).fontWeight(.regular)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .font(.headline)
-                            Spacer(minLength: 4)
-                            Button { model.copyPDFText(text) } label: {
-                                Image(systemName: "doc.on.doc")
-                            }
-                            .buttonStyle(.plain)
-                            .help("Copy PDF page text")
-                            .accessibilityLabel("Copy PDF page text")
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Drag over text on the page to select it. Option-drag to pan.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("Image text and QR codes").font(.headline).padding(.top, 4)
-                    }
-                    if model.inspectorRows.isEmpty {
-                        Text("Nothing to show")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        ForEach(model.inspectorRows) { row in
-                            rowView(row)
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Enable selection at the container, not per row — so a drag selects across
-                // rows (the whole readout) instead of one value at a time. The ⧉ button is the
-                // one-click "copy everything" path; this is for grabbing a piece by hand.
-                .textSelection(.enabled)
-                .background(
-                    GeometryReader { g in
-                        Color.clear.preference(
-                            key: InspectorContentHeight.self, value: g.size.height)
-                    }
-                )
-            }
-            .frame(height: scrollHeight)
-            .onPreferenceChange(InspectorContentHeight.self) { contentHeight = $0 }
     }
 
     /// One segment: icon + label, equal-width. Selected → solid-accent fill + white text
@@ -261,6 +204,89 @@ struct InspectorPanelView: View {
             withAnimation(.easeInOut(duration: 0.15)) { copied = false }
         }
     }
+}
+
+/// One tool's rows, scrolling: Details, Text or Describe (task #351). It's the Inspector's open tab, and it can
+/// stand by itself. The rows, their buttons and a chapter's time are this tool's own.
+struct ToolRowsView: View {
+    let model: CoreModel
+    /// The core's number for the tool (`InspectorTool`).
+    let tool: Int
+    /// As high as its content up to this, then it scrolls.
+    let maxHeight: CGFloat
+    @Binding var contentHeight: CGFloat
+
+    private var rows: [InspectorRow] {
+        model.toolRows.indices.contains(tool) ? model.toolRows[tool] : []
+    }
+
+    private var scrollHeight: CGFloat {
+        let available = max(140, maxHeight)
+        let content = contentHeight > 0 ? contentHeight : available
+        return min(content, available)
+    }
+
+    var body: some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let guide = model.contextGuide,
+                       tool == InspectorTool.details || (guide == .pdf && tool == InspectorTool.text) {
+                        guide.link
+                            .font(.callout)
+                    } else if tool == InspectorTool.text || tool == InspectorTool.describe {
+                        Link("Text and Describe guide ↗", destination: Documentation.text)
+                            .font(.callout)
+                    }
+                    if tool == InspectorTool.text, let text = model.pdfText.documentText {
+                        HStack(alignment: .firstTextBaseline) {
+                            DisclosureGroup("PDF text") {
+                                Text(verbatim: text)
+                                    .font(.callout).fontWeight(.regular)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .font(.headline)
+                            Spacer(minLength: 4)
+                            Button { model.copyPDFText(text) } label: {
+                                Image(systemName: "doc.on.doc")
+                            }
+                            .buttonStyle(.plain)
+                            .help("Copy PDF page text")
+                            .accessibilityLabel("Copy PDF page text")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Drag over text on the page to select it. Option-drag to pan.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("Image text and QR codes").font(.headline).padding(.top, 4)
+                    }
+                    if rows.isEmpty {
+                        Text("Nothing to show")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ForEach(rows) { row in
+                            rowView(row)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Enable selection at the container, not per row — so a drag selects across
+                // rows (the whole readout) instead of one value at a time. The ⧉ button is the
+                // one-click "copy everything" path; this is for grabbing a piece by hand.
+                .textSelection(.enabled)
+                .background(
+                    GeometryReader { g in
+                        Color.clear.preference(
+                            key: InspectorContentHeight.self, value: g.size.height)
+                    }
+                )
+            }
+            .frame(height: scrollHeight)
+            .onPreferenceChange(InspectorContentHeight.self) { contentHeight = $0 }
+    }
 
     @ViewBuilder
     private func rowView(_ row: InspectorRow) -> some View {
@@ -274,7 +300,7 @@ struct InspectorPanelView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.a)
                     .font(.headline)
-                if model.inspectorTab == 2 {
+                if tool == InspectorTool.describe {
                     Spacer(minLength: 8)
                     Button(action: { model.menuAction("ask_image") }) {
                         Label("Ask", systemImage: "questionmark.bubble")
@@ -320,7 +346,7 @@ struct InspectorPanelView: View {
         case 7:
             // A chapter. Its time takes one there.
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                ChapterTime(time: row.a, title: row.b) { model.goToChapter(inRow: row.id) }
+                ChapterTime(time: row.a, title: row.b) { model.goToChapter(tool: tool, row: row.id) }
                     .frame(width: 116, alignment: .leading)
                 Text(row.b)
                     .font(.callout)
@@ -359,7 +385,7 @@ struct InspectorPanelView: View {
         default:
             // A body paragraph. Describe = AI text → block-level Markdown (headings, lists,
             // emphasis); Text/OCR stays literal.
-            if model.inspectorTab == 2 {
+            if tool == InspectorTool.describe {
                 MarkdownBlocksView(text: row.a)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
