@@ -538,6 +538,7 @@ impl AppCore {
         self.browse.reading = None;
         self.browse.trouble = read.as_ref().err().copied();
         self.browse.listing = read.ok();
+        self.checks_go_with_their_files();
         self.read_for_browse(); // something may have changed in there meanwhile
         self.browse_tree_learns();
         if self.browse.listing.is_some() {
@@ -551,6 +552,26 @@ impl AppCore {
             self.browse.never_mind_the_rows();
         }
         true
+    }
+
+    /// A checked file that isn't in its folder any more is gone, and its check with it.
+    fn checks_go_with_their_files(&mut self) {
+        let id = self.ids_to_select();
+        for (folder, listing) in &self.browse.parts {
+            if !self.selection.knows_any(folder) {
+                continue;
+            }
+            let files = listing.folders.len()..listing.len();
+            let there = files.filter(|&f| {
+                let path = listing.path(f).and_then(Path::to_str);
+                path.map_or_else(
+                    || self.selection.knows(folder, &listing.id(f)),
+                    |id| self.selection.knows(folder, id),
+                )
+            });
+            let there: HashSet<String> = there.map(|f| listing.id(f)).collect();
+            self.selection.keep_only(folder, &there, &id);
+        }
     }
 
     /// When to look again. Nothing to do and nobody to wake while Browse is closed, or its rows are up to date.
@@ -1053,6 +1074,10 @@ impl AppCore {
             let id = self.ids_to_select();
             let open = &self.browse.open;
             let listed = |f: &Path| f == folder || open.contains(f);
+            // Somebody may have selected everything while the viewer was still finding more of it, here or below here.
+            self.selection.stop_all(|viewers| {
+                folder.starts_with(viewers) || open.iter().any(|f| f.starts_with(viewers))
+            });
             let here =
                 |i: &usize| (self.source.path(*i)).is_some_and(|p| p.parent().is_some_and(listed));
             let items = self.selection.items();
@@ -1062,6 +1087,7 @@ impl AppCore {
         } else {
             let id = self.ids_to_select();
             let items = self.selection.items();
+            self.selection.stop_all(|_| true);
             self.selection.set(items.iter().map(|&i| (i, id(i))), false);
         }
         self.selection_changed();

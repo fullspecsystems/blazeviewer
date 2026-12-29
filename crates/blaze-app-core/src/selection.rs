@@ -9,6 +9,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Where a check waits for the viewer. A file on disk is in its own folder, however the viewer got to it: with the folder
+/// above, or in Browse. Everything else is only known in its archive, disc or library, so there it's that.
+fn home<'a>(place: &'a Path, id: &'a str) -> &'a Path {
+    let file = Path::new(id);
+    let folder = file
+        .parent()
+        .filter(|_| file.is_absolute() && !id.contains('\0'));
+    folder.filter(|f| f.starts_with(place)).unwrap_or(place)
+}
+
 #[derive(Default)]
 pub struct Selection {
     /// The folder, archive or library this is about.
@@ -17,7 +27,7 @@ pub struct Selection {
     /// Those a command took away. An undo brings them back selected. Another file that turns up
     /// under such a name is not.
     left: HashSet<String>,
-    /// What was selected in the places left behind, for coming back.
+    /// What was selected in the places left behind, for coming back. By folder, for files on disk ([`home`]).
     elsewhere: HashMap<PathBuf, HashSet<String>>,
     /// Places where nothing can be done with a selection yet, such as archives.
     idle: HashSet<PathBuf>,
@@ -77,6 +87,7 @@ impl Selection {
         let mut now: HashSet<usize> = self.items.iter().copied().collect();
         // A photo that isn't known yet has no id. It joins when it is.
         for (item, id) in items.filter(|(_, id)| !id.is_empty()) {
+            self.take_from_elsewhere(&id);
             if on {
                 now.insert(item);
                 self.ids.insert(id);
@@ -89,6 +100,77 @@ impl Selection {
             }
         }
         self.place_at(now);
+    }
+
+    /// Whether checks may be waiting for files that the deck here could have.
+    fn some_wait(&self) -> bool {
+        self.elsewhere.keys().any(|f| f.starts_with(&self.place))
+    }
+
+    /// The viewer has this file now, or somebody has decided about it anew. Whether it was checked.
+    fn take_from_elsewhere(&mut self, id: &str) -> bool {
+        if self.elsewhere.is_empty() {
+            return false;
+        }
+        let home = home(&self.place, id);
+        let Some(ids) = self.elsewhere.get_mut(home) else {
+            return false;
+        };
+        let was = ids.remove(id);
+        if ids.is_empty() {
+            self.elsewhere.remove(home);
+        }
+        was
+    }
+
+    /// These wait until the viewer comes to their folders.
+    fn put_elsewhere(&mut self, place: &Path, ids: impl Iterator<Item = String>) {
+        for id in ids {
+            let home = home(place, &id);
+            match self.elsewhere.get_mut(home) {
+                Some(there) => _ = there.insert(id),
+                None => {
+                    _ = self
+                        .elsewhere
+                        .insert(home.to_path_buf(), HashSet::from([id]))
+                }
+            }
+        }
+    }
+
+    /// Whoever takes all checks away in these folders doesn't want what the viewer still finds there, either.
+    pub(crate) fn stop_all(&mut self, in_these: impl Fn(&Path) -> bool) {
+        if in_these(&self.place) {
+            self.all = None;
+        }
+    }
+
+    /// A folder has been read to its end, and of the checked files `there` are in it. Another file may turn up under the name
+    /// of one that's gone. `id`: of a file in the deck.
+    pub(crate) fn keep_only(
+        &mut self,
+        folder: &Path,
+        there: &HashSet<String>,
+        id: impl Fn(usize) -> String,
+    ) {
+        let mut gone = false;
+        if let Some(ids) = self.elsewhere.get_mut(folder) {
+            let before = ids.len();
+            ids.retain(|id| there.contains(id));
+            gone |= ids.len() < before;
+            if ids.is_empty() {
+                self.elsewhere.remove(folder);
+            }
+        }
+        if self.missing {
+            let deck: HashSet<String> = self.items.iter().map(|&i| id(i)).collect();
+            let (place, before) = (&self.place, self.ids.len());
+            self.ids
+                .retain(|id| home(place, id) != folder || there.contains(id) || deck.contains(id));
+            gone |= self.ids.len() < before;
+            self.missing = self.items.len() < self.ids.len();
+        }
+        self.changes += u64::from(gone);
     }
 
     /// Whether a file of `place` is selected, be it in the deck or in a place the viewer isn't in.
@@ -162,10 +244,19 @@ impl Selection {
         }
     }
 
-    /// The deck is complete. What isn't in it is gone, and its name may come back on another file.
-    pub(crate) fn settle(&mut self, id: impl Fn(usize) -> String) {
+    /// The deck is complete. What isn't in it is gone, and its name may come back on another file. `covers`: whether the deck
+    /// has what's in this folder. A check in another one stays there, when the viewer no longer shows what's below its own.
+    pub(crate) fn settle(&mut self, id: impl Fn(usize) -> String, covers: impl Fn(&Path) -> bool) {
         if self.missing {
-            self.ids = self.items.iter().map(|&i| id(i)).collect();
+            let here = self.items.iter().map(|&i| id(i)).collect();
+            let all = std::mem::replace(&mut self.ids, here);
+            let place = self.place.clone();
+            let others = |id: &String| {
+                let home = home(&place, id);
+                home != place && !covers(home)
+            };
+            let others: Vec<_> = all.into_iter().filter(others).collect();
+            self.put_elsewhere(&place, others.into_iter());
             self.missing = false;
         }
     }
@@ -186,7 +277,9 @@ impl Selection {
             self.ids.extend(ids);
             self.find(0, HashSet::new(), deck);
         } else {
-            self.elsewhere.entry(place).or_default().extend(ids);
+            self.put_elsewhere(&place, ids.into_iter());
+            // The viewer may be in one of their folders now.
+            self.find(0, self.items.iter().copied().collect(), deck);
         }
     }
 
@@ -225,9 +318,8 @@ impl Selection {
     ) {
         if self.place != place {
             let left = std::mem::take(&mut self.ids);
-            if !left.is_empty() {
-                self.elsewhere.insert(self.place.clone(), left);
-            }
+            let was = self.place.clone();
+            self.put_elsewhere(&was, left.into_iter());
             self.place = place.to_path_buf();
             self.left.clear();
             self.ids = self.elsewhere.remove(place).unwrap_or_default();
@@ -240,6 +332,9 @@ impl Selection {
             let all = ids().enumerate();
             let all = all.filter(|(_, id)| !id.is_empty() && !but.contains(id));
             let (at, ids): (HashSet<_>, Vec<_>) = all.unzip();
+            if self.some_wait() {
+                ids.iter().for_each(|id| _ = self.take_from_elsewhere(id));
+            }
             self.ids.extend(ids);
             self.place_at(at);
         } else {
@@ -283,7 +378,7 @@ impl Selection {
         if self.all.is_some() {
             let new = ids().enumerate().map(|(i, id)| (first + i, id));
             self.set(new, true);
-        } else if self.missing {
+        } else if self.missing || self.some_wait() {
             self.find(first, self.items.iter().copied().collect(), ids);
         }
     }
@@ -294,9 +389,16 @@ impl Selection {
         mut now: HashSet<usize>,
         ids: impl FnOnce() -> I,
     ) {
-        if !self.ids.is_empty() {
-            let found = ids().enumerate().filter(|(_, id)| self.ids.contains(id));
-            now.extend(found.map(|(i, _)| first + i));
+        let some_wait = self.some_wait();
+        if some_wait || !self.ids.is_empty() {
+            for (i, id) in ids().enumerate() {
+                if some_wait && self.take_from_elsewhere(&id) {
+                    now.insert(first + i);
+                    self.ids.insert(id);
+                } else if self.ids.contains(&id) {
+                    now.insert(first + i);
+                }
+            }
         }
         self.place_at(now);
     }
@@ -509,7 +611,7 @@ mod tests {
         deck(&mut s, "a", "yz");
         assert_eq!(*s.items(), [0, 1]);
         deck(&mut s, "a", "z");
-        s.settle(id("z"));
+        s.settle(id("z"), |_| true);
         deck(&mut s, "a", "xyz");
         assert_eq!(*s.items(), [2]);
         // An undo is another matter.

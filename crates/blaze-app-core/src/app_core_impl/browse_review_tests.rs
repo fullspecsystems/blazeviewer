@@ -287,3 +287,149 @@ fn archives_keep_their_pictures_apart() {
     }
     assert_eq!(colours, [1, 2, 1]);
 }
+
+/// The viewer has another folder open, with what's below it or without.
+fn view(core: &mut AppCore, folder: &Path, recursive: bool) {
+    let scan = blaze_core::open::Source::Scan {
+        roots: vec![folder.to_path_buf()],
+        recursive,
+    };
+    let first = blaze_core::open::Cursor::First;
+    let found = crate::scan::resolve_scan(&scan, &first, core.settings.shown(), None);
+    core.rebuild_playlist(
+        found.source,
+        folder.to_path_buf(),
+        Some(folder.to_path_buf()),
+        recursive,
+        0,
+    );
+    shown(core);
+    settle(core);
+}
+
+/// The names of the selected files that a command would be about.
+fn selected(core: &AppCore) -> Vec<&str> {
+    let items = core.selection.items();
+    let names = items.iter().map(|&i| core.source.name(i));
+    names.map(crate::browse::file_name).collect()
+}
+
+/// Select All in the viewer, while it's still reading a large folder, and then Deselect All in Browse. What's found after
+/// that isn't selected, or the next command would be about files that nobody has chosen.
+#[test]
+fn deselect_all_ends_a_select_all() {
+    let (_dir, root) = tree(&FILES);
+    let more = || std::iter::once("later.jpg".to_string());
+    for elsewhere in [false, true] {
+        let mut core = viewing(&root, "trip", 0);
+        core.scanning = true;
+        core.select_all();
+        assert_eq!(core.selection.len(), 4);
+        if elsewhere {
+            core.browse_to(root.join("other"));
+            settle(&mut core);
+        }
+        core.browse_uncheck_all();
+        core.selection.grow(4, more);
+        // Somewhere else, nobody has said anything about the viewer's folder.
+        assert_eq!(core.selection.len(), if elsewhere { 5 } else { 0 });
+    }
+}
+
+/// A file is checked in its folder, and the viewer comes there by way of the folder above it, or the other way around.
+#[test]
+fn a_check_belongs_to_the_file_wherever_the_viewer_is() {
+    let (_dir, root) = tree(&FILES);
+    let (trip, inner) = (root.join("trip"), root.join("trip/in"));
+    let mut core = viewing(&root, "other", 0);
+    let checked = |core: &mut AppCore, folder: &Path, name: &str| {
+        core.browse_to(folder.to_path_buf());
+        settle(core);
+        core.browse_row(row_of(core, name).row).unwrap().checked
+    };
+    core.browse_to(inner.clone());
+    settle(&mut core);
+    assert!(core.browse_check(row_of(&core, "x.jpg"), false));
+    assert_eq!(selected(&core), [""; 0]);
+    // With all that's below it.
+    view(&mut core, &trip, true);
+    assert_eq!(selected(&core), ["x.jpg"], "it's checked, so it's selected");
+    core.browse_to(trip.clone());
+    settle(&mut core);
+    core.browse_check(row_of(&core, "b.jpg"), false);
+    assert_eq!(selected(&core), ["b.jpg", "x.jpg"]);
+    // Without what's below it, the check is still there.
+    view(&mut core, &trip, false);
+    assert_eq!(selected(&core), ["b.jpg"]);
+    assert!(checked(&mut core, &inner, "x.jpg"));
+    view(&mut core, &inner, false);
+    assert_eq!(selected(&core), ["x.jpg"]);
+    assert!(checked(&mut core, &trip, "b.jpg"));
+    // Taken away in one place, it's gone in all of them.
+    view(&mut core, &trip, true);
+    assert_eq!(selected(&core), ["b.jpg", "x.jpg"]);
+    core.browse_to(inner.clone());
+    settle(&mut core);
+    core.browse_check(row_of(&core, "x.jpg"), false);
+    assert_eq!(selected(&core), ["b.jpg"]);
+    view(&mut core, &inner, false);
+    assert_eq!(selected(&core), [""; 0]);
+    assert_eq!(core.selection.at_stake(), (0, 1));
+}
+
+/// The deck comes in pieces while the folder is read. A check from Browse is found in a later one, too.
+#[test]
+fn a_check_is_found_in_what_comes_later() {
+    let mut s = crate::selection::Selection::default();
+    let ids = |names: &[&str]| {
+        let id = |n: &&str| root_path(n);
+        names.iter().map(id).collect::<Vec<_>>().into_iter()
+    };
+    s.set_elsewhere(
+        Path::new(&root_path("trip/in")),
+        ids(&["trip/in/x.jpg"]),
+        true,
+    );
+    s.arrive(Path::new(&root_path("trip")), || ids(&["trip/a.jpg"]));
+    assert_eq!(s.len(), 0);
+    s.grow(1, || ids(&["trip/in/w.jpg", "trip/in/x.jpg"]));
+    assert_eq!(*s.items(), [2]);
+}
+
+/// A path as this system writes it.
+fn root_path(below: &str) -> String {
+    let root = if cfg!(windows) { r"C:\pics" } else { "/pics" };
+    let path = below.split('/').fold(PathBuf::from(root), |p, n| p.join(n));
+    path.to_str().unwrap().to_string()
+}
+
+/// A checked file is removed by another program, and later there's another one with its name. Nobody has checked that one.
+#[test]
+fn a_new_file_doesnt_inherit_a_check() {
+    let (_dir, root) = tree(&FILES);
+    for (folder, file) in [
+        ("other", "z.jpg"),
+        ("trip/in", "x.jpg"),
+        ("trip", "late.jpg"),
+    ] {
+        let mut core = viewing(&root, "trip", 0);
+        let path = root.join(folder).join(file);
+        std::fs::write(&path, b"x").unwrap(); // the third one is new to the viewer
+        core.browse_to(root.join(folder));
+        core.browse_refresh();
+        settle(&mut core);
+        assert!(core.browse_check(row_of(&core, file), false));
+        assert_eq!(core.browse_view().checked, 1);
+        std::fs::remove_file(&path).unwrap();
+        core.browse_refresh();
+        settle(&mut core);
+        std::fs::write(&path, b"another").unwrap();
+        core.browse_refresh();
+        settle(&mut core);
+        let row = core.browse_row(row_of(&core, file).row).unwrap();
+        assert!(!row.checked, "{folder}/{file}");
+        if folder == "trip" {
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+}

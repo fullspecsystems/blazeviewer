@@ -391,7 +391,11 @@ impl AppCore {
     /// The folder is read to its end.
     pub(super) fn selection_settles(&mut self) {
         let source = self.source.clone();
-        self.selection.settle(|i| item_id(source.as_ref(), i));
+        // Files that somebody has picked are all there is, and so is a folder with everything below it.
+        let (root, all) = (self.scan_root.clone(), self.recursive);
+        let covers = |folder: &Path| all || root.as_deref().is_none_or(|r| r == folder);
+        self.selection
+            .settle(|i| item_id(source.as_ref(), i), covers);
     }
 
     /// Whether Next and Previous go through the selected photos only. While the panel shows that:
