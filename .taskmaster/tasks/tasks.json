@@ -2501,7 +2501,7 @@
       {
         "id": 365,
         "title": "Browse: how large folders are, and how much is in them",
-        "description": "The owner, 2026-12-29: the Size column should say the total size of what's in a folder, when that's cheap (not on a network share or a disc). And the old Folders panel shows how many items each folder has, which Browse doesn't; where that goes is open (the sidebar's tree, gray and at the right like Mail's, is the suggestion). Sizes: on a worker of low priority that ends when somebody leaves the folder and rests while a key is held; '--' until it's known; sorting by size moves the rows once, at the end; in RAM only. On the Mac a walk nobody asked for must never bring up the system's permission question, so guarded folders, photo libraries and iCloud folders that aren't downloaded keep '--'. Showing only the folders of what's open could be useful, too. Also the owner's: a right-click item, Calculate Size, for whatever is selected, also on a network share. Where somebody asks for it themselves, the system's permission question is fair, but never for a size nobody asked for. Counts: they'd try them in the tree, but rarely look there; a small gray line under a folder's name when the rows are tall enough is another idea.",
+        "description": "The owner, 2026-12-29: the Size column should say the total size of what's in a folder, when that's cheap (not on a network share or a disc). And the old Folders panel shows how many items each folder has, which Browse doesn't; where that goes is open (the sidebar's tree, gray and at the right like Mail's, is the suggestion). Sizes: on a worker of low priority that ends when somebody leaves the folder and rests while a key is held; '--' until it's known; sorting by size moves the rows once, at the end; in RAM only. On the Mac a walk nobody asked for must never bring up the system's permission question, so guarded folders, photo libraries and iCloud folders that aren't downloaded keep '--'. Showing only the folders of what's open could be useful, too. Also the owner's: a right-click item, Calculate Size, for whatever is selected, also on a network share. Where somebody asks for it themselves, the system's permission question is fair, but never for a size nobody asked for. Counts: they'd try them in the tree, but rarely look there; a small gray line under a folder's name when the rows are tall enough is another idea. 2026-12-29, later: for the counts the owner wants to see a picture first, and fears that a second line gets cluttered. Giz has sent a mock-up with a number on the folder, a second line, and a gray number at the end of the name.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [
@@ -2511,10 +2511,32 @@
       },
       {
         "id": 366,
-        "title": "Apple Photos' albums, apart from the Folders panel",
-        "description": "The owner, 2026-12-29: coupling albums to the folders was a questionable decision in hindsight. Either Browse takes them over (an Albums section in its sidebar) or they get a panel of their own. The Folders panel itself may go once Browse can do what only the panel does: albums (going around in them, New Album, Rename), a Quick Sort key by right-click, and the open deck's folders with counts. The owner is half-tempted to remove it and hasn't decided. Until then nothing is removed. Its contrast on a white background is poor.",
+        "title": "Browse: Apple Photos' albums in its sidebar",
+        "description": "Decided by the owner, 2026-12-29: the albums become part of Browse ('I think that's the best design'). When isn't said. Today they're only in the Folders panel: going around in them, New Album, Rename, and a Quick Sort key by right-click. Browse has no tree while the library is open. The Folders panel may go once Browse can do all that, and shows the open deck's folders with counts; the owner is half-tempted to remove it and hasn't decided. Until then nothing is removed. The panel's contrast on a white background is poor.",
         "status": "pending",
         "priority": "medium",
+        "dependencies": [
+          260
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 367,
+        "title": "PDF: page thumbnails that don't cover the text",
+        "description": "The owner, 2026-12-29: the thumbnails open by themselves with a PDF, and unless the window is wide they almost always cover what one wants to read. To be thought through again together with Browse: perhaps the pages are listed in there. For later.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          260
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 368,
+        "title": "Mac: a folder's own colour and symbol in Browse",
+        "description": "Giz, 2026-12-29: Browse draws one icon for every folder, so what somebody has given a folder in Finder (a colour, a symbol, a picture of its own) doesn't show. Asking for each folder's icon reads the disk, so not on the main thread, and not for a network share. Nobody has asked for it yet.",
+        "status": "pending",
+        "priority": "low",
         "dependencies": [
           260
         ],
@@ -2524,7 +2546,7 @@
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 117,
+      "taskCount": 119,
       "completedCount": 3,
       "tags": [
         "master"
