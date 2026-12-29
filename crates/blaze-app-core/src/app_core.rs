@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use blaze_core::{Playlist, ResidentRing};
 use blaze_decode::FitBox;
 use blaze_hud::hud::Hud;
-use blaze_render::{Renderer, Rotation, ViewTransform};
+use blaze_render::{Insets, Renderer, Rotation, ViewTransform};
 use blaze_source::ItemSource;
 
 use crate::animation::{AnimDecode, AnimStream, Playback, Prepared};
@@ -407,8 +407,8 @@ pub struct FitStash {
     pub content_gen: u64,
     /// The exact fit box the texture was decoded for (physical px).
     pub fit: FitBox,
-    /// The content-top inset in effect when it was produced.
-    pub top_inset: u32,
+    /// The insets in effect when it was produced.
+    pub insets: Insets,
     /// Whether a quarter-turn session rotation (R90/R270) was in effect.
     pub quarter_turned: bool,
     /// The texture's VRAM charge (drives `ResidentRing::set_external_bytes`).
@@ -533,11 +533,10 @@ pub struct AppCore {
     /// One deadline for hiding the idle pointer. Pointer activity disarms it.
     pub cursor_hide_at: Option<Instant>,
     pub cursor_hidden: bool,
-    /// The translucent-top-bar inset (physical px) last pushed to the renderer via
-    /// [`set_content_top_inset`](AppCore::set_content_top_inset). Cached here so the
-    /// macOS native-video placement (`video_placement`) can reproduce the still
-    /// renderer's inset handling (`quad_vertices`) exactly. `0` = classic opaque bar.
-    pub content_top_inset: u32,
+    /// What the picture leaves free at the window's edges, as the renderer was last told
+    /// ([`set_content_insets`](AppCore::set_content_insets)). Everything that places something in the
+    /// picture or finds it under the pointer goes by the same.
+    pub content_insets: Insets,
     /// Whether the left mouse button is held — drives drag-to-pan.
     pub dragging: bool,
     /// Per-image in-RAM rotation overrides (`r` / `Shift+R`), applied as a GPU transform

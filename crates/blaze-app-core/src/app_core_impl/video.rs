@@ -332,9 +332,10 @@ impl AppCore {
 
     pub fn video_placement(&self) -> Option<(f32, f32, f32, f32, u8)> {
         let (iw, ih, sw, sh) = self.screen_and_image()?;
-        let content_h = sh.saturating_sub(self.content_top_inset).max(1);
-        let mut p = self.view.placement(iw, ih, sw, content_h);
-        p.y += self.content_top_inset as f32;
+        let mut p = self.view.placement(iw, ih, sw, sh);
+        let [left, top] = self.content_insets.origin();
+        p.x += left;
+        p.y += top;
         let rotation = match self.view.rotation {
             Rotation::R0 => 0,
             Rotation::R90 => 1,

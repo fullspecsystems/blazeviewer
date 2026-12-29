@@ -41,8 +41,8 @@ impl AppCore {
             item,
             content_gen: self.content_gen,
             base,
-            screen: (fit.max_width, fit.max_height),
-            top_inset: self.content_top_inset,
+            screen: self.content_insets.content(fit.max_width, fit.max_height),
+            insets: self.content_insets,
             view: self.view,
         })
     }
@@ -81,7 +81,7 @@ impl AppCore {
             return;
         }
         self.vector_detail.asked = Some(key);
-        let Some(region) = wanted(&key.view, key.base, key.screen, key.top_inset) else {
+        let Some(region) = wanted(&key.view, key.base, key.screen, key.insets) else {
             self.drop_vector_detail(); // back at (or near) its fit: the picture is sharp
             return;
         };

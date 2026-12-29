@@ -55,12 +55,10 @@ impl AppCore {
             Some(p) => p,
             None => {
                 let (meta, fit) = (self.current.as_ref()?, self.fit?);
-                let content_h = fit.max_height.saturating_sub(self.content_top_inset).max(1);
-                let mut p = self
-                    .view
-                    .placement(meta.w, meta.h, fit.max_width, content_h);
-                p.y += self.content_top_inset as f32;
-                (p.x, p.y, p.w, p.h, self.view_turns())
+                let (w, h) = self.content_insets.content(fit.max_width, fit.max_height);
+                let p = self.view.placement(meta.w, meta.h, w, h);
+                let [left, top] = self.content_insets.origin();
+                (p.x + left, p.y + top, p.w, p.h, self.view_turns())
             }
         };
         (w > 0.0 && h > 0.0).then_some(Placement { x, y, w, h, turns })

@@ -25,7 +25,7 @@ pub use gpu::{
 };
 pub use mesh::{MeshFrame, MeshVertex};
 pub use upload::{StagingUpload, UploadStrategy};
-pub use view::{Placement, Room, Rotation, ViewTransform, MAX_ZOOM, MIN_ZOOM};
+pub use view::{Insets, Placement, Room, Rotation, ViewTransform, MAX_ZOOM, MIN_ZOOM};
 pub use yuv::{PlanarFormat, PlanarTransfer, YuvMatrix, YuvParams};
 
 // The `Renderer` trait names wgpu types in its signatures (`device()`, `queue()`,
@@ -433,11 +433,9 @@ pub trait Renderer {
     /// The window moved, possibly onto a display with different surface formats (an HDR
     /// and an SDR monitor). Re-check without waiting for a resize. Default: nothing.
     fn window_moved(&mut self) {}
-    /// Spike (task #59): height in physical px of a translucent top bar (glass toolbar) the
-    /// surface extends *under*. The photo is fit against the content region below it and its
-    /// zoom/fill overflow rides up under the bar; `0` (default) keeps the classic opaque-bar
-    /// layout. Off the hot path — set on resize / chrome change, not per frame.
-    fn set_content_top_inset(&mut self, _px: u32) {}
+    /// What the photo leaves free at the edges, for a bar or a pane ([`Insets`]). Nothing by default. Off the hot path:
+    /// set on a resize or a chrome change, not per frame. The next `set_view` places the photo anew.
+    fn set_content_insets(&mut self, _insets: Insets) {}
     /// Set or clear the transient bottom-center status toast. Its own overlay layer,
     /// so it composites *over* the info panel rather than replacing it; the caller
     /// fades it by re-uploading with scaled alpha. `bottom_margin` is the gap from

@@ -316,7 +316,7 @@ impl AppCore {
 
     /// Whether there's so much beside it.
     fn waveform_has_room(&self, frame: &WaveformFrame, room: f32) -> bool {
-        let window = self.viewport.width as f32 / self.viewport.scale_factor.max(0.1);
+        let window = self.content_size().0 / self.viewport.scale_factor.max(0.1);
         window >= frame.width + 2.0 * room
     }
 
@@ -467,9 +467,10 @@ impl AppCore {
 
     /// Where the pointer is on the waveform: how far along, which may be past its ends, and whether it's on it.
     pub(super) fn waveform_pointer(&self) -> Option<(f32, bool)> {
-        let ([x, y], frame) = self.last_cursor.zip(self.waveform_frame())?;
+        let (at, frame) = self.last_cursor.zip(self.waveform_frame())?;
         let scale = self.viewport.scale_factor.max(0.1);
-        let (w, h) = (self.viewport.width as f32, self.viewport.height as f32);
+        let [x, y] = self.in_content(at);
+        let (w, h) = self.content_size();
         let along = (x - w / 2.0) / scale / frame.width + 0.5;
         let above = (h - y) / scale - frame.bottom;
         let high = (-REACH..=frame.height + REACH).contains(&above);
@@ -482,11 +483,11 @@ impl AppCore {
             let Some(frame) = self.waveform_frame() else {
                 return false;
             };
-            let Some([_, y]) = self.last_cursor else {
+            let Some([_, y]) = self.last_cursor.map(|at| self.in_content(at)) else {
                 return false;
             };
             let scale = self.viewport.scale_factor.max(0.1);
-            let above = (self.viewport.height as f32 - y) / scale - frame.bottom;
+            let above = (self.content_size().1 - y) / scale - frame.bottom;
             let high = (-REACH..=frame.height + REACH).contains(&above);
             let beside = (along - 1.0) * frame.width;
             let room = buttons_room(&frame);
@@ -859,7 +860,7 @@ mod tests {
     /// A minute of sound, read and on screen, and played from 20 seconds on if `playing`.
     fn rig(playing: bool) -> Rig {
         let (on, dir, mut core) = long_song(60);
-        core.content_top_inset = 0;
+        core.content_insets = Default::default();
         (core.viewport.width, core.viewport.height) = (2560, 1640);
         let now = core.now + Duration::from_secs(1);
         core.now = now;

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use blaze_decode::{DecodedImage, VectorPicture, MAX_REGION_PIXELS};
-use blaze_render::ViewTransform;
+use blaze_render::{Insets, ViewTransform};
 use blaze_source::ItemSource;
 
 /// How long the view must hold still before a redraw is asked for: past a pinch or a scroll
@@ -44,14 +44,14 @@ pub struct Region {
 }
 
 /// The region to redraw for `view` of a picture decoded at `base` pixels, laid out on a
-/// `screen` (the content area, px) that a translucent bar overlaps by `top_inset` (the
-/// picture shows under it too). `None` when the picture isn't magnified enough to need one,
-/// or shows none of itself.
+/// `screen` (the content area, px) with `insets` around it, where the picture goes on under a
+/// translucent bar. `None` when the picture isn't magnified enough to need one, or shows none
+/// of itself.
 pub fn wanted(
     view: &ViewTransform,
     base: (u32, u32),
     screen: (u32, u32),
-    top_inset: u32,
+    insets: Insets,
 ) -> Option<Region> {
     if base.0 == 0 || base.1 == 0 || screen.0 == 0 || screen.1 == 0 {
         return None;
@@ -66,12 +66,14 @@ pub fn wanted(
     if magnify.is_nan() || magnify < MIN_MAGNIFY {
         return None;
     }
-    let (sw, sh) = (screen.0 as f32, screen.1 as f32 + top_inset as f32);
+    let around = [insets.left, insets.top, insets.right, insets.bottom].map(|px| px as f32);
+    let sw = screen.0 as f32 + around[0] + around[2];
+    let sh = screen.1 as f32 + around[1] + around[3];
     let rect = [
-        -sw * MARGIN,
-        -(top_inset as f32) - sh * MARGIN,
-        sw * (1.0 + MARGIN),
-        screen.1 as f32 + sh * MARGIN,
+        -around[0] - sw * MARGIN,
+        -around[1] - sh * MARGIN,
+        screen.0 as f32 + around[2] + sw * MARGIN,
+        screen.1 as f32 + around[3] + sh * MARGIN,
     ];
     let uv = view.uv_of_screen_rect(base.0, base.1, screen.0, screen.1, rect)?;
     let mut w = (uv[2] - uv[0]) * base.0 as f32 * magnify;
@@ -212,7 +214,7 @@ pub struct ViewKey {
     pub content_gen: u64,
     pub base: (u32, u32),
     pub screen: (u32, u32),
-    pub top_inset: u32,
+    pub insets: Insets,
     pub view: ViewTransform,
 }
 
@@ -248,13 +250,16 @@ mod tests {
     fn a_picture_at_its_fit_needs_no_redraw() {
         // 1000 x 500 fit into a 1000 x 800 screen: one screen pixel per pixel of it.
         let v = ViewTransform::default();
-        assert_eq!(wanted(&v, (1000, 500), (1000, 800), 0), None);
+        assert_eq!(
+            wanted(&v, (1000, 500), (1000, 800), Insets::default()),
+            None
+        );
         let v = ViewTransform {
             zoom: 1.1,
             ..Default::default()
         };
         assert_eq!(
-            wanted(&v, (1000, 500), (1000, 800), 0),
+            wanted(&v, (1000, 500), (1000, 800), Insets::default()),
             None,
             "barely magnified"
         );
@@ -266,7 +271,7 @@ mod tests {
             zoom: 4.0,
             ..Default::default()
         };
-        let r = wanted(&v, (1000, 500), (1000, 800), 0).expect("magnified 4x");
+        let r = wanted(&v, (1000, 500), (1000, 800), Insets::default()).expect("magnified 4x");
         // Centred, 4x: the screen shows a quarter of the width (and 0.4 of the height), plus
         // the margin each side.
         let uw = r.uv[2] - r.uv[0];
@@ -286,7 +291,7 @@ mod tests {
             rotation: Rotation::R90,
             ..Default::default()
         };
-        let r = wanted(&v, (1000, 500), (800, 1000), 0).expect("magnified");
+        let r = wanted(&v, (1000, 500), (800, 1000), Insets::default()).expect("magnified");
         // Turned, its width runs down the screen: the redraw is wider than tall in its own
         // orientation exactly as the screen is taller than wide.
         assert!(r.out.0 > r.out.1, "{r:?}");
@@ -298,13 +303,13 @@ mod tests {
             zoom: 8.0,
             ..Default::default()
         };
-        let r = wanted(&v, (7680, 4320), (7680, 4320), 0).expect("magnified");
+        let r = wanted(&v, (7680, 4320), (7680, 4320), Insets::default()).expect("magnified");
         assert!(
             r.out.0 as u64 * r.out.1 as u64 <= MAX_REGION_PIXELS,
             "{r:?}"
         );
         // An ultrawide: under the pixel budget, but wider than a GPU texture may be.
-        let r = wanted(&v, (7680, 2160), (7680, 2160), 0).expect("magnified");
+        let r = wanted(&v, (7680, 2160), (7680, 2160), Insets::default()).expect("magnified");
         assert!(
             r.out.0 <= MAX_SIDE as u32 && r.out.1 <= MAX_SIDE as u32,
             "{r:?}"

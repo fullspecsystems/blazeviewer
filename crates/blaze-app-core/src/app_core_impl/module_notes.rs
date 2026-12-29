@@ -30,7 +30,7 @@ impl AppCore {
     fn notes_room(&self) -> Option<(f32, f32, f32)> {
         let (_, _, sw, sh) = self.screen_and_image()?;
         let scale = self.viewport.scale_factor.max(0.1);
-        let height = sh.saturating_sub(self.content_top_inset) as f32 / scale;
+        let height = sh as f32 / scale;
         let width = sw as f32 / scale;
         // Where the waveform goes, whether or not it's there yet, or else the bar.
         let top = match self.settings.sound_picture {
@@ -151,7 +151,7 @@ mod tests {
         let mut core = test_core();
         core.source = Arc::new(blaze_source::FsSource::new(vec![file]));
         core.viewport.scale_factor = 2.0;
-        core.content_top_inset = 100;
+        core.content_insets.top = 100;
         core.fit = Some(FitBox {
             max_width: 2560,
             max_height: 1640,

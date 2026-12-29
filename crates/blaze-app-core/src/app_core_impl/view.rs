@@ -154,9 +154,7 @@ impl AppCore {
         let Some((iw, ih, sw, sh)) = self.screen_and_image() else {
             return;
         };
-        let anchor = self
-            .last_cursor
-            .unwrap_or([sw as f32 / 2.0, sh as f32 / 2.0]);
+        let anchor = self.zoom_anchor();
         self.view.zoom_about(factor, anchor, iw, ih, sw, sh);
         // #124: AFTER `zoom_about` -- it reads the currently bound texture's dims to keep the
         // cursor anchor pinned, so a rebind first would anchor against the wrong dims.
@@ -168,15 +166,41 @@ impl AppCore {
         self.refresh_cursor();
     }
 
-    /// Spike (task #59): forward the translucent-top-bar height (physical px) to the renderer
-    /// so the photo fits below the bar while zoom/fill overflow shows under the glass. Shell-
-    /// driven (the macOS glass-toolbar mode sets it on attach + resize); `0` = classic opaque
-    /// bar. A no-op before the renderer stands up.
+    /// The height of a bar above the picture, in physical pixels, and nothing at the other edges.
     pub fn set_content_top_inset(&mut self, px: u32) {
-        self.content_top_inset = px;
+        self.set_content_insets(Insets::top(px));
+    }
+
+    /// What the picture leaves free at the window's edges ([`Insets`]). The next change of the view places it anew. A
+    /// no-op before the renderer stands up.
+    pub fn set_content_insets(&mut self, insets: Insets) {
+        self.content_insets = insets;
         if let Some(r) = self.renderer.as_mut() {
-            r.set_content_top_inset(px);
+            r.set_content_insets(insets);
         }
+    }
+
+    /// Where the pointer is in the area that the picture has, or else its middle: what zooming goes about.
+    pub(super) fn zoom_anchor(&self) -> [f32; 2] {
+        let middle = || {
+            let (_, _, w, h) = self.screen_and_image()?;
+            Some([w as f32 / 2.0, h as f32 / 2.0])
+        };
+        let pointer = self.last_cursor.map(|at| self.in_content(at));
+        pointer.or_else(middle).unwrap_or_default()
+    }
+
+    /// The size of the area that the picture has, with or without one.
+    pub(super) fn content_size(&self) -> (f32, f32) {
+        let window = (self.viewport.width, self.viewport.height);
+        let (w, h) = self.content_insets.content(window.0, window.1);
+        (w as f32, h as f32)
+    }
+
+    /// A spot of the window in the area that the picture has.
+    pub(super) fn in_content(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let [left, top] = self.content_insets.origin();
+        [x - left, y - top]
     }
 
     /// Apply a scaling mode (8 = fit, 9 = fill, 0 toggles original ↔ fill). Always
@@ -362,15 +386,17 @@ impl AppCore {
         (x, y)
     }
 
-    /// The current image texture + screen dimensions for pan-clamp math.
+    /// The size of the picture's texture, and of the area it has in the window: the whole window but for the insets.
+    /// Everything about the view is reckoned in that area.
     pub fn screen_and_image(&self) -> Option<(u32, u32, u32, u32)> {
         let fit = self.fit?;
+        let (w, h) = self.content_insets.content(fit.max_width, fit.max_height);
         #[cfg(test)]
         if let Some((iw, ih)) = self.nav_tip.image {
-            return Some((iw, ih, fit.max_width, fit.max_height));
+            return Some((iw, ih, w, h));
         }
         let (iw, ih) = self.renderer.as_ref()?.image_size();
-        Some((iw, ih, fit.max_width, fit.max_height))
+        Some((iw, ih, w, h))
     }
 
     /// Whether the image overflows the viewport **horizontally** — the condition
@@ -700,15 +726,13 @@ impl AppCore {
             self.zoom_inertia = None;
             return;
         }
-        let Some((_, _, sw, sh)) = self.screen_and_image() else {
+        if self.screen_and_image().is_none() {
             self.zoom_inertia = None;
             return;
-        };
+        }
         // Anchor exactly where `zoom_about_cursor` would: each pinch sample fed
         // `last_cursor` the finger midpoint, so this is the point between them at release.
-        let anchor = self
-            .last_cursor
-            .unwrap_or([sw as f32 / 2.0, sh as f32 / 2.0]);
+        let anchor = self.zoom_anchor();
         self.zoom_inertia = Some(crate::ZoomInertia {
             // Capped: total travel is roughly `v₀ · τ`, so an uncapped fast pinch keeps
             // zooming for several more e-folds after release — a second gesture.
@@ -780,6 +804,71 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{make_resident, photos_named, test_core, StashOk};
     use crate::contract::{CoreEffect, CoreEvent};
+
+    /// A photo of 4000 x 3000 in a window of 2000 x 1500, with `insets` around it.
+    fn zooming(insets: impl Fn(&mut AppCore)) -> AppCore {
+        let mut core = test_core();
+        core.fit = Some(FitBox {
+            max_width: 2000,
+            max_height: 1500,
+        });
+        core.nav_tip.image = Some((4000, 3000));
+        insets(&mut core);
+        core
+    }
+
+    /// Which spot of the photo is under the pointer.
+    fn under(core: &AppCore, [x, y]: [f32; 2]) -> [f32; 2] {
+        let (px, py, w, h, _) = core.video_placement().unwrap();
+        [(x - px) / w, (y - py) / h]
+    }
+
+    const PANE: Insets = Insets {
+        left: 700,
+        top: 104,
+        right: 40,
+        bottom: 60,
+    };
+
+    /// With a bar above the photo, the spot under the pointer slid away while zooming, by half the bar's height for every
+    /// doubling.
+    #[test]
+    fn zooming_keeps_the_spot_under_the_pointer() {
+        for insets in [Insets::default(), Insets::top(104), PANE] {
+            for at in [[900.0, 400.0], [1900.0, 1200.0], [1000.0, 750.0]] {
+                let mut core = zooming(|c| c.set_content_insets(insets));
+                core.last_cursor = Some(at);
+                core.view.zoom = 2.0; // larger than its area, so it can be anywhere
+                let spot = under(&core, at);
+                for _ in 0..3 {
+                    core.zoom_about_cursor(1.5);
+                    let now = under(&core, at);
+                    let off = [(now[0] - spot[0]).abs(), (now[1] - spot[1]).abs()];
+                    assert!(
+                        off[0] < 1e-3 && off[1] < 1e-3,
+                        "{insets:?}, {at:?}: {spot:?} is at {now:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Beside a pane, the photo is as large as the rest of the window allows, and in the middle of that. It's panned until
+    /// its edge is at the area's, and not at the window's.
+    #[test]
+    fn a_photo_beside_a_pane_goes_by_whats_left() {
+        let mut core = zooming(|c| c.set_content_insets(PANE));
+        let (x, y, w, h, _) = core.video_placement().unwrap();
+        assert_eq!((x, w, h), (700.0, 1260.0, 945.0));
+        assert_eq!(y, 104.0 + (1336.0 - 945.0) / 2.0);
+        core.view.zoom = 3.0;
+        core.pan_by_pixels(1e6, 1e6);
+        let (x, y, ..) = core.video_placement().unwrap();
+        assert_eq!((x, y), (700.0, 104.0));
+        core.pan_by_pixels(-1e6, -1e6);
+        let (x, y, w, h, _) = core.video_placement().unwrap();
+        assert_eq!((x + w, y + h), (1960.0, 1440.0));
+    }
 
     #[test]
     fn cursor_modes_apply_to_stills_and_restore_when_switched_off() {
@@ -1190,7 +1279,7 @@ mod tests {
             item: 0,
             content_gen: core.content_gen,
             fit: a,
-            top_inset: core.content_top_inset,
+            insets: core.content_insets,
             quarter_turned: false,
             bytes: 64,
         });

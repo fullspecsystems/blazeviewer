@@ -108,7 +108,6 @@ impl AppCore {
             .wave((self.content_gen, self.displayed_item?))?;
         let scale = self.viewport.scale_factor.max(0.1);
         let (iw, ih, sw, sh) = self.screen_and_image()?;
-        let sh = sh.saturating_sub(self.content_top_inset);
         let h = sh as f32 / scale;
         let tall = self.waveform_is_tall();
         let [_, y, width, mut height] = place(sw as f32 / scale, h, tall)?;
@@ -236,8 +235,10 @@ impl AppCore {
     pub fn song_card_room(&self) -> (f32, f32) {
         let room = self.song_room();
         let scale = self.viewport.scale_factor.max(0.1);
-        let height = self.fit.map_or(0, |f| f.max_height);
-        let height = height.saturating_sub(self.content_top_inset) as f32 / scale;
+        let height = self.fit.map_or(0, |f| {
+            self.content_insets.content(f.max_width, f.max_height).1
+        });
+        let height = height as f32 / scale;
         let bottom = 0.5 + room.lift - room.height / 2.0;
         (height * room.height, height * bottom)
     }
@@ -296,7 +297,7 @@ pub(super) mod tests {
             max_height: 1640,
         });
         core.viewport.scale_factor = 2.0;
-        core.content_top_inset = 100;
+        core.content_insets.top = 100;
         core.nav_tip.image = Some((1024, 1024));
         core.target_item = Some(0);
         core.mark_resolved(0);
@@ -322,7 +323,7 @@ pub(super) mod tests {
                 max_width: (900.0 * 1.75) as u32,
                 max_height: (tall as f32 * 1.75) as u32 + inset,
             });
-            core.content_top_inset = inset;
+            core.content_insets.top = inset;
             let Some(frame) = core.waveform_frame() else {
                 continue;
             };

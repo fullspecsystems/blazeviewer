@@ -7,6 +7,11 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- Zooming at the pointer keeps the spot under it in place when there's a toolbar or menu bar above the picture. Before, it
+  slid away a little with every step.
+
 ## [0.11.2] - 2026-12-29
 
 ### Highlights

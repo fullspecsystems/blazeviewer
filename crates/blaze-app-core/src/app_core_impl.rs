@@ -108,7 +108,7 @@ use blaze_core::{
     full_ring, prefetch_targets, prefetch_targets_scanning, Playlist, ResidentRing, ShuffleOrder,
 };
 use blaze_decode::FitBox;
-use blaze_render::{test_pattern, Rotation, ScaleMode, ViewTransform, MAX_ZOOM, MIN_ZOOM};
+use blaze_render::{test_pattern, Insets, Rotation, ScaleMode, ViewTransform, MAX_ZOOM, MIN_ZOOM};
 use blaze_source::{FsSource, ItemSource};
 
 use blaze_hud::{hud, icon};
@@ -284,7 +284,7 @@ impl AppCore {
             last_cursor: None,
             cursor_hide_at: None,
             cursor_hidden: false,
-            content_top_inset: 0,
+            content_insets: Default::default(),
             pending_video_bytes: None,
             pending_poster_bytes: std::collections::HashMap::new(),
             poster_req_seq: 0,
@@ -1613,12 +1613,7 @@ impl AppCore {
         self.cancel_zoom_inertia();
         let base = self.zoom_ease.map_or(self.view.zoom, |z| z.target);
         let target = (base * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-        let anchor = self.last_cursor.unwrap_or_else(|| {
-            self.screen_and_image()
-                .map_or([0.0, 0.0], |(_, _, sw, sh)| {
-                    [sw as f32 / 2.0, sh as f32 / 2.0]
-                })
-        });
+        let anchor = self.zoom_anchor();
         match self.zoom_ease.as_mut() {
             Some(z) => {
                 z.target = target;
@@ -2614,7 +2609,7 @@ impl AppCore {
             s.item == item
                 && s.content_gen == self.content_gen
                 && s.fit == fit
-                && s.top_inset == self.content_top_inset
+                && s.insets == self.content_insets
                 && s.quarter_turned == q
         })
     }
@@ -2645,7 +2640,7 @@ impl AppCore {
             item,
             content_gen: self.content_gen,
             fit: outgoing,
-            top_inset: self.content_top_inset,
+            insets: self.content_insets,
             quarter_turned: q,
             bytes: self
                 .ring
@@ -2710,7 +2705,7 @@ impl AppCore {
                 s.item == item
                     && s.content_gen == self.content_gen
                     && s.fit == fit
-                    && s.top_inset == self.content_top_inset
+                    && s.insets == self.content_insets
                     && s.quarter_turned == q
             })
         }) else {
@@ -2864,8 +2859,8 @@ impl AppCore {
     /// would produce a texture the rotated display then UPSCALES ~1.41× (blurrier than the
     /// CPU path it replaces). Zoom is not a factor: `view_for` resets it on every present.
     fn derive_fit_box(&self, item: usize, fit: FitBox) -> (u32, u32) {
-        let mut fw = fit.max_width;
-        let mut fh = fit.max_height.saturating_sub(self.content_top_inset).max(1);
+        let insets = self.content_insets;
+        let (mut fw, mut fh) = insets.content(fit.max_width, fit.max_height);
         if matches!(
             self.rotations.get(&item),
             Some(Rotation::R90 | Rotation::R270)

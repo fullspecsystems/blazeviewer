@@ -34,6 +34,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::gpu::INTERMEDIATE_FORMAT;
+use crate::Insets;
 
 /// The mesh's colour target: 8-bit sRGB, the CPU still's precision.
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -530,7 +531,7 @@ impl MeshPass {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         (width, height): (u32, u32),
-        top_inset: u32,
+        insets: Insets,
         clear: wgpu::Color,
         scale: f32,
     ) -> bool {
@@ -541,10 +542,10 @@ impl MeshPass {
             return false;
         }
         self.ensure_targets(device, width, height);
-        let (sh, top) = (
-            height as f32,
-            top_inset.min(height.saturating_sub(1)) as f32,
-        );
+        let (sw, sh) = (width as f32, height as f32);
+        let (w, h) = insets.content(width, height);
+        let across = insets.left as f32 - insets.right as f32;
+        let up = insets.bottom as f32 - insets.top as f32;
         let u = Uniforms {
             view_proj: frame.view_proj,
             eye: [frame.eye[0], frame.eye[1], frame.eye[2], 0.0],
@@ -553,8 +554,8 @@ impl MeshPass {
             sky: [frame.sky_dir[0], frame.sky_dir[1], frame.sky_dir[2], 0.0],
             light: frame.lighting,
             scale: [scale, 0.0, 0.0, 0.0],
-            // Content y ∈ [−1, 1] lands on the surface between the inset and the bottom.
-            ndc: [1.0, (sh - top) / sh, 0.0, -top / sh],
+            // Content x and y ∈ [−1, 1] land on the part of the surface between the insets.
+            ndc: [w as f32 / sw, h as f32 / sh, across / sw, up / sh],
             base: {
                 let [r, g, b] = frame.base_color.map(|c| c as f32 / 255.0);
                 [r, g, b, 0.0]
@@ -639,17 +640,17 @@ mod tests {
     fn draw_at(
         vertices: &[MeshVertex],
         frame: MeshFrame,
-        top_inset: u32,
+        insets: Insets,
         samples: u32,
     ) -> Vec<[f32; 4]> {
-        draw_sized(vertices, frame, top_inset, samples, (W, H))
+        draw_sized(vertices, frame, insets, samples, (W, H))
     }
 
     /// [`draw_at`] for any size (`width` a multiple of 32, so the readback rows stay 256-aligned).
     fn draw_sized(
         vertices: &[MeshVertex],
         frame: MeshFrame,
-        top_inset: u32,
+        insets: Insets,
         samples: u32,
         (w, h): (u32, u32),
     ) -> Vec<[f32; 4]> {
@@ -681,16 +682,7 @@ mod tests {
             b: 0.0,
             a: 1.0,
         };
-        assert!(pass.draw(
-            &device,
-            &queue,
-            &mut enc,
-            &view,
-            (w, h),
-            top_inset,
-            clear,
-            1.0
-        ));
+        assert!(pass.draw(&device, &queue, &mut enc, &view, (w, h), insets, clear, 1.0));
         let row = w * 8; // Rgba16Float; 512 is already 256-aligned
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -724,7 +716,7 @@ mod tests {
     }
 
     fn draw(vertices: &[MeshVertex], frame: MeshFrame, top_inset: u32) -> Vec<[f32; 4]> {
-        draw_at(vertices, frame, top_inset, MSAA_SAMPLES)
+        draw_at(vertices, frame, Insets::top(top_inset), MSAA_SAMPLES)
     }
 
     fn corner(x: f32, y: f32, z: f32, color: [u8; 4]) -> MeshVertex {
@@ -891,6 +883,25 @@ mod tests {
         );
     }
 
+    /// With a pane at the left and a bar above, the model is in the middle of the rest.
+    #[test]
+    fn the_frame_lands_beside_a_pane() {
+        let insets = Insets {
+            left: W / 2,
+            top: 16,
+            ..Default::default()
+        };
+        let white = quad([255, 255, 255, 255], 0.5);
+        let px = draw_at(&white, frame(), insets, 1);
+        let lit = |(x, y): (u32, u32)| px[(y * W + x) as usize][0] > 0.5;
+        assert!(
+            lit((W * 3 / 4, 16 + (H - 16) / 2)),
+            "the middle of the rest"
+        );
+        let pane = (0..H).flat_map(|y| (0..W / 2 - 1).map(move |x| (x, y)));
+        assert!(!pane.into_iter().any(lit), "nothing in the pane");
+    }
+
     /// The number of pixels strictly between the background and the fully covered value.
     fn partial_pixels(px: &[[f32; 4]]) -> usize {
         let full = px.iter().map(|p| p[0]).fold(0.0f32, f32::max);
@@ -901,14 +912,14 @@ mod tests {
 
     #[test]
     fn edges_are_antialiased_at_4x() {
-        let px = draw_at(&diagonal(), frame(), 0, MSAA_SAMPLES);
+        let px = draw_at(&diagonal(), frame(), Insets::default(), MSAA_SAMPLES);
         // A 64-px diagonal edge crosses ~60 pixels; with 4 samples most of them land partway.
         assert!(partial_pixels(&px) >= 30, "{} partial", partial_pixels(&px));
     }
 
     #[test]
     fn the_1x_fallback_has_hard_edges() {
-        let px = draw_at(&diagonal(), frame(), 0, 1);
+        let px = draw_at(&diagonal(), frame(), Insets::default(), 1);
         assert_eq!(partial_pixels(&px), 0);
         assert!(px.iter().any(|p| p[0] > 0.5), "still draws the triangle");
     }
@@ -969,7 +980,7 @@ mod tests {
             (s * 255.0).round() as u8
         };
         for samples in [1, MSAA_SAMPLES] {
-            let px = draw_sized(&vertices, frame, 0, samples, (w, h));
+            let px = draw_sized(&vertices, frame, Insets::default(), samples, (w, h));
             let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
             ppm.extend(
                 px.iter()

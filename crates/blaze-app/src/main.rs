@@ -1151,9 +1151,9 @@ impl App {
             resize_settle_at: None,
             geometry_save_at: None,
             windowed,
-            // Top strip reserved by an in-client menu bar (the Linux egui bar); 0 until the
-            // shell reports one via `set_content_top_inset`. No menu inset on Windows/macOS.
-            content_top_inset: 0,
+            // What the menu bar and the toolbar take of the window; nothing until the shell
+            // reports it via `set_content_top_inset`.
+            content_insets: Default::default(),
             meta_cache: HashMap::new(),
             current: None,
             exif_cache: Default::default(),
@@ -1347,7 +1347,7 @@ impl App {
             speeds: Default::default(),
             // macOS-only archive-video handoff state (inert on the winit shell — see the
             // channel note above): pending bytes for the shell to pull, poster-request
-            // bookkeeping, and the off-thread read channels. (`content_top_inset` is set with
+            // bookkeeping, and the off-thread read channels. (`content_insets` is set with
             // the windowed group above.)
             pending_video_bytes: None,
             pending_poster_bytes: std::collections::HashMap::new(),
@@ -1794,7 +1794,7 @@ impl App {
     }
 
     /// Physical-pixel strip the toolbar reserves at the top (below any menu bar), 0 when hidden.
-    /// Added to the renderer's `content_top_inset` so a fit photo sits below the bar, not under it.
+    /// Added to the renderer's `content_insets` so a fit photo sits below the bar, not under it.
     fn toolbar_inset_px(&self) -> u32 {
         if self.toolbar_visible() {
             (toolbar::TOOLBAR_H * self.core.viewport.scale_factor).round() as u32
@@ -1815,7 +1815,7 @@ impl App {
     /// swap the plan calls for. No-op when the inset is unchanged (the common settings edit).
     fn refresh_chrome_inset(&mut self) {
         let inset = self.chrome_inset_px();
-        if self.core.content_top_inset != inset {
+        if self.core.content_insets.top != inset {
             self.core.set_content_top_inset(inset);
             // Re-push the current view so the renderer rebuilds the photo quad against the new
             // content region (the setter only stores the inset; `render` reuses the cached
@@ -2076,7 +2076,7 @@ impl App {
     }
 
     /// Physical-pixel top strip to reserve for the windowed menu bar (0 elsewhere / in
-    /// fullscreen). Fed to the renderer's `content_top_inset` so the photo fits + centers
+    /// fullscreen). Fed to the renderer's `content_insets` so the photo fits + centers
     /// *below* the bar instead of under it — never clipping the image's top edge. Scales
     /// [`panels_ui::MENU_BAR_H`] by the live DPI factor.
     fn menu_inset_px(&self) -> u32 {
@@ -5015,7 +5015,7 @@ impl ApplicationHandler for App {
         // The renderer isn't attached to the core yet. Give both the same
         // origin now so PDF hits match the page before the first resize.
         self.core.set_content_top_inset(self.chrome_inset_px());
-        renderer.set_content_top_inset(self.core.content_top_inset);
+        renderer.set_content_insets(self.core.content_insets);
         // The inset setter only stores the height. Refit the initial quad below
         // the bars with the user's saved scale mode before the window appears.
         renderer.set_view(self.core.view);
@@ -5260,7 +5260,7 @@ impl ApplicationHandler for App {
                             }
                         ),
                         self.last_pointer,
-                        self.core.content_top_inset,
+                        self.core.content_insets.top,
                     );
             }
             // Track the live pointer + whether it's over a panel (exact, lag-free), so the

@@ -12,7 +12,7 @@ use wgpu::util::DeviceExt;
 
 use crate::upload::{StagingUpload, UploadStrategy};
 use crate::{
-    ColorTransform, DeriveSource, DerivedFit, PlanarPresentation, RenderError, Renderer,
+    ColorTransform, DeriveSource, DerivedFit, Insets, PlanarPresentation, RenderError, Renderer,
     ViewTransform,
 };
 
@@ -705,16 +705,15 @@ fn quad_vertices(
     img_h: u32,
     screen_w: u32,
     screen_h: u32,
-    top_inset: u32,
+    insets: Insets,
 ) -> [Vertex; 4] {
     let (sw, sh) = (screen_w as f32, screen_h as f32);
-    // Fit/center against the content region *below* a translucent top bar, then slide the
-    // whole placement down by the inset. The surface is still the full `screen_h`, so a
-    // zoomed/cropped photo's overflow rides up under the bar (task #59 spike). `top_inset == 0`
-    // reduces to the classic full-surface fit.
-    let content_h = screen_h.saturating_sub(top_inset).max(1);
-    let mut p = view.placement(img_w, img_h, screen_w, content_h);
-    p.y += top_inset as f32;
+    // Fit and centre in what a bar or a pane leaves free, then move the whole placement there. The surface is still the
+    // whole window, so what's larger goes on under the bar (task #59).
+    let (content_w, content_h) = insets.content(screen_w, screen_h);
+    let mut p = view.placement(img_w, img_h, content_w, content_h);
+    p.x += insets.left as f32;
+    p.y += insets.top as f32;
     let x0 = (p.x / sw) * 2.0 - 1.0;
     let x1 = ((p.x + p.w) / sw) * 2.0 - 1.0;
     let y_top = 1.0 - (p.y / sh) * 2.0;
@@ -2613,7 +2612,14 @@ fn vertex_buffer(
 ) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("vbuf"),
-        contents: bytemuck::cast_slice(&quad_vertices(view, img_w, img_h, screen_w, screen_h, 0)),
+        contents: bytemuck::cast_slice(&quad_vertices(
+            view,
+            img_w,
+            img_h,
+            screen_w,
+            screen_h,
+            Insets::default(),
+        )),
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
     })
 }
@@ -3050,13 +3056,14 @@ fn detail_vertices(
     img_h: u32,
     screen_w: u32,
     screen_h: u32,
-    top_inset: u32,
+    insets: Insets,
     uv: [f32; 4],
 ) -> ([Vertex; 4], [f32; 4]) {
     let (sw, sh) = (screen_w as f32, screen_h as f32);
-    let content_h = screen_h.saturating_sub(top_inset).max(1);
-    let mut p = view.placement_of_uv(img_w, img_h, screen_w, content_h, uv);
-    p.y += top_inset as f32;
+    let (content_w, content_h) = insets.content(screen_w, screen_h);
+    let mut p = view.placement_of_uv(img_w, img_h, content_w, content_h, uv);
+    p.x += insets.left as f32;
+    p.y += insets.top as f32;
     let x0 = (p.x / sw) * 2.0 - 1.0;
     let x1 = ((p.x + p.w) / sw) * 2.0 - 1.0;
     let y_top = 1.0 - (p.y / sh) * 2.0;
@@ -3295,7 +3302,7 @@ pub struct WgpuRenderer {
     /// below it (`surface_h - inset`) and the quad is offset down by `inset`, so a fitted photo
     /// stays fully below the bar while a zoomed/cropped one's natural overflow shows under the
     /// glass. `0` (default) = the classic opaque-bar behavior, untouched.
-    content_top_inset: u32,
+    content_insets: Insets,
     /// No image loaded (bare launch with no folder, or the last photo deleted):
     /// draw just the letterbox background, no photo quad. Cleared by `set_image` /
     /// `present_slot`, set by `clear_image`.
@@ -3639,7 +3646,7 @@ impl WgpuRenderer {
             present_idx: None,
             held: None,
             letterbox: [LETTERBOX[0], LETTERBOX[1], LETTERBOX[2]],
-            content_top_inset: 0,
+            content_insets: Insets::default(),
             blank: false,
             reuse: None,
             message: None,
@@ -3687,7 +3694,7 @@ impl WgpuRenderer {
                 self.img_h,
                 self.config.width,
                 self.config.height,
-                self.content_top_inset,
+                self.content_insets,
             )),
         );
     }
@@ -3855,8 +3862,8 @@ impl Renderer for WgpuRenderer {
         }
     }
 
-    fn set_content_top_inset(&mut self, px: u32) {
-        self.content_top_inset = px;
+    fn set_content_insets(&mut self, insets: Insets) {
+        self.content_insets = insets;
     }
 
     /// Set or clear the transient bottom-center status toast (tasks.json #10). It
@@ -4077,7 +4084,7 @@ impl Renderer for WgpuRenderer {
                 self.img_h,
                 width,
                 height,
-                self.content_top_inset,
+                self.content_insets,
             )),
         );
         // The overlay panel's corner position depends on the viewport.
@@ -4217,7 +4224,7 @@ impl Renderer for WgpuRenderer {
                 height,
                 self.config.width,
                 self.config.height,
-                self.content_top_inset,
+                self.content_insets,
             )),
         );
     }
@@ -4305,7 +4312,7 @@ impl Renderer for WgpuRenderer {
                 height,
                 self.config.width,
                 self.config.height,
-                self.content_top_inset,
+                self.content_insets,
             )),
         );
     }
@@ -4321,7 +4328,7 @@ impl Renderer for WgpuRenderer {
                 self.img_h,
                 self.config.width,
                 self.config.height,
-                self.content_top_inset,
+                self.content_insets,
             )),
         );
     }
@@ -4749,7 +4756,7 @@ impl Renderer for WgpuRenderer {
                 h,
                 self.config.width,
                 self.config.height,
-                self.content_top_inset,
+                self.content_insets,
             )),
         );
         true
@@ -4803,7 +4810,7 @@ impl Renderer for WgpuRenderer {
                 h,
                 self.config.width,
                 self.config.height,
-                self.content_top_inset,
+                self.content_insets,
             )),
         );
         true
@@ -5019,7 +5026,7 @@ impl Renderer for WgpuRenderer {
                 &mut encoder,
                 &intermediate_view,
                 (iw, ih),
-                self.content_top_inset,
+                self.content_insets,
                 letterbox,
                 mesh_scale,
             ),
@@ -5094,7 +5101,7 @@ impl Renderer for WgpuRenderer {
                         self.img_h,
                         self.config.width,
                         self.config.height,
-                        self.content_top_inset,
+                        self.content_insets,
                         d.uv,
                     );
                     self.queue
@@ -5447,7 +5454,15 @@ async fn render_offscreen_async(
             1.0,
             None,
         );
-        let (verts, rect) = detail_vertices(view, img_w, img_h, screen_w, screen_h, 0, uv);
+        let (verts, rect) = detail_vertices(
+            view,
+            img_w,
+            img_h,
+            screen_w,
+            screen_h,
+            Insets::default(),
+            uv,
+        );
         let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("detail-vbuf"),
             contents: bytemuck::cast_slice(&verts),
@@ -8717,6 +8732,30 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         assert_eq!(out.len(), (ow * oh * 4) as usize);
     }
 
+    /// Beside a pane and below a bar, the picture fills what's left and is centred there.
+    #[test]
+    fn a_picture_is_placed_between_the_insets() {
+        let insets = Insets {
+            left: 200,
+            top: 20,
+            right: 50,
+            bottom: 30,
+        };
+        let v = quad_vertices(&ViewTransform::default(), 100, 100, 400, 200, insets);
+        let px = |v: &Vertex| [(v.pos[0] + 1.0) * 200.0, (1.0 - v.pos[1]) * 100.0];
+        let near =
+            |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+        // 150 x 150 is left, from (200, 20) on.
+        assert!(near(px(&v[0]), [200.0, 20.0]), "{:?}", px(&v[0]));
+        assert!(near(px(&v[2]), [350.0, 170.0]), "{:?}", px(&v[2]));
+        // Nothing left at all: it still has a place.
+        let all = Insets {
+            left: 9000,
+            ..insets
+        };
+        assert_eq!(all.content(400, 200), (1, 150));
+    }
+
     #[test]
     fn original_mode_is_one_to_one_centered() {
         let view = ViewTransform {
@@ -8724,12 +8763,12 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
             ..Default::default()
         };
         // Image exactly the screen size -> full-screen quad (top-left at -1,+1).
-        let v = quad_vertices(&view, 100, 100, 100, 100, 0);
+        let v = quad_vertices(&view, 100, 100, 100, 100, Insets::default());
         assert!((v[0].pos[0] + 1.0).abs() < 1e-5, "x0 = {}", v[0].pos[0]);
         assert!((v[0].pos[1] - 1.0).abs() < 1e-5, "y_top = {}", v[0].pos[1]);
 
         // Image half the screen -> centered, top-left at -0.5,+0.5.
-        let v = quad_vertices(&view, 50, 50, 100, 100, 0);
+        let v = quad_vertices(&view, 50, 50, 100, 100, Insets::default());
         assert!((v[0].pos[0] + 0.5).abs() < 1e-5, "x0 = {}", v[0].pos[0]);
         assert!((v[0].pos[1] - 0.5).abs() < 1e-5, "y_top = {}", v[0].pos[1]);
     }

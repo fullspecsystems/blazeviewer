@@ -105,6 +105,41 @@ impl Room {
     };
 }
 
+/// What the picture leaves free at the window's edges for something else, in the surface's pixels: a bar above it, or a
+/// file browser beside it. It's fitted into what's left, and moved and zoomed about the middle of that. The surface is
+/// still the whole window, so a picture that's larger goes on underneath, which a glass bar shows and an opaque pane
+/// covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Insets {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+impl Insets {
+    pub fn top(px: u32) -> Self {
+        Insets {
+            top: px,
+            ..Default::default()
+        }
+    }
+
+    /// The size of what's left of a window of `width` by `height`. There's always a pixel.
+    pub fn content(&self, width: u32, height: u32) -> (u32, u32) {
+        let left = |all: u32, a: u32, b: u32| all.saturating_sub(a.saturating_add(b)).max(1);
+        (
+            left(width, self.left, self.right),
+            left(height, self.top, self.bottom),
+        )
+    }
+
+    /// Where that begins.
+    pub fn origin(&self) -> [f32; 2] {
+        [self.left as f32, self.top as f32]
+    }
+}
+
 /// A per-photo transform: base scaling mode + rotation + zoom + pan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewTransform {

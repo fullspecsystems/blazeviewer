@@ -913,7 +913,7 @@ pub fn build(
 }
 
 /// Fixed **logical** height of the windowed menu bar. The shell reserves this many
-/// (DPI-scaled) pixels at the top of the photo via the renderer's `content_top_inset`, so the
+/// (DPI-scaled) pixels at the top of the photo via the renderer's `content_insets`, so the
 /// image fits + centers *below* the bar instead of under it. Kept in lockstep with the
 /// `exact_height` in [`menu_bar`] — they must match or the photo gaps/overlaps the bar.
 #[cfg(all(unix, not(target_os = "macos")))]

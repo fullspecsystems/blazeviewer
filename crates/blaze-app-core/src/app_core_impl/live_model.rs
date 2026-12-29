@@ -319,8 +319,11 @@ impl AppCore {
     /// same box the still is fitted into.
     fn live_viewport(&self) -> Option<[f32; 2]> {
         let (w, h) = self.renderer.as_ref()?.surface_size();
-        let h = h.saturating_sub(self.content_top_inset);
-        (w > 0 && h > 0).then_some([w as f32, h as f32])
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let (w, h) = self.content_insets.content(w, h);
+        Some([w as f32, h as f32])
     }
 
     /// Where the still on screen is drawn in the live `viewport` (`[x, y, w, h]`) and how many
@@ -441,8 +444,7 @@ impl AppCore {
 
     /// Zoom the model by `factor` about the pointer (pinch, scroll wheel, menu), and draw.
     pub fn live_model_zoom(&mut self, factor: f32) -> bool {
-        let inset = self.content_top_inset as f32;
-        let cursor = self.last_cursor.map(|[x, y]| [x, y - inset]);
+        let cursor = self.last_cursor.map(|at| self.in_content(at));
         let took = self.live_model_apply(|v, vp| match cursor {
             Some(c) => v.zoom_about(factor, c, vp),
             None => v.zoom_by(factor),
