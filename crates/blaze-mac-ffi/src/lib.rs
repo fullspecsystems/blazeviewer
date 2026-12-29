@@ -2949,6 +2949,18 @@ impl AppCoreHandle {
     // data (native_toast suppresses the HUD raster); the host polls these each pump and draws
     // a SwiftUI pill. `toast_seq` re-triggers the entrance even for a repeated message. ──
 
+    /// What the keys print on the keyboard in use, for the names people see (task #353): a line for each key,
+    /// its place as `KeyMap.swift` calls it, a tab, and the name. The host sends this at the start and when the
+    /// keyboard layout changes, and spells its menus' hints and its tips anew afterwards. Nothing: US names.
+    fn set_printed_keys(&mut self, table: &str) {
+        let line = |line: &str| {
+            let (place, name) = line.split_once('\t')?;
+            Some((BlazeKey::from_name(place)?, name.to_string()))
+        };
+        self.core
+            .set_printed_keys(table.lines().filter_map(line).collect());
+    }
+
     /// Whether a toast is currently live.
     fn toast_visible(&self) -> bool {
         self.core.toast_native.is_some()
@@ -7658,6 +7670,7 @@ mod ffi {
         fn settings_closed(&mut self);
         fn dialog_progress(&self) -> DialogProgressFfi;
         fn panel_opacity(&self) -> u8;
+        fn set_printed_keys(&mut self, table: &str);
         fn toast_visible(&self) -> bool;
         fn take_quit_failures(&mut self) -> String;
         fn library_changes_unsaved(&mut self) -> String;

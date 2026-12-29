@@ -50,6 +50,84 @@ enum KeyPrint {
         shortcut_key_name(position, printed, command).toString()
     }
 
+    // MARK: - The names people see (task #353)
+
+    /// The keys whose name follows what they print: the letters and the punctuation, 37 of them. The digit row, the
+    /// number pad and the keys that print nothing keep their names, as they keep their place for a press
+    /// (`shortcut_key.rs` has the same list).
+    static let named: [UInt16] = (0...0x32).filter { code in
+        guard let place = KeyMap.blazeKeyName(for: code) else { return false }
+        let letter = place.count == 1 && place >= "A" && place <= "Z"
+        // As `KeyMap` calls them.
+        let punctuation = [
+            "Equal", "Minus", "Comma", "Period", "Slash", "Backslash", "Semicolon", "Quote", "[", "]", "`",
+        ]
+        return letter || punctuation.contains(place)
+    }
+
+    /// The accent that a key starts, when it waits for a letter (a "dead key"): the French circumflex. Nothing for
+    /// any other key.
+    static func accent(keyCode: UInt16, layout: TISInputSource, keyboardType: UInt32) -> String {
+        guard printed(keyCode: keyCode, command: false, layout: layout, keyboardType: keyboardType).isEmpty,
+            let raw = TISGetInputSourceProperty(layout, kTISPropertyUnicodeKeyLayoutData)
+        else { return "" }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+        guard let bytes = CFDataGetBytePtr(data) else { return "" }
+        var state: UInt32 = 0
+        var length = 0
+        var typed = [UniChar](repeating: 0, count: 4)
+        // Without waiting for the letter: the accent by itself.
+        let alone = OptionBits(1 << kUCKeyTranslateNoDeadKeysBit)
+        let status = bytes.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { table in
+            UCKeyTranslate(
+                table, keyCode, UInt16(kUCKeyActionDown), 0, keyboardType, alone, &state, typed.count, &length,
+                &typed)
+        }
+        guard status == noErr, length == 1 else { return "" }
+        return String(utf16CodeUnits: typed, count: 1)
+    }
+
+    /// What a key without ⌘ or ⌃ is called for people on `layout`, when it's one of `named`. Such a key goes by its
+    /// place, so its name has to be what's on it there:
+    /// - what it prints, a letter as a capital: W for the key that US calls Z, on a French keyboard
+    /// - for a letter that isn't Latin, the Latin one the layout prints with ⌘, if it has one. That's what macOS
+    ///   shows in its menus, and what such keyboards have printed beside their own letter.
+    /// - for a key that starts an accent, the accent
+    /// - nothing if it prints nothing. The core keeps the US name then.
+    static func shown(keyCode: UInt16, layout: TISInputSource, keyboardType: UInt32) -> String {
+        let capital = { (letter: String) in
+            let upper = letter.uppercased()
+            return upper.count == 1 ? upper : letter  // ß has no capital of one letter
+        }
+        let plain = printed(keyCode: keyCode, command: false, layout: layout, keyboardType: keyboardType)
+        guard let first = plain.unicodeScalars.first else {
+            return accent(keyCode: keyCode, layout: layout, keyboardType: keyboardType)
+        }
+        guard first.properties.isAlphabetic else { return plain }
+        // Latin and its accented letters.
+        if first.value < 0x250 || (0x1E00...0x1EFF).contains(first.value) { return capital(plain) }
+        let withCommand = printed(keyCode: keyCode, command: true, layout: layout, keyboardType: keyboardType)
+        if let latin = withCommand.unicodeScalars.first, latin.isASCII, latin.value > 0x20, latin.value < 0x7F {
+            return capital(withCommand)
+        }
+        return capital(plain)
+    }
+
+    /// What the core is told (`set_printed_keys`): a line for each of `named`, its place, a tab and its name.
+    static func table(layout: TISInputSource, keyboardType: UInt32) -> String {
+        named.compactMap { code -> String? in
+            guard let place = KeyMap.blazeKeyName(for: code) else { return nil }
+            let name = shown(keyCode: code, layout: layout, keyboardType: keyboardType)
+            return name.isEmpty ? nil : "\(place)\t\(name)"
+        }.joined(separator: "\n")
+    }
+
+    /// The same for the keyboard in use.
+    static func table() -> String {
+        guard let layout = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return "" }
+        return table(layout: layout, keyboardType: UInt32(LMGetKbdType()))
+    }
+
     /// One of the keyboard layouts that come with macOS, by its name there, whether it's in use or not.
     static func layout(_ id: String) -> TISInputSource? {
         let wanted = [kTISPropertyInputSourceID: id] as CFDictionary

@@ -255,7 +255,10 @@ struct ExportPanelView: View {
                         }
                         .labelsHidden()
                         .focused($focus, equals: .quality)
-                        .help("Higher keeps more detail in a bigger file. [ and ] step it.")
+                        .help(
+                            model.stepKeys.isEmpty
+                                ? "Higher keeps more detail in a bigger file."
+                                : "Higher keeps more detail in a bigger file. \(model.stepKeys) step it.")
                         Text("\(p.quality)")
                             .font(.callout.monospacedDigit())
                             .frame(width: 28, alignment: .trailing)

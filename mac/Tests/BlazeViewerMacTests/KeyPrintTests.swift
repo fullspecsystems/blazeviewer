@@ -15,6 +15,76 @@ final class KeyPrintTests: XCTestCase {
         return KeyPrint.printed(keyCode: UInt16(keyCode), command: command, layout: layout, keyboardType: ansi)
     }
 
+    /// What a key is called for people on a layout (task #353), by its place.
+    private func shown(_ id: String, _ keyCode: Int) throws -> String {
+        let layout = try XCTUnwrap(KeyPrint.layout("com.apple.keylayout." + id), "macOS has no \(id) layout")
+        return KeyPrint.shown(keyCode: UInt16(keyCode), layout: layout, keyboardType: ansi)
+    }
+
+    /// The names follow 37 keys: the letters and the punctuation.
+    func testTheNamedKeysAreTheLettersAndThePunctuation() {
+        XCTAssertEqual(KeyPrint.named.count, 37)
+        XCTAssertTrue(KeyPrint.named.contains(UInt16(kVK_ANSI_Z)))
+        XCTAssertTrue(KeyPrint.named.contains(UInt16(kVK_ANSI_LeftBracket)))
+        XCTAssertTrue(KeyPrint.named.contains(UInt16(kVK_ANSI_Grave)))
+        XCTAssertFalse(KeyPrint.named.contains(UInt16(kVK_ANSI_6)))
+        XCTAssertFalse(KeyPrint.named.contains(UInt16(kVK_Space)))
+    }
+
+    /// On a US keyboard every key is called what it was called before.
+    func testOnAUSKeyboardTheNamesAreTheUSNames() throws {
+        let layout = try XCTUnwrap(KeyPrint.layout("com.apple.keylayout.US"))
+        let lines = KeyPrint.table(layout: layout, keyboardType: ansi).split(separator: "\n")
+        XCTAssertEqual(lines.count, 37)
+        for line in lines {
+            let parts = line.split(separator: "\t").map(String.init)
+            let us = [
+                "Equal": "=", "Minus": "-", "Comma": ",", "Period": ".", "Slash": "/", "Backslash": "\\",
+                "Semicolon": ";", "Quote": "'",
+            ]
+            XCTAssertEqual(parts[1], us[parts[0]] ?? parts[0], String(line))
+        }
+    }
+
+    /// The French keyboard: the key that's called Z prints W, and the two that are called [ and ] print ^ and $.
+    func testOnAppleFrenchAKeyIsCalledWhatItPrints() throws {
+        XCTAssertEqual(try shown("French", kVK_ANSI_Z), "W")
+        XCTAssertEqual(try shown("French", kVK_ANSI_W), "Z")
+        XCTAssertEqual(try shown("French", kVK_ANSI_A), "Q")
+        XCTAssertEqual(try shown("French", kVK_ANSI_Q), "A")
+        XCTAssertEqual(try shown("French", kVK_ANSI_X), "X")
+        XCTAssertEqual(try shown("French", kVK_ANSI_M), ",")
+        XCTAssertEqual(try shown("French", kVK_ANSI_Semicolon), "M")
+        XCTAssertEqual(try shown("French", kVK_ANSI_LeftBracket), "^", "the key that starts a circumflex")
+        XCTAssertEqual(try shown("French", kVK_ANSI_RightBracket), "$")
+        XCTAssertEqual(try shown("French", kVK_ANSI_Comma), ";")
+        XCTAssertEqual(try shown("French", kVK_ANSI_Equal), "-")
+    }
+
+    func testOnGermanTheUmlautsAreCapitals() throws {
+        XCTAssertEqual(try shown("German", kVK_ANSI_Z), "Y")
+        XCTAssertEqual(try shown("German", kVK_ANSI_Y), "Z")
+        XCTAssertEqual(try shown("German", kVK_ANSI_Semicolon), "Ö")
+        XCTAssertEqual(try shown("German", kVK_ANSI_Quote), "Ä")
+        XCTAssertEqual(try shown("German", kVK_ANSI_LeftBracket), "Ü")
+        XCTAssertEqual(try shown("German", kVK_ANSI_Minus), "ß", "which has no capital of one letter")
+        XCTAssertEqual(try shown("German", kVK_ANSI_RightBracket), "+")
+    }
+
+    /// Dvorak prints other letters, and that's what the key is called. Also with QWERTY for ⌘: these are the keys
+    /// without ⌘.
+    func testOnDvorakAKeyIsCalledWhatItTypes() throws {
+        XCTAssertEqual(try shown("Dvorak", kVK_ANSI_Z), ";")
+        XCTAssertEqual(try shown("Dvorak", kVK_ANSI_X), "Q")
+        XCTAssertEqual(try shown("DVORAK-QWERTYCMD", kVK_ANSI_X), "Q")
+    }
+
+    /// A Russian keyboard has both letters on its keys. macOS shows the Latin one in its menus, and so does Blaze.
+    func testOnRussianAKeyIsCalledByItsLatinLetter() throws {
+        XCTAssertEqual(try shown("Russian", kVK_ANSI_Z), "Z")
+        XCTAssertEqual(try shown("Russian", kVK_ANSI_A), "A")
+    }
+
     func testOnAUSKeyboardAKeyPrintsWhatItsPlaceIsCalled() throws {
         XCTAssertEqual(try print("US", kVK_ANSI_A), "a")
         XCTAssertEqual(try print("US", kVK_ANSI_Q, command: true), "q")

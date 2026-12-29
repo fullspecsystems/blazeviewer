@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import AVFoundation
 import Observation
 import BlazeMacFfi
@@ -1044,8 +1045,55 @@ final class CoreModel {
     /// during launch, so ours must land after it to win.
     @ObservationIgnored private var menuBar: MenuBar?
 
+    /// What the keys print on the keyboard in use, as the core was last told (`KeyPrint.table`). A view that keeps
+    /// key names of its own, as Settings > Shortcuts does, reads them anew when this changes.
+    private(set) var printedKeys = ""
+    @ObservationIgnored private var keyboardLayoutObserver: NSObjectProtocol?
+
+    /// Tell the core what the keys print (task #353): a key without ⌘ or ⌃ goes by its place, and is called by
+    /// what's on it there. On a French keyboard that's W for the key that US calls Z. Then everything that shows a
+    /// key's name and isn't the core's own is spelled anew: the menus' hints and the toolbar's tips. Nothing here
+    /// keeps a finished name.
+    func tellWhatKeysPrint() {
+        let table = KeyPrint.table()
+        guard table != printedKeys else { return }
+        printedKeys = table
+        core.set_printed_keys(table)
+        menuBar?.refreshShortcutBadges()
+        syncToolbar()
+        drainEffects()
+    }
+
+    /// The names follow the keyboard layout when somebody changes it, also while another app is in front.
+    private func watchKeyboardLayout() {
+        guard keyboardLayoutObserver == nil else { return }
+        let changed = Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)
+        keyboardLayoutObserver = DistributedNotificationCenter.default().addObserver(
+            forName: changed, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tellWhatKeysPrint() }
+        }
+    }
+
+    /// The slideshow button's tip, with the two keys that change the interval as they're called on this keyboard and
+    /// in this keymap.
+    var slideshowTip: String {
+        let keys = stepKeys
+        return keys.isEmpty ? "Start / stop slideshow" : "Start / stop slideshow (adjust with \(keys))"
+    }
+
+    /// "[ and ]", or whatever those two keys are called and bound to. Nothing if one of them has no key.
+    var stepKeys: String {
+        let faster = core.action_shortcut("slideshow_faster").toString()
+        let slower = core.action_shortcut("slideshow_slower").toString()
+        return faster.isEmpty || slower.isEmpty ? "" : "\(faster) and \(slower)"
+    }
+
     func installMenuBarIfNeeded() {
         guard menuBar == nil else { return }
+        // Before the menus are made, so that their hints are right the first time.
+        tellWhatKeysPrint()
+        watchKeyboardLayout()
         menuBar = MenuBar(model: self)
         menuBar?.sync(core.menu_state())
         nameFullScreenItem()

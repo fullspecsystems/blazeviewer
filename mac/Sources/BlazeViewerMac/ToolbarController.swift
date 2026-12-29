@@ -145,6 +145,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             case .slideshow:
                 (item.view as? SlideshowButton)?.sync(
                     running: s.slideshow, title: "  \(slideshowInterval)", fill: slideFill)
+                // The two keys in it are called by what they print, and somebody may have given them others.
+                if let tip = model?.slideshowTip, item.toolTip != tip { item.toolTip = tip }
             case .saveRotation:
                 item.isEnabled = s.save_rotation_enabled
             case .compare:
@@ -512,7 +514,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         item.view = b
         item.label = "Slideshow"
         item.paletteLabel = "Slideshow"
-        item.toolTip = "Start / stop slideshow (adjust with [ and ])"
+        item.toolTip = model?.slideshowTip ?? "Start / stop slideshow"
         return item
     }
 

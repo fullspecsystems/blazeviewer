@@ -876,6 +876,8 @@ struct ShortcutsPane: View {
             groups = model.keymapGroups()
             reload()
         }
+        // The keyboard layout was changed: the keys are called by what they print on the new one.
+        .onChange(of: model.printedKeys) { reload() }
         .onDisappear { disarm() }
     }
 
