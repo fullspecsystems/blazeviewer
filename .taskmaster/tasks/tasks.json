@@ -2428,6 +2428,16 @@
         "details": "See .taskmaster/docs/viewer-workflows.md, trial A. The production change needs #351. The independent Mac lab trial can start now. Compare dragging a header with a grip, resizing from every edge and corner, snapping to an inset, drop previews and explicit menu commands to separate, join and reset. Evaluate a drop outside the window independently. No decision yet on the secondary window name, general docking or saved layouts. Secondary window and optional Overview (#260) trials are separate.",
         "testStrategy": "With no instructions, ask someone to keep Details and Transcript in view, move them away from a face and restore the original layout. Check click versus drag, cancelled capture, keyboard and accessibility alternatives, full screen, monitor removal, scaling and input reaching only the intended target. Repeat the performance and privacy gates from #351. Prove the old arrangement remains available.",
         "subtasks": []
+      },
+      {
+        "id": 359,
+        "title": "Windows, dark: a light line under the menu bar comes back",
+        "description": "In dark mode at 175%, the light line under the menu bar is there again after a minimize and restore, and right after the first placement, until the window moves. With a window wider than the display, 17 px of it stay at the left end. Dowd saw it while taking pictures. Ember's guess: a restore or the first placement reaches that row without a WM_NCPAINT or WM_NCACTIVATE, or the menu library paints after Blaze, and the fill begins at the client area's left edge, so it misses the frame part.",
+        "details": "",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
