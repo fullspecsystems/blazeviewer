@@ -1526,6 +1526,83 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(inViewer(), ["Black beach.jpg"], "the photo stays")
     }
 
+    /// A box in the list, drawn from below the rows: the rows it touches are selected, with what was selected before when
+    /// Command is held, and fewer again when the box gets smaller. A click on the empty place selects nothing.
+    func testABoxInTheList() throws {
+        open("Iceland")
+        let (list, table, _) = try aList()
+        let box = try XCTUnwrap((table as? BrowseNSTable)?.box)
+        let rows = { (first: Int, last: Int) in table.rect(ofRow: first).union(table.rect(ofRow: last)).insetBy(dx: 30, dy: 3) }
+        let below = NSPoint(x: 50, y: table.rect(ofRow: 5).maxY + 20)
+        XCTAssertTrue(box.isEmpty(below))
+        XCTAssertFalse(box.isEmpty(NSPoint(x: 50, y: table.rect(ofRow: 2).midY)), "a press on a row is a click or a drag")
+        XCTAssertEqual(box.touches(rows(2, 4)), IndexSet(2...4))
+        XCTAssertEqual(box.touches(NSRect(x: 10, y: below.y, width: 100, height: 30)), [])
+
+        list.click(row: 1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        box.began()
+        box.picked(box.touches(rows(4, 5)), false)
+        XCTAssertEqual(browse.selectedRows, [4, 5])
+        XCTAssertEqual(table.selectedRowIndexes, [4, 5])
+        box.picked(box.touches(rows(3, 5)), false)
+        XCTAssertEqual(browse.selectedRows, IndexSet(3...5))
+
+        // With Command, on top of what there was.
+        list.click(row: 1)
+        box.began()
+        box.picked(box.touches(rows(3, 5)), true)
+        XCTAssertEqual(browse.selectedRows, [1, 3, 4, 5])
+        box.picked(box.touches(rows(5, 5)), true)
+        XCTAssertEqual(browse.selectedRows, [1, 5], "the box got smaller")
+        XCTAssertEqual(table.selectedRowIndexes, [1, 5])
+        settle()
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"], "a box doesn't change the photo")
+
+        box.clicked()
+        XCTAssertEqual(browse.selectedRows, [])
+        XCTAssertEqual(table.selectedRowIndexes, [])
+    }
+
+    /// A box in the grid: the tiles it touches, across lines, and none for one that lies between two tiles.
+    func testABoxInTheGrid() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? BrowseNSTable)
+        grid.show(browse.state, width: 400)
+        draw(table, scroll)
+        let l = lines(400, browse.state.size, scroll)
+        XCTAssertEqual(l.columns, 3)
+        /// Where this item's tile is in the table.
+        func tile(_ item: Int) -> NSRect {
+            NSRect(x: l.x(item % 3), y: table.rect(ofRow: item / 3).minY, width: l.tile.width, height: l.tile.height)
+        }
+        XCTAssertEqual(grid.touched(by: tile(1).insetBy(dx: 20, dy: 20)), [1])
+        XCTAssertEqual(grid.touched(by: tile(1).union(tile(2)).insetBy(dx: 20, dy: 20)), [1, 2])
+        XCTAssertEqual(grid.touched(by: tile(0).union(tile(4)).insetBy(dx: 20, dy: 20)), [0, 1, 3, 4], "two lines")
+        let between = NSRect(x: tile(0).maxX + 1, y: tile(0).minY + 10, width: max(1, tile(1).minX - tile(0).maxX - 2), height: 20)
+        XCTAssertEqual(grid.touched(by: between), [], "between two tiles")
+        XCTAssertEqual(grid.touched(by: tile(5).insetBy(dx: 20, dy: 20).offsetBy(dx: 0, dy: 400)), [], "below the last line")
+
+        let box = try XCTUnwrap(table.box)
+        XCTAssertTrue(box.isEmpty(NSPoint(x: between.midX, y: between.midY)))
+        box.began()
+        box.picked(box.touches(tile(1).union(tile(5)).insetBy(dx: 20, dy: 20)), false)
+        XCTAssertEqual(browse.selectedRows, [1, 2, 4, 5])
+        grid.show(browse.state, width: 400)
+        draw(table, scroll)
+        let first = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertEqual(first.subviews.map { $0.isAccessibilitySelected() }, [false, true, true])
+        box.clicked()
+        XCTAssertEqual(browse.selectedRows, [])
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")

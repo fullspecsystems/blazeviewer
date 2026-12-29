@@ -8,6 +8,21 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// A box drawn from an empty place selects what it touches, as in Finder (task #361). AppKit's table has none of its own,
+/// so the list and the grid each say what a box means for them.
+struct BrowseBox {
+    /// Whether there's nothing at this point of the table, so that a press there can begin a box.
+    var isEmpty: (NSPoint) -> Bool
+    /// Which items a box in the table's coordinates touches.
+    var touches: (NSRect) -> IndexSet
+    /// The mouse went down on an empty place and has moved.
+    var began: () -> Void
+    /// The items in the box are others now. `keep`: Command or Shift is held, and what was selected before stays with them.
+    var picked: (IndexSet, Bool) -> Void
+    /// It came up where it went down: a click on an empty place.
+    var clicked: () -> Void
+}
+
 /// A table that leaves the keyboard alone and shows its row as strongly as if it had it, when the keys are Browse's.
 final class BrowseNSTable: NSTableView {
     var strong = false {
@@ -15,6 +30,60 @@ final class BrowseNSTable: NSTableView {
     }
     override var acceptsFirstResponder: Bool { false }
     override var needsPanelToBecomeKey: Bool { false }
+
+    var box: BrowseBox?
+    /// The box somebody is drawing, as one view over the rows.
+    private let lasso: NSView = {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.borderWidth = 1
+        view.layer?.zPosition = 2
+        return view
+    }()
+
+    /// A press on an empty place begins a box. Anywhere else it's the table's own: a click, or a drag of files.
+    override func mouseDown(with event: NSEvent) {
+        let from = convert(event.locationInWindow, from: nil)
+        guard let box, event.clickCount == 1, box.isEmpty(from) else { return super.mouseDown(with: event) }
+        let keep = !event.modifierFlags.intersection([.command, .shift]).isEmpty
+        var (began, last, moved): (Bool, IndexSet?, NSEvent) = (false, nil, event)
+        let mask: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp, .periodic]
+        window?.trackEvents(matching: mask, timeout: NSEvent.foreverDuration, mode: .eventTracking) { [self] next, stop in
+            guard let next else { return }
+            if next.type == .leftMouseUp { return stop.pointee = true }
+            // With the pointer held beyond the edge the list goes on scrolling, which only time tells.
+            if next.type == .leftMouseDragged { moved = next }
+            let to = convert(moved.locationInWindow, from: nil)
+            if !began {
+                guard hypot(to.x - from.x, to.y - from.y) > 3 else { return }
+                began = true
+                box.began()
+                effectiveAppearance.performAsCurrentDrawingAppearance {
+                    lasso.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
+                    lasso.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.35).cgColor
+                }
+                addSubview(lasso)
+                NSEvent.startPeriodicEvents(afterDelay: 0.2, withPeriod: 0.05)
+            }
+            autoscroll(with: moved)
+            let now = convert(moved.locationInWindow, from: nil)
+            let drawn = NSRect(
+                x: min(from.x, now.x), y: min(from.y, now.y), width: abs(now.x - from.x), height: abs(now.y - from.y)
+            ).intersection(bounds)
+            lasso.frame = drawn
+            let touched = box.touches(drawn)
+            if touched != last {
+                last = touched
+                box.picked(touched, keep)
+            }
+        }
+        if began {
+            NSEvent.stopPeriodicEvents()
+            lasso.removeFromSuperview()
+        } else {
+            box.clicked()
+        }
+    }
 }
 
 /// The sign of the photo that's in the viewer: a thin outline in the accent colour, over a row of the list or around a
@@ -498,6 +567,20 @@ struct BrowseList: NSViewRepresentable {
             table.target = self
             table.action = #selector(clicked)
             table.doubleAction = #selector(doubleClicked)
+            // A box from below the rows. On a row a press is a click or a drag of files, as in Finder.
+            table.box = BrowseBox(
+                isEmpty: { [unowned table] in table.row(at: $0) < 0 },
+                touches: { [unowned table] box in
+                    let rows = table.rows(in: box)
+                    return rows.length > 0 ? IndexSet(integersIn: rows.location..<rows.location + rows.length) : []
+                },
+                began: { [weak self] in self?.model.beginBox() },
+                picked: { [weak self] rows, keep in
+                    guard let self, let now = shown else { return }
+                    model.pickRows(now.version, rows, keep: keep)
+                    showSelection()
+                },
+                clicked: { [weak self] in self?.click(row: -1) })
             table.setDraggingSourceOperationMask(.copy, forLocal: true)
             table.setDraggingSourceOperationMask(.copy, forLocal: false)
             table.setAccessibilityLabel("Files and folders")

@@ -309,6 +309,19 @@ struct BrowseGrid: NSViewRepresentable {
             table.focusRingType = .none
             table.dataSource = self
             table.delegate = self
+            // A tile takes its own press, so whatever reaches the table is on an empty place: between the tiles or below them.
+            table.box = BrowseBox(
+                isEmpty: { _ in true },
+                touches: { [weak self] in self?.touched(by: $0) ?? [] },
+                began: { [weak self] in self?.model.beginBox() },
+                picked: { [weak self] rows, keep in
+                    guard let self, let now = shown else { return }
+                    model.pickRows(now.version, rows, keep: keep)
+                },
+                clicked: { [weak self] in
+                    self?.model.takeKeys()
+                    self?.model.pickNone()
+                })
             table.setAccessibilityLabel("Files and folders")
             scroll.documentView = table
             scroll.hasVerticalScroller = true
@@ -376,6 +389,24 @@ struct BrowseGrid: NSViewRepresentable {
             guard last >= first, seen == nil || seen! != (now.version, first, last, pixels) else { return }
             seen = (now.version, first, last, pixels)
             model.inView(first, last, pixels: pixels)
+        }
+
+        /// The items whose tiles a box in the table's coordinates touches: the picture and the name, not the room around them.
+        func touched(by box: NSRect) -> IndexSet {
+            guard let now = shown else { return [] }
+            var items = IndexSet()
+            let found = table.rows(in: box)
+            guard found.length > 0 else { return items }
+            for line in found.location..<found.location + found.length {
+                let top = table.rect(ofRow: line).minY
+                for i in 0..<columns where line * columns + i < now.rows {
+                    let tile = NSRect(x: lines.x(i), y: top, width: lines.tile.width, height: lines.tile.height)
+                    if tile.insetBy(dx: BrowseTile.inset, dy: BrowseTile.inset).intersects(box) {
+                        items.insert(line * columns + i)
+                    }
+                }
+            }
+            return items
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { ((shown?.rows ?? 0) + columns - 1) / columns }
