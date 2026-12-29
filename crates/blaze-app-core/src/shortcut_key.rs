@@ -136,9 +136,11 @@ pub struct Printed {
 /// The names people see for the keys of the keyboard in use, for
 /// [`set_printed_keys`](crate::keymap::set_printed_keys), from what every key prints.
 ///
-/// A key that's reached by what it prints is called that already: on a French keyboard the key that prints M
-/// is "M". Only a key that still goes by its position (rule 4) needs the name that's on it there, and only if
-/// no other key prints its sign: `^` for the key a US keyboard calls `[`.
+/// A key that's reached by its own letter or sign is called that already: on a French keyboard the key that
+/// prints M is "M". Another name is needed in two cases, and only when no key prints the sign itself:
+/// - the key is reached by another sign that counts as it: `+` for `=` on a German keyboard, which has no key
+///   that prints `=`
+/// - the key still goes by its position (rule 4): `^` for the key a US keyboard calls `[`, on a French one
 pub fn names(keys: &[Printed]) -> Vec<(BlazeKey, String)> {
     // Rules 2 and 3. Not for the digit row: its 4 prints an apostrophe on a French keyboard and stays the 4.
     let print = |key: &Printed| {
@@ -146,15 +148,29 @@ pub fn names(keys: &[Printed]) -> Vec<(BlazeKey, String)> {
         let printed = key.prints.filter(|_| follows);
         printed.and_then(|c| by_print(c.to_ascii_lowercase()))
     };
-    let by_its_print = |key: BlazeKey| keys.iter().any(|k| print(k) == Some(key));
-    let by_its_place = |key: &&Printed| {
-        may_follow_its_print(key.place)
-            && shortcut_key(key.place, key.prints, false) == key.place
-            && !by_its_print(key.place)
-            && !key.shown.is_empty()
+    // `+` is the one sign that counts as another's key.
+    let stands_in = |key: &Printed| key.prints == Some('+');
+    let named = |key: BlazeKey| -> Option<(BlazeKey, String)> {
+        let by_print: Vec<_> = keys.iter().filter(|k| print(k) == Some(key)).collect();
+        if by_print.iter().any(|k| !stands_in(k)) {
+            return None;
+        }
+        let at_its_place = || {
+            let here =
+                |k: &&Printed| k.place == key && shortcut_key(k.place, k.prints, false) == key;
+            keys.iter().find(here)
+        };
+        let shown = by_print.first().copied().or_else(at_its_place)?;
+        (!shown.shown.is_empty()).then(|| (key, shown.shown.clone()))
     };
-    let named = |key: &Printed| (key.place, key.shown.clone());
-    keys.iter().filter(by_its_place).map(named).collect()
+    let mut places: Vec<_> = keys.iter().map(|k| k.place).collect();
+    places.dedup();
+    let nameable = |key: &BlazeKey| may_follow_its_print(*key);
+    places
+        .into_iter()
+        .filter(nameable)
+        .filter_map(named)
+        .collect()
 }
 
 /// The name each held key was pressed with, so its release and its repeats carry the same one.
@@ -541,9 +557,10 @@ mod tests {
         // French: the pair right of P, the colon's key, and those that print an accent, an accented letter or "<".
         let french = named(APPLE_FRENCH, &[(BracketLeft, "^"), (Backslash, "`")]);
         assert_eq!(french, "' Ù, . :, [ ^, \\ `, ] $, ` <");
-        // German: the umlauts and their neighbors. Not "-" and "=": the keys that print - and + are those.
+        // German: the umlauts and their neighbors, and "+" for Zoom In's key, because no key prints "=" there.
+        // Not "-": a key prints that.
         let german = named(GERMAN, &[(Backquote, "^"), (Equal, "\u{b4}")]);
-        assert_eq!(german, "' Ä, ; Ö, [ Ü, \\ #, ` ^");
+        assert_eq!(german, "' Ä, ; Ö, = +, [ Ü, \\ #, ` ^");
     }
 
     /// What it costs: a key that the keyboard doesn't print, and whose place prints another key's sign, has no key

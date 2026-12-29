@@ -42,7 +42,9 @@ keyboard layout in between. Otherwise a key held to blaze would never be let go.
 A key that's reached by what it prints is called that already, which is its US name. Only a key that still goes by
 its place needs the name that's on it there, and only if no other key prints its sign. `shortcut_key::names` works
 that out from what the whole keyboard prints, and a chord spells its key with it (`KeyChord::word_label`,
-`mac_symbol`). So Slideshow Faster reads `^` on a French keyboard and `Ü` on a German one.
+`mac_symbol`). So Slideshow Faster reads `^` on a French keyboard and `Ü` on a German one. A key that's reached by
+a sign that only counts as its own is called by that sign: Zoom In reads `+` on a German keyboard, which has no
+key that prints `=`.
 
 - The keymap file keeps the US names, so it can go from one computer to another.
 - A chord with Ctrl or Command keeps the US name: a keyboard may print something else with them.
@@ -101,8 +103,10 @@ An empty list, or no call at all, means the names of a US keyboard.
   key recorded in Settings > Shortcuts is saved and shown as the letter on it, and works. Menu hints, tooltips,
   Help and Settings follow a change of the layout while Blaze runs, also with Settings open. A tap on a zoom key
   moves the picture very little: hold it, or compare with View > Zoom In, before reading it as nothing.
-- **Not seen in the app yet:** `<` and `>` giving way to named keys on a French keyboard. That change came after
-  the last build and has a core test.
+- **Also seen there:** Play Slower and Faster read `<` and `>` on a US and a Dvorak layout, `⇧ ,` and `⇧ :` on a
+  French one, `⇧ ,` and `⇧ .` on a German one.
+- **Not seen in the app yet:** `+` for Zoom In on a German keyboard. That came after the last build and has a core
+  test.
 - **Still owed on Windows and Linux:** the three steps under "What a shell does". Presses need no change there:
   winit already passes `key_without_modifiers` for every press, so with this core they go by print at once. Worth
   a look: a Russian or Greek layout gives no Latin letter, so those keys keep their place by rule 4, which on
