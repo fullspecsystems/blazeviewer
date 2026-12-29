@@ -39,7 +39,9 @@ mod printed {
         NAMES.with(|n| *n.borrow_mut() = names);
     }
 
-    /// No key has another name: the keyboard prints what a US one does, as far as anybody has said.
+    /// No key has another name: the keyboard prints what a US one does, as far as anybody has said. Only the Mac's
+    /// symbols ask it, so elsewhere it would be dead code, which `-D warnings` refuses.
+    #[cfg(target_os = "macos")]
     pub(super) fn none() -> bool {
         #[cfg(not(test))]
         {
