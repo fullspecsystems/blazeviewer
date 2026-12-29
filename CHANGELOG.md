@@ -30,6 +30,7 @@ with any pre-release suffix carried only by the tag.
 - Mac: Show in Finder in the toolbar is greyed out when there's nothing to show, and a button you add with Customize Toolbar shows the current state right away.
 - Mac: With a Japanese, Chinese or Korean input method, Return, Esc and the arrow keys stay with the word you're composing in the transcript's search field.
 - `--start-at`, `--shuffle` and `--reverse` only apply to what opens first, not to files you open later.
+- Clicking a thumbnail right after deleting a photo opens the photo you clicked, not the one after it.
 - Mac: Leaving Quick Full Screen is about four times faster, and the window no longer slides on the way. A playing video keeps running more smoothly through it.
 - Mac: Settings opens over the photo when Blaze is in the Mac's own full screen. It opened on the desktop, and the Mac switched there.
 - Mac: Browsing a network share no longer waits for the icon in the title bar. For a file there, the icon now appears when the pointer is over the title. A share that was slow or had stopped answering could hold the window.

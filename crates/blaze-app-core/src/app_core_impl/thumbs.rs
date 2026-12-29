@@ -101,10 +101,18 @@ impl AppCore {
     /// it in place. No flash of black, no wait, and the ring is never evicted
     /// out-of-policy (the target legitimately owns a slot now).
     pub fn thumb_jump(&mut self, item: usize) {
+        // A photo that was deleted a moment ago leaves the deck first, and the ones after it move up. The one that was
+        // clicked is still the one that's meant.
+        let meant =
+            (self.pending_delete.is_some() && item < self.source.len()).then(|| self.item_id(item));
         self.flush_pending_delete();
-        if item >= self.source.len() {
+        let item = match meant {
+            Some(id) => (0..self.source.len()).find(|&i| self.item_id(i) == id),
+            None => Some(item).filter(|&i| i < self.source.len()),
+        };
+        let Some(item) = item else {
             return;
-        }
+        };
         let plays_on = self.folder_plays();
         let moves = self.displayed_item != Some(item);
         if moves {
@@ -203,6 +211,24 @@ mod tests {
     use crate::app_core_impl::test_support::{
         five_photos, photos_named, poster_payload, test_core,
     };
+
+    /// A thumbnail clicked in the moment after a delete, while the deleted photo is still shown on its way out: the
+    /// photo that was clicked comes up, and not the one after it.
+    #[test]
+    fn a_click_right_after_a_delete_goes_to_the_photo_that_was_clicked() {
+        for (clicked, comes) in [(3, "d.jpg"), (0, "a.jpg"), (1, "c.jpg")] {
+            let mut core = test_core();
+            core.persist_prefs = false;
+            core.rebuild_playlist(five_photos(), PathBuf::from("photos"), None, false, 1);
+            core.target_item = core.displayed_item;
+            core.pending_delete = Some((core.now + Duration::from_secs(1), 1));
+            core.thumb_jump(clicked);
+            let at = core.playlist.current().unwrap();
+            // The deleted one itself is gone: the next one is shown, as without the click.
+            assert_eq!(core.source.name(at), comes, "clicked {clicked}");
+            assert_eq!(core.source.len(), 4);
+        }
+    }
 
     /// A poster walk cuts its thumb whether or not the strip was ever opened, and
     /// that tile must be KEPT. Discarding it was the "open the thumbnail panel late
