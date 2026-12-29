@@ -14,6 +14,10 @@ final class LibrarySoundTests: XCTestCase {
         data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
     }
 
+    /// A millisecond. Apple's reader brings a sample less now and then when it changes the rate (7,999 for 8,000, once in
+    /// ten on a busy Mac). The transcript only takes a piece for the end when a tenth of a second is missing.
+    private let hair = 16.0
+
     private func loudness(_ sound: ArraySlice<Float>) -> Float {
         (sound.reduce(0) { $0 + $1 * $1 } / Float(max(sound.count, 1))).squareRoot()
     }
@@ -24,7 +28,7 @@ final class LibrarySoundTests: XCTestCase {
         let all = samples(try sound.read(from: 0, length: sound.seconds))
         XCTAssertEqual(Double(all.count), sound.seconds * 16_000, accuracy: 1_600)
         XCTAssertGreaterThan(loudness(all[4_000..<12_000]), 0.01)
-        XCTAssertEqual(samples(try sound.read(from: 0.5, length: 0.4)).count, 6_400)
+        XCTAssertEqual(Double(samples(try sound.read(from: 0.5, length: 0.4)).count), 6_400, accuracy: hair)
         XCTAssertTrue(try sound.read(from: sound.seconds + 1, length: 5).isEmpty)
         let end = samples(try sound.read(from: sound.seconds - 0.25, length: 5))
         XCTAssertLessThanOrEqual(end.count, 4_800)
@@ -78,7 +82,7 @@ final class LibrarySoundTests: XCTestCase {
         let work = sound.read(from: 0.25, length: 0.5)
         XCTAssertTrue(work.wait(10))
         let piece = samples(try XCTUnwrap(try work.result() as? Data))
-        XCTAssertEqual(piece.count, 8_000)
+        XCTAssertEqual(Double(piece.count), 8_000, accuracy: hair)
         XCTAssertGreaterThan(loudness(piece[1_000..<7_000]), 0.01)
         XCTAssertGreaterThan(work.signs, 0)
     }
