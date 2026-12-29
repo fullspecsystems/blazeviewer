@@ -402,19 +402,18 @@ final class BrowseMenu: NSObject {
         if r.isFolder { add("View Folder") { now().map(model.viewFolder) } }
         guard let url = model.url(at, isFolder: r.isFolder) else { return }
         menu.addItem(.separator())
-        // The field opens on the name, as in Finder (the owner, 2026-12-29). One name at a time: on one of several
-        // selected rows it's gray, as it is in Finder, where it renamed only the row that was clicked ("it just renames
-        // the first thing selected"). A row outside the selection still means that row alone.
+        // As in Finder, and as Command-Delete: one of several selected rows means all of them, and any other row means that row alone. The
+        // number is the core's: a folder and what's selected inside it are one.
         let several = r.selected && model.state.selected > 1
-        if several {
-            menu.addItem(NSMenuItem(title: "Rename", action: nil, keyEquivalent: ""))
+        let count = several ? model.pickedCount : 1
+        // For one the field opens on its name, as in Finder, and Advanced Rename has the dialog with patterns and metadata. For several there's
+        // only the dialog (the owner, 2026-12-29).
+        if count > 1 {
+            add("Rename \(count) \(model.onlyFilesPicked ? "Files" : "Items")…") { model.renameMany(path: url.path, near: at.row) }
         } else {
             add("Rename") { model.name(path: url.path, near: at.row) }
+            add("Advanced Rename…") { model.renameMany(path: url.path, near: at.row) }
         }
-        // As in Finder, and as Command-Delete: one of several selected rows means all of them, and the core asks first
-        // and says how many. Any other row means that row alone. The number is the core's, the one in its question:
-        // a folder and what's selected inside it are one.
-        let count = several ? model.trashCount : 1
         menu.addItem(.separator())
         add(count > 1 ? "Move \(count) Items to Trash" : "Move to Trash") {
             model.trash(path: url.path, near: at.row)

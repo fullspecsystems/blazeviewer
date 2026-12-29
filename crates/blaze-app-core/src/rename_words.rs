@@ -146,13 +146,13 @@ pub fn presets(kinds: Kinds) -> Vec<(&'static str, &'static str)> {
     let pictures = [
         (
             "Year / Month / Date Time",
-            "%year%/%month% %month name%/%date%[ %time%]",
+            "%year%/%month% %month name%/%date% [%time%]",
         ),
         (
             "Country / City / Date Time",
-            "[%country%/][%city%/]%date%[ %time%]",
+            "[%country%/][%city%/]%date% [%time%]",
         ),
-        ("Date Time", "%date%[ %time%]"),
+        ("Date Time", "%date% [%time%]"),
         (
             "Camera / Date Counter",
             "[%camera%/]%date% $num(%counter%,3)",
@@ -354,6 +354,9 @@ mod tests {
             pictures: true,
         };
         for (_, pattern) in presets(all).into_iter().chain(presets(Kinds::default())) {
+            // As capsules, each of them is one that people can read.
+            let raw = |p: &blaze_pattern::Piece| matches!(p, blaze_pattern::Piece::Raw(_));
+            assert!(!blaze_pattern::pieces(pattern).iter().any(raw), "{pattern}");
             let pattern = blaze_pattern::parse(pattern).unwrap();
             assert!(
                 pattern.fields().iter().all(|id| known.contains(id)),

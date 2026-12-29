@@ -1,0 +1,272 @@
+import AppKit
+import BlazeMacFfi
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+import XCTest
+
+@testable import BlazeViewerMac
+
+/// Renaming many files at once (task #369): the sheet over a real core and made-up photos in a folder of their own.
+@MainActor
+final class RenameTests: XCTestCase {
+    private var root = URL(fileURLWithPath: "/")
+    private var core: AppCoreHandle!
+    private var browse: BrowseModel!
+    private var rename: RenameModel!
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "rename-\(UUID().uuidString)/Camera Dump").resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try photo("IMG_4021.jpg", "2026:06:14 09:12:05", (64.1466, -21.9426))
+        try photo("IMG_4022.jpg", "2026:06:14 09:12:05", (64.1466, -21.9426))
+        try photo("IMG_4040.jpg", "2026:06:14 18:40:11", (64.1466, -21.9426))
+        try photo("IMG_4102.jpg", "2026:07:02 11:02:33", (38.7223, -9.1393))
+        try photo("scan003.jpg", nil, nil)
+        try photo("שיר ישן.jpg", "2026:07:05 20:01:00", nil)
+        core = AppCoreHandle(800, 600, 2)
+        browse = BrowseModel(core: core, on: true) { [weak self] in self?.pump() }
+        rename = RenameModel(core: core) { [weak self] in self?.pump() }
+    }
+
+    override func tearDown() async throws {
+        rename = nil
+        browse = nil
+        core = nil
+        try? FileManager.default.removeItem(at: root.deletingLastPathComponent())
+    }
+
+    private func photo(_ name: String, _ date: String?, _ place: (Double, Double)?) throws {
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let to = root.appending(path: name) as CFURL
+        let file = try XCTUnwrap(CGImageDestinationCreateWithURL(to, UTType.jpeg.identifier as CFString, 1, nil))
+        var about: [CFString: Any] = [:]
+        if let date {
+            about[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifDateTimeOriginal: date]
+            about[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFModel: "Made-up Phone"]
+        }
+        if let (lat, lon) = place {
+            about[kCGImagePropertyGPSDictionary] = [
+                kCGImagePropertyGPSLatitude: abs(lat), kCGImagePropertyGPSLatitudeRef: lat < 0 ? "S" : "N",
+                kCGImagePropertyGPSLongitude: abs(lon), kCGImagePropertyGPSLongitudeRef: lon < 0 ? "W" : "E",
+            ]
+        }
+        CGImageDestinationAddImage(file, try XCTUnwrap(context.makeImage()), about as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(file))
+    }
+
+    /// The kinds of dialog that the core has asked for.
+    private var dialogs: [String] = []
+    private var closed = 0
+
+    private func pump() {
+        core.tick()
+        while let effect = core.next_effect() {
+            switch effect {
+            case .ShowDialog(let kind): dialogs.append(kind.toString())
+            case .CloseDialog: closed += 1
+            case .PanelsChanged:
+                browse.refresh()
+                rename.refresh()
+            default: break
+            }
+        }
+    }
+
+    private func until(_ what: String, _ done: () -> Bool) {
+        let end = Date.now + 10
+        while !done() {
+            guard Date.now < end else { return XCTFail("waiting for \(what)") }
+            pump()
+            RunLoop.main.run(until: .now + 0.005)
+        }
+    }
+
+    /// Browse is in the folder, with all of its files selected.
+    private func open() {
+        core.browse_show(true)
+        core.browse_to(root.path)
+        browse.refresh()
+        until("the list") { browse.state.rows == 6 && !browse.state.reading }
+        browse.pickRows(browse.state.version, IndexSet(0..<6), keep: false)
+        pump()
+        browse.refresh()
+        XCTAssertEqual(browse.state.selected, 6)
+        core.browse_rename_picked()
+        until("the sheet") { dialogs.last == "rename_many" }
+        rename.begin()
+        settled()
+    }
+
+    private func settled() {
+        until("the plan") { rename.refresh(); return rename.state.canGo || !rename.state.trouble.isEmpty || rename.state.status.hasPrefix("No file") }
+    }
+
+    private func names() throws -> [String] {
+        let all = try FileManager.default.subpathsOfDirectory(atPath: root.path)
+        return all.filter { !$0.hasPrefix(".") }.sorted()
+    }
+
+    func testPhotosAreNamedByDateAndPlace() throws {
+        open()
+        XCTAssertEqual(rename.state.title, "Rename 6 Files")
+        XCTAssertEqual(rename.state.place, "in “Camera Dump”")
+        XCTAssertEqual(rename.presets.map(\.name).first, "Year / Month / Date Time")
+        rename.way = .metadata
+        rename.typed(pattern: "%country%/%date%")
+        until("the photos") { rename.refresh(); return rename.state.canGo && rename.state.button == "Rename 4 Files" }
+        XCTAssertEqual(rename.state.status, "4 files get new names, in 2 new folders. 2 stay as they are.")
+        XCTAssertEqual(rename.state.onlyMarked, "Show only the 4 marked")
+        rename.onlyMarked = true
+        XCTAssertEqual(rename.listed, 4)
+        XCTAssertEqual(rename.row(0).word.toString(), "Numbered")
+        XCTAssertEqual(rename.row(0).number.toString(), " 2")
+        XCTAssertEqual(rename.row(2).word.toString(), "No country")
+        rename.go()
+        XCTAssertFalse(rename.state.shown)
+        XCTAssertEqual(closed, 1)
+        until("the files") { (try? names().contains("Portugal/2026-07-02.jpg")) == true && core.menu_state().undo_label.toString() == "Undo Rename 4 Files" }
+        XCTAssertEqual(
+            try names(),
+            [
+                "Iceland", "Iceland/2026-06-14 2.jpg", "Iceland/2026-06-14 3.jpg", "Iceland/2026-06-14.jpg", "Portugal", "Portugal/2026-07-02.jpg",
+                "scan003.jpg", "שיר ישן.jpg",
+            ])
+        core.menu_action("undo")
+        until("the old names") { (try? names().count) == 6 }
+        XCTAssertEqual(try names().first, "IMG_4021.jpg")
+    }
+
+    func testTheOtherWays() {
+        open()
+        rename.find = "IMG_*"
+        rename.with = "Iceland *"
+        until("the new text") { rename.refresh(); return rename.row(0).head.toString() == "Iceland 4021.jpg" }
+        rename.regex = true
+        rename.with = "x"
+        until("the expression") { rename.refresh(); return rename.row(0).head.toString() == "x4021.jpg" }
+        rename.find = "("
+        until("the trouble") { rename.refresh(); return !rename.state.trouble.isEmpty }
+        XCTAssertFalse(rename.state.canGo)
+        XCTAssertEqual(rename.row(0).head.toString(), "x4021.jpg", "the list stays as it was")
+        rename.way = .add
+        rename.added = " (old)"
+        until("the added text") { rename.refresh(); return rename.row(0).head.toString() == "IMG_4021 (old).jpg" }
+        rename.way = .number
+        rename.name = "Trip"
+        rename.start = 9
+        until("the numbers") { rename.refresh(); return rename.row(1).head.toString() == "Trip 10.jpg" }
+        rename.cancel()
+        XCTAssertFalse(rename.state.shown)
+        XCTAssertEqual(try names().count, 6)
+    }
+
+    // MARK: The editor
+
+    private func editor(_ text: String) throws -> (PatternTextView, NSWindow) {
+        rename.way = .metadata
+        let scroll = PatternScrollView(lines: 2)
+        scroll.frame = NSRect(x: 0, y: 0, width: 600, height: scroll.height)
+        let window = NSWindow(contentRect: scroll.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = scroll
+        scroll.editor.model = rename
+        scroll.editor.capsules = true
+        scroll.editor.show(text)
+        XCTAssertTrue(window.makeFirstResponder(scroll.editor))
+        return (scroll.editor, window)
+    }
+
+    func testCapsulesStandForThePattern() throws {
+        open()
+        let text = "%country%/[%year% - ]$if2(%camera%,%name%) $upper(%city%)"
+        let (editor, window) = try editor(text)
+        XCTAssertEqual(editor.pattern, text)
+        XCTAssertEqual(
+            editor.pieces(),
+            [
+                .field(id: "country", digits: 0, missing: .stay), .text("/"), .field(id: "year", digits: 0, missing: .leaveOut), .text(" - "),
+                .field(id: "camera", digits: 0, missing: .name), .text(" "), .raw("$upper(%city%)"),
+            ])
+        // Typed fields become capsules with their second %.
+        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        for sign in " %iso%x" { editor.insertText(String(sign), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        XCTAssertEqual(editor.pattern, text + " %iso%x")
+        XCTAssertEqual(editor.pieces().suffix(2), [.field(id: "iso", digits: 0, missing: .stay), .text("x")])
+        // Copied, they're the pattern. The test has a pasteboard of its own.
+        let board = NSPasteboard(name: .init("rename-test"))
+        board.declareTypes([.string], owner: nil)
+        editor.setSelectedRange(NSRange(location: 0, length: 6))
+        XCTAssertTrue(editor.writeSelection(to: board, type: .string))
+        XCTAssertEqual(board.string(forType: .string), "%country%/[%year% - ]")
+        // And pasted, they're capsules again, in one line.
+        editor.selectAll(nil)
+        editor.put("%date%\n[%time%]")
+        XCTAssertEqual(editor.pattern, "%date% [%time%]")
+        XCTAssertEqual(editor.pieces().count, 3)
+        board.releaseGlobally()
+        _ = window
+    }
+
+    func testACapsuleHasAMenu() throws {
+        open()
+        let (editor, window) = try editor("%counter% %date%")
+        func cell(_ n: Int) throws -> CapsuleCell {
+            let at = try XCTUnwrap(editor.textStorage?.attribute(.attachment, at: n, effectiveRange: nil) as? NSTextAttachment)
+            return try XCTUnwrap(at.attachmentCell as? CapsuleCell)
+        }
+        func choose(_ title: String, _ n: Int) throws {
+            let menu = try cell(n).menu(editor)
+            let item = try XCTUnwrap(menu.items.first { $0.title == title }, "\(menu.items.map(\.title))")
+            _ = item.target?.perform(item.action)
+        }
+        try choose("001", 0)
+        XCTAssertEqual(editor.pattern, "$num(%counter%,3) %date%")
+        XCTAssertEqual(try cell(0).label, "Counter 001")
+        try choose("Use the Current Name", 2)
+        XCTAssertEqual(editor.pattern, "$num(%counter%,3) $if2(%date%,%name%)")
+        try choose("Leave It Out", 2)
+        XCTAssertEqual(editor.pattern, "$num(%counter%,3) [%date%]")
+        try choose("Remove", 0)
+        XCTAssertEqual(editor.pattern, " [%date%]")
+        XCTAssertFalse(try cell(1).menu(editor).items.contains { $0.title == "001" }, "a date has no digits to choose")
+        _ = window
+    }
+
+    /// Pictures of the sheet, for looking at it without a screen: BLAZE_BROWSE_SHOTS=a folder.
+    func testPictures() throws {
+        guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else { throw XCTSkip("only on request") }
+        open()
+        rename.typed(pattern: "%year%/%month% %month name% [%city%]/%date% [%time%]")
+        for dark in [true, false] {
+            for (name, prepare) in [
+                ("metadata", { self.rename.way = .metadata; self.rename.asText = false }), ("pattern", { self.rename.asText = true }),
+                ("replace", { self.rename.way = .replace; self.rename.find = "IMG_*"; self.rename.with = "%city% *" }),
+                ("number", { self.rename.way = .number; self.rename.name = "Trip" }),
+            ] as [(String, () -> Void)] {
+                prepare()
+                settled()
+                try shoot(RenameSheet(rename: rename), "rename-\(name)-\(dark ? "dark" : "light")", dark, to)
+            }
+            try shoot(AddFieldList(rename: rename) { _ in }, "rename-fields-\(dark ? "dark" : "light")", dark, to)
+        }
+    }
+
+    private func shoot(_ view: some View, _ name: String, _ dark: Bool, _ to: String) throws {
+        let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        for _ in 0..<12 {
+            pump()
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: .now + 0.03)
+        }
+        let picture = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: picture)
+        try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to).appending(path: "\(name).png"))
+    }
+}

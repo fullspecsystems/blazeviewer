@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, page, date, album, albumName, loading, scanning
+    case password, ask, page, date, album, albumName, loading, scanning, rename
     var id: String { rawValue }
 }
 
@@ -28,6 +28,11 @@ final class CoreModel {
     /// The Rust engine. All calls happen on the main actor.
     private let core: AppCoreHandle
     /// The file browser beside the photo, a trial behind a switch (task #260).
+    /// Renaming many files at once (task #369).
+    @ObservationIgnored private(set) lazy var rename = RenameModel(core: core) { [weak self] in
+        self?.kick()
+        self?.drainEffects()
+    }
     @ObservationIgnored private(set) lazy var browse: BrowseModel = {
         let browse = BrowseModel(core: core, places: BrowsePlaces(), kept: .standard) { [weak self] in
             self?.kick()
@@ -2637,6 +2642,13 @@ final class CoreModel {
             albumChoices = readAlbumChoices()
             renaming = core.naming().toString()
             activeSheet = .albumName
+        case "rename_many":
+            rename.begin()
+            activeSheet = .rename
+        case "rename_question":
+            presentRenameQuestion(core.dialog_message().toString())
+        case "rename_interrupted":
+            presentRenameInterrupted(core.dialog_message().toString())
         case "ask_image":
             askEntry = "" // each Ask starts blank
             activeSheet = .ask
@@ -2819,6 +2831,56 @@ final class CoreModel {
             self.kick()
             self.drainEffects()
         }
+    }
+
+    /// One of many files can't be renamed (task #369), and the others wait. Esc stops, as Undo can bring back what's done.
+    private func presentRenameQuestion(_ message: String) {
+        let alert = question(message)
+        alert.addButton(withTitle: "Skip This File")
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Stop Renaming")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Skip others with the same problem"
+        presentQuestion(alert) { [weak self] response in
+            guard let self else { return }
+            let alike = alert.suppressionButton?.state == .on
+            switch response {
+            case .alertFirstButtonReturn: core.rename_answer(alike ? 1 : 0)
+            case .alertSecondButtonReturn: core.rename_answer(2)
+            case .alertThirdButtonReturn: core.rename_answer(3)
+            default: core.dialog_dismissed()
+            }
+            kick()
+            drainEffects()
+        }
+    }
+
+    /// Blaze or the Mac had stopped in the middle of renaming. After Esc the next start asks again.
+    private func presentRenameInterrupted(_ message: String) {
+        let alert = question(message)
+        alert.addButton(withTitle: "Put Old Names Back")
+        alert.addButton(withTitle: "Finish Renaming")
+        alert.addButton(withTitle: "Leave as It Is")
+        presentQuestion(alert) { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn: core.rename_after_crash(0)
+            case .alertSecondButtonReturn: core.rename_after_crash(1)
+            case .alertThirdButtonReturn: core.rename_after_crash(2)
+            default: core.dialog_dismissed()
+            }
+            kick()
+            drainEffects()
+        }
+    }
+
+    /// The first line is the question, and the rest what there is to say about it.
+    private func question(_ message: String) -> NSAlert {
+        let parts = message.split(separator: "\n", maxSplits: 1).map(String.init)
+        let alert = NSAlert()
+        alert.messageText = parts.first ?? ""
+        alert.informativeText = parts.count > 1 ? parts[1] : ""
+        return alert
     }
 
     /// "Remember my choice" makes an answer the setting. An open Settings window watches these.
@@ -4368,6 +4430,7 @@ final class CoreModel {
             refreshTree()
             refreshThumbs()
             browse.refresh()
+            rename.refresh()
             syncToolbar() // the folder-tree / inspector toggle state lives here, not MenuState
         case .ShowContextMenu(
             let hasImage, let hasMotion, let canReveal, let canModifyFile, let fullscreen,

@@ -7800,6 +7800,8 @@ mod ffi {
         // And how many files and folders that is, as the question counts them.
         fn browse_trash_picked(&mut self);
         fn browse_trash_count(&self) -> usize;
+        // Whether there's a folder among them.
+        fn browse_picks_folders(&self) -> bool;
         // Renaming many files (task #369). Rename on several rows and Advanced Rename open it for what's selected, and the dialog comes as
         // ShowDialog("rename_many"). way 0: a in place of b's... see rename.rs. The questions come as ShowDialog("rename_question") and
         // ("rename_interrupted") with dialog_message.

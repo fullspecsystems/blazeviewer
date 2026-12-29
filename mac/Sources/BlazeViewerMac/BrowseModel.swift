@@ -467,9 +467,16 @@ final class BrowseModel {
         self.do { core.browse_trash_picked() }
     }
 
-    /// How many files and folders the selection's Move to Trash would move, as the core's question counts them: a
-    /// folder and what's selected inside it are one.
-    var trashCount: Int { Int(core.browse_trash_count()) }
+    /// Rename for several, and Advanced Rename: the dialog for what's selected, or for that row alone if it isn't (task #369).
+    func renameMany(path: String, near row: Int) {
+        guard let at = at(path: path, near: row) else { return }
+        if self.row(at)?.selected != true { pickRows(at.version, [at.row], keep: false) }
+        self.do { core.browse_rename_picked() }
+    }
+
+    /// How many files and folders the selection's commands are about, as the core counts them: a folder and what's selected inside it are one.
+    var pickedCount: Int { Int(core.browse_trash_count()) }
+    var onlyFilesPicked: Bool { !core.browse_picks_folders() }
 
     /// The row a file or folder has by now, for a menu that was opened on it a while ago. `nil`: it isn't listed any more.
     func at(path: String, near row: Int) -> BrowseAt? {
