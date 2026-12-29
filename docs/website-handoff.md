@@ -25,12 +25,12 @@ Folder, Undo, deleting or moving files.
   the viewer's folder, and leads there. The same eye marks the photo in the list and the folder in the tree.
 - **Viewing:** several selected files viewed together have a section of their own at the top of the sidebar, "6 Files". Back leads to the folder, and
   the x leads back for good. It's gone when something else is opened, and never saved.
-- **Files and folders:** Rename (F2, on the Mac also Shift-Return), New Folder (Shift-Command-N, Ctrl+Shift+N), dragging, Copy, Cut and Paste
-  (Option-Command-V moves on the Mac), Command-Delete or Delete. With more than one, deleting asks first. Undo brings all of it back, step by step.
-  Nothing is replaced or merged: a name that's taken gets a number, as in Finder.
+- **Files and folders:** Rename (F2, on the Mac also Shift-Return), New Folder (Shift-Command-N, Ctrl+Shift+N), dragging, Copy and Paste
+  (Option-Command-V moves on the Mac, which has no Cut for files, like Finder; Windows and Linux have Cut), Command-Delete or Delete. With more than one, deleting asks first. Undo brings all of it back, step by step.
+  Nothing is replaced or merged: a file whose name is taken becomes `Canoe-1.jpg`, a folder `Trip 2`.
 - **On the Mac,** the icon in the title bar can be dragged onto a folder in Browse.
 - **Limits to mention:** archives open in the viewer and not in the list. What other programs change shows up when you come back to Blaze. No Redo yet.
-- **Privacy:** which folder Browse was in is not remembered. Its layout and your pins are.
+- **Privacy:** which folder Browse was in is not remembered. Your pins, the sidebar, the layout, its sizes and columns, and the order are.
 - **Pictures:** on the Mac with macOS 27 in both themes, and on Windows (`PB_SHOT_BROWSE=1` draws the welcome screen with Browse). Made-up files only.
 
 **Unreleased · Rowan · A photo library in a folder has a button (Mac)**
