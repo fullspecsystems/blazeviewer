@@ -210,6 +210,23 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29 · Ember · Windows and egui: Rename begins, New Folder, Show Sidebar, following, Esc** (on bc702ff8 and 7b9f8c5c).
+  - **Rename**: the field opens when `browse_name_now()` says so, asked after each turn of the core, once the rows of that version
+    are shown (F2 and the menu's Rename go through the core; no key handling here). A right-click selects what it's on first, as in
+    Explorer, and offers Rename; a tree folder's Rename opens its field at once. **Native pitfall**: the list's field is cancelled by
+    anything that moves the list or changes an item's state, so while it's open the pane's layout, its selection and the focus it
+    pretends wait (a new folder's selection changed the View button's width, which moved the list and cancelled the field).
+  - **egui**: a field in the row's place, the stem selected, `name_trouble` under it in red, Return or a click away gives the name,
+    Esc leaves it; a right-click menu with Rename and New folder.
+  - **New Folder**: File ▸ New Folder and the right-click beside the rows; its field opens when the new row is listed.
+  - **Show Sidebar**: View ▸ Show Sidebar (muda and the Linux bar), the tree hidden in both panes.
+  - **Following**: while `held_nav()` is something, the native pane only calls `browse_follow()` and moves the mark and the
+    selection between two rows. **Not seen working**: a posted key repeat didn't make `held_nav()` anything; owed by hand.
+  - **Esc** in the filter (native and egui): the field empties quietly, the keys go back, `browse_escape()`. Seen: with text the
+    filter clears, without it Blaze quits.
+  - **Seen with made-up files**: F2 and the menu's Rename; New folder named at once; the check kept through a rename with a path
+    of forward slashes (Rowan's `path_id` fix); Del on a file another program deleted goes on without "Delete failed".
+
 - **2026-12-29 · Ember · Rename on Windows: the field, without a trigger** (on ebf4d0f2). The list (`LVS_EDITLABELS`) and the tree
   (`TVS_EDITLABELS`) open their own field, which the pane only ever opens itself (`NativePane::rename_focused`,
   `rename_tree_folder`, both unused until the owner says how Rename begins). The part before the ending is selected, a folder's

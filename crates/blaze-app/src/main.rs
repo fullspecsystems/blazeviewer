@@ -604,6 +604,9 @@ struct App {
     /// Whether Browse had the keys when Select Checked Files was last enabled or not (task #361).
     #[cfg(windows)]
     browse_menu_keys: Option<bool>,
+    /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
+    #[cfg(windows)]
+    browse_menu_shown: Option<Option<bool>>,
     /// Image ▸ Next + Playback ▸ Play/Pause, whose shortcut hints swap while a live video
     /// owns Space (task #142).
     context_hint_items: Option<menu::ContextHints>,
@@ -1450,6 +1453,8 @@ impl App {
             selection_items: None,
             #[cfg(windows)]
             browse_menu_keys: None,
+            #[cfg(windows)]
+            browse_menu_shown: None,
             context_hint_items: None,
             key_hints: None,
             view_checks: None,
@@ -1868,6 +1873,12 @@ impl App {
     }
 
     /// Whether Browse is on screen with the keys, for what the menus offer while it has them (task #361).
+    /// Browse on screen, and with it whether its sidebar is, for File ▸ New Folder and View ▸ Show Sidebar.
+    fn browse_menu_shown(&self) -> Option<bool> {
+        (browse_pane::kind().is_some() && self.core.browse_on_screen())
+            .then(|| self.core.browse_sidebar())
+    }
+
     fn browse_keys(&self) -> bool {
         browse_pane::kind().is_some()
             && self.core.browse_on_screen()
@@ -1877,7 +1888,7 @@ impl App {
     /// Whether the keys are being typed into Browse's egui filter: only while it's on screen, as a field that's gone
     /// keeps nothing, however it went (task #260).
     fn browse_filter_typing(&self) -> bool {
-        self.browse_egui.filter_focused
+        self.browse_egui.typing()
             && browse_pane::kind() == Some(browse_pane::Kind::Egui)
             && self.core.browse_on_screen()
     }
@@ -1909,18 +1920,28 @@ impl App {
                 }
                 // A name typed in a field (task #360): if the core can't give it, the field opens again with what was
                 // typed, and why not beside it.
-                #[cfg(windows)]
                 browse_pane::Event::Rename { at, name } => {
                     if let Err(why) = self.core.browse_rename(at, &name) {
                         let folder = self.core.browse_row(at.row).is_some_and(|r| r.is_folder);
+                        #[cfg(windows)]
                         if let Some(pane) = self.browse_native.as_mut() {
                             pane.rename_refused(browse_native::Renaming::Row {
                                 at,
-                                text: name,
+                                text: name.clone(),
                                 folder,
-                                why: Some(why),
+                                why: Some(why.clone()),
                             });
                         }
+                        if browse_pane::kind() == Some(browse_pane::Kind::Egui) {
+                            self.browse_egui.renaming =
+                                Some(browse_egui::Renaming::new(at, name, folder, Some(why)));
+                        }
+                    }
+                }
+                #[cfg(windows)]
+                browse_pane::Event::NameTreeFolder(path) => {
+                    if let Some(pane) = self.browse_native.as_mut() {
+                        pane.rename_tree_folder(&path);
                     }
                 }
                 #[cfg(windows)]
@@ -1948,6 +1969,17 @@ impl App {
         if self.content_insets_px() != self.core.content_insets {
             self.refresh_chrome_inset();
         }
+        // The egui pane's field for a name opens when the core says somebody wants to type one (task #360); the native
+        // pane asks the same in its own sync.
+        if browse_pane::kind() == Some(browse_pane::Kind::Egui) {
+            if let Some(at) = self.core.browse_name_now() {
+                if let Some(r) = self.core.browse_row(at.row) {
+                    self.browse_egui.renaming =
+                        Some(browse_egui::Renaming::new(at, r.name, r.is_folder, None));
+                    self.browse_redraw();
+                }
+            }
+        }
         #[cfg(windows)]
         if browse_pane::kind() == Some(browse_pane::Kind::Native) {
             let Some(window) = self.window.clone() else {
@@ -1970,6 +2002,13 @@ impl App {
                 if let Some(items) = &self.selection_items {
                     items.browse_has_keys(keys);
                     self.browse_menu_keys = Some(keys);
+                }
+            }
+            let shown = self.browse_menu_shown();
+            if self.browse_menu_shown != Some(shown) {
+                if let Some(items) = &self.selection_items {
+                    items.browse_shown(shown.is_some(), shown.unwrap_or(false));
+                    self.browse_menu_shown = Some(shown);
                 }
             }
         }
@@ -2280,6 +2319,7 @@ impl App {
                     [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                     self.core.disc_menu_id() != 0,
                     self.browse_keys(),
+                    self.browse_menu_shown(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -2692,6 +2732,7 @@ impl App {
                 [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                 self.core.disc_menu_id() != 0,
                 self.browse_keys(),
+                self.browse_menu_shown(),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -4053,6 +4094,18 @@ impl App {
             MenuAction::CopyPageImage => self.core.copy_image(),
             MenuAction::SortSelected(slot) => self.core.sort_selected(slot),
             MenuAction::QuickSortSettings => self.open_quick_sort_settings(),
+            // Browse's (task #360): a new folder in the one it lists, whose name is typed at once.
+            MenuAction::NewFolder => {
+                if let Err(why) = self.core.browse_new_folder() {
+                    self.core.show_toast(&why);
+                }
+                self.sync_browse();
+            }
+            MenuAction::BrowseSidebar => {
+                let on = self.core.browse_sidebar();
+                self.core.browse_set_sidebar(!on);
+                self.sync_browse();
+            }
             // Browse's (task #361): the checked files it lists become its selection.
             MenuAction::SelectChecked => {
                 self.core.browse_pick_checked();

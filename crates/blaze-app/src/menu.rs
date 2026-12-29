@@ -56,6 +56,9 @@ pub mod ids {
     pub const COPY_PAGE_IMAGE: &str = "copy_page_image";
     /// Edit ▸ Select Checked Files (task #361): the checked files Browse lists, selected.
     pub const SELECT_CHECKED: &str = "select_checked";
+    /// File ▸ New Folder and View ▸ Show Sidebar (tasks #360, #260): Browse's.
+    pub const NEW_FOLDER: &str = "new_folder";
+    pub const BROWSE_SIDEBAR: &str = "browse_sidebar";
     // AI generation metadata (task #137) — ids match the corresponding `Action::*.id()`.
     pub const COPY_GEN_PROMPT: &str = "copy_gen_prompt";
     pub const COPY_GEN_DATA: &str = "copy_gen_data";
@@ -358,6 +361,10 @@ pub enum MenuAction {
     QuickSortSettings,
     /// Edit ▸ Select Checked Files: the checked files that Browse lists become its selection (task #361).
     SelectChecked,
+    /// File ▸ New Folder, in the folder Browse lists (task #360).
+    NewFolder,
+    /// View ▸ Show Sidebar: Browse's places and folders (task #260).
+    BrowseSidebar,
     Exit,
     Undo,
     Copy,
@@ -448,6 +455,7 @@ impl MenuAction {
             MenuAction::QuickSortSettings => Action::Settings,
             // The shell does it (`dispatch_menu`); this is only what it's nearest to.
             MenuAction::SelectChecked => Action::SelectAll,
+            MenuAction::NewFolder | MenuAction::BrowseSidebar => Action::Refresh,
             MenuAction::Exit => Action::Quit,
             MenuAction::Undo => Action::Undo,
             MenuAction::Copy => Action::Copy,
@@ -537,6 +545,8 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         SETTINGS => MenuAction::Settings,
         QUICK_SORT_SETTINGS => MenuAction::QuickSortSettings,
         SELECT_CHECKED => MenuAction::SelectChecked,
+        NEW_FOLDER => MenuAction::NewFolder,
+        BROWSE_SIDEBAR => MenuAction::BrowseSidebar,
         EXIT => MenuAction::Exit,
         UNDO => MenuAction::Undo,
         COPY => MenuAction::Copy,
@@ -983,6 +993,10 @@ pub struct SelectionItems {
     all: MenuItem,
     /// Select Checked Files, while Browse has the keys.
     checked: MenuItem,
+    /// File ▸ New Folder, while Browse is on screen.
+    pub new_folder: MenuItem,
+    /// View ▸ Show Sidebar, while Browse is on screen; checked while its sidebar is.
+    pub sidebar: CheckMenuItem,
     deselect: MenuItem,
     delete: MenuItem,
     /// File ▸ Move Selected To.
@@ -1001,6 +1015,8 @@ impl SelectionItems {
             show: check_item(show.id(), &labeled(keymap, "Show Selected", show)),
             all: new(Action::SelectAll, "Select All"),
             checked: MenuItem::with_id(ids::SELECT_CHECKED, "Select Checked Files", false, None),
+            new_folder: MenuItem::with_id(ids::NEW_FOLDER, "New Folder", false, None),
+            sidebar: CheckMenuItem::with_id(ids::BROWSE_SIDEBAR, "Show Sidebar", false, true, None),
             deselect: new(Action::DeselectAll, "Deselect All"),
             delete: new(Action::DeleteSelected, "Delete Selected"),
             sort: Submenu::new("Move Selected To", true),
@@ -1025,6 +1041,13 @@ impl SelectionItems {
     /// Select Checked Files is there to be chosen while Browse has the keys (task #361).
     pub fn browse_has_keys(&self, keys: bool) {
         self.checked.set_enabled(keys);
+    }
+
+    /// New Folder and Show Sidebar go with Browse on screen (tasks #360, #260).
+    pub fn browse_shown(&self, on_screen: bool, sidebar: bool) {
+        self.new_folder.set_enabled(on_screen);
+        self.sidebar.set_enabled(on_screen);
+        self.sidebar.set_checked(sidebar);
     }
 }
 
@@ -1068,6 +1091,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let _ = file.append_items(&[
         &item(ids::OPEN_FILE, "Open File…\tO"),
         &item(ids::OPEN_FOLDER, "Open Folder…\tShift+O"),
+        &selection.new_folder,
         &cancel_scan,
         &sep(),
         &save_rotation,
@@ -1196,6 +1220,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &step_up,
         &sep(),
         &toolbar,
+        &selection.sidebar,
         &info,
         &full_exif,
         &item(
@@ -1450,6 +1475,7 @@ pub fn menu_bar_spec(
     chapter_steps: [bool; 2],
     has_titles: bool,
     browse_keys: bool,
+    browse_shown: Option<bool>,
 ) -> Vec<MenuGroup> {
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
@@ -1491,6 +1517,8 @@ pub fn menu_bar_spec(
             items: vec![
                 item(MenuAction::OpenFile, "Open File…\tO", true),
                 item(MenuAction::OpenFolder, "Open Folder…\tShift+O", true),
+                // Browse's, while it's on screen (task #360).
+                item(MenuAction::NewFolder, "New Folder", browse_shown.is_some()),
                 item(
                     MenuAction::CancelScan,
                     "Stop Scanning",
@@ -1672,6 +1700,13 @@ pub fn menu_bar_spec(
                     "Show Toolbar",
                     true,
                     s.show_toolbar,
+                ),
+                // Browse's places and folders, while it's on screen (task #260).
+                check(
+                    MenuAction::BrowseSidebar,
+                    "Show Sidebar",
+                    browse_shown.is_some(),
+                    browse_shown.unwrap_or(false),
                 ),
                 check(MenuAction::Info, "Show Image Info\tI", true, s.info_basic),
                 check(
