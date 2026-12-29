@@ -6,6 +6,33 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan, Fabio, Ember · Browse, a file browser beside the picture (all platforms)**
+
+This is the big one of 0.12.0. It needs a guide of its own, new pictures, and a look at every guide that mentions the Folders panel, Open
+Folder, Undo, deleting or moving files.
+
+- **Opening it:** Command-B on the Mac, Ctrl+B on Windows and Linux (Settings > Shortcuts can change it), View > Browse, the first button in
+  the toolbar, and Browse Files on the screen with nothing open. Open Folder isn't on that screen any more, only in the File menu.
+- **The sidebar:** Favorites, Pinned, the drives, and a folder tree. View > Hide Sidebar. Pins are Blaze's own and are never written into Finder
+  or Explorer. Favorites are read from the system.
+- **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider.
+  Right Arrow opens a folder in the list, Left Arrow closes it. A click shows a photo. Double-click or Return opens a folder.
+- **Filter:** Command-F or Ctrl+F by name, and a menu for the types of files. Esc clears it.
+- **Numbers at the folders:** as many as Browse would list in there, one level down. None for Desktop, Documents, Downloads, other drives, other
+  programs' data and cloud folders that aren't downloaded, until somebody has opened them. That's so that no permission question appears because
+  of a number. Worth a sentence in the guide, because people will ask.
+- **Browse and the viewer:** they go together until somebody goes elsewhere in Browse. Then a button beside View Folder has an eye and the name of
+  the viewer's folder, and leads there. The same eye marks the photo in the list and the folder in the tree.
+- **Viewing:** several selected files viewed together have a section of their own at the top of the sidebar, "6 Files". Back leads to the folder, and
+  the x leads back for good. It's gone when something else is opened, and never saved.
+- **Files and folders:** Rename (F2, on the Mac also Shift-Return), New Folder (Shift-Command-N, Ctrl+Shift+N), dragging, Copy, Cut and Paste
+  (Option-Command-V moves on the Mac), Command-Delete or Delete. With more than one, deleting asks first. Undo brings all of it back, step by step.
+  Nothing is replaced or merged: a name that's taken gets a number, as in Finder.
+- **On the Mac,** the icon in the title bar can be dragged onto a folder in Browse.
+- **Limits to mention:** archives open in the viewer and not in the list. What other programs change shows up when you come back to Blaze. No Redo yet.
+- **Privacy:** which folder Browse was in is not remembered. Its layout and your pins are.
+- **Pictures:** on the Mac with macOS 27 in both themes, and on Windows (`PB_SHOT_BROWSE=1` draws the welcome screen with Browse). Made-up files only.
+
 **Unreleased · Rowan · A photo library in a folder has a button (Mac)**
 
 - An Apple photo library that's come across as a file (Pictures has one) shows a card. It now has the button Open Photos Library, which opens the
