@@ -2483,7 +2483,7 @@
       {
         "id": 363,
         "title": "Windows: Undo after a delete has to find the file in the Recycle Bin",
-        "description": "Ember, 2026-12-29: after Delete in Browse, Edit > Undo is grey on the PC, though the files are in the bin. Suspected: trash::os_limited::list() ends with an error at the first entry it can't read, and the error is thrown away. To be found out: whether Del in the viewer has it too, which would mean released versions. Preferred fix: take the new item from IFileOperationProgressSink::PostDeleteItem and list nothing.",
+        "description": "Ember, 2026-12-29: Undo after a delete was grey on the PC, in Browse and in the viewer. The file was looked for in the bin by its name, and one entry listed without its extension (a shortcut always is) made the search refuse every file. In 0.10.0 to 0.11.2. Fixed in 15234bfd: the shell's own file operation says which item it made in the bin, and that's what Undo restores. The ignored tests against the real bin pass. Owed: a Linux run, and a patch release if the owner wants one.",
         "status": "in-progress",
         "priority": "high",
         "dependencies": [],
