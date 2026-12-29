@@ -46,6 +46,7 @@ fn found(file: &File) -> Vec<String> {
 }
 
 /// An ID3v2.3 tag with these frames, and a little of an MP3 behind it.
+#[cfg(feature = "ffprobe")]
 fn mp3(frames: &[(&str, &str)]) -> Vec<u8> {
     let mut body = Vec::new();
     for (id, text) in frames {
