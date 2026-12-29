@@ -46,15 +46,15 @@ impl AppCore {
         let Some(mode) = self.browse_put_does(&files, folder, how) else {
             return false;
         };
-        // Folders come later. Those that Browse lists are known to be some.
-        let folders = self.listed_folders();
-        let files: Vec<PathBuf> = files.into_iter().filter(|f| !folders.contains(f)).collect();
-        if files.is_empty() {
-            self.show_toast("Only files can be moved or copied");
-            return false;
-        }
+        // Those that Browse lists are known to be folders. Another program says so with a slash at the end.
+        let listed = self.listed_folders();
+        let marked = |p: &Path| p.to_string_lossy().ends_with(std::path::is_separator);
+        let is_folder = |p: &PathBuf| listed.contains(p) || marked(p);
+        let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(is_folder);
+        let folders = folders.iter().map(|f| f.components().collect());
+        let folders: Vec<PathBuf> = folders.filter(|f| !folder.starts_with(f)).collect();
         let before = self.selection.batches.len();
-        self.sort_files(files, folder.to_path_buf(), mode);
+        self.sort_all(files, folders, folder.to_path_buf(), mode);
         self.selection.batches.len() > before
     }
 

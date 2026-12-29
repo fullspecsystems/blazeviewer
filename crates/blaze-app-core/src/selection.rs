@@ -242,6 +242,25 @@ impl Selection {
         }
     }
 
+    /// A folder is gone, and with it the checks of files that the viewer doesn't have. Which those were.
+    pub(crate) fn take_below(&mut self, folder: &Path) -> Vec<PathBuf> {
+        let below = |f: &PathBuf| f.starts_with(folder);
+        let places: Vec<PathBuf> = self
+            .elsewhere
+            .keys()
+            .filter(|f| below(f))
+            .cloned()
+            .collect();
+        let ids = places.iter().filter_map(|p| self.elsewhere.remove(p));
+        // A page of a PDF isn't checked again when that comes back.
+        let files = ids.flatten().filter(|id| !id.contains('\0'));
+        let files: Vec<PathBuf> = files.map(PathBuf::from).collect();
+        if !files.is_empty() {
+            self.changes += 1;
+        }
+        files
+    }
+
     /// A folder has another name, and so have the files in it.
     pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
         let ids = |ids: &mut HashSet<String>| {

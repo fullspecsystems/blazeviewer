@@ -207,7 +207,6 @@ pub enum UndoAction {
 impl UndoAction {
     /// A folder has another name, and what's to be undone may be about files in there.
     pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
-        use crate::folder_work::FolderWork;
         match self {
             Self::SaveRotation { path, .. } => _ = m.follow(path),
             Self::Deletion {
@@ -249,20 +248,7 @@ impl UndoAction {
                 }
                 entries.iter_mut().for_each(|e| e.follow(m));
             }
-            Self::Folder(work) => match work {
-                FolderWork::New { parent, .. } => _ = m.follow(parent),
-                FolderWork::Remove { at } => _ = m.follow(at),
-                // It gives this folder its old name back, whatever it's called by then. So only where that is can change, and
-                // not the name.
-                FolderWork::Rename { from, to } => {
-                    m.follow(from);
-                    let name = to.file_name().map(|n| n.to_os_string());
-                    let parent = to.parent().and_then(|p| m.path(p));
-                    if let (Some(name), Some(parent)) = (name, parent) {
-                        *to = parent.join(name);
-                    }
-                }
-            },
+            Self::Folder(work) => work.follow(m),
             Self::Again(action) => action.follow(m),
             Self::Deselected { place, ids, .. } => {
                 m.follow(&mut place.1);
@@ -307,7 +293,7 @@ impl UndoAction {
                 format!("Undo {title}")
             }
             UndoAction::Again(action) => action.menu_label(),
-            UndoAction::Folder(_) => "Undo".into(),
+            UndoAction::Folder(work) => work.undo_label(),
             UndoAction::Deselected { .. } => "Undo Deselect All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }

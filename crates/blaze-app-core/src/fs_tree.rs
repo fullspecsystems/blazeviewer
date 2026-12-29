@@ -459,6 +459,17 @@ impl FsTree {
         }
     }
 
+    /// A folder is gone, with everything in it.
+    pub(crate) fn lose(&mut self, folder: &Path) {
+        self.nodes.retain(|path, _| !path.starts_with(folder));
+        if self.root.starts_with(folder) {
+            return; // the next one is made where somebody is then
+        }
+        self.nodes.entry(self.root.clone()).or_default();
+        self.put(DiskTarget::Directory(folder.to_path_buf()), false);
+        self.changed();
+    }
+
     fn put(&mut self, target: DiskTarget, there: bool) -> bool {
         let Some(folder) = target.path().parent() else {
             return false;
@@ -1273,5 +1284,27 @@ mod tests {
         assert!(crumbs(Path::new(r"C:Photos")).is_empty());
         assert!(!crumb_opens(Path::new(r"C:\")));
         assert!(crumb_opens(Path::new(r"C:\Photos")));
+    }
+
+    /// A folder that's gone has no row, and nothing in it has: also where nobody is, so that nothing reads it again.
+    #[test]
+    fn a_lost_folder_has_no_row() {
+        let dir = |p: &str| DiskTarget::Directory(PathBuf::from(p));
+        let mut t = FsTree::new(PathBuf::from("/r"));
+        t.set_children(Path::new("/r"), vec![dir("/r/a"), dir("/r/ab")]);
+        t.toggle(Path::new("/r/a"));
+        t.set_children(Path::new("/r/a"), vec![dir("/r/a/in")]);
+        let names = |t: &FsTree| {
+            t.rows()
+                .iter()
+                .map(|r| r.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&t), ["r", "a", "in", "ab"]);
+        t.lose(Path::new("/r/a"));
+        assert_eq!(names(&t), ["r", "ab"]);
+        // One of that name that comes later is closed, and is read anew.
+        t.put_folder(Path::new("/r/a"));
+        assert_eq!(names(&t), ["r", "a", "ab"]);
     }
 }

@@ -202,6 +202,16 @@ impl AppCore {
         t.keep_in_sight();
     }
 
+    /// A folder is gone, in both trees.
+    pub(super) fn trees_lose(&mut self, folder: &Path) {
+        if let Some(t) = &mut self.browse.tree {
+            t.tree.lose(folder);
+        }
+        if let Some(tree) = &mut self.fs_tree {
+            tree.lose(folder);
+        }
+    }
+
     /// A folder has another name, in both trees: this one, and the one in the Folders panel.
     pub(super) fn trees_follow(&mut self, m: &crate::folder_work::Moved) {
         if let Some(t) = &mut self.browse.tree {

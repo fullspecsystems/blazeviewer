@@ -9,7 +9,7 @@ use super::compare::{item_id, path_id};
 use super::*;
 use crate::batch::{count, is_picture, Batch, Placed, Refused, Show, What};
 use crate::file_stamp::FileStamp;
-use crate::folder_work::{FolderJob, FolderWork, Moved};
+use crate::folder_work::{outermost, FolderJob, FolderWork};
 use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRASH};
 use std::collections::{HashMap, HashSet};
 
@@ -45,13 +45,54 @@ impl AppCore {
     /// These files go to the Trash (task #360): the ones somebody has picked in Browse, whether the viewer has them or not.
     /// Whoever calls this has asked, if there was anything to ask.
     pub fn trash_files(&mut self, files: Vec<PathBuf>) {
+        self.trash_all(files, Vec::new());
+    }
+
+    /// The same with whole folders. Those go there as they are, or not at all: nobody is offered to delete one for good.
+    pub fn trash_all(&mut self, mut files: Vec<PathBuf>, mut folders: Vec<PathBuf>) {
+        outermost(&mut files, &mut folders);
         self.selection.for_rows = true;
         self.flush_pending_delete();
-        self.trash_these(self.placed(files));
+        if folders.is_empty() {
+            return self.trash_these(self.placed(files));
+        }
+        if self.folders_may_go(&folders) {
+            let files = self.placed(files);
+            self.start_batch(What::Trash, None, files, folders, HashMap::new());
+        }
+    }
+
+    /// Before folders are moved or deleted: whether they all can be, and nothing else is going on that has their paths. Says why not.
+    fn folders_may_go(&mut self, folders: &[PathBuf]) -> bool {
+        let mut why = folders.iter().find_map(|f| self.folder_stays(f));
+        if why.is_none() && (self.batch_running() || self.quick_sort_queue().busy()) {
+            why = Some("Still working on the last command".into());
+        }
+        if let Some(why) = &why {
+            self.show_toast(why);
+            return false;
+        }
+        folders.iter().for_each(|f| self.let_go_of(f));
+        true
     }
 
     /// These files are moved or copied to a folder.
     pub fn sort_files(&mut self, files: Vec<PathBuf>, folder: PathBuf, mode: SortMode) {
+        self.sort_all(files, Vec::new(), folder, mode);
+    }
+
+    /// The same with whole folders.
+    pub fn sort_all(
+        &mut self,
+        mut files: Vec<PathBuf>,
+        mut folders: Vec<PathBuf>,
+        folder: PathBuf,
+        mode: SortMode,
+    ) {
+        outermost(&mut files, &mut folders);
+        if mode == SortMode::Move && !folders.is_empty() && !self.folders_may_go(&folders) {
+            return;
+        }
         self.selection.for_rows = true;
         self.flush_pending_delete();
         let to = crate::fs_tree::display_name(&folder);
@@ -61,6 +102,7 @@ impl AppCore {
             What::File { to, mode, shown },
             Some(folder),
             files,
+            folders,
             HashMap::new(),
         );
     }
@@ -93,6 +135,7 @@ impl AppCore {
                 What::Trash,
                 None,
                 bin.into_iter().chain(nobin).collect(),
+                Vec::new(),
                 HashMap::new(),
             );
         }
@@ -149,6 +192,7 @@ impl AppCore {
             What::File { to, mode, shown },
             Some(folder),
             files,
+            Vec::new(),
             HashMap::new(),
         );
     }
@@ -159,9 +203,10 @@ impl AppCore {
         what: What,
         folder: Option<PathBuf>,
         mut files: Vec<Placed>,
+        mut folders: Vec<PathBuf>,
         asked: HashMap<PathBuf, Refused>,
     ) {
-        if files.is_empty() {
+        if files.is_empty() && folders.is_empty() {
             if !self.selection.is_empty() || self.browse_view().focus.is_some() {
                 self.show_toast("Only files can be moved or deleted");
             }
@@ -169,7 +214,8 @@ impl AppCore {
         }
         if let (Some(folder), What::File { to, .. }) = (&folder, &what) {
             files.retain(|(_, path)| path.parent() != Some(folder));
-            if files.is_empty() {
+            folders.retain(|path| path.parent() != Some(folder));
+            if files.is_empty() && folders.is_empty() {
                 self.show_toast(&format!("Already in “{to}”"));
                 return;
             }
@@ -201,9 +247,9 @@ impl AppCore {
                 self.stop_video();
             }
         }
-        let photos = files.iter().all(|(_, path)| is_picture(path));
+        let photos = folders.is_empty() && files.iter().all(|(_, path)| is_picture(path));
         let id = self.next_batch();
-        self.open_batch(id, what.clone(), files.len(), photos);
+        self.open_batch(id, what.clone(), files.len() + folders.len(), photos);
         let checked = files.iter().map(|(_, path)| path);
         let checked = checked.filter(|p| self.is_checked(p)).cloned().collect();
         let on_screen = self.playlist.current().and_then(|i| self.source.path(i));
@@ -215,6 +261,8 @@ impl AppCore {
         if let Some(b) = self.selection.batches.last_mut() {
             b.show = show;
             b.checked = checked;
+            // Nothing else starts while paths change that it would go by.
+            b.names |= leaves && !folders.is_empty();
             if leaves {
                 b.taken = files.iter().filter_map(|&(i, _)| i).collect();
             }
@@ -246,6 +294,19 @@ impl AppCore {
             };
             self.submit_for(id, work);
         }
+        for from in folders {
+            let work = match (&what, &folder) {
+                (What::File { mode, .. }, Some(folder)) => {
+                    let to = folder.join(from.file_name().unwrap_or_default());
+                    match mode {
+                        SortMode::Move => FolderWork::Move { from, to },
+                        SortMode::Copy => FolderWork::Copy { from, to },
+                    }
+                }
+                _ => FolderWork::Trash { at: from },
+            };
+            self.submit_for(id, SortWork::Folder(FolderJob { work, batch: id }));
+        }
         // Those the viewer doesn't have may be checked in their folders.
         for path in files.iter().filter(|f| f.0.is_none()).map(|f| &f.1) {
             self.check_file(path, false);
@@ -274,13 +335,13 @@ impl AppCore {
     }
 
     /// Whether a file on disk is checked, be it in the viewer or in a folder that this isn't in.
-    fn is_checked(&self, path: &Path) -> bool {
+    pub(super) fn is_checked(&self, path: &Path) -> bool {
         let folder = path.parent();
         folder.is_some_and(|f| self.selection.knows(f, &path_id(path)))
     }
 
     /// Check a file that the viewer doesn't have, or take its check away.
-    fn check_file(&mut self, path: &Path, on: bool) {
+    pub(super) fn check_file(&mut self, path: &Path, on: bool) {
         if let Some(folder) = path.parent() {
             let id = std::iter::once(path_id(path));
             self.selection.set_elsewhere(folder, id, on);
@@ -313,6 +374,8 @@ impl AppCore {
             renamed: Vec::new(),
             folders: Vec::new(),
             made: None,
+            folders_gone: Vec::new(),
+            folders_there: Vec::new(),
             says: None,
             arrived: Vec::new(),
             checked: HashSet::new(),
@@ -339,7 +402,7 @@ impl AppCore {
     }
 
     /// Take these photos out of the deck. The one on screen stays there if it isn't one of them.
-    fn take_out(&mut self, gone: HashSet<usize>) {
+    pub(super) fn take_out(&mut self, gone: HashSet<usize>) {
         let at = self.playlist.current().unwrap_or(0);
         let stays = |i: &usize| !gone.contains(i);
         let near = (at..self.source.len()).chain((0..at).rev()).find(stays);
@@ -433,46 +496,8 @@ impl AppCore {
                 });
             }
             SortDone::Filed(job, Err(e)) => b.failed.push(((job.index, job.src), e)),
-            SortDone::Folder(job, Ok(at)) => {
-                let now = name(&at);
-                let (says, back) = match job.work {
-                    FolderWork::New { .. } => {
-                        b.made = Some(at.clone());
-                        (format!("New folder {now}"), FolderWork::Remove { at })
-                    }
-                    FolderWork::Rename { from, to } => {
-                        b.folders.push(Moved {
-                            from: from.clone(),
-                            to: to.clone(),
-                        });
-                        let back = FolderWork::Rename { from: to, to: from };
-                        (format!("Renamed to {now}"), back)
-                    }
-                    FolderWork::Remove { at } => {
-                        let parent = at.parent().unwrap_or(&at).to_path_buf();
-                        let back = FolderWork::New {
-                            parent,
-                            name: now.clone(),
-                        };
-                        (format!("Folder {now} is gone again"), back)
-                    }
-                };
-                b.says = Some(says);
-                if b.what != What::Undo {
-                    b.undo.push(UndoAction::Folder(back));
-                }
-            }
-            SortDone::Folder(job, Err(e)) => {
-                let (at, why) = (job.work.path(), crate::quick_sort::reason(&e));
-                let what = match job.work {
-                    FolderWork::New { .. } => "Couldn't make a folder here".to_string(),
-                    FolderWork::Rename { .. } => format!("Couldn't rename {}", name(&at)),
-                    FolderWork::Remove { .. } => format!("Couldn't remove {}", name(&at)),
-                };
-                let why = why.map_or(String::new(), |why| format!(". {why}"));
-                b.says = Some(what + &why);
-                b.failed.push(((None, at), e));
-            }
+            SortDone::Folder(job, Ok(done)) => b.folder_done(job.work, done),
+            SortDone::Folder(job, Err(e)) => b.folder_failed(job.work, e),
             SortDone::Trashed(job, Ok(trashed)) => {
                 b.movies_left += usize::from(trashed.movie_stayed);
                 b.gone.push(job.path.clone());
@@ -558,6 +583,10 @@ impl AppCore {
             let (file, why) = (crate::console::file(path), crate::console::reason(why));
             eprintln!("{}: {file}: {why}", b.working());
         }
+        for folder in &b.folders_gone {
+            let checked = self.checked_below(folder);
+            b.checked.extend(checked);
+        }
         let undoing = b.what == What::Undo;
         let (problem, failed) = (b.problem(), b.failed.len()); // before it's taken apart
         let mut undo = (!b.undo.is_empty()).then(|| UndoAction::Batch {
@@ -585,6 +614,13 @@ impl AppCore {
         };
         for moved in &b.folders {
             self.folder_was_renamed(moved);
+            self.browse_hears_of(&[moved.from.clone(), moved.to.clone()]);
+        }
+        for folder in &b.folders_gone {
+            self.folder_is_gone(folder);
+        }
+        for folder in &b.folders_there {
+            self.folder_is_there(folder, &b.checked);
         }
         if let Some(folder) = &b.made {
             self.browse_folder_made(folder);
@@ -736,7 +772,7 @@ impl AppCore {
         let mut files: Vec<PathBuf> = asked.keys().cloned().collect();
         files.sort();
         let files = self.placed(files);
-        self.start_batch(What::Delete, None, files, asked);
+        self.start_batch(What::Delete, None, files, Vec::new(), asked);
         true
     }
 
@@ -745,7 +781,7 @@ impl AppCore {
     fn recycle_after_answer(&mut self, paths: Vec<PathBuf>) {
         let files = self.placed(paths);
         if !files.is_empty() {
-            self.start_batch(What::Trash, None, files, HashMap::new());
+            self.start_batch(What::Trash, None, files, Vec::new(), HashMap::new());
         }
     }
 

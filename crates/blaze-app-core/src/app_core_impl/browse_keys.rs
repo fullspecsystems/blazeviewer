@@ -156,6 +156,11 @@ impl AppCore {
             Meaning::View => _ = self.browse_view_picked(),
             Meaning::Trash => self.browse_trash_picked(),
             Meaning::Rename => self.browse_name_picked(),
+            Meaning::NewFolder => {
+                if let Err(why) = self.browse_new_folder() {
+                    self.show_toast(&why);
+                }
+            }
             Meaning::Refresh => self.browse_refresh(),
             Meaning::Larger | Meaning::Smaller => {
                 let (layout, now) = (view.layout, self.browse_size(view.layout));

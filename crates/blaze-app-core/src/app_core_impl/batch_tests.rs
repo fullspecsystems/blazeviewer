@@ -1776,7 +1776,7 @@ fn random_day(seed: u64) {
     r.core.effects.clear();
     let mut others = 0;
     for _ in 0..60 {
-        let what = roll(18);
+        let what = roll(19);
         log.push(what);
         match what {
             0..=3 if !r.core.source.is_empty() => {
@@ -1843,6 +1843,32 @@ fn random_day(seed: u64) {
                         _ => r.rename_folder(&changed, folder).unwrap(),
                     }
                     r.settle();
+                }
+            }
+            // A whole folder goes into another one, or to the Trash, and comes back.
+            18 => {
+                r.settle();
+                let (from, to) = (roll(3), roll(3));
+                let place = |i: usize| ["photos", "other", "keepers"][i];
+                let (src, dst) = (r.dir.0.join(place(from)), r.dir.0.join(place(to)));
+                if from != to && src.is_dir() && dst.is_dir() {
+                    let trashed = trash && roll(2) == 0;
+                    match trashed {
+                        true => r.core.trash_all(Vec::new(), vec![src.clone()]),
+                        false => {
+                            (r.core).sort_all(Vec::new(), vec![src.clone()], dst, SortMode::Move)
+                        }
+                    }
+                    r.settle();
+                    let about = format!("{seed} away: {log:?}");
+                    assert!(!src.exists(), "{about}");
+                    all_there(&r, names.len() + others, &about);
+                    r.core.undo();
+                    r.settle();
+                    r.rescan();
+                    let about = format!("{seed} back again: {log:?}");
+                    assert!(src.is_dir(), "{about}");
+                    check(&r, names.len() + others, &about);
                 }
             }
             // Another name for any file: a new one, one that's there already, or its own in other letters.
@@ -1913,21 +1939,25 @@ fn check(r: &Rig, count: usize, about: &str) {
     deck.sort();
     let folder = r.core.root.file_name().unwrap().to_str().unwrap();
     assert_eq!(deck, r.files(folder), "{about}");
-    let mut all: BTreeMap<String, usize> = BTreeMap::new();
-    let folders = ["photos", "other", "keepers"].map(|f| [f.to_string(), format!("{f}-x")]);
-    let folders = folders
-        .into_iter()
-        .flatten()
-        .flat_map(|f| [f.clone(), f + "/.test-trash"]);
-    for folder in folders {
-        for name in r.files(&folder) {
-            // Each file holds the name it had at first. It may have got another one since.
-            let held = std::fs::read(r.dir.0.join(&folder).join(&name)).unwrap();
-            let first = String::from_utf8(held).unwrap();
-            assert!(first.ends_with(".jpg"), "{about}: {name} holds {first:?}");
+    all_there(r, count, about);
+}
+
+/// `count` files are somewhere in there, each once, and each holds the name it had at first. It may have got another one since.
+fn all_there(r: &Rig, count: usize, about: &str) {
+    fn go(folder: &Path, all: &mut BTreeMap<String, usize>, about: &str) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                go(&path, all, about);
+                continue;
+            }
+            let first = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+            assert!(first.ends_with(".jpg"), "{about}: {path:?} holds {first:?}");
             *all.entry(first).or_default() += 1;
         }
     }
+    let mut all = BTreeMap::new();
+    go(&r.dir.0, &mut all, about);
     assert_eq!(all.len(), count, "{about}: {all:?}");
     assert!(all.values().all(|&n| n == 1), "{about}: {all:?}");
 }

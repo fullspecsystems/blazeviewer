@@ -1,5 +1,5 @@
 use super::super::browse::folder_tests::{tree, viewing};
-use super::super::browse::tests::{at, rows, settle};
+use super::super::browse::tests::{rows, settle};
 use super::*;
 
 const FILES: [&str; 7] = [
@@ -133,19 +133,11 @@ fn a_folder_thats_gone_takes_nothing() {
 }
 
 #[test]
-fn folders_and_library_photos_stay() {
+fn a_librarys_photo_stays() {
     let (_dir, root, mut core) = start();
-    let _ = at(&core, "in", 0);
-    assert!(!core.browse_put(vec![root.join("trip/in")], &root.join("other"), Put::Usual));
-    assert_eq!(said(&core), "Only files can be moved or copied");
     let photo = root.join("Old.photoslibrary/originals/p.jpg");
     assert!(!core.browse_put(vec![photo.clone()], &root.join("other"), Put::Move));
-    assert!(photo.is_file() && root.join("trip/in/x.jpg").is_file());
-    // With a file beside it, that one goes.
-    let both = vec![root.join("trip/in"), root.join("trip/a.jpg")];
-    assert!(core.browse_put(both, &root.join("other"), Put::Usual));
-    done(&mut core);
-    assert!(root.join("trip/in/x.jpg").is_file() && !root.join("trip/a.jpg").exists());
+    assert!(photo.is_file());
 }
 
 /// A Live Photo's movie goes along with its photo. Somebody who has selected both means the same.

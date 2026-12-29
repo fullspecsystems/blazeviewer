@@ -4,7 +4,7 @@
 //! until the last one is done. The `AppCore` half is `app_core_impl/batch.rs`.
 
 use crate::file_stamp::FileStamp;
-use crate::folder_work::Moved;
+use crate::folder_work::{Done, FolderWork, Moved};
 use crate::quick_sort::SortMode;
 use crate::undo::UndoAction;
 use std::collections::HashSet;
@@ -85,6 +85,9 @@ pub(crate) struct Batch {
     /// The same for folders, and one that's new.
     pub folders: Vec<Moved>,
     pub made: Option<PathBuf>,
+    /// Folders that are gone, and those that are there again or for the first time.
+    pub folders_gone: Vec<PathBuf>,
+    pub folders_there: Vec<PathBuf>,
     /// What there is to say, when that isn't about so many files.
     pub says: Option<String>,
     /// Files with another name in the same folder now: the old one, and the new one.
@@ -150,6 +153,111 @@ pub const TRASH: &str = if cfg!(target_os = "windows") {
 };
 
 impl Batch {
+    /// One of its folders is done: what the viewer has to know, what there is to say, and how it's undone.
+    pub(crate) fn folder_done(&mut self, work: FolderWork, done: Done) {
+        let name = |p: &Path| crate::fs_tree::display_name(p);
+        let (at, now) = (done.at.clone(), name(&done.at));
+        let place = |p: &Path| p.parent().map(name).unwrap_or_default();
+        let (says, back) = match work {
+            FolderWork::New { .. } => {
+                self.made = Some(at.clone());
+                (format!("New folder {now}"), Some(FolderWork::Remove { at }))
+            }
+            FolderWork::Remove { at } => {
+                let parent = at.parent().unwrap_or(&at).to_path_buf();
+                let back = FolderWork::New {
+                    parent,
+                    name: now.clone(),
+                };
+                (format!("Folder {now} is gone again"), Some(back))
+            }
+            FolderWork::Rename { from, to } => {
+                let back = FolderWork::Rename {
+                    from: to.clone(),
+                    to: from.clone(),
+                };
+                self.folders.push(Moved { from, to });
+                (format!("Renamed to {now}"), Some(back))
+            }
+            FolderWork::Move { from, .. } if done.stayed => {
+                self.folders_there.push(at.clone());
+                let why = "copied, but the first one couldn't go to the Trash".to_string();
+                self.failed.push(((None, from), why));
+                let says = format!("{now} is copied, and it's still where it was, too");
+                (says, Some(FolderWork::Trash { at }))
+            }
+            FolderWork::Move { from, .. } => {
+                self.folders.push(Moved {
+                    from: from.clone(),
+                    to: at.clone(),
+                });
+                let says = format!("{now} moved to {}", place(&at));
+                let back = match done.handle {
+                    Some(handle) => FolderWork::TakeBack {
+                        copy: at,
+                        at: from,
+                        handle,
+                    },
+                    None => FolderWork::Rename { from: at, to: from },
+                };
+                (says, Some(back))
+            }
+            FolderWork::TakeBack { copy, .. } => {
+                if done.stayed {
+                    self.folders_there.push(at);
+                } else {
+                    self.folders.push(Moved { from: copy, to: at });
+                }
+                (format!("{now} is back where it was"), None)
+            }
+            FolderWork::Copy { .. } => {
+                self.folders_there.push(at.clone());
+                let says = format!("{now} copied to {}", place(&at));
+                (says, Some(FolderWork::Trash { at }))
+            }
+            FolderWork::Trash { .. } => {
+                self.folders_gone.push(at.clone());
+                let handle = done.handle;
+                let back = handle.map(|handle| FolderWork::Restore { at, handle });
+                (format!("{now} moved to the {TRASH}"), back)
+            }
+            FolderWork::Restore { .. } => {
+                self.folders_there.push(at);
+                (format!("Restored {now}"), None)
+            }
+        };
+        if self.total == 1 {
+            self.says = Some(says);
+        }
+        if let Some(back) = back.filter(|_| self.what != What::Undo) {
+            self.undo.push(UndoAction::Folder(back));
+        }
+    }
+
+    pub(crate) fn folder_failed(&mut self, work: FolderWork, why: String) {
+        let at = work.path();
+        let name = crate::fs_tree::display_name(&at);
+        if self.what == What::Undo && !self.again && why.starts_with(crate::folder_work::AWAY) {
+            self.later.push(UndoAction::Folder(work.clone()));
+        }
+        let what = match work {
+            FolderWork::New { .. } => "Couldn't make a folder here".to_string(),
+            FolderWork::Rename { .. } => format!("Couldn't rename {name}"),
+            FolderWork::Remove { .. } => format!("Couldn't remove {name}"),
+            FolderWork::Move { .. } => format!("Couldn't move {name}"),
+            FolderWork::Copy { .. } => format!("Couldn't copy {name}"),
+            FolderWork::Trash { .. } => format!("Couldn't move {name} to the {TRASH}"),
+            FolderWork::Restore { .. } | FolderWork::TakeBack { .. } => {
+                format!("Couldn't bring back {name}")
+            }
+        };
+        if self.total == 1 {
+            let reason = crate::quick_sort::reason(&why);
+            self.says = Some(what + &reason.map_or(String::new(), |why| format!(". {why}")));
+        }
+        self.failed.push(((None, at), why));
+    }
+
     pub fn done(&self) -> usize {
         self.total - self.failed.len()
     }
@@ -344,6 +452,8 @@ mod tests {
             renamed: Vec::new(),
             folders: Vec::new(),
             made: None,
+            folders_gone: Vec::new(),
+            folders_there: Vec::new(),
             says: None,
             arrived: Vec::new(),
             checked: HashSet::new(),

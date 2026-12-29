@@ -1,16 +1,21 @@
-//! What Blaze does with whole folders (task #360): make one, give one another name, and take a new one away again. The work is
-//! done by the Quick Sort worker, in line with the commands for files, so they can't get in each other's way.
+//! What Blaze does with whole folders (task #360): make one, give one another name, move, copy and delete it. The work is done by the
+//! Quick Sort worker, in line with the commands for files, so they can't get in each other's way.
+//!
+//! **Nothing here deletes a folder for good.** One goes to the Trash whole or stays where it is. A copy is made under a name of its own
+//! and only gets the real one when all of it is there. A move to another drive is a copy, and then the first one goes to the Trash.
 //!
 //! [`Moved`] is what follows from another name: every path that begins with the old one begins with the new one now.
 
 use crate::app_core_impl::compare::path_id;
 use crate::delete::not_in_a_photo_library;
-use crate::quick_sort::TAKEN;
+use crate::delete::RestoreHandle;
+use crate::quick_sort::{io_text, trash_one, GONE, TAKEN};
 use crate::rename::{rename_no_replace, respelled};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum FolderWork {
     /// A new one in `parent`, called that, or that with a number if the name is taken.
     New {
@@ -25,14 +30,66 @@ pub enum FolderWork {
     Remove {
         at: PathBuf,
     },
+    /// Into another folder. If there's one of that name, it gets a number.
+    Move {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// The undo of a move to another drive: the first one comes back from the Trash, and then the copy goes there.
+    TakeBack {
+        copy: PathBuf,
+        at: PathBuf,
+        handle: RestoreHandle,
+    },
+    Copy {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Trash {
+        at: PathBuf,
+    },
+    Restore {
+        at: PathBuf,
+        handle: RestoreHandle,
+    },
 }
 
-#[derive(Clone, Debug)]
+/// What came of it.
+pub(crate) struct Done {
+    /// Where the folder is now, or was.
+    pub at: PathBuf,
+    /// The one in the Trash, if it can be brought back.
+    pub handle: Option<RestoreHandle>,
+    /// It was to be moved to another drive, and the first one couldn't go to the Trash. Now there are two.
+    pub stayed: bool,
+}
+
+impl Done {
+    fn at(at: PathBuf) -> Self {
+        Self {
+            at,
+            handle: None,
+            stayed: false,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct FolderJob {
     pub work: FolderWork,
     pub batch: u64,
 }
 
+/// The place that a folder should go back to. Undo tries once more when it's there again.
+pub(crate) const AWAY: &str = "The place it was in isn't there right now.";
+/// No question whether to delete it for good, as for a file.
+pub(crate) const STAYS: &str = if cfg!(target_os = "windows") {
+    "This drive has no Recycle Bin, so it stays."
+} else {
+    "This drive has no Trash, so it stays."
+};
+pub(crate) const LIBRARY: &str = "There's a photo library in it.";
+pub(crate) const INTO_ITSELF: &str = "A folder can't be put into itself.";
 pub(crate) const NOT_EMPTY: &str = "There's something in that folder now, so it stays.";
 
 /// What this system calls a folder that has no name yet.
@@ -54,15 +111,81 @@ fn numbered(name: &str, n: usize) -> String {
 }
 
 impl FolderWork {
-    /// Where the folder is now, or was. **Runs on the worker.**
-    pub(crate) fn run(&self) -> Result<PathBuf, String> {
+    /// **Runs on the worker.** `stop`: Blaze is quitting, so a long copy ends and leaves nothing behind.
+    pub(crate) fn run(&self, stop: &AtomicBool) -> Result<Done, String> {
+        let done = self.run_with(stop, trash_one, rename_no_replace);
+        done.map_err(|e| match self {
+            Self::Restore { at, .. } | Self::TakeBack { at, .. }
+                if !crate::undo::folder_is_there(at) =>
+            {
+                format!("{AWAY} {e}")
+            }
+            _ => e,
+        })
+    }
+
+    /// With the Trash and the renaming given, so that a test can have another drive.
+    fn run_with(
+        &self,
+        stop: &AtomicBool,
+        trash: impl Fn(&Path) -> Result<Option<RestoreHandle>, String>,
+        rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<Done, String> {
         match self {
+            Self::Trash { at } => {
+                a_folder(at)?;
+                no_library(at)?;
+                let handle = trash(at).map_err(|e| format!("{STAYS} {e}"))?;
+                Ok(Done {
+                    handle,
+                    ..Done::at(at.clone())
+                })
+            }
+            Self::Restore { at, handle } => {
+                crate::delete::restore(handle.clone())?;
+                Ok(Done::at(at.clone()))
+            }
+            Self::Copy { from, to } => {
+                into_another(from, to)?;
+                let (at, ()) = first_free(to, |at| copy_tree(from, at, stop))?;
+                Ok(Done::at(at))
+            }
+            Self::Move { from, to } => {
+                into_another(from, to)?;
+                let moved = first_free(to, |at| match rename(from, at) {
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(TAKEN.into()),
+                    Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => Err(TAKEN.into()),
+                    Err(e) if e.kind() == ErrorKind::CrossesDevices => Ok(false),
+                    other => other.map(|()| true).map_err(|e| e.to_string()),
+                });
+                let (at, moved) = moved?;
+                if moved {
+                    return Ok(Done::at(at));
+                }
+                let at = first_free(to, |at| copy_tree(from, at, stop))?.0;
+                // All of it is over there. The first one isn't removed, but goes to the Trash of its own drive.
+                let trashed = trash(from);
+                Ok(Done {
+                    stayed: trashed.is_err(),
+                    handle: trashed.unwrap_or_default(),
+                    at,
+                })
+            }
+            Self::TakeBack { copy, at, handle } => {
+                crate::delete::restore(handle.clone())?;
+                // Both are there if that fails, and nothing is lost.
+                let stayed = trash(copy).is_err();
+                Ok(Done {
+                    stayed,
+                    ..Done::at(at.clone())
+                })
+            }
             Self::New { parent, name } => {
                 not_in_a_photo_library(&parent.join(name))?;
                 for n in 1..10_000 {
                     let at = parent.join(numbered(name, n));
                     match std::fs::create_dir(&at) {
-                        Ok(()) => return Ok(at),
+                        Ok(()) => return Ok(Done::at(at)),
                         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                         Err(e) => return Err(e.to_string()),
                     }
@@ -72,21 +195,19 @@ impl FolderWork {
             Self::Rename { from, to } => {
                 not_in_a_photo_library(from)?;
                 not_in_a_photo_library(to)?;
-                // A folder, and not a link to one or what has come to its place.
-                if !std::fs::symlink_metadata(from).is_ok_and(|m| m.is_dir()) {
-                    return Err("It's no longer there.".into());
-                }
+                a_folder(from)?;
                 let done = match respelled(from, to) {
                     true => std::fs::rename(from, to),
                     false => rename_no_replace(from, to),
                 };
-                done.map(|()| to.clone()).map_err(|e| match e.kind() {
-                    ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
-                    _ => e.to_string(),
-                })
+                done.map(|()| Done::at(to.clone()))
+                    .map_err(|e| match e.kind() {
+                        ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
+                        _ => e.to_string(),
+                    })
             }
             Self::Remove { at } => {
-                let gone = std::fs::remove_dir(at).map(|()| at.clone());
+                let gone = std::fs::remove_dir(at).map(|()| Done::at(at.clone()));
                 gone.map_err(|e| {
                     match std::fs::read_dir(at).is_ok_and(|mut d| d.next().is_some()) {
                         true => NOT_EMPTY.into(),
@@ -97,14 +218,233 @@ impl FolderWork {
         }
     }
 
+    /// Another folder has another name, and these may be in it.
+    pub(crate) fn follow(&mut self, m: &Moved) {
+        // It gives this folder its old name back, whatever it's called by then. So only where that is can change, and not the name.
+        let place = |to: &mut PathBuf| {
+            let name = to.file_name().map(|n| n.to_os_string());
+            let parent = to.parent().and_then(|p| m.path(p));
+            if let (Some(name), Some(parent)) = (name, parent) {
+                *to = parent.join(name);
+            }
+        };
+        match self {
+            Self::New { parent, .. } => _ = m.follow(parent),
+            Self::Remove { at } | Self::Trash { at } => _ = m.follow(at),
+            Self::Rename { from, to } | Self::Move { from, to } | Self::Copy { from, to } => {
+                m.follow(from);
+                place(to);
+            }
+            Self::Restore { at, handle } => {
+                place(at);
+                handle.follow(m);
+            }
+            Self::TakeBack { copy, at, handle } => {
+                m.follow(copy);
+                place(at);
+                handle.follow(m);
+            }
+        }
+    }
+
+    /// For one that waits by itself, because the place it goes back to was away.
+    pub(crate) fn undo_label(&self) -> String {
+        let name = crate::fs_tree::display_name(&self.path());
+        match self {
+            Self::Restore { .. } => format!("Undo Delete {name}"),
+            Self::TakeBack { .. } => format!("Undo Move {name}"),
+            _ => "Undo".into(),
+        }
+    }
+
     /// The folder it's about, as it's called before that.
     pub(crate) fn path(&self) -> PathBuf {
         match self {
             Self::New { parent, name } => parent.join(name),
-            Self::Rename { from, .. } => from.clone(),
-            Self::Remove { at } => at.clone(),
+            Self::Rename { from, .. } | Self::Move { from, .. } | Self::Copy { from, .. } => {
+                from.clone()
+            }
+            Self::Remove { at } | Self::Trash { at } => at.clone(),
+            Self::Restore { at, .. } | Self::TakeBack { at, .. } => at.clone(),
         }
     }
+}
+
+/// A folder, and not a link to one, or what has come to its place.
+fn a_folder(path: &Path) -> Result<(), String> {
+    not_in_a_photo_library(path)?;
+    match std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        true => Ok(()),
+        false => Err(GONE.into()),
+    }
+}
+
+/// Whether the folder has a photo library in it, as Pictures mostly does. Blaze changes nothing in one, and a folder takes along what's in
+/// it. Not all of the folder is gone through for that: people don't keep one deeper down.
+fn no_library(folder: &Path) -> Result<(), String> {
+    fn has(folder: &Path, deeper: usize) -> bool {
+        let inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        inside
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .any(|p| blaze_source::is_photo_library(&p) || deeper > 0 && has(&p, deeper - 1))
+    }
+    match has(folder, 2) {
+        true => Err(LIBRARY.into()),
+        false => Ok(()),
+    }
+}
+
+/// Before a folder is moved or copied: both ends are what they should be, and it doesn't go into itself, also by way of a link.
+fn into_another(from: &Path, to: &Path) -> Result<(), String> {
+    a_folder(from)?;
+    no_library(from)?;
+    not_in_a_photo_library(to)?;
+    let parent = to.parent().ok_or(GONE)?;
+    let real = |p: &Path| p.canonicalize().map_err(|e| e.to_string());
+    match real(parent)?.starts_with(real(from)?) {
+        true => Err(INTO_ITSELF.into()),
+        false => Ok(()),
+    }
+}
+
+/// Do it with that name, or with the next one that's free. `Err(TAKEN)` asks for the next.
+fn first_free<T>(
+    to: &Path,
+    mut work: impl FnMut(&Path) -> Result<T, String>,
+) -> Result<(PathBuf, T), String> {
+    let name = crate::fs_tree::display_name(to);
+    for n in 1..10_000 {
+        let at = to.with_file_name(numbered(&name, n));
+        if std::fs::symlink_metadata(&at).is_ok() {
+            continue;
+        }
+        match work(&at) {
+            Err(e) if e.starts_with(TAKEN) => {} // somebody was quicker
+            Err(e) => return Err(e),
+            Ok(t) => return Ok((at, t)),
+        }
+    }
+    Err(TAKEN.into())
+}
+
+/// Copy a folder with everything in it to `to`, which only appears when all of it is there. If that can't be, nothing of it stays.
+fn copy_tree(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
+    let temp = crate::export_worker::temp_path(to, "copy");
+    // It mustn't be there yet, so what's removed below is only ever this.
+    std::fs::create_dir(&temp).map_err(|e| e.to_string())?;
+    let done = copy_into(from, &temp, stop).and_then(|()| {
+        rename_no_replace(&temp, to).map_err(|e| match e.kind() {
+            ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => TAKEN.into(),
+            _ => e.to_string(),
+        })
+    });
+    done.inspect_err(|_| _ = std::fs::remove_dir_all(&temp))
+}
+
+fn copy_into(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Blaze was quitting.".into());
+        }
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let (one, copy) = (entry.path(), to.join(entry.file_name()));
+        if kind.is_dir() {
+            std::fs::create_dir(&copy).map_err(|e| e.to_string())?;
+            copy_into(&one, &copy, stop)?;
+        } else if kind.is_symlink() {
+            copy_link(&one, &copy).map_err(|e| e.to_string())?;
+        } else if kind.is_file() {
+            copy_file(&one, &copy)?;
+        } else {
+            return Err("There's something in it that can't be copied.".into());
+        }
+    }
+    // Last, because what's written into it changes its date, and it may not be writable at all.
+    if let Ok(about) = std::fs::metadata(from) {
+        let date = about.modified().ok();
+        let dir = date.and_then(|d| Some((d, std::fs::File::open(to).ok()?)));
+        dir.map(|(date, dir)| _ = dir.set_modified(date));
+        let _ = std::fs::set_permissions(to, about.permissions());
+    }
+    Ok(())
+}
+
+/// The first one stays, at least in the Trash, so nobody waits for the disk to have written each of them.
+fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
+    let about = std::fs::metadata(from).map_err(|e| e.to_string())?;
+    let written = std::fs::copy(from, to).map_err(io_text)?;
+    if written != about.len() {
+        let all = about.len();
+        return Err(format!("only {written} of {all} bytes arrived"));
+    }
+    // Linux doesn't carry the date over. A failure only costs the date.
+    if let (Ok(date), Ok(file)) = (
+        about.modified(),
+        std::fs::File::options().write(true).open(to),
+    ) {
+        let _ = file.set_modified(date);
+    }
+    Ok(())
+}
+
+/// The link itself, not what it leads to.
+fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    let leads_to = std::fs::read_link(from)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(leads_to, to);
+    #[cfg(windows)]
+    match std::fs::metadata(from).is_ok_and(|m| m.is_dir()) {
+        true => std::os::windows::fs::symlink_dir(leads_to, to),
+        false => std::os::windows::fs::symlink_file(leads_to, to),
+    }
+}
+
+/// Folders that somebody's account or the system can't do without: a drive, the folders at its top, the home folder and what's above it, and
+/// those that every account has in there. By the path alone, no drive is asked.
+pub(crate) fn is_needed(folder: &Path) -> bool {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    needed(folder, home.as_deref().map(Path::new))
+}
+
+fn needed(folder: &Path, home: Option<&Path>) -> bool {
+    const OWN: [&str; 17] = [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Movies",
+        "Music",
+        "Pictures",
+        "Videos",
+        "Library",
+        "Public",
+        "Applications",
+        "AppData",
+        "OneDrive",
+        "Contacts",
+        "Favorites",
+        "Links",
+        "Saved Games",
+        "Templates",
+    ];
+    if folder.file_name().is_none() || !crate::fs_tree::crumb_opens(folder) {
+        return true;
+    }
+    let Some(home) = home.filter(|h| h.parent().is_some()) else {
+        return false;
+    };
+    let name = crate::fs_tree::display_name(folder);
+    let own = || name.starts_with('.') || OWN.iter().any(|o| name.eq_ignore_ascii_case(o));
+    home.starts_with(folder) || folder.parent() == Some(home) && own()
+}
+
+/// Without what's in another one of them: that goes along with it.
+pub(crate) fn outermost(files: &mut Vec<PathBuf>, folders: &mut Vec<PathBuf>) {
+    let all: std::collections::HashSet<PathBuf> = folders.iter().cloned().collect();
+    let alone = |p: &PathBuf| !p.ancestors().skip(1).any(|a| all.contains(a));
+    files.retain(alone);
+    folders.retain(alone);
 }
 
 /// A folder has another name, or is in another place.
@@ -186,6 +526,261 @@ mod tests {
         assert_eq!(m.id("cloud-photo-17"), None);
     }
 
+    /// A folder with everything that can be in one, and what it looks like, dates and all.
+    fn a_trip(root: &Path) -> PathBuf {
+        let trip = root.join("Trip");
+        std::fs::create_dir_all(trip.join("in/deep")).unwrap();
+        std::fs::create_dir(trip.join("empty")).unwrap();
+        for (file, text) in [
+            ("a.jpg", "a"),
+            (".hidden", "h"),
+            ("in/b.jpg", "bb"),
+            ("in/deep/c.xmp", ""),
+        ] {
+            std::fs::write(trip.join(file), text).unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("in/b.jpg", trip.join("link.jpg")).unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        for p in ["a.jpg", "in"] {
+            let file = std::fs::File::open(trip.join(p));
+            file.map(|f| _ = f.set_modified(old)).ok();
+        }
+        trip
+    }
+
+    fn looks(folder: &Path) -> Vec<String> {
+        fn go(root: &Path, folder: &Path, all: &mut Vec<String>) {
+            for e in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap()) {
+                let path = e.path();
+                let name = path.strip_prefix(root).unwrap().display().to_string();
+                let (kind, about) = (e.file_type().unwrap(), e.metadata().unwrap());
+                let date = about.modified().unwrap();
+                if kind.is_dir() {
+                    all.push(format!("{name}/ {date:?}"));
+                    go(root, &path, all);
+                } else if kind.is_symlink() {
+                    all.push(format!(
+                        "{name} -> {:?}",
+                        std::fs::read_link(&path).unwrap()
+                    ));
+                } else {
+                    all.push(format!(
+                        "{name} {:?} {date:?}",
+                        std::fs::read(&path).unwrap()
+                    ));
+                }
+            }
+        }
+        let mut all = Vec::new();
+        go(folder, folder, &mut all);
+        all.sort();
+        all
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let there = std::fs::read_dir(folder).unwrap();
+        let mut names: Vec<String> = there
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    static GO: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn a_copy_is_the_same_down_to_the_dates() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = a_trip(dir.path());
+        let to = dir.path().join("else/Trip");
+        std::fs::create_dir(dir.path().join("else")).unwrap();
+        let before = looks(&trip);
+        let copy = || {
+            FolderWork::Copy {
+                from: trip.clone(),
+                to: to.clone(),
+            }
+            .run(&GO)
+            .map(|d| d.at)
+        };
+        assert_eq!(copy().unwrap(), to);
+        assert_eq!((looks(&to), looks(&trip)), (before.clone(), before.clone()));
+        // The next one stands beside it. Nothing is ever merged or replaced.
+        std::fs::write(to.join("a.jpg"), "mine").unwrap();
+        let second = copy().unwrap();
+        assert_ne!(second, to);
+        assert_eq!(looks(&second), before);
+        assert_eq!(std::fs::read(to.join("a.jpg")).unwrap(), b"mine");
+        assert_eq!(
+            names(to.parent().unwrap()).len(),
+            2,
+            "nothing else is left there"
+        );
+    }
+
+    /// Something in it can't be copied, or Blaze is quitting: then there's no copy, not even half of one.
+    #[test]
+    #[cfg(unix)]
+    fn half_a_copy_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = a_trip(dir.path());
+        let there = dir.path().join("else");
+        std::fs::create_dir(&there).unwrap();
+        let copy = |stop: &AtomicBool| {
+            let (from, to) = (trip.clone(), there.join("Trip"));
+            FolderWork::Copy { from, to }.run(stop).map(|d| d.at)
+        };
+        assert!(copy(&AtomicBool::new(true)).is_err());
+        assert_eq!(names(&there), [""; 0]);
+        use std::os::unix::fs::PermissionsExt;
+        let locked = trip.join("in/deep/c.xmp");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Whoever runs the tests as root may read everything.
+        if std::fs::read(&locked).is_err() {
+            assert!(copy(&GO).is_err());
+            assert_eq!(names(&there), [""; 0]);
+        }
+        assert!(trip.join("a.jpg").is_file());
+    }
+
+    #[test]
+    fn no_folder_goes_into_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = a_trip(dir.path());
+        let before = looks(&trip);
+        #[allow(unused_mut)]
+        let mut places = vec![trip.join("in/Trip"), trip.join("Trip")];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(trip.join("in"), dir.path().join("way")).unwrap();
+            places.push(dir.path().join("way/Trip"));
+        }
+        for to in places {
+            let from = trip.clone();
+            let copy = FolderWork::Copy {
+                from: from.clone(),
+                to: to.clone(),
+            }
+            .run(&GO);
+            assert_eq!(copy.err().unwrap(), INTO_ITSELF, "{to:?}");
+            let moved = FolderWork::Move {
+                from,
+                to: to.clone(),
+            }
+            .run(&GO);
+            assert_eq!(moved.err().unwrap(), INTO_ITSELF, "{to:?}");
+        }
+        assert_eq!(looks(&trip), before);
+    }
+
+    /// To another drive: all of it is over there before the first one goes to the Trash. If it can't, there are two, and nothing is lost.
+    #[test]
+    fn a_move_to_another_drive_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = a_trip(dir.path());
+        let there = dir.path().join("stick");
+        std::fs::create_dir(&there).unwrap();
+        let before = looks(&trip);
+        let work = FolderWork::Move {
+            from: trip.clone(),
+            to: there.join("Trip"),
+        };
+        let far = |_: &Path, _: &Path| Err(ErrorKind::CrossesDevices.into());
+        let done = work
+            .run_with(&GO, |_| Err("no Trash here".into()), far)
+            .unwrap();
+        assert!(done.stayed && done.handle.is_none());
+        assert_eq!(
+            (looks(&trip), looks(&done.at)),
+            (before.clone(), before.clone())
+        );
+        std::fs::remove_dir_all(&done.at).unwrap();
+        let checked = |p: &Path| {
+            assert_eq!(looks(&there.join("Trip")), before, "it's all there by now");
+            crate::delete::test_trash(p)
+        };
+        let done = work.run_with(&GO, checked, far).unwrap();
+        assert!(!done.stayed && !trip.exists());
+        assert_eq!(looks(&done.at), before);
+        #[cfg(target_os = "macos")]
+        {
+            let (copy, handle) = (done.at.clone(), done.handle.unwrap());
+            let back = FolderWork::TakeBack {
+                copy: copy.clone(),
+                at: trip.clone(),
+                handle,
+            };
+            assert!(!back.run(&GO).unwrap().stayed);
+            assert_eq!(looks(&trip), before);
+            assert!(!copy.exists());
+        }
+    }
+
+    #[test]
+    fn a_folder_with_a_photo_library_in_it_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let trip = a_trip(dir.path());
+        std::fs::create_dir(trip.join("in/Old.photoslibrary")).unwrap();
+        let to = dir.path().join("else");
+        for work in [
+            FolderWork::Trash { at: trip.clone() },
+            FolderWork::Move {
+                from: trip.clone(),
+                to: to.clone(),
+            },
+            FolderWork::Copy {
+                from: trip.clone(),
+                to,
+            },
+        ] {
+            assert_eq!(work.run(&GO).err().unwrap(), LIBRARY);
+        }
+        assert!(trip.is_dir());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn some_folders_are_needed() {
+        let home = Path::new("/Users/ada");
+        for f in [
+            "/",
+            "/Users",
+            "/Users/ada",
+            "/Users/ada/Documents",
+            "/Users/ada/pictures",
+            "/Users/ada/.ssh",
+            "/Volumes/Stick",
+            "/Applications",
+        ] {
+            assert!(needed(Path::new(f), Some(home)), "{f}");
+        }
+        for f in [
+            "/Users/ada/Trip",
+            "/Users/ada/Documents/Trip",
+            "/Users/ada/Trip/Documents",
+            "/Volumes/Stick/Pictures",
+            "/Users/ada/Pictures/2026",
+        ] {
+            assert!(!needed(Path::new(f), Some(home)), "{f}");
+        }
+    }
+
+    #[test]
+    fn what_goes_along_isnt_named_twice() {
+        let paths = |all: &[&str]| all.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let mut files = paths(&["/t/a.jpg", "/t/in/b.jpg", "/t/in 2/c.jpg"]);
+        let mut folders = paths(&["/t/in", "/t/in/deep", "/t/out"]);
+        outermost(&mut files, &mut folders);
+        assert_eq!(
+            (files, folders),
+            (
+                paths(&["/t/a.jpg", "/t/in 2/c.jpg"]),
+                paths(&["/t/in", "/t/out"])
+            )
+        );
+    }
+
     #[test]
     fn a_new_folder_takes_the_next_free_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -195,8 +790,9 @@ mod tests {
                 parent: parent.clone(),
                 name: "Trip".into(),
             }
-            .run()
+            .run(&AtomicBool::default())
             .unwrap()
+            .at
         };
         let names = [new(), new(), new()].map(|p| crate::fs_tree::display_name(&p));
         let mac = cfg!(target_os = "macos");
@@ -214,7 +810,8 @@ mod tests {
             FolderWork::Remove {
                 at: parent.join(name),
             }
-            .run()
+            .run(&AtomicBool::default())
+            .map(|done| done.at)
         };
         assert_eq!(remove("Trip").unwrap_err(), NOT_EMPTY);
         assert!(parent.join("Trip/a.jpg").is_file());
@@ -225,7 +822,8 @@ mod tests {
                 from: parent.join("Trip"),
                 to: parent.join(to),
             }
-            .run()
+            .run(&AtomicBool::default())
+            .map(|done| done.at)
         };
         assert_eq!(rename(&names[2]).unwrap_err(), TAKEN);
         assert!(parent.join(&names[2]).is_dir());

@@ -100,28 +100,12 @@ impl AppCore {
         let (Some(parent), Some(_)) = (folder.parent(), folder.file_name()) else {
             return Err("That can't be renamed.".into()); // a drive
         };
-        if blaze_source::photo_library_of(folder).is_some() {
-            return Err("What's in a photo library can't be renamed.".into());
-        }
-        // An archive, a PDF or a disc is read by its path again and again.
-        let packed = self.disk_container().or(self
-            .scan_root
-            .as_deref()
-            .filter(|_| self.disc_title_count() > 0));
-        if packed.is_some_and(|p| p.starts_with(folder)) {
-            return Err("Something in that folder is open. Go to another folder first.".into());
+        if let Some(why) = self.folder_stays(folder) {
+            return Err(why);
         }
         let to = parent.join(name);
         self.flush_pending_delete();
-        // A film that's read holds its folder on Windows.
-        let playing = self.video.as_ref().map(|v| v.item());
-        let inside = playing
-            .and_then(|i| self.source.path(i))
-            .is_some_and(|p| p.starts_with(folder));
-        if inside {
-            self.drop_prepared_live();
-            self.stop_video();
-        }
+        self.let_go_of(folder);
         let from = folder.to_path_buf();
         self.folder_command(What::Rename, FolderWork::Rename { from, to })
     }

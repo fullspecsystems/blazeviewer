@@ -441,7 +441,14 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
     }
     let to = path.with_file_name(".test-trash");
     std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
-    let to = to.join(path.file_name().ok_or("no name")?);
+    let name = path.file_name().ok_or("no name")?;
+    // Another one of that name is there already. The real one gives it a new name, too.
+    let free = |n: u32| match n {
+        0 => to.join(name),
+        n => to.join(format!("{n} {}", name.to_string_lossy())),
+    };
+    let to = (0..).map(free).find(|p| p.symlink_metadata().is_err());
+    let to = to.ok_or("no free name")?;
     std::fs::rename(path, &to).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     return Ok(Some(RestoreHandle {

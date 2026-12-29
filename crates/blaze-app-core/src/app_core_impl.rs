@@ -42,6 +42,7 @@ mod ends;
 mod export;
 mod export_panel;
 mod export_preview;
+mod folders;
 mod frame_capture;
 mod image_text;
 mod item_kind;

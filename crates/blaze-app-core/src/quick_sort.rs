@@ -592,6 +592,8 @@ pub struct SortOutcome {
 /// turn comes after that: it's no longer there, or it would be copied twice.
 #[derive(Default)]
 struct WentAlong {
+    /// Blaze is quitting, so a long copy ends.
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     batch: BatchId,
     files: std::collections::HashSet<PathBuf>,
 }
@@ -615,7 +617,7 @@ impl WentAlong {
                 SortDone::Filed(job, Ok(outcome))
             }
             work => {
-                let done = work.run();
+                let done = work.run(&self.stop);
                 if let SortDone::Filed(_, Ok(outcome)) = &done {
                     let went = outcome.sidecars.iter().map(|(from, _)| from.clone());
                     self.files.extend(went);
@@ -679,9 +681,13 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 8] = [
+const REASONS: [&str; 12] = [
     TAKEN,
     crate::folder_work::NOT_EMPTY,
+    crate::folder_work::LIBRARY,
+    crate::folder_work::AWAY,
+    crate::folder_work::STAYS,
+    crate::folder_work::INTO_ITSELF,
     DISK_FULL,
     CHANGED,
     GONE,
@@ -692,7 +698,7 @@ const REASONS: [&str; 8] = [
 pub(crate) const TAKEN: &str = "That name is taken.";
 const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
-const GONE: &str = "It's no longer there.";
+pub(crate) const GONE: &str = "It's no longer there.";
 const NO_FOLDER: &str = "That folder can't be opened.";
 
 /// The part of a sort's error that the person can use, if there is one.
@@ -700,7 +706,7 @@ pub(crate) fn reason(error: &str) -> Option<&'static str> {
     REASONS.into_iter().find(|r| error.starts_with(r))
 }
 
-fn io_text(e: std::io::Error) -> String {
+pub(crate) fn io_text(e: std::io::Error) -> String {
     match e.kind() {
         std::io::ErrorKind::StorageFull => format!("{DISK_FULL} {e}"),
         _ => e.to_string(),
@@ -1028,7 +1034,7 @@ pub(crate) enum SortDone {
     },
     Trashed(TrashJob, Result<Trashed, String>),
     /// Where the folder is now, or was.
-    Folder(FolderJob, Result<PathBuf, String>),
+    Folder(FolderJob, Result<crate::folder_work::Done, String>),
     Restored {
         index: Option<usize>,
         path: PathBuf,
@@ -1049,7 +1055,7 @@ pub enum UndoError {
 }
 
 impl SortWork {
-    fn run(self) -> SortDone {
+    fn run(self, stop: &std::sync::atomic::AtomicBool) -> SortDone {
         match self {
             Self::File(job) if !job.makes_folder && !job.dest_dir.is_dir() => {
                 let why = format!("{NO_FOLDER} {}", job.dest_dir.display());
@@ -1103,7 +1109,7 @@ impl SortWork {
                 }
             }
             Self::Folder(job) => {
-                let result = job.work.run();
+                let result = job.work.run(stop);
                 SortDone::Folder(job, result)
             }
             Self::Trash(mut job) => {
@@ -1206,7 +1212,7 @@ fn trash_photo(
 }
 
 /// `None`: it worked, but there's no telling where the file went, so it can't be brought back.
-fn trash_one(path: &Path) -> Result<Option<RestoreHandle>, String> {
+pub(crate) fn trash_one(path: &Path) -> Result<Option<RestoreHandle>, String> {
     #[cfg(test)]
     return crate::delete::test_trash(path);
     #[cfg(not(test))]
@@ -1277,7 +1283,10 @@ impl SortQueue {
         std::thread::Builder::new()
             .name("blaze-quick-sort".into())
             .spawn(move || {
-                let mut along = WentAlong::default();
+                let mut along = WentAlong {
+                    stop: stopped.clone(),
+                    ..Default::default()
+                };
                 for (deck, work) in rx {
                     if stopped.load(std::sync::atomic::Ordering::Relaxed)
                         || tx.send((deck, along.run(work))).is_err()
@@ -2556,7 +2565,7 @@ mod tests {
                 slot_label: String::new(),
                 seen,
             });
-            let SortDone::Filed(_, result) = work.run() else {
+            let SortDone::Filed(_, result) = work.run(&Default::default()) else {
                 panic!("filed")
             };
             assert_eq!(result.is_ok(), sorted, "{mode:?} {replaced}");

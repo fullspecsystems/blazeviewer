@@ -52,6 +52,7 @@ pub enum Meaning {
     Trash,
     /// Somebody types another name for the selected file or folder.
     Rename,
+    NewFolder,
     Refresh,
     /// Larger pictures, or smaller ones.
     Larger,
@@ -116,6 +117,10 @@ pub fn of_key(
         Enter | NumpadEnter if command => Meaning::View,
         // Explorer's key everywhere, and one without Fn on the Mac (the owner, 2026-12-29).
         F2 if plain => Meaning::Rename,
+        // Finder's, and Explorer's (the owner, 2026-12-29).
+        KeyN if mods.shift && !mods.alt && mods.logo == mac && mods.ctrl != mac => {
+            Meaning::NewFolder
+        }
         Enter | NumpadEnter if shift && mac => Meaning::Rename,
         ArrowUp if shift && grid => Meaning::Reach(Step::Lines(-1)),
         ArrowDown if shift && grid => Meaning::Reach(Step::Lines(1)),

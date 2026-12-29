@@ -236,23 +236,24 @@ impl AppCore {
 
     // ── Delete ──
 
-    /// The selected files go to the Trash. With more than one it asks first and says how many (the owner, 2026-12-29). Folders
-    /// stay where they are.
+    /// The selected files go to the Trash. With more than one it asks first and says how many (the owner, 2026-12-29).
     pub fn browse_trash_picked(&mut self) {
         // Right after a letter was typed, nobody has seen yet what's selected now.
         if self.dialog_open || self.quitting() || !self.browse.rows_match() {
             return;
         }
-        let files = self.picked_files();
-        match files.len() {
+        let (mut files, mut folders) = self.picked_paths();
+        crate::folder_work::outermost(&mut files, &mut folders);
+        match files.len() + folders.len() {
             0 if self.browse_view().selected == 0 => self.show_toast("Nothing is selected"),
             0 => self.show_toast("Only files can be moved or deleted"),
-            1 => self.trash_files(files),
+            1 => self.trash_all(files, folders),
             n => {
-                let photos = files.iter().all(|f| crate::batch::is_picture(f));
+                let photos =
+                    folders.is_empty() && files.iter().all(|f| crate::batch::is_picture(f));
                 let name = crate::batch::count(n, photos);
                 self.forget_delete_question();
-                self.browse.to_trash = Some(files);
+                self.browse.to_trash = Some((files, folders));
                 self.dialog_open = true;
                 self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
                     name,
@@ -265,13 +266,22 @@ impl AppCore {
 
     /// The answer to that. Returns false when the question was another one.
     pub(super) fn answer_browse_trash(&mut self, yes: bool) -> bool {
-        let Some(files) = self.browse.to_trash.take() else {
+        let Some((files, folders)) = self.browse.to_trash.take() else {
             return false;
         };
         if yes {
-            self.trash_files(files);
+            self.trash_all(files, folders);
         }
         true
+    }
+
+    /// The selected files, and the selected folders.
+    fn picked_paths(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let files = self.picked_files();
+        let folders = self.browse_picked();
+        let of: HashSet<&PathBuf> = files.iter().collect();
+        let folders = folders.into_iter().filter(|p| !of.contains(p)).collect();
+        (files, folders)
     }
 
     fn picked_files(&self) -> Vec<PathBuf> {

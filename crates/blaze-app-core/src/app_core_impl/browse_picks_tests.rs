@@ -484,7 +484,7 @@ fn delete_is_about_the_selected_files() {
         Dismissed(Some(contract::DialogKind::Confirm)),
     ] {
         core.handle(contract::CoreEvent::MenuAction(Action::Delete));
-        assert_eq!(asked(&mut core), Some((true, "2 photos".into())));
+        assert_eq!(asked(&mut core), Some((true, "3 items".into())));
         assert_eq!(
             there(&root, "trip").len(),
             4,
@@ -502,10 +502,10 @@ fn delete_is_about_the_selected_files() {
     asked(&mut core);
     answer(&mut core, ConfirmAnswered(true));
     assert_eq!(there(&root, "trip"), ["b.jpg", "lake.jpg"]);
-    assert!(root.join("trip/in/x.jpg").is_file(), "folders stay");
+    assert!(!root.join("trip/in").exists());
     assert_eq!(
         said(&core),
-        format!("2 photos moved to the {}", crate::batch::TRASH)
+        format!("3 items moved to the {}", crate::batch::TRASH)
     );
     // The viewer had nothing to do with any of that.
     assert_eq!(core.displayed_item, item);
@@ -701,7 +701,20 @@ fn a_new_folder_is_selected() {
     core.persist_prefs = false;
     core.browse_click(at(&core, "b.jpg"));
     toggle(&mut core, "c.jpg");
-    core.browse_new_folder().unwrap();
+    // By its key, which is Finder's on the Mac and Explorer's elsewhere.
+    core.browse_take_keys(true);
+    let mac = cfg!(target_os = "macos");
+    let mods = contract::Modifiers {
+        shift: true,
+        logo: mac,
+        ctrl: !mac,
+        alt: false,
+    };
+    core.handle(contract::CoreEvent::KeyDown {
+        key: BlazeKey::KeyN,
+        mods,
+        repeat: false,
+    });
     done(&mut core);
     assert_eq!(selected(&core), [crate::folder_work::UNTITLED]);
     core.browse_rename(at(&core, crate::folder_work::UNTITLED), "Best")
@@ -723,9 +736,6 @@ fn delete_does_nothing_where_it_shouldnt() {
             .map_or(String::new(), |t| t.message.clone())
     };
     core.browse_take_keys(true);
-    core.browse_focus(at(&core, "in"));
-    core.browse_trash_picked();
-    assert_eq!(said(&core), "Only files can be moved or deleted");
     core.browse_pick_none();
     core.browse_trash_picked();
     assert_eq!(said(&core), "Nothing is selected");
