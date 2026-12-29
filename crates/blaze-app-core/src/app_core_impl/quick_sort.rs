@@ -193,7 +193,7 @@ impl AppCore {
                         }
                     }
                 }
-                SortDone::Trashed(..) | SortDone::Restored { .. } => {} // only ever in a batch
+                SortDone::Trashed(..) | SortDone::Restored { .. } | SortDone::Folder(..) => {} // only ever in a batch
             }
         }
         self.batch_takes_long();

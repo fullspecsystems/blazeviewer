@@ -172,6 +172,8 @@ pub enum UndoAction {
         show: crate::batch::Show,
         entries: Vec<UndoAction>,
     },
+    /// Undo what was done with a folder, by doing this. Only ever in a [`Batch`](Self::Batch).
+    Folder(crate::folder_work::FolderWork),
     /// Undo a change to a photo library (task #258), by asking it for the opposite.
     Library {
         library: std::sync::Arc<dyn crate::library_view::PhotoLibrary>,
@@ -203,6 +205,76 @@ pub enum UndoAction {
 }
 
 impl UndoAction {
+    /// A folder has another name, and what's to be undone may be about files in there.
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
+        use crate::folder_work::FolderWork;
+        match self {
+            Self::SaveRotation { path, .. } => _ = m.follow(path),
+            Self::Deletion {
+                path,
+                handle,
+                movie,
+                ..
+            } => {
+                m.follow(path);
+                handle.follow(m);
+                movie.iter_mut().for_each(|h| h.follow(m));
+            }
+            Self::Sorted {
+                from,
+                to,
+                sidecars,
+                files,
+                ..
+            } => {
+                let pairs = sidecars.iter_mut().flat_map(|(from, to)| [from, to]);
+                [from, to]
+                    .into_iter()
+                    .chain(pairs)
+                    .for_each(|p| _ = m.follow(p));
+                files.iter_mut().for_each(|f| f.follow(m));
+            }
+            Self::Batch {
+                checked,
+                show,
+                entries,
+                ..
+            } => {
+                *checked = checked
+                    .iter()
+                    .map(|p| m.path(p).unwrap_or(p.clone()))
+                    .collect();
+                if let crate::batch::Show::OnScreen(Some(photo)) = show {
+                    m.follow(photo);
+                }
+                entries.iter_mut().for_each(|e| e.follow(m));
+            }
+            Self::Folder(work) => match work {
+                FolderWork::New { parent, .. } => _ = m.follow(parent),
+                FolderWork::Remove { at } => _ = m.follow(at),
+                // It gives this folder its old name back, whatever it's called by then. So only where that is can change, and
+                // not the name.
+                FolderWork::Rename { from, to } => {
+                    m.follow(from);
+                    let name = to.file_name().map(|n| n.to_os_string());
+                    let parent = to.parent().and_then(|p| m.path(p));
+                    if let (Some(name), Some(parent)) = (name, parent) {
+                        *to = parent.join(name);
+                    }
+                }
+            },
+            Self::Again(action) => action.follow(m),
+            Self::Deselected { place, ids, .. } => {
+                m.follow(&mut place.1);
+                *ids = ids
+                    .iter()
+                    .map(|id| m.id(id).unwrap_or(id.clone()))
+                    .collect();
+            }
+            Self::Library { .. } | Self::LibraryDelete(_) => {}
+        }
+    }
+
     /// Forget where in the deck it was.
     pub(crate) fn leave_deck(&mut self) {
         match self {
@@ -211,6 +283,7 @@ impl UndoAction {
             Self::Again(action) => action.leave_deck(),
             // These never had a place in it.
             Self::SaveRotation { .. }
+            | Self::Folder(_)
             | Self::Library { .. }
             | Self::Deselected { .. }
             | Self::LibraryDelete(_) => {}
@@ -234,6 +307,7 @@ impl UndoAction {
                 format!("Undo {title}")
             }
             UndoAction::Again(action) => action.menu_label(),
+            UndoAction::Folder(_) => "Undo".into(),
             UndoAction::Deselected { .. } => "Undo Deselect All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }

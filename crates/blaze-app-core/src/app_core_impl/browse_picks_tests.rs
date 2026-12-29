@@ -574,7 +574,6 @@ fn a_renamed_file_stays_selected() {
         core.browse_rename(At { version, row }, "x.jpg").is_err(),
         "of rows from before"
     );
-    assert!(core.browse_rename(at(&core, "in"), "within").is_err());
     assert_eq!(
         core.browse_rename(at(&core, "b.jpg"), "").unwrap_err(),
         "Type a name."
@@ -583,6 +582,83 @@ fn a_renamed_file_stays_selected() {
         there(&root, "trip"),
         ["b.jpg", "c.jpg", "d.jpg", "lake.jpg", "zebra.jpg"]
     );
+}
+
+/// Browse goes on where it was: at the row, in the folder, with what's open in the list, and Back still leads back.
+#[test]
+fn browse_follows_a_folder_with_another_name() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    let renamed = |core: &mut AppCore, from: &str, to: &str| {
+        core.browse_rename(at(core, from), to).unwrap();
+        done(core);
+        core.browse_refresh();
+        settle(core);
+    };
+    assert!(core.browse_set_open(at(&core, "in"), true));
+    settle(&mut core);
+    renamed(&mut core, "in", "zurich");
+    assert_eq!(selected(&core), ["zurich"]);
+    assert_eq!(rows(&core)[..3], ["out", "zurich", "x.jpg"], "still open");
+    let file = at(&core, "x.jpg");
+    core.browse_focus(file);
+    assert_eq!(core.browse_picked(), [root.join("trip/zurich/x.jpg")]);
+    // Into it, and the one above gets another name.
+    core.browse_to(root.join("trip/zurich"));
+    settle(&mut core);
+    core.rename_folder(&root.join("trip"), "Journey").unwrap();
+    while core.batch_running() {
+        core.poll_quick_sort();
+    }
+    // At once: the old rows are gone, because a click on one would lead nowhere, and the tree has the new name.
+    assert_eq!(core.browse_view().rows, 0);
+    let names: Vec<_> = core
+        .browse_tree_rows()
+        .iter()
+        .map(|r| r.name.to_string())
+        .collect();
+    assert!(
+        names.contains(&"Journey".into()) && !names.contains(&"trip".into()),
+        "{names:?}"
+    );
+    settle(&mut core);
+    let zurich = root.join("Journey/zurich");
+    assert_eq!(core.browse_view().folder, Some(zurich.clone()));
+    assert_eq!(rows(&core), ["x.jpg"]);
+    let marked = |core: &AppCore| {
+        let rows = core.browse_tree_rows();
+        rows.iter()
+            .find(|r| r.is_current)
+            .map(|r| r.path.to_path_buf())
+    };
+    assert_eq!(marked(&core), Some(zurich));
+    assert!(core.browse_back());
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(root.join("Journey")));
+    assert_eq!(rows(&core)[..3], ["out", "zurich", "x.jpg"]);
+    assert_eq!(
+        core.source.path(0).unwrap().parent().unwrap(),
+        root.join("Journey")
+    );
+}
+
+/// It's selected as soon as it's there, for its name to be typed.
+#[test]
+fn a_new_folder_is_selected() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.browse_click(at(&core, "b.jpg"));
+    toggle(&mut core, "c.jpg");
+    core.browse_new_folder().unwrap();
+    done(&mut core);
+    assert_eq!(selected(&core), [crate::folder_work::UNTITLED]);
+    core.browse_rename(at(&core, crate::folder_work::UNTITLED), "Best")
+        .unwrap();
+    done(&mut core);
+    assert_eq!(selected(&core), ["Best"]);
+    assert!(root.join("trip/Best").is_dir());
 }
 
 /// What can't be deleted from here, and when nobody can know what they'd delete.

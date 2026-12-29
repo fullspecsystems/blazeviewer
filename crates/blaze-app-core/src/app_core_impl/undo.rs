@@ -212,6 +212,15 @@ impl AppCore {
                 ..
             } => self.undo_batch(photos, checked, show, entries, false),
             UndoAction::Again(_) => unreachable!("it's been taken out"),
+            one @ UndoAction::Folder(_) => {
+                self.undo_batch(
+                    false,
+                    Default::default(),
+                    Default::default(),
+                    vec![one],
+                    false,
+                );
+            }
             UndoAction::Deselected { place, ids, words } => self.select_again(place, ids, &words),
             UndoAction::LibraryDelete(photos) => {
                 let what = if photos == 1 { "it" } else { "them" };

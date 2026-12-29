@@ -1376,10 +1376,7 @@ fn a_name_that_is_taken_stays_whose_it_is() {
     for name in ["b.jpg", "free.jpg"] {
         r.rename("photos/a.jpg", name).unwrap();
         r.settle();
-        assert_eq!(
-            r.said(),
-            "1 photo couldn't be renamed. There's another file with that name."
-        );
+        assert_eq!(r.said(), "1 photo couldn't be renamed. That name is taken.");
         assert_eq!(
             (r.files("photos"), r.deck()),
             (before.clone(), ABCDE.map(String::from).to_vec())
@@ -1516,6 +1513,234 @@ fn a_folder_still_being_read_has_the_new_name_only() {
     assert!(!r.core.deleted.contains(&r.dir.0.join("photos/a.jpg")));
 }
 
+impl Rig {
+    fn rename_folder(&mut self, folder: &str, to: &str) -> Result<(), String> {
+        let path = self.dir.0.join(folder);
+        self.core.rename_folder(&path, to)
+    }
+}
+
+/// The viewer's own folder gets another name: the same photos, the same one on screen, the same checks. And an undo from before that
+/// still finds the way back.
+#[test]
+fn a_renamed_folder_takes_everything_along() {
+    let mut r = rig("folder_along", &ABCDE);
+    r.open("photos", &[]);
+    r.core.effects.clear();
+    r.core.playlist.jump_to(2);
+    r.shown();
+    r.select(&["b.jpg", "e.jpg"]);
+    r.core.sort_files(
+        vec![r.dir.0.join("photos/d.jpg")],
+        r.dir.0.join("prints"),
+        SortMode::Move,
+    );
+    r.settle();
+    r.core.effects.clear();
+    r.core.settings.pinned_folders = vec![r.dir.0.join("photos/in"), r.dir.0.join("photos 2")];
+    r.rename_folder("photos", "Trip").unwrap();
+    r.settle();
+    assert_eq!(r.said(), "Renamed to Trip");
+    assert_eq!(
+        (r.deck(), r.here().unwrap()),
+        (
+            ["a.jpg", "b.jpg", "c.jpg", "e.jpg"]
+                .map(String::from)
+                .to_vec(),
+            "c.jpg".into()
+        )
+    );
+    let trip = r.dir.0.join("Trip");
+    assert_eq!(r.core.source.path(0).unwrap(), trip.join("a.jpg"));
+    assert_eq!(
+        (&r.core.root, r.core.scan_root.as_ref()),
+        (&trip, Some(&trip))
+    );
+    assert_eq!(r.selected(), ["b.jpg", "e.jpg"]);
+    assert_eq!(
+        r.core.settings.pinned_folders,
+        [trip.join("in"), r.dir.0.join("photos 2")]
+    );
+    assert!(rescans(&mut r.core), "read again under its new name");
+    // Out of order would be wrong, in order everything goes back.
+    assert_eq!(r.undo_title().unwrap(), "Undo Rename");
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.core.root, r.dir.0.join("photos"));
+    r.core.undo();
+    r.settle();
+    r.rescan();
+    assert_eq!(
+        (r.deck(), r.files("photos")),
+        (
+            ABCDE.map(String::from).to_vec(),
+            ABCDE.map(String::from).to_vec()
+        )
+    );
+}
+
+/// What was deleted or sorted before the folder got its name comes back into it, also when the rename itself can't be undone
+/// any more.
+#[test]
+#[cfg(target_os = "macos")]
+fn what_was_undoable_still_is() {
+    let mut r = rig("folder_undo", &ABCDE);
+    r.select(&["a.jpg", "b.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    r.select(&["c.jpg"]);
+    r.core.sort_selected(0);
+    r.settle();
+    for (folder, to) in [("photos", "Trip"), ("keepers", "Best")] {
+        r.rename_folder(folder, to).unwrap();
+        r.settle();
+        r.core.undo_stack.pop(); // as if that had failed
+    }
+    r.core.undo();
+    r.settle();
+    assert_eq!(
+        (r.files("Trip"), r.files("Best").len()),
+        (vec!["c.jpg".into(), "d.jpg".into(), "e.jpg".into()], 0)
+    );
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("Trip"), ABCDE);
+    assert!(!r.dir.0.join("photos").exists());
+}
+
+/// A film goes on where it was left, whatever it's called by then, or its folder.
+#[test]
+fn a_renamed_film_goes_on_where_it_was() {
+    let mut r = rig("film", &["a.mp4", "b.mp4"]);
+    let (deck, at) = (r.core.source.clone(), Duration::from_secs(90));
+    r.core.video_resume.keep(deck.as_ref(), 1, at);
+    r.rename("photos/b.mp4", "holiday.mp4").unwrap();
+    r.settle();
+    let left = |r: &Rig, i: usize| r.core.video_resume.get(r.core.source.as_ref(), i);
+    assert_eq!((left(&r, 0), left(&r, 1)), (None, Some(at)));
+    r.rename_folder("photos", "films").unwrap();
+    r.settle();
+    assert_eq!((left(&r, 0), left(&r, 1)), (None, Some(at)));
+}
+
+/// Another name, and by a second rename the first one again. Undo goes back step by step.
+#[test]
+fn a_folder_renamed_there_and_back_is_undone_step_by_step() {
+    let mut r = rig("folder_twice", &ABCDE);
+    for (from, to) in [("photos", "Trip"), ("Trip", "Rome"), ("Rome", "photos")] {
+        r.rename_folder(from, to).unwrap();
+        r.settle();
+    }
+    for name in ["Rome", "Trip", "photos"] {
+        r.core.undo();
+        r.settle();
+        assert_eq!(r.said(), format!("Renamed to {name}"));
+        assert_eq!(r.files(name), ABCDE);
+        assert_eq!(
+            r.core.source.path(0).unwrap(),
+            r.dir.0.join(name).join("a.jpg")
+        );
+    }
+    assert_eq!(r.undo_title(), None);
+    // The folder above it as well: the inner one still gets its old name back, in there.
+    std::fs::create_dir_all(r.dir.0.join("photos/in")).unwrap();
+    r.rename_folder("photos/in", "inner").unwrap();
+    r.settle();
+    r.rename_folder("photos", "Trip").unwrap();
+    r.settle();
+    r.core.undo_stack.pop();
+    r.core.undo();
+    r.settle();
+    assert!(r.dir.0.join("Trip/in").is_dir());
+}
+
+/// The folder that a Quick Sort goes to gets another name. The next one goes there, too, and doesn't make the old one again.
+#[test]
+fn a_quick_sort_follows_its_folder() {
+    let mut r = rig("folder_slot", &ABCDE);
+    r.select(&["a.jpg"]);
+    r.core.sort_selected(0);
+    r.settle();
+    r.rename_folder("keepers", "Best").unwrap();
+    r.settle();
+    r.select(&["b.jpg"]);
+    r.core.sort_selected(0);
+    r.settle();
+    assert_eq!(r.files("Best"), ["a.jpg", "b.jpg"]);
+    assert!(!r.dir.0.join("keepers").exists());
+}
+
+#[test]
+fn some_folders_cant_be_renamed() {
+    let mut r = rig("folder_no", &ABCDE);
+    beside(&r, "album", &["x.jpg"]);
+    r.rename_folder("photos", "album").unwrap();
+    r.settle();
+    assert_eq!(r.said(), "Couldn't rename photos. That name is taken.");
+    assert_eq!(
+        (
+            r.files("photos").len(),
+            r.files("album").len(),
+            r.undo_title()
+        ),
+        (5, 1, None)
+    );
+    assert_eq!(
+        r.rename_folder("album", "a/b").unwrap_err(),
+        crate::rename::name_trouble("a/b").unwrap()
+    );
+    let library = beside(&r, "Old.photoslibrary/originals", &["x.jpg"]);
+    assert!(r
+        .core
+        .rename_folder(library[0].parent().unwrap(), "y")
+        .is_err());
+    let drive = Path::new(if cfg!(windows) { "C:\\" } else { "/" });
+    assert!(r.core.rename_folder(drive, "y").is_err());
+    // Read by its path again and again, so it would be gone.
+    let zip = r.dir.0.join("album/all.zip");
+    let deck = crate::app_core_impl::test_support::FakeArchive {
+        names: vec!["1.jpg".into()],
+        container: zip.clone(),
+    };
+    r.core.rebuild_playlist(Arc::new(deck), zip, None, false, 0);
+    assert!(r
+        .rename_folder("album", "other")
+        .unwrap_err()
+        .starts_with("Something in that folder is open"));
+    assert!(r.files("album").contains(&"x.jpg".to_string()));
+}
+
+#[test]
+fn a_new_folder_can_be_taken_back_while_its_empty() {
+    let mut r = rig("new_folder", &ABCDE);
+    let photos = r.dir.0.join("photos");
+    let name = crate::folder_work::UNTITLED;
+    r.core.new_folder(&photos).unwrap();
+    assert!(r.core.new_folder(&photos).is_err(), "one after the other");
+    r.settle();
+    assert_eq!(r.said(), format!("New folder {name}"));
+    assert_eq!(r.undo_title().unwrap(), "Undo New Folder");
+    assert!(photos.join(name).is_dir() && r.deck().len() == 5);
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.said(), format!("Folder {name} is gone again"));
+    assert!(!photos.join(name).exists());
+    // With another name, and then with something in it.
+    r.core.new_folder(&photos).unwrap();
+    r.settle();
+    r.core.rename_folder(&photos.join(name), "Best").unwrap();
+    r.settle();
+    r.core.undo_stack.pop();
+    std::fs::write(photos.join("Best/z.jpg"), "z").unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(
+        r.said(),
+        "Couldn't remove Best. There's something in that folder now, so it stays."
+    );
+    assert!(photos.join("Best/z.jpg").is_file());
+}
+
 /// Random commands on real files. Whatever happens, no file is ever lost or changed, the deck is
 /// what's in the folder, and undoing everything brings it all back.
 #[test]
@@ -1545,7 +1770,7 @@ fn random_day(seed: u64) {
     r.core.effects.clear();
     let mut others = 0;
     for _ in 0..60 {
-        let what = roll(17);
+        let what = roll(18);
         log.push(what);
         match what {
             0..=3 if !r.core.source.is_empty() => {
@@ -1554,7 +1779,19 @@ fn random_day(seed: u64) {
             }
             4 => r.core.sort_selected(0),
             5 if trash => r.core.trash_selected(),
-            6 => r.core.undo(),
+            6 => {
+                let renames = r.undo_title().is_some_and(|t| t == "Undo Rename");
+                r.core.undo();
+                // That may have been half of there and back (17), and the rest of the day goes by the first names.
+                for folder in ["photos", "other", "keepers"].iter().filter(|_| renames) {
+                    r.settle();
+                    let changed = format!("{folder}-x");
+                    if r.dir.0.join(&changed).is_dir() {
+                        r.rename_folder(&changed, folder).unwrap();
+                        r.settle();
+                    }
+                }
+            }
             7 => r.core.show_only_selected(roll(2) == 0),
             8 => {
                 r.core
@@ -1579,6 +1816,27 @@ fn random_day(seed: u64) {
                         }
                     }
                     _ => some.iter().for_each(|p| r.core.check_file(p, roll(2) == 0)),
+                }
+            }
+            // Another name for a whole folder, and back: by an undo, or by another rename.
+            17 => {
+                r.settle();
+                let folder = ["photos", "other", "keepers"][roll(3)];
+                let changed = format!("{folder}-x");
+                if r.dir.0.join(folder).is_dir() && r.rename_folder(folder, &changed).is_ok() {
+                    r.settle();
+                    r.rescan();
+                    assert!(!r.dir.0.join(folder).exists(), "{seed}: {log:?}");
+                    check(
+                        &r,
+                        names.len() + others,
+                        &format!("{seed} renamed: {log:?}"),
+                    );
+                    match roll(2) {
+                        0 => r.core.undo(),
+                        _ => r.rename_folder(&changed, folder).unwrap(),
+                    }
+                    r.settle();
                 }
             }
             // Another name for any file: a new one, one that's there already, or its own in other letters.
@@ -1650,17 +1908,15 @@ fn check(r: &Rig, count: usize, about: &str) {
     let folder = r.core.root.file_name().unwrap().to_str().unwrap();
     assert_eq!(deck, r.files(folder), "{about}");
     let mut all: BTreeMap<String, usize> = BTreeMap::new();
-    for folder in [
-        "photos",
-        "other",
-        "keepers",
-        "photos/.test-trash",
-        "other/.test-trash",
-        "keepers/.test-trash",
-    ] {
-        for name in r.files(folder) {
+    let folders = ["photos", "other", "keepers"].map(|f| [f.to_string(), format!("{f}-x")]);
+    let folders = folders
+        .into_iter()
+        .flatten()
+        .flat_map(|f| [f.clone(), f + "/.test-trash"]);
+    for folder in folders {
+        for name in r.files(&folder) {
             // Each file holds the name it had at first. It may have got another one since.
-            let held = std::fs::read(r.dir.0.join(folder).join(&name)).unwrap();
+            let held = std::fs::read(r.dir.0.join(&folder).join(&name)).unwrap();
             let first = String::from_utf8(held).unwrap();
             assert!(first.ends_with(".jpg"), "{about}: {name} holds {first:?}");
             *all.entry(first).or_default() += 1;

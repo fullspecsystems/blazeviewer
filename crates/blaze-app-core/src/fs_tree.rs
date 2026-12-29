@@ -433,6 +433,32 @@ impl FsTree {
         }
     }
 
+    /// A folder has another name. It stays open, and so does what's open in it.
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
+        let mut at_all = m.follow(&mut self.root);
+        self.current.iter_mut().for_each(|c| at_all |= m.follow(c));
+        for (mut path, mut node) in std::mem::take(&mut self.nodes) {
+            at_all |= m.follow(&mut path);
+            for child in node.children.iter_mut().flatten() {
+                let (DiskTarget::Directory(p) | DiskTarget::Archive(p)) = child;
+                at_all |= m.follow(p);
+            }
+            self.nodes.insert(path, node);
+        }
+        self.searched = std::mem::take(&mut self.searched)
+            .into_iter()
+            .map(|f| m.path(&f).unwrap_or(f))
+            .collect();
+        // Among the others it may belong to another place now.
+        let parent = m.to.parent().map(Path::to_path_buf);
+        let children = |p: &PathBuf| Some((p.clone(), self.nodes.get(p)?.children.clone()?));
+        if let Some((parent, children)) = parent.as_ref().and_then(children) {
+            self.set_children(&parent, children);
+        } else if at_all {
+            self.changed();
+        }
+    }
+
     fn put(&mut self, target: DiskTarget, there: bool) -> bool {
         let Some(folder) = target.path().parent() else {
             return false;

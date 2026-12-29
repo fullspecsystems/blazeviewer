@@ -491,6 +491,53 @@ impl Browse {
         }
     }
 
+    /// A folder has another name. Whoever is in it, at it, or could go back to it, still is and can.
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
+        let inside = matches!(&self.place, Place::Folder(f) if m.path(f).is_some());
+        let place = |p: &mut Place| {
+            if let Place::Folder(folder) = p {
+                m.follow(folder);
+            }
+        };
+        let folders = |open: &mut BTreeSet<PathBuf>| {
+            *open = std::mem::take(open)
+                .into_iter()
+                .map(|f| m.path(&f).unwrap_or(f))
+                .collect();
+        };
+        place(&mut self.place);
+        folders(&mut self.open);
+        for stop in self.back.iter_mut().chain(&mut self.forward) {
+            place(&mut stop.place);
+            folders(&mut stop.open);
+            [&mut stop.focus, &mut stop.top]
+                .into_iter()
+                .flatten()
+                .for_each(|s| m.follow_id(&mut s.id));
+        }
+        let spots = [
+            &mut self.focus,
+            &mut self.top,
+            &mut self.check_from,
+            &mut self.picks.anchor,
+        ];
+        spots
+            .into_iter()
+            .flatten()
+            .for_each(|s| m.follow_id(&mut s.id));
+        let ids = [&mut self.on_screen_id, &mut self.waits_at]
+            .into_iter()
+            .flatten();
+        ids.for_each(|id| m.follow_id(id));
+        self.lost_archive.iter_mut().for_each(|a| _ = m.follow(a));
+        if inside {
+            // What's listed has the old paths, and a click on one would lead nowhere.
+            let stop = self.stop();
+            self.go(stop);
+        }
+        self.stale = matches!(self.place, Place::Folder(_));
+    }
+
     /// Where somebody is now, for coming back.
     pub(crate) fn stop(&self) -> Stop {
         Stop {

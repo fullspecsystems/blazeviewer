@@ -118,6 +118,14 @@ pub enum RecycleOutcome {
 #[derive(Clone)]
 pub struct RestoreHandle(trash::TrashItem);
 
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+impl RestoreHandle {
+    /// The folder it goes back to has another name.
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
+        m.follow(&mut self.0.original_parent);
+    }
+}
+
 /// Send `path` to the OS Recycle Bin / Trash and report whether it actually recycled to a
 /// restorable bin. No confirmation — the deletion is reversible, mirroring Explorer's `Del`.
 /// `Err` when the OS refused the trash operation (the caller then offers permanent delete).
@@ -437,6 +445,15 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
 pub struct RestoreHandle {
     original: std::path::PathBuf,
     trashed: std::path::PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl RestoreHandle {
+    /// The folder it goes back to has another name. The Trash itself never has, but the tests' own is beside the file.
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
+        m.follow(&mut self.original);
+        m.follow(&mut self.trashed);
+    }
 }
 
 /// Send `path` to the macOS Trash and return a restorable handle. macOS never silently

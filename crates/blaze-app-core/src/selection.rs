@@ -242,6 +242,22 @@ impl Selection {
         }
     }
 
+    /// A folder has another name, and so have the files in it.
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
+        let ids = |ids: &mut HashSet<String>| {
+            *ids = ids.drain().map(|id| m.id(&id).unwrap_or(id)).collect();
+        };
+        m.follow(&mut self.place);
+        [&mut self.ids, &mut self.left].into_iter().for_each(ids);
+        self.all.iter_mut().for_each(ids);
+        for (mut folder, mut files) in std::mem::take(&mut self.elsewhere) {
+            m.follow(&mut folder);
+            ids(&mut files);
+            self.elsewhere.entry(folder).or_default().extend(files);
+        }
+        self.changes += 1;
+    }
+
     /// Select what will be in the deck in a moment.
     pub(crate) fn expect(&mut self, ids: impl Iterator<Item = String>) {
         self.ids.extend(ids);

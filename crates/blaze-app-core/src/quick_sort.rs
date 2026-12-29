@@ -25,6 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::file_stamp::FileStamp;
+use crate::folder_work::FolderJob;
 use crate::rename::respelled;
 
 use serde::{Deserialize, Serialize};
@@ -606,6 +607,12 @@ impl SortedFile {
         }
     }
 
+    /// The folder of one of them has another name.
+    pub(crate) fn follow(&mut self, m: &crate::folder_work::Moved) {
+        m.follow(&mut self.from);
+        m.follow(&mut self.to);
+    }
+
     fn arrival_changed(&self) -> bool {
         self.to_stamp.is_none() || FileStamp::of(&self.to) != self.to_stamp
     }
@@ -626,8 +633,9 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 7] = [
+const REASONS: [&str; 8] = [
     TAKEN,
+    crate::folder_work::NOT_EMPTY,
     DISK_FULL,
     CHANGED,
     GONE,
@@ -635,7 +643,7 @@ const REASONS: [&str; 7] = [
     NO_TRASH,
     IN_PHOTO_LIBRARY,
 ];
-pub(crate) const TAKEN: &str = "There's another file with that name.";
+pub(crate) const TAKEN: &str = "That name is taken.";
 const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
 const GONE: &str = "It's no longer there.";
@@ -944,6 +952,7 @@ pub(crate) enum SortWork {
         batch: BatchId,
     },
     Trash(TrashJob),
+    Folder(FolderJob),
     Restore {
         index: Option<usize>,
         path: PathBuf,
@@ -969,6 +978,8 @@ pub(crate) enum SortDone {
         batch: BatchId,
     },
     Trashed(TrashJob, Result<Trashed, String>),
+    /// Where the folder is now, or was.
+    Folder(FolderJob, Result<PathBuf, String>),
     Restored {
         index: Option<usize>,
         path: PathBuf,
@@ -1037,6 +1048,10 @@ impl SortWork {
                     again,
                     batch,
                 }
+            }
+            Self::Folder(job) => {
+                let result = job.work.run();
+                SortDone::Folder(job, result)
             }
             Self::Trash(mut job) => {
                 let result = trash_photo(&mut job, trash_one);
@@ -1193,7 +1208,10 @@ impl SortQueue {
                         SortWork::Trash(job) if !job.permanent => {
                             job.seen = FileStamp::of(&job.path);
                         }
-                        SortWork::Trash(_) | SortWork::Undo { .. } | SortWork::Restore { .. } => {}
+                        SortWork::Trash(_)
+                        | SortWork::Undo { .. }
+                        | SortWork::Restore { .. }
+                        | SortWork::Folder(_) => {}
                     }
                     if noted.send((deck, work)).is_err() {
                         break;
@@ -1279,7 +1297,9 @@ impl SortQueue {
                 match &done {
                     SortDone::Filed(job, _) => self.leaving.remove(&job.src),
                     SortDone::Trashed(job, _) => self.leaving.remove(&job.path),
-                    SortDone::Undone { .. } | SortDone::Restored { .. } => false,
+                    SortDone::Undone { .. } | SortDone::Restored { .. } | SortDone::Folder(..) => {
+                        false
+                    }
                 };
                 self.pending -= 1;
                 Some((deck == self.deck, done))

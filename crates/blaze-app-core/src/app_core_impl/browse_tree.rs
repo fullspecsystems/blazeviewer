@@ -182,6 +182,20 @@ impl AppCore {
         t.keep_in_sight();
     }
 
+    /// A folder has another name, in both trees: this one, and the one in the Folders panel.
+    pub(super) fn trees_follow(&mut self, m: &crate::folder_work::Moved) {
+        if let Some(t) = &mut self.browse.tree {
+            t.tree.follow(m);
+            t.archive.iter_mut().for_each(|a| _ = m.follow(a));
+            t.there.iter_mut().for_each(|f| _ = m.follow(f));
+            t.io = FsTreeIo::default(); // what's still being read has the old paths
+        }
+        if let Some(tree) = &mut self.fs_tree {
+            tree.follow(m);
+            self.tree_io = None;
+        }
+    }
+
     /// Whether folders are still being read for it, and since when.
     pub(super) fn browse_tree_waits(&self) -> Option<Instant> {
         let io = &self.browse.tree.as_ref()?.io;

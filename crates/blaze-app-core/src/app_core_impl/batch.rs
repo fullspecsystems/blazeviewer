@@ -9,6 +9,7 @@ use super::compare::{item_id, path_id};
 use super::*;
 use crate::batch::{count, is_picture, Batch, Placed, Refused, Show, What};
 use crate::file_stamp::FileStamp;
+use crate::folder_work::{FolderJob, FolderWork, Moved};
 use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRASH};
 use std::collections::{HashMap, HashSet};
 
@@ -290,7 +291,7 @@ impl AppCore {
         self.selection.batches.push(Batch {
             id,
             show: Show::First,
-            names: what == What::Rename,
+            names: matches!(what, What::Rename | What::NewFolder),
             what,
             total,
             left: total,
@@ -305,6 +306,9 @@ impl AppCore {
             returned: Vec::new(),
             gone: Vec::new(),
             renamed: Vec::new(),
+            folders: Vec::new(),
+            made: None,
+            says: None,
             arrived: Vec::new(),
             checked: HashSet::new(),
             failed: Vec::new(),
@@ -372,6 +376,7 @@ impl AppCore {
             SortDone::Undone { batch, .. } => *batch,
             SortDone::Trashed(job, _) => Some(job.batch),
             SortDone::Restored { batch, .. } => Some(*batch),
+            SortDone::Folder(job, _) => Some(job.batch),
         };
         let Some(id) = id else {
             return Some(done);
@@ -390,6 +395,7 @@ impl AppCore {
             }
             SortDone::Trashed(job, _) => b.touches(&job.path),
             SortDone::Restored { path, .. } => b.touches(path),
+            SortDone::Folder(job, _) => b.touches(&job.work.path()),
             SortDone::Filed(_, Err(_)) => {}
         }
         let name = |p: &Path| crate::engine::file_name_of(&p.to_string_lossy());
@@ -417,6 +423,46 @@ impl AppCore {
                 });
             }
             SortDone::Filed(job, Err(e)) => b.failed.push(((job.index, job.src), e)),
+            SortDone::Folder(job, Ok(at)) => {
+                let now = name(&at);
+                let (says, back) = match job.work {
+                    FolderWork::New { .. } => {
+                        b.made = Some(at.clone());
+                        (format!("New folder {now}"), FolderWork::Remove { at })
+                    }
+                    FolderWork::Rename { from, to } => {
+                        b.folders.push(Moved {
+                            from: from.clone(),
+                            to: to.clone(),
+                        });
+                        let back = FolderWork::Rename { from: to, to: from };
+                        (format!("Renamed to {now}"), back)
+                    }
+                    FolderWork::Remove { at } => {
+                        let parent = at.parent().unwrap_or(&at).to_path_buf();
+                        let back = FolderWork::New {
+                            parent,
+                            name: now.clone(),
+                        };
+                        (format!("Folder {now} is gone again"), back)
+                    }
+                };
+                b.says = Some(says);
+                if b.what != What::Undo {
+                    b.undo.push(UndoAction::Folder(back));
+                }
+            }
+            SortDone::Folder(job, Err(e)) => {
+                let (at, why) = (job.work.path(), crate::quick_sort::reason(&e));
+                let what = match job.work {
+                    FolderWork::New { .. } => "Couldn't make a folder here".to_string(),
+                    FolderWork::Rename { .. } => format!("Couldn't rename {}", name(&at)),
+                    FolderWork::Remove { .. } => format!("Couldn't remove {}", name(&at)),
+                };
+                let why = why.map_or(String::new(), |why| format!(". {why}"));
+                b.says = Some(what + &why);
+                b.failed.push(((None, at), e));
+            }
             SortDone::Trashed(job, Ok(trashed)) => {
                 b.movies_left += usize::from(trashed.movie_stayed);
                 b.gone.push(job.path.clone());
@@ -515,6 +561,10 @@ impl AppCore {
         if let Some(undo) = undo.as_mut().filter(|_| b.elsewhere) {
             undo.leave_deck();
         }
+        // What was done before is about files that are somewhere else now. But not the undo of this very rename.
+        for moved in &b.folders {
+            self.undo_stack.iter_mut().for_each(|a| a.follow(moved));
+        }
         self.undo_stack.settle(b.undo_place, undo);
         self.browse_hears_of(&b.touched);
         // After an undo the ones that came back are in the deck again. Otherwise it's the ones
@@ -523,6 +573,12 @@ impl AppCore {
             true => std::mem::take(&mut b.returned),
             false => b.stayed(),
         };
+        for moved in &b.folders {
+            self.folder_was_renamed(moved);
+        }
+        if let Some(folder) = &b.made {
+            self.browse_folder_made(folder);
+        }
         for (old, new) in &b.renamed {
             self.file_was_renamed(old, new);
         }
@@ -628,13 +684,15 @@ impl AppCore {
         } else {
             problem
         };
+        let problem = problem.map(|p| b.says.clone().unwrap_or(p));
+        let one = one.or_else(|| b.says.clone());
         match problem {
             Some(problem) => self.file_failed(&problem),
             None => {
                 let icon = match b.what {
                     What::Trash => ToastIcon::Recycle,
                     What::Delete => ToastIcon::Delete,
-                    What::File { .. } | What::Rename => ToastIcon::Sorted,
+                    What::File { .. } | What::Rename | What::NewFolder => ToastIcon::Sorted,
                     What::Undo => ToastIcon::Undo,
                 };
                 self.show_toast_icon(&one.unwrap_or_else(|| b.finished()), icon);
@@ -726,6 +784,7 @@ impl AppCore {
                 movie,
                 batch: id,
             }),
+            UndoAction::Folder(work) => Some(SortWork::Folder(FolderJob { work, batch: id })),
             // Never in one.
             UndoAction::SaveRotation { .. }
             | UndoAction::Batch { .. }
@@ -736,6 +795,7 @@ impl AppCore {
         };
         let named = |e: &UndoAction| match e {
             UndoAction::Sorted { from, to, .. } => from.parent() == to.parent(),
+            UndoAction::Folder(_) => true,
             _ => false,
         };
         let names = entries.iter().any(named);

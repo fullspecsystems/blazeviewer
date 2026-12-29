@@ -4,6 +4,7 @@
 //! until the last one is done. The `AppCore` half is `app_core_impl/batch.rs`.
 
 use crate::file_stamp::FileStamp;
+use crate::folder_work::Moved;
 use crate::quick_sort::SortMode;
 use crate::undo::UndoAction;
 use std::collections::HashSet;
@@ -24,8 +25,9 @@ pub(crate) enum What {
         /// The viewer shows them in their new place, if that's in its folder. Not after a Quick Sort: those are dealt with.
         shown: bool,
     },
-    /// Another name for one file.
+    /// Another name for one file, or for a folder.
     Rename,
+    NewFolder,
     Undo,
 }
 
@@ -80,6 +82,11 @@ pub(crate) struct Batch {
     pub returned: Vec<Placed>,
     /// Files that aren't where they were any more. The viewer may have come to their folder since, and read it before that.
     pub gone: Vec<PathBuf>,
+    /// The same for folders, and one that's new.
+    pub folders: Vec<Moved>,
+    pub made: Option<PathBuf>,
+    /// What there is to say, when that isn't about so many files.
+    pub says: Option<String>,
     /// Files with another name in the same folder now: the old one, and the new one.
     pub renamed: Vec<(PathBuf, PathBuf)>,
     /// Where files are now, with their new names.
@@ -175,6 +182,7 @@ impl Batch {
                 SortMode::Copy => format!("Copying {n} to {to}…"),
             },
             What::Rename => "Renaming…".to_string(),
+            What::NewFolder => "Making a folder…".to_string(),
             What::Undo => format!("Bringing back {n}…"),
         }
     }
@@ -190,6 +198,7 @@ impl Batch {
                 SortMode::Copy => format!("{n} copied to {to}"),
             },
             What::Rename => "Renamed".to_string(),
+            What::NewFolder => "Folder made".to_string(),
             What::Undo => {
                 let was = match self.done() {
                     1 => "it was",
@@ -280,6 +289,7 @@ impl Batch {
                 SortMode::Copy => format!("copied to {to}"),
             },
             What::Rename => "renamed".into(),
+            What::NewFolder => "made".into(),
             What::Undo => "brought back".into(),
         };
         if !self.later.is_empty() {
@@ -303,6 +313,7 @@ impl Batch {
                 SortMode::Copy => format!("Copy {n}"),
             },
             What::Rename => "Rename".into(),
+            What::NewFolder => "New Folder".into(),
             What::Undo => n,
         }
     }
@@ -331,6 +342,9 @@ mod tests {
             returned: Vec::new(),
             gone: Vec::new(),
             renamed: Vec::new(),
+            folders: Vec::new(),
+            made: None,
+            says: None,
             arrived: Vec::new(),
             checked: HashSet::new(),
             refused: Vec::new(),

@@ -32,6 +32,14 @@ impl LeftOff {
         }
     }
 
+    /// Files have another name, or their folder has. `new`: what one is known by now, if it's one of them.
+    pub fn follow(&mut self, new: impl Fn(&str) -> Option<String>) {
+        let places = self.0.drain();
+        self.0 = places
+            .map(|(key, at)| (new(&key).unwrap_or(key), at))
+            .collect();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

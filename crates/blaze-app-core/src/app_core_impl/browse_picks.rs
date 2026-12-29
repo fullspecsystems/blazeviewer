@@ -287,7 +287,15 @@ impl AppCore {
 
     // ── Rename ──
 
-    /// Give the file in this row another name (task #360). `Err`: why not, in words for the person, to say beside the field. The
+    /// A new folder in the one that's listed. It's selected as soon as it's there.
+    pub fn browse_new_folder(&mut self) -> Result<(), String> {
+        match self.browse.place.clone() {
+            Place::Folder(folder) => self.new_folder(&folder),
+            Place::Deck => Err("There can't be a new folder here.".into()),
+        }
+    }
+
+    /// Give the file or folder in this row another name (task #360). `Err`: why not, in words for the person, to say beside the field. The
     /// row stays selected. One that was drawn before the rows changed is nobody's.
     pub fn browse_rename(&mut self, at: At, name: &str) -> Result<(), String> {
         let path = self.browse_spot(at).and_then(|spot| {
@@ -297,7 +305,10 @@ impl AppCore {
         });
         match path {
             None => Err("That can't be renamed.".into()),
-            Some((true, _)) => Err("Only files can be renamed.".into()),
+            Some((true, folder)) => {
+                self.browse_focus(at);
+                self.rename_folder(&folder, name)
+            }
             Some((false, path)) => {
                 self.browse_focus(at);
                 self.rename_file(&path, name)
