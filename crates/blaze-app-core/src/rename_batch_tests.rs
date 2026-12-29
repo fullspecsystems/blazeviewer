@@ -4,16 +4,24 @@ use proptest::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicUsize;
 
-struct Folder(PathBuf);
+/// Where the lists are, and where the files are.
+struct Folder(PathBuf, PathBuf);
 
 impl Folder {
+    /// The files are in the temporary folder, or on the disk that `BLAZE_RENAME_TEST_DIR` names: all of these tests can be run on a
+    /// memory card's file system, a case-sensitive one or a share that way. The lists stay where Blaze keeps them, on this disk.
     fn new() -> Folder {
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("blaze-batch-{}-{n}", std::process::id()));
+        let name = format!("blaze-batch-{}-{n}", std::process::id());
+        let path = std::env::temp_dir().join(&name);
+        let files = match std::env::var_os("BLAZE_RENAME_TEST_DIR") {
+            Some(disk) => PathBuf::from(disk).join(&name),
+            None => path.join("files"),
+        };
         std::fs::create_dir_all(path.join("lists")).unwrap();
-        std::fs::create_dir_all(path.join("files")).unwrap();
-        Folder(path)
+        std::fs::create_dir_all(&files).unwrap();
+        Folder(path, files)
     }
 
     /// Everything there is, by its name, with what's in it.
@@ -21,6 +29,10 @@ impl Folder {
         fn go(root: &Path, at: &Path, all: &mut BTreeMap<String, String>) {
             for entry in std::fs::read_dir(at).unwrap().flatten() {
                 let path = entry.path();
+                // On a disk that keeps no attributes the Mac puts them into a hidden file beside each one, and takes it along by itself.
+                if entry.file_name().to_string_lossy().starts_with("._") {
+                    continue;
+                }
                 let name = path
                     .strip_prefix(root)
                     .unwrap()
@@ -36,13 +48,13 @@ impl Folder {
             }
         }
         let mut all = BTreeMap::new();
-        go(&self.0.join("files"), &self.0.join("files"), &mut all);
+        go(&self.1, &self.1, &mut all);
         all
     }
 
     /// `(before, after, endings)`, and the file has its old name in it.
     fn units(&self, names: &[(String, String, &[&str])]) -> Vec<Unit> {
-        let at = self.0.join("files");
+        let at = self.1.clone();
         let unit = |(from, to, endings): &(String, String, &[&str])| Unit {
             leaves: from.to_lowercase(),
             takes: to.to_lowercase(),
@@ -72,6 +84,7 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.1);
     }
 }
 
@@ -235,7 +248,7 @@ fn whats_in_the_way_stays() {
         (s("d"), s("e"), ONE),
     ]);
     f.make(&units);
-    let at = f.0.join("files");
+    let at = f.1.clone();
     std::fs::write(at.join("there.jpg"), "mine").unwrap();
     std::fs::write(at.join("file"), "mine too").unwrap();
     std::fs::remove_file(at.join("gone.jpg")).unwrap();
@@ -371,7 +384,7 @@ fn case() -> impl Strategy<Value = Case> {
 /// Every file is under its old or its new name, with its companion, and none is lost.
 fn is_whole(f: &Folder, units: &[Unit]) -> Result<(), TestCaseError> {
     let all = f.all();
-    let root = f.0.join("files");
+    let root = f.1.clone();
     let mut files = 0;
     for unit in units {
         let at = |path: &Path, was: &Path| {
@@ -508,4 +521,287 @@ proptest! {
         left.end();
         prop_assert_eq!(f.lists(), 0);
     }
+}
+
+// ── What Fabio found while trying to break it (2026-12-29) ──
+
+/// After a crash, where each file is comes from two things: the notes, with a look at which names are there, and the disk's number,
+/// size and time of each file (`Which`). The second is certain and corrects the first. This is the first alone, for files that can't be
+/// told apart that way: here their time is before 1970, which `Which` can't hold. The same happens on a share for files written a
+/// moment ago, whose time the Mac reads differently the second time (seen on an SMB share: this folder's own
+/// `a_crash_in_the_middle_of_a_pair` fails there), and for a file that another program has changed meanwhile.
+///
+/// Two files change places and Blaze ends after the first has gone aside and the second has taken its name. The old name is taken
+/// again, so the look at the names concludes that nothing has happened yet.
+#[test]
+fn a_crash_in_a_swap_of_files_that_cant_be_told_apart() {
+    let long_ago = std::time::UNIX_EPOCH - std::time::Duration::from_secs(86_400 * 365);
+    for dies in 0..3 {
+        let f = Folder::new();
+        let units = f.units(&[(s("f1"), s("f2"), ONE), (s("f2"), s("f1"), ONE)]);
+        f.make(&units);
+        for m in units.iter().flat_map(|u| &u.files) {
+            let file = std::fs::File::options().write(true).open(&m.from).unwrap();
+            file.set_modified(long_ago).unwrap();
+        }
+        let lists = f.0.join("lists");
+        let mut list = List::begin(&lists, &units).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut disk = Bad {
+            dies: Some(dies),
+            ..Bad::default()
+        };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut talk = Talk {
+                stop: &stop,
+                progress: &mut |_| {},
+                ask: &mut never,
+            };
+            run_on(&mut disk, &units, &mut talk, Some(&mut list))
+        }));
+        drop(list);
+        let state = names(&f);
+        let left = Left::find(&lists).remove(0);
+        // Finish Renaming: nobody has to be asked, and both have each other's name.
+        let mut asked = Vec::new();
+        go(&mut Real, &left.waiting, |q| {
+            asked.push(q);
+            Answer::Skip
+        });
+        assert!(
+            asked.is_empty(),
+            "after {dies} renames ({state}): {asked:?}"
+        );
+        assert_eq!(
+            names(&f),
+            "f1.jpg=f2.jpg f2.jpg=f1.jpg",
+            "after {dies} renames ({state})"
+        );
+        left.end();
+    }
+}
+
+/// The same, and somebody chooses Put Old Names Back.
+#[test]
+fn a_crash_in_a_swap_of_files_that_cant_be_told_apart_is_put_back() {
+    let long_ago = std::time::UNIX_EPOCH - std::time::Duration::from_secs(86_400 * 365);
+    for dies in 0..3 {
+        let f = Folder::new();
+        let units = f.units(&[(s("f1"), s("f2"), ONE), (s("f2"), s("f1"), ONE)]);
+        f.make(&units);
+        for m in units.iter().flat_map(|u| &u.files) {
+            let file = std::fs::File::options().write(true).open(&m.from).unwrap();
+            file.set_modified(long_ago).unwrap();
+        }
+        let before = names(&f);
+        let lists = f.0.join("lists");
+        let mut list = List::begin(&lists, &units).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut disk = Bad {
+            dies: Some(dies),
+            ..Bad::default()
+        };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut talk = Talk {
+                stop: &stop,
+                progress: &mut |_| {},
+                ask: &mut never,
+            };
+            run_on(&mut disk, &units, &mut talk, Some(&mut list))
+        }));
+        drop(list);
+        let state = names(&f);
+        let left = Left::find(&lists).remove(0);
+        go(&mut Real, &back(&left.renamed), never);
+        assert_eq!(names(&f), before, "after {dies} renames ({state})");
+        left.end();
+    }
+}
+
+/// Two Blazes at once. One begins a renaming while the other starts and looks for lists that a crash has left. The list is made
+/// empty, then locked, then written. A Blaze that looks in between finds a list that's unlocked and has nothing in it, takes it for
+/// one that never began, and deletes it. The first Blaze then renames with no list on the disk, and a crash leaves nothing to go by.
+#[test]
+fn a_second_blaze_leaves_a_list_alone_that_is_just_being_made() {
+    let f = Folder::new();
+    let units = f.units(&[(s("f1"), s("f2"), ONE)]);
+    f.make(&units);
+    let lists = f.0.join("lists");
+    let over = AtomicBool::new(false);
+    let lost = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                drop(Left::find(&lists));
+            }
+        });
+        let mut lost = 0;
+        for _ in 0..3_000 {
+            let list = List::begin(&lists, &units).unwrap();
+            lost += usize::from(f.lists() != 1);
+            list.end();
+        }
+        over.store(true, Ordering::Relaxed);
+        lost
+    });
+    assert_eq!(
+        lost, 0,
+        "lists that were gone from the disk right after they were written, of 3,000"
+    );
+}
+
+/// A real end, not a pretended one: this test starts itself again as another process, which renames a few hundred files, and kills it
+/// (`kill -9`, or `TerminateProcess`) at a moment of its choosing. Then it looks at what's left, as Blaze does when it starts, and
+/// finishes the renaming or puts the old names back. Every file has to be there once, under the name that was chosen.
+///
+/// It needs `BLAZE_RENAME_KILLS=N` for N rounds, since it takes a while. With `BLAZE_RENAME_TEST_DIR` the files are on that disk.
+#[test]
+fn a_killed_blaze_can_be_undone_or_finished() {
+    // The other process: do what the list in its folder says, and say when it begins.
+    if let Some(root) = std::env::var_os("BLAZE_RENAME_KILL_CHILD") {
+        let root = PathBuf::from(root);
+        let units: Vec<Unit> =
+            serde_json::from_slice(&std::fs::read(root.join("units.json")).unwrap()).unwrap();
+        let mut list = List::begin(&root.join("lists"), &units).unwrap();
+        std::fs::write(root.join("begun"), "").unwrap();
+        let stop = AtomicBool::new(false);
+        let mut talk = Talk {
+            stop: &stop,
+            progress: &mut |_| {},
+            ask: &mut never,
+        };
+        run_on(&mut Real, &units, &mut talk, Some(&mut list));
+        list.end();
+        std::fs::write(root.join("ended"), "").unwrap();
+        return;
+    }
+    let rounds: usize = match std::env::var("BLAZE_RENAME_KILLS") {
+        Ok(n) => n.parse().unwrap(),
+        Err(_) => return,
+    };
+    let me = std::env::current_exe().unwrap();
+    let (mut died_inside, mut bad) = (0, Vec::new());
+    for round in 0..rounds {
+        let f = Folder::new();
+        // 240 files: chains, circles of two and three, pairs, and some into new folders.
+        let mut names: Vec<(String, String, &[&str])> = Vec::new();
+        for i in (0..240).step_by(6) {
+            let n = |k: usize| format!("f{:03}", i + k);
+            let pair: &[&str] = if i % 12 == 0 { PAIR } else { ONE };
+            names.push((n(0), n(1), pair)); // a circle of two
+            names.push((n(1), n(0), pair));
+            names.push((n(2), n(3), ONE)); // a circle of three
+            names.push((n(3), n(4), ONE));
+            names.push((n(4), n(2), ONE));
+            names.push((n(5), format!("New/In{}/{}", i % 5, n(5)), pair)); // into a new folder
+        }
+        let units = f.units(&names);
+        f.make(&units);
+        let before = f.all();
+        std::fs::write(f.0.join("units.json"), serde_json::to_vec(&units).unwrap()).unwrap();
+        let mut child = std::process::Command::new(&me)
+            .args([
+                "--exact",
+                "rename_batch::tests::a_killed_blaze_can_be_undone_or_finished",
+                "--nocapture",
+            ])
+            .env("BLAZE_RENAME_KILL_CHILD", &f.0)
+            .env_remove("BLAZE_RENAME_KILLS")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        while !f.0.join("begun").exists() && child.try_wait().unwrap().is_none() {
+            std::thread::yield_now();
+        }
+        // Somewhere in the middle: each round a little later.
+        let wait = std::time::Duration::from_micros(150 * (round as u64 % 97));
+        let until = std::time::Instant::now() + wait;
+        while std::time::Instant::now() < until {
+            std::hint::spin_loop();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let ended = f.0.join("ended").exists();
+        let state = names_of(&f);
+        let lists = f.0.join("lists");
+        let mut left = Left::find(&lists);
+        let finish = round % 2 == 0;
+        let mut trouble: Vec<String> = Vec::new();
+        if left.len() > 1 {
+            trouble.push(format!("{} lists", left.len()));
+        }
+        match left.pop() {
+            Some(left) => {
+                died_inside += 1;
+                let mut asked = Vec::new();
+                let todo = if finish {
+                    left.waiting.clone()
+                } else {
+                    back(&left.renamed)
+                };
+                go(&mut Real, &todo, |q| {
+                    asked.push(q);
+                    Answer::Skip
+                });
+                if !asked.is_empty() {
+                    trouble.push(format!("asked {:?}", asked.first()));
+                }
+                if !finish {
+                    remove_empty(&left.made);
+                }
+                left.end();
+            }
+            // It ended before the list was there, or after everything was done.
+            None if ended => {}
+            None => {
+                let renamed = f.all() != before;
+                if renamed {
+                    trouble.push("files have new names and there's no list".into());
+                }
+            }
+        }
+        let after = f.all();
+        let whole = || -> Result<(), TestCaseError> { is_whole(&f, &units) };
+        if let Err(e) = whole() {
+            trouble.push(format!("not whole: {e}"));
+        }
+        let all_new = units.iter().flat_map(|u| &u.files).all(|m| {
+            std::fs::read_to_string(&m.to)
+                .is_ok_and(|t| t.as_str() == m.from.file_name().unwrap().to_str().unwrap())
+        });
+        let done = !ended && left.is_empty();
+        if done && finish && !all_new {
+            trouble.push("Finish Renaming left some undone".into());
+        }
+        if done && !finish && after != before && !trouble.iter().any(|t| t.contains("no list")) {
+            trouble.push("Put Old Names Back left some".into());
+        }
+        if f.lists() != 0 {
+            trouble.push(format!("{} lists are left", f.lists()));
+        }
+        if !trouble.is_empty() {
+            bad.push(format!(
+                "round {round} (killed after {wait:?}, {}): {}\n      it was: {}",
+                if finish { "finish" } else { "back" },
+                trouble.join("; "),
+                &state[..state.len().min(400)]
+            ));
+        }
+    }
+    eprintln!(
+        "{rounds} rounds, {died_inside} died with a list on the disk, {} went wrong",
+        bad.len()
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The names there are, for a message: only those that aren't as they began.
+fn names_of(f: &Folder) -> String {
+    let all = f.all();
+    let odd = all.iter().filter(|(name, was)| {
+        !name.ends_with('/') && name.rsplit('/').next() != Some(was.as_str())
+    });
+    odd.map(|(name, was)| format!("{name}={was}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
