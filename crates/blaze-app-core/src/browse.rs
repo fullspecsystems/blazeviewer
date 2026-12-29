@@ -555,8 +555,8 @@ impl Browse {
         self.asked_about = None;
     }
 
-    /// A file has another name. Whoever is at it stays at it.
-    pub(crate) fn rename(&mut self, was: &str, is: &str) {
+    /// Files have other names, by their old ids. Whoever is at one stays at it.
+    pub(crate) fn rename(&mut self, new: &HashMap<String, String>) {
         let spots = [
             &mut self.focus,
             &mut self.top,
@@ -572,13 +572,17 @@ impl Browse {
             .flat_map(|s| [&mut s.focus, &mut s.top])
             .flatten()
             .map(|s| &mut s.id);
-        for id in spots.chain(ids).chain(stops).filter(|id| *id == was) {
-            *id = is.to_string();
+        for id in spots.chain(ids).chain(stops) {
+            if let Some(is) = new.get(id) {
+                *id = is.clone();
+            }
         }
         let stops = self.back.iter_mut().chain(&mut self.forward);
         let stops = stops.chain(&mut self.viewed_from);
-        for id in stops.flat_map(|s| &mut s.picks).filter(|id| *id == was) {
-            *id = is.to_string();
+        for id in stops.flat_map(|s| &mut s.picks) {
+            if let Some(is) = new.get(id) {
+                *id = is.clone();
+            }
         }
     }
 

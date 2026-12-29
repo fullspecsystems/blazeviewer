@@ -150,6 +150,8 @@ windows = { version = "0.62", features = [
     # the permanent-delete confirmation instead of silently nuking with no undo.
     "Win32_Storage_FileSystem",
     "Win32_System_Registry",
+    # The clock here at the time a file was changed (task #369).
+    "Win32_System_Time",
     # The Recycle Bin (task #360): IFileOperation says which item it made there, for Undo. Already in the build
     # through blaze-app.
     "Win32_UI_Shell",

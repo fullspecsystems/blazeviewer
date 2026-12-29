@@ -211,6 +211,9 @@ impl AppCore {
                 entries,
                 ..
             } => self.undo_batch(photos, checked, show, entries, false),
+            UndoAction::Renames {
+                units, made, again, ..
+            } => self.undo_renames(units, made, again),
             UndoAction::Again(_) => unreachable!("it's been taken out"),
             one @ UndoAction::Folder(_) => {
                 self.undo_batch(

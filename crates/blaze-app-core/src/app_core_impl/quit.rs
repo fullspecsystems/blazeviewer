@@ -111,6 +111,7 @@ impl AppCore {
     /// apply what has finished, and say where that leaves it. `No` means quit now.
     pub fn poll_exit(&mut self) -> QuitWait {
         self.poll_quick_sort();
+        self.poll_renaming();
         self.poll_export();
         // Changes to a photo library count as files left, so what the library has answered is read
         // here as well. The window may be gone and the tick with it: without this, a change that
@@ -143,7 +144,7 @@ impl AppCore {
     /// Files still being sorted, exports still being written, and changes to a photo library.
     fn files_left(&self) -> usize {
         let sorts = self.quick_sort_queue.as_ref().map_or(0, |q| q.pending());
-        sorts + self.export.in_flight.len() + self.library_changes_waiting()
+        sorts + self.export.in_flight.len() + self.library_changes_waiting() + self.renaming_left()
     }
 
     pub(super) fn quitting(&self) -> bool {

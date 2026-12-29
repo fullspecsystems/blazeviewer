@@ -1,0 +1,128 @@
+//! The thread that renames many files (task #369), seen from the app: how far it is, what it asks, and what came of it. Quitting waits for it.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::rename_batch::{remove_empty, run, Answer, Outcome, Question, Talk, Unit};
+use crate::rename_list::{Left, List};
+
+/// What's to be done.
+pub struct Job {
+    pub units: Vec<Unit>,
+    /// These go afterwards if they're empty: it's an Undo, and they were made for what is undone.
+    pub then_remove: Vec<PathBuf>,
+    /// Where the list is kept while it's at work. `None` in tests, which leave no files with whoever runs them.
+    pub lists: Option<PathBuf>,
+    /// It goes on from an earlier Blaze, whose list ends with it.
+    pub left: Option<Left>,
+}
+
+enum Say {
+    Done(usize),
+    Ask(Question),
+    /// `Err`: nobody has touched anything, and why.
+    End(Result<Outcome, String>),
+}
+
+pub struct Renaming {
+    stop: Arc<AtomicBool>,
+    hear: Receiver<Say>,
+    /// Dropped to say Stop.
+    answers: Option<Sender<Answer>>,
+    pub done: usize,
+}
+
+/// Something new from the thread.
+pub enum News {
+    Question(Question),
+    End(Result<Outcome, String>),
+}
+
+impl Renaming {
+    pub fn start(job: Job) -> std::io::Result<Renaming> {
+        let (tell, hear) = channel();
+        let (answers, answer) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let work = move || {
+            let end = begin(job, &stopped, &tell, &answer);
+            let _ = tell.send(Say::End(end));
+        };
+        std::thread::Builder::new()
+            .name("rename".into())
+            .spawn(work)?;
+        Ok(Renaming {
+            stop,
+            hear,
+            answers: Some(answers),
+            done: 0,
+        })
+    }
+
+    pub fn poll(&mut self) -> Option<News> {
+        loop {
+            match self.hear.try_recv().ok()? {
+                Say::Done(n) => self.done = n,
+                Say::Ask(question) => return Some(News::Question(question)),
+                Say::End(end) => return Some(News::End(end)),
+            }
+        }
+    }
+
+    pub fn answer(&self, answer: Answer) {
+        if let Some(answers) = &self.answers {
+            let _ = answers.send(answer);
+        }
+    }
+
+    /// Finish the one it's at, and wait for that. `None`: it takes longer than somebody wants to wait. Then the list stays for the next start.
+    pub fn end_now(&mut self, timeout: Duration) -> Option<Result<Outcome, String>> {
+        self.stop.store(true, Ordering::Relaxed);
+        self.answers = None;
+        let until = Instant::now() + timeout;
+        loop {
+            match self
+                .hear
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .ok()?
+            {
+                Say::End(end) => return Some(end),
+                Say::Done(n) => self.done = n,
+                Say::Ask(_) => {}
+            }
+        }
+    }
+}
+
+fn begin(
+    job: Job,
+    stop: &AtomicBool,
+    tell: &Sender<Say>,
+    answer: &Receiver<Answer>,
+) -> Result<Outcome, String> {
+    let mut list = match &job.lists {
+        None => None,
+        Some(folder) => Some(List::begin(folder, &job.units).map_err(|e| {
+            format!("Nothing was renamed, because Blaze can't write down the old names first: {e}")
+        })?),
+    };
+    let mut talk = Talk {
+        stop,
+        progress: &mut |n| _ = tell.send(Say::Done(n)),
+        ask: &mut |question| {
+            let _ = tell.send(Say::Ask(question));
+            answer.recv().unwrap_or(Answer::Stop)
+        },
+    };
+    let out = run(&job.units, &mut talk, list.as_mut());
+    remove_empty(&job.then_remove);
+    // One that's neither here nor there is the only reason to keep it: a drive that was pulled out comes back.
+    if !out.renamed.iter().any(|u| u.counts == 0) {
+        list.into_iter().for_each(List::end);
+        job.left.into_iter().for_each(Left::end);
+    }
+    Ok(out)
+}

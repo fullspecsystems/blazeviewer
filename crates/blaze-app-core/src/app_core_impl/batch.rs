@@ -379,6 +379,8 @@ impl AppCore {
             renamed: Vec::new(),
             folders: Vec::new(),
             made: None,
+            renames: None,
+            trouble: false,
             folders_gone: Vec::new(),
             folders_there: Vec::new(),
             says: None,
@@ -594,6 +596,7 @@ impl AppCore {
         }
         let undoing = b.what == What::Undo;
         let (problem, failed) = (b.problem(), b.failed.len()); // before it's taken apart
+        let renames = b.renames.take();
         let mut undo = (!b.undo.is_empty()).then(|| UndoAction::Batch {
             title: b.title(),
             photos: b.photos,
@@ -601,7 +604,7 @@ impl AppCore {
             show: b.show.clone(),
             entries: std::mem::take(&mut b.undo),
         });
-        undo = undo.or_else(|| b.take_later());
+        undo = undo.or(renames).or_else(|| b.take_later());
         if let Some(undo) = undo.as_mut().filter(|_| b.elsewhere) {
             undo.leave_deck();
         }
@@ -630,9 +633,7 @@ impl AppCore {
         if let Some(folder) = &b.made {
             self.browse_folder_made(folder);
         }
-        for (old, new) in &b.renamed {
-            self.file_was_renamed(old, new);
-        }
+        self.files_were_renamed(&b.renamed);
         // The folder that's open now may be the one they had been sorted into, or have that below it.
         self.take_out_paths(&b.withdrawn);
         let kept = std::mem::take(&mut b.kept);
@@ -662,7 +663,7 @@ impl AppCore {
         if let ([(_, file)], [], true) = (&others[..], &back[..], undoing) {
             one = Some(format!("Restored {}", crate::undo::back_in(file)));
         }
-        if let [(_, new)] = &b.renamed[..] {
+        if let ([(_, new)], false) = (&b.renamed[..], undoing) {
             let name = crate::engine::file_name_of(&new.to_string_lossy());
             one = Some(format!("Renamed to {name}"));
         }
@@ -735,6 +736,7 @@ impl AppCore {
         } else {
             problem
         };
+        let problem = problem.or_else(|| b.says.clone().filter(|_| b.trouble));
         let problem = problem.map(|p| b.says.clone().unwrap_or(p));
         let one = one.or_else(|| b.says.clone());
         match problem {
@@ -838,6 +840,7 @@ impl AppCore {
             UndoAction::Folder(work) => Some(SortWork::Folder(FolderJob { work, batch: id })),
             // Never in one.
             UndoAction::SaveRotation { .. }
+            | UndoAction::Renames { .. }
             | UndoAction::Batch { .. }
             | UndoAction::Again(_)
             | UndoAction::Library { .. }

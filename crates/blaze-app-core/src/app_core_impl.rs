@@ -74,6 +74,7 @@ mod prefs;
 mod quick_sort;
 mod quit;
 mod rename;
+pub(crate) mod rename_many;
 mod save_rotation;
 mod scad_watch;
 mod secret;
@@ -474,6 +475,7 @@ impl AppCore {
             library_readers: Arc::default(),
             selection: Default::default(),
             browse: Default::default(),
+            rename_many: Default::default(),
             anim_stream: None,
             video: None,
             audio_play: None,
@@ -653,6 +655,7 @@ impl AppCore {
             // A delete waiting out a retiring video reader (bounded retry).
             || self.pending_delete_retry.is_some()
             || self.quick_sort_queue.as_ref().is_some_and(|q| q.busy())
+            || self.rename_many.busy()
             // A tree-io job (the folder tree's read_dir derivation / a Go sibling
             // lookup) keeps the loop polling so `tick` installs it when it lands.
             || self.tree_io.is_some()
@@ -1679,6 +1682,7 @@ impl AppCore {
         // is recorded here, and a failure puts the item back in the deck. Cheap no-op until
         // the user's first sort spawns the worker.
         self.poll_quick_sort();
+        self.poll_renaming();
         // 0'''. Image export (task #89): open the save dialog once a name suggestion lands, and
         // land finished writes (toast + remembered folder). No-op until the first export.
         self.poll_export();

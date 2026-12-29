@@ -276,7 +276,7 @@ impl AppCore {
     }
 
     /// The selected files, and the selected folders.
-    fn picked_paths(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    pub(super) fn picked_paths(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let files = self.picked_files();
         let folders = self.browse_picked();
         let of: HashSet<&PathBuf> = files.iter().collect();
@@ -335,6 +335,7 @@ impl AppCore {
                 self.browse.name_wanted = Some(id);
                 self.emit_panels_changed();
             }
+            None if view.selected > 1 && self.rename_many.has_dialog => self.browse_rename_picked(),
             None if view.selected > 1 => {
                 self.show_toast("Only one file or folder at a time can be renamed")
             }

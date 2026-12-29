@@ -172,6 +172,15 @@ pub enum UndoAction {
         show: crate::batch::Show,
         entries: Vec<UndoAction>,
     },
+    /// Undo a renaming of many files (task #369), by renaming them back. Afterwards the folders that were `made` for it go, if they're empty.
+    Renames {
+        units: Vec<crate::rename_batch::Unit>,
+        made: Vec<PathBuf>,
+        /// How many files somebody has renamed.
+        all: usize,
+        /// It has failed once already.
+        again: bool,
+    },
     /// Undo what was done with a folder, by doing this. Only ever in a [`Batch`](Self::Batch).
     Folder(crate::folder_work::FolderWork),
     /// Undo a change to a photo library (task #258), by asking it for the opposite.
@@ -249,6 +258,13 @@ impl UndoAction {
                 entries.iter_mut().for_each(|e| e.follow(m));
             }
             Self::Folder(work) => work.follow(m),
+            Self::Renames { units, made, .. } => {
+                let files = units.iter_mut().flat_map(|u| &mut u.files);
+                files
+                    .flat_map(|f| [&mut f.from, &mut f.to])
+                    .chain(made)
+                    .for_each(|p| _ = m.follow(p));
+            }
             Self::Again(action) => action.follow(m),
             Self::Deselected { place, ids, .. } => {
                 m.follow(&mut place.1);
@@ -269,6 +285,7 @@ impl UndoAction {
             Self::Again(action) => action.leave_deck(),
             // These never had a place in it.
             Self::SaveRotation { .. }
+            | Self::Renames { .. }
             | Self::Folder(_)
             | Self::Library { .. }
             | Self::Deselected { .. }
@@ -294,6 +311,9 @@ impl UndoAction {
             }
             UndoAction::Again(action) => action.menu_label(),
             UndoAction::Folder(work) => work.undo_label(),
+            UndoAction::Renames { all, .. } => {
+                format!("Undo {}", crate::rename_words::rename(*all, false))
+            }
             UndoAction::Deselected { .. } => "Undo Deselect All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }

@@ -611,6 +611,12 @@ pub enum CoreEffect {
         /// Only to the Trash, from where Undo brings them back. Otherwise it's for good.
         to_trash: bool,
     },
+    /// While many files are renamed (task #369), one can't be. Buttons: Skip This File, the default, Try Again and Stop Renaming, with a box "Skip others
+    /// with the same problem". The answer goes to [`AppCore::rename_answer`](crate::AppCore::rename_answer), and the renaming waits for it.
+    ShowRenameQuestion { title: String, text: String },
+    /// Blaze or the computer had stopped in the middle of a renaming. Buttons: Put Old Names Back, the default, Finish Renaming and Leave as It Is. The
+    /// answer goes to [`AppCore::rename_after_crash`](crate::AppCore::rename_after_crash).
+    ShowRenameInterrupted { title: String, text: String },
     /// Esc in full screen: ask "Quit Blaze Viewer?" with `message` under it, a "Remember my
     /// choice" checkbox, and the buttons Leave Full Screen and Quit, the default. Esc on the
     /// question closes it and changes nothing.

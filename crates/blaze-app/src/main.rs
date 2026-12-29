@@ -1363,6 +1363,7 @@ impl App {
             selection: Default::default(),
             // As it was left: a list or tiles, and the order of the rows.
             browse: blaze_app_core::browse::Browse::kept(&settings),
+            rename_many: Default::default(),
             anim_stream: None,
             video: None,
             audio_play: None,
@@ -4830,6 +4831,11 @@ impl App {
                     } => {
                         self.open_confirm_delete(&name, many, to_trash);
                     }
+                    // Only for a host that has the dialog (`rename_many.has_dialog`, task #369), which this one hasn't yet.
+                    contract::CoreEffect::ShowRenameQuestion { .. } => {
+                        self.core.rename_answer(blaze_app_core::rename_batch::Answer::Stop);
+                    }
+                    contract::CoreEffect::ShowRenameInterrupted { .. } => {}
                     contract::CoreEffect::ShowQuitPrompt { message } => {
                         self.pending_dialog = Some(DialogRequest::Simple {
                             kind: dialog::DialogKind::QuitPrompt,

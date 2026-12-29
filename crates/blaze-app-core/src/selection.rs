@@ -230,18 +230,34 @@ impl Selection {
         }
     }
 
-    /// A file of `folder` has another name. If it was selected, it is.
-    pub(crate) fn rename(&mut self, folder: &Path, was: &str, is: &str) {
-        let there = self.elsewhere.get_mut(folder);
-        for ids in [Some(&mut self.ids), there, Some(&mut self.left)]
-            .into_iter()
-            .flatten()
-        {
-            if ids.remove(was) {
-                ids.insert(is.to_string());
-                self.changes += 1;
+    /// Files have other names, `(old, new)` and with their ids. The ones that were selected are. Two may have changed places, so all of them are
+    /// taken out before any is put in.
+    pub(crate) fn rename(&mut self, renamed: &[(PathBuf, PathBuf)], ids: &HashMap<String, String>) {
+        let mut some = false;
+        for set in [&mut self.ids, &mut self.left] {
+            let new: Vec<String> = ids
+                .iter()
+                .filter(|(was, _)| set.remove(*was))
+                .map(|(_, is)| is.clone())
+                .collect();
+            some |= !new.is_empty();
+            set.extend(new);
+        }
+        let folder = |p: &Path| p.parent().unwrap_or(Path::new("")).to_path_buf();
+        let mut new: Vec<(PathBuf, String)> = Vec::new();
+        for (old, to) in renamed {
+            let was = crate::app_core_impl::compare::path_id(old);
+            let there = self.elsewhere.get_mut(&folder(old));
+            if there.is_some_and(|set| set.remove(&was)) {
+                new.extend(ids.get(&was).map(|is| (folder(to), is.clone())));
             }
         }
+        some |= !new.is_empty();
+        for (folder, is) in new {
+            self.elsewhere.entry(folder).or_default().insert(is);
+        }
+        self.elsewhere.retain(|_, set| !set.is_empty());
+        self.changes += u64::from(some);
     }
 
     /// A folder is gone, and with it the checks of files that the viewer doesn't have. Which those were.

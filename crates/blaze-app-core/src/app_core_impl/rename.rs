@@ -60,25 +60,41 @@ impl AppCore {
         Ok(())
     }
 
-    /// The same file under another name. It keeps its place in the viewer until the folder is read again, and its check.
-    pub(super) fn file_was_renamed(&mut self, old: &Path, new: &Path) {
-        let (was, is) = (path_id(old), path_id(new));
-        let folder = old.parent().unwrap_or(Path::new(""));
-        self.selection.rename(folder, &was, &is);
-        self.video_resume
-            .follow(|key| (key == was).then(|| is.clone()));
-        self.browse.rename(&was, &is);
-        if self.scanning {
-            // The next batch of what was found still has the old name.
-            self.deleted.insert(old.to_path_buf());
-            self.deleted.remove(new);
-        }
-        let Some(at) = self.index_of_path(old) else {
+    /// The same files under other names. They keep their places in the viewer until the folder is read again, and their checks.
+    pub(super) fn files_were_renamed(&mut self, renamed: &[(PathBuf, PathBuf)]) {
+        if renamed.is_empty() {
             return;
+        }
+        let ids: std::collections::HashMap<String, String> = renamed
+            .iter()
+            .map(|(old, new)| (path_id(old), path_id(new)))
+            .collect();
+        self.selection.rename(renamed, &ids);
+        self.browse.rename(&ids);
+        self.video_resume.follow(|key| ids.get(key).cloned());
+        if self.scanning {
+            // The next batch of what was found still has the old names. Two may have changed places.
+            self.deleted
+                .extend(renamed.iter().map(|(old, _)| old.clone()));
+            renamed
+                .iter()
+                .for_each(|(_, new)| _ = self.deleted.remove(new));
+        }
+        let to: std::collections::HashMap<&Path, &Path> = renamed
+            .iter()
+            .map(|(old, new)| (old.as_path(), new.as_path()))
+            .collect();
+        let mut some = false;
+        let mut one = |path: &Path| {
+            let new = to.get(path);
+            some |= new.is_some();
+            new.map_or(path, |p| *p).to_path_buf()
         };
-        let all = (0..self.source.len()).filter_map(|i| Some((i, self.source.path(i)?)));
-        let name = |(i, path): (usize, &Path)| if i == at { new } else { path }.to_path_buf();
-        let paths: Vec<PathBuf> = all.map(name).collect();
+        let all = (0..self.source.len()).filter_map(|i| self.source.path(i));
+        let paths: Vec<PathBuf> = all.map(&mut one).collect();
+        if !some {
+            return;
+        }
         let deck: Arc<dyn ItemSource> =
             Arc::new(FsSource::with_discs_of(self.source.as_ref(), paths));
         let (root, scan_root) = (self.root.clone(), self.scan_root.clone());

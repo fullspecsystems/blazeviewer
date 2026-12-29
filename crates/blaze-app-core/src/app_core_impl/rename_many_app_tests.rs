@@ -1,0 +1,353 @@
+use super::*;
+use crate::app_core_impl::test_support::test_core;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A folder with these files, open in the viewer.
+struct Trip(PathBuf);
+
+impl Trip {
+    fn new(names: &[&str]) -> (Trip, AppCore) {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let trip =
+            Trip(std::env::temp_dir().join(format!("blaze-many-{}-{n}", std::process::id())));
+        std::fs::create_dir_all(&trip.0).unwrap();
+        for name in names {
+            std::fs::create_dir_all(trip.0.join(name).parent().unwrap()).unwrap();
+            std::fs::write(trip.0.join(name), name).unwrap();
+        }
+        let core = trip.core(names);
+        (trip, core)
+    }
+
+    fn core(&self, names: &[&str]) -> AppCore {
+        let mut core = test_core();
+        core.rename_many.has_dialog = true;
+        core.native_toast = true;
+        let deck = Arc::new(FsSource::new(self.at(names)));
+        core.install_playlist(deck, self.0.clone(), Some(self.0.clone()), false, 0, false);
+        core
+    }
+
+    fn at(&self, names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(|n| self.0.join(n)).collect()
+    }
+
+    /// What's there: each name, and the one it had at first.
+    fn now(&self) -> Vec<String> {
+        fn go(root: &Path, at: &Path, all: &mut Vec<String>) {
+            for entry in std::fs::read_dir(at).unwrap().flatten().map(|e| e.path()) {
+                let name = entry
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                match entry.is_dir() {
+                    true => {
+                        all.push(name + "/");
+                        go(root, &entry, all);
+                    }
+                    false => all.push(format!(
+                        "{name}={}",
+                        std::fs::read_to_string(&entry).unwrap()
+                    )),
+                }
+            }
+        }
+        let mut all = Vec::new();
+        go(&self.0, &self.0, &mut all);
+        all.sort();
+        all
+    }
+}
+
+impl Drop for Trip {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn until(core: &mut AppCore, what: &str, mut done: impl FnMut(&mut AppCore) -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !done(core) {
+        assert!(Instant::now() < end, "waiting for {what}");
+        core.now = Instant::now();
+        core.poll_renaming();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn finish(core: &mut AppCore) {
+    until(core, "the end", |c| !c.batch_running());
+}
+
+fn regex(find: &str, with: &str) -> Way {
+    Way::Replace {
+        find: find.into(),
+        with: with.into(),
+        regex: true,
+    }
+}
+
+/// As somebody does it: open the dialog, type, look, and press the button.
+fn rename(core: &mut AppCore, files: Vec<PathBuf>, folders: Vec<PathBuf>, way: Way) {
+    core.rename_many(files, folders);
+    core.rename_ask(way, Duplicates::Number);
+    until(core, "the plan", |c| c.rename_can_go());
+    core.rename_go();
+    assert!(core.rename_plan().is_none(), "the dialog goes at once");
+}
+
+fn deck(core: &AppCore) -> Vec<String> {
+    let name = |i| crate::engine::file_name_of(core.source.name(i));
+    (0..core.source.len()).map(name).collect()
+}
+
+fn toast(core: &AppCore) -> String {
+    core.toast_native
+        .as_ref()
+        .map(|t| t.message.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn many_files_get_new_names_and_undo_brings_the_old_ones_back() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "a.xmp", "b.jpg", "c.jpg"]);
+    let before = trip.now();
+    let files = trip.at(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.check_file(&files[1], true);
+    rename(&mut core, files, vec![], regex("^([ab])$", "New/$1$1"));
+    finish(&mut core);
+    assert_eq!(
+        trip.now(),
+        [
+            "New/",
+            "New/aa.jpg=a.jpg",
+            "New/aa.xmp=a.xmp",
+            "New/bb.jpg=b.jpg",
+            "c.jpg=c.jpg"
+        ]
+    );
+    assert_eq!(
+        core.undo_stack.last().unwrap().menu_label(),
+        "Undo Rename 2 Files"
+    );
+    assert!(core.is_checked(&trip.0.join("New/bb.jpg")) && !core.is_checked(&trip.0.join("b.jpg")));
+    core.undo();
+    assert!(core.batch_running());
+    finish(&mut core);
+    assert_eq!(trip.now(), before);
+    assert!(core.undo_stack.last().is_none());
+    assert!(core.is_checked(&trip.0.join("b.jpg")));
+}
+
+/// Two change places. The viewer stays at its photo, and the checks at theirs.
+#[test]
+fn the_viewer_stays_where_it_was() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.check_file(&trip.0.join("a.jpg"), true);
+    let files = trip.at(&["a.jpg", "b.jpg"]);
+    core.rename_many(files, vec![]);
+    core.rename_ask(regex("^(a)?(b)?$", "$if($1,b,a)"), Duplicates::Skip);
+    until(&mut core, "the plan", |c| c.rename_can_go());
+    core.rename_go();
+    finish(&mut core);
+    assert_eq!(trip.now(), ["a.jpg=b.jpg", "b.jpg=a.jpg", "c.jpg=c.jpg"]);
+    assert_eq!(deck(&core), ["b.jpg", "a.jpg", "c.jpg"]);
+    assert_eq!(core.playlist.current(), Some(0));
+    assert!(core.is_checked(&trip.0.join("b.jpg")) && !core.is_checked(&trip.0.join("a.jpg")));
+}
+
+#[test]
+fn a_question_waits_for_its_answer() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    core.rename_many(trip.at(&["a.jpg", "b.jpg"]), vec![]);
+    core.rename_ask(regex("$", "x"), Duplicates::Number);
+    until(&mut core, "the plan", |c| c.rename_can_go());
+    // Somebody else was quicker.
+    std::fs::write(trip.0.join("ax.jpg"), "mine").unwrap();
+    core.rename_go();
+    let mut asked = None;
+    until(&mut core, "the question", |c| {
+        asked = c.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::ShowRenameQuestion { title, text } => {
+                Some((title.clone(), text.clone()))
+            }
+            _ => None,
+        });
+        asked.is_some()
+    });
+    let (title, text) = asked.unwrap();
+    assert_eq!(title, "\u{201c}a.jpg\u{201d} can't be renamed");
+    assert!(
+        text.starts_with("Something with the new name is there already. 0 of 2 files"),
+        "{text}"
+    );
+    assert!(core.batch_running() && core.rename_many.busy());
+    core.rename_answer(Answer::Skip);
+    finish(&mut core);
+    assert_eq!(trip.now(), ["a.jpg=a.jpg", "ax.jpg=mine", "bx.jpg=b.jpg"]);
+}
+
+/// A folder, and what the viewer has open in there.
+#[test]
+fn folders_get_new_names_with_what_is_in_them() {
+    let (trip, _) = Trip::new(&["Day 1/a.jpg", "Day 2/b.jpg", "c.jpg"]);
+    let mut core = trip.core(&["Day 1/a.jpg", "Day 2/b.jpg", "c.jpg"]);
+    let before = trip.now();
+    let folders = trip.at(&["Day 1", "Day 2"]);
+    // A file in one of them goes with it, and isn't renamed itself.
+    rename(
+        &mut core,
+        trip.at(&["c.jpg", "Day 1/a.jpg"]),
+        folders,
+        regex("^", "x "),
+    );
+    finish(&mut core);
+    assert_eq!(
+        trip.now(),
+        [
+            "x Day 1/",
+            "x Day 1/a.jpg=Day 1/a.jpg",
+            "x Day 2/",
+            "x Day 2/b.jpg=Day 2/b.jpg",
+            "x c.jpg=c.jpg"
+        ]
+    );
+    let paths: Vec<PathBuf> = (0..3)
+        .map(|i| core.source.path(i).unwrap().to_path_buf())
+        .collect();
+    assert_eq!(
+        paths,
+        trip.at(&["x Day 1/a.jpg", "x Day 2/b.jpg", "x c.jpg"])
+    );
+    core.undo();
+    finish(&mut core);
+    assert_eq!(trip.now(), before);
+}
+
+#[test]
+fn some_things_cant_be_done() {
+    let (trip, mut core) = Trip::new(&["a.jpg"]);
+    core.rename_many(vec![], vec![]);
+    assert!(core.rename_plan().is_none());
+    core.rename_many(trip.at(&["a.jpg"]), vec![]);
+    core.rename_ask(regex("a", "a"), Duplicates::Number);
+    until(&mut core, "the plan", |c| !c.rename_many.busy());
+    assert!(!core.rename_can_go(), "nobody gets another name");
+    core.rename_go();
+    assert!(core.rename_plan().is_some() && !core.batch_running());
+    core.rename_cancel();
+    assert!(core.rename_plan().is_none() && !core.rename_many.busy());
+    // One command at a time.
+    rename(&mut core, trip.at(&["a.jpg"]), vec![], regex("a", "b"));
+    core.rename_many(trip.at(&["a.jpg"]), vec![]);
+    assert!(core.rename_plan().is_none());
+    core.undo();
+    assert!(core.batch_running());
+    finish(&mut core);
+    assert_eq!(trip.now(), ["b.jpg=a.jpg"]);
+}
+
+/// Quitting waits until it's done, and doesn't wait for an answer.
+#[test]
+fn quitting_waits_for_it() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    rename(
+        &mut core,
+        trip.at(&["a.jpg", "b.jpg"]),
+        vec![],
+        regex("$", "x"),
+    );
+    assert!(!core.may_quit());
+    until(&mut core, "the end", |c| {
+        c.poll_exit() == crate::app_core::QuitWait::No
+    });
+    assert_eq!(trip.now(), ["ax.jpg=a.jpg", "bx.jpg=b.jpg"]);
+    rename(
+        &mut core,
+        trip.at(&["ax.jpg", "bx.jpg"]),
+        vec![],
+        regex("x", "y"),
+    );
+    core.finish_file_work_for_exit(Duration::from_secs(5));
+    let all = trip.now();
+    assert_eq!(all.len(), 2);
+    assert!(
+        all.iter().all(|f| [
+            "ax.jpg=a.jpg",
+            "ay.jpg=a.jpg",
+            "bx.jpg=b.jpg",
+            "by.jpg=b.jpg"
+        ]
+        .contains(&f.as_str())),
+        "{all:?}"
+    );
+}
+
+/// An earlier Blaze stopped in the middle. The next one asks once, and does what it's told.
+#[test]
+fn an_interrupted_one_is_asked_about() {
+    use crate::rename_batch::Move;
+    use crate::rename_list::List;
+    for (choice, now) in [
+        (AfterCrash::PutBack, ["a.jpg=a.jpg", "b.jpg=b.jpg"]),
+        (AfterCrash::Finish, ["ax.jpg=a.jpg", "bx.jpg=b.jpg"]),
+        (AfterCrash::Leave, ["ax.jpg=a.jpg", "b.jpg=b.jpg"]),
+    ] {
+        let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+        let lists = std::env::temp_dir().join(format!(
+            "blaze-many-lists-{}-{choice:?}",
+            std::process::id()
+        ));
+        let unit = |n: &str| Unit {
+            leaves: n.into(),
+            takes: format!("{n}x"),
+            files: vec![Move {
+                from: trip.0.join(format!("{n}.jpg")),
+                to: trip.0.join(format!("{n}x.jpg")),
+            }],
+            counts: 1,
+        };
+        drop(List::begin(&lists, &[unit("a"), unit("b")]).unwrap());
+        std::fs::rename(trip.0.join("a.jpg"), trip.0.join("ax.jpg")).unwrap();
+        core.look_for_lists_in(lists.clone());
+        let mut asked = 0;
+        until(&mut core, "the question", |c| {
+            asked += c.effects.drain(..).filter(|e| matches!(e, contract::CoreEffect::ShowRenameInterrupted { text, .. } if text.starts_with("1 of 2 files has"))).count();
+            asked > 0
+        });
+        core.rename_after_crash(choice);
+        finish(&mut core);
+        core.rename_after_crash(choice); // a second click does nothing
+        assert_eq!(trip.now(), now, "{choice:?}");
+        assert_eq!(std::fs::read_dir(&lists).unwrap().count(), 0, "{choice:?}");
+        // Nobody has a new name in this one, so nobody is asked.
+        drop(List::begin(&lists, &[unit("b")]).unwrap());
+        core.look_for_lists_in(lists.clone());
+        until(&mut core, "a look", |c| !c.rename_many.busy());
+        assert!(
+            core.effects
+                .iter()
+                .all(|e| !matches!(e, contract::CoreEffect::ShowRenameInterrupted { .. }))
+                || choice == AfterCrash::Finish
+        );
+        let _ = std::fs::remove_dir_all(&lists);
+    }
+}
+
+#[test]
+fn it_says_what_came_of_it() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    rename(
+        &mut core,
+        trip.at(&["a.jpg", "b.jpg", "c.jpg"]),
+        vec![],
+        regex("$", "x"),
+    );
+    finish(&mut core);
+    assert_eq!(toast(&core), "Renamed 3 files");
+    core.undo();
+    finish(&mut core);
+    assert_eq!(toast(&core), "Put 3 old names back");
+}

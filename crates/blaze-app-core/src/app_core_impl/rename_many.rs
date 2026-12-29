@@ -1,0 +1,431 @@
+//! Renaming many files (task #369): the `AppCore` half. The dialog's plan is the desk's ([`crate::rename_desk`]), and the work is done by a thread of its
+//! own ([`crate::rename_work`]). For everything else it's a command like any other: one at a time, one entry for Undo, and quitting waits for it.
+
+use std::sync::mpsc::Receiver;
+
+use super::*;
+use crate::batch::What;
+use crate::folder_work::{outermost, Moved};
+use crate::rename_batch::{Answer, Outcome, Question, Unit};
+use crate::rename_desk::{Desk, Plan};
+use crate::rename_list::Left;
+use crate::rename_many::{Duplicates, Way};
+use crate::rename_words as words;
+use crate::rename_work::{Job, News, Renaming};
+
+#[derive(Default)]
+pub struct RenameMany {
+    /// The host has the dialog. Without it several files can't be renamed at once.
+    pub has_dialog: bool,
+    desk: Option<Desk>,
+    /// The last plan that the host was told about.
+    seen: u64,
+    work: Option<Work>,
+    /// What an earlier Blaze didn't come to the end of.
+    left: Vec<Left>,
+    looking: Option<Receiver<Vec<Left>>>,
+    looked: bool,
+}
+
+struct Work {
+    renaming: Renaming,
+    batch: u64,
+    all: usize,
+    why: Why,
+    /// To try the Undo once more, if nothing came of it.
+    units: Vec<Unit>,
+    made: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    Rename,
+    Undo {
+        /// It has failed once already.
+        again: bool,
+    },
+}
+
+/// What somebody chooses after a renaming that was interrupted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterCrash {
+    PutBack,
+    Finish,
+    Leave,
+}
+
+impl RenameMany {
+    /// Whether there's something to look at with the next tick.
+    pub(super) fn busy(&self) -> bool {
+        let desk = self.desk.as_ref().is_some_and(|d| {
+            let (version, plan) = d.plan();
+            version != self.seen || !d.is_settled(&plan) && plan.trouble.is_none()
+        });
+        desk || self.work.is_some() || self.looking.is_some()
+    }
+}
+
+impl AppCore {
+    /// The dialog for these files and folders. The host shows it as long as there's a [`rename_plan`](Self::rename_plan).
+    pub fn rename_many(&mut self, mut files: Vec<PathBuf>, mut folders: Vec<PathBuf>) {
+        outermost(&mut files, &mut folders);
+        files.retain(|f| blaze_source::photo_library_of(f).is_none());
+        let why = match folders.iter().find_map(|f| self.folder_stays(f)) {
+            Some(why) => Some(why),
+            None if self.batch_running() => Some("Still working on the last command".into()),
+            None if files.is_empty() && folders.is_empty() => {
+                Some("Nothing here can be renamed".into())
+            }
+            None => None,
+        };
+        if let Some(why) = why {
+            return self.show_toast(&why);
+        }
+        let offset = std::sync::Arc::new(crate::dates::local_offset);
+        match Desk::open(files, folders, offset, std::sync::Arc::new(|| {})) {
+            Ok(desk) => {
+                self.rename_many.desk = Some(desk);
+                self.rename_many.seen = 0;
+            }
+            Err(e) => self.show_toast(&format!("Renaming can't begin: {e}")),
+        }
+        self.emit_panels_changed();
+    }
+
+    /// Advanced Rename: the dialog for whatever is selected in Browse, also for one file.
+    pub fn browse_rename_picked(&mut self) {
+        if self.dialog_open || self.quitting() || !self.browse.rows_match() {
+            return;
+        }
+        let (files, folders) = self.picked_paths();
+        self.rename_many(files, folders);
+    }
+
+    /// Somebody has typed or chosen something in the dialog.
+    pub fn rename_ask(&mut self, way: Way, duplicates: Duplicates) {
+        if let Some(desk) = &mut self.rename_many.desk {
+            desk.ask(way, duplicates);
+        }
+    }
+
+    /// What the dialog shows, with a number that grows with every change. `None`: there's no dialog.
+    pub fn rename_plan(&self) -> Option<(u64, Plan)> {
+        self.rename_many.desk.as_ref().map(Desk::plan)
+    }
+
+    /// Whether the button works: everything is read, and somebody gets another name.
+    pub fn rename_can_go(&self) -> bool {
+        let desk = self.rename_many.desk.as_ref();
+        desk.is_some_and(|d| {
+            let (_, plan) = d.plan();
+            d.is_settled(&plan) && !plan.units.is_empty()
+        })
+    }
+
+    pub fn rename_cancel(&mut self) {
+        if self.rename_many.desk.take().is_some() {
+            self.emit_panels_changed();
+        }
+    }
+
+    /// Rename, as the list shows it.
+    pub fn rename_go(&mut self) {
+        if !self.rename_can_go() || self.quitting() {
+            return;
+        }
+        if self.batch_running() {
+            return self.show_toast("Still working on the last command");
+        }
+        let Some((_, plan)) = self.rename_many.desk.take().map(|d| d.plan()) else {
+            return;
+        };
+        let units = plan.units.to_vec();
+        self.start_renaming(units, Vec::new(), None, Why::Rename);
+        self.emit_panels_changed();
+    }
+
+    fn start_renaming(
+        &mut self,
+        units: Vec<Unit>,
+        made: Vec<PathBuf>,
+        left: Option<Left>,
+        why: Why,
+    ) {
+        self.flush_pending_delete();
+        self.let_go_of_files(&units);
+        let all = units.iter().map(|u| u.counts).sum();
+        let pictures = units
+            .iter()
+            .flat_map(|u| &u.files)
+            .all(|m| crate::batch::is_picture(&m.from));
+        let batch = self.next_batch();
+        let undoes = why != Why::Rename;
+        self.open_batch(
+            batch,
+            if undoes { What::Undo } else { What::Rename },
+            all,
+            pictures,
+        );
+        if let Some(b) = self.selection.batches.last_mut() {
+            b.names = true;
+            b.left = 1; // the thread
+        }
+        let job = Job {
+            units: units.clone(),
+            then_remove: if undoes { made.clone() } else { Vec::new() },
+            // Tests keep their settings to themselves, and this as well.
+            lists: self.persist_prefs.then(crate::config::config_dir).flatten(),
+            left,
+        };
+        match Renaming::start(job) {
+            Ok(renaming) => {
+                self.rename_many.work = Some(Work {
+                    renaming,
+                    batch,
+                    all,
+                    why,
+                    units,
+                    made,
+                });
+            }
+            Err(e) => self.renaming_ended(
+                batch,
+                why,
+                units,
+                made,
+                Err(format!("Renaming can't begin: {e}")),
+            ),
+        }
+    }
+
+    /// On Windows nobody can rename what somebody plays.
+    fn let_go_of_files(&mut self, units: &[Unit]) {
+        let playing = self.video.as_ref().map(|v| v.item());
+        let film = playing
+            .and_then(|i| self.source.path(i))
+            .map(Path::to_path_buf);
+        let goes = |film: &PathBuf| {
+            units
+                .iter()
+                .flat_map(|u| &u.files)
+                .any(|m| film.starts_with(&m.from))
+        };
+        if film.as_ref().is_some_and(goes) {
+            self.drop_prepared_live();
+            self.stop_video();
+        }
+    }
+
+    /// The answer to [`ShowRenameQuestion`](contract::CoreEffect::ShowRenameQuestion).
+    pub fn rename_answer(&mut self, answer: Answer) {
+        if let Some(work) = &self.rename_many.work {
+            work.renaming.answer(answer);
+        }
+    }
+
+    /// With every tick.
+    pub(super) fn poll_renaming(&mut self) {
+        self.look_for_an_interrupted_one();
+        if let Some(desk) = &self.rename_many.desk {
+            let (version, _) = desk.plan();
+            if std::mem::replace(&mut self.rename_many.seen, version) != version {
+                self.emit_panels_changed();
+            }
+        }
+        let Some(news) = self
+            .rename_many
+            .work
+            .as_mut()
+            .and_then(|w| w.renaming.poll())
+        else {
+            return;
+        };
+        match news {
+            News::Question(question) => self.ask_about(question),
+            News::End(end) => {
+                if let Some(w) = self.rename_many.work.take() {
+                    self.renaming_ended(w.batch, w.why, w.units, w.made, end);
+                }
+            }
+        }
+    }
+
+    fn ask_about(&mut self, q: Question) {
+        let Some(work) = &self.rename_many.work else {
+            return;
+        };
+        // Whoever is leaving wants no questions. What's done is done, and the others keep their names.
+        if self.quitting() || !self.rename_many.has_dialog {
+            return self.rename_answer(Answer::Stop);
+        }
+        let (title, text) = words::question(&q.name, &q.why, q.done, work.all);
+        self.effects
+            .push(contract::CoreEffect::ShowRenameQuestion { title, text });
+    }
+
+    fn renaming_ended(
+        &mut self,
+        batch: u64,
+        why: Why,
+        units: Vec<Unit>,
+        made: Vec<PathBuf>,
+        end: Result<Outcome, String>,
+    ) {
+        let (out, failed) = match end {
+            Ok(out) => (out, None),
+            Err(why) => (Outcome::default(), Some(why)),
+        };
+        for (name, why) in &out.skipped {
+            eprintln!(
+                "not renamed: {}: {why}",
+                crate::console::file(Path::new(name))
+            );
+        }
+        let all: usize = units.iter().map(|u| u.counts).sum();
+        let done = out.count();
+        let (folders, files): (Vec<&Unit>, Vec<&Unit>) =
+            out.renamed.iter().partition(|u| u.is_folder());
+        let pairs = |units: Vec<&Unit>| -> Vec<(PathBuf, PathBuf)> {
+            let moves = units.into_iter().flat_map(|u| &u.files);
+            moves.map(|m| (m.from.clone(), m.to.clone())).collect()
+        };
+        let (folders, renamed) = (pairs(folders), pairs(files));
+        let undo = match why {
+            Why::Rename if out.renamed.is_empty() => None,
+            Why::Rename => Some(UndoAction::Renames {
+                units: out.renamed.iter().rev().map(Unit::back).collect(),
+                made: out.made.clone(),
+                all: done,
+                again: false,
+            }),
+            // Its drive may have been pulled out. That's worth another try, and not more than one.
+            Why::Undo { again: false } if out.renamed.is_empty() => Some(UndoAction::Renames {
+                units,
+                made,
+                all,
+                again: true,
+            }),
+            Why::Undo { .. } => None,
+        };
+        let undoes = why != Why::Rename;
+        let Some(b) = self.selection.batches.iter_mut().find(|b| b.id == batch) else {
+            return;
+        };
+        b.left = 0;
+        b.renames = undo;
+        b.touched = renamed
+            .iter()
+            .chain(&folders)
+            .flat_map(|(from, to)| [from.clone(), to.clone()])
+            .collect();
+        b.touched.extend(out.made.iter().cloned());
+        b.folders = folders
+            .into_iter()
+            .map(|(from, to)| Moved { from, to })
+            .collect();
+        b.renamed = renamed;
+        b.says = failed.clone().or_else(|| {
+            Some(match undoes {
+                true => words::put_back(done, all),
+                false => words::finished(done, all, out.skipped.len()),
+            })
+        });
+        b.trouble = failed.is_some() || done == 0;
+        self.batch_ended(batch);
+    }
+
+    pub(super) fn undo_renames(&mut self, units: Vec<Unit>, made: Vec<PathBuf>, again: bool) {
+        self.start_renaming(units, made, None, Why::Undo { again });
+    }
+
+    /// Quitting: the one it's at is finished.
+    pub(super) fn end_renaming(&mut self, timeout: Duration) {
+        self.rename_many.desk = None;
+        if let Some(mut w) = self.rename_many.work.take() {
+            w.renaming.end_now(timeout);
+        }
+    }
+
+    pub(super) fn renaming_left(&self) -> usize {
+        let work = self.rename_many.work.as_ref();
+        work.map_or(0, |w| (w.all - w.renaming.done.min(w.all)).max(1))
+    }
+
+    // ── After a crash ──
+
+    /// Once after the start, on a worker: the files may be on a drive that's asleep.
+    fn look_for_an_interrupted_one(&mut self) {
+        let many = &mut self.rename_many;
+        if !std::mem::replace(&mut many.looked, true) && self.persist_prefs && many.has_dialog {
+            if let Some(folder) = crate::config::config_dir() {
+                self.look_for_lists_in(folder);
+            }
+        }
+        let found = self.rename_many.looking.as_ref().map(|l| l.try_recv());
+        match found {
+            Some(Ok(left)) => {
+                self.rename_many.looking = None;
+                // If nobody has a new name, there's nothing to put right.
+                let (some, none): (Vec<_>, Vec<_>) =
+                    left.into_iter().partition(|l| !l.renamed.is_empty());
+                none.into_iter().for_each(Left::end);
+                self.rename_many.left = some;
+                self.ask_about_an_interrupted_one();
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.rename_many.looking = None
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn look_for_lists_in(&mut self, folder: PathBuf) {
+        let (tell, hear) = std::sync::mpsc::channel();
+        let work = move || _ = tell.send(Left::find(&folder));
+        if std::thread::Builder::new()
+            .name("rename-lists".into())
+            .spawn(work)
+            .is_ok()
+        {
+            self.rename_many.looking = Some(hear);
+        }
+    }
+
+    fn ask_about_an_interrupted_one(&mut self) {
+        if let Some(left) = self.rename_many.left.first() {
+            let count = |units: &[Unit]| units.iter().map(|u| u.counts).sum::<usize>();
+            let done = count(&left.renamed);
+            let (title, text) = words::interrupted(done, done + count(&left.waiting));
+            self.effects
+                .push(contract::CoreEffect::ShowRenameInterrupted { title, text });
+        }
+    }
+
+    /// The answer to [`ShowRenameInterrupted`](contract::CoreEffect::ShowRenameInterrupted).
+    pub fn rename_after_crash(&mut self, choice: AfterCrash) {
+        if self.rename_many.left.is_empty() {
+            return;
+        }
+        if self.batch_running() && choice != AfterCrash::Leave {
+            self.show_toast("Still working on the last command");
+            return self.ask_about_an_interrupted_one();
+        }
+        let left = self.rename_many.left.remove(0);
+        match choice {
+            AfterCrash::Leave => left.end(),
+            AfterCrash::PutBack => {
+                let units = left.renamed.iter().rev().map(Unit::back).collect();
+                let made = left.made.clone();
+                self.start_renaming(units, made, Some(left), Why::Undo { again: true });
+            }
+            AfterCrash::Finish => {
+                let units = left.waiting.clone();
+                self.start_renaming(units, Vec::new(), Some(left), Why::Rename);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "rename_many_app_tests.rs"]
+mod tests;

@@ -147,6 +147,7 @@ pub mod rename_fields;
 pub mod rename_list;
 pub mod rename_many;
 pub mod rename_words;
+pub mod rename_work;
 pub mod retry;
 pub mod save_rotation;
 pub mod scan;

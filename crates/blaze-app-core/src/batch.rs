@@ -85,6 +85,10 @@ pub(crate) struct Batch {
     /// The same for folders, and one that's new.
     pub folders: Vec<Moved>,
     pub made: Option<PathBuf>,
+    /// Many files have new names (task #369): how to put them back. The thread for that did it, and not one job for each.
+    pub renames: Option<UndoAction>,
+    /// What [`Batch::says`] has to say is bad news.
+    pub trouble: bool,
     /// Folders that are gone, and those that are there again or for the first time.
     pub folders_gone: Vec<PathBuf>,
     pub folders_there: Vec<PathBuf>,
@@ -452,6 +456,8 @@ mod tests {
             renamed: Vec::new(),
             folders: Vec::new(),
             made: None,
+            renames: None,
+            trouble: false,
             folders_gone: Vec::new(),
             folders_there: Vec::new(),
             says: None,

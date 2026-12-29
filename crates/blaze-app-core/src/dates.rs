@@ -48,6 +48,51 @@ fn days(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + year * 365 + year / 4 - year / 100 + day - 719_468
 }
 
+/// How many seconds the clock here is ahead of UTC at that time, with its summer time. 0 when the system doesn't know.
+#[cfg(unix)]
+pub fn local_offset(utc: i64) -> i64 {
+    // SAFETY: a plain structure for which all zeros is a value, and two references that outlive the call.
+    unsafe {
+        let mut out: libc::tm = std::mem::zeroed();
+        let at = utc as libc::time_t;
+        match libc::localtime_r(&at, &mut out).is_null() {
+            true => 0,
+            false => out.tm_gmtoff as i64,
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn local_offset(utc: i64) -> i64 {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+    };
+    const SINCE_1601: i64 = 11_644_473_600;
+    const TICKS: i64 = 10_000_000;
+    let ticks = ((utc + SINCE_1601).max(0) * TICKS) as u64;
+    let at = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let (mut there, mut here, mut local) = (
+        SYSTEMTIME::default(),
+        SYSTEMTIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: structures of the right kind that outlive the calls.
+    let known = unsafe {
+        FileTimeToSystemTime(&at, &mut there).is_ok()
+            && SystemTimeToTzSpecificLocalTime(None, &there, &mut here).is_ok()
+            && SystemTimeToFileTime(&here, &mut local).is_ok()
+    };
+    let local = i64::from(local.dwHighDateTime) << 32 | i64::from(local.dwLowDateTime);
+    match known {
+        true => (local - ticks as i64) / TICKS,
+        false => 0,
+    }
+}
+
 /// "2025-08-07 08:12", from a time on the local clock. Short enough for the label of a thumbnail,
 /// and it reads the same everywhere.
 pub fn stamp(local: i64) -> String {

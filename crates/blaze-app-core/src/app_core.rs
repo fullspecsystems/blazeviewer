@@ -1139,6 +1139,8 @@ pub struct AppCore {
     pub selection: crate::selection::Selection,
     /// The open folder by name, filtered (task #260).
     pub browse: crate::browse::Browse,
+    /// Renaming many files (task #369).
+    pub rename_many: crate::app_core_impl::rename_many::RenameMany,
     /// An in-flight **streaming** Live Photo motion decode (task #69) — frames play as they
     /// arrive. Set on every platform with a motion decoder: the Linux FFmpeg, macOS
     /// AVAssetReader, and Windows Media Foundation paths.

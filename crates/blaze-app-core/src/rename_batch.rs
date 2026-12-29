@@ -49,6 +49,11 @@ impl Unit {
         }
     }
 
+    /// Its names end with a slash, as [`crate::rename_many`] makes them.
+    pub fn is_folder(&self) -> bool {
+        self.leaves.ends_with('/')
+    }
+
     fn name(&self) -> String {
         let name = self.files.first().and_then(|m| m.from.file_name());
         name.unwrap_or_default().to_string_lossy().into_owned()

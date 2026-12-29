@@ -275,6 +275,16 @@ pub fn finished(renamed: usize, all: usize, skipped: usize) -> String {
     }
 }
 
+/// After Undo.
+pub fn put_back(done: usize, all: usize) -> String {
+    match (done, all) {
+        (0, _) => "The old names couldn't be put back".into(),
+        (1, 1) => "Put the old name back".into(),
+        (n, all) if n == all => format!("Put {} old names back", number(n)),
+        (n, all) => format!("Put {} of {} old names back", number(n), number(all)),
+    }
+}
+
 /// The question when one can't be renamed: a title, and what there is to say about it.
 pub fn question(name: &str, why: &str, done: usize, all: usize) -> (String, String) {
     let title = format!("\u{201c}{name}\u{201d} can't be renamed");
