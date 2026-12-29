@@ -6985,6 +6985,8 @@ mod ffi {
         is_archive: bool,
         // -1: not known, or a folder.
         size: i64,
+        // How much somebody would see in this folder. -1: not known, or a file.
+        count: i64,
         // Seconds since 1970, or 0.
         modified: f64,
     }

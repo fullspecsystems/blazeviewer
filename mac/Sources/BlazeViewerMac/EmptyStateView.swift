@@ -2,8 +2,9 @@
 // blank canvas when no photos are loaded. It replaces the HUD "Press O to open" panel;
 // because it's a real SwiftUI view, its buttons carry their own hover/click (so the
 // cursor no longer leaks through an overlaid panel to a HUD hit-rect). Kept deliberately
-// minimal (owner calls 2026-07-05, 2026-12-22 and 23): the opens and drag-and-drop in the
-// middle, and the keys for moving through files at the bottom. The core owns visibility
+// minimal (owner calls 2026-07-05, 2026-12-22, 23 and 29): the opens and drag-and-drop in the
+// middle, and the keys for moving through files at the bottom. Browse has a button here because
+// somebody new has to find it, and F mode has no toolbar. The core owns visibility
 // (`open_panel_visible`) and the shortcut lookups (`action_shortcut`); this view just
 // composes them.
 
@@ -22,6 +23,16 @@ private struct OpenButtonWidth: PreferenceKey {
 struct EmptyStateView: View {
     let model: CoreModel
 
+    /// A button in the middle.
+    enum Open: Equatable { case file, folder, browse, library }
+
+    /// The ones there are. Browse takes the place of Open Folder, which stays in the File menu with its key (the owner,
+    /// 2026-12-29). While it's open it needs no button.
+    static func buttons(browse: Bool, isOpen: Bool) -> [Open] {
+        guard browse else { return [.file, .folder, .library] }
+        return isOpen ? [.file, .library] : [.file, .browse, .library]
+    }
+
     /// The shared open-button width (0 until first layout → natural size meanwhile).
     @State private var openButtonWidth: CGFloat = 0
     /// The window's backing scale — text metrics differ between 1x and 2x (glyph
@@ -35,18 +46,7 @@ struct EmptyStateView: View {
             // stacked vertically so the two pills line up. Gap is the app's shared spacing
             // (`Layout.edge`) — the same used between stacked chrome elements everywhere else.
             VStack(spacing: Layout.edge) {
-                openButton("Open File", icon: "doc", key: model.shortcut("open_file")) {
-                    model.openFile()
-                }
-                openButton("Open Folder", icon: "folder", key: model.shortcut("open_folder")) {
-                    model.openFolder()
-                }
-                openButton(
-                    "Open Photos Library", icon: "photo.on.rectangle.angled",
-                    key: model.shortcut("open_library")
-                ) {
-                    model.menuAction("open_library")
-                }
+                ForEach(Self.buttons(browse: model.browse.on, isOpen: model.browse.state.visible), id: \.self) { button($0) }
             }
             .onPreferenceChange(OpenButtonWidth.self) { openButtonWidth = $0 }
             // Once measured, the fixed frame BOUNDS the content, so the GeometryReader
@@ -72,6 +72,24 @@ struct EmptyStateView: View {
         // No keyboard-focus ring on the opens — the core owns keys, and a blue outline
         // on the first button reads as an errant default.
         .focusEffectDisabled()
+    }
+
+    @ViewBuilder private func button(_ which: Open) -> some View {
+        switch which {
+        case .file:
+            openButton("Open File", icon: "doc", key: model.shortcut("open_file")) { model.openFile() }
+        case .folder:
+            openButton("Open Folder", icon: "folder", key: model.shortcut("open_folder")) { model.openFolder() }
+        case .browse:
+            // The toolbar's icon, so that people know it again there.
+            openButton("Browse Files", icon: BrowseModel.symbol, key: BrowseModel.key) { model.browse.toggle() }
+        case .library:
+            openButton(
+                "Open Photos Library", icon: "photo.on.rectangle.angled", key: model.shortcut("open_library")
+            ) {
+                model.menuAction("open_library")
+            }
+        }
     }
 
     /// An equal-weight open button: icon + label on the left, shortcut keycap pushed to

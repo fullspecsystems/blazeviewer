@@ -26,6 +26,8 @@ struct BrowseRow: Equatable {
     var isArchive = false
     /// The next command is about it. There can be several.
     var selected = false
+    /// How much somebody would see in this folder (task #365). `nil` until it's known, for a folder that nobody may look into unasked, and for a file.
+    var count: Int?
 }
 
 /// A type of file that can be filtered by, as the core tells them apart.
@@ -121,6 +123,9 @@ struct BrowseState: Equatable {
 
 @MainActor @Observable
 final class BrowseModel {
+    /// Its icon and its key, wherever there's a button for it.
+    nonisolated static let symbol = "list.bullet.rectangle"
+    nonisolated static let key = "⌘\u{2009}B" // spaced as the core spells the others
     /// Whether this build shows Browse at all. The trial copy says so in its Info.plist, and a test in its environment.
     nonisolated static let isOn = ProcessInfo.processInfo.environment["BLAZE_BROWSE"] == "1"
         || Bundle.main.object(forInfoDictionaryKey: "BlazeBrowse") as? Bool == true
@@ -158,7 +163,7 @@ final class BrowseModel {
     /// Before the pane comes or goes: whether it will be there.
     @ObservationIgnored var willShow: ((Bool) -> Void)?
 
-    @ObservationIgnored private let on: Bool
+    @ObservationIgnored let on: Bool
     /// Its line in the View menu, which has a check while Browse is open.
     @ObservationIgnored weak var menuItem: NSMenuItem?
     /// Browse's column with Favorites, pins, drives and folders. View > Hide Sidebar takes it away, and the core remembers.
@@ -235,7 +240,8 @@ final class BrowseModel {
         return BrowseRow(
             name: r.name.toString(), isFolder: r.is_folder, folder: r.folder.toString(), checked: r.checked, here: r.here,
             size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil,
-            depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive, selected: r.selected)
+            depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive, selected: r.selected,
+            count: r.count < 0 ? nil : Int(r.count))
     }
 
     /// The file or folder on disk, or `nil` for one in an archive or a library, and for a row of rows that are gone. Nobody

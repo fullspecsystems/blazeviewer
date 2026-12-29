@@ -33,7 +33,7 @@ impl AppCore {
         });
     }
 
-    /// Another number whenever a tile, a size or a date has come or gone.
+    /// Another number whenever a tile, a size, a date or a folder's count has come or gone.
     pub fn browse_tiles_version(&self) -> u64 {
         let tiles = &self.browse.tiles;
         let strips = if self.browse_shares_the_strips() {
@@ -41,7 +41,7 @@ impl AppCore {
         } else {
             0
         };
-        (tiles.cache.dirty() + tiles.told).wrapping_add(strips)
+        (tiles.cache.dirty() + tiles.told + self.browse.counts.told).wrapping_add(strips)
     }
 
     /// The small picture for a row, once there's one. `None` for a folder.

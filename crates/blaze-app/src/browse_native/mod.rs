@@ -19,8 +19,8 @@
 //! reached. So the rows are copied here when their version changes ([`NativePane::sync`]), their dates, sizes, pictures
 //! and marks only for the rows in view, and what somebody did waits in [`take_events`] until the app's next turn.
 
-mod drag;
-mod drop;
+pub(crate) mod drag;
+pub(crate) mod drop;
 mod grid;
 mod tree;
 mod win;
@@ -362,6 +362,9 @@ struct Shared {
     own_drag: Option<Vec<PathBuf>>,
     /// The folder listed, for a drop beside the rows.
     listed_folder: Option<PathBuf>,
+    /// What's viewed together, while Browse lists it, for the line at the foot, and where back from it leads.
+    viewing_says: Option<String>,
+    viewing_from: Option<String>,
     tree: isize,
     /// A box being drawn from beside the rows: where it began, in the list's content (scrolled) pixels, the corner
     /// the pointer is at, in the list's client pixels, and whether it keeps what was selected.
@@ -628,6 +631,18 @@ fn popup(owner: HWND, x: i32, y: i32, items: &[(usize, &str, u32)]) -> usize {
         let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None).0;
         let _ = DestroyMenu(menu);
         chosen.max(0) as usize
+    }
+}
+
+/// A right-click on "Viewing": go back to the folder somebody was in before, as the Mac's row has its x for.
+pub(super) fn viewing_menu(owner: HWND, x: i32, y: i32) {
+    let back = SHARED.with(|s| s.borrow().viewing_from.clone());
+    let words = match back {
+        Some(name) => format!("Back to {name}"),
+        None => "Close".to_string(),
+    };
+    if popup(owner, x, y, &[(1, words.as_str(), 0)]) == 1 {
+        push(Event::CloseViewing);
     }
 }
 
@@ -1469,6 +1484,12 @@ impl NativePane {
         }
         let view = core.browse_view();
         let types_on = self.types(&view);
+        let viewing = core.browse_viewing();
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.viewing_says = viewing.as_ref().filter(|v| v.here).map(|v| v.says.clone());
+            s.viewing_from = viewing.as_ref().and_then(|v| v.from.clone());
+        });
         let away = view.viewer_is_elsewhere;
         if SHARED.with(|s| s.borrow().columns_changed) {
             self.layout_key = None;
@@ -1853,7 +1874,8 @@ impl NativePane {
         } else {
             String::new()
         };
-        let foot = browse_pane::foot_text(view);
+        let viewing = SHARED.with(|s| s.borrow().viewing_says.clone());
+        let foot = browse_pane::foot_text(view, viewing.as_deref());
         let (empty, foot) = (wide(&empty), wide(&foot));
         let (empty_changed, foot_changed) = SHARED.with(|s| {
             let mut s = s.borrow_mut();

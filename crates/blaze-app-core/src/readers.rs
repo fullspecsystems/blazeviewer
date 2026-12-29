@@ -110,8 +110,7 @@ impl Place {
 }
 
 /// The folder around `path` that the Mac guards by itself, or that belongs to a cloud drive.
-#[cfg(any(target_os = "macos", test))]
-fn guarded(home: &Path, path: &Path) -> Option<PathBuf> {
+pub(crate) fn guarded(home: &Path, path: &Path) -> Option<PathBuf> {
     let inside = path.strip_prefix(home).ok()?;
     let mut parts = inside
         .components()

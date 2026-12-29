@@ -20,6 +20,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 mod browse;
+pub mod browse_counts;
 mod browse_keys;
 mod browse_paste;
 mod browse_picks;

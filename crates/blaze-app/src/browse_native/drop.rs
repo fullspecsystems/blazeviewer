@@ -118,7 +118,7 @@ fn how(keys: MODIFIERKEYS_FLAGS) -> Put {
 
 /// The files and folders in what's dragged from another program, a folder's path ending in a separator. A ZIP is a
 /// file, though the shell calls it a folder too: it's a stream as well.
-unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
+pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
     let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) else {
         return Vec::new();
     };

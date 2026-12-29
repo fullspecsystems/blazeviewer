@@ -311,8 +311,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         case .browse:
             // Not `sidebar.left`: Browse has a sidebar of its own now, which View > Hide Sidebar is about (the owner,
             // 2026-12-29).
-            let item = toggle(id, action: "browse", symbol: "list.bullet.rectangle", label: "Browse", priority: .high)
-            item.toolTip = "Browse (⌘B)"
+            let item = toggle(id, action: "browse", symbol: BrowseModel.symbol, label: "Browse", priority: .high)
+            item.toolTip = "Browse (\(BrowseModel.key))"
             return item
         case .folderTree:
             return toggle(id, action: "folder_tree", symbol: "folder.circle", label: "Folders")
