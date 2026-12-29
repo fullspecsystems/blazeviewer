@@ -2432,7 +2432,7 @@
       {
         "id": 359,
         "title": "Windows, dark: a light line under the menu bar comes back",
-        "description": "In dark mode at 175%, the light line under the menu bar is there again after a minimize and restore, and right after the first placement, until the window moves. With a window wider than the display, 17 px of it stay at the left end. Dowd saw it while taking pictures. Ember's guess: a restore or the first placement reaches that row without a WM_NCPAINT or WM_NCACTIVATE, or the menu library paints after Blaze, and the fill begins at the client area's left edge, so it misses the frame part.",
+        "description": "In dark mode at 175%, the light line under the menu bar is there again after a minimize and restore, and right after the first placement, until the window moves. With a window wider than the display, 17 px of it stay at the left end. Dowd saw it while taking pictures. Ember's guess: a restore or the first placement reaches that row without a WM_NCPAINT or WM_NCACTIVATE, or the menu library paints after Blaze, and the fill begins at the client area's left edge, so it misses the frame part. Ember couldn't reproduce it on a locked console (2026-12-29), with a debug build and the packaged 0.11.2, dark, on the 175% display: first placement, minimize and restore, a move with a resize, a window wider than the display, posted WM_NCACTIVATE and WM_ACTIVATE, a posted Alt tap and Esc. Every row near the menu bar was scanned, and none was light. Dowd saw it on an unlocked console after bringing the window to the front, so a real activation is the likely difference. Owed: the same on an unlocked console, or with Dowd's steps.",
         "details": "",
         "status": "pending",
         "priority": "low",
