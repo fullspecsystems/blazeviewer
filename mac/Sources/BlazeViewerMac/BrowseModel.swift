@@ -90,6 +90,8 @@ final class BrowseModel {
         || Bundle.main.object(forInfoDictionaryKey: "BlazeBrowse") as? Bool == true
 
     private(set) var state = BrowseState()
+    /// The pane is there. By itself, for those who only have to know that.
+    private(set) var isShown = false
     private(set) var types: [BrowseType] = []
     /// The folders pinned in Blaze.
     private(set) var pins: [String] = []
@@ -146,6 +148,7 @@ final class BrowseModel {
         menuItem?.state = new.visible ? .on : .off
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }
+        if isShown != new.visible { isShown = new.visible }
         let types = !new.visible ? [] : (0..<Int(core.browse_type_count())).map { i in
             BrowseType(
                 id: i, name: core.browse_type_name(UInt(i)).toString(), count: Int(core.browse_type_files(UInt(i))),

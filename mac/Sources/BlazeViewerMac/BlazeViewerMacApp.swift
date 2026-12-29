@@ -312,17 +312,39 @@ struct ContentView: View {
     @State private var windowWidth: CGFloat = 0
 
     var body: some View {
+        window
+            // SwiftUI owns the viewer titlebar surface and repaints it over the
+            // AppKit-side transparency during its own update passes — hide it through
+            // SwiftUI itself while the F speed mode is on (the AppKit props are also
+            // re-asserted each drain; both are needed to keep the bar gone on Tahoe).
+            .toolbarBackground(
+                model.speedModeFullscreen ? Visibility.hidden : .automatic,
+                for: .windowToolbar
+            )
+            // Drive the titlebar filename + "N of M" subtitle through SwiftUI — it owns the
+            // viewer titlebar and would otherwise clobber a direct AppKit `window.subtitle`
+            // write (the subtitle vanished; see `CoreModel.applyWindowTitle`).
+            //
+            // On all of the window, not on the photo: beside Browse that's one of two, and the title went away for a moment
+            // when folders were opened there (the owner, 2026-12-29).
+            .navigationTitle(model.windowTitleText)
+            .navigationSubtitle(model.windowSubtitleText)
+    }
+
+    @ViewBuilder private var window: some View {
         if BrowseModel.isOn {
             // Side by side, so Browse never covers anything. Everything over the photo goes by the photo's own room.
+            // `isShown` and not `state`: that's another one with every row that comes, and all of the photo's half would be
+            // made anew each time.
             HStack(spacing: 0) {
-                if model.browse.state.visible {
+                if model.browse.isShown {
                     BrowsePane(
                         model: model, browse: model.browse,
                         room: max(BrowsePane.leastList, windowWidth - Self.leastPhoto)
                     )
                     .layoutPriority(1)
                 }
-                photo(leastWidth: model.browse.state.visible ? Self.leastPhoto : 520)
+                photo(leastWidth: model.browse.isShown ? Self.leastPhoto : 520)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         } else {
@@ -696,19 +718,6 @@ struct ContentView: View {
             // Frames above are measured in this space so the shared-margin math (panel caps,
             // toast offset) is all in one consistent coordinate system.
             .coordinateSpace(.named(Self.contentSpace))
-            // SwiftUI owns the viewer titlebar surface and repaints it over the
-            // AppKit-side transparency during its own update passes — hide it through
-            // SwiftUI itself while the F speed mode is on (the AppKit props are also
-            // re-asserted each drain; both are needed to keep the bar gone on Tahoe).
-            .toolbarBackground(
-                model.speedModeFullscreen ? Visibility.hidden : .automatic,
-                for: .windowToolbar
-            )
-            // Drive the titlebar filename + "N of M" subtitle through SwiftUI — it owns the
-            // viewer titlebar and would otherwise clobber a direct AppKit `window.subtitle`
-            // write (the subtitle vanished; see `CoreModel.applyWindowTitle`).
-            .navigationTitle(model.windowTitleText)
-            .navigationSubtitle(model.windowSubtitleText)
             .onAppear {
                 // After SwiftUI has installed its own main menu, replace it with ours.
                 model.installMenuBarIfNeeded()
