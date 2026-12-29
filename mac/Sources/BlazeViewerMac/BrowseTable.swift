@@ -83,18 +83,19 @@ final class BrowseMenu: NSObject {
     private init(_ what: @escaping () -> Void) { self.what = what }
     @objc private func choose() { what() }
 
-    static func of(_ row: Int, _ model: BrowseModel) -> NSMenu {
+    static func of(_ at: BrowseAt, _ model: BrowseModel) -> NSMenu {
         let menu = NSMenu()
-        fill(menu, row, model)
+        fill(menu, at, model)
         return menu
     }
 
-    static func fill(_ menu: NSMenu, _ row: Int, _ model: BrowseModel) {
-        let r = model.row(row)
+    static func fill(_ menu: NSMenu, _ at: BrowseAt, _ model: BrowseModel) {
+        // With other rows by now, what's under the pointer isn't what the core has there: nothing to offer.
+        guard let r = model.row(at) else { return }
         func add(_ title: String, _ what: @escaping () -> Void) { menu.addItem(item(title, what)) }
-        add("Open") { model.open(row) }
-        if r.isFolder { add("View Folder") { model.viewFolder(row) } }
-        guard let url = model.url(row, isFolder: r.isFolder) else { return }
+        add("Open") { model.open(at) }
+        if r.isFolder { add("View Folder") { model.viewFolder(at) } }
+        guard let url = model.url(at, isFolder: r.isFolder) else { return }
         place(menu, url, isFolder: r.isFolder, model)
     }
 
@@ -563,8 +564,9 @@ struct BrowseList: NSViewRepresentable {
             let r = model.row(row)
             switch (cell, Column(rawValue: column.identifier.rawValue)) {
             case (let cell as BrowseNameCell, _):
+                let at = at(row)
                 cell.show(r, r.isFolder ? nil : model.picture(row), size: size) { [model] in
-                    model.setOpen(row, !r.isOpen)
+                    model.setOpen(at, !r.isOpen)
                 }
             case (let cell as BrowseTextCell, .size): cell.show(Self.size(r))
             case (let cell as BrowseTextCell, .kind): cell.show(BrowseIcon.kind(r), help: BrowseIcon.kind(r))
@@ -619,27 +621,40 @@ struct BrowseList: NSViewRepresentable {
 
         // MARK: Clicks
 
-        @objc private func clicked() {
-            let row = table.clickedRow
+        @objc private func clicked() { click(row: table.clickedRow) }
+        @objc private func doubleClicked() { open(row: table.clickedRow) }
+
+        /// A row of the table as it's drawn: with the version of the rows that were shown, not of those the model has by now.
+        private func at(_ row: Int) -> BrowseAt { BrowseAt(row: row, version: shown?.version ?? 0) }
+
+        /// A click on this row of the table as it's drawn, or beside the rows.
+        func click(row: Int) {
             // Beside the rows: the keys are for the list all the same.
             if row < 0 { return model.takeKeys() }
-            model.click(row)
+            model.click(at(row))
         }
 
-        @objc private func doubleClicked() {
-            guard table.clickedRow >= 0 else { return }
-            model.open(table.clickedRow)
+        /// A double-click on it.
+        func open(row: Int) {
+            guard row >= 0 else { return }
+            model.open(at(row))
         }
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-            let r = model.row(row)
-            return model.url(row, isFolder: r.isFolder).map { $0 as NSURL }
+            guard let r = model.row(at(row)) else { return nil }
+            return model.url(at(row), isFolder: r.isFolder).map { $0 as NSURL }
         }
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
             if menu === columnMenu { return fillColumnMenu() }
-            if table.clickedRow >= 0 { BrowseMenu.fill(menu, table.clickedRow, model) }
+            rowMenu(menu, row: table.clickedRow)
+        }
+
+        /// What a right-click on this row of the table as it's drawn offers.
+        func rowMenu(_ menu: NSMenu, row: Int) {
+            menu.removeAllItems()
+            if row >= 0 { BrowseMenu.fill(menu, at(row), model) }
         }
     }
 }

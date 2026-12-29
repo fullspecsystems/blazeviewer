@@ -100,7 +100,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(browse.row(0).size)
         XCTAssertGreaterThan(try XCTUnwrap(browse.row(1).size), 100)
         XCTAssertLessThan(abs(try XCTUnwrap(browse.row(1).modified).timeIntervalSinceNow), 60)
-        XCTAssertEqual(browse.url(1, isFolder: false)?.path, root.appending(path: "Iceland/Black beach.jpg").path)
+        XCTAssertEqual(browse.url(BrowseAt(row: 1, version: browse.state.version), isFolder: false)?.path, root.appending(path: "Iceland/Black beach.jpg").path)
         let tree = (0..<browse.treeCount).map { browse.treeRow($0) }
         XCTAssertTrue(tree[0].isUp)
         XCTAssertEqual(tree.dropFirst().map(\.name), ["Pictures", "Iceland", "Day 2", "Rome"])
@@ -624,6 +624,155 @@ final class BrowseTests: XCTestCase {
             XCTAssertEqual(line(past)?.subviews.count, 0, "\(past)")
         }
         _ = window
+    }
+
+    /// The names of the rows that are in the viewer.
+    private func inViewer() -> [String] { (0..<browse.state.rows).map { browse.row($0) }.filter(\.here).map(\.name) }
+
+    /// Let the core do whatever it was asked, and then some.
+    private func settle() {
+        for _ in 0..<40 {
+            work()
+            browse.refresh()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+    }
+
+    /// By name the other way round. The model hears of it, but no table is drawn again.
+    private func turnTheOrder() {
+        let before = names()
+        browse.setSort(1, reversed: !browse.state.reversed)
+        wait("the other order") { names() != before }
+    }
+
+    /// A row is a number, and once the rows have changed the same number is another file. Whatever somebody does with a row of
+    /// a list that's still drawn as it was isn't done to that other file: it's refused.
+    func testALateClickInTheListMeansNoOtherFile() throws {
+        open("Iceland")
+        let list = BrowseList.Coordinator(browse)
+        let scroll = list.make()
+        scroll.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(Array(names()[1...2]), ["Black beach.jpg", "Geyser.jpg"])
+        let menu = NSMenu()
+        list.rowMenu(menu, row: 2)
+        XCTAssertEqual(menu.items.first?.title, "Open")
+        turnTheOrder()
+        XCTAssertEqual(Array(names()[1...2]), ["Waterfall.jpg", "Northern lights.jpg"], "where the list still shows the others")
+        XCTAssertNil(list.tableView(table, pasteboardWriterForRow: 1), "a drag")
+        list.click(row: 1)
+        settle()
+        XCTAssertEqual(inViewer(), [], "a click")
+        list.open(row: 2)
+        settle()
+        XCTAssertEqual(inViewer(), [], "a double-click")
+        menu.performActionForItem(at: 0)
+        settle()
+        XCTAssertEqual(inViewer(), [], "Open, in a menu that was made before")
+        let late = NSMenu()
+        list.rowMenu(late, row: 2)
+        XCTAssertEqual(late.items.map(\.title), [], "a menu for a row that isn't drawn as it is")
+        // Drawn again, each of them means the file it shows.
+        list.show(browse.state, width: 400)
+        XCTAssertEqual((list.tableView(table, pasteboardWriterForRow: 1) as? NSURL)?.lastPathComponent, "Waterfall.jpg")
+        list.click(row: 1)
+        wait("the photo that was clicked") { inViewer() == ["Waterfall.jpg"] }
+        list.rowMenu(late, row: 2)
+        late.performActionForItem(at: 0)
+        wait("the photo that was opened") { inViewer() == ["Northern lights.jpg"] }
+    }
+
+    /// The same for a folder's triangle: it opens the folder it's drawn beside, or none.
+    func testALateTriangleOpensNoOtherFolder() throws {
+        try FileManager.default.createDirectory(at: root.appending(path: "Iceland/Zoo"), withIntermediateDirectories: true)
+        open("Iceland")
+        let list = BrowseList.Coordinator(browse)
+        let view = try XCTUnwrap(list.make().documentView as? NSTableView)
+        list.show(browse.state, width: 400)
+        let arrow = { (row: Int) -> NSButton? in
+            let cell = view.view(atColumn: 0, row: row, makeIfNecessary: true)
+            return cell?.subviews.compactMap { $0 as? NSButton }.first { !$0.isHidden }
+        }
+        let open = { [unowned self] in (0..<browse.state.rows).map { browse.row($0) }.filter(\.isOpen).map(\.name) }
+        let first = try XCTUnwrap(arrow(0))
+        XCTAssertEqual(first.accessibilityLabel(), "Expand Day 2")
+        turnTheOrder()
+        XCTAssertEqual(Array(names()[0...1]), ["Zoo", "Day 2"])
+        first.performClick(nil)
+        settle()
+        XCTAssertEqual(open(), [], "the triangle that was drawn beside Day 2")
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(arrow(1)?.accessibilityLabel(), "Expand Day 2")
+        arrow(1)?.performClick(nil)
+        wait("open") { open() == ["Day 2"] }
+    }
+
+    /// And in the grid: a press that began on one file doesn't end on another, and neither does a menu or VoiceOver's press.
+    func testALatePressInTheGridMeansNoOtherFile() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            grid.show(browse.state, width: 400)
+            draw(table, scroll)
+        }
+        show()
+        let across = lines(400, browse.state.size, scroll).columns
+        XCTAssertEqual(across, 3)
+        /// The view that shows this item now.
+        func tile(_ item: Int) throws -> NSView {
+            let line = try XCTUnwrap(table.view(atColumn: 0, row: item / across, makeIfNecessary: true))
+            line.layoutSubtreeIfNeeded()
+            return line.subviews[item % across]
+        }
+        func mouse(_ type: NSEvent.EventType, on view: NSView) throws -> NSEvent {
+            let at = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            return try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: type, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let pressed = try tile(1)
+        XCTAssertEqual(pressed.accessibilityLabel(), "Black beach.jpg")
+        let other = try tile(2)
+        let menu = try XCTUnwrap(other.menu(for: mouse(.rightMouseDown, on: other)))
+        XCTAssertEqual(menu.items.first?.title, "Open")
+        // The button goes down on Black beach. Before it comes up, the rows are others.
+        pressed.mouseDown(with: try mouse(.leftMouseDown, on: pressed))
+        turnTheOrder()
+        pressed.mouseUp(with: try mouse(.leftMouseUp, on: pressed))
+        settle()
+        XCTAssertEqual(inViewer(), [], "a press on what's drawn as Black beach")
+        XCTAssertTrue(pressed.accessibilityPerformPress())
+        settle()
+        XCTAssertEqual(inViewer(), [], "VoiceOver's press on it")
+        menu.performActionForItem(at: 0)
+        settle()
+        XCTAssertEqual(inViewer(), [], "Open, in a menu that was made before")
+        // Drawn again, a whole click means the file it shows.
+        show()
+        let now = try XCTUnwrap(try tile(1) as? BrowseTile)
+        XCTAssertEqual(now.accessibilityLabel(), "Waterfall.jpg")
+        now.mouseDown(with: try mouse(.leftMouseDown, on: now))
+        now.mouseUp(with: try mouse(.leftMouseUp, on: now))
+        wait("the photo that was clicked") { inViewer() == ["Waterfall.jpg"] }
+        // The button goes down on Northern lights. Before it comes up the view is used for another file of the same rows, as
+        // when the list is scrolled from elsewhere. The press is still about the file it began on.
+        let used = try XCTUnwrap(try tile(2) as? BrowseTile)
+        XCTAssertEqual(used.accessibilityLabel(), "Northern lights.jpg")
+        used.mouseDown(with: try mouse(.leftMouseDown, on: used))
+        used.show(
+            BrowseAt(row: 4, version: browse.state.version), browse.row(4), nil, focused: false, strong: false)
+        XCTAssertEqual(used.accessibilityLabel(), "Geyser.jpg")
+        used.mouseUp(with: try mouse(.leftMouseUp, on: used))
+        wait("the photo the press began on") { inViewer() == ["Northern lights.jpg"] }
     }
 
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.

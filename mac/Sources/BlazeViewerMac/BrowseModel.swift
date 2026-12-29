@@ -47,6 +47,14 @@ struct BrowseTreeRow: Equatable {
     var isUp = false
 }
 
+/// A row of the rows as they were drawn. Its number alone is another file once the rows have changed, so whatever somebody
+/// does with a row says which rows it was one of, and the core refuses those it hasn't got any more. A click that comes late
+/// then does nothing, and never opens, drags or deletes another file.
+struct BrowseAt: Equatable {
+    let row: Int
+    let version: UInt64
+}
+
 /// What the core said last. The rows themselves stay there.
 struct BrowseState: Equatable {
     var visible = false
@@ -169,10 +177,11 @@ final class BrowseModel {
             depth: Int(r.depth), isOpen: r.is_open)
     }
 
-    /// The file or folder on disk, or `nil` for one in an archive or a library. Nobody asks the disk about it: a share that
-    /// doesn't answer would stop the whole app.
-    func url(_ i: Int, isFolder: Bool) -> URL? {
-        let path = core.browse_path(UInt(i)).toString()
+    /// The file or folder on disk, or `nil` for one in an archive or a library, and for a row of rows that are gone. Nobody
+    /// asks the disk about it: a share that doesn't answer would stop the whole app.
+    func url(_ at: BrowseAt, isFolder: Bool) -> URL? {
+        guard has(at) else { return nil }
+        let path = core.browse_path(UInt(at.row)).toString()
         return path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: isFolder)
     }
 
@@ -251,9 +260,18 @@ final class BrowseModel {
 
     func takeKeys() { self.do { core.browse_take_keys(true) } }
     func click(_ row: Int) { self.do { _ = core.browse_click(state.version, UInt(row)) } }
-    /// Show what's in a folder below its row, or hide it.
-    func setOpen(_ row: Int, _ open: Bool) { self.do { _ = core.browse_set_open(state.version, UInt(row), open) } }
     func open(_ row: Int) { self.do { _ = core.browse_open(state.version, UInt(row)) } }
+
+    // What somebody does with a row that's drawn. The two above are for the model's own steps, about the rows it has now.
+
+    func click(_ at: BrowseAt) { self.do { _ = core.browse_click(at.version, UInt(at.row)) } }
+    func open(_ at: BrowseAt) { self.do { _ = core.browse_open(at.version, UInt(at.row)) } }
+    /// Show what's in a folder below its row, or hide it.
+    func setOpen(_ at: BrowseAt, _ open: Bool) { self.do { _ = core.browse_set_open(at.version, UInt(at.row), open) } }
+    /// Whether the core's rows are still the ones this was drawn from.
+    func has(_ at: BrowseAt) -> Bool { core.browse_view().version == at.version }
+    /// The row as it was drawn, or `nil` when the rows are others by now.
+    func row(_ at: BrowseAt) -> BrowseRow? { has(at) ? row(at.row) : nil }
     /// Only these types, or everything for none.
     func setTypes(_ types: [BrowseType]) {
         atWork { core.browse_set_types(types.reduce(0) { $0 | 1 << UInt32($1.id) }) }
@@ -294,7 +312,7 @@ final class BrowseModel {
 
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }
-    func viewFolder(_ row: Int) { self.do { _ = core.browse_view_folder(state.version, Int64(row)) } }
+    func viewFolder(_ at: BrowseAt) { self.do { _ = core.browse_view_folder(at.version, Int64(at.row)) } }
 
     /// Look again, after somebody has been in the settings.
     func readAgain() { self.do { core.browse_refresh() } }

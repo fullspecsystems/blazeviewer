@@ -56,7 +56,7 @@ enum BrowseName {
 }
 
 /// One picture with its name. It takes its own clicks, because the table around it only knows lines.
-private final class BrowseTile: NSView, NSDraggingSource {
+final class BrowseTile: NSView, NSDraggingSource {
     /// For two lines and the space around them.
     static let name: CGFloat = 38
     static let inset: CGFloat = 6
@@ -68,12 +68,14 @@ private final class BrowseTile: NSView, NSDraggingSource {
     private let text = BrowseName.makeField()
     private let dot = NSView()
     private let check = NSImageView()
-    private var row = 0
+    /// The row this shows, of the rows it was drawn from.
+    private var at = BrowseAt(row: 0, version: 0)
     private var folder = false
     private var whole = ""
     private var focused = false
     private var strong = false
-    private var pressed: NSEvent?
+    /// Where the button went down, and on what. By the time it comes up, this view may show another file.
+    private var pressed: (event: NSEvent, at: BrowseAt, folder: Bool)?
     weak var grid: BrowseGrid.Coordinator?
 
     init() {
@@ -124,8 +126,8 @@ private final class BrowseTile: NSView, NSDraggingSource {
         check.frame = NSRect(x: image.frame.maxX - 22, y: image.frame.minY + 2, width: 20, height: 20)
     }
 
-    func show(_ row: Int, _ r: BrowseRow, _ picture: NSImage?, focused: Bool, strong: Bool) {
-        (self.row, folder) = (row, r.isFolder)
+    func show(_ at: BrowseAt, _ r: BrowseRow, _ picture: NSImage?, focused: Bool, strong: Bool) {
+        (self.at, folder) = (at, r.isFolder)
         image.image = picture ?? BrowseIcon.of(r)
         whole = r.name
         // An icon has a shape of its own.
@@ -160,30 +162,30 @@ private final class BrowseTile: NSView, NSDraggingSource {
     // MARK: Clicks and dragging
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
-    override func mouseDown(with event: NSEvent) { pressed = event }
+    override func mouseDown(with event: NSEvent) { pressed = (event, at, folder) }
 
     override func mouseDragged(with event: NSEvent) {
         guard let from = pressed else { return }
-        let (a, b) = (from.locationInWindow, event.locationInWindow)
+        let (a, b) = (from.event.locationInWindow, event.locationInWindow)
         guard hypot(a.x - b.x, a.y - b.y) > 4 else { return }
         pressed = nil
-        guard let url = grid?.model.url(row, isFolder: folder) else { return }
+        guard let url = grid?.model.url(from.at, isFolder: from.folder) else { return }
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         item.setDraggingFrame(image.frame, contents: image.image)
-        beginDraggingSession(with: [item], event: from, source: self)
+        beginDraggingSession(with: [item], event: from.event, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard pressed != nil else { return }
+        guard let from = pressed else { return }
         pressed = nil
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        if event.clickCount == 2 { grid?.model.open(row) } else { grid?.model.click(row) }
+        if event.clickCount == 2 { grid?.model.open(from.at) } else { grid?.model.click(from.at) }
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? { grid.map { BrowseMenu.of(row, $0.model) } }
+    override func menu(for event: NSEvent) -> NSMenu? { grid.map { BrowseMenu.of(at, $0.model) } }
 
     override func accessibilityPerformPress() -> Bool {
-        grid?.model.click(row)
+        grid?.model.click(at)
         return true
     }
 
@@ -355,7 +357,8 @@ struct BrowseGrid: NSViewRepresentable {
             for (tile, row) in zip(cell.tiles, rows) {
                 let r = model.row(row)
                 tile.show(
-                    row, r, r.isFolder ? nil : model.picture(row), focused: now.focus == row, strong: now.hasKeys)
+                    BrowseAt(row: row, version: now.version), r, r.isFolder ? nil : model.picture(row),
+                    focused: now.focus == row, strong: now.hasKeys)
             }
             cell.needsLayout = true
         }
