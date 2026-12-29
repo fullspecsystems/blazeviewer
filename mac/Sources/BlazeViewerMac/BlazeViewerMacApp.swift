@@ -70,9 +70,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set by the model. `asks`: quitting would lose what's selected, and the window asks about that
     /// now. `prepare` is false while files are still being sorted or exported. Then
     /// `poll` says where that stands: 0 quit now, 1 keep waiting, 2 stay open after all, and
-    /// `failures` says what went wrong meanwhile, one to a line.
+    /// `failures` says what went wrong meanwhile, one to a line. `unsaved`, once `prepare` is true: what to say about
+    /// changes that a photo library hasn't answered. It gets a few seconds and no more (task #355).
     @MainActor static var quitHandlers:
-        (asks: () -> Bool, prepare: () -> Bool, poll: () -> UInt8, failures: () -> String)?
+        (
+            asks: () -> Bool, prepare: () -> Bool, poll: () -> UInt8, failures: () -> String,
+            unsaved: () -> String
+        )?
 
     /// The Dock, a closed window and a logout end up here without passing through the core, so
     /// this is where they finish sorted files and confirmed exports.
@@ -83,7 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the core starts over.
             let window = NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
             if window, quit.asks() { return .terminateCancel }
-            if quit.prepare() { return .terminateNow }
+            if quit.prepare() {
+                Self.tellBeforeQuitting(quit.unsaved().split(separator: "\n").map(String.init))
+                return .terminateNow
+            }
             var failures: [String] = []
             // `.common`, because AppKit runs a modal loop while it waits for the reply.
             let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
@@ -101,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // One failed. The others still have to finish.
                     guard quit.prepare() else { return }
                     timer.invalidate()
-                    Self.tellAfterTheWindowClosed(failures)
+                    failures += quit.unsaved().split(separator: "\n").map(String.init)
+                    Self.tellBeforeQuitting(failures)
                     NSApp.reply(toApplicationShouldTerminate: true)
                 }
             }
@@ -110,8 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The viewer's window is already closed, so there's nowhere else to say it.
-    @MainActor private static func tellAfterTheWindowClosed(_ messages: [String]) {
+    /// The viewer's window is closed already, or about to be, so there's nowhere else to say it.
+    @MainActor private static func tellBeforeQuitting(_ messages: [String]) {
         let messages = messages.filter { !$0.isEmpty }
         guard let first = messages.first else { return }
         let alert = NSAlert()

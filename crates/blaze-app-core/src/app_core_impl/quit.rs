@@ -77,11 +77,15 @@ impl AppCore {
         if self.quit_waits == QuitWait::No {
             self.quit_failures.clear();
         }
+        // What the library has answered by now isn't waited for, nor said to be unsaved.
+        self.poll_library_answers();
         if self.files_left() == 0
             || std::mem::replace(&mut self.quit_waits, QuitWait::Yes) == QuitWait::Yes
         {
             return true;
         }
+        // A photo library gets a few seconds from here (`library_changes_unsaved` says what came of it).
+        self.library_quit_asked();
         self.show_files_left();
         false
     }

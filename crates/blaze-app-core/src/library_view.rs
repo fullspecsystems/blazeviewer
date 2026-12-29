@@ -116,6 +116,8 @@ pub struct Asked {
     /// Whether the photos to be deleted are gone from the library, on its way from a worker.
     pub(crate) gone: Option<Receiver<bool>>,
     pub(crate) since: Instant,
+    /// When somebody asked to quit while it was under way. Quitting waits a few seconds from then, and no longer.
+    pub(crate) quit_asked: Option<Instant>,
     /// The number key that the new album is for.
     pub(crate) slot: Option<(u8, String)>,
     /// Made in the list of albums, so that's where people look for it.

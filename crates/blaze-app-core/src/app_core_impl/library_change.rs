@@ -16,6 +16,11 @@ use std::sync::mpsc::TryRecvError;
 /// longer than this: the library may never answer.
 const UNDO_WAITS: Duration = Duration::from_secs(10);
 
+/// Quitting waits this long for the library, and no longer. The owner, 2026-12-28: "close in a few seconds, not wait
+/// for a very long time. We'd only lose rotation (for now) generally." Before, a change that waited behind another
+/// had no limit at all, and with the window closed nobody could ask to quit a second time (task #355).
+const QUIT_WAITS: Duration = Duration::from_secs(5);
+
 pub(super) const SAVING_ROTATION: &str = "Saving rotation…";
 
 impl Asked {
@@ -73,6 +78,24 @@ impl Asked {
 
     fn keeps_others_waiting(&self, now: Instant) -> bool {
         self.patience().is_none_or(|until| now < until)
+    }
+
+    /// When quitting stops waiting for it. `None`: nobody has asked to quit.
+    fn quit_tires(&self) -> Option<Instant> {
+        self.quit_asked.map(|asked| asked + QUIT_WAITS)
+    }
+
+    /// Whether Undo and quitting still wait for it.
+    fn waited_for(&self, now: Instant) -> bool {
+        self.keeps_others_waiting(now) && self.quit_tires().is_none_or(|until| now < until)
+    }
+
+    /// When that ends.
+    fn waited_until(&self) -> Option<Instant> {
+        match (self.patience(), self.quit_tires()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 }
 
@@ -551,6 +574,7 @@ impl AppCore {
             answer,
             gone: None,
             since: self.now,
+            quit_asked: None,
             slot: None,
             reveal: false,
             undo_place,
@@ -587,8 +611,52 @@ impl AppCore {
     /// can't be undone, and macOS may be asking about it for as long as nobody answers.
     fn library_changes_due(&self) -> impl Iterator<Item = &Asked> {
         self.library_changes.iter().filter(|asked| {
-            !matches!(asked.change, Change::Delete { .. }) && asked.keeps_others_waiting(self.now)
+            !matches!(asked.change, Change::Delete { .. }) && asked.waited_for(self.now)
         })
+    }
+
+    /// Somebody asked to quit, and was told to wait for these. They have [`QUIT_WAITS`] from now.
+    pub(super) fn library_quit_asked(&mut self) {
+        let now = self.now;
+        for asked in &mut self.library_changes {
+            asked.quit_asked.get_or_insert(now);
+        }
+    }
+
+    /// For a host that is about to quit, after [`may_quit`](Self::may_quit) said it may: what to tell the person
+    /// about changes that the library hasn't answered, a line each for those it never got and those it has
+    /// ([`unsaved`](crate::library_change::unsaved)). Not deleting, which macOS may still be asking about, and
+    /// which quitting never waited for.
+    pub fn library_changes_unsaved(&mut self) -> Vec<String> {
+        use crate::library_change::Unanswered;
+        // An answer that has come since `may_quit` isn't one that's missing.
+        self.poll_library_answers();
+        let source = &self.source;
+        let name = |photo: &PhotoId| {
+            let at = (0..source.len()).find(|&i| source.stable_id(i) == Some(&**photo))?;
+            let name = source.name(at);
+            name.rsplit(['/', '\\']).next()
+        };
+        let (mut unsent, mut sent) = (Vec::new(), Vec::new());
+        for asked in &self.library_changes {
+            let unanswered = match &asked.change {
+                Change::Delete { .. } => continue,
+                Change::Turn { photo, .. } => Unanswered {
+                    rotation: true,
+                    name: name(photo),
+                },
+                _ => Unanswered {
+                    rotation: false,
+                    name: None,
+                },
+            };
+            if asked.unsent.is_some() {
+                unsent.push(unanswered);
+            } else {
+                sent.push(unanswered);
+            }
+        }
+        crate::library_change::unsaved(&unsent, &sent)
     }
 
     pub(super) fn library_change_due(&self) -> bool {
@@ -601,7 +669,9 @@ impl AppCore {
 
     /// When the next of those isn't waited for any more.
     pub(super) fn library_change_wake(&self) -> Option<Instant> {
-        self.library_changes_due().filter_map(Asked::patience).min()
+        self.library_changes_due()
+            .filter_map(Asked::waited_until)
+            .min()
     }
 
     /// What the library has said about the changes it was asked for.

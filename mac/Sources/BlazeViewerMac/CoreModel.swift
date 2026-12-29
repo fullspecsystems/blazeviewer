@@ -943,7 +943,8 @@ final class CoreModel {
             asks: { [weak self] in self?.asksAboutSelection() ?? false },
             prepare: { [weak self] in self?.core.prepare_to_quit() ?? true },
             poll: { [weak self] in self?.core.poll_exit() ?? 0 },
-            failures: { [weak self] in self?.core.take_quit_failures().toString() ?? "" }
+            failures: { [weak self] in self?.core.take_quit_failures().toString() ?? "" },
+            unsaved: { [weak self] in self?.core.library_changes_unsaved().toString() ?? "" }
         )
 
         // Finder / Dock / "Open with" URLs (application:open:) — route through the same

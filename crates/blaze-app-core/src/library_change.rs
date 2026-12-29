@@ -368,9 +368,93 @@ impl Change {
     }
 }
 
+/// A change that got no answer before the app quit, for [`unsaved`]: whether it's a rotation, and the photo's
+/// file name when there's one to say.
+pub struct Unanswered<'a> {
+    pub rotation: bool,
+    pub name: Option<&'a str>,
+}
+
+/// What to tell the person when the app quits with changes the library hasn't answered (task #355). `unsent`
+/// were never given to the library, because another change came first: those aren't saved. `sent` are with the
+/// library, which may still make them after the app is gone, so that line only says to look.
+pub fn unsaved(unsent: &[Unanswered], sent: &[Unanswered]) -> Vec<String> {
+    // What they are, and whether that's more than one.
+    let words = |changes: &[Unanswered]| -> Option<(String, bool)> {
+        let rotations = changes.iter().all(|c| c.rotation);
+        Some(match (changes, rotations) {
+            ([], _) => return None,
+            ([one], true) => match one.name.filter(|n| !n.is_empty()) {
+                Some(name) => (format!("the rotation of {name}"), false),
+                None => ("a rotation".into(), false),
+            },
+            (many, true) => (format!("{} rotations", many.len()), true),
+            ([_], false) => ("a change to your library".into(), false),
+            (many, false) => (format!("{} changes to your library", many.len()), true),
+        })
+    };
+    let mut lines = Vec::new();
+    if let Some((what, many)) = words(unsent) {
+        let mut what = what.chars();
+        let first = what.next().map(|c| c.to_ascii_uppercase());
+        let what: String = first.into_iter().chain(what).collect();
+        let were = if many { "weren't" } else { "wasn't" };
+        lines.push(format!("{what} {were} saved"));
+    }
+    if let Some((what, many)) = words(sent) {
+        let them = if many { "them" } else { "it" };
+        lines.push(format!(
+            "Photos hasn't confirmed {what} yet, so check {them} in Photos"
+        ));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One that was never given to the library isn't saved. One that the library has may still be made after the
+    /// app is gone, so nobody is told it's lost.
+    #[test]
+    fn what_the_library_didnt_answer_is_told_by_what_became_of_it() {
+        let turn = |name| Unanswered {
+            rotation: true,
+            name,
+        };
+        let other = || Unanswered {
+            rotation: false,
+            name: None,
+        };
+        assert!(unsaved(&[], &[]).is_empty());
+        assert_eq!(
+            unsaved(
+                &[turn(Some("IMG_0001.HEIC"))],
+                &[turn(Some("IMG_0001.HEIC"))]
+            ),
+            [
+                "The rotation of IMG_0001.HEIC wasn't saved",
+                "Photos hasn't confirmed the rotation of IMG_0001.HEIC yet, so check it in Photos",
+            ]
+        );
+        assert_eq!(unsaved(&[turn(None)], &[]), ["A rotation wasn't saved"]);
+        assert_eq!(unsaved(&[turn(Some(""))], &[]), ["A rotation wasn't saved"]);
+        assert_eq!(
+            unsaved(&[], &[turn(None), turn(Some("a.jpg"))]),
+            ["Photos hasn't confirmed 2 rotations yet, so check them in Photos"]
+        );
+        assert_eq!(
+            unsaved(&[other(), turn(None), other()], &[other()]),
+            [
+                "3 changes to your library weren't saved",
+                "Photos hasn't confirmed a change to your library yet, so check it in Photos",
+            ]
+        );
+        assert_eq!(
+            unsaved(&[other()], &[]),
+            ["A change to your library wasn't saved"]
+        );
+    }
 
     /// One photo, the plain way to say it.
     fn place_back(album: &[PhotoId], order: &[PhotoId], photo: &PhotoId) -> usize {

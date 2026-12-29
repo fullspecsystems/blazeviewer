@@ -2959,6 +2959,12 @@ impl AppCoreHandle {
         std::mem::take(&mut self.core.quit_failures).join("\n")
     }
 
+    /// Once [`prepare_to_quit`](Self::prepare_to_quit) said yes: what to say about changes that the photo library
+    /// hasn't answered (task #355), one to a line. Empty: nothing.
+    fn library_changes_unsaved(&mut self) -> String {
+        self.core.library_changes_unsaved().join("\n")
+    }
+
     /// The toast message (may be empty for an icon-only pill, e.g. rotate).
     fn toast_message(&self) -> String {
         self.core
@@ -7654,6 +7660,7 @@ mod ffi {
         fn panel_opacity(&self) -> u8;
         fn toast_visible(&self) -> bool;
         fn take_quit_failures(&mut self) -> String;
+        fn library_changes_unsaved(&mut self) -> String;
         fn toast_message(&self) -> String;
         fn toast_icon(&self) -> u8;
         fn toast_seq(&self) -> u64;

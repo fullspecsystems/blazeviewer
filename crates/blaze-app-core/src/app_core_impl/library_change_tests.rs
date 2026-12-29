@@ -1488,6 +1488,88 @@ fn quitting_waits_for_a_change() {
     assert!(quits(&mut r));
 }
 
+/// A library that never answers kept Blaze from quitting: a rotation that waits behind another has no time limit of
+/// its own, and with the window closed nobody can ask to quit a second time (task #355). The owner, 2026-12-28:
+/// "close in a few seconds, not wait for a very long time. We'd only lose rotation (for now) generally." So quitting
+/// waits five seconds for the library, and then the host is told what may not have been saved.
+#[test]
+fn quitting_waits_a_few_seconds_for_the_library_and_no_longer() {
+    use crate::app_core::QuitWait;
+    let mut r = rig();
+    r.go("c");
+    r.mood(Mood::Slow);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(100);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    assert!(!r.core.may_quit());
+    // The window is closed, and only the host asks, ten times a second.
+    let asks = |r: &mut Rig, ms: u64| {
+        let mut last = QuitWait::Yes;
+        for _ in 0..ms / 100 {
+            r.core.now += Duration::from_millis(100);
+            last = r.core.poll_exit();
+        }
+        last
+    };
+    assert_eq!(asks(&mut r, 4000), QuitWait::Yes);
+    assert_eq!(asks(&mut r, 1500), QuitWait::No);
+    assert!(r.core.may_quit());
+    // The second never reached the library. The first is with it, and may still be made.
+    assert_eq!(
+        r.core.library_changes_unsaved(),
+        [
+            "A rotation wasn't saved",
+            "Photos hasn't confirmed a rotation yet, so check it in Photos"
+        ]
+    );
+
+    // With a window it's the same, and the tick comes in time for it.
+    let mut r = rig();
+    r.mood(Mood::Silent);
+    r.core.add_to_album(&album("p"), false);
+    assert!(!r.core.may_quit());
+    r.core.tick();
+    let wake = r.core.effects.iter().rev().find_map(|e| match e {
+        contract::CoreEffect::SetWake(at) => *at,
+        _ => None,
+    });
+    assert!(wake.unwrap() <= r.core.now + Duration::from_secs(5));
+    let quits = |r: &mut Rig| {
+        let quit = |e| matches!(e, contract::CoreEffect::ShellFlowAction(Action::Quit));
+        r.core.effects.drain(..).any(quit)
+    };
+    r.pass(4000);
+    assert!(!quits(&mut r));
+    r.pass(1500);
+    assert!(quits(&mut r));
+    assert!(r.core.may_quit());
+    assert_eq!(
+        r.core.library_changes_unsaved(),
+        ["Photos hasn't confirmed a change to your library yet, so check it in Photos"]
+    );
+
+    // One that's answered in time is saved, and nothing is said.
+    let mut r = rig();
+    r.mood(Mood::Slow);
+    r.core.add_to_album(&album("p"), false);
+    assert!(!r.core.may_quit());
+    assert_eq!(asks(&mut r, 2000), QuitWait::Yes);
+    r.answer();
+    assert_eq!(asks(&mut r, 200), QuitWait::No);
+    assert!(r.core.may_quit());
+    assert!(r.core.library_changes_unsaved().is_empty());
+
+    // Deleting is as it was: macOS asks about it, for as long as nobody answers, so quitting never waited for
+    // it, the five seconds aren't about it, and nothing is said.
+    let mut r = rig();
+    r.mood(Mood::Asking);
+    r.core.delete_from_library(false);
+    assert!(r.core.may_quit());
+    assert!(r.core.library_changes_unsaved().is_empty());
+}
+
 #[test]
 fn a_photo_thats_gone_isnt_said_to_be_there_already() {
     let mut r = rig();
