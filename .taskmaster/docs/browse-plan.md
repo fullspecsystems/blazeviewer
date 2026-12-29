@@ -233,6 +233,11 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
     changed. The core's findings went to Rowan.
   - **Seen on Gremlin at 175 %, dark and light**: the list at 16, 52 and 40 points by slider and wheel, the grid at 128, 48 and 256 and Medium
     icons from the menu, the list back at its own size, the view buttons, Folders beside Browse, and resizing through the widths that panicked.
+  - **Then, on cab0c01c**: Return in the filter is `browse_open_found`, Down and Tab `browse_enter_rows`; the toolbar's buttons and held
+    arrows call `browse_gives_way_to`. The dot at the photo on screen went (the owner's decision): a thin accent outline round the row, in
+    the grid round the picture, drawn over it, and none when that row is all that's selected; egui rows show their checks and the outline
+    too. Seen: no outline alone or checked alone, the outline once another row is selected, Ctrl+= twice 16 → 24 and Ctrl+− to 20, and
+    Return right after typing opening a match.
   - **Owed**: the Linux container for the shared blaze-app changes (Rowan); by hand, a real Ctrl+wheel and the slider dragged with the mouse,
     a touchpad, drags. A drag still reads every row's check when the checks change; a core list of checked rows would make that cheap.
     In the list, an indent is as wide as a row's picture, as the control measures indents in pictures.

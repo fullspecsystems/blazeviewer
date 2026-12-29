@@ -298,6 +298,10 @@ struct Shared {
     marks_stale: bool,
     /// The row the button last went down on, for its double-click.
     pressed: Option<At>,
+    /// The row that's selected, and how many are checked: the photo on screen has no outline when it's all that's
+    /// selected.
+    focus: Option<usize>,
+    checked_count: usize,
     /// The folder of the tree it last went down on.
     tree_pressed: Option<PathBuf>,
     /// Some folder can be opened in the list, so rows leave room for its arrow.
@@ -1629,6 +1633,7 @@ impl NativePane {
             send(self.list, LVM_ENSUREVISIBLE, row, 0);
         }
         self.focus = focus;
+        SHARED.with(|s| s.borrow_mut().focus = focus);
     }
 
     fn arrows(&self, sort: Sort) {
@@ -1693,6 +1698,7 @@ impl NativePane {
             // Every row's checks, not only those in sight: a drag takes whatever is checked, out of sight too. Only when
             // the checks change, never for a photo that comes on screen, and without asking the core when none are.
             self.checks = Some(checks);
+            SHARED.with(|s| s.borrow_mut().checked_count = checked);
             let all: Vec<bool> = if checked == 0 {
                 vec![false; count]
             } else {
@@ -2268,8 +2274,10 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
     }
 }
 
-/// The marks on a row's icon, as Explorer marks its own (OneDrive's, a shortcut's): a dot at the photo on screen and a
-/// check at one that's checked. And in the list, the arrow of a folder that can be opened there.
+/// The marks of a row: a check on the icon of one that's checked, as Explorer badges its own (OneDrive's, a shortcut's),
+/// and a thin outline in the accent round the photo on screen, unless it's all that's selected (the owner, 2026-12-29:
+/// the dot that was there went). Both are drawn over the row, so the name keeps its room. And in the list, the arrow of
+/// a folder that can be opened there.
 unsafe fn list_custom_draw(lp: LPARAM) -> isize {
     let cd = &mut *(lp.0 as *mut NMLVCUSTOMDRAW);
     let row = cd.nmcd.dwItemSpec;
@@ -2277,7 +2285,7 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
         let s = s.borrow();
         let r = s.rows.get(row);
         (
-            r.is_some_and(|r| r.here || r.checked),
+            r.is_some_and(|r| r.checked || r.here && !all_selected(&s, row)),
             r.is_some_and(|r| r.folder),
             r.is_some_and(|r| r.open),
             s.grid,
@@ -2327,10 +2335,45 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
             if marked {
                 let (here, checked) = SHARED.with(|s| {
                     let s = s.borrow();
-                    s.rows
-                        .get(row)
-                        .map_or((false, false), |r| (r.here, r.checked))
+                    s.rows.get(row).map_or((false, false), |r| {
+                        (r.here && !all_selected(&s, row), r.checked)
+                    })
                 });
+                if here {
+                    // Round the row in the list, from where its highlight begins (after the indent), round the picture
+                    // in the grid.
+                    let mut r = RECT {
+                        left: if grid { LVIR_ICON } else { LVIR_BOUNDS },
+                        ..Default::default()
+                    };
+                    send(hwnd(list), LVM_GETITEMRECT, row, &mut r as *mut _ as isize);
+                    if !grid {
+                        r.left = r.left.max(icon.left - ((2.0 * scale).round() as i32));
+                    }
+                    let width = ((1.5 * scale).round() as i32).max(1);
+                    let brush = CreateSolidBrush(rgb(accent()));
+                    for edge in [
+                        RECT {
+                            bottom: r.top + width,
+                            ..r
+                        },
+                        RECT {
+                            top: r.bottom - width,
+                            ..r
+                        },
+                        RECT {
+                            right: r.left + width,
+                            ..r
+                        },
+                        RECT {
+                            left: r.right - width,
+                            ..r
+                        },
+                    ] {
+                        FillRect(hdc, &edge, brush);
+                    }
+                    let _ = DeleteObject(HGDIOBJ(brush.0));
+                }
                 let side = if grid {
                     (22.0 * scale) as i32
                 } else {
@@ -2363,15 +2406,6 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     );
                     SelectObject(hdc, old);
-                } else if here {
-                    let dot = side / 2;
-                    let _ = Ellipse(
-                        hdc,
-                        x + dot / 2,
-                        y + dot / 2,
-                        x + dot / 2 + dot,
-                        y + dot / 2 + dot,
-                    );
                 }
                 SelectObject(hdc, ob);
                 SelectObject(hdc, op);
@@ -2381,6 +2415,16 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
             CDRF_DODEFAULT
         }
         _ => CDRF_DODEFAULT,
+    }
+}
+
+/// Whether a row is all that's selected: the one with the focus and nothing checked, or the only one checked.
+fn all_selected(s: &Shared, row: usize) -> bool {
+    let checked = s.rows.get(row).is_some_and(|r| r.checked);
+    match s.checked_count {
+        0 => s.focus == Some(row),
+        1 => checked && s.focus.is_none_or(|f| f == row),
+        _ => false,
     }
 }
 
@@ -2642,12 +2686,12 @@ unsafe extern "system" fn filter_proc(
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
     match (msg, wp.0) {
         (WM_KEYDOWN, VK_RETURN) => {
-            push(Event::OpenFocus);
+            push(Event::OpenFound);
             let _ = SetFocus(Some(root()));
             return LRESULT(0);
         }
         (WM_KEYDOWN, VK_DOWN | VK_TAB) => {
-            push(Event::TakeKeys(true));
+            push(Event::EnterRows);
             let _ = SetFocus(Some(root()));
             return LRESULT(0);
         }

@@ -76,6 +76,7 @@ pub const LV_VIEW_DETAILS: usize = 1;
 pub const LVSICF_NOSCROLL: isize = 0x0002;
 pub const LVSIL_NORMAL: usize = 0;
 pub const LVSIL_SMALL: usize = 1;
+pub const LVIR_BOUNDS: i32 = 0;
 pub const LVIR_ICON: i32 = 1;
 pub const LVIS_FOCUSED: u32 = 0x0001;
 pub const LVIS_SELECTED: u32 = 0x0002;

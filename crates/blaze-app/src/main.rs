@@ -2986,6 +2986,8 @@ impl App {
             A::Menu(action) => self.dispatch_menu(action),
             // A toolbar one-shot button: the exact `Action` path a keypress/menu item takes.
             A::ToolbarAction(action) => {
+                // A button beside the photo that's about the photo gives it the keys back from Browse (task #260).
+                self.core.browse_gives_way_to(action);
                 self.core.dispatch_action(action);
                 // Entering the (windowed-only) toolbar's Full Screen button hides the toolbar
                 // itself, so teach the exit key — the strip can't offer a "come back" button.
@@ -3012,7 +3014,10 @@ impl App {
             }
             // A toolbar nav/random press: begin pointer hold-to-blaze (an initial advance now, the
             // self-paced blaze while held). A quick click is begin→release = one advance.
-            A::ToolbarNavPress(action) => self.core.begin_pointer_nav(action),
+            A::ToolbarNavPress(action) => {
+                self.core.browse_gives_way_to(action);
+                self.core.begin_pointer_nav(action);
+            }
             A::ToolbarNavRelease => self.core.end_pointer_nav(),
         }
         self.overlay_dirty = true;
