@@ -1328,6 +1328,7 @@ impl App {
             folder_tree_panel: None,
             folder_tree_counts: None,
             tree_readers: Default::default(),
+            still_there: Default::default(),
             tree_io: None,
             fs_tree: None,
             fs_tree_io: None,
@@ -5985,11 +5986,11 @@ impl ApplicationHandler for App {
                 }
             }
 
-            // Back in front: Browse reads its folder again, as files may have been put there or taken away in
-            // Explorer meanwhile (task #260). Off this thread, like any reading of it.
+            // Back in front: files may have been put into the folder, or taken away, in Explorer meanwhile (task #260).
+            // Browse reads its folder again, and the viewer's own file may be gone. Off this thread, like any reading.
             WindowEvent::Focused(true) => {
+                self.core.came_to_front();
                 if browse_pane::kind().is_some() && self.core.browse_on_screen() {
-                    self.core.browse_refresh();
                     self.sync_browse();
                 }
             }

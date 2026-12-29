@@ -7625,6 +7625,8 @@ mod ffi {
         // Browse (task #260).
         fn browse_show(&mut self, on: bool);
         fn browse_toggle(&mut self);
+        // Blaze is the app in front again: files may have come, or gone, meanwhile.
+        fn came_to_front(&mut self);
         fn browse_view(&self) -> BrowseViewFfi;
         fn browse_click(&mut self, version: u64, row: usize) -> bool;
         fn browse_set_open(&mut self, version: u64, row: usize, open: bool) -> bool;

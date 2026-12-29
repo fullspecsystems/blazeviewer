@@ -11,19 +11,13 @@
 //!
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
+use super::still_there::is_gone;
 use super::*;
 use crate::file_stamp::FileStamp;
 use crate::live_pair::live_photo_movie;
 use std::collections::HashSet;
 
 const GONE: &str = "This file isn't in its folder anymore";
-
-/// Whether somebody else has deleted or moved the file. A drive that's away has no folder, either, and that's something else.
-fn is_gone(path: &Path) -> bool {
-    use std::io::ErrorKind::NotFound;
-    let gone = std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == NotFound);
-    gone && path.parent().is_some_and(Path::is_dir)
-}
 
 /// Trash `path`, or remove it for good (`None`: nothing to restore).
 fn remove(path: &Path, permanent: bool) -> Result<Option<crate::delete::RecycleOutcome>, String> {

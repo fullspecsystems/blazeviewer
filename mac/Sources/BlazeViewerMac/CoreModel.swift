@@ -643,6 +643,7 @@ final class CoreModel {
     /// Prints the `--metrics` report on quit (task #78) — see `init`.
     @ObservationIgnored private var metricsObserver: NSObjectProtocol?
     @ObservationIgnored private var keyLossObserver: NSObjectProtocol?
+    @ObservationIgnored private var frontObserver: NSObjectProtocol?
     @ObservationIgnored private var keyGainObserver: NSObjectProtocol?
     @ObservationIgnored private var menuTrackObservers: [NSObjectProtocol] = []
     /// Open menus being tracked (menu bar or context menu). While non-zero,
@@ -921,6 +922,15 @@ final class CoreModel {
                 self?.releaseVideoBar()
                 self?.forwardFocusLost("app didResignActive")
             }
+        }
+        // Somebody comes back from the Finder, where they may have put something into this folder or taken it away. Browse reads its folder
+        // again, and the core says when what's in the viewer is gone.
+        frontObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cameToFront() }
         }
         keyLossObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,

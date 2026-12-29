@@ -77,6 +77,7 @@ mod slide_motion;
 mod slideshow;
 pub mod song_words;
 pub mod speakers;
+pub(crate) mod still_there;
 mod subtitles;
 mod thumbs;
 mod toast;
@@ -443,6 +444,7 @@ impl AppCore {
             folder_tree_panel: None,
             folder_tree_counts: None,
             tree_readers: Default::default(),
+            still_there: Default::default(),
             fs_tree: None,
             fs_tree_io: None,
             tree_io: None,
@@ -2258,6 +2260,7 @@ impl AppCore {
         let words_wake = self.tick_song_words();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
+        let still_there_wake = self.tick_still_there(now);
         let browse_wake = self.tick_browse(now);
         let wake = [
             model_list_wake,
@@ -2273,6 +2276,7 @@ impl AppCore {
             waveform_wake,
             notes_wake,
             browse_wake,
+            still_there_wake,
             poster_wake,
             text_wake,
             base_wake,

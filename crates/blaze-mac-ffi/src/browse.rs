@@ -40,6 +40,11 @@ impl AppCoreHandle {
         self.core.toggle_browse();
     }
 
+    pub(crate) fn came_to_front(&mut self) {
+        self.core.now = Instant::now();
+        self.core.came_to_front();
+    }
+
     pub(crate) fn browse_view(&self) -> ffi::BrowseViewFfi {
         let view = self.core.browse_view();
         let row = |row: Option<usize>| row.map_or(-1, |r| r as i64);
