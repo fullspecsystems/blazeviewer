@@ -682,7 +682,9 @@ fn files_are_listed_by_type() {
     core.select_all();
     assert_eq!(checked_names(&core), ["b.mp4", "d.pdf", "lake.mp4"]);
     core.browse_uncheck_all();
-    core.effects.clear(); // their marks are drawn
+    // Their marks were drawn.
+    core.effects.clear();
+
     // Another folder: the name is forgotten, the types aren't.
     core.browse_to(root.join("trip/in"));
     settle(&mut core);
