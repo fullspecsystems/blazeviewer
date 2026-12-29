@@ -482,6 +482,96 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(browse.state.size, 50)
     }
 
+    /// As after drawing: what's in sight has its views, so the table has something to lay out again.
+    private func draw(_ table: NSTableView, _ scroll: NSScrollView) {
+        scroll.layoutSubtreeIfNeeded()
+        let sight = table.rows(in: table.visibleRect)
+        for row in sight.location..<sight.location + sight.length {
+            _ = table.view(atColumn: 0, row: row, makeIfNecessary: true)
+        }
+    }
+
+    /// How the grid divides this width, as its coordinator does.
+    private func lines(_ width: CGFloat, _ size: CGFloat, _ scroll: NSScrollView) -> BrowseGrid.Lines {
+        let bar = scroll.scrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        return BrowseGrid.Lines(width - bar, size)
+    }
+
+    /// A table on screen lays out the lines it knows as soon as it hears of their new height, which one in a test doesn't.
+    /// So by then it has to know how many there are (`count`), and this asks for each of them as it would.
+    private func watchHeight(_ table: NSTableView, count: @escaping @MainActor () -> Int) -> NSKeyValueObservation {
+        table.observe(\.rowHeight, options: [.prior]) { table, change in
+            guard change.isPrior else { return }
+            MainActor.assumeIsolated {
+                let known = table.numberOfRows
+                XCTAssertEqual(known, count(), "the table hears how high its lines are before it knows how many there are")
+                guard known == count() else { return }
+                for line in 0..<known {
+                    _ = table.delegate?.tableView?(table, viewFor: table.tableColumns.first, row: line)
+                }
+            }
+        }
+    }
+
+    /// A folder of 41 pictures in a grid that's 400 points wide, one in a line, scrolled to the end.
+    private func aLongGrid() throws -> (BrowseGrid.Coordinator, NSScrollView, NSTableView, NSWindow) {
+        for i in 0..<40 { try picture(1).write(to: root.appending(path: "Rome/Many \(i + 10).jpg")) }
+        open("Rome")
+        browse.setGrid(true, columns: 1)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        browse.setSize(256)
+        grid.show(browse.state, width: 400)
+        XCTAssertEqual(table.numberOfRows, 41, "one in a line")
+        table.scrollRowToVisible(40)
+        draw(table, scroll)
+        return (grid, scroll, table, window)
+    }
+
+    /// Smaller pictures fit side by side, so there are fewer lines. The table laid out the lines it knew as soon as it heard
+    /// of their new height, asked for one past the end, and Blaze quit (2026-12-29).
+    func testSmallerPicturesInAGridThatsScrolledDown() throws {
+        let (grid, scroll, table, window) = try aLongGrid()
+        let watch = watchHeight(table) { [unowned self] in
+            let columns = lines(400, browse.state.size, scroll).columns
+            return (browse.state.rows + columns - 1) / columns
+        }
+        defer { watch.invalidate() }
+        browse.setSize(48)
+        grid.show(browse.state, width: 400)
+        draw(table, scroll)
+        let columns = lines(400, 48, scroll).columns
+        XCTAssertGreaterThan(columns, 1)
+        XCTAssertEqual(table.numberOfRows, (41 + columns - 1) / columns)
+        // And back, where the lines get more.
+        browse.setSize(256)
+        grid.show(browse.state, width: 400)
+        draw(table, scroll)
+        XCTAssertEqual(table.numberOfRows, 41)
+        _ = window
+    }
+
+    /// Whoever asks for a line that isn't there any more gets an empty one. A table may ask at any moment for what it knew.
+    func testALinePastTheEndOfTheGridIsEmpty() throws {
+        let (grid, scroll, table, window) = try aLongGrid()
+        browse.setSize(48)
+        grid.show(browse.state, width: 400)
+        let columns = lines(400, 48, scroll).columns
+        let count = (41 + columns - 1) / columns
+        XCTAssertEqual(table.numberOfRows, count)
+        let line = { (line: Int) in grid.tableView(table, viewFor: table.tableColumns.first, row: line) }
+        XCTAssertEqual(line(count - 1)?.subviews.count, 41 - (count - 1) * columns, "the last one")
+        for past in [count, count + 1, 40, 5000] {
+            XCTAssertEqual(line(past)?.subviews.count, 0, "\(past)")
+        }
+        _ = window
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")

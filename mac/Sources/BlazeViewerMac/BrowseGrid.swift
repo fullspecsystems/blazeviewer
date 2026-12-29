@@ -288,6 +288,9 @@ struct BrowseGrid: NSViewRepresentable {
             if another {
                 let before = columns
                 lines = new
+                // How many lines first, then how high: the table lays out the lines it knows as soon as it hears of their
+                // height, and with more pictures side by side the last of those aren't there any more.
+                table.noteNumberOfRowsChanged()
                 table.rowHeight = lines.tile.height
                 // The arrows go by lines, so the core has to know how long they are.
                 if columns != before || was == nil { model.setGrid(true, columns: columns) }
@@ -339,7 +342,8 @@ struct BrowseGrid: NSViewRepresentable {
 
         private func fill(_ cell: BrowseLine, _ line: Int) {
             guard let now = shown else { return }
-            let rows = line * columns..<min((line + 1) * columns, now.rows)
+            // A table may ask at any moment for a line it knew. One past the end is empty.
+            let rows = min(line * columns, now.rows)..<min((line + 1) * columns, now.rows)
             while cell.tiles.count < rows.count {
                 let tile = BrowseTile()
                 tile.grid = self
