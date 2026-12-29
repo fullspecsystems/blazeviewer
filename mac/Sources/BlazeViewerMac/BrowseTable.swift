@@ -58,6 +58,19 @@ final class BrowseNSTable: NSTableView {
         return view
     }()
 
+    /// When the theme changes, everything of the table is drawn again, also what's out of sight at that moment. On
+    /// macOS 15 the table's own view for the room below the last row kept the light theme's stripe when it wasn't in
+    /// sight at the change, and showed it as a white strip under the last row in the dark one.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Self.drawAgain(self)
+    }
+
+    private static func drawAgain(_ view: NSView) {
+        view.needsDisplay = true
+        view.subviews.forEach(drawAgain)
+    }
+
     // MARK: Files dragged over it
 
     /// A drag has left the table, or it's over: for whatever a coordinator shows about it by itself.

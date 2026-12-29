@@ -2162,6 +2162,27 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(inViewer(), ["p15.jpg"])
     }
 
+    /// When the theme changes, everything of the list is drawn again, also what isn't in sight then. On macOS 15 the
+    /// table's own view for the room below the last row kept the light theme's stripe, and showed it as a white strip in
+    /// the dark one. AppKit tells a view of the change when it gets to it, so the test tells the table itself.
+    func testAChangedThemeDrawsAllOfTheListAgain() throws {
+        open("Iceland")
+        let (_, table, show) = try aList()
+        show()
+        try XCTUnwrap(table.window).displayIfNeeded()
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        XCTAssertGreaterThan(all(table).count, 20, "rows and what's in them")
+        // A window that isn't on the screen says nothing about its views, so the test asks their layers. First as if
+        // all of it had been drawn.
+        let layers = all(table).compactMap(\.layer)
+        XCTAssertEqual(layers.count, all(table).count)
+        layers.forEach { $0.displayIfNeeded() }
+        XCTAssertGreaterThan(layers.filter { !$0.needsDisplay() }.count, layers.count / 2, "most of them are drawn")
+        table.viewDidChangeEffectiveAppearance()
+        let left = all(table).filter { !($0.layer?.needsDisplay() ?? false) }.map(\.className)
+        XCTAssertEqual(left, [], "not drawn again in the new theme")
+    }
+
     /// A page turn uses the row views again that the page before had, as it does the cells. Every row view used to be made
     /// new, which was a good part of what a page turn cost under a held key.
     func testAPageTurnUsesTheRowViewsAgain() throws {
