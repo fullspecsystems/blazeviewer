@@ -143,12 +143,15 @@ enum Launch {
     /// first scan.
     private static var argvEchoPaths: Set<String> = []
     /// The dedup only applies during launch; a later Finder open of the SAME folder is
-    /// a real user action and must pass through.
-    private static let launchedAt = Date()
+    /// a real user action and must pass through. Counted from the moment the paths are recorded: a `static let`
+    /// is made when it's first read, which was the first time a file came from Finder, so the first such open of
+    /// the start's own file was dropped however late it came.
+    private static var launchedAt = Date()
 
     /// Record the parsed launch paths (CoreModel, right after `apply_launch_args`).
-    static func recordArgvPaths(_ paths: [String]) {
+    static func recordArgvPaths(_ paths: [String], at now: Date = Date()) {
         argvEchoPaths = Set(paths.map { plainPath(.media($0)) })
+        launchedAt = now
     }
 
     /// Two ways to write a path compare equal: without `.`, `..`, a slash at the end or the `/private` that macOS puts
@@ -167,9 +170,9 @@ enum Launch {
 
     /// Drop the document-open echo of argv paths: each recorded path is consumed at
     /// most once, and only within the launch window. Everything else passes through.
-    static func filterLaunchEcho(_ urls: [URL]) -> [URL] {
+    static func filterLaunchEcho(_ urls: [URL], at now: Date = Date()) -> [URL] {
         guard !argvEchoPaths.isEmpty else { return urls }
-        guard Date().timeIntervalSince(launchedAt) < 10 else {
+        guard now.timeIntervalSince(launchedAt) < 10 else {
             // Launch is long over — retire the filter entirely.
             argvEchoPaths.removeAll()
             return urls

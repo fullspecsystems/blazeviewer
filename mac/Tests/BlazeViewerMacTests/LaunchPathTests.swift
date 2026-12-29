@@ -30,4 +30,24 @@ final class LaunchPathTests: XCTestCase {
         XCTAssertEqual(Launch.filterLaunchEcho(urls).map(\.path), ["/tmp/three.jpg"])
         XCTAssertEqual(Launch.filterLaunchEcho(urls).count, 3)
     }
+
+    /// Started as `blaze a.jpg` from a terminal, AppKit sends no second open for the file. The record of it stayed, and
+    /// the ten seconds were counted from the first time a file came from Finder, not from the start. So the first time
+    /// a.jpg was opened from Finder, however much later, nothing happened.
+    func testTheStartsOwnFileOpensFromFinderLaterOn() {
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        Launch.recordArgvPaths(["/tmp/a.jpg"], at: start)
+        let url = URL(fileURLWithPath: "/tmp/a.jpg")
+        let anHourOn = start.addingTimeInterval(3600)
+        XCTAssertEqual(Launch.filterLaunchEcho([url], at: anHourOn).map(\.path), ["/tmp/a.jpg"])
+    }
+
+    /// Within the start's ten seconds the second open is still dropped, once.
+    func testTheSecondOpenOfTheStartsFileIsDroppedOnce() {
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        Launch.recordArgvPaths(["/tmp/a.jpg"], at: start)
+        let url = URL(fileURLWithPath: "/tmp/a.jpg")
+        XCTAssertEqual(Launch.filterLaunchEcho([url], at: start.addingTimeInterval(2)).count, 0)
+        XCTAssertEqual(Launch.filterLaunchEcho([url], at: start.addingTimeInterval(3)).count, 1)
+    }
 }
