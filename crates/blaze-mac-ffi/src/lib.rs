@@ -155,6 +155,8 @@ pub struct AppCoreHandle {
     /// Rebuilt with the snapshot each `inspector_refresh`.
     inspector_actions: Vec<(usize, String, String)>,
     inspector_chapters: ListedChapters,
+    /// The same three for each tool that's on screen by itself (task #351), in `Tool::ALL`'s order.
+    tool_rows: [tools::ToolRows; 4],
     /// The places that were last searched for in the transcript.
     /// Which recording it was found in, and where.
     transcript_found: (
@@ -388,6 +390,7 @@ impl AppCoreHandle {
             inspector_snapshot: Vec::new(),
             inspector_actions: Vec::new(),
             inspector_chapters: Default::default(),
+            tool_rows: Default::default(),
             transcript_found: Default::default(),
             export_snapshot: None,
             tree_snapshot: TreeRows::Listed(Vec::new()),
@@ -878,105 +881,11 @@ impl AppCoreHandle {
     /// Snapshot the active tab's content into `inspector_snapshot` for the indexed
     /// accessors — call on a `PanelsChanged` marker before reading `inspector_row_*`.
     fn inspector_refresh(&mut self) {
-        use blaze_app_core::overlay::InspectorTab;
-        use blaze_app_core::panels::{DescribeBody, DetailRow, TextBody};
-        let mut rows: Vec<(u8, String, String)> = Vec::new();
-        self.inspector_actions.clear();
-        self.inspector_chapters = ListedChapters {
-            of: self.core.listed_item(),
-            rows: Vec::new(),
-        };
-        match Some(self.core.inspector_tab()) {
-            // It has a view of its own.
-            Some(InspectorTab::Transcript) => {}
-            // Text / Describe don't repeat a title row — the tab bar already labels them;
-            // Details leads with the filename (its first Span).
-            Some(InspectorTab::Text) => match self.core.text_panel().body {
-                TextBody::NoPhoto => {}
-                TextBody::Scanning => rows.push((3, "Reading text…".into(), String::new())),
-                TextBody::Ready {
-                    qr,
-                    paragraphs,
-                    ocr_error,
-                } => {
-                    for q in &qr {
-                        rows.push((2, format!("QR code → {q}"), String::new()));
-                    }
-                    for p in &paragraphs {
-                        rows.push((2, p.clone(), String::new()));
-                    }
-                    if paragraphs.is_empty() {
-                        if let Some(e) = ocr_error {
-                            rows.push((3, e, String::new()));
-                        } else if qr.is_empty() {
-                            rows.push((3, "No text found".into(), String::new()));
-                        }
-                    }
-                }
-            },
-            Some(InspectorTab::Describe) => {
-                rows.push((0, "Description".into(), String::new()));
-                match self.core.describe_panel().body {
-                    DescribeBody::NoPhoto => {}
-                    DescribeBody::Idle => {
-                        rows.push((3, "Press D to describe this image.".into(), String::new()))
-                    }
-                    DescribeBody::Busy => rows.push((3, "Describing…".into(), String::new())),
-                    DescribeBody::Ready(text) => rows.push((2, text, String::new())),
-                    DescribeBody::Error(msg) => rows.push((3, msg, String::new())),
-                    // 6 = a status line with something turning beside it.
-                    DescribeBody::Waiting(text, by_itself) => {
-                        rows.push((if by_itself { 6 } else { 3 }, text, String::new()))
-                    }
-                }
-            }
-            // Details (and the closed fallback, never read while closed).
-            _ => {
-                for r in self.core.details_panel().rows {
-                    match r {
-                        // A bold span is a section header (kind 0); a non-bold span is a
-                        // sub-header — the folder path under the filename (kind 4), rendered
-                        // regular-weight and tucked directly beneath its header.
-                        DetailRow::Span { text, bold } => {
-                            rows.push((if bold { 0 } else { 4 }, text, String::new()))
-                        }
-                        DetailRow::Pair { label, value } => rows.push((1, label, value)),
-                        DetailRow::Chapter { row, time, title } => {
-                            self.inspector_chapters.rows.push((rows.len(), row));
-                            rows.push((7, time, title));
-                        }
-                        // A Section is a bold kind-0 heading whose inline buttons (Copy prompt /
-                        // Copy JSON|parameters, task #137) can't fit the flattened row tuple, so
-                        // they ride the parallel `inspector_actions` channel keyed by row index —
-                        // read back by the `inspector_row_action_*` accessors and rendered on the
-                        // heading like the Describe tab's "Ask" button.
-                        DetailRow::Section { text, actions } => {
-                            let idx = rows.len();
-                            for a in actions {
-                                self.inspector_actions.push((
-                                    idx,
-                                    a.label,
-                                    a.action.id().to_string(),
-                                ));
-                            }
-                            rows.push((0, text, String::new()));
-                        }
-                        // A Note is a label + italic muted explanation ("Prompt — assembled by
-                        // X"): kind 5, rendered label + italic secondary so it can't be mistaken
-                        // for the value itself.
-                        DetailRow::Note { label, text } => rows.push((5, label, text)),
-                        // A wrapped paragraph (a generation prompt, task #137) is
-                        // kind 2 — the body-paragraph row the Swift side already
-                        // renders. On Details (tab 0) that takes the literal
-                        // `Text` branch, not `MarkdownBlocksView`, so prompt
-                        // punctuation is shown as typed rather than parsed as
-                        // Markdown.
-                        DetailRow::Body { text } => rows.push((2, text, String::new())),
-                    }
-                }
-            }
-        }
-        self.inspector_snapshot = rows;
+        let content = self.core.inspector_snapshot();
+        let laid = tools::ToolRows::of(&content, self.core.listed_item());
+        self.inspector_snapshot = laid.rows;
+        self.inspector_actions = laid.actions;
+        self.inspector_chapters = laid.chapters;
     }
 
     fn inspector_row_count(&self) -> usize {
@@ -7600,6 +7509,22 @@ mod ffi {
         fn inspector_row_action_count(&self, i: usize) -> usize;
         fn inspector_row_action_label(&self, i: usize, j: usize) -> String;
         fn inspector_row_action_id(&self, i: usize, j: usize) -> String;
+        // Each tool by itself (task #351): 0 Details, 1 Text, 2 Describe, 3 Transcript. Nothing calls these yet.
+        fn tools_present(&mut self, on_screen: u8, by_command: u8);
+        fn tools_present_one_panel(&mut self);
+        fn tool_on_screen(&self, tool: u8) -> bool;
+        fn tool_version(&self, tool: u8) -> u64;
+        fn tool_refresh(&mut self, tool: u8) -> bool;
+        fn tool_row_count(&self, tool: u8) -> usize;
+        fn tool_row_kind(&self, tool: u8, i: usize) -> u8;
+        fn tool_row_a(&self, tool: u8, i: usize) -> String;
+        fn tool_row_b(&self, tool: u8, i: usize) -> String;
+        fn tool_go(&mut self, tool: u8, i: usize);
+        fn tool_row_action_count(&self, tool: u8, i: usize) -> usize;
+        fn tool_row_action_label(&self, tool: u8, i: usize, j: usize) -> String;
+        fn tool_row_action_id(&self, tool: u8, i: usize, j: usize) -> String;
+        fn tool_transcript_version(&self) -> u64;
+        fn tool_transcript_trouble(&self) -> bool;
 
         // The native folder tree (⇧F, task #54) — Finder browser (disk) / v1 flat (archive).
         fn tree_visible(&self) -> bool;
