@@ -423,6 +423,19 @@ final class MenuBar: NSObject {
     private var pickChecked: NSMenuItem?
     @objc private func pickCheckedFiles() { model?.browse.pickChecked() }
 
+    /// A folder in the one Browse lists, with the field for its name open on it (task #360). No key yet.
+    private func newFolderItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "New Folder", action: #selector(makeNewFolder), keyEquivalent: "")
+        item.target = self
+        item.isHidden = !BrowseModel.isOn
+        item.isEnabled = false
+        newFolder = item
+        return item
+    }
+
+    private var newFolder: NSMenuItem?
+    @objc private func makeNewFolder() { model?.browse.makeFolder() }
+
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
         if title == "Playback" || title == "Edit" { menu.delegate = self }
@@ -630,6 +643,7 @@ final class MenuBar: NSObject {
             item("open_folder", "Open Folder…", key: "O", mods: [.command, .shift]),
             item("open_library", "Open Photos Library"),
             item("cancel_scan", "Stop Scanning", enabled: false),
+            newFolderItem(),
             sep(),
             // Standard ⌘W: closes the key window (Settings, About, the viewer). Routed
             // through the responder chain via performClose:, so it targets whichever
@@ -910,6 +924,8 @@ extension MenuBar: NSMenuDelegate {
         if menu === fileMenu {
             model?.syncAlbumCommands() // whether the photo on screen is a favorite
             syncDelete() // whether it's about that photo at all
+            // Where Browse lists a folder, and not what the viewer has open or the inside of an archive.
+            newFolder?.isEnabled = model.map { $0.browse.state.visible && $0.browse.canMakeFolder } ?? false
             return
         }
         guard let model else { return }
