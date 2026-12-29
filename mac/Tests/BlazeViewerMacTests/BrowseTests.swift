@@ -649,13 +649,24 @@ final class BrowseTests: XCTestCase {
                 a.picture, try drawn(head(long, "View 3 Files"), width: width).picture, "the other button's words at \(width)")
             XCTAssertNotEqual(a.picture, try drawn(head(""), width: width).picture, "no button without a name (\(width))")
         }
-        // One line while it fits, with the name shortened first, and two after that.
+        // One line while it fits, with the name shortened first, then the buttons in a line of their own, and in the
+        // narrowest pane a line each.
         let line = BrowsePane.bar
-        XCTAssertEqual(try drawn(head(long), width: 600).height, line, accuracy: 1)
-        XCTAssertEqual(try drawn(head(long), width: 430).height, line, accuracy: 1, "the name is shortened before anything moves")
-        XCTAssertEqual(try drawn(head(long), width: 300).height, line * 2 + 6, accuracy: 1, "the buttons below the heading")
-        // A short name leaves everything in one line for longer.
-        XCTAssertEqual(try drawn(head("Rome"), width: 420).height, line, accuracy: 1, "a short name")
+        let high = { (width: CGFloat) in try self.drawn(head(long), width: width).height }
+        XCTAssertEqual(try high(600), line, accuracy: 1)
+        XCTAssertEqual(try high(430), line, accuracy: 1, "the name is shortened before anything moves")
+        XCTAssertEqual(try high(300), line * 2 + 6, accuracy: 1, "the buttons below the heading")
+        XCTAssertEqual(try high(BrowsePane.leastList), line * 3 + 12, accuracy: 1, "a line each")
+        // A click on a row changes what's in the viewer and what View says. The bar is as high after it as before, at
+        // every width, or the list would move under the pointer.
+        for width: CGFloat in [600, 430, 395, 300, 225, BrowsePane.leastList] {
+            let usual = try high(width)
+            XCTAssertEqual(try drawn(head(""), width: width).height, usual, "without the viewer's button at \(width)")
+            XCTAssertEqual(try drawn(head("Rome"), width: width).height, usual, "with a short name at \(width)")
+            XCTAssertEqual(
+                try drawn(head(long, "View \u{201C}1_Primary photos of the trip\u{201D}"), width: width).height, usual,
+                "with a long name on View at \(width)")
+        }
     }
 
     /// The folder the viewer is in has the eye in the sidebar's tree, at the row the core names, and nowhere else. Among

@@ -207,7 +207,12 @@ struct BrowsePane: View {
 ///
 /// Those two never become an icon alone, however narrow the pane is (the owner, 2026-12-29, who took a reticle without
 /// words for the button that resets the zoom). When everything doesn't fit in one line, the folder's name is shortened in
-/// the middle first, and after that the two buttons go into a line of their own below the heading.
+/// the middle first, and after that the two buttons go into a line of their own below the heading. In the narrowest
+/// pane, where the two can't stand side by side with any words left, each has a line.
+///
+/// How many lines it is goes by the pane's width and the heading alone. It's measured as if the viewer's button were
+/// there and with the other button's words at their usual length, because a click on a row changes both: the photo goes
+/// into the viewer, and View says the row's name. Nothing may move under that click, or its second half opens another row.
 struct BrowseHead: View {
     let state: BrowseState
     let viewing: BrowseViewing?
@@ -221,6 +226,10 @@ struct BrowseHead: View {
 
     /// How short the viewer's folder may get in its button before the buttons go below: a few letters and the dots.
     static let leastName: CGFloat = 48
+    /// How wide "View Folder" is, which is what the other button says when nothing is selected.
+    static let usualWords: CGFloat = 76
+    /// The room the viewer's button needs at its shortest: its edges, the eye and that name.
+    static let leastThere: CGFloat = 11 + 20 + 5 + leastName + 11
 
     /// Among the files that are viewed together (task #361) Back says where it leads, and what can't be done there isn't
     /// offered: there's no folder above them, and they're in the viewer already.
@@ -234,8 +243,8 @@ struct BrowseHead: View {
                 steps
                 heading.layoutPriority(1)
                 Spacer(minLength: 8)
-                if !viewerName.isEmpty { there(ideal: Self.leastName) }
-                if views { loads }
+                thereOrItsRoom
+                if views { loads(measured: true) }
             }
             VStack(spacing: 6) {
                 HStack(spacing: 6) {
@@ -243,14 +252,41 @@ struct BrowseHead: View {
                     heading
                     Spacer(minLength: 0)
                 }
-                if !viewerName.isEmpty || views {
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
-                        if !viewerName.isEmpty { there(ideal: nil) }
+                        thereOrItsRoom
                         Spacer(minLength: 0)
-                        if views { loads }
+                        if views { loads(measured: true) }
+                    }
+                    // A line each. The viewer's has its room also while there's no button, as above.
+                    VStack(spacing: 6) {
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            if views { loads(measured: false) }
+                        }
+                        .frame(height: BrowsePane.bar)
+                        HStack(spacing: 0) {
+                            if !viewerName.isEmpty { there(ideal: nil) }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(height: BrowsePane.bar)
                     }
                 }
             }
+        }
+    }
+
+    /// The viewer's button, or the room it would need at its shortest. The room gives way to everything else, so it
+    /// only counts when the line is measured.
+    @ViewBuilder private var thereOrItsRoom: some View {
+        if viewerName.isEmpty {
+            Color.clear
+                .frame(minWidth: 0, idealWidth: Self.leastThere, maxWidth: Self.leastThere)
+                .frame(height: 1)
+                .layoutPriority(-1)
+                .accessibilityHidden(true)
+        } else {
+            there(ideal: Self.leastName)
         }
     }
 
@@ -299,11 +335,12 @@ struct BrowseHead: View {
     }
 
     /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
-    private var loads: some View {
+    /// `measured`: the words count as long as "View Folder" when the line is measured, whatever they say.
+    private func loads(measured: Bool) -> some View {
         Button(action: view) {
             HStack(spacing: 5) {
                 Image(systemName: "photo")
-                Text(state.opens).lineLimit(1).truncationMode(.middle)
+                Text(state.opens).lineLimit(1).truncationMode(.middle).frame(idealWidth: measured ? Self.usualWords : nil)
             }
             .padding(.horizontal, 11)
             .frame(height: BrowsePane.bar)
