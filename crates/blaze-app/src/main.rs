@@ -1870,6 +1870,7 @@ impl App {
 
     /// What somebody did in Browse's pane since the last turn, for the core.
     fn browse_events(&mut self) {
+        #[cfg_attr(not(windows), allow(unused_mut))] // the native pane has more
         let mut events = std::mem::take(&mut self.browse_egui_events);
         if !events.is_empty() {
             self.overlay_dirty = true;
@@ -2613,6 +2614,8 @@ impl App {
         // The highlight this render shows, reported to the core once the texture is handed over.
         let drawn_highlight;
         let mut movie_bar = None;
+        // Asks all of `self`, so before the borrows below.
+        let browse_points = self.browse_width_px() as f32 / self.core.viewport.scale_factor;
         {
             // Borrowed as a field-local so the egui closure can take it alongside the
             // disjoint `&mut self.egui_overlay` borrow.
@@ -2630,7 +2633,6 @@ impl App {
             let title_chooser = &self.title_chooser;
             // Disjoint field-locals so the thumbs strip can read the core + own its texture
             // cache inside the closure alongside the `&mut self.egui_overlay` borrow.
-            let browse_points = self.browse_width_px() as f32 / self.core.viewport.scale_factor;
             let thumb_core = &self.core;
             let thumb_strip = &mut self.thumb_strip;
             let browse_shown = browse_pane::kind() == Some(browse_pane::Kind::Egui)

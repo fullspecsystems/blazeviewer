@@ -42,6 +42,8 @@ pub const PICTURE: f32 = 240.0;
 
 /// What somebody did in the pane.
 #[derive(Clone, Debug, PartialEq)]
+// The egui pane, the only one on Linux, doesn't do all of it yet.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Event {
     /// A row was clicked: it's selected, and a photo is shown at once.
     Click(At),
