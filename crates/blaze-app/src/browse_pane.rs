@@ -10,7 +10,10 @@
 
 use std::sync::OnceLock;
 
-use blaze_app_core::browse::{At, Sort, SortBy};
+use std::path::PathBuf;
+
+use blaze_app_core::browse::{At, Layout, Sort, SortBy};
+use blaze_app_core::media::Types;
 use blaze_app_core::AppCore;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,12 +34,11 @@ pub fn kind() -> Option<Kind> {
 }
 
 /// The pane's width in points.
-pub const WIDTH: f32 = 540.0;
+pub const WIDTH: f32 = 600.0;
 
-/// Its width in the window's pixels.
-pub fn width_px(scale: f64) -> u32 {
-    (f64::from(WIDTH) * scale).round() as u32
-}
+/// The narrowest it gets, and how much of the window it leaves for the picture at least.
+pub const LEAST: f32 = 280.0;
+pub const PICTURE: f32 = 240.0;
 
 /// What somebody did in the pane.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +64,39 @@ pub enum Event {
         last: At,
         pixels: u32,
     },
+    /// Ctrl+click checks a file or unchecks it, Shift+click everything from the focus to it.
+    Check {
+        at: At,
+        through: bool,
+    },
+    /// Load a folder into the viewer: the row's, or with `None` the one that's listed.
+    ViewFolder(Option<At>),
+    /// To the photo in the viewer: its folder and its row.
+    ShowCurrent,
+    /// Only these types of media, as bits of `Media`, or all of them for 0.
+    Types(u32),
+    Layout(Layout),
+    /// Show what's in a folder below its row, or hide it.
+    SetOpen {
+        at: At,
+        open: bool,
+    },
+    /// A click in the tree lists that folder; `None` is the way up, which begins the tree further up.
+    TreeClick {
+        path: Option<PathBuf>,
+        here: bool,
+    },
+    /// A double-click in the tree views the folder.
+    TreeOpen {
+        path: PathBuf,
+        here: bool,
+    },
+    /// The arrow beside a folder in the tree.
+    TreeToggle(PathBuf),
+    Pin(PathBuf),
+    Unpin(PathBuf),
+    /// The pane's right edge was dragged to this width, in points. The window's, not the core's.
+    Width(f32),
 }
 
 /// How a column's first click sorts, as in Explorer: names from A, dates and sizes from the newest and largest.
@@ -103,6 +138,39 @@ pub fn apply(core: &mut AppCore, event: Event) {
             core.browse_scrolled(first);
             core.browse_in_view(first, last, pixels);
         }
+        Event::Check { at, through } => {
+            core.browse_take_keys(true);
+            core.browse_check(at, through);
+        }
+        Event::ViewFolder(at) => _ = core.browse_view_folder(at),
+        Event::ShowCurrent => {
+            core.browse_take_keys(true);
+            core.browse_show_current();
+        }
+        Event::Types(bits) => core.browse_set_types(Types::from_bits(bits)),
+        Event::Layout(layout) => {
+            core.browse_take_keys(true);
+            core.browse_set_layout(layout);
+        }
+        Event::SetOpen { at, open } => _ = core.browse_set_open(at, open),
+        Event::TreeClick { path, here } => {
+            core.browse_take_keys(true);
+            match path {
+                None => core.browse_tree_up(),
+                Some(path) if !here => core.browse_to(path),
+                Some(_) => {}
+            }
+        }
+        Event::TreeOpen { path, here } => {
+            if !here {
+                core.browse_to(path);
+            }
+            core.browse_view_folder(None);
+        }
+        Event::TreeToggle(path) => core.browse_tree_toggle(&path),
+        Event::Pin(path) => _ = core.browse_pin(&path, None),
+        Event::Unpin(path) => _ = core.browse_unpin(&path),
+        Event::Width(_) => {}
     }
 }
 

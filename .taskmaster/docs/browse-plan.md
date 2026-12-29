@@ -180,6 +180,34 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 
 ## Handoff
 
+- **2026-12-29 · Ember · the Windows pane, built out** (the owner asked for the Windows counterpart of the Mac pane, on the native
+  controls). `blaze-app/src/browse_native/`: `mod.rs` (pane, bar, list, menus), `tree.rs`, `grid.rs` (the grid's cells), `drag.rs`, `win.rs`
+  (the controls' numbers). Still behind `BLAZE_BROWSE=native`.
+  - **Bar**: Back, Forward, Up, the folder (shortened in the middle as Windows shortens paths), View folder, the filter, a types menu built from
+    `Media::ALL` with counts (only the types the folder has), and List and Grid. Buttons are flat and light up under the pointer, as Explorer's.
+  - **Tree**: `SysTreeView32` with Explorer's theme, from `browse_tree_rows`, with "Pinned" and the pins above it and the way up. A click lists the
+    folder, a double-click views it, its arrow opens it. Like Explorer's navigation pane, the arrows show while the pointer is over it.
+  - **List**: folders open in it (`depth`, `is_open`): the control indents by depth, and a folder's arrow is drawn in the room before its icon.
+    A click on the arrow, and → and ← from the core, open and close it. Columns beside the name come from the header's right-click menu
+    (Date modified and Size at first, Type to choose, as the owner decided for the Mac) and give way when there isn't room.
+  - **Grid**: the same control in its icon view, with the core's pictures scaled into square cells, and the system's large icon for a folder or
+    a file whose picture hasn't come. Columns are told to the core, so ↓ goes a line down. Nothing nests there.
+  - **Marks**: a dot on the icon of the photo on screen, a check on one that's checked, in the accent, as Explorer badges an icon.
+    Ctrl+click checks, Shift+click checks through.
+  - **Dragging out**: a row, the checked rows when it's one of them, or a folder of the tree, as files (`CF_HDROP` in the shell's own data object,
+    its drag image, `SHDoDragDrop`). Copy and Link only, never Move. The picture takes them as a drop from Explorer.
+  - **Right-click**: Open, View folder, Pin or Unpin, Show in File Explorer (Explorer is started with `/select`, so it's Explorer that asks the
+    drive), Copy as path. An empty folder, a filter that matches nothing, reading and trouble are said in the list (`LVN_GETEMPTYMARKUP`).
+  - **Foot**: the count as Explorer's status bar has it, and Show current photo while the viewer is elsewhere.
+  - **Widths**: the pane's right edge and the line between tree and list can be dragged; the pane always leaves 240 points for the picture.
+  - **Seen on Gremlin at 175 %, dark and light**: the pane, → on a folder and ↓ into it, ← twice, the grid with its pictures and ↓ by a line,
+    a click in the tree, the filter, Show current photo, the edge dragged narrower, the three menus (captured while open), and a pin chosen from
+    the menu landing under Pinned (and in the test copy's own settings). The egui pane indents open folders too.
+  - **Not tried, owed by hand**: dragging (a drag follows the real mouse, so it isn't posted in a test), dropping on the picture and on Explorer,
+    Show in File Explorer and Copy as path (the owner's clipboard), a network drive, a second display or another scale, and the keyboard
+    in the filter beyond what's typed. The dark scroll bars are still light.
+  - **To go back**: without the switch nothing is different; the comparison's single file is `browse_native/mod.rs` in ecdb13ff.
+
 - **2026-12-29 · Rowan · sidebar, and folders that open in the list** (points 15 and 16). Seen on macOS 27.3.1: Finder's real Favorites, a pin with the +
   button, the drives; the triangle, → and ←, and a photo in an open folder that's shown while the list stays. Every open folder is a `Listing` of its own
   (`Parts`), and `weave` makes one of them, on the reading thread. For archives, albums and discs `Parts` has to be filled from the source and not from

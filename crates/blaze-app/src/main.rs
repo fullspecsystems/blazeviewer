@@ -741,6 +741,8 @@ struct App {
     /// Browse drawn with egui (`BLAZE_BROWSE=egui`), and what was done in it during the last frame.
     browse_egui: browse_egui::EguiBrowse,
     browse_egui_events: Vec<browse_pane::Event>,
+    /// Browse's width in points, which its right edge can be dragged to change. For as long as the app runs.
+    browse_width: f32,
     /// The user-resizable Inspector width (task #83), same session-only story as `tree_width`.
     inspector_width: f32,
     /// Whether the pointer is over an egui panel/area, from the **live** pointer position
@@ -1477,6 +1479,7 @@ impl App {
             browse_native: None,
             browse_egui: browse_egui::EguiBrowse::default(),
             browse_egui_events: Vec::new(),
+            browse_width: browse_pane::WIDTH,
             inspector_width: 360.0,
             pointer_over_panel: false,
             last_pointer: None,
@@ -1809,6 +1812,18 @@ impl App {
             || self.toolbar_visible()
     }
 
+    /// Browse's width in the window's pixels: as wide as it was made, and always leaving room for the picture.
+    fn browse_width_px(&self) -> u32 {
+        let scale = f64::from(self.core.viewport.scale_factor);
+        let window = self.window.as_ref().map_or(0, |w| w.inner_size().width);
+        let picture = (f64::from(browse_pane::PICTURE) * scale) as u32;
+        let least = (f64::from(browse_pane::LEAST) * scale) as u32;
+        let wanted = (f64::from(self.browse_width) * scale).round() as u32;
+        wanted
+            .min(window.saturating_sub(picture))
+            .max(least.min(window))
+    }
+
     /// Ctrl+B shows and hides Browse, and Ctrl+F goes to its filter while it has the keys (task #260). Only with the
     /// `BLAZE_BROWSE` switch. Whether the press was Browse's.
     fn browse_key(&mut self, code: KeyCode, repeat: bool) -> bool {
@@ -1855,17 +1870,21 @@ impl App {
 
     /// What somebody did in Browse's pane since the last turn, for the core.
     fn browse_events(&mut self) {
-        let drawn = std::mem::take(&mut self.browse_egui_events);
-        if !drawn.is_empty() {
-            for event in drawn {
-                browse_pane::apply(&mut self.core, event);
-            }
+        let mut events = std::mem::take(&mut self.browse_egui_events);
+        if !events.is_empty() {
             self.overlay_dirty = true;
         }
         #[cfg(windows)]
         if self.browse_native.is_some() {
-            for event in browse_native::take_events() {
-                browse_pane::apply(&mut self.core, event);
+            events.extend(browse_native::take_events());
+        }
+        for event in events {
+            match event {
+                browse_pane::Event::Width(points) => {
+                    self.browse_width = points.max(browse_pane::LEAST);
+                    self.refresh_chrome_inset();
+                }
+                event => browse_pane::apply(&mut self.core, event),
             }
         }
     }
@@ -1890,8 +1909,9 @@ impl App {
             }
             let top = self.chrome_inset_px();
             let size = window.inner_size();
+            let width = self.browse_width_px();
             if let Some(pane) = self.browse_native.as_mut() {
-                pane.sync(&mut self.core, (size.width, size.height), top, scale);
+                pane.sync(&mut self.core, (size.width, size.height), top, width, scale);
             }
         }
     }
@@ -1922,7 +1942,7 @@ impl App {
     /// What the picture leaves free: the chrome at the top, and Browse at the left while it's there (task #260).
     fn content_insets_px(&self) -> blaze_render::Insets {
         let left = if browse_pane::kind().is_some() && self.core.browse_on_screen() {
-            browse_pane::width_px(f64::from(self.core.viewport.scale_factor))
+            self.browse_width_px()
         } else {
             0
         };
@@ -2610,6 +2630,7 @@ impl App {
             let title_chooser = &self.title_chooser;
             // Disjoint field-locals so the thumbs strip can read the core + own its texture
             // cache inside the closure alongside the `&mut self.egui_overlay` borrow.
+            let browse_points = self.browse_width_px() as f32 / self.core.viewport.scale_factor;
             let thumb_core = &self.core;
             let thumb_strip = &mut self.thumb_strip;
             let browse_shown = browse_pane::kind() == Some(browse_pane::Kind::Egui)
@@ -2637,6 +2658,7 @@ impl App {
                             browse_state,
                             frame.dark,
                             frame.top_inset,
+                            browse_points,
                             browse_events,
                         );
                     }
@@ -5371,9 +5393,7 @@ impl ApplicationHandler for App {
         ) && browse_pane::kind() == Some(browse_pane::Kind::Egui)
             && self.core.browse_on_screen()
         {
-            let width = f64::from(browse_pane::width_px(f64::from(
-                self.core.viewport.scale_factor,
-            )));
+            let width = f64::from(self.browse_width_px());
             if self.last_pointer.is_some_and(|(x, _)| x > width) {
                 self.core.browse_take_keys(false);
             }

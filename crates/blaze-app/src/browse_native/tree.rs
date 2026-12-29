@@ -1,0 +1,314 @@
+//! Browse's folder tree on Windows (task #260): the system's tree control, as in Explorer's navigation pane, with the
+//! folders the core's tree has (`AppCore::browse_tree_rows`) and the pinned ones above them.
+//!
+//! Like the list, it never has the keyboard: a click is answered from a hit test, so the folder that's listed is marked
+//! in grey, as in a pane the arrows aren't in. A click lists a folder, a double-click views it, the arrow beside it opens
+//! it, and a folder can be dragged out.
+
+use std::path::{Path, PathBuf};
+
+use blaze_app_core::AppCore;
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Controls::{
+    HTREEITEM, NMCUSTOMDRAW, NMHDR, NMTVCUSTOMDRAW, TVHITTESTINFO, TVINSERTSTRUCTW,
+    TVINSERTSTRUCTW_0, TVITEMEXW_CHILDREN, TVITEMW, TVITEM_MASK,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Shell::DefSubclassProc;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+use super::win::*;
+use super::{hwnd, push, send, shell_kind, wide, SHARED};
+use crate::browse_pane::Event;
+
+/// What a row of the tree is.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Node {
+    /// "Pinned", over the pinned folders.
+    Pinned,
+    Pin(PathBuf),
+    /// The folder above the tree, to begin it there.
+    Up,
+    Folder {
+        path: PathBuf,
+        here: bool,
+    },
+}
+
+impl Node {
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Node::Pin(path) | Node::Folder { path, .. } => Some(path),
+            Node::Pinned | Node::Up => None,
+        }
+    }
+}
+
+pub(super) struct Tree {
+    pub hwnd: HWND,
+    version: Option<u64>,
+    pins: Vec<PathBuf>,
+    folder: Option<PathBuf>,
+}
+
+impl Tree {
+    pub fn new(hwnd: HWND) -> Self {
+        Tree {
+            hwnd,
+            version: None,
+            pins: Vec::new(),
+            folder: None,
+        }
+    }
+
+    /// Draw it anew when its folders or the pins have changed.
+    pub fn sync(&mut self, core: &AppCore, folder: &Option<PathBuf>) {
+        let version = core.browse_tree_version();
+        let pins = core.browse_pins();
+        if self.version == Some(version) && self.pins == pins && &self.folder == folder {
+            return;
+        }
+        let moved = &self.folder != folder;
+        self.version = Some(version);
+        self.pins = pins.to_vec();
+        self.folder = folder.clone();
+        let rows = core.browse_tree_rows();
+        let above = core.browse_tree_above();
+        let h = self.hwnd;
+        // The row at the top stays at the top, unless another folder is listed now.
+        let top = Self::node_at(h, send(h, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0));
+        SHARED.with(|s| s.borrow_mut().tree_quiet = true);
+        send(h, WM_SETREDRAW, 0, 0);
+        send(h, TVM_DELETEITEM, 0, TVI_ROOT);
+        let mut nodes = Vec::new();
+        let mut items = Vec::new();
+        let folder_icon = shell_kind("\\", true).0;
+        let mut add = |parent: isize, name: &str, icon: i32, children: bool, node: Node| {
+            let mut text = wide(name);
+            let index = nodes.len();
+            nodes.push(node);
+            let insert = TVINSERTSTRUCTW {
+                hParent: HTREEITEM(parent),
+                hInsertAfter: HTREEITEM(TVI_LAST),
+                Anonymous: TVINSERTSTRUCTW_0 {
+                    item: TVITEMW {
+                        mask: TVITEM_MASK(
+                            TVIF_TEXT
+                                | TVIF_IMAGE
+                                | TVIF_SELECTEDIMAGE
+                                | TVIF_PARAM
+                                | TVIF_CHILDREN,
+                        ),
+                        pszText: PWSTR(text.as_mut_ptr()),
+                        iImage: icon,
+                        iSelectedImage: icon,
+                        cChildren: TVITEMEXW_CHILDREN(i32::from(children)),
+                        lParam: LPARAM(index as isize),
+                        ..Default::default()
+                    },
+                },
+            };
+            let item = send(h, TVM_INSERTITEMW, 0, &insert as *const _ as isize);
+            items.push(item);
+            item
+        };
+        let mut expand = Vec::new();
+        if !pins.is_empty() {
+            let header = add(TVI_ROOT, "Pinned", folder_icon, true, Node::Pinned);
+            for pin in pins {
+                let name = pin
+                    .file_name()
+                    .map_or_else(|| pin.display().to_string(), |n| n.to_string_lossy().into());
+                add(header, &name, folder_icon, false, Node::Pin(pin.clone()));
+            }
+            expand.push(header);
+        }
+        if let Some(name) = &above {
+            add(
+                TVI_ROOT,
+                &format!("\u{2191}  {name}"),
+                folder_icon,
+                false,
+                Node::Up,
+            );
+        }
+        let zip = shell_kind("zip", false).0;
+        let mut parents: Vec<isize> = Vec::new();
+        let mut here = None;
+        for r in rows.iter() {
+            let depth = r.depth as usize;
+            parents.truncate(depth);
+            let parent = parents.last().copied().unwrap_or(TVI_ROOT);
+            let icon = if r.is_archive { zip } else { folder_icon };
+            let node = Node::Folder {
+                path: r.path.to_path_buf(),
+                here: r.is_current,
+            };
+            let item = add(parent, &r.name, icon, r.has_children, node);
+            if r.expanded {
+                expand.push(item);
+            }
+            if r.is_current {
+                here = Some(item);
+            }
+            parents.push(item);
+        }
+        for item in expand {
+            send(h, TVM_EXPAND, TVE_EXPAND, item);
+        }
+        send(h, TVM_SELECTITEM, TVGN_CARET, here.unwrap_or(0));
+        let same_top = top.and_then(|i| (i < nodes.len()).then(|| items[i]));
+        if let (Some(item), false) = (same_top, moved) {
+            send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, item);
+        }
+        if let (Some(item), true) = (here, moved || same_top.is_none()) {
+            send(h, TVM_ENSUREVISIBLE, 0, item);
+        }
+        send(h, WM_SETREDRAW, 1, 0);
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.tree_nodes = nodes;
+            s.tree_quiet = false;
+        });
+        // SAFETY: repaint our own control.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
+        }
+    }
+
+    /// Which node an item of the tree is.
+    fn node_at(h: HWND, item: isize) -> Option<usize> {
+        if item == 0 {
+            return None;
+        }
+        let mut it = TVITEMW {
+            mask: TVITEM_MASK(TVIF_PARAM),
+            hItem: HTREEITEM(item),
+            ..Default::default()
+        };
+        (send(h, TVM_GETITEMW, 0, &mut it as *mut _ as isize) != 0).then_some(it.lParam.0 as usize)
+    }
+}
+
+/// The node under a point of the tree, and whether it was its arrow.
+fn hit(h: HWND, x: i32, y: i32) -> Option<(Node, bool)> {
+    let mut info = TVHITTESTINFO {
+        pt: POINT { x, y },
+        ..Default::default()
+    };
+    let item = send(h, TVM_HITTEST, 0, &mut info as *mut _ as isize);
+    let on = info.flags.0
+        & (TVHT_ONITEM | TVHT_ONITEMBUTTON | TVHT_ONITEMRIGHT | TVHT_ONITEMINDENT)
+        != 0;
+    if item == 0 || !on {
+        return None;
+    }
+    let index = Tree::node_at(h, item)?;
+    let node = SHARED.with(|s| s.borrow().tree_nodes.get(index).cloned())?;
+    Some((node, info.flags.0 & TVHT_ONITEMBUTTON != 0))
+}
+
+pub(super) unsafe extern "system" fn tree_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    let (x, y) = (
+        (lp.0 & 0xFFFF) as i16 as i32,
+        ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+    );
+    match msg {
+        WM_LBUTTONDOWN => {
+            match hit(h, x, y) {
+                Some((Node::Folder { path, .. }, true)) => push(Event::TreeToggle(path)),
+                Some((node, false)) => {
+                    match &node {
+                        Node::Pinned => {}
+                        Node::Up => push(Event::TreeClick {
+                            path: None,
+                            here: false,
+                        }),
+                        Node::Pin(path) => push(Event::TreeClick {
+                            path: Some(path.clone()),
+                            here: false,
+                        }),
+                        Node::Folder { path, here } => push(Event::TreeClick {
+                            path: Some(path.clone()),
+                            here: *here,
+                        }),
+                    }
+                    if let Some(path) = node.path() {
+                        super::press(h, x, y, vec![path.to_path_buf()]);
+                        let _ = SetCapture(h);
+                    }
+                }
+                _ => push(Event::TakeKeys(true)),
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDBLCLK => {
+            match hit(h, x, y) {
+                Some((Node::Folder { path, .. }, true)) => push(Event::TreeToggle(path)),
+                Some((Node::Folder { path, here }, false)) => push(Event::TreeOpen { path, here }),
+                Some((Node::Pin(path), false)) => push(Event::TreeOpen { path, here: false }),
+                _ => {}
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => super::maybe_drag(h, x, y, wp.0),
+        WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            SHARED.with(|s| s.borrow_mut().press = None);
+            if msg == WM_LBUTTONUP {
+                let _ = ReleaseCapture();
+            }
+        }
+        WM_RBUTTONDOWN => {
+            if let Some((node, false)) = hit(h, x, y) {
+                if let Some(path) = node.path() {
+                    let pinned = SHARED.with(|s| s.borrow().pins.iter().any(|p| p == path));
+                    super::folder_menu(h, x, y, path, pinned, None);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_SETFOCUS => {
+            let pane = SHARED.with(|s| s.borrow().pane);
+            let _ = PostMessageW(Some(hwnd(pane)), WM_APP_BOUNCE, WPARAM(0), LPARAM(0));
+        }
+        _ => {}
+    }
+    DefSubclassProc(h, msg, wp, lp)
+}
+
+/// The tree's own drawing: the way up and "Pinned" in grey.
+pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
+    let cd = &mut *(lp.0 as *mut NMTVCUSTOMDRAW);
+    match cd.nmcd.dwDrawStage.0 {
+        CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW,
+        CDDS_ITEMPREPAINT => {
+            let node = SHARED.with(|s| {
+                s.borrow()
+                    .tree_nodes
+                    .get(cd.nmcd.lItemlParam.0 as usize)
+                    .cloned()
+            });
+            if matches!(node, Some(Node::Up | Node::Pinned)) {
+                let dark = SHARED.with(|s| s.borrow().dark);
+                cd.clrText = super::rgb(if dark {
+                    super::DARK.dim
+                } else {
+                    super::LIGHT.dim
+                });
+            }
+            CDRF_DODEFAULT
+        }
+        _ => CDRF_DODEFAULT,
+    }
+}
+
+#[allow(dead_code)]
+fn _types(_: &NMHDR, _: &NMCUSTOMDRAW) {}

@@ -225,6 +225,8 @@ windows = { version = "0.62", features = [
     # (SHGetFileInfoW takes file attributes) and a date in the user's local time.
     "Win32_Storage_FileSystem",
     "Win32_System_Time",
+    # Dragging Browse's rows out as files: the shell's data object takes them in a STGMEDIUM.
+    "Win32_System_Com_StructuredStorage",
 ] }
 
 # Test-only: build archive fixtures for the no-trace integration tests. Same crates

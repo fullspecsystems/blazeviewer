@@ -52,6 +52,7 @@ pub fn pane(
     state: &mut EguiBrowse,
     dark: bool,
     top: f32,
+    width: f32,
     events: &mut Vec<Event>,
 ) {
     let p = Palette::new(dark);
@@ -63,7 +64,7 @@ pub fn pane(
     let screen = ctx.screen_rect();
     let rect = Rect::from_min_max(
         egui::pos2(0.0, top),
-        egui::pos2(browse_pane::WIDTH.min(screen.width()), screen.bottom()),
+        egui::pos2(width.min(screen.width()), screen.bottom()),
     );
     let view = core.browse_view();
     if !state.filter_focused && state.filter != view.filter {
@@ -335,10 +336,23 @@ fn rows(
                     p.control.gamma_multiply(0.6),
                 );
             }
+            // Folders opened in the list: what's in them is indented, and a folder has its arrow in the room before it.
+            let nests = view.folders > 0 && view.layout == blaze_app_core::browse::Layout::List;
+            let indent = (r.depth + usize::from(nests)) as f32 * ICON;
             let icon_rect = Rect::from_center_size(
-                egui::pos2(cell.left() + PAD + ICON / 2.0, cell.center().y),
+                egui::pos2(cell.left() + PAD + indent + ICON / 2.0, cell.center().y),
                 egui::Vec2::splat(ICON),
             );
+            let arrow_rect = icon_rect.translate(egui::vec2(-ICON, 0.0));
+            if nests && r.is_folder {
+                let glyph = if r.is_open {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                };
+                let at = Rect::from_center_size(arrow_rect.center(), egui::Vec2::splat(ICON * 0.5));
+                icon::paint_tinted(ui, at, glyph, p.text_secondary);
+            }
             if r.is_folder {
                 icon::paint_tinted(
                     ui,
@@ -438,7 +452,17 @@ fn rows(
                     );
                 }
             }
-            if resp.double_clicked() {
+            let on_arrow = nests
+                && r.is_folder
+                && resp
+                    .interact_pointer_pos()
+                    .is_some_and(|p| arrow_rect.expand(2.0).contains(p));
+            if on_arrow && resp.clicked() {
+                events.push(Event::SetOpen {
+                    at,
+                    open: !r.is_open,
+                });
+            } else if resp.double_clicked() {
                 events.push(Event::Open(at));
             } else if resp.clicked() {
                 events.push(Event::Click(at));
