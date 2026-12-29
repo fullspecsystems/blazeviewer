@@ -41,6 +41,7 @@ fn deck(core: &AppCore) -> Vec<String> {
     all.map(|i| core.source.name(i).to_string()).collect()
 }
 
+#[cfg(target_os = "macos")] // only its Trash can be stood in for
 fn rescans(core: &mut AppCore) -> bool {
     let effects = std::mem::take(&mut core.effects);
     let scan = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
