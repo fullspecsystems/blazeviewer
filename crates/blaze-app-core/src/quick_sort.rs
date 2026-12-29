@@ -325,6 +325,7 @@ fn unique_name_for_group(
     name: &str,
     sidecars: &[SidecarCandidate],
     is_taken: impl Fn(&str) -> bool,
+    numbered: impl Fn(&str, u32) -> String,
 ) -> String {
     let group_free =
         |image: &str| !is_taken(image) && !sidecars.iter().any(|s| is_taken(&s.renamed_for(image)));
@@ -333,7 +334,7 @@ fn unique_name_for_group(
     }
     let (stem, ext) = split_name(name);
     (1u32..)
-        .map(|n| format!("{stem}-{n}{ext}"))
+        .map(|n| format!("{}{ext}", numbered(stem, n)))
         .find(|candidate| group_free(candidate))
         .expect("the range is unbounded")
 }
@@ -681,13 +682,14 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 12] = [
+const REASONS: [&str; 13] = [
     TAKEN,
     crate::folder_work::NOT_EMPTY,
     crate::folder_work::LIBRARY,
     crate::folder_work::AWAY,
     crate::folder_work::STAYS,
     crate::folder_work::INTO_ITSELF,
+    THERE_ALREADY,
     DISK_FULL,
     CHANGED,
     GONE,
@@ -696,6 +698,7 @@ const REASONS: [&str; 12] = [
     IN_PHOTO_LIBRARY,
 ];
 pub(crate) const TAKEN: &str = "That name is taken.";
+pub(crate) const THERE_ALREADY: &str = "It's in that folder already.";
 const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
 pub(crate) const GONE: &str = "It's no longer there.";
@@ -765,9 +768,17 @@ pub(crate) fn file_photo(
         .unwrap_or_default();
     let present = companions_in(src_name, &siblings);
 
+    // By another way, such as /tmp for /private/tmp. The file itself would be in its own way, and get a number.
+    if mode == SortMode::Move && name.is_none() && same_folder(src_dir, dest_dir) {
+        return Err(format!("{THERE_ALREADY} {}", src.display()));
+    }
     let taken = |name: &str| dest_dir.join(name).try_exists().unwrap_or(false);
     let dest_name = match name {
-        None => unique_name_for_group(src_name, &present, taken),
+        // Beside the first one it's a copy of that, and is called so. Elsewhere it's another file of that name.
+        None if src_dir == dest_dir => {
+            unique_name_for_group(src_name, &present, taken, crate::rename::twin_name)
+        }
+        None => unique_name_for_group(src_name, &present, taken, |stem, n| format!("{stem}-{n}")),
         Some(name) => {
             // Its own name in other letters is on the disk already, on most of them.
             let taken = |old: &str, new: &str| {
@@ -829,6 +840,11 @@ pub(crate) fn file_photo(
 #[cfg(test)]
 pub(crate) fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcome, String> {
     file_photo(src, dest_dir, mode, FileStamp::of(src), None)
+}
+
+/// Whether both lead to one folder. **Asks the drive.**
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Move or copy one file, per `mode`. Returns what really happened: a Move whose original

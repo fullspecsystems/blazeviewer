@@ -1986,6 +1986,7 @@ impl AppCoreHandle {
     fn clipboard_text_toast(&self) -> String {
         match &self.pending_clipboard {
             Some(contract::ClipboardPayload::Text { toast: Some(t), .. }) => t.clone(),
+            Some(contract::ClipboardPayload::Files { toast, .. }) => toast.clone(),
             _ => String::new(),
         }
     }
@@ -1997,6 +1998,20 @@ impl AppCoreHandle {
             other => {
                 self.pending_clipboard = other; // put a non-text payload back
                 String::new()
+            }
+        }
+    }
+
+    /// Files and folders to copy, or none. What there is to say about them afterwards is [`Self::clipboard_text_toast`], read before.
+    fn take_clipboard_files(&mut self) -> Vec<String> {
+        match self.pending_clipboard.take() {
+            Some(contract::ClipboardPayload::Files { files, .. }) => {
+                let text = files.iter().map(|f| f.to_string_lossy().into_owned());
+                text.collect()
+            }
+            other => {
+                self.pending_clipboard = other;
+                Vec::new()
             }
         }
     }
@@ -4847,6 +4862,9 @@ impl AppCoreHandle {
                     self.pending_clipboard = Some(payload);
                     return Some(ffi::CoreEffectFfi::WriteClipboard);
                 }
+                C::PasteFiles { moving } => {
+                    return Some(ffi::CoreEffectFfi::PasteFiles(moving));
+                }
                 // Same stash pattern: the host pulls the struct via `menu_state()`.
                 C::SetMenuState(state) => {
                     self.last_menu_state = state;
@@ -6736,6 +6754,8 @@ mod ffi {
         // A clipboard write is pending — pull it via take_clipboard_text() /
         // clipboard_image_*() + take_clipboard_image(), write to NSPasteboard, toast().
         WriteClipboard,
+        // Give the clipboard's files to browse_paste, with this for its `moving`.
+        PasteFiles(bool),
         // Reveal this path in Finder (select it in a new window).
         ShowInPhotos(String),
         RevealPath(String),
@@ -6930,6 +6950,16 @@ mod ffi {
     struct BrowseAtFfi {
         version: u64,
         row: i64,
+    }
+
+    // The files that are viewed together. name "": there are none.
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseViewingFfi {
+        name: String,
+        here: bool,
+        folders: usize,
+        says: String,
+        from: String,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -7344,6 +7374,7 @@ mod ffi {
         // clipboard_text_toast BEFORE take_clipboard_text (the take consumes both).
         fn clipboard_text_toast(&self) -> String;
         fn take_clipboard_text(&mut self) -> String;
+        fn take_clipboard_files(&mut self) -> Vec<String>;
         fn clipboard_image_width(&self) -> u32;
         fn clipboard_image_height(&self) -> u32;
         fn clipboard_image_profile(&self) -> Vec<u8>;
@@ -7639,6 +7670,8 @@ mod ffi {
         // 2 copy. The first says what it would do, for the pointer (0 nothing, 1 move, 2 copy), and asks no drive.
         fn browse_put_does(&self, files: Vec<String>, folder: &str, how: u8) -> u8;
         fn browse_put(&mut self, files: Vec<String>, folder: &str, how: u8) -> bool;
+        // The clipboard's files, after PasteFiles. A folder has a slash at its end.
+        fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool;
         // Whether the column with the places and folders is beside the list. Remembered.
         fn browse_sidebar(&self) -> bool;
         fn browse_set_sidebar(&mut self, on: bool);
@@ -7703,6 +7736,9 @@ mod ffi {
         // each PanelsChanged. row -1: none.
         fn browse_name_picked(&mut self);
         fn browse_name_now(&mut self) -> BrowseAtFfi;
+        // The section Viewing at the top of the sidebar: its row, and the row's x. A click on the row is browse_all_open.
+        fn browse_viewing(&self) -> BrowseViewingFfi;
+        fn browse_close_viewing(&mut self);
         // Where the photo on screen is, and the selected row. For every frame, also while a key is held. -1: none.
         fn browse_follow(&self) -> BrowseFollowFfi;
         // Why nothing can be called that, or empty. Whether the name is taken turns out later.

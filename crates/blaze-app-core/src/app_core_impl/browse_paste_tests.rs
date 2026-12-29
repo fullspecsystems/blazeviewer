@@ -1,0 +1,175 @@
+use super::super::browse::folder_tests::{tree, viewing};
+use super::super::browse::tests::{at, rows, settle};
+use super::super::browse_keys::tests::press;
+use super::*;
+
+const FILES: [&str; 5] = [
+    "trip/a.jpg",
+    "trip/b.jpg",
+    "trip/in/x.jpg",
+    "other/a.jpg",
+    "other/q.jpg",
+];
+
+fn done(core: &mut AppCore) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while core.batch_running() || core.quick_sort_queue().busy() {
+        core.poll_quick_sort();
+        assert!(std::time::Instant::now() < end);
+    }
+    settle(core);
+}
+
+fn start() -> (tempfile::TempDir, PathBuf, AppCore) {
+    let (dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.native_toast = true;
+    core.browse_take_keys(true);
+    (dir, root, core)
+}
+
+/// What the host would have on its clipboard now, and whether it was cut.
+fn copied(core: &mut AppCore) -> Option<(Vec<PathBuf>, bool, String)> {
+    let effects = std::mem::take(&mut core.effects);
+    effects.into_iter().find_map(|e| match e {
+        contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Files {
+            files,
+            cut,
+            toast,
+        }) => Some((files, cut, toast)),
+        _ => None,
+    })
+}
+
+fn wants_paste(core: &mut AppCore) -> Option<bool> {
+    let effects = std::mem::take(&mut core.effects);
+    effects.into_iter().find_map(|e| match e {
+        contract::CoreEffect::PasteFiles { moving } => Some(moving),
+        _ => None,
+    })
+}
+
+fn said(core: &AppCore) -> &str {
+    core.toast_native
+        .as_ref()
+        .map_or("", |t| t.message.as_str())
+}
+
+/// The Mac's menu bar has Command-C, and elsewhere it's the keymap's.
+fn copy(core: &mut AppCore) {
+    match MAC {
+        true => core.handle(contract::CoreEvent::MenuAction(Action::Copy)),
+        false => press(core, "Ctrl+C"),
+    }
+}
+
+const MAC: bool = cfg!(target_os = "macos");
+
+#[test]
+fn selected_files_are_copied_and_pasted_elsewhere() {
+    let (_dir, root, mut core) = start();
+    core.browse_pick_all();
+    copy(&mut core);
+    let all = ["in", "a.jpg", "b.jpg"]
+        .map(|n| root.join("trip").join(n))
+        .to_vec();
+    let (files, cut, toast) = copied(&mut core).unwrap();
+    assert_eq!((&files, cut, &*toast), (&all, false, "Copied 3 items"));
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    press(&mut core, if MAC { "Cmd+V" } else { "Ctrl+V" });
+    assert_eq!(wants_paste(&mut core), Some(false));
+    // A folder is known by the slash at its end, also here, where Browse doesn't list it.
+    let slash = |f: &PathBuf| f.to_str().unwrap().ends_with(std::path::MAIN_SEPARATOR);
+    assert_eq!(
+        files.iter().map(slash).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    assert!(core.browse_paste(files, false));
+    done(&mut core);
+    assert_eq!(
+        rows(&core).len(),
+        5,
+        "{:?}: another a.jpg beside the one that was there",
+        rows(&core)
+    );
+    assert!(root.join("other/in/x.jpg").is_file());
+    assert!(all.iter().all(|f| f.exists()));
+}
+
+/// Into the folder they're in: a second one beside each, called as the system calls it.
+#[test]
+fn pasted_where_it_is_makes_a_second_one() {
+    let (_dir, root, mut core) = start();
+    let given = || vec![root.join("trip/a.jpg"), root.join("trip/in/")];
+    for _ in 0..2 {
+        assert!(core.browse_paste(given(), false));
+        done(&mut core);
+    }
+    let names = match std::env::consts::OS {
+        "macos" => ["a copy.jpg", "a copy 2.jpg", "in copy", "in copy 2"],
+        "windows" => [
+            "a - Copy.jpg",
+            "a - Copy (2).jpg",
+            "in - Copy",
+            "in - Copy (2)",
+        ],
+        _ => ["a (copy).jpg", "a (copy 2).jpg", "in (copy)", "in (copy 2)"],
+    };
+    for name in names {
+        assert!(
+            root.join("trip").join(name).exists(),
+            "{name}: {:?}",
+            rows(&core)
+        );
+    }
+    // Moving something to where it is does nothing.
+    assert!(!core.browse_paste(given(), true));
+    assert!(said(&core).starts_with("Already in"), "{}", said(&core));
+}
+
+/// Cut, or Option-Command-V: they leave where they were.
+#[test]
+fn cut_files_are_moved() {
+    let (_dir, root, mut core) = start();
+    core.browse_focus(at(&core, "b.jpg", 0));
+    if !MAC {
+        press(&mut core, "Ctrl+X");
+        let (files, cut, toast) = copied(&mut core).unwrap();
+        assert_eq!(
+            (files, cut, &*toast),
+            (vec![root.join("trip/b.jpg")], true, "Cut b.jpg")
+        );
+    }
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    if MAC {
+        press(&mut core, "Cmd+Alt+V");
+        assert_eq!(wants_paste(&mut core), Some(true));
+    }
+    assert!(core.browse_paste(vec![root.join("trip/b.jpg")], true));
+    done(&mut core);
+    assert_eq!(rows(&core), ["a.jpg", "b.jpg", "q.jpg"]);
+    assert!(!root.join("trip/b.jpg").exists());
+    core.undo();
+    done(&mut core);
+    assert!(root.join("trip/b.jpg").is_file());
+}
+
+/// With nothing selected, nothing on the clipboard, or nowhere to paste, somebody hears why. And by the photo, Copy is about the photo.
+#[test]
+fn nothing_happens_without_a_word() {
+    let (_dir, _root, mut core) = start();
+    core.browse_pick_none();
+    core.browse_copy_picked(false);
+    assert_eq!(said(&core), "Nothing is selected");
+    assert!(copied(&mut core).is_none());
+    assert!(!core.browse_paste(Vec::new(), false));
+    assert_eq!(said(&core), "There are no files to paste here");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_take_keys(false);
+    copy(&mut core);
+    press(&mut core, if MAC { "Cmd+V" } else { "Ctrl+V" });
+    assert!(copied(&mut core).is_none());
+}

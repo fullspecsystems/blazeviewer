@@ -447,17 +447,20 @@ impl AppCore {
             Opens::Listed => self.browse_view_folder(None),
             // What somebody sees is what they get (Fabio, 2026-12-29): three were found, and the whole folder was opened.
             Opens::Found(_) => {
-                let found = self.found_files().map(Path::to_path_buf).collect();
-                self.browse.strayed = true;
-                self.open_paths(found, None);
+                let found: Vec<PathBuf> = self.found_files().map(Path::to_path_buf).collect();
+                match &found[..] {
+                    [_] => self.open_paths(found, None),
+                    _ => self.view_together(found),
+                }
                 true
             }
             Opens::Picked => {
                 let picked = self.browse_picked();
                 let some = !picked.is_empty();
-                // Whoever picks files goes on from here. A folder is somewhere to go to.
-                self.browse.strayed |= self.browse.picks.many.is_some();
-                self.open_paths(picked, None);
+                match self.browse.picks.many.is_some() {
+                    true => self.view_together(picked),
+                    false => self.open_paths(picked, None), // a folder
+                }
                 some
             }
         }
@@ -466,4 +469,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "browse_picks_tests.rs"]
-mod tests;
+pub(super) mod tests;

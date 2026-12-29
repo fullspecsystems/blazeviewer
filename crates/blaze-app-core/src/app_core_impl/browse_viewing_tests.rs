@@ -1,0 +1,178 @@
+use super::super::browse::folder_tests::{tree, viewing};
+use super::super::browse::tests::{at, rows, settle, shown};
+use super::super::browse_picks::tests::{opened, selected, toggle, view_folder};
+use super::*;
+
+const FILES: [&str; 6] = [
+    "trip/a.jpg",
+    "trip/b.jpg",
+    "trip/c.jpg",
+    "trip/in/x.jpg",
+    "trip/in/y.jpg",
+    "other/z.jpg",
+];
+
+/// Select these in "trip" and view them.
+fn view(core: &mut AppCore, names: &[&str]) {
+    core.browse_click(at(core, names[0], 0));
+    names[1..].iter().for_each(|n| toggle(core, n));
+    assert!(core.browse_view_picked());
+    opened(core);
+    shown(core);
+    settle(core);
+}
+
+fn start() -> (tempfile::TempDir, PathBuf, AppCore) {
+    let (dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    (dir, root, core)
+}
+
+fn tree_marks(core: &AppCore) -> usize {
+    core.browse_tree_rows()
+        .iter()
+        .filter(|r| r.is_current)
+        .count()
+}
+
+/// There and back: just those files, a name for them, and the folder as it was, with the same rows selected.
+#[test]
+fn files_are_viewed_together() {
+    let (_dir, root, mut core) = start();
+    assert_eq!(core.browse_viewing(), None);
+    assert_eq!(tree_marks(&core), 1);
+    view(&mut core, &["a.jpg", "c.jpg"]);
+    assert_eq!(rows(&core), ["a.jpg", "c.jpg"]);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!((&*row.name, row.here, row.folders), ("2 Files", true, 1));
+    assert_eq!(
+        (&*row.says, row.from.as_deref()),
+        ("2 files from trip", Some("trip"))
+    );
+    let now = core.browse_view();
+    assert_eq!(
+        (&*now.title, now.folder, now.can_go_up),
+        ("2 Files", None, false)
+    );
+    assert!(!now.can_view, "they're being viewed already");
+    let tree: Vec<_> = core
+        .browse_tree_rows()
+        .iter()
+        .map(|r| r.name.to_string())
+        .collect();
+    assert!(
+        tree.contains(&"trip".into()),
+        "the folders are still there: {tree:?}"
+    );
+    assert_eq!(tree_marks(&core), 0, "and none of them is this");
+    assert!(core.browse_back());
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(root.join("trip")));
+    assert_eq!(selected(&core), ["a.jpg", "c.jpg"]);
+    // They're still being viewed, and its row leads there again.
+    assert!(!core.browse_viewing().unwrap().here);
+    assert_eq!(core.source.len(), 2);
+    core.browse_all_open();
+    settle(&mut core);
+    assert_eq!(rows(&core), ["a.jpg", "c.jpg"]);
+    // Going around leaves it there. Another folder in the viewer ends it.
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    assert!(core.browse_viewing().is_some());
+    view_folder(&mut core, &root.join("other"));
+    settle(&mut core);
+    assert_eq!(core.browse_viewing(), None);
+    assert!(core.browse.viewed_from.is_none());
+}
+
+/// From two folders, by way of one that's open in the list.
+#[test]
+fn from_several_folders_it_says_so() {
+    let (_dir, _root, mut core) = start();
+    assert!(core.browse_set_open(at(&core, "in", 0), true));
+    settle(&mut core);
+    view(&mut core, &["x.jpg", "b.jpg", "y.jpg"]);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!((row.folders, &*row.says), (2, "3 files from 2 folders"));
+    // Fewer of them: Back still leads to the folder, and not to what isn't open any more.
+    view(&mut core, &["x.jpg", "y.jpg"]);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!(
+        (&*row.name, row.folders, row.from.as_deref()),
+        ("2 Files", 1, Some("trip"))
+    );
+    assert!(core.browse_back());
+    settle(&mut core);
+    assert_eq!(
+        selected(&core),
+        ["x.jpg", "y.jpg", "b.jpg"],
+        "with what was open there"
+    );
+}
+
+/// Which folder the viewer was asked to open, and at which photo.
+fn opening(core: &mut AppCore) -> (PathBuf, Option<PathBuf>) {
+    use blaze_core::open::{Cursor, Source};
+    let effects = std::mem::take(&mut core.effects);
+    let scan = effects.into_iter().find_map(|e| match e {
+        contract::CoreEffect::BeginDirScan { source, cursor, .. } => Some((source, cursor)),
+        _ => None,
+    });
+    let (Source::Scan { roots, .. }, cursor) = scan.unwrap() else {
+        panic!("not a folder")
+    };
+    let at = match cursor {
+        Cursor::At(photo) => Some(photo),
+        Cursor::First => None,
+    };
+    (roots[0].clone(), at)
+}
+
+/// The x: Browse and the viewer are in the folder again, with the photo on screen if it's in there.
+#[test]
+fn the_x_leads_back_to_the_folder() {
+    let (_dir, root, mut core) = start();
+    let trip = root.join("trip");
+    view(&mut core, &["b.jpg", "c.jpg"]);
+    core.playlist.jump_to(1);
+    shown(&mut core);
+    core.browse_close_viewing();
+    assert_eq!(opening(&mut core), (trip.clone(), Some(trip.join("c.jpg"))));
+    view_folder(&mut core, &trip); // as that scan does
+    let now = core.browse_view();
+    assert_eq!(
+        (now.folder, now.can_go_forward),
+        (Some(trip.clone()), false)
+    );
+    assert_eq!(selected(&core), ["b.jpg", "c.jpg"]);
+    assert_eq!(core.browse_viewing(), None);
+    // One from a folder further down isn't in that one, so it begins at its first.
+    assert!(core.browse_set_open(at(&core, "in", 0), true));
+    settle(&mut core);
+    view(&mut core, &["x.jpg", "a.jpg"]);
+    let first = core.displayed_item.unwrap();
+    assert_eq!(
+        core.source.path(first),
+        Some(trip.join("in/x.jpg").as_path())
+    );
+    core.browse_close_viewing();
+    assert_eq!(opening(&mut core), (trip, None));
+}
+
+/// Files that are deleted while they're viewed leave it, and the last one is still "1 File".
+#[test]
+fn it_counts_what_is_left() {
+    let (_dir, root, mut core) = start();
+    view(&mut core, &["a.jpg", "b.jpg"]);
+    core.trash_files(vec![root.join("trip/a.jpg")]);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while core.batch_running() {
+        core.poll_quick_sort();
+        assert!(std::time::Instant::now() < end);
+    }
+    settle(&mut core);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!((&*row.name, &*row.says), ("1 File", "1 file from trip"));
+    assert_eq!(rows(&core), ["b.jpg"]);
+}

@@ -459,6 +459,13 @@ impl FsTree {
         }
     }
 
+    /// What's listed isn't one of these folders.
+    pub(crate) fn nobody_is_here(&mut self) {
+        if self.current.take().is_some() {
+            self.changed();
+        }
+    }
+
     /// A folder is gone, with everything in it.
     pub(crate) fn lose(&mut self, folder: &Path) {
         self.nodes.retain(|path, _| !path.starts_with(folder));

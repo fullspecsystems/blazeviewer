@@ -46,16 +46,28 @@ impl AppCore {
         let Some(mode) = self.browse_put_does(&files, folder, how) else {
             return false;
         };
-        // Those that Browse lists are known to be folders. Another program says so with a slash at the end.
-        let listed = self.listed_folders();
-        let marked = |p: &Path| p.to_string_lossy().ends_with(std::path::is_separator);
-        let is_folder = |p: &PathBuf| listed.contains(p) || marked(p);
-        let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(is_folder);
-        let folders = folders.iter().map(|f| f.components().collect());
-        let folders: Vec<PathBuf> = folders.filter(|f| !folder.starts_with(f)).collect();
+        let (files, mut folders) = self.sort_out_folders(files);
+        folders.retain(|f| !folder.starts_with(f));
         let before = self.selection.batches.len();
         self.sort_all(files, folders, folder.to_path_buf(), mode);
         self.selection.batches.len() > before
+    }
+
+    /// Which of these are files, and which are folders. Those that Browse lists are known, and another program says so with a slash at the
+    /// end. No drive is asked.
+    pub(super) fn sort_out_folders(&self, all: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let listed = self.listed_folders();
+        let marked = |p: &Path| p.to_string_lossy().ends_with(std::path::is_separator);
+        let is_folder = |p: &PathBuf| listed.contains(p) || marked(p);
+        let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = all.into_iter().partition(is_folder);
+        (
+            files,
+            folders.iter().map(|f| f.components().collect()).collect(),
+        )
+    }
+
+    pub(super) fn is_listed_folder(&self, path: &PathBuf) -> bool {
+        self.listed_folders().contains(path)
     }
 
     fn listed_folders(&self) -> HashSet<PathBuf> {

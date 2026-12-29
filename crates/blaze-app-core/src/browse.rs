@@ -230,6 +230,8 @@ pub(crate) struct Stop {
     pub top: Option<Spot>,
     /// The folders that were open in the list.
     pub open: BTreeSet<PathBuf>,
+    /// The selected rows, by what they're known by, if there were several.
+    pub picks: Vec<String>,
 }
 
 /// How far back Back goes.
@@ -370,6 +372,13 @@ pub struct Browse {
     /// Whether the photo on screen isn't among the rows, and what that was found out for.
     pub(crate) away: std::cell::Cell<Option<(Seen, bool)>>,
     pub(crate) top: Option<Spot>,
+    /// Several files are being opened together, and Browse goes to them. Where somebody was when they did that.
+    pub(crate) viewed: bool,
+    pub(crate) viewed_from: Option<Stop>,
+    /// From how many folders the viewer's files are, and which is the first, for that deck.
+    pub(crate) deck_folders: std::cell::RefCell<Option<(u64, usize, PathBuf)>>,
+    /// What was selected here, once the rows are there.
+    pub(crate) picks_wanted: Option<Vec<String>>,
     /// What somebody wants to type a name for. The host asks for its row ([`crate::AppCore::browse_name_now`]).
     pub(crate) name_wanted: Option<String>,
     /// What the host moves with every photo that goes by, and that it has moved something since it last had a whole view.
@@ -475,6 +484,7 @@ impl Browse {
         self.filter = stop.filter;
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
         self.picks.one(None);
+        self.picks_wanted = Some(stop.picks).filter(|p| !p.is_empty());
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
         (self.known, self.asking, self.waits_at) = (None, None, None);
         (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
@@ -513,6 +523,11 @@ impl Browse {
         for id in spots.chain(ids).chain(stops).filter(|id| *id == was) {
             *id = is.to_string();
         }
+        let stops = self.back.iter_mut().chain(&mut self.forward);
+        let stops = stops.chain(&mut self.viewed_from);
+        for id in stops.flat_map(|s| &mut s.picks).filter(|id| *id == was) {
+            *id = is.to_string();
+        }
     }
 
     /// A folder has another name. Whoever is in it, at it, or could go back to it, still is and can.
@@ -531,13 +546,15 @@ impl Browse {
         };
         place(&mut self.place);
         folders(&mut self.open);
-        for stop in self.back.iter_mut().chain(&mut self.forward) {
+        let stops = self.back.iter_mut().chain(&mut self.forward);
+        for stop in stops.chain(&mut self.viewed_from) {
             place(&mut stop.place);
             folders(&mut stop.open);
             [&mut stop.focus, &mut stop.top]
                 .into_iter()
                 .flatten()
                 .for_each(|s| m.follow_id(&mut s.id));
+            stop.picks.iter_mut().for_each(|id| m.follow_id(id));
         }
         let spots = [
             &mut self.focus,
@@ -570,7 +587,19 @@ impl Browse {
             focus: self.focus.clone(),
             top: self.top.clone(),
             open: self.open.clone(),
+            picks: self.picked_ids(),
         }
+    }
+
+    fn picked_ids(&self) -> Vec<String> {
+        let listing = self.rows.as_ref().and_then(|r| r.listing());
+        let many = self.picks.many.as_ref();
+        let ids = many
+            .zip(listing)
+            .map(|(many, listing)| many.set.iter().map(|&e| listing.id(e)));
+        // Those that were to be selected as soon as they're there.
+        let wanted = || self.picks_wanted.iter().flatten().cloned().collect();
+        ids.map_or_else(wanted, Iterator::collect)
     }
 
     /// Leave this place for another one. Back comes back here.
@@ -667,6 +696,18 @@ impl Browse {
                 Arc::new(Many::of(set, rows))
             }),
         };
+        // Somebody has come back here, and several were selected when they left.
+        let wanted = self.picks_wanted.take().filter(|_| many.is_none());
+        let again = wanted.zip(rows.listing()).map(|(ids, listing)| {
+            let ids: std::collections::HashSet<String> = ids.into_iter().collect();
+            let there = rows
+                .entries
+                .iter()
+                .copied()
+                .filter(|&e| ids.contains(&listing.id(e)));
+            Arc::new(Many::of(there.collect(), rows))
+        });
+        let many = many.or(again);
         self.picks.anchor = self.picks.anchor.take().and_then(|a| rows.find(&a));
         self.picks.base = many.as_ref().map(|m| m.set.clone()).unwrap_or_default();
         if let Some(many) = &many {

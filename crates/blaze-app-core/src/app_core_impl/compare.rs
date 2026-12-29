@@ -18,6 +18,11 @@ pub(crate) fn path_id(path: &Path) -> String {
     }
 }
 
+/// [`path_id`], as the path's own text where that's it already. `None`: it isn't text.
+pub(crate) fn plain_path_id(path: &Path) -> Option<std::borrow::Cow<'_, str>> {
+    path.to_str().map(|text| one_slash(text, cfg!(windows)))
+}
+
 /// Windows takes both kinds of slash, also in one path: whoever opens `C:/photos` finds `C:/photos\a.jpg` in there. It's the same
 /// file as `C:\photos\a.jpg`, so it has to have the same id.
 fn one_slash(text: &str, windows: bool) -> std::borrow::Cow<'_, str> {

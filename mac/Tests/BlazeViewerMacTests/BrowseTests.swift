@@ -444,6 +444,27 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 3)
     }
 
+    /// Several files viewed together are a place of their own, and its x leads back to the folder.
+    func testFilesViewedTogether() throws {
+        open("Iceland")
+        XCTAssertNil(browse.viewing)
+        let names = { (0..<self.browse.state.rows).map { self.browse.row($0).name } }
+        let files = names().indices.filter { !browse.row($0).isFolder }
+        browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
+        let two = [names()[files[0]], names()[files[2]]]
+        browse.viewPicked()
+        wait("just those") { names() == two }
+        XCTAssertEqual(browse.viewing, BrowseViewing(name: "2 Files", here: true, folders: 1, says: "2 files from Iceland", from: "Iceland"))
+        XCTAssertEqual(browse.state.title, "2 Files")
+        browse.back()
+        wait("the folder again") { names().count > 2 && self.browse.state.selected == 2 }
+        XCTAssertEqual(browse.viewing?.here, false)
+        browse.showViewing()
+        wait("there again") { names() == two }
+        browse.closeViewing()
+        wait("the folder, for good") { self.browse.viewing == nil && names().count > 2 }
+    }
+
     /// A new folder, and another name for it and for a file. In a folder of the test's own.
     func testRenameAndNewFolder() throws {
         open("Rome")

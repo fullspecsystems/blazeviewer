@@ -9,8 +9,8 @@
 use crate::app_core_impl::compare::path_id;
 use crate::delete::not_in_a_photo_library;
 use crate::delete::RestoreHandle;
-use crate::quick_sort::{io_text, trash_one, GONE, TAKEN};
-use crate::rename::{rename_no_replace, respelled};
+use crate::quick_sort::{io_text, same_folder, trash_one, GONE, TAKEN, THERE_ALREADY};
+use crate::rename::{rename_no_replace, respelled, twin_name};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -147,11 +147,20 @@ impl FolderWork {
             }
             Self::Copy { from, to } => {
                 into_another(from, to)?;
-                let (at, ()) = first_free(to, |at| copy_tree(from, at, stop))?;
+                let beside = from.parent() == to.parent();
+                let called = |name: &str, n: usize| match beside {
+                    true => twin_name(name, n as u32),
+                    false => numbered(name, n),
+                };
+                let (at, ()) = first_free_of(to, called, |at| copy_tree(from, at, stop))?;
                 Ok(Done::at(at))
             }
             Self::Move { from, to } => {
                 into_another(from, to)?;
+                let places = from.parent().zip(to.parent());
+                if places.is_some_and(|(a, b)| same_folder(a, b)) {
+                    return Err(THERE_ALREADY.into());
+                }
                 let moved = first_free(to, |at| match rename(from, at) {
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(TAKEN.into()),
                     Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => Err(TAKEN.into()),
@@ -311,11 +320,19 @@ fn into_another(from: &Path, to: &Path) -> Result<(), String> {
 /// Do it with that name, or with the next one that's free. `Err(TAKEN)` asks for the next.
 fn first_free<T>(
     to: &Path,
+    work: impl FnMut(&Path) -> Result<T, String>,
+) -> Result<(PathBuf, T), String> {
+    first_free_of(to, numbered, work)
+}
+
+fn first_free_of<T>(
+    to: &Path,
+    called: impl Fn(&str, usize) -> String,
     mut work: impl FnMut(&Path) -> Result<T, String>,
 ) -> Result<(PathBuf, T), String> {
     let name = crate::fs_tree::display_name(to);
     for n in 1..10_000 {
-        let at = to.with_file_name(numbered(&name, n));
+        let at = to.with_file_name(called(&name, n));
         if std::fs::symlink_metadata(&at).is_ok() {
             continue;
         }
@@ -568,7 +585,9 @@ mod tests {
             for e in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap()) {
                 let path = e.path();
                 let name = path.strip_prefix(root).unwrap().display().to_string();
-                let (kind, about) = (e.file_type().unwrap(), e.metadata().unwrap());
+                // Not the entry's own: Windows brings a folder's date there up to date some time later.
+                let about = std::fs::symlink_metadata(&path).unwrap();
+                let kind = about.file_type();
                 let date = about.modified().unwrap();
                 if kind.is_dir() {
                     all.push(format!("{name}/ {date:?}"));

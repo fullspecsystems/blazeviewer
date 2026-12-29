@@ -4198,6 +4198,8 @@ final class CoreModel {
             applyCursor(kind.toString())
         case .WriteClipboard:
             writeClipboard()
+        case .PasteFiles(let moving):
+            browse.paste(FileClipboard.read(from: .general), moving: moving)
         case .ShowInPhotos(let photo):
             let id = photo.toString()
             Task { [weak self] in
@@ -5831,6 +5833,11 @@ final class CoreModel {
         // "Copied text + 1 QR code") wins over the generic fallback. Read it BEFORE taking
         // the payload — `take_clipboard_text` consumes both. "" = none (e.g. Copy File Path).
         let coreToast = core.clipboard_text_toast().toString()
+        let files = core.take_clipboard_files().map { $0.as_str().toString() }
+        if !files.isEmpty {
+            if FileClipboard.write(files, to: pb) { toast(coreToast) } else { core.copy_failed() }
+            return
+        }
         let text = core.take_clipboard_text().toString()
         if !text.isEmpty {
             pb.clearContents()

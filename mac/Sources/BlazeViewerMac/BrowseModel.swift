@@ -61,6 +61,20 @@ struct BrowseAt: Equatable {
     let version: UInt64
 }
 
+/// The files that are viewed together, for a section of their own at the top of the sidebar (task #361).
+struct BrowseViewing: Equatable {
+    /// "6 Files".
+    var name: String
+    /// Browse is in it.
+    var here: Bool
+    /// From how many folders they are. With one, a column for that says nothing.
+    var folders: Int
+    /// "6 files from 2 folders", for the line at the bottom.
+    var says: String
+    /// The folder that Back and the x lead to, or "" when nobody came from one.
+    var from: String
+}
+
 /// What the core said last. The rows themselves stay there.
 struct BrowseState: Equatable {
     var visible = false
@@ -117,6 +131,8 @@ final class BrowseModel {
     private(set) var types: [BrowseType] = []
     /// The folders pinned in Blaze.
     private(set) var pins: [String] = []
+    /// `nil`: the viewer has a folder open, or an archive, or an album.
+    private(set) var viewing: BrowseViewing?
     /// What the Mac adds to the sidebar. `nil` in a test: nobody's own folders belong in there.
     let places: BrowsePlaces?
     /// Goes up when somebody asks for the filter with ⌘F.
@@ -194,6 +210,12 @@ final class BrowseModel {
         if types != self.types { self.types = types }
         let pins = (0..<Int(core.browse_pin_count())).map { core.browse_pin_at(UInt($0)).toString() }
         if pins != self.pins { self.pins = pins }
+        let w = core.browse_viewing()
+        let together = w.name.toString().isEmpty || !new.visible
+            ? nil
+            : BrowseViewing(
+                name: w.name.toString(), here: w.here, folders: Int(w.folders), says: w.says.toString(), from: w.from.toString())
+        if together != viewing { viewing = together }
         if let at = nameNow() { naming = path(at) }
         if waitsForAName { beginWanted() }
     }
@@ -450,6 +472,13 @@ final class BrowseModel {
     /// The list or the grid, whichever is showing the rows.
     @ObservationIgnored var follower: ((Follow) -> Void)?
 
+    // MARK: Files viewed together (task #361)
+
+    /// A click on its row: list just those.
+    func showViewing() { self.do { core.browse_all_open() } }
+    /// The x of its row: back to the folder somebody was in before, for Browse and the viewer.
+    func closeViewing() { self.do { core.browse_close_viewing() } }
+
     // MARK: Files put into a folder (task #360)
 
     /// How somebody wants it: as usual, which moves on the same drive and copies from another, or with a key held.
@@ -472,6 +501,13 @@ final class BrowseModel {
     @discardableResult func put(_ files: [String], into folder: String, _ how: Put = .usual) -> Bool {
         var begun = false
         self.do { begun = core.browse_put(list(files), folder, how.rawValue) }
+        return begun
+    }
+
+    /// The clipboard's files into the listed folder. Whether that has begun. What can't be done is said in a message.
+    @discardableResult func paste(_ files: [String], moving: Bool) -> Bool {
+        var begun = false
+        self.do { begun = core.browse_paste(list(files), moving) }
         return begun
     }
 

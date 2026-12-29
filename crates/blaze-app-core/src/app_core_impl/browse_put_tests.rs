@@ -1,5 +1,5 @@
 use super::super::browse::folder_tests::{tree, viewing};
-use super::super::browse::tests::{rows, settle};
+use super::super::browse::tests::{at, rows, settle, shown};
 use super::*;
 
 const FILES: [&str; 7] = [
@@ -103,6 +103,39 @@ fn files_are_put_into_a_folder_and_taken_back() {
     assert!(root.join("other/a.jpg").is_file());
 }
 
+/// The photo on screen is filed, and the next one, and both come back by Undo: the selected row is the photo's all the time (Fabio,
+/// 2026-12-29: it stayed behind, because the row of a photo that's back isn't there yet when that is on screen).
+#[test]
+fn the_selected_row_comes_back_with_the_photo() {
+    let (_dir, root, mut core) = start();
+    let together = |core: &mut AppCore, name: &str| {
+        shown(core);
+        settle(core);
+        let photo = core.source.name(core.displayed_item.unwrap()).to_string();
+        let row = core
+            .browse_view()
+            .focus
+            .map(|r| core.browse_row(r).unwrap().name);
+        assert_eq!((&*photo, row.as_deref()), (name, Some(name)));
+    };
+    core.browse_click(at(&core, "a.jpg", 0));
+    together(&mut core, "a.jpg");
+    for (file, next) in [("a.jpg", "b.jpg"), ("b.jpg", "c.jpg")] {
+        assert!(core.browse_put(
+            vec![root.join("trip").join(file)],
+            &root.join("trip/in"),
+            Put::Usual
+        ));
+        done(&mut core);
+        together(&mut core, next);
+    }
+    for back in ["b.jpg", "a.jpg"] {
+        core.undo();
+        done(&mut core);
+        together(&mut core, back);
+    }
+}
+
 /// Dropped from another program into the listed folder: it's there at once.
 #[test]
 fn files_from_outside_are_listed() {
@@ -110,6 +143,30 @@ fn files_from_outside_are_listed() {
     assert!(core.browse_put(vec![root.join("z.jpg")], &root.join("trip"), Put::Usual));
     done(&mut core);
     assert_eq!(rows(&core), ["in", "a.jpg", "b.jpg", "c.jpg", "z.jpg"]);
+}
+
+/// One folder that can be reached in two ways, such as /tmp and /private/tmp: what's in there stays as it is, with its name.
+#[test]
+#[cfg(unix)]
+fn a_folder_by_another_way_is_the_same_folder() {
+    let (_dir, root, mut core) = start();
+    std::os::unix::fs::symlink(root.join("trip"), root.join("way")).unwrap();
+    for path in ["trip/a.jpg", "trip/in/"] {
+        core.browse_put(vec![root.join(path)], &root.join("way"), Put::Usual);
+        done(&mut core);
+        assert!(
+            said(&core).ends_with("It's in that folder already."),
+            "{}",
+            said(&core)
+        );
+        assert!(core.undo_stack.is_empty());
+    }
+    let mut names: Vec<_> = std::fs::read_dir(root.join("trip"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a.jpg", "b.jpg", "c.jpg", "in"]);
 }
 
 /// A folder that's gone isn't made again for it, the files stay, and somebody hears why.

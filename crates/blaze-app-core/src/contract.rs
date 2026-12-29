@@ -360,6 +360,13 @@ pub enum ClipboardPayload {
     /// when the core knows better (e.g. "Copied text + 1 QR code"); `None` keeps the
     /// shell's path-based heuristic.
     Text { text: String, toast: Option<String> },
+    /// Files and folders to paste somewhere, here or in Finder and Explorer (task #360). A folder has a slash at its end. `cut`: Paste moves them (Explorer's
+    /// Preferred DropEffect). The host says `toast` once they're on the clipboard.
+    Files {
+        files: Vec<PathBuf>,
+        cut: bool,
+        toast: String,
+    },
 }
 
 /// What the user did in a chrome dialog — the shell-neutral result the host hands the core
@@ -643,6 +650,9 @@ pub enum CoreEffect {
     /// Copy File Path command — never the view path). The shell does the platform write
     /// and surfaces the success/failure toast.
     WriteClipboard(ClipboardPayload),
+    /// Bring the clipboard's files to `AppCore::browse_paste`, with a slash at the end of a folder. `moving` is Option-Command-V. Files that
+    /// were cut are moved, too.
+    PasteFiles { moving: bool },
     /// Speak this text aloud (task #159, the "Speak descriptions" setting): what the Describe
     /// tab shows for the parked photo, already cleaned for a voice (`describe::speakable`).
     /// It replaces anything still being spoken. Shells use the OS's own on-device voice

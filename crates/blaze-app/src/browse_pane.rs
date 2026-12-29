@@ -102,6 +102,12 @@ pub enum Event {
     NameTreeFolder(PathBuf),
     /// A new folder in the one listed; its name is typed at once, when the core says so.
     NewFolder,
+    /// Files dropped into a folder (task #360): moved on the same drive, copied from another, unless a key said which.
+    Put {
+        files: Vec<PathBuf>,
+        folder: PathBuf,
+        how: blaze_app_core::app_core_impl::browse_put::Put,
+    },
     /// Esc in the filter (the owner: "should clear the filter, otherwise just quit"): the core clears it if there's
     /// one, and otherwise quits. The field isn't told the filter is empty first, or the core would quit at once.
     Escape,
@@ -242,6 +248,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::RenameFolder { path, name } => _ = core.rename_folder(&path, &name),
         Event::NamePicked => core.browse_name_picked(),
         Event::Escape => core.browse_escape(),
+        Event::Put { files, folder, how } => _ = core.browse_put(files, &folder, how),
         Event::NameTreeFolder(_) => {}
         Event::NewFolder => {
             if let Err(why) = core.browse_new_folder() {

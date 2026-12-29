@@ -248,6 +248,21 @@ impl Tree {
     }
 }
 
+/// The folder under a point of the tree, and its item, for a drop: a folder, a pin, a user folder or a drive.
+pub(super) fn hit_at(h: HWND, x: i32, y: i32) -> Option<(PathBuf, isize)> {
+    let mut info = TVHITTESTINFO {
+        pt: POINT { x, y },
+        ..Default::default()
+    };
+    let item = send(h, TVM_HITTEST, 0, &mut info as *mut _ as isize);
+    if item == 0 {
+        return None;
+    }
+    let index = Tree::node_at(h, item)?;
+    let node = SHARED.with(|s| s.borrow().tree_nodes.get(index).cloned())?;
+    node.path().map(|p| (p.to_path_buf(), item))
+}
+
 /// The node under a point of the tree, and whether it was its arrow.
 fn hit(h: HWND, x: i32, y: i32) -> Option<(Node, bool)> {
     let mut info = TVHITTESTINFO {
@@ -346,7 +361,7 @@ pub(super) unsafe extern "system" fn tree_proc(
             if let Some((node, false)) = hit(h, x, y) {
                 if let Some(path) = node.path() {
                     let pinned = SHARED.with(|s| s.borrow().pins.iter().any(|p| p == path));
-                    super::folder_menu(h, x, y, path, pinned, None);
+                    super::folder_menu(h, x, y, path, pinned, None, true);
                 }
             }
             return LRESULT(0);

@@ -273,7 +273,7 @@ impl AppCore {
         }
     }
 
-    fn go_in_browse(&mut self, stop: Stop) {
+    pub(super) fn go_in_browse(&mut self, stop: Stop) {
         self.browse.go(stop);
         self.browse.strayed = self.browse.place != self.place_of_viewer();
         self.follow_in_browse();
@@ -439,6 +439,10 @@ impl AppCore {
     fn viewer_moves_browse(&mut self) {
         let viewing = self.viewing();
         let another = std::mem::replace(&mut self.browse.viewing, viewing) != self.browse.viewing;
+        // Files from the folder that was open have the same root as that.
+        if self.browse_goes_to_viewed() {
+            return;
+        }
         let folder = match &self.browse.place {
             Place::Folder(folder) => Some(folder.as_path()),
             Place::Deck => None,
@@ -601,7 +605,13 @@ impl AppCore {
         self.browse.arriving &= self.scanning;
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
-        new |= self.browse.poll();
+        if self.browse.poll() {
+            new = true;
+            // The photo on screen may have come back a moment ago, before its row did.
+            if self.browse.waits_at.is_some() {
+                self.go_along();
+            }
+        }
         if self.browse.rows_match() {
             if self.browse.opens_soon {
                 self.browse_open_found();
@@ -712,6 +722,9 @@ impl AppCore {
         let packed = || self.source.container().map(name);
         let disc = || self.scan_root.as_deref().map(name);
         let album = || self.album_title().or(Some("Photos Library".into()));
+        if let Some(viewing) = self.browse_viewing() {
+            return viewing.name;
+        }
         let title = match self.source.remote() {
             true => album(),
             false => inside.or_else(packed).or_else(disc),
@@ -763,8 +776,8 @@ impl AppCore {
     fn checked_in(&self, folder: &Path, listing: &Listing, entry: usize) -> bool {
         let folder = self.folder_of(folder, listing, entry);
         let path = listing.item(entry).and_then(|i| listing.files.path(i));
-        match path.and_then(Path::to_str) {
-            Some(id) => self.selection.knows(folder, id),
+        match path.and_then(super::compare::plain_path_id) {
+            Some(id) => self.selection.knows(folder, &id),
             None => self.selection.knows(folder, &listing.id(entry)),
         }
     }
