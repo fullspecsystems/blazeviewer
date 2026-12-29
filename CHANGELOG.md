@@ -23,6 +23,12 @@ with any pre-release suffix carried only by the tag.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
   also from and to Finder or Explorer. Undo takes each step back. Nothing is replaced: a file whose name is taken gets a number.
 - On the Mac, drag the icon in the title bar onto a folder in Browse to move the file you're viewing.
+- On the Mac, rename many files at once. Select them in Browse and choose Rename: replace text, add text, number them, or build the names
+  from what's in the files, such as Artist / Album / 01 Title for music, or Year / Month / Date for photos. A list shows every new name
+  before anything changes, a slash makes folders, and one Undo brings all the old names back. For one file it's Advanced Rename.
+- Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
+- A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
+- Browse opens again with the first folder you open if you left it open.
 
 ### Changed
 

@@ -6,6 +6,20 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Renaming many files at once (the Mac so far, Windows and Linux to follow)**
+
+- **Opening it:** in Browse select several files and choose Rename 12 Files… (right-click, F2, or Shift-Return on the Mac). For one file it's Advanced
+  Rename… in the right-click menu. Plain Rename for one file is still the field in the list.
+- **Four ways:** Replace Text (a `*` is any text, and a box makes it a regular expression), Add Text, Number, and From Metadata with presets.
+- **Fields and Pattern** are two views of the same thing. A field is a capsule with a menu: what to do when a file doesn't have it, and the number of digits.
+  A dashed capsule may be left out. Add Field… and a typed `%` list all fields, with what the first file has as an example.
+- **The list** shows every new name first, with a word where there's something to know: Numbered, Skipped, Shortened, No title, In the cloud, Can't be read.
+- **Afterwards** one Undo takes all of it back, new folders included if they're empty. If one file can't be renamed, Blaze asks: Skip This File, Try Again, Stop
+  Renaming. After a crash in the middle the next start asks once whether to put the old names back or to finish.
+- **Privacy, for the page about that:** while it's renaming, and only then, a list with the old and new names is on the disk, so that a crash can be put right. It's
+  deleted when the renaming is done.
+- The reference of the pattern language is Dom's (`rename-patterns`). Only selected files are renamed. Subfolders come later.
+
 **Unreleased · Rowan, Fabio, Ember · Browse, a file browser beside the picture (all platforms)**
 
 This is the big one of 0.12.0. It needs a guide of its own, new pictures, and a look at every guide that mentions the Folders panel, Open

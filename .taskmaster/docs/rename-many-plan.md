@@ -148,6 +148,15 @@ metadata that could be privacy compromising"):
 
 ## Handoff
 
+- 2026-12-29, night · Rowan · `rename-many`: all of it on the Mac. **Core:** `rename_batch.rs` does it (units that belong together, all or nothing; a circle through
+  names of its own), `rename_list.rs` is the list for a crash (locked while at work, with the disk's number of each file, because two that changed places can't be
+  told apart by their names), `rename_desk.rs` plans on a thread while somebody types, `rename_work.rs` is the thread that renames, `rename_words.rs` has
+  all texts, `app_core_impl/rename_many.rs` ties it into the app (one batch, one Undo, quitting waits). **Mac:** `RenameSheet.swift`, `RenameModel.swift`,
+  `PatternEditor.swift` (a text view with capsules, TextKit 1). **For Windows and Linux:** set `rename_many.has_dialog`, open the dialog for
+  `ShowDialog(RenameMany)`, draw `rename_view()`, `rename_row(n, marked)`, `rename_fields(text)` and `rename_presets()`, answer with `rename_ask`, `rename_go`
+  and `rename_cancel`, and show `ShowRenameQuestion` and `ShowRenameInterrupted`. `blaze_pattern::{pieces, join}` turn a pattern into capsules and back.
+  **Owed:** Fabio tries to break it on other disks (`fabio/rename-break`); by hand in the test Mac; many folders at once are followed one by one in the viewer.
+
 - 2026-12-29, night · Rowan · `rename-many`: `rename_fields.rs` reads songs' tags, photos and films (`blaze_tags::shot`: the date by the clock of the
   place, else the index in UTC) on four workers. A film has no width and height yet. The owner asked for "a hell of a test suite": every script and
   direction, invisible and hostile signs, tags that look like patterns, paths or commands, patterns that would run forever, one song in fourteen formats
