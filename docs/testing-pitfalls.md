@@ -125,6 +125,18 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A menu item's title is right in the list and wrong on screen, or the other way round:** AppKit renames some items, like Enter and
   Exit Full Screen, when the menu validates its items, and a menu with `autoenablesItems` off never does. The accessibility title is
   what VoiceOver reads, and Help's search shows what a person finds. Look at all three. (Hit 2026-12-28.)
+- **A command is done many times for one key press, though the core does nothing with a repeated press:** a ⌘ chord that's in the
+  menu bar and not in the keymap gets its command from AppKit, and AppKit does a menu item for every repeat it's given. To see what
+  the app gets, log `keyCode` and `isARepeat` in a local monitor that's installed before the app's own. A key held in a test Mac is
+  a real held key: one press sent with `prlctl send-key-event --event press` makes the Mac in the VM repeat it by itself, with
+  `isARepeat` true. (Hit 2026-12-29: a held ⌘⌫ moved eleven photos to the Trash in 2.5 seconds.)
+- **A test menu says it has done a shortcut's command and has done nothing:** `performKeyEquivalent` sends the item's action through
+  the application, and a test that runs alone has none until something asks for `NSApplication.shared`. With the whole suite it
+  passes, because an earlier test made one. (Hit 2026-12-29.)
+- **A test menu doesn't know ⌘⌫ from a key event made with `NSEvent.keyEvent`,** whatever characters it's given: AppKit matches the
+  key above Return by what the keyboard event itself says. Make the event as the keyboard does, `CGEvent(keyboardEventSource:
+  virtualKey:keyDown:)` with its flags and `.keyboardEventAutorepeat`, and wrap it with `NSEvent(cgEvent:)`. Letters match either
+  way, but a key code means another letter on another keyboard layout. (Hit 2026-12-29.)
 - **The window comes back from the Mac's full screen at a size nobody set, in one test and not in the next:** it depends on how the
   app was started. After a start without a file, SwiftUI shows the window at its own size and Blaze moves it afterwards. AppKit keeps
   where a window first appeared, or where a person last put it, and goes back to that when the screens change, which going into full
