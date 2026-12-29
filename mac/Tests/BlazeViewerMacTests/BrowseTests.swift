@@ -658,6 +658,65 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(try drawn(head("Rome"), width: 420).height, line, accuracy: 1, "a short name")
     }
 
+    /// The folder the viewer is in has the eye in the sidebar's tree, at the row the core names, and nowhere else. Among
+    /// files viewed together it's at their row instead. The button's name is the same folder's.
+    func testTheEyeInTheTreeGoesWithTheViewer() throws {
+        open("Rome")
+        browse.click(0)
+        wait("Rome's photo is in the viewer") { inViewer() == ["Fountain.jpg"] }
+        open("Iceland")
+        wait("Browse is somewhere else") { browse.viewerName == "Rome" }
+        XCTAssertEqual(browse.eyeInTree, root.appending(path: "Rome").path)
+
+        let side = BrowseSidebar.Coordinator(browse)
+        let scroll = side.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            side.show(browse.state)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        /// What the rows with an eye are.
+        func eyes() -> [String] {
+            side.rows.indices.compactMap { i -> String? in
+                guard eye(in: table.view(atColumn: 0, row: i, makeIfNecessary: true)) != nil else { return nil }
+                return switch side.rows[i] {
+                case .folder(let n): "tree: " + browse.treeRow(n).name
+                case .place(let place, _): "place: " + place.name
+                case .viewing(let viewing): "viewing: " + viewing.name
+                case .head, .pins: "a heading"
+                }
+            }
+        }
+        show()
+        XCTAssertEqual(eyes(), ["tree: Rome"], "in the tree, and not at the favorite of the same name")
+
+        // The viewer goes to another folder, and the eye with it.
+        browse.click(1)
+        wait("Iceland's photo is in the viewer") { browse.eyeInTree == root.appending(path: "Iceland").path }
+        show()
+        XCTAssertEqual(eyes(), ["tree: Iceland"])
+        XCTAssertEqual(browse.viewerName, "", "Browse is there: no button")
+
+        // Files viewed together: the eye is at their row.
+        let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+        browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
+        browse.viewPicked()
+        wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
+        show()
+        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
+        // Under the pointer the x is there instead, in the same place.
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
+        cell.pointed = true
+        XCTAssertEqual(eyes(), [])
+        XCTAssertFalse(cell.close.isHidden)
+        cell.pointed = false
+        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
+    }
+
     /// A new folder, and another name for it and for a file. In a folder of the test's own.
     func testRenameAndNewFolder() throws {
         open("Rome")
