@@ -232,6 +232,57 @@ impl AppCore {
         }
     }
 
+    // ── Delete ──
+
+    /// The selected files go to the Trash. With more than one it asks first and says how many (the owner, 2026-12-29). Folders
+    /// stay where they are.
+    pub fn browse_trash_picked(&mut self) {
+        // Right after a letter was typed, nobody has seen yet what's selected now.
+        if self.dialog_open || self.quitting() || !self.browse.rows_match() {
+            return;
+        }
+        let files = self.picked_files();
+        match files.len() {
+            0 if self.browse_view().selected == 0 => self.show_toast("Nothing is selected"),
+            0 => self.show_toast("Only files can be moved or deleted"),
+            1 => self.trash_files(files),
+            n => {
+                let photos = files.iter().all(|f| crate::batch::is_picture(f));
+                let name = crate::batch::count(n, photos);
+                self.forget_delete_question();
+                self.browse.to_trash = Some(files);
+                self.dialog_open = true;
+                self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+                    name,
+                    many: true,
+                    to_trash: true,
+                });
+            }
+        }
+    }
+
+    /// The answer to that. Returns false when the question was another one.
+    pub(super) fn answer_browse_trash(&mut self, yes: bool) -> bool {
+        let Some(files) = self.browse.to_trash.take() else {
+            return false;
+        };
+        if yes {
+            self.trash_files(files);
+        }
+        true
+    }
+
+    fn picked_files(&self) -> Vec<PathBuf> {
+        let Some((rows, listing)) = self.browse_rows().and_then(|r| Some((r, r.listing()?))) else {
+            return Vec::new();
+        };
+        let files = rows.entries.iter().filter(|&&e| self.is_picked(e));
+        let files = files.filter(|&&e| listing.folder(e).is_none());
+        files
+            .filter_map(|&e| listing.path(e).map(Path::to_path_buf))
+            .collect()
+    }
+
     // ── View ──
 
     fn browse_opens(&self) -> Opens {

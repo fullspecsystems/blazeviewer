@@ -4101,13 +4101,19 @@ impl App {
     /// Open the themed (dark-aware egui) "Delete Permanently" confirmation for `name`.
     /// The actual deletion happens when the dialog answers Yes (see `dialog_event`),
     /// acting on `pending_confirm_delete`.
-    fn open_confirm_delete(&mut self, name: &str, many: bool) {
+    /// `to_trash`: several files go to the Recycle Bin, from where Undo brings them back.
+    fn open_confirm_delete(&mut self, name: &str, many: bool, to_trash: bool) {
+        let bin = blaze_app_core::batch::TRASH;
         let msg = match many {
+            _ if to_trash => format!("Move {name} to the {bin}?"),
             true => format!("Permanently delete {name}?"),
             false => format!("Permanently delete \u{2018}{name}\u{2019}?"),
         };
         self.pending_dialog = Some(DialogRequest::Simple {
-            kind: dialog::DialogKind::Confirm,
+            kind: match to_trash {
+                true => dialog::DialogKind::ConfirmTrash,
+                false => dialog::DialogKind::Confirm,
+            },
             message: msg,
             password_error: String::new(),
             archive_optout: false,
@@ -4293,7 +4299,9 @@ impl App {
                 // every edit was already applied + persisted live via `live_edit` above.
                 Some(dialog::DialogKind::Settings) => DialogOutcome::SettingsCancelled,
                 Some(dialog::DialogKind::Loading) => DialogOutcome::LoadingCancelled,
-                Some(dialog::DialogKind::Confirm) => DialogOutcome::ConfirmAnswered(confirmed),
+                Some(dialog::DialogKind::Confirm | dialog::DialogKind::ConfirmTrash) => {
+                    DialogOutcome::ConfirmAnswered(confirmed)
+                }
                 Some(dialog::DialogKind::QuitPrompt) => DialogOutcome::QuitAnswered {
                     quit: confirmed,
                     remember: self.dialog.as_ref().is_some_and(|d| d.remember),
@@ -4661,8 +4669,12 @@ impl App {
                     // Render the permanent-delete confirmation (#131 A.3). The core has already
                     // armed `pending_confirm_delete`; this just opens the themed "Permanently
                     // delete '{name}'?" dialog whose Yes routes back as `ConfirmAnswered(true)`.
-                    contract::CoreEffect::ShowDeleteConfirm { name, many } => {
-                        self.open_confirm_delete(&name, many);
+                    contract::CoreEffect::ShowDeleteConfirm {
+                        name,
+                        many,
+                        to_trash,
+                    } => {
+                        self.open_confirm_delete(&name, many, to_trash);
                     }
                     contract::CoreEffect::ShowQuitPrompt { message } => {
                         self.pending_dialog = Some(DialogRequest::Simple {
@@ -6823,7 +6835,9 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
     match kind {
         dialog::DialogKind::About => contract::DialogKind::About,
         dialog::DialogKind::Settings => contract::DialogKind::Settings,
-        dialog::DialogKind::Confirm => contract::DialogKind::Confirm,
+        dialog::DialogKind::Confirm | dialog::DialogKind::ConfirmTrash => {
+            contract::DialogKind::Confirm
+        }
         dialog::DialogKind::Message => contract::DialogKind::Message,
         dialog::DialogKind::Password => contract::DialogKind::Password,
         dialog::DialogKind::AskImage => contract::DialogKind::AskImage,

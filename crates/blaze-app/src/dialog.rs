@@ -36,6 +36,8 @@ pub enum DialogKind {
     /// carried on the [`DialogWindow`]; the answer surfaces via
     /// [`DialogWindow::take_confirm_result`].
     Confirm,
+    /// The same for several files on their way to the Recycle Bin, where Undo reaches them.
+    ConfirmTrash,
     /// A one-button informational / error notice (e.g. an archive-open failure):
     /// a warning icon + the body text + a single OK button. The body is carried on
     /// the [`DialogWindow`]; OK / Esc close it (OK surfaces as
@@ -618,7 +620,9 @@ fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
             true,
             format!("{} Settings", blaze_app_core::APP_NAME),
         ),
-        DialogKind::Confirm => (450.0, 172.0, false, "Confirm Delete".to_string()),
+        DialogKind::Confirm | DialogKind::ConfirmTrash => {
+            (450.0, 172.0, false, "Confirm Delete".to_string())
+        }
         DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
         DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
         DialogKind::LoseSelection => (450.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
@@ -662,7 +666,7 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
             );
         }
         _ => {
-            confirm_dialog(ctx, &sample("Permanently delete \"photo.jpg\"?"));
+            confirm_dialog(ctx, &sample("Permanently delete \"photo.jpg\"?"), false);
         }
     }
 }
@@ -1227,7 +1231,10 @@ impl DialogWindow {
                     });
             }
             DialogKind::Confirm => {
-                confirm_click = confirm_dialog(ctx, &msg);
+                confirm_click = confirm_dialog(ctx, &msg, false);
+            }
+            DialogKind::ConfirmTrash => {
+                confirm_click = confirm_dialog(ctx, &msg, true);
             }
             DialogKind::Message => {
                 confirm_click = message_dialog(ctx, &msg, archive_optout, store_url);
@@ -1692,7 +1699,7 @@ fn button_bar(ctx: &egui::Context, id: &'static str, add: impl FnOnce(&mut egui:
 /// Delete, `Some(false)` on Cancel, else `None`. (Esc / the window close button also
 /// cancel it, from the event router.) The shared `DIALOG_PAD` margin balances the
 /// spacing around the text and around the buttons (equal to the divider + edges).
-fn confirm_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
+fn confirm_dialog(ctx: &egui::Context, message: &str, undoable: bool) -> Option<bool> {
     let mut result = None;
     let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
     // Right-to-left: Cancel added first (rightmost), Delete to its left — so the
@@ -1701,7 +1708,10 @@ fn confirm_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
         if pbui::secondary_button(ui, "Cancel").clicked() {
             result = Some(false);
         }
-        let resp = pbui::danger_button(ui, &p, "Delete");
+        let resp = match undoable {
+            true => pbui::primary_button(ui, &p, "Delete"),
+            false => pbui::danger_button(ui, &p, "Delete"),
+        };
         if resp.clicked() {
             result = Some(true);
         }
@@ -1724,8 +1734,11 @@ fn confirm_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
                     ui.add(egui::Label::new(egui::RichText::new(message).size(16.0)).wrap());
                     ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new("This operation cannot be undone.")
-                            .color(p.text_secondary),
+                        egui::RichText::new(match undoable {
+                            true => "Undo brings them back.",
+                            false => "This operation cannot be undone.",
+                        })
+                        .color(p.text_secondary),
                     );
                 },
             );

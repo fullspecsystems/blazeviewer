@@ -27,4 +27,16 @@ final class DeleteCommandsTests: XCTestCase {
             file.map(\.title), ["Move to Trash", "Delete Immediately…", "Move Selected to Trash"])
         XCTAssertEqual(file.map(\.enabled), [true, true, true])
     }
+
+    /// With the keys in Browse it's about the rows there, also with an archive or a photo library in the viewer.
+    func testInBrowseItIsAboutTheRows() {
+        for library in [[], ["Delete Photo", "", "Delete 2 Photos"]] {
+            let commands = MenuBar.deleteCommands(
+                library: library, file: false, selectedFiles: true, selected: 2, browsing: 3)
+            XCTAssertEqual(commands.map(\.title), ["Move to Trash", "Delete Immediately…", "Move Selected to Trash"])
+            XCTAssertEqual(commands.map(\.enabled), [true, false, false])
+        }
+        let none = MenuBar.deleteCommands(library: [], file: true, selectedFiles: true, selected: 2, browsing: 0)
+        XCTAssertEqual(none.map(\.enabled), [false, false, false])
+    }
 }

@@ -388,6 +388,168 @@ fn a_box_selects_what_is_in_it() {
     assert!(selected(&core).is_empty());
 }
 
+/// The question on screen: whether it's about the Trash, and what it names.
+fn asked(core: &mut AppCore) -> Option<(bool, String)> {
+    let effects = std::mem::take(&mut core.effects);
+    effects.into_iter().find_map(|e| match e {
+        CoreEffect::ShowDeleteConfirm { name, to_trash, .. } => Some((to_trash, name)),
+        _ => None,
+    })
+}
+
+fn answer(core: &mut AppCore, with: contract::DialogResult) {
+    core.dialog_open = false;
+    core.handle(contract::CoreEvent::DialogResolved(with));
+    done(core);
+}
+
+fn done(core: &mut AppCore) {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while core.batch_running() {
+        core.poll_quick_sort();
+        assert!(std::time::Instant::now() < end, "a batch never ended");
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    settle(core);
+}
+
+fn there(root: &Path, folder: &str) -> Vec<String> {
+    let files = std::fs::read_dir(root.join(folder)).unwrap();
+    let files = files.map(|e| e.unwrap()).filter(|e| e.path().is_file());
+    let mut names: Vec<_> = files
+        .map(|e| e.file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Delete in Browse is about the selected files, in whatever folder that is. The owner, 2026-12-29: "if multiple are checked, we
+/// should probably show a confirm prompt showing the count". One goes at once, as in the viewer.
+#[test]
+fn delete_is_about_the_selected_files() {
+    use contract::DialogResult::{ConfirmAnswered, Dismissed};
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "other", 0);
+    core.persist_prefs = false;
+    core.native_toast = true;
+    let said = |core: &AppCore| {
+        core.toast_native
+            .as_ref()
+            .map_or(String::new(), |t| t.message.clone())
+    };
+    core.browse_take_keys(true);
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    core.effects.clear();
+    let (item, deck) = (core.displayed_item, core.source.clone());
+    // One, by its row alone: nothing is shown before it goes.
+    core.browse_focus(at(&core, "c.jpg"));
+    core.handle(contract::CoreEvent::MenuAction(Action::Delete));
+    assert_eq!(asked(&mut core), None);
+    done(&mut core);
+    assert_eq!(
+        there(&root, "trip"),
+        ["a.jpg", "b.jpg", "d.jpg", "lake.jpg"]
+    );
+    assert_eq!(selected(&core), ["d.jpg"], "on to the next one");
+    // Several: how many, and nothing happens without a Yes.
+    toggle(&mut core, "a.jpg");
+    toggle(&mut core, "in");
+    for no in [
+        ConfirmAnswered(false),
+        Dismissed(Some(contract::DialogKind::Confirm)),
+    ] {
+        core.handle(contract::CoreEvent::MenuAction(Action::Delete));
+        assert_eq!(asked(&mut core), Some((true, "2 photos".into())));
+        assert_eq!(
+            there(&root, "trip").len(),
+            4,
+            "nothing goes before the answer"
+        );
+        answer(&mut core, no);
+        assert_eq!(there(&root, "trip").len(), 4);
+        assert_eq!(selected(&core), ["in", "a.jpg", "d.jpg"]);
+        // A Yes to something else is never about these.
+        core.handle(contract::CoreEvent::DialogResolved(ConfirmAnswered(true)));
+        done(&mut core);
+        assert_eq!(there(&root, "trip").len(), 4);
+    }
+    core.browse_trash_picked();
+    asked(&mut core);
+    answer(&mut core, ConfirmAnswered(true));
+    assert_eq!(there(&root, "trip"), ["b.jpg", "lake.jpg"]);
+    assert!(root.join("trip/in/x.jpg").is_file(), "folders stay");
+    assert_eq!(
+        said(&core),
+        format!("2 photos moved to the {}", crate::batch::TRASH)
+    );
+    // The viewer had nothing to do with any of that.
+    assert_eq!(core.displayed_item, item);
+    assert!(Arc::ptr_eq(&core.source, &deck));
+    if cfg!(target_os = "macos") {
+        core.handle(contract::CoreEvent::MenuAction(Action::Undo));
+        done(&mut core);
+        core.browse_refresh();
+        settle(&mut core);
+        assert_eq!(
+            there(&root, "trip"),
+            ["a.jpg", "b.jpg", "d.jpg", "lake.jpg"]
+        );
+        assert_eq!(
+            rows(&core),
+            ["in", "out", "a.jpg", "b.jpg", "d.jpg", "lake.jpg"]
+        );
+    }
+}
+
+/// What can't be deleted from here, and when nobody can know what they'd delete.
+#[test]
+fn delete_does_nothing_where_it_shouldnt() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.native_toast = true;
+    let said = |core: &AppCore| {
+        core.toast_native
+            .as_ref()
+            .map_or(String::new(), |t| t.message.clone())
+    };
+    core.browse_take_keys(true);
+    core.browse_focus(at(&core, "in"));
+    core.browse_trash_picked();
+    assert_eq!(said(&core), "Only files can be moved or deleted");
+    core.browse_pick_none();
+    core.browse_trash_picked();
+    assert_eq!(said(&core), "Nothing is selected");
+    core.browse_focus(at(&core, "a.jpg"));
+    core.browse_set_filter("b");
+    core.browse_trash_picked(); // the new rows aren't there yet
+    core.browse_set_filter("");
+    settle(&mut core);
+    core.browse_focus(at(&core, "a.jpg"));
+    core.dialog_open = true;
+    core.browse_trash_picked();
+    done(&mut core);
+    assert_eq!(there(&root, "trip").len(), 5);
+}
+
+/// The photo on screen is among them: the viewer goes on to the next one that stays, and Browse with it.
+#[test]
+fn deleting_the_photo_on_screen_shows_the_next_one() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 1);
+    core.persist_prefs = false;
+    core.browse_click(at(&core, "b.jpg"));
+    toggle(&mut core, "c.jpg");
+    core.browse_trash_picked();
+    asked(&mut core);
+    answer(&mut core, contract::DialogResult::ConfirmAnswered(true));
+    shown(&mut core);
+    settle(&mut core);
+    assert_eq!(core.source.name(core.displayed_item.unwrap()), "d.jpg");
+    assert_eq!(rows(&core), ["in", "out", "a.jpg", "d.jpg", "lake.jpg"]);
+    assert_eq!(selected(&core), ["d.jpg"]);
+}
+
 /// Long names don't make the button any wider.
 #[test]
 fn a_long_name_is_cut_in_the_middle() {

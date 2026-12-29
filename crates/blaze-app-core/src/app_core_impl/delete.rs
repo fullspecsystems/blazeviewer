@@ -94,18 +94,29 @@ impl AppCore {
                 crate::engine::file_name_of(&movie.to_string_lossy())
             );
         }
-        self.selection.refused.clear(); // the question is about this photo now
-        self.selection.recycle_after.clear();
+        self.forget_delete_question(); // it's about this photo now
         self.pending_confirm_delete = Some(crate::app_core::PendingDelete { stamp, path, movie });
-        self.effects
-            .push(contract::CoreEffect::ShowDeleteConfirm { name, many: false });
+        self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+            name,
+            many: false,
+            to_trash: false,
+        });
+    }
+
+    /// Whatever the last question about deleting was about: a photo, the selected ones, or files in Browse. Before every such
+    /// question and after Esc, so that no Yes is ever for the files of another one.
+    pub(super) fn forget_delete_question(&mut self) {
+        self.pending_confirm_delete = None;
+        self.browse.to_trash = None;
+        self.selection.refused.clear();
+        self.selection.recycle_after.clear();
     }
 
     /// Yes or No to the permanent-delete question. Yes deletes the files the question named,
     /// wherever the photo now sits in the deck. If it has left the deck, nothing is deleted. A
     /// movie that turned up or was edited since, or no longer belongs to the photo, stays.
     pub(super) fn answer_delete_confirm(&mut self, confirmed: bool) {
-        if self.answer_batch_confirm(confirmed) {
+        if self.answer_browse_trash(confirmed) || self.answer_batch_confirm(confirmed) {
             return;
         }
         let Some(named) = self.pending_confirm_delete.take().filter(|_| confirmed) else {

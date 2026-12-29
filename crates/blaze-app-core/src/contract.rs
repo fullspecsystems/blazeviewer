@@ -601,6 +601,8 @@ pub enum CoreEffect {
         name: String,
         /// It's about several: `name` says how many ("3 photos") and isn't a file's name.
         many: bool,
+        /// Only to the Trash, from where Undo brings them back. Otherwise it's for good.
+        to_trash: bool,
     },
     /// Esc in full screen: ask "Quit Blaze Viewer?" with `message` under it, a "Remember my
     /// choice" checkbox, and the buttons Leave Full Screen and Quit, the default. Esc on the

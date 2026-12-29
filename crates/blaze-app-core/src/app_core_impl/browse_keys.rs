@@ -138,6 +138,7 @@ impl AppCore {
             Meaning::PickAll => _ = self.browse_pick_all(),
             Meaning::PickNone => self.browse_pick_none(),
             Meaning::View => _ = self.browse_view_picked(),
+            Meaning::Trash => self.browse_trash_picked(),
             Meaning::Refresh => self.browse_refresh(),
             Meaning::Larger | Meaning::Smaller => {
                 let (layout, now) = (view.layout, self.browse_size(view.layout));

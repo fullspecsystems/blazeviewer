@@ -98,13 +98,27 @@ pub(crate) fn count(n: usize, photos: bool) -> String {
 
 const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
 
+/// By its name: whether the words can say "photo".
+pub(crate) fn is_picture(path: &Path) -> bool {
+    // Not the whole path: an Amiga module says what it is at the start of its name.
+    let name = crate::fs_tree::display_name(path);
+    let ending = path.extension().and_then(|e| e.to_str());
+    ending
+        .and_then(crate::video::VideoContainer::from_extension)
+        .is_none()
+        && crate::audio::container_of(&name).is_none()
+        && blaze_source::archive_kind(path).is_none()
+        && !blaze_source::is_photo_library(path)
+        && !blaze_decode::pdf::is_pdf(&name)
+}
+
 /// For one file whose folder is away with its drive.
 pub(crate) fn couldnt_bring_back(name: &str) -> String {
     format!("Couldn't bring back {name}. {NOT_THERE}")
 }
 
 /// What this system calls it.
-pub(crate) const TRASH: &str = if cfg!(target_os = "windows") {
+pub const TRASH: &str = if cfg!(target_os = "windows") {
     "Recycle Bin"
 } else {
     "Trash"

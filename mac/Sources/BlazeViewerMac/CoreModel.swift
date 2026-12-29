@@ -2571,7 +2571,7 @@ final class CoreModel {
         case "settings":
             openSettingsAction?()
         case "confirm":
-            presentConfirmAlert(core.dialog_message().toString())
+            presentConfirmAlert(core.dialog_message().toString(), toTrash: core.dialog_confirm_to_trash())
         case "message":
             presentMessageAlert(core.dialog_message().toString())
         case "photos_denied", "photos_restricted":
@@ -2695,15 +2695,17 @@ final class CoreModel {
     /// message's first line as the bold headline and the rest as the informative text,
     /// destructive Delete + Cancel on Esc. The answer returns via
     /// `dialog_confirm_answered` and the core runs (or forgets) the armed delete.
-    private func presentConfirmAlert(_ message: String) {
+    ///
+    /// Several files on their way to the Trash are asked about, too, but Undo brings those back.
+    private func presentConfirmAlert(_ message: String, toTrash: Bool) {
         let alert = NSAlert()
         let lines = message.split(separator: "\n", maxSplits: 1)
         alert.messageText = lines.first.map(String.init) ?? message
         if lines.count > 1 {
             alert.informativeText = String(lines[1])
         }
-        alert.alertStyle = .critical
-        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.alertStyle = toTrash ? .warning : .critical
+        alert.addButton(withTitle: toTrash ? "Move to Trash" : "Delete").hasDestructiveAction = !toTrash
         alert.addButton(withTitle: "Cancel")
         presentAlert(alert) { [weak self] response in
             guard let self else { return }

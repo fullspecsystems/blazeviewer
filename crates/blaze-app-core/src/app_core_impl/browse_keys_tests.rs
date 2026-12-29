@@ -101,7 +101,8 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
     };
     let there = files();
     for &action in Action::ALL {
-        if of_command(action) == Meaning::Viewer {
+        // Delete is about the selected rows, and has tests of its own.
+        if matches!(of_command(action), Meaning::Viewer | Meaning::Trash) {
             continue;
         }
         let mut core = viewing(&root, "trip", 1);

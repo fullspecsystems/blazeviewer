@@ -271,11 +271,17 @@ final class MenuBar: NSObject {
     /// The delete commands: about files, or with the core's own titles (`library`) about the photo
     /// library that's open. There they have to be enabled, because a disabled menu item swallows its
     /// key, and ⌘⌫ would do nothing without a word.
+    ///
+    /// `browsing`: how many rows are selected in Browse while it has the keys. Then Delete is about those, whatever the viewer
+    /// shows, and the other two, which are about that, do nothing.
     nonisolated static func deleteCommands(
-        library: [String], file: Bool, selectedFiles: Bool, selected: Int
+        library: [String], file: Bool, selectedFiles: Bool, selected: Int, browsing: Int? = nil
     ) -> [DeleteCommand] {
         let ids = ["delete", "delete_permanent", "delete_selected"]
         let titles = ["Move to Trash", "Delete Immediately…", "Move Selected to Trash"]
+        if let browsing {
+            return ids.indices.map { DeleteCommand(id: ids[$0], title: titles[$0], enabled: $0 == 0 && browsing > 0) }
+        }
         let inLibrary = library.count == ids.count
         let enabled =
             inLibrary ? [true, true, selected > 0] : [file, file, selectedFiles]
@@ -288,7 +294,7 @@ final class MenuBar: NSObject {
     private func syncDelete() {
         let commands = Self.deleteCommands(
             library: deleteInLibrary, file: canQuickSort, selectedFiles: canSortSelected,
-            selected: selectedCount)
+            selected: selectedCount, browsing: model.flatMap { $0.browse.state.hasKeys ? $0.browse.state.selected : nil })
         for command in commands {
             guard let item = items[command.id] else { continue }
             item.isHidden = command.title.isEmpty
@@ -403,6 +409,19 @@ final class MenuBar: NSObject {
     }
 
     @objc private func toggleBrowse() { model?.browse.toggle() }
+
+    /// In Browse the checked files are one thing and the selected rows another, which the commands are about (task #361).
+    private func pickCheckedItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Select Checked Files", action: #selector(pickCheckedFiles), keyEquivalent: "")
+        item.target = self
+        item.isHidden = !BrowseModel.isOn
+        item.isEnabled = false
+        pickChecked = item
+        return item
+    }
+
+    private var pickChecked: NSMenuItem?
+    @objc private func pickCheckedFiles() { model?.browse.pickChecked() }
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
@@ -667,6 +686,7 @@ final class MenuBar: NSObject {
             item("show_selected", "Show Selected"),
             item("select_all", "Select All", key: "a"),
             item("deselect_all", "Deselect All", enabled: false),
+            pickCheckedItem(),
             sep(),
             item("copy_path", "Copy File Path", key: "C", mods: [.command, .shift]),
             // Owner request: also reachable here, not just the photo context menu
@@ -889,12 +909,15 @@ extension MenuBar: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === fileMenu {
             model?.syncAlbumCommands() // whether the photo on screen is a favorite
+            syncDelete() // whether it's about that photo at all
             return
         }
         guard let model else { return }
         // Asked before Edit opens, and before ⌘Z looks for its item.
         if menu === items["undo"]?.menu {
             refreshUndo()
+            let browse = model.browse.state
+            pickChecked?.isEnabled = browse.hasKeys && browse.checked > 0
             return
         }
         if let titlesMenu, menu === titlesMenu.supermenu {

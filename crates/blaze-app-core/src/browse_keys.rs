@@ -48,6 +48,8 @@ pub enum Meaning {
     PickNone,
     /// Show the selected folder or files in the viewer, or the listed folder.
     View,
+    /// The selected files go to the Trash.
+    Trash,
     Refresh,
     /// Larger pictures, or smaller ones.
     Larger,
@@ -161,6 +163,8 @@ pub fn of_command(action: Action) -> Meaning {
         Action::SelectAll => Meaning::PickAll,
         Action::DeselectAll => Meaning::PickNone,
         Action::Refresh => Meaning::Refresh,
+        // But not `DeleteSelected`, which is about the checked files in the viewer.
+        Action::Delete => Meaning::Trash,
         // The keys to go through photos. Here they'd leave somebody with another photo than they had.
         Action::Next | Action::Prev | Action::Random | Action::RandomPrev | Action::SkipNext => {
             Meaning::Nothing
@@ -398,9 +402,9 @@ mod tests {
                 "{name}"
             );
         }
-        assert_eq!(of_command(Action::Delete), Meaning::AboutThePhoto);
         assert_eq!(of_command(Action::DeletePermanent), Meaning::AboutThePhoto);
         assert_eq!(of_command(Action::DeleteSelected), Meaning::AboutThePhoto);
+        assert_eq!(of_command(Action::Delete), Meaning::Trash);
         assert_eq!(of_command(Action::QuickSort(0)), Meaning::AboutThePhoto);
     }
 }

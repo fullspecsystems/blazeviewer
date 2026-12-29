@@ -7,7 +7,7 @@
 
 use super::compare::{item_id, path_id};
 use super::*;
-use crate::batch::{count, Batch, Placed, Refused, What};
+use crate::batch::{count, is_picture, Batch, Placed, Refused, What};
 use crate::file_stamp::FileStamp;
 use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRASH};
 use std::collections::{HashMap, HashSet};
@@ -105,12 +105,15 @@ impl AppCore {
             [one] => (false, refused_name(one)),
             all => (true, count(all.len(), photos)),
         };
+        self.forget_delete_question();
         self.selection.refused = refused;
         self.selection.recycle_after = bin.into_iter().map(|(_, path)| path).collect();
-        self.pending_confirm_delete = None;
         self.dialog_open = true;
-        self.effects
-            .push(contract::CoreEffect::ShowDeleteConfirm { name, many });
+        self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+            name,
+            many,
+            to_trash: false,
+        });
     }
 
     /// Everything that's selected goes to the folder of Quick Sort slot `index` (from 0).
@@ -555,11 +558,14 @@ impl AppCore {
                 [one] => (false, refused_name(one)),
                 all => (true, count(all.len(), b.photos)),
             };
+            self.forget_delete_question();
             self.selection.refused = std::mem::take(&mut b.refused);
-            self.pending_confirm_delete = None;
             self.dialog_open = true;
-            self.effects
-                .push(contract::CoreEffect::ShowDeleteConfirm { name, many });
+            self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+                name,
+                many,
+                to_trash: false,
+            });
             let all = b.failed.len();
             b.failed.retain(|(_, why)| !why.starts_with(NO_TRASH));
             if b.failed.is_empty() {
@@ -708,20 +714,6 @@ impl AppCore {
 #[cfg(test)]
 #[path = "batch_tests.rs"]
 mod tests;
-
-/// By its name: whether the words can say "photo".
-fn is_picture(path: &Path) -> bool {
-    // Not the whole path: an Amiga module says what it is at the start of its name.
-    let name = crate::fs_tree::display_name(path);
-    let ending = path.extension().and_then(|e| e.to_str());
-    ending
-        .and_then(crate::video::VideoContainer::from_extension)
-        .is_none()
-        && crate::audio::container_of(&name).is_none()
-        && blaze_source::archive_kind(path).is_none()
-        && !blaze_source::is_photo_library(path)
-        && !blaze_decode::pdf::is_pdf(&name)
-}
 
 /// How the question names one file: "IMG_1.jpg", or "IMG_1.jpg + IMG_1.mov" for a Live Photo.
 fn refused_name(one: &Refused) -> String {

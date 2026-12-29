@@ -1146,7 +1146,7 @@ impl AppCore {
                     self.effects.push(E::CancelScan);
                 }
                 self.effects.push(E::CloseDialog);
-                self.pending_confirm_delete = None; // Esc / close = cancel the confirm
+                self.forget_delete_question(); // Esc / close = cancel the confirm
                 if let Some(view) = &mut self.library_view {
                     view.choosing = None;
                     view.naming = None;

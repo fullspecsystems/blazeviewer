@@ -107,6 +107,8 @@ pub struct AppCoreHandle {
     /// prompt, the loading/scanning headline) — the host pulls it via `dialog_message()`
     /// right after the marker (stash + pull, like the clipboard; gotcha #3).
     dialog_message: String,
+    /// The question about deleting is only about the Trash, and not for good.
+    confirm_to_trash: bool,
     /// The albums in the list that's up.
     album_choices: Vec<blaze_app_core::library_change::AlbumChoice>,
     /// The inline error under the password field after a wrong attempt ("" = none) —
@@ -382,6 +384,7 @@ impl AppCoreHandle {
             last_slide_interval: std::time::Duration::ZERO,
             shown_dialog: None,
             dialog_message: String::new(),
+            confirm_to_trash: false,
             album_choices: Vec::new(),
             password_error: String::new(),
             keymap_draft: None,
@@ -2473,6 +2476,10 @@ impl AppCoreHandle {
     // winit shell's `route_dialog_outcome` feeds.
 
     /// The text payload of the most recent `ShowDialog` (pull right after the marker).
+    fn dialog_confirm_to_trash(&self) -> bool {
+        self.confirm_to_trash
+    }
+
     fn dialog_message(&self) -> String {
         self.dialog_message.clone()
     }
@@ -4765,7 +4772,20 @@ impl AppCoreHandle {
                 // ShowDialog("confirm"). Yes routes back through `ConfirmAnswered(true)`.
                 // (A.1/A.2 — Recursive/ShowArchives/CancelScan — now run entirely inside the
                 // core dispatch; they no longer round-trip through a ShellFlowAction here.)
-                C::ShowDeleteConfirm { name, many } => {
+                C::ShowDeleteConfirm {
+                    name,
+                    to_trash: true,
+                    ..
+                } => {
+                    self.dialog_message =
+                        format!("Are you sure you want to move {name} to the Trash?");
+                    self.confirm_to_trash = true;
+                    self.shown_dialog = Some(contract::DialogKind::Confirm);
+                    self.core.dialog_open = true;
+                    return Some(map_effect(C::ShowDialog(contract::DialogKind::Confirm)));
+                }
+                C::ShowDeleteConfirm { name, many, .. } => {
+                    self.confirm_to_trash = false;
                     // Finder's exact delete-immediately wording (owner request): headline on
                     // the first line, the informative sentence after the newline — the host
                     // splits them into NSAlert's messageText/informativeText.
@@ -7709,6 +7729,8 @@ mod ffi {
         // DialogResolved results (one entry point per user gesture), the live progress
         // snapshot, and the Settings form round-trip.
         fn dialog_message(&self) -> String;
+        // Whether the "confirm" question is about the Trash, where Undo reaches, or for good.
+        fn dialog_confirm_to_trash(&self) -> bool;
         fn dialog_password_error(&self) -> String;
         fn dialog_dismissed(&mut self);
         fn dialog_closed(&mut self);
