@@ -112,6 +112,30 @@ fn files_from_outside_are_listed() {
     assert_eq!(rows(&core), ["in", "a.jpg", "b.jpg", "c.jpg", "z.jpg"]);
 }
 
+/// One folder that can be reached in two ways, such as /tmp and /private/tmp: what's in there stays as it is, with its name.
+#[test]
+#[cfg(unix)]
+fn a_folder_by_another_way_is_the_same_folder() {
+    let (_dir, root, mut core) = start();
+    std::os::unix::fs::symlink(root.join("trip"), root.join("way")).unwrap();
+    for path in ["trip/a.jpg", "trip/in/"] {
+        core.browse_put(vec![root.join(path)], &root.join("way"), Put::Usual);
+        done(&mut core);
+        assert!(
+            said(&core).ends_with("It's in that folder already."),
+            "{}",
+            said(&core)
+        );
+        assert!(core.undo_stack.is_empty());
+    }
+    let mut names: Vec<_> = std::fs::read_dir(root.join("trip"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a.jpg", "b.jpg", "c.jpg", "in"]);
+}
+
 /// A folder that's gone isn't made again for it, the files stay, and somebody hears why.
 #[test]
 fn a_folder_thats_gone_takes_nothing() {

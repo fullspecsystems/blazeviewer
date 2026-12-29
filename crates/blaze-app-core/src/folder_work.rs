@@ -9,7 +9,7 @@
 use crate::app_core_impl::compare::path_id;
 use crate::delete::not_in_a_photo_library;
 use crate::delete::RestoreHandle;
-use crate::quick_sort::{io_text, trash_one, GONE, TAKEN};
+use crate::quick_sort::{io_text, same_folder, trash_one, GONE, TAKEN, THERE_ALREADY};
 use crate::rename::{rename_no_replace, respelled, twin_name};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -157,6 +157,10 @@ impl FolderWork {
             }
             Self::Move { from, to } => {
                 into_another(from, to)?;
+                let places = from.parent().zip(to.parent());
+                if places.is_some_and(|(a, b)| same_folder(a, b)) {
+                    return Err(THERE_ALREADY.into());
+                }
                 let moved = first_free(to, |at| match rename(from, at) {
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(TAKEN.into()),
                     Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => Err(TAKEN.into()),
