@@ -129,6 +129,12 @@ pub enum Icon {
     FolderTree,
     /// Toolbar: enter fullscreen (matches SF `arrow.up.left.and.arrow.down.right`).
     Expand,
+    /// Browse's sidebar (task #260): the home folder (matches SF `house`).
+    Home,
+    /// Browse's sidebar: a drive (matches SF `internaldrive`).
+    Drive,
+    /// Browse's sidebar: a pinned folder (matches SF `pin`).
+    Pin,
 }
 
 /// A **theme-aware** icon color. `Neutral` is the quiet default (a gray that varies
@@ -219,6 +225,9 @@ fn svg(icon: Icon) -> &'static str {
         Icon::InfoLine => glyph!("info"),
         Icon::FolderTree => glyph!("folder-tree"),
         Icon::Expand => glyph!("up-right-and-down-left-from-center"),
+        Icon::Home => glyph!("house"),
+        Icon::Drive => glyph!("hard-drive"),
+        Icon::Pin => glyph!("thumbtack"),
     }
 }
 
@@ -504,6 +513,9 @@ mod tests {
             Icon::InfoLine,
             Icon::FolderTree,
             Icon::Expand,
+            Icon::Home,
+            Icon::Drive,
+            Icon::Pin,
         ] {
             let img = rasterize_white(svg(icon), 32).expect("icon should rasterize");
             assert_eq!(img.size, [32, 32], "sprite is square");

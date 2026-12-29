@@ -62,6 +62,7 @@ mod browse_egui;
 #[cfg(windows)]
 mod browse_native;
 mod browse_pane;
+mod browse_places;
 mod clipboard;
 #[cfg(windows)]
 mod darkmode;
@@ -5953,6 +5954,15 @@ impl ApplicationHandler for App {
                     if self.menu_bar_visible() {
                         self.touch_overlay();
                     }
+                }
+            }
+
+            // Back in front: Browse reads its folder again, as files may have been put there or taken away in
+            // Explorer meanwhile (task #260). Off this thread, like any reading of it.
+            WindowEvent::Focused(true) => {
+                if browse_pane::kind().is_some() && self.core.browse_on_screen() {
+                    self.core.browse_refresh();
+                    self.sync_browse();
                 }
             }
 
