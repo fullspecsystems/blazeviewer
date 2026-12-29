@@ -387,10 +387,15 @@ final class BrowseModel {
     /// it. The row it was opened on is nobody's then, and Rename did nothing (seen once, 2026-12-29). So the file is
     /// looked for by its path, as the field itself looks for it.
     func name(path: String, near row: Int) {
-        refresh()
-        guard let row = self.row(ofPath: path, near: row) else { return }
-        pickRows(state.version, [row], keep: false)
+        guard let at = at(path: path, near: row) else { return }
+        pickRows(at.version, [at.row], keep: false)
         namePicked()
+    }
+
+    /// The row a file or folder has by now, for a menu that was opened on it a while ago. `nil`: it isn't listed any more.
+    func at(path: String, near row: Int) -> BrowseAt? {
+        refresh()
+        return self.row(ofPath: path, near: row).map { BrowseAt(row: $0, version: state.version) }
     }
 
     /// Somebody chose Rename for what's selected. The answer is in `nameNow`, like after F2 and after New Folder.

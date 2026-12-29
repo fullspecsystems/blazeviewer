@@ -281,8 +281,14 @@ final class BrowseMenu: NSObject {
         // With other rows by now, what's under the pointer isn't what the core has there: nothing to offer.
         guard let r = model.row(at) else { return }
         func add(_ title: String, _ what: @escaping () -> Void) { menu.addItem(item(title, what)) }
-        add("Open") { model.open(at) }
-        if r.isFolder { add("View Folder") { model.viewFolder(at) } }
+        // A menu may be open for seconds, and the rows may be read again under it, as they are when Blaze comes to the
+        // front. Every item is about the file the menu was opened on: by the time one is chosen the file is looked for
+        // by its path, and if it isn't listed any more, nothing happens. What has no path, like a photo in an archive,
+        // goes by its row, and a row of other rows is nobody's.
+        let path = model.path(at)
+        let now = { path.map { model.at(path: $0, near: at.row) } ?? at }
+        add("Open") { now().map(model.open) }
+        if r.isFolder { add("View Folder") { now().map(model.viewFolder) } }
         guard let url = model.url(at, isFolder: r.isFolder) else { return }
         menu.addItem(.separator())
         // The field opens on the name, as in Finder (the owner, 2026-12-29).

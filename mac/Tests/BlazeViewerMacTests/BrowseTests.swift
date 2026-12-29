@@ -871,7 +871,9 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(inViewer(), [], "a double-click")
         menu.performActionForItem(at: 0)
         settle()
-        XCTAssertEqual(inViewer(), [], "Open, in a menu that was made before")
+        // A menu may be open for seconds. It's about the file it was opened on, and never about the one that has its row
+        // by the time something is chosen.
+        XCTAssertEqual(inViewer(), ["Geyser.jpg"], "Open, in a menu that was made before: the file it was made for")
         let late = NSMenu()
         list.rowMenu(late, row: 2)
         XCTAssertEqual(late.items.map(\.title), [], "a menu for a row that isn't drawn as it is")
@@ -957,7 +959,9 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(inViewer(), [], "VoiceOver's press on it")
         menu.performActionForItem(at: 0)
         settle()
-        XCTAssertEqual(inViewer(), [], "Open, in a menu that was made before")
+        // A menu may be open for seconds. It's about the file it was opened on, and never about the one that has its row
+        // by the time something is chosen.
+        XCTAssertEqual(inViewer(), ["Geyser.jpg"], "Open, in a menu that was made before: the file it was made for")
         // Drawn again, a whole click means the file it shows.
         show()
         let now = try XCTUnwrap(try tile(1) as? BrowseTile)
