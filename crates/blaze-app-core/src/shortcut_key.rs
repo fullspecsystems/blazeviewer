@@ -43,7 +43,7 @@ pub fn shortcut_key(position: BlazeKey, printed: Option<char>, command: bool) ->
 
 /// The letter and punctuation keys. The digit row, the number pad, the function keys and the
 /// keys that move or edit keep their place whatever they print.
-fn may_follow_its_print(position: BlazeKey) -> bool {
+pub(crate) fn may_follow_its_print(position: BlazeKey) -> bool {
     use BlazeKey::*;
     matches!(
         position,

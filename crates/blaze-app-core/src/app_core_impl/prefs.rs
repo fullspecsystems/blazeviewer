@@ -28,6 +28,23 @@ impl AppCore {
         }
     }
 
+    /// The shell says what the keys print on the keyboard in use, each letter and punctuation key by its place
+    /// (task #353), when it starts and whenever the keyboard layout changes. From then on that's the name people
+    /// see for a key without Ctrl or Command: [`set_printed_keys`](crate::keymap::set_printed_keys) has the rule.
+    /// An empty list brings the US names back.
+    ///
+    /// Help is spelled anew here. Menus, their hints and the toolbar's tips are the shell's own, and it's the
+    /// shell that knows the layout changed, so it spells those anew itself after this call.
+    pub fn set_printed_keys(&mut self, names: Vec<(crate::blaze_key::BlazeKey, String)>) {
+        crate::keymap::set_printed_keys(names);
+        if self.overlay_shown && self.slot_content() == Some(SlotContent::Help) {
+            self.show_overlay();
+        }
+        if self.help_panel_visible() {
+            self.emit_panels_changed();
+        }
+    }
+
     /// Re-apply the resolved appearance (task #46): retint the HUD's color scheme, set
     /// the effective letterbox fill, and — only when the resolved dark/light actually
     /// flipped — rebuild every visible overlay bitmap (they were composited with the
@@ -251,6 +268,25 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
     use crate::contract::CoreEvent;
+
+    /// A French keyboard: the key that's called Z prints W. Previous Random is on that key, and Help said "Z".
+    #[test]
+    fn help_names_a_key_by_what_it_prints_once_the_shell_has_said() {
+        use crate::blaze_key::BlazeKey;
+        let mut core = test_core();
+        assert_eq!(core.keymap_shortcut(Action::RandomPrev), "Z");
+        // The Mac's own Help panel is on screen.
+        core.native_help = true;
+        core.toggle_help();
+        core.effects.clear();
+        core.set_printed_keys(vec![(BlazeKey::KeyZ, "W".into())]);
+        assert_eq!(core.keymap_shortcut(Action::RandomPrev), "W");
+        let panels = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        assert!(core.effects.iter().any(panels), "Help is spelled anew");
+        // Back on a US keyboard.
+        core.set_printed_keys(Vec::new());
+        assert_eq!(core.keymap_shortcut(Action::RandomPrev), "Z");
+    }
 
     #[test]
     fn os_theme_resolves_through_the_appearance_preference() {
