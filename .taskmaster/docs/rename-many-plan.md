@@ -1,0 +1,114 @@
+# Renaming many files at once (task #369)
+
+The owner, 2026-12-29: "a feature I'm a little personally excited about". What they used foobar2000 for: a heap of badly named music, its
+format changed, and then everything renamed from its tags, with folders for artist and album. The same for photos, by year and month, or by
+place. This is the plan before anything is built. The mock-ups can be typed in and run on the rules below (the link is in the private notes).
+
+**Not decided until the owner has answered:** which of the three layouts, what happens to a file whose field is missing, and whether 0.12 waits
+for it. Suggestions are marked.
+
+## What somebody sees
+
+Select files, or a folder, and choose Rename (F2, on the Mac also Shift-Return). With one it's the field in the list, as today. With more it's
+the dialog "Rename 12 Files", which every host draws with its own controls. Four ways, the first three in Finder's words:
+
+| Way | What it does |
+|---|---|
+| Replace Text | Find and replace, as plain text or as a regular expression |
+| Add Text | Before or after the name |
+| Number | A name and a counter |
+| From Metadata | A pattern of fields, text and folders |
+
+Below is always the same list: the current name, the new one with its new folders, and a word where something is special. It's worked out anew with
+every letter. The button says how many files it's about, and is grey when there are none.
+
+**Suggested: layout A, with B's text field as another view of the same pattern.** Chips are for everybody, text is for whoever knows foobar2000,
+and each can be turned into the other. C, in Browse's own list, looks good and is too narrow for folders and long names.
+
+A field is found by searching, also by words that aren't its name ("band", "lens"), and shows what the selected file has for it. So nobody has to
+look anything up, which was the owner's trouble with foobar2000.
+
+## The pattern
+
+| Written | Means |
+|---|---|
+| `%title%` | What the file has for this field |
+| `[ … ]` | Left out when a field in it is missing. `[%disc%-]` |
+| `/` | A folder, made if it isn't there. Only one that's typed, never one in a value |
+| `$num(%track%,2)` | At least two digits. Also `$lower`, `$upper`, `$caps`, `$left`, `$replace`, `$if`, `$if2` |
+| `$1`, `${1}` | In Replace with: what the first ( ) of the expression found |
+
+- **Regular expressions and fields go together.** Fields and functions work in Replace with: find `^.*?(\d+)\D*$`, replace with
+  `$num($1,2) %artist% - %title%`. A field in Find stands for what that file has: find `%artist% - `, replace with nothing.
+- **A named group is a field of its own.** `(?<nr>\d+)` read from the current name gives `%nr%`. So names are a source like any other, for files
+  without tags.
+- `[ ]` differs from foobar2000 on purpose: it's left out when *anything* in it is missing, not only when all of it is. That's one short sentence to
+  explain, and with one field in it the two are the same.
+- A field that's missing outside `[ ]` is never a "?" in a name. *Suggested:* the file stays as it is and says why. A chip can also be set to use the
+  current name instead.
+- Fields: music (title, artist, album artist, album, track, disc, year, genre, composer), sound (format, bit rate, length), date taken and its parts,
+  city and country, camera, lens and exposure, picture size, and the file's own (current name, folder, counter, dates). **Places need no network:**
+  `places.rs` has the world's places in the app already, with their time zones.
+- Ready-made patterns to begin with, and own ones that somebody saves by name.
+
+## Names that are always all right
+
+- What a system doesn't allow in a name becomes "-": "AC/DC" gives "AC-DC". *Suggested:* what Windows doesn't allow counts everywhere, as files end up
+  on shares and sticks. That can be turned off.
+- Nothing leads out of the folder it's about: no `..`, no path from the root, no name that begins with a dot or that Windows keeps for itself.
+- Too long is shortened at a word, never in the number or the ending, and the list says so. The limits are 255 for a name (UTF-16 units on APFS and NTFS,
+  bytes on Linux) and the whole path's on Windows.
+- A name that's taken, by another of these files or by one that's there already, gets a number, and the list says so. Nothing is ever replaced.
+- The ending stays, unless somebody asks for another spelling of it. Case-only changes work (`respelled`).
+- **What belongs together stays together:** a Live Photo and its film, RAW and JPEG, sidecars. They get the same name, also when it needs a number.
+- When music goes into new folders, covers and other files of an album can go along if all of its songs go to one place. Folders that end up empty can go
+  to the Trash. Both are choices, and both are part of the one Undo.
+
+## Doing it safely
+
+**The order makes most in-between names unnecessary.** If a becomes b and b becomes c, b goes first. Only a circle (a and b change places) needs an
+in-between name, for one file at a time, and that name begins with its old one. So whatever happens, no more than one file ever has a name that nobody chose.
+Each step is a rename that refuses to replace anything (`rename_no_replace`).
+
+1. The plan is made in RAM from what the list showed. Right before the start the files are looked at once more; what has changed since then is left out and said.
+2. New folders are made as they're needed. To another drive nothing is renamed: the new folders are inside the folder it's about.
+3. An error stops it. What's done is done, the message says how many, and Undo takes those back.
+4. **Undo** is one step for all of it: names back, and the folders this has made, as long as they're empty. It's in RAM, like every other Undo.
+5. A long one shows how far it is, and can be stopped.
+
+**If Blaze or the computer dies in the middle** (the owner: "we might have to keep some kind of data in place … but we don't want to keep track of a bunch of
+metadata that could be privacy compromising"):
+
+- Before the first file, Blaze writes a list of old and new names into its own data folder, readable for this account only. It holds names and nothing
+  else, which are the ones on the disk anyway.
+- **It exists only while files are being renamed,** and is deleted with the last one, whether that went well, failed or was stopped.
+- If it's there when Blaze starts, somebody pulled the plug. Blaze says how many files have their new names and offers Put Old Names Back, Finish
+  Renaming, and Leave as It Is. Then the list is deleted. If the drive isn't connected, it asks again when it is, or forgets it on request.
+- A test makes sure that nothing is left after each of these ways out, like the ones for viewing.
+- For very large jobs somebody can save the list of old names themselves. Never by itself.
+
+## How it's built
+
+- **A small crate of its own for the pattern,** text in and text out: parse, evaluate, explain an error with its place. No I/O, a fuzz target, and
+  property tests (whatever the values are, a name never leaves its folder). Export can use the same patterns for its names later (#349, #350).
+- Expressions with the `regex` crate, whose time grows only with the text, so no expression can hang Blaze. It has no look-around and no back-references.
+- `rename_many.rs` in `blaze-app-core`: from new names to steps (order, circles, numbers, companions), and the list for a crash. Then `batch.rs` does them, with
+  its Undo. Random days get this command, too, with a crash at a random step.
+- Metadata is read by workers, only as much of each file as it takes, only for the fields that are used, and stays in RAM. The list fills up while that goes
+  on, and the button waits for it.
+- 10,000 files have to stay fluid: only the rows in sight are drawn, and typing never waits for the evaluation.
+
+## In which order
+
+1. **The pattern crate and the steps,** with all tests. Nothing to see yet.
+2. **The dialog with Replace Text, Add Text and Number,** on the Mac, then Windows and Linux. Useful by itself, and as much as Finder has.
+3. **From Metadata,** with chips, text, folders and ready-made patterns.
+4. Saved patterns, files that go along, fields from the current name.
+
+*Suggested:* begin now and let 0.12 go out when Browse is ready. What's finished by then goes in.
+
+**Not part of it:** writing tags, changing formats (#349), and libraries such as Apple Photos, whose photos have no file names to change.
+
+## Handoff
+
+- 2026-12-29 · Rowan · plan and mock-ups for the owner. Nothing is built.
