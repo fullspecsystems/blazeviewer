@@ -159,6 +159,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   `request_repaint_after`, so 33 ms becomes 16. Add `predicted_dt` to the delay when the rate matters, and check
   `repaint_delay` in a test. (2026-12-26.)
 - **Release and debug builds differ by an order of magnitude** for decoders and speech engines. Time release builds.
+- **A test passes alone and fails in the whole run, with a count of 0 where 1 was expected.** It counted what a worker
+  thread had done right after asking for it. Alone the thread is there in time. With every test running at once it's late.
+  Run the whole crate's tests before trusting a new test, and wait for the count to move (with a limit) before checking
+  that it doesn't move further. (2026-12-28.)
 - **The median and p95 of a frame are fine, and one in a hundred takes ten times as long:** look for a lock that the drawing
   thread takes right after it has woken the workers. They all want it at that moment. The sum of all steps shows nothing,
   so time each function of a slow tick. Something that's only looked after on each tick can use `try_lock` and come back.
