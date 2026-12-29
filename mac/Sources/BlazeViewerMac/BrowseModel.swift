@@ -347,9 +347,11 @@ final class BrowseModel {
 
     /// The list or the pictures, with how many of those go side by side.
     func setGrid(_ on: Bool, columns: Int? = nil) {
+        // Somebody has clicked it, and Browse has the keys then, even if it's the layout there was (Giz, 2026-12-29).
+        let clicked = columns == nil
         if let columns { self.columns = columns } else { core.browse_take_keys(true) }
         core.browse_set_grid(on, UInt(self.columns))
-        if state.grid != on { self.do {} }
+        if state.grid != on || clicked && !state.hasKeys { self.do {} }
     }
 
     /// Every step of the slider. The core rounds it and writes it down once somebody has stopped.

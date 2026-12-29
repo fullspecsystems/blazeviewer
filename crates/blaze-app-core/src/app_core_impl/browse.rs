@@ -636,6 +636,7 @@ impl AppCore {
             self.browse.followed = false;
             new = true;
         }
+        new |= self.go_on_in_the_next_folder();
         self.browse.follow = self.browse_follows();
         new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
@@ -941,6 +942,31 @@ impl AppCore {
             self.browse.focus = Some(spot);
         }
         together
+    }
+
+    /// The next photo is in another folder of a deck with several. Browse goes there with it, by the rule of [`go_along`](Self::go_along):
+    /// only if the row somebody was at was the photo's. Never while a key is held, when photos of many folders fly by, and not out
+    /// of a list that somebody is filtering. Back doesn't lead through all those folders.
+    fn go_on_in_the_next_folder(&mut self) -> bool {
+        let b = &self.browse;
+        let theirs = b.strayed || b.waits_at.is_none() || !b.filter.is_empty();
+        if theirs || self.held_nav().is_some() || self.playlist.current() != self.displayed_item {
+            return false;
+        }
+        let (Place::Folder(here), Some(item)) = (&b.place, self.displayed_item) else {
+            return false;
+        };
+        let place = self.place_of_viewer();
+        if !matches!(&place, Place::Folder(f) if f != here && !b.open.contains(f)) {
+            return false;
+        }
+        let id = self.item_id(item);
+        self.go_in_browse(Stop {
+            place,
+            focus: Some(Spot { entry: 0, id }),
+            ..Default::default()
+        });
+        true
     }
 
     /// Whether there's something on screen that isn't among the rows: it's in another folder, or the filter hides it.

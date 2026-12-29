@@ -449,6 +449,22 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 3)
     }
 
+    /// A click on List while it's the list already takes the keys, and a click on the photo gives them back (Giz, 2026-12-29: they
+    /// stayed in Browse).
+    func testTheLayoutThereIsTakesTheKeysToo() {
+        open("Iceland")
+        for grid in [false, true] {
+            browse.setGrid(grid)
+            browse.leave()
+            XCTAssertFalse(browse.state.hasKeys)
+            browse.setGrid(grid)
+            XCTAssertTrue(browse.state.hasKeys, "the model knows it at once")
+            browse.leave()
+            XCTAssertFalse(browse.state.hasKeys)
+            XCTAssertFalse(core.browse_view().has_keys)
+        }
+    }
+
     /// Several files viewed together are a place of their own, and its x leads back to the folder.
     func testFilesViewedTogether() throws {
         open("Iceland")
