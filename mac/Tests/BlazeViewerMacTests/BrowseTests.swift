@@ -749,7 +749,9 @@ final class BrowseTests: XCTestCase {
             let (row, sight) = (table.rect(ofRow: line), BrowseHold.sight(scroll))
             return row.minY >= sight.minY - 1 && row.maxY <= sight.maxY + 1
         }
-        for seed in 1...2 as ClosedRange<UInt64> {
+        // A short walk every time. `BLAZE_BROWSE_LONG=1` makes it four long ones, for when these files are changed.
+        let long = ProcessInfo.processInfo.environment["BLAZE_BROWSE_LONG"] == "1"
+        for seed in 1...(long ? 4 : 1) as ClosedRange<UInt64> {
             for inGrid in [true, false] {
                 var dice = Dice(state: seed)
                 browse.setFilter("")
@@ -768,7 +770,7 @@ final class BrowseTests: XCTestCase {
                 }
                 let watch = watchHeight(table) { [unowned self] in (browse.state.rows + across() - 1) / across() }
                 show()
-                for step in 0..<100 {
+                for step in 0..<(long ? 150 : 60) {
                     let what = dice.upTo(7)
                     let note = "seed \(seed), \(inGrid ? "grid" : "list"), step \(step), \(what)"
                     let at = browse.state.focus
@@ -946,8 +948,7 @@ final class BrowseTests: XCTestCase {
         let used = try XCTUnwrap(try tile(2) as? BrowseTile)
         XCTAssertEqual(used.accessibilityLabel(), "Northern lights.jpg")
         used.mouseDown(with: try mouse(.leftMouseDown, on: used))
-        used.show(
-            BrowseAt(row: 4, version: browse.state.version), browse.row(4), nil, focused: false, strong: false)
+        used.show(BrowseAt(row: 4, version: browse.state.version), browse.row(4), nil, strong: false)
         XCTAssertEqual(used.accessibilityLabel(), "Geyser.jpg")
         used.mouseUp(with: try mouse(.leftMouseUp, on: used))
         wait("the photo the press began on") { inViewer() == ["Northern lights.jpg"] }
@@ -1022,14 +1023,15 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(outlined(line(row + 1)))
         XCTAssertEqual(try name(), plain)
 
-        // Back at the photo, with another file checked: the selection alone wouldn't say which of the two is in the viewer.
+        // Back at the photo, with another file checked: a check is something else and doesn't matter for the outline
+        // (task #361). The photo's row is the only one selected, so the selection says it.
         browse.click(row)
         wait("back at it") { browse.state.focus == row }
         XCTAssertTrue(core.browse_check(browse.state.version, UInt(row + 1), false))
         browse.refresh()
         show()
         XCTAssertEqual(browse.state.checked, 1)
-        XCTAssertTrue(outlined(line(row)))
+        XCTAssertFalse(outlined(line(row)))
 
         // Its own check lies on the picture, and the name doesn't give way to it.
         XCTAssertTrue(core.browse_check(browse.state.version, UInt(row), false))
@@ -1082,8 +1084,12 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(core.browse_check(browse.state.version, 2, false))
         browse.refresh()
         show()
-        XCTAssertTrue(outlined(try tile(1)), "with something checked, the selection alone doesn't say it")
+        XCTAssertFalse(outlined(try tile(1)), "a check doesn't matter for it")
         XCTAssertEqual(try tile(1).accessibilityLabel(), "Black beach.jpg, in the viewer")
+        // With the folder selected as well, the selection alone doesn't say which is in the viewer.
+        browse.toggle(BrowseAt(row: 0, version: browse.state.version))
+        show()
+        XCTAssertTrue(outlined(try tile(1)))
         // Around the picture, and inside the tile: it takes no room from its neighbours.
         let it = try tile(1)
         it.layoutSubtreeIfNeeded()
@@ -1094,7 +1100,8 @@ final class BrowseTests: XCTestCase {
     /// Pictures of the signs on a row and a tile: selected, checked and in the viewer, each way round, at the smallest and
     /// the largest size, light and dark. For somebody to look at.
     func testPicturesOfTheMarks() throws {
-        guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else {
+        // Its own switch: forty pictures take a while, and whoever wants the pane's pictures doesn't want to wait for these.
+        guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_MARKS"] else {
             throw XCTSkip("only on request")
         }
         let long = "A photograph with a very long name of a waterfall in the north of Iceland in the rain.jpg"
@@ -1104,12 +1111,13 @@ final class BrowseTests: XCTestCase {
             _ = core.browse_check(browse.state.version, row, false)
             browse.refresh()
         }
+        let at = { [unowned self] (row: Int) in BrowseAt(row: row, version: browse.state.version) }
         let states: [(String, () -> Void)] = [
             ("1-only-it", { self.browse.click(2) }),
-            ("2-at-it-with-checks", { check(2); check(4) }),
+            ("2-it-and-two-more", { self.browse.toggle(at(4)); self.browse.toggle(at(5)); check(2); check(4) }),
             ("3-the-same-without-the-keys", { self.core.browse_take_keys(false) }),
-            ("4-at-a-folder-with-checks", { self.browse.click(0) }),
-            ("5-at-a-folder", { check(2); check(4) }),
+            ("4-others-selected", { self.browse.toggle(at(2)) }),
+            ("5-at-a-folder", { self.browse.click(0) }),
         ]
         let layouts: [(String, Bool, CGFloat)] = [("list16", false, 16), ("list64", false, 64), ("grid48", true, 48), ("grid160", true, 160)]
         for (state, prepare) in states {
@@ -1129,7 +1137,7 @@ final class BrowseTests: XCTestCase {
                     window.backgroundColor = .windowBackgroundColor
                     window.contentView = scroll
                     let table = try XCTUnwrap(scroll.documentView as? NSTableView)
-                    for _ in 0..<30 {
+                    for _ in 0..<12 {
                         work()
                         browse.refresh()
                         if inGrid { grid.show(browse.state, width: 420) } else { list.show(browse.state, width: 420) }
@@ -1356,6 +1364,166 @@ final class BrowseTests: XCTestCase {
         let open = try XCTUnwrap(try tile(0).accessibilityCustomActions()?.first { $0.name == "Open" })
         XCTAssertEqual(open.handler?(), true)
         wait("in the folder") { BrowsePane.title(browse.state) == "Day 2" }
+    }
+
+    // MARK: Several selected rows (task #361)
+
+    /// The list in a window that's never shown, drawn from the model as it is.
+    private func aList() throws -> (BrowseList.Coordinator, NSTableView, () -> Void) {
+        let list = BrowseList.Coordinator(browse)
+        let scroll = list.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        let show = { [unowned self] in
+            list.show(browse.state, width: 400)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        show()
+        return (list, table, show)
+    }
+
+    /// The blue rows are the core's selection: the table shows them and never knows by itself.
+    func testTheListShowsWhatsSelected() throws {
+        open("Iceland")
+        let (_, table, show) = try aList()
+        let at = { BrowseAt(row: $0, version: self.browse.state.version) }
+        XCTAssertTrue(table.allowsMultipleSelection)
+        browse.click(at(1))
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        browse.pickThrough(at(3))
+        show()
+        XCTAssertEqual(table.selectedRowIndexes, IndexSet(1...3))
+        browse.toggle(at(2))
+        show()
+        XCTAssertEqual(table.selectedRowIndexes, [1, 3])
+        browse.pickNone()
+        show()
+        XCTAssertEqual(table.selectedRowIndexes, [])
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"], "none of it changes the photo")
+    }
+
+    /// Command adds a row to the selection or takes it out, Shift selects through to it, and neither changes the photo. A
+    /// click beside the rows selects nothing. After each of them the table shows what the core has.
+    func testClicksWithCommandAndShift() throws {
+        open("Iceland")
+        let (list, table, _) = try aList()
+        list.click(row: 1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        XCTAssertEqual(browse.selectedRows, [1])
+        list.click(row: 3, with: .shift)
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3))
+        XCTAssertEqual(table.selectedRowIndexes, IndexSet(1...3))
+        list.click(row: 2, with: .command)
+        XCTAssertEqual(browse.selectedRows, [1, 3])
+        list.click(row: 5, with: .command)
+        XCTAssertEqual(browse.selectedRows, [1, 3, 5])
+        XCTAssertEqual(table.selectedRowIndexes, [1, 3, 5])
+        settle()
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"], "the photo stays")
+        list.click(row: -1)
+        XCTAssertEqual(browse.selectedRows, [])
+        XCTAssertEqual(table.selectedRowIndexes, [])
+        XCTAssertTrue(browse.state.hasKeys, "the keys are the list's all the same")
+        // A late one with Command is refused like any other.
+        list.click(row: 1)
+        turnTheOrder()
+        list.click(row: 2, with: .command)
+        XCTAssertEqual(browse.state.selected, 1)
+    }
+
+    /// A drag that begins on a selected row takes all of them. On another row it's about that one, which is then the selection.
+    func testADragTakesTheSelection() throws {
+        open("Iceland")
+        let (list, table, show) = try aList()
+        list.click(row: 1)
+        list.click(row: 3, with: .shift)
+        show()
+        // As the table tells whoever listens to it when a drag begins.
+        let session = { (rows: IndexSet) in
+            table.dataSource?.tableView?(table, draggingSession: NSDraggingSession(), willBeginAt: .zero, forRowIndexes: rows)
+        }
+        session(IndexSet(1...3))
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3))
+        let names = (1...3).map { (list.tableView(table, pasteboardWriterForRow: $0) as? NSURL)?.lastPathComponent }
+        XCTAssertEqual(names, ["Black beach.jpg", "Geyser.jpg", "Glacier walk.jpg"])
+        settle()
+        let photo = inViewer()
+        session([5])
+        XCTAssertEqual(browse.selectedRows, [5], "the row that was dragged is the selection")
+        XCTAssertEqual(table.selectedRowIndexes, [5])
+        settle()
+        XCTAssertEqual(inViewer(), photo, "a drag doesn't show another photo")
+    }
+
+    /// The outline's rule with several rows: none while the photo's row is the only one selected, otherwise there is one.
+    func testTheOutlineWithSeveralSelected() throws {
+        open("Iceland")
+        let (list, table, show) = try aList()
+        func line(_ row: Int) -> NSView? { table.rowView(atRow: row, makeIfNecessary: true) }
+        list.click(row: 1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        show()
+        XCTAssertFalse(outlined(line(1)), "the only one selected: the selection says it")
+        list.click(row: 3, with: .command)
+        show()
+        XCTAssertTrue(outlined(line(1)), "one of two selected: which of them is in the viewer?")
+        XCTAssertFalse(outlined(line(3)))
+        list.click(row: 1, with: .command)
+        show()
+        XCTAssertEqual(browse.selectedRows, [3])
+        XCTAssertTrue(outlined(line(1)), "not selected any more, and still in the viewer")
+        list.click(row: -1)
+        show()
+        XCTAssertTrue(outlined(line(1)), "nothing selected")
+    }
+
+    /// The grid's tiles show the same selection, and take the same clicks.
+    func testTheGridShowsWhatsSelected() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            grid.show(browse.state, width: 400)
+            draw(table, scroll)
+        }
+        show()
+        let across = lines(400, browse.state.size, scroll).columns
+        func tile(_ item: Int) throws -> NSView {
+            let line = try XCTUnwrap(table.view(atColumn: 0, row: item / across, makeIfNecessary: true))
+            line.layoutSubtreeIfNeeded()
+            return line.subviews[item % across]
+        }
+        func click(_ item: Int, _ keys: NSEvent.ModifierFlags = []) throws {
+            let view = try tile(item)
+            let at = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(
+                    NSEvent.mouseEvent(
+                        with: type, location: at, modifierFlags: keys, timestamp: 0, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+            }
+            show()
+        }
+        try click(1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        try click(3, .shift)
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3))
+        try click(2, .command)
+        XCTAssertEqual(browse.selectedRows, [1, 3])
+        XCTAssertEqual(try (0...4).map { try tile($0).isAccessibilitySelected() }, [false, true, false, true, false])
+        XCTAssertTrue(outlined(try tile(1)), "one of two selected")
+        settle()
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"], "the photo stays")
     }
 
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.

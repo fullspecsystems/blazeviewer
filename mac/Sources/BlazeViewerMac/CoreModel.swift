@@ -838,7 +838,15 @@ final class CoreModel {
             }
             if self.browse.state.visible, event.type == .keyDown {
                 let editor = host.firstResponder as? NSTextView
-                if editor?.delegate is NSSearchField, !f.contains(.command) { return event }
+                if editor?.delegate is NSSearchField {
+                    // ⌘↩ in the filter is about what's selected in the list, as it is in the list itself. It isn't Export's
+                    // here, as it is by the photo.
+                    if name == "Return", f.intersection([.command, .control, .option, .shift]) == .command {
+                        if !event.isARepeat { self.browse.viewPicked() }
+                        return nil
+                    }
+                    if !f.contains(.command) { return event }
+                }
             }
             // Typing a speaker's name. Return and Esc are the field's own.
             if self.speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }

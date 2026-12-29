@@ -91,7 +91,7 @@ struct BrowsePane: View {
                     .help(state.folder)
                 Spacer(minLength: 8)
                 ViewThatFits(in: .horizontal) {
-                    view(state) { Label("View Folder", systemImage: "photo") .fixedSize() }
+                    view(state) { Label(state.opens, systemImage: "photo").fixedSize() }
                     view(state) { Image(systemName: "photo") }
                 }
             }
@@ -143,16 +143,17 @@ struct BrowsePane: View {
     }
 
     private func view(_ state: BrowseState, @ViewBuilder _ label: () -> some View) -> some View {
-        let on = !state.folder.isEmpty && state.trouble.isEmpty
-        return Button { browse.viewThisFolder() } label: {
+        // What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
+        let on = state.canView
+        return Button { browse.viewPicked() } label: {
             label().padding(.horizontal, 11).frame(height: Self.bar).contentShape(Capsule())
         }
             .buttonStyle(.plain)
             .foregroundStyle(on ? .primary : .tertiary)
             .browseGlass(Capsule())
             .disabled(!on)
-            .help("Load everything in this folder into the viewer")
-            .accessibilityLabel("View Folder")
+            .help(state.selected == 0 ? "Load everything in this folder into the viewer" : "Load what's selected into the viewer")
+            .accessibilityLabel(state.opens)
     }
 
     static func title(_ state: BrowseState) -> String { state.title }

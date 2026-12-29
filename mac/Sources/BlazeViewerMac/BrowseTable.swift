@@ -58,9 +58,9 @@ final class BrowseOutline: NSView {
 }
 
 extension BrowseState {
-    /// Whether the photo in the viewer, listed at this row, gets its outline. While it's the only thing that's selected, the
-    /// selection says it already (the owner, 2026-12-29).
-    func outlines(_ row: Int) -> Bool { focus != row || checked > 0 }
+    /// Whether the photo in the viewer gets its outline. While its row is the only one that's selected, the selection says it
+    /// already (the owner, 2026-12-29). `selected`: whether its row is.
+    func outlines(selected: Bool) -> Bool { !(selected && self.selected == 1) }
 }
 
 final class BrowseRowView: NSTableRowView {
@@ -487,7 +487,9 @@ struct BrowseList: NSViewRepresentable {
             table.style = .inset
             table.intercellSpacing = NSSize(width: 6, height: 0)
             table.usesAlternatingRowBackgroundColors = true // Finder's stripes
-            table.allowsMultipleSelection = false
+            // Several rows can be selected (task #361). The table only shows them: the core is the one that knows, because the
+            // rows change under it.
+            table.allowsMultipleSelection = true
             table.allowsEmptySelection = true
             table.allowsTypeSelect = false
             table.focusRingType = .none
@@ -536,10 +538,8 @@ struct BrowseList: NSViewRepresentable {
             } else if was != now {
                 renew()
             }
-            let focus = now.focus.map { IndexSet(integer: $0) } ?? IndexSet()
-            if table.selectedRowIndexes != focus {
-                table.selectRowIndexes(focus, byExtendingSelection: false)
-            }
+            // Read when the core says it's another, and after the rows were made again.
+            if was?.selection != now.selection || was?.version != now.version || resized { showSelection() }
             if was?.folder != now.folder || (was?.filter != now.filter && was?.version != now.version) {
                 // Somewhere else: where somebody was, or at the top.
                 let top = was?.folder != now.folder ? now.top ?? 0 : 0
@@ -649,7 +649,15 @@ struct BrowseList: NSViewRepresentable {
         /// Whether this row has the outline of the photo in the viewer.
         private func outlined(_ row: Int) -> Bool {
             guard let now = shown, row < now.rows else { return false }
-            return model.row(row).here && now.outlines(row)
+            let r = model.row(row)
+            return r.here && now.outlines(selected: r.selected)
+        }
+
+        /// The table's blue rows are the core's selection. A press may show a row at once, and whatever came of it, this is
+        /// what stands afterwards.
+        private func showSelection() {
+            let rows = model.selectedRows
+            if table.selectedRowIndexes != rows { table.selectRowIndexes(rows, byExtendingSelection: false) }
         }
 
         func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
@@ -727,12 +735,22 @@ struct BrowseList: NSViewRepresentable {
             proposed.isEmpty ? tableView.selectedRowIndexes : proposed
         }
 
-        /// A row that was only dragged isn't where somebody is.
+        /// A drag that begins on a selected row takes all of them, which the table does by itself. On another row it's about
+        /// that row alone, and that's the selection then. It doesn't change the photo.
+        func tableView(
+            _ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
+            forRowIndexes rows: IndexSet
+        ) {
+            guard let now = shown else { return }
+            if rows != model.selectedRows { model.pickRows(now.version, rows, keep: false) }
+            showSelection()
+        }
+
         func tableView(
             _ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt point: NSPoint,
             operation: NSDragOperation
         ) {
-            table.selectRowIndexes(shown?.focus.map { IndexSet(integer: $0) } ?? IndexSet(), byExtendingSelection: false)
+            showSelection()
         }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
@@ -744,17 +762,28 @@ struct BrowseList: NSViewRepresentable {
 
         // MARK: Clicks
 
-        @objc private func clicked() { click(row: table.clickedRow) }
+        @objc private func clicked() { click(row: table.clickedRow, with: NSApp.currentEvent?.modifierFlags ?? []) }
         @objc private func doubleClicked() { open(row: table.clickedRow) }
 
         /// A row of the table as it's drawn: with the version of the rows that were shown, not of those the model has by now.
         private func at(_ row: Int) -> BrowseAt { BrowseAt(row: row, version: shown?.version ?? 0) }
 
-        /// A click on this row of the table as it's drawn, or beside the rows.
-        func click(row: Int) {
-            // Beside the rows: the keys are for the list all the same.
-            if row < 0 { return model.takeKeys() }
-            model.click(at(row))
+        /// A click on this row of the table as it's drawn, or beside the rows. With Command the row joins the selection or
+        /// leaves it, with Shift everything through to it is selected, and neither changes the photo.
+        func click(row: Int, with keys: NSEvent.ModifierFlags = []) {
+            defer { showSelection() }
+            // Beside the rows: nothing is selected then, as in Finder, and the keys are for the list all the same.
+            if row < 0 {
+                model.takeKeys()
+                return model.pickNone()
+            }
+            if keys.contains(.command) {
+                model.toggle(at(row))
+            } else if keys.contains(.shift) {
+                model.pickThrough(at(row))
+            } else {
+                model.click(at(row))
+            }
         }
 
         /// A double-click on it.

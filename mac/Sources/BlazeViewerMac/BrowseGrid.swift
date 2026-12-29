@@ -89,7 +89,7 @@ final class BrowseTile: NSView, NSDraggingSource {
     private var at = BrowseAt(row: 0, version: 0)
     private var folder = false
     private var whole = ""
-    private var focused = false
+    private var selected = false
     private var strong = false
     /// Where the button went down, and on what. By the time it comes up, this view may show another file.
     private var pressed: (event: NSEvent, at: BrowseAt, folder: Bool)?
@@ -148,7 +148,8 @@ final class BrowseTile: NSView, NSDraggingSource {
     }
 
     /// `outlined`: this is the photo in the viewer, and it isn't the selection that says so.
-    func show(_ at: BrowseAt, _ r: BrowseRow, _ picture: NSImage?, focused: Bool, strong: Bool, outlined: Bool = false) {
+    func show(_ at: BrowseAt, _ r: BrowseRow, _ picture: NSImage?, strong: Bool, outlined: Bool = false) {
+        let selected = r.selected
         (self.at, folder) = (at, r.isFolder)
         image.image = picture ?? BrowseIcon.of(r)
         whole = r.name
@@ -156,16 +157,16 @@ final class BrowseTile: NSView, NSDraggingSource {
         image.layer?.cornerRadius = picture == nil ? 0 : 5
         image.layer?.masksToBounds = picture != nil
         image.layer?.borderWidth = picture == nil ? 0 : 0.5
-        text.textColor = focused && strong ? .alternateSelectedControlTextColor : .labelColor
+        text.textColor = selected && strong ? .alternateSelectedControlTextColor : .labelColor
         toolTip = r.folder.isEmpty ? r.name : "\(r.folder)/\(r.name)"
         ring.isHidden = !outlined
         check.isHidden = !r.checked
-        (self.focused, self.strong) = (focused, strong)
+        (self.selected, self.strong) = (selected, strong)
         paint()
         needsLayout = true
         setAccessibilityLabel(r.here ? "\(r.name), in the viewer" : r.name)
         // What's painted is said, too: where somebody is, and what's checked.
-        setAccessibilitySelected(focused)
+        setAccessibilitySelected(selected)
         setAccessibilityValue(r.checked ? "Checked" : nil)
     }
 
@@ -173,8 +174,8 @@ final class BrowseTile: NSView, NSDraggingSource {
     private func paint() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let grey = NSColor.unemphasizedSelectedContentBackgroundColor
-            back.layer?.backgroundColor = (focused ? grey : .clear).cgColor
-            pill.layer?.backgroundColor = (!focused ? .clear : strong ? .selectedContentBackgroundColor : grey).cgColor
+            back.layer?.backgroundColor = (selected ? grey : .clear).cgColor
+            pill.layer?.backgroundColor = (!selected ? .clear : strong ? .selectedContentBackgroundColor : grey).cgColor
             image.layer?.borderColor = NSColor.separatorColor.cgColor
         }
     }
@@ -194,17 +195,34 @@ final class BrowseTile: NSView, NSDraggingSource {
         let (a, b) = (from.event.locationInWindow, event.locationInWindow)
         guard hypot(a.x - b.x, a.y - b.y) > 4 else { return }
         pressed = nil
-        guard let url = grid?.model.url(from.at, isFolder: from.folder) else { return }
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-        item.setDraggingFrame(image.frame, contents: image.image)
-        beginDraggingSession(with: [item], event: from.event, source: self)
+        guard let model = grid?.model, model.has(from.at) else { return }
+        // On a tile that isn't selected the drag is about that one alone, and that's the selection then. On a selected one
+        // it takes all of them. Neither changes the photo.
+        if !model.row(from.at.row).selected { model.pickRows(from.at.version, [from.at.row], keep: false) }
+        let items = model.picked.map { url -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            item.setDraggingFrame(image.frame, contents: image.image)
+            return item
+        }
+        guard !items.isEmpty else { return }
+        beginDraggingSession(with: items, event: from.event, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {
         guard let from = pressed else { return }
         pressed = nil
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        if event.clickCount == 2 { grid?.model.open(from.at) } else { grid?.model.click(from.at) }
+        guard let model = grid?.model else { return }
+        // As in the list: Command adds this one or takes it out, Shift selects through to it, and neither changes the photo.
+        if event.clickCount == 2 {
+            model.open(from.at)
+        } else if event.modifierFlags.contains(.command) {
+            model.toggle(from.at)
+        } else if event.modifierFlags.contains(.shift) {
+            model.pickThrough(from.at)
+        } else {
+            model.click(from.at)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { grid.map { BrowseMenu.of(at, $0.model) } }
@@ -387,7 +405,7 @@ struct BrowseGrid: NSViewRepresentable {
                 let r = model.row(row)
                 tile.show(
                     BrowseAt(row: row, version: now.version), r, r.isFolder ? nil : model.picture(row),
-                    focused: now.focus == row, strong: now.hasKeys, outlined: r.here && now.outlines(row))
+                    strong: now.hasKeys, outlined: r.here && now.outlines(selected: r.selected))
             }
             cell.needsLayout = true
         }
