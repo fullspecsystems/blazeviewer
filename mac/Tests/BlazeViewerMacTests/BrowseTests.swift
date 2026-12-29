@@ -66,8 +66,12 @@ final class BrowseTests: XCTestCase {
     /// As the app does with every frame. Taking the effects also begins what the core wants done, such as reading a folder.
     private func work() {
         core.tick()
-        while core.next_effect() != nil {}
+        while let effect = core.next_effect() {
+            // The core asks for the clipboard's files. A test has none to give, and never looks at the real one.
+            if case .PasteFiles(let moving) = effect { pasteAsked.append(moving) }
+        }
     }
+    private var pasteAsked: [Bool] = []
 
     /// Let the core work until `done`.
     private func wait(_ what: String, _ done: () -> Bool) {
@@ -582,6 +586,28 @@ final class BrowseTests: XCTestCase {
         list.show(browse.state, width: 400)
         XCTAssertNil(folder())
         XCTAssertEqual(shown(), ["Name", "Date Modified", "Size"])
+    }
+
+    /// Edit > Paste is about files while Browse has the keys and nobody is typing: it means what Command-V means there,
+    /// and the core asks for the clipboard's files. In a field it stays the text's, and by the photo it's nobody's.
+    func testPasteInTheMenuIsAboutFilesWhileBrowseHasTheKeys() throws {
+        open("Iceland")
+        core.browse_take_keys(true)
+        browse.refresh()
+        XCTAssertTrue(browse.state.hasKeys)
+        XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: browse.state), .files)
+        XCTAssertEqual(MenuBar.pasteGoes(typing: true, browse: browse.state), .text, "a name or a filter is being typed")
+        browse.pasteByKey()
+        XCTAssertEqual(pasteAsked, [false], "the core asks for the files, to copy them")
+
+        core.browse_take_keys(false)
+        browse.refresh()
+        XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: browse.state), .text, "by the photo")
+        browse.pasteByKey()
+        XCTAssertEqual(pasteAsked, [false], "and Command-V means no files there")
+        var hidden = browse.state
+        (hidden.visible, hidden.hasKeys) = (false, true)
+        XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: hidden), .text, "Browse isn't there")
     }
 
     /// A new folder, and another name for it and for a file. In a folder of the test's own.
