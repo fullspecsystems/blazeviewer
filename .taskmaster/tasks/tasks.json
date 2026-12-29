@@ -2235,11 +2235,11 @@
         "id": 347,
         "title": "Mac: try the reports of the 0.11.1 review that nobody has run",
         "description": "Some reports about the Mac window, two displays, focus and the end of playback were only read out of the code. Each is tried in the running app, and fixed or crossed off.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Last in the order. Also: whether the audio engine rests once the last song of a folder has ended."
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Last in the order. Also: whether the audio engine rests once the last song of a folder has ended. First batch, 2026-12-28: five happened and are fixed (160c922e, 428ee14b, b2749efb, 89a1f0cd, 48c9537a), two don't happen (a start that brings back only Settings, and closing the viewer with Settings open). Those about two displays of different density wait for a time when the owner's displays may be used."
       },
       {
         "id": 353,
@@ -2260,6 +2260,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "Found by Ember on Windows, 2026-12-28. Two of six normal runs were slowed down by CI on the same PC, and these failed: library_change (deleting, favorites, a new album, a burst) and details_read (a file that can't be read is tried once). Under a deliberate load of 32 processes it was a different one to three each time, also from thumbs, decode_pool (stuck_walks), audio_play, library_file and export. Start with details_read and library_file, which were in both. The cure is mostly the one from several_dead_drives (9ddc9ff5): wait for the thing itself, with a long limit, not for a few milliseconds. The CI job of b39c3be7 failed the same way, with a load test running on the same PC: a_copy_of_the_photo_on_screen_makes_it_sharp_as_well and a_copy_finishes_for_its_own_photo_however_far_someone_has_gone (library_file), and export_an_unlocked_pdf_page_at_full_size_after_navigation. They passed in the next step of that run."
+      },
+      {
+        "id": 355,
+        "title": "Mac: a change to the photo library that never gets an answer keeps Blaze from quitting",
+        "description": "If Photos never answers a saved rotation, a second one that waits behind it has no time limit of its own. With the window closed, nobody can ask to quit again, and Blaze stays without a window until it's force quit.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Found by Fabio in the core's test rig while fixing 48c9537a (#347): after 600 s it still waits. With a window, a second Quit gives up. To decide: how long a closing Blaze waits, and how it says that an edit wasn't saved. It has never been seen with a real Photos library."
       },
       {
         "id": 348,

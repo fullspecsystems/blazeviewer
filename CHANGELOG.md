@@ -22,6 +22,11 @@ with any pre-release suffix carried only by the tag.
 - Mac: You can go from Quick Full Screen straight into the Mac's own full screen. View > Enter Full Screen and Control-Command-F did nothing there.
 - Mac: In the Mac's own full screen, the View menu now says Exit Full Screen.
 - Mac: After the Mac's own full screen, the window goes back to the size and place it had. Unless Blaze had been started with a file, it came back smaller and in the middle of the screen, and stayed that way the next time.
+- Mac: A text field keeps the keyboard when you come back to Blaze from another app or Spotlight. The next keys you typed could act on the photo instead.
+- Mac: A key typed into a password prompt is no longer saved as a shortcut while Settings waits for one.
+- Mac: Closing the window while a second rotation of a photo in your Photos library was waiting no longer keeps Blaze running without a window.
+- Mac: The file you started Blaze with from a terminal opens from Finder the first time you ask for it again.
+- `--start-at`, `--shuffle` and `--reverse` only apply to what opens first, not to files you open later.
 - Mac: Leaving Quick Full Screen is about four times faster, and the window no longer slides on the way. A playing video keeps running more smoothly through it.
 - Mac: Settings opens over the photo when Blaze is in the Mac's own full screen. It opened on the desktop, and the Mac switched there.
 - Mac: Browsing a network share no longer waits for the icon in the title bar. For a file there, the icon now appears when the pointer is over the title. A share that was slow or had stopped answering could hold the window.
