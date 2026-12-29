@@ -258,7 +258,7 @@ pub fn reading(left: usize) -> String {
 /// The box that hides the ordinary ones.
 pub fn only_marked(n: usize) -> String {
     match n {
-        1 => "Show only the 1 marked".into(),
+        1 => "Show only the marked one".into(),
         n => format!("Show only the {} marked", number(n)),
     }
 }
