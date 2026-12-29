@@ -2594,12 +2594,21 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 374,
+        "title": "Blaze in other languages",
+        "description": "The owner, 2026-12-29: \"at some point I might have to localize this project, and I figure that's going to be a hell of a project.\" No date and no languages yet. Counted roughly that day, by a script over the string literals: about 2,200 different texts with 9,600 words, 1,150 of them in the shared core, 820 only on the Mac, 720 only on Windows and Linux, and some 290 in both shells. There's no catalog of texts on any system. What makes it hard isn't the number: (1) texts put together from parts in code, such as counts (\"3 Items\") and names of kinds; (2) places where code compares a text that's shown; (3) dates, numbers and sorting; (4) right-to-left layout in the panels that Blaze draws itself; (5) room in buttons; (6) the guides on the website. Suggested order: one catalog for the shared core with an id for each text and plural rules, then the Mac's own String Catalog and the winit shell on the same source, one language to prove it, then others. Until then, for new code: whole sentences, never put together from words; counts in one place; and never compare or save a text that's shown.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 124,
+      "taskCount": 125,
       "completedCount": 3,
       "tags": [
         "master"

@@ -39,6 +39,40 @@ pub struct Sort {
     pub reversed: bool,
 }
 
+impl Sort {
+    /// The order that the settings have, by its name there. A name nobody knows is the usual order.
+    pub fn kept(settings: &crate::settings::Settings) -> Sort {
+        let by = SortBy::ALL
+            .into_iter()
+            .find(|by| by.name() == settings.browse_sort);
+        Sort {
+            by: by.unwrap_or_default(),
+            reversed: settings.browse_sort_reversed,
+        }
+    }
+}
+
+impl SortBy {
+    const ALL: [SortBy; 5] = [
+        SortBy::Folder,
+        SortBy::Name,
+        SortBy::Size,
+        SortBy::Modified,
+        SortBy::Kind,
+    ];
+
+    /// What it's called in the settings. The usual order has no name there, so its line isn't written.
+    pub fn name(self) -> &'static str {
+        match self {
+            SortBy::Folder => "",
+            SortBy::Name => "name",
+            SortBy::Size => "size",
+            SortBy::Modified => "modified",
+            SortBy::Kind => "kind",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SortBy {
     /// As Next goes: folder by folder.
@@ -306,9 +340,26 @@ pub(crate) type ReadFolder = Arc<
         + Sync,
 >;
 
+impl Browse {
+    /// As somebody left it: the layout and the order are from the settings. Everything else begins anew with every start.
+    pub fn kept(settings: &crate::settings::Settings) -> Browse {
+        Browse {
+            layout: match settings.browse_grid {
+                true => Layout::Grid,
+                false => Layout::List,
+            },
+            sort: Sort::kept(settings),
+            comes_back: settings.browse_open,
+            ..Browse::default()
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Browse {
     pub(crate) visible: bool,
+    /// It was open at the end of the last time, and nobody has opened a folder yet.
+    pub(crate) comes_back: bool,
     /// What the viewer had open when Browse last looked.
     pub(crate) viewing: Viewing,
     pub(crate) place: Place,

@@ -58,6 +58,18 @@ final class BrowseNSTable: NSTableView {
         return view
     }()
 
+    /// When the table gets wider or narrower, what it draws by itself around the rows is drawn again: the stripe in
+    /// the room below the last row. AppKit only draws that when it's told to, and otherwise shows what it drew last
+    /// for the part that comes into sight. So a list that was narrow when the theme changed to dark, and was made
+    /// wider then, had a white strip under its last row, on macOS 15 and on macOS 27 (light, tiles, a list, a narrow
+    /// window, dark, a wide window).
+    override func setFrameSize(_ newSize: NSSize) {
+        let was = frame.width
+        super.setFrameSize(newSize)
+        guard newSize.width != was else { return }
+        for view in subviews where !(view is NSTableRowView) { view.needsDisplay = true }
+    }
+
     // MARK: Files dragged over it
 
     /// A drag has left the table, or it's over: for whatever a coordinator shows about it by itself.
@@ -1121,7 +1133,17 @@ struct BrowseList: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { shown?.rows ?? 0 }
 
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { BrowseRowView() }
+        /// Row views are used again, as the cells are. Under a held key a page turn takes a page of rows out and puts
+        /// another in, and every row view was made new for it: measured in the test Mac with 40 rows in sight, adding
+        /// the rows was two thirds of the scroll, and the layers of all those new views most of the display after it.
+        private static let rowID = NSUserInterfaceItemIdentifier("BrowseRow")
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            if let had = tableView.makeView(withIdentifier: Self.rowID, owner: nil) as? BrowseRowView { return had }
+            let made = BrowseRowView()
+            made.identifier = Self.rowID
+            return made
+        }
 
         func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
             guard let column, let which = Column(rawValue: column.identifier.rawValue) else { return nil }
