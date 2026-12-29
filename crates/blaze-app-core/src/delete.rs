@@ -300,15 +300,32 @@ mod windows_bin {
         };
     }
 
+    /// The path as the shell takes it, ending in a nul: without the `\\?\` that it doesn't know, and a share's
+    /// `\\?\UNC\server\share` as `\\server\share`.
+    pub(super) fn shell_path(path: &Path) -> Vec<u16> {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let unc: Vec<u16> = r"\\?\UNC\".encode_utf16().collect();
+        let long: Vec<u16> = r"\\?\".encode_utf16().collect();
+        let mut out = if wide.len() > unc.len()
+            && wide[..unc.len()].iter().zip(&unc).all(|(a, b)| {
+                char::from_u32(u32::from(*a)).map(|c| c.to_ascii_uppercase())
+                    == char::from_u32(u32::from(*b))
+            }) {
+            let mut share: Vec<u16> = r"\\".encode_utf16().collect();
+            share.extend_from_slice(&wide[unc.len()..]);
+            share
+        } else if wide.starts_with(&long) {
+            wide[long.len()..].to_vec()
+        } else {
+            wide
+        };
+        out.push(0);
+        out
+    }
+
     pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
         COM.with(|_| {});
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        // The shell doesn't take a `\\?\` path.
-        let start = if wide.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16]) {
-            4
-        } else {
-            0
-        };
+        let wide = shell_path(path);
         let sink: IFileOperationProgressSink = Sink(RefCell::new(Told::default())).into();
         // SAFETY: COM calls on this thread with a path and a sink that outlive them.
         let told = unsafe {
@@ -316,9 +333,8 @@ mod windows_bin {
                 CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
             op.SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)
                 .map_err(|e| e.to_string())?;
-            let item: IShellItem =
-                SHCreateItemFromParsingName(PCWSTR(wide[start..].as_ptr()), None)
-                    .map_err(|e| e.to_string())?;
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None)
+                .map_err(|e| e.to_string())?;
             op.DeleteItem(&item, &sink).map_err(|e| e.to_string())?;
             op.PerformOperations().map_err(|e| e.to_string())?;
             if op
@@ -753,6 +769,22 @@ mod tests {
         // Both deleted in the same second: either could be the file.
         assert_eq!(pick(&["/link/y.jpg", "/real/y.jpg"]), None);
         assert_eq!(pick(&[]), None);
+    }
+
+    /// A path reaches the shell without `\\?\`, and a share's long form as the share.
+    #[cfg(windows)]
+    #[test]
+    fn a_long_path_reaches_the_shell_as_it_knows_it() {
+        use std::path::Path;
+        let shell =
+            |p: &str| String::from_utf16_lossy(&super::windows_bin::shell_path(Path::new(p)));
+        assert_eq!(
+            shell(r"\\?\UNC\server\share\a.jpg"),
+            "\\\\server\\share\\a.jpg\0"
+        );
+        assert_eq!(shell(r"\\?\C:\photos\a.jpg"), "C:\\photos\\a.jpg\0");
+        assert_eq!(shell(r"C:\photos\a.jpg"), "C:\\photos\\a.jpg\0");
+        assert_eq!(shell(r"\\server\share\a.jpg"), "\\\\server\\share\\a.jpg\0");
     }
 
     /// The pure decision: recycle unless a policy or the volume explicitly nukes.

@@ -5956,6 +5956,15 @@ impl ApplicationHandler for App {
                 }
             }
 
+            // Back in front: Browse reads its folder again, as files may have been put there or taken away in
+            // Explorer meanwhile (task #260). Off this thread, like any reading of it.
+            WindowEvent::Focused(true) => {
+                if browse_pane::kind().is_some() && self.core.browse_on_screen() {
+                    self.core.browse_refresh();
+                    self.sync_browse();
+                }
+            }
+
             // Focus loss can swallow the key-up event; clear held keys so
             // navigation never gets stuck auto-advancing (a known winit repeat /
             // lost-key-up hazard, called out in CLAUDE.md).
