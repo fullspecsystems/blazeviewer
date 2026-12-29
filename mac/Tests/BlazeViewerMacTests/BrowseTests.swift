@@ -115,6 +115,8 @@ final class BrowseTests: XCTestCase {
         list.show(browse.state, width: 400)
         XCTAssertEqual(table.selectedRow, 0)
         XCTAssertTrue(browse.state.hasKeys)
+        XCTAssertEqual(list.tableView(table, selectionIndexesForProposedSelection: []), [0], "a click beside the rows")
+        XCTAssertEqual(list.tableView(table, selectionIndexesForProposedSelection: [2]), [2])
         // The header of Size, once and once more.
         let size = try XCTUnwrap(table.tableColumns.last?.sortDescriptorPrototype)
         table.sortDescriptors = [size]

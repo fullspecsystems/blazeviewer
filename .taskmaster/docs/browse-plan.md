@@ -160,6 +160,12 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 
 ## Handoff
 
+- **2026-12-29 · Rowan · the Mac pane.** Used in a trial copy on macOS 27.3.1, dark and light: ⌘B and its button, the arrows' row and Space,
+  clicks, a double-click that plays a film, clicks while it plays, the filter with ⌘F and Return, the grid, the tree with a click and a
+  double-click, View This Folder with subfolders, Show Current Photo, Tab, F, windows from 640 to 1300 points wide, and Details beside it.
+  No crash report. **Not tried by hand**: dragging a folder onto the photo, a network drive in the app, a second display, the Mac's own full screen,
+  VoiceOver, macOS 14 and 15. All Rust and Swift sets pass on the Mac, and the Rust ones on Linux arm64.
+- **To go back**: without the switch `ContentView` builds the photo as before, and there's no menu item and no button.
 - **2026-12-28 · Rowan · shared core.** Everything under "What there is". 60 tests, three of them random against a simple model, and
   25 deliberate mistakes that they caught. All Rust sets pass on the Mac. On Linux arm64 the strict check and the core's tests pass
   with the features the AppImage has. Not run on Windows yet. Nobody has seen any of it on a screen: no host calls it. The calls for the Mac app are in `blaze-mac-ffi/src/browse.rs`.

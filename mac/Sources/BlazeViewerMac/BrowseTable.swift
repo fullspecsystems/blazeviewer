@@ -401,8 +401,20 @@ struct BrowseList: NSViewRepresentable {
         /// A wider column says more.
         func tableViewColumnDidResize(_ note: Notification) { renew() }
 
-        /// The core says which row it is. The table only follows, but a press may show it at once.
-        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { true }
+        /// The core says which row it is. A press may show it at once, but a click beside the rows doesn't take it away.
+        func tableView(
+            _ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet
+        ) -> IndexSet {
+            proposed.isEmpty ? tableView.selectedRowIndexes : proposed
+        }
+
+        /// A row that was only dragged isn't where somebody is.
+        func tableView(
+            _ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt point: NSPoint,
+            operation: NSDragOperation
+        ) {
+            table.selectRowIndexes(shown?.focus.map { IndexSet(integer: $0) } ?? IndexSet(), byExtendingSelection: false)
+        }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
             guard !telling, let now = tableView.sortDescriptors.first, let key = now.key, let by = Column(rawValue: key)
@@ -566,6 +578,11 @@ struct BrowseTree: NSViewRepresentable {
             cell.show(r) { [model] in model.toggleTree(r) }
             return cell
         }
+
+        /// The folder that's listed is the one that's marked, and the core says when it's another.
+        func tableView(
+            _ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet
+        ) -> IndexSet { tableView.selectedRowIndexes }
 
         @objc private func clicked() {
             guard table.clickedRow >= 0 else { return model.takeKeys() }
