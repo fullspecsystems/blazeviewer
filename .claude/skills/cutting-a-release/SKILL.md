@@ -228,6 +228,12 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
 - **Try the first start on a new Mac, before publishing:** switch the macOS VM to its clean snapshot, start it up, install the package and open
   it. Do that at least three times with the Mac on for two minutes before, three times right after its startup, and three times with
   `open -g`. 0.11.0 went out with a crash that showed in three of three starts after two minutes and in none right after the startup.
+- **Notarization is skipped without a word that stands out** when `release-macos.sh` runs from a worktree: it only looks for
+  `.env.release` beside itself. Source the main checkout's file into the environment of that one command, and look for
+  `Notarized + stapled` and `Sparkle appcast` in the log. Without them there's no appcast.xml either. (0.11.2)
+- **The ARM64 CI job fails on 15 HDR and HEVC tests**, and then runs no others: its account lacks Microsoft's video extensions
+  (#336). Compare the list with the last one, and run the suites in the owner's account in that VM. (0.11.0, 0.11.2)
+- **The AppImages need a whole clone,** because a worktree's `.git` is a file that points outside the container.
 - **A patch release keeps the news of the big one:** `update-site-version.sh` replaces What's New on the download page. For 0.11.1 the notes
   of 0.11.0 were put back by hand, with one line about the patch above them. No list of crashes there (the owner, 2026-12-28).
 - **Quit it every way there is, and look for crash reports:** Esc, Command-Q, Command-W and the red button, with and without Settings open.

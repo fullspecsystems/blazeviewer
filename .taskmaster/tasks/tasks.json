@@ -2210,17 +2210,6 @@
         "subtasks": []
       },
       {
-        "id": 338,
-        "title": "Running Setup again keeps the downloaded speech models and engine",
-        "description": "Models and components are kept in %LOCALAPPDATA%\\BlazeViewer\\models and \\components, which is Velopack's own install folder. Velopack's Setup, run over an existing install (repair), moves that whole folder aside and deletes it once the new install is in (install.rs on Velopack's develop branch; check the 1.2 tag we ship). So a repair deletes hundreds of MB that then have to be downloaded again. Found in the 0.11.1 review.",
-        "details": "Move both folders out of the install folder (for example %LOCALAPPDATA%\\BlazeViewer Data, or under the publisher), in config.rs models_dir/components_dir. Move what's there once at start (a rename on the same disk), and keep reading the old place until it's moved. Uninstall empties the install folder today, which removes them; after the move, the --veloapp-uninstall hook must delete the new folder, or they'd be left behind. Check the Mac and Linux paths aren't changed.\n\nDone 2026-12-28 (Ember), with Rowan's four changes: %LOCALAPPDATA%\\BlazeViewer Data\\{models,components} (data_folders.rs). Moved at each start, each folder on its own; a folder that can't be moved is used where it is and tried again next start; decided once per start (config.rs OnceLock). The --veloapp-install hook rescues both from BlazeViewer.<16 alphanumerics> (the root Setup set aside, deleted only after the hook returns; read at the 1.2.161 tag: rename, then install_impl's run_hook waits up to 30 s, then remove_dir_all). Uninstall removes the two by name and the folder only if empty. Nothing from a relative or missing LOCALAPPDATA. Nine tests with real folders, one with a locked DLL. Open until the live Setup-over-install check: Rowan, in the ARM64 VM with the 0.11.2 packages.",
-        "testStrategy": "A test of the paths (and the one-time move with a throwaway LOCALAPPDATA). Then, with the owner's OK since it rewrites the uninstall entry, shortcuts and file types (back up the registry first): install to a scratch folder with --installto, download a model, run Setup again, and the model is still there; uninstall, and it's gone.",
-        "status": "in-progress",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": []
-      },
-      {
         "id": 339,
         "title": "Tapping through recordings with the Transcript tab open loads the model once",
         "description": "Each recording on screen starts a transcription Job, and each Job calls host.engine(model) on its own thread, which opens the model again: hundreds of MB, and the graphics card where it's used. A Job that's dropped can't stop a load that has begun, so tapping through recordings can have several loads at once. Found in the 0.11.1 review (transcription.rs Job::start, blaze-app transcribe.rs engine()).",
@@ -2235,11 +2224,11 @@
         "id": 353,
         "title": "Show a key by what's printed on it",
         "description": "Menus, Settings > Shortcuts and Help name every key by its US letter. On a French keyboard the key that's called Z there is the one that prints W, so somebody looks for the wrong key.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [],
-        "details": "Seen by Fabio while building #343. Keys without Command or Ctrl go by their place, which is right, but then the name has to be what's on that key. The Mac can already read the layout's table (KeyPrint.swift), and winit can say what a key prints. The keymap file keeps the US names. The names change when somebody switches the keyboard layout. Not decided by the owner yet."
+        "details": "Seen by Fabio while building #343. Keys without Command or Ctrl go by their place, which is right, but then the name has to be what's on that key. The Mac can already read the layout's table (KeyPrint.swift), and winit can say what a key prints. The keymap file keeps the US names. The names change when somebody switches the keyboard layout. Not decided by the owner yet. || The owner, 2026-12-28: keys without Ctrl or Command go by what they print as well, so M mutes on every keyboard. Only a key that a keyboard doesn't print keeps its place, and is named by what's on it. The shared part and the Mac are on Fabio's branch fabio/printed-keys, with a plan. Windows is Ember's. For 0.12."
       },
       {
         "id": 354,

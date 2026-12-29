@@ -6,14 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
-**Unreleased · Rowan · Which program saved a picture (all platforms)**
+**0.11.2 · Rowan · Which program saved a picture (all platforms)**
 
 - Details has a row "Last saved with" for a PNG or JPEG whose file keeps a history of its saves, as Photoshop, Affinity and GIMP write it.
   A PNG that only names a program has "Software" instead. Most pictures have neither.
 - Guides: Details, and where the data of AI images is explained: an editor may leave that data out when it exports a picture, and this row
   shows it. Blaze's own Export leaves it out, too, unless "Generation data" is kept.
 
-**Unreleased · Fabio, Rowan · Small things on the Mac**
+**0.11.2 · Fabio, Rowan · Small things on the Mac**
 
 - For a file on a network share, the icon in the title bar appears when the pointer is over the title.
 - Settings opens over the photo in the Mac's own full screen.
@@ -21,7 +21,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - Quitting waits at most five seconds for changes to a Photos library, and says what wasn't saved or confirmed. Guides: Apple Photos, if it
   says what happens to a rotation when Blaze quits.
 
-**Unreleased · Fabio · Globe-F and the Mac's own full screen (Mac)**
+**0.11.2 · Fabio · Globe-F and the Mac's own full screen (Mac)**
 
 - Globe-F enters the Mac's own full screen and leaves it, as the View menu shows. F alone is still Quick Full Screen, and it leaves the
   Mac's full screen, too.
@@ -29,7 +29,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - The Globe key with a letter belongs to macOS (dictation, emoji, Fill and Center), and can't be recorded in Settings > Shortcuts.
 - Guides: Shortcuts, Zoom and Pan, and wherever full screen on the Mac is explained. No pictures.
 
-**Unreleased · Rowan · Chapter times in Details (all platforms)**
+**0.11.2 · Rowan · Chapter times in Details (all platforms)**
 
 - In Details, the time of each chapter is a link: a click goes there. That's for audiobooks, podcasts and albums in one file. Films don't
   list their chapters in Details.
@@ -37,13 +37,13 @@ the published manual. Use the Git history of this file for earlier releases.
   the transcript do the same.
 - Guides: Audio (Chapters, Audiobooks, and Albums in One File; Read a Song's Details). A picture of Details with chapters would show it.
 
-**Unreleased · Ember · Where the speech models are kept (Windows)**
+**0.11.2 · Ember · Where the speech models are kept (Windows)**
 
 - The downloaded speech models and the speech engine are in `%LOCALAPPDATA%\BlazeViewer Data` (`models`, `components`), no longer in
   `%LOCALAPPDATA%\BlazeViewer`. They're moved there by themselves at the first start, and running Setup again keeps them.
   Uninstalling removes them. Guides: Transcripts, if it says where models are kept or how to free the space.
 
-**Unreleased · Ember and Fabio · Shortcuts on other keyboards (all platforms)**
+**0.11.2 · Ember and Fabio · Shortcuts on other keyboards (all platforms)**
 
 - With Ctrl (Command or Control on the Mac), a shortcut goes by the letter or punctuation printed on the key: Ctrl+A is the key marked A on a French keyboard. Without
   Ctrl, keys keep their place, so Z and X stay side by side. The digit row and the number pad always keep their place.
@@ -89,7 +89,7 @@ the published manual. Use the Git history of this file for earlier releases.
   Mac, turning off "Automatically check for updates" stops this, too.
 - Only lists that FullSpec Systems has signed count, and every file is checked before it's used.
 
-**Unreleased · Rowan · Panels that can be read over a white photo (Windows, Linux)**
+**0.11.0 · Rowan · Panels that can be read over a white photo (Windows, Linux)**
 
 - **Info panel opacity** in Settings ▸ Appearance is called **Panel opacity** now, as on the Mac. It goes from 50% to 100% and
   starts at **92%** instead of 75%. It counts for the panels, the info line and the toolbar.
