@@ -168,6 +168,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   go through the view's own methods to the end of a drag. (Hit 2026-12-29.)
 - **A made-up drag "leaves" the table by itself:** the target was found with `hitTest`, and the table's ring for a drop is a view over
   the table. AppKit goes by who has registered for dragged types, not by who is on top. (Hit 2026-12-29.)
+- **A test of "this view is drawn again" passes with and without the fix:** in a test's window, which isn't on the screen, AppKit marks
+  a table's own views for display whenever the table's size changes, and a view's `needsDisplay` always answers no there (its layer's
+  doesn't). In the real window AppKit left the stripe below a list's last row as it was drawn in the other theme, for the part a narrow
+  window had hidden. Try such a fix in the real app with the steps that show the fault, before and after, and write no test that can't
+  fail. (Hit 2026-12-29: a white strip under the list in the dark theme.)
 
 ## When something only appears after a click
 
