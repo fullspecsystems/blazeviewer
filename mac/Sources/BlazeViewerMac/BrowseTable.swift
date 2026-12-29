@@ -178,8 +178,12 @@ final class BrowseRowView: NSTableRowView {
     override var isSelected: Bool { didSet { mark() } }
 
     private func mark() {
-        outline.isHidden = !inViewer
-        outline.onAccent = isSelected && isEmphasized
+        // Laid out again only when the outline is another: a row is selected or not with every photo while a key is
+        // held, and a layout for each of those was most of what following cost.
+        let (hidden, onAccent) = (!inViewer, isSelected && isEmphasized)
+        guard outline.isHidden != hidden || (!hidden && outline.onAccent != onAccent) else { return }
+        outline.isHidden = hidden
+        outline.onAccent = onAccent
         needsLayout = true
     }
 
@@ -198,9 +202,26 @@ final class BrowseRowView: NSTableRowView {
 }
 
 @MainActor func browseSymbol(_ name: String, size: CGFloat, _ color: NSColor) -> NSImage? {
+    // Kept: a row asks for its few again whenever it's filled and whenever it's selected or not, which is with every
+    // photo while a key is held. Making them anew was a good part of what following cost.
+    let key = BrowseSymbols.Key(name: name, size: size, color: color)
+    if let had = BrowseSymbols.kept[key] { return had }
     let how = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
         .applying(NSImage.SymbolConfiguration(hierarchicalColor: color))
-    return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(how)
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(how)
+    BrowseSymbols.kept[key] = image
+    return image
+}
+
+@MainActor private enum BrowseSymbols {
+    struct Key: Hashable {
+        let name: String
+        let size: CGFloat
+        let color: NSColor
+    }
+    static var kept: [Key: NSImage] = [:]
+    /// The check of a checked file, by its size and whether it's on the selection's colour.
+    static var checks: [String: NSImage] = [:]
 }
 
 @MainActor func browseLabel(_ size: CGFloat = NSFont.systemFontSize) -> NSTextField {
@@ -522,9 +543,17 @@ private final class BrowseNameCell: NSTableCellView {
         arrow.image = browseSymbol(isOpen ? "chevron.down" : "chevron.right", size: 9, strong ? .white : .secondaryLabelColor)
         // In the colour of the name beside it.
         eye.image = browseSymbol("eye.fill", size: 9, strong ? .white : .labelColor)
-        let colours: [NSColor] = strong ? [.controlAccentColor, .white] : [.white, .controlAccentColor]
-        check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
-            .withSymbolConfiguration(.init(pointSize: badge, weight: .regular).applying(.init(paletteColors: colours)))
+        // Only a checked file has one to show.
+        guard !check.isHidden else { return }
+        let which = "\(badge) \(strong)"
+        if let had = BrowseSymbols.checks[which] {
+            check.image = had
+        } else {
+            let colours: [NSColor] = strong ? [.controlAccentColor, .white] : [.white, .controlAccentColor]
+            check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
+                .withSymbolConfiguration(.init(pointSize: badge, weight: .regular).applying(.init(paletteColors: colours)))
+            BrowseSymbols.checks[which] = check.image
+        }
     }
 
     override var backgroundStyle: NSView.BackgroundStyle { didSet { paint() } }
