@@ -35,6 +35,7 @@ mod pdf_text;
 mod photos;
 #[cfg(any(debug_assertions, feature = "pretend-library"))]
 mod pretend_library;
+mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
 use pdf_text::PdfTextInput;
