@@ -79,8 +79,8 @@ the text opens the same list. So nobody has to look anything up, which was the o
 ## Subfolders come later
 
 The owner, 2026-12-29: "a checkbox somewhere to toggle recursive naming, but I'm not sure if that should be out of scope for the first version, because you could
-make a giant disaster of a file system if you do that wrong." *Suggested:* not in the first version, and the first thing after it, since a whole music collection
-needs it.
+make a giant disaster of a file system if you do that wrong." **Decided the same day:** not in the first version, and the first thing after
+it, since a whole music collection needs it. The owner on the rules below: "a reasonable way to rein it in".
 
 **First version: only what's selected gets a new name.** Several selected folders get new names themselves, as in Finder, and nothing in them is touched. Files of
 several folders can be selected together where those are open in the list.
