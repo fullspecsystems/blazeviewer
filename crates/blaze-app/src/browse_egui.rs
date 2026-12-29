@@ -61,6 +61,16 @@ pub struct EguiBrowse {
     last_click: Option<(u64, usize, std::time::Instant)>,
 }
 
+/// How the photo on screen is marked, as in the Windows pane: an eye where a folder has its arrow (the owner, 2026-12-29,
+/// as a try), or the outline round the row it replaced, kept to go back to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Eye,
+    #[allow(dead_code)]
+    Outline,
+}
+const MARK: Mark = Mark::Eye;
+
 /// A row's file or folder being renamed: what's in its field, and why the core refused the last try, if it did.
 pub struct Renaming {
     pub at: At,
@@ -961,7 +971,7 @@ fn rows(
             // A checked row looks selected too; the photo on screen has a thin outline in the accent, drawn last and
             // over the row so that the name keeps its room, unless it's all that's selected (the owner, 2026-12-29).
             let all_selected = selected && view.selected == 1;
-            let outline = r.here && !all_selected;
+            let outline = MARK == Mark::Outline && r.here && !all_selected;
             // As Explorer has them: the selection in the accent while Browse has the keys and in grey without, and the
             // row under the pointer fainter than either, so that it never looks like the one selected.
             if selected {
@@ -983,7 +993,9 @@ fn rows(
             // Folders opened in the list: what's in them is indented, and a folder has its arrow in the room before it.
             let nests = view.folders > 0 && view.layout == blaze_app_core::browse::Layout::List;
             const STEP: f32 = 16.0; // an indent, and a folder's arrow, at any size of picture
-            let indent = (r.depth + usize::from(nests)) as f32 * STEP;
+                                    // The room before the icon is a folder's arrow's, and the eye's at the photo on screen.
+            let room = nests || MARK == Mark::Eye;
+            let indent = (r.depth + usize::from(room)) as f32 * STEP;
             let icon_rect = Rect::from_center_size(
                 egui::pos2(cell.left() + PAD + indent + icon_pt / 2.0, cell.center().y),
                 egui::Vec2::splat(icon_pt),
@@ -1000,6 +1012,10 @@ fn rows(
                 };
                 let at = Rect::from_center_size(arrow_rect.center(), egui::Vec2::splat(8.0));
                 icon::paint_tinted(ui, at, glyph, p.text_secondary);
+            }
+            if MARK == Mark::Eye && r.here {
+                let at = Rect::from_center_size(arrow_rect.center(), egui::Vec2::splat(11.0));
+                icon::paint_tinted(ui, at, Icon::Eye, p.text);
             }
             if r.is_folder {
                 icon::paint_tinted(
