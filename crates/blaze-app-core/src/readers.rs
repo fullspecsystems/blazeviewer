@@ -423,7 +423,8 @@ mod tests {
     #[test]
     fn a_folder_the_mac_asks_about_holds_up_no_other() {
         let home = Path::new("/Users/me");
-        let guards = |path: &str| guarded(home, Path::new(path)).map(|p| p.display().to_string());
+        // As paths, not as text: Windows writes them with other slashes.
+        let guards = |path: &str| guarded(home, Path::new(path));
         for (path, own) in [
             ("/Users/me/Desktop", Some("/Users/me/Desktop")),
             ("/Users/me/Documents/2025/May", Some("/Users/me/Documents")),
@@ -442,14 +443,7 @@ mod tests {
             ("/Users/me", None),
             ("/Users/you/Desktop", None),
         ] {
-            let own = own.map(|p| {
-                Path::new(p)
-                    .components()
-                    .collect::<PathBuf>()
-                    .display()
-                    .to_string()
-            });
-            assert_eq!(guards(path), own, "{path}");
+            assert_eq!(guards(path), own.map(PathBuf::from), "{path}");
         }
         // Two that wait there leave room for the rest of this computer.
         let readers = Readers::default();
