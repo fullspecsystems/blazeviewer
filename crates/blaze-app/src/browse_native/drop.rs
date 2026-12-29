@@ -9,6 +9,10 @@
 //!
 //! The core moves or copies the files itself, so the source is only ever told they were copied: one told "moved"
 //! would delete them itself, before the core has done anything.
+//!
+//! What's shown is what's done: the shell's drag image says "Move to …" or "Copy to …" from a drop description on the
+//! data object, set here by what the core will do, also where the effect that Windows allows is only Copy (a drag
+//! that began in Browse offers other programs no more than that).
 
 use std::path::{Path, PathBuf};
 
@@ -18,13 +22,16 @@ use windows::core::{implement, Ref};
 use windows::Win32::Foundation::{HWND, POINT, POINTL};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::IDataObject;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Ole::{
     IDropTarget, IDropTarget_Impl, RegisterDragDrop, RevokeDragDrop, DROPEFFECT, DROPEFFECT_COPY,
     DROPEFFECT_MOVE, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemServices::{MODIFIERKEYS_FLAGS, SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::UI::Shell::{
-    IShellItemArray, SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH,
+    CLSID_DragDropHelper, IDropTargetHelper, IShellItemArray, SHCreateShellItemArrayFromDataObject,
+    DROPDESCRIPTION, DROPIMAGETYPE, DROPIMAGE_COPY, DROPIMAGE_INVALID, DROPIMAGE_MOVE,
+    DROPIMAGE_NONE, SIGDN_FILESYSPATH,
 };
 
 use super::win::*;
@@ -57,14 +64,29 @@ pub(super) struct Answer {
 pub(super) struct Target {
     window: isize,
     tree: bool,
+    /// What's dragged, for its drop description, while it's over this window.
+    data: std::cell::RefCell<Option<IDataObject>>,
+    /// The shell's helper that draws the drag image over this window.
+    helper: Option<IDropTargetHelper>,
 }
 
 /// Make the list and the tree places to drop files on. Undone by [`revoke`].
 pub(super) fn register(list: HWND, tree: HWND) {
     for (window, is_tree) in [(list, false), (tree, true)] {
+        // SAFETY: the shell's drag-image helper, a plain COM object on this thread.
+        let helper = unsafe {
+            CoCreateInstance::<_, IDropTargetHelper>(
+                &CLSID_DragDropHelper,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )
+            .ok()
+        };
         let target: IDropTarget = Target {
             window: window.0 as isize,
             tree: is_tree,
+            data: std::cell::RefCell::new(None),
+            helper,
         }
         .into();
         // SAFETY: OLE was initialized on this thread by winit; the window is ours and outlives the registration.
@@ -157,7 +179,11 @@ impl Target {
         let (folder, lit) = self.place_at(pt);
         let how = how(keys);
         light(lit);
-        let shown = SHARED.with(|s| {
+        let name = folder
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned());
+        let does = SHARED.with(|s| {
             let mut s = s.borrow_mut();
             let Some(d) = s.dropping.as_mut() else {
                 return DROPEFFECT_NONE;
@@ -168,15 +194,8 @@ impl Target {
                 return DROPEFFECT_NONE;
             };
             if d.ours {
-                // The app's turns wait while its own drag lasts: decided from the paths, as the core would.
-                let moves = |f: &PathBuf| {
-                    let f = plain(f);
-                    f.parent() != Some(folder.as_path()) && !folder.starts_with(f)
-                };
-                return match d.files.iter().any(moves) {
-                    true => DROPEFFECT_COPY,
-                    false => DROPEFFECT_NONE,
-                };
+                // The app's turns wait while its own drag lasts: decided from the paths, as the core decides.
+                return own_does(&d.files, &folder, how);
             }
             match &s.put_answer {
                 Some(a) if a.folder == folder && a.how == how => match a.does {
@@ -187,6 +206,17 @@ impl Target {
                 _ => DROPEFFECT_NONE, // the core hasn't been asked yet: next turn
             }
         });
+        // The drag image says what will be done, in words, whatever effect Windows allows the cursor.
+        let (kind, words) = match does {
+            DROPEFFECT_MOVE => (DROPIMAGE_MOVE, "Move to %1"),
+            DROPEFFECT_COPY => (DROPIMAGE_COPY, "Copy to %1"),
+            _ if name.is_some() => (DROPIMAGE_NONE, ""),
+            _ => (DROPIMAGE_INVALID, ""),
+        };
+        if let Some(data) = self.data.borrow().as_ref() {
+            describe(data, kind, words, name.as_deref().unwrap_or_default());
+        }
+        let shown = does;
         if !effect.is_null() {
             let allowed = *effect;
             *effect = DROPEFFECT(shown.0 & allowed.0);
@@ -198,6 +228,81 @@ impl Target {
                 *effect = DROPEFFECT_COPY;
             }
         }
+    }
+}
+
+/// What a drop from Browse's own drag would do, decided as the core decides, from the paths alone: nothing into where the
+/// files are already or a folder into itself; Ctrl copies and Shift moves; otherwise moved on the same drive.
+fn own_does(files: &[PathBuf], folder: &Path, how: Put) -> DROPEFFECT {
+    let moves = |f: &PathBuf| {
+        let f = plain(f);
+        f.parent() != Some(folder) && !folder.starts_with(f)
+    };
+    if !files.iter().any(moves) {
+        return DROPEFFECT_NONE;
+    }
+    let drive = |p: &Path| {
+        p.components()
+            .next()
+            .map(|c| c.as_os_str().to_ascii_lowercase())
+    };
+    match how {
+        Put::Copy => DROPEFFECT_COPY,
+        Put::Move => DROPEFFECT_MOVE,
+        Put::Usual if files.iter().all(|f| drive(f) == drive(folder)) => DROPEFFECT_MOVE,
+        Put::Usual => DROPEFFECT_COPY,
+    }
+}
+
+/// The words on the drag image, as Explorer has them ("Move to %1" with the folder's name), as a drop description on
+/// the data object. `DROPIMAGE_INVALID` takes them away.
+unsafe fn describe(data: &IDataObject, kind: DROPIMAGETYPE, words: &str, insert: &str) {
+    use windows::Win32::System::Com::{
+        DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+    };
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    let format = RegisterClipboardFormatW(windows::core::w!("DropDescription"));
+    if format == 0 {
+        return;
+    }
+    // The structure is packed: its arrays are filled here and moved in whole.
+    let text = |s: &str| {
+        let mut out = [0u16; 260];
+        for (dst, src) in out.iter_mut().take(259).zip(s.encode_utf16()) {
+            *dst = src;
+        }
+        out
+    };
+    let d = DROPDESCRIPTION {
+        r#type: kind,
+        szMessage: text(words),
+        szInsert: text(insert),
+    };
+    let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of::<DROPDESCRIPTION>()) else {
+        return;
+    };
+    let to = GlobalLock(memory) as *mut DROPDESCRIPTION;
+    if to.is_null() {
+        let _ = windows::Win32::Foundation::GlobalFree(Some(memory));
+        return;
+    }
+    to.write(d);
+    let _ = GlobalUnlock(memory);
+    let fmt = FORMATETC {
+        cfFormat: format as u16,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    let medium = STGMEDIUM {
+        tymed: TYMED_HGLOBAL.0 as u32,
+        u: STGMEDIUM_0 { hGlobal: memory },
+        pUnkForRelease: std::mem::ManuallyDrop::new(None),
+    };
+    if data.SetData(&fmt, &medium, true).is_err() {
+        let _ = windows::Win32::Foundation::GlobalFree(Some(memory));
     }
 }
 
@@ -273,8 +378,15 @@ impl IDropTarget_Impl for Target_Impl {
                 ..Default::default()
             })
         });
-        // SAFETY: a point and an effect Windows gives us for this call.
-        unsafe { self.over(keys, pt, effect) };
+        *self.data.borrow_mut() = data.as_ref().cloned();
+        // SAFETY: a point and an effect Windows gives us for this call; the helper draws the drag image here.
+        unsafe {
+            self.over(keys, pt, effect);
+            if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
+                let p = POINT { x: pt.x, y: pt.y };
+                let _ = helper.DragEnter(hwnd(self.window), data, &p, effect.read());
+            }
+        }
         Ok(())
     }
 
@@ -285,13 +397,27 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         // SAFETY: as above.
-        unsafe { self.over(keys, pt, effect) };
+        unsafe {
+            self.over(keys, pt, effect);
+            if let Some(helper) = &self.helper {
+                let p = POINT { x: pt.x, y: pt.y };
+                let _ = helper.DragOver(&p, effect.read());
+            }
+        }
         Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
-        // SAFETY: our own controls.
-        unsafe { light(None) };
+        // SAFETY: our own controls, and the words taken off the drag image again for wherever it goes next.
+        unsafe {
+            light(None);
+            if let Some(data) = self.data.borrow_mut().take() {
+                describe(&data, DROPIMAGE_INVALID, "", "");
+            }
+            if let Some(helper) = &self.helper {
+                let _ = helper.DragLeave();
+            }
+        }
         SHARED.with(|s| s.borrow_mut().dropping = None);
         Ok(())
     }
@@ -304,7 +430,14 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         // SAFETY: as above.
-        unsafe { self.over(keys, pt, effect) };
+        unsafe {
+            self.over(keys, pt, effect);
+            if let (Some(helper), Some(data)) = (&self.helper, _data.as_ref()) {
+                let p = POINT { x: pt.x, y: pt.y };
+                let _ = helper.Drop(data, &p, effect.read());
+            }
+        }
+        *self.data.borrow_mut() = None;
         let dropped = SHARED.with(|s| s.borrow_mut().dropping.take());
         // SAFETY: our own controls.
         unsafe { light(None) };
@@ -340,6 +473,53 @@ mod tests {
             how(MODIFIERKEYS_FLAGS(0xC)),
             Put::Copy,
             "Ctrl and Shift: Ctrl wins, as for a copy"
+        );
+    }
+
+    #[test]
+    fn a_drag_from_browse_moves_on_one_drive_and_copies_to_another() {
+        let files = [
+            PathBuf::from(r"C:\photos\a.jpg"),
+            PathBuf::from(r"C:\photos\trip\"),
+        ];
+        assert_eq!(
+            own_does(&files, Path::new(r"C:\other"), Put::Usual),
+            DROPEFFECT_MOVE
+        );
+        assert_eq!(
+            own_does(&files, Path::new(r"D:\backup"), Put::Usual),
+            DROPEFFECT_COPY
+        );
+        assert_eq!(
+            own_does(&files, Path::new(r"C:\other"), Put::Copy),
+            DROPEFFECT_COPY,
+            "Ctrl"
+        );
+        assert_eq!(
+            own_does(&files, Path::new(r"D:\backup"), Put::Move),
+            DROPEFFECT_MOVE,
+            "Shift"
+        );
+    }
+
+    #[test]
+    fn nothing_goes_where_it_is_already_or_into_itself() {
+        let one = [PathBuf::from(r"C:\photos\a.jpg")];
+        assert_eq!(
+            own_does(&one, Path::new(r"C:\photos"), Put::Usual),
+            DROPEFFECT_NONE,
+            "where it is"
+        );
+        let folder = [PathBuf::from(r"C:\photos\trip\")];
+        assert_eq!(
+            own_does(&folder, Path::new(r"C:\photos\trip\day 1"), Put::Usual),
+            DROPEFFECT_NONE,
+            "into itself"
+        );
+        assert_eq!(
+            own_does(&folder, Path::new(r"C:\photos\trip"), Put::Usual),
+            DROPEFFECT_NONE,
+            "onto itself"
         );
     }
 

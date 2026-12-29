@@ -59,6 +59,8 @@ pub mod ids {
     /// File ▸ New Folder and View ▸ Show Sidebar (tasks #360, #260): Browse's.
     pub const NEW_FOLDER: &str = "new_folder";
     pub const BROWSE_SIDEBAR: &str = "browse_sidebar";
+    /// View ▸ Browse (task #260), while Browse is behind its switch only there.
+    pub const BROWSE: &str = "browse";
     // AI generation metadata (task #137) — ids match the corresponding `Action::*.id()`.
     pub const COPY_GEN_PROMPT: &str = "copy_gen_prompt";
     pub const COPY_GEN_DATA: &str = "copy_gen_data";
@@ -365,6 +367,8 @@ pub enum MenuAction {
     NewFolder,
     /// View ▸ Show Sidebar: Browse's places and folders (task #260).
     BrowseSidebar,
+    /// View ▸ Browse: show it or put it away (Ctrl+B).
+    Browse,
     Exit,
     Undo,
     Copy,
@@ -455,7 +459,9 @@ impl MenuAction {
             MenuAction::QuickSortSettings => Action::Settings,
             // The shell does it (`dispatch_menu`); this is only what it's nearest to.
             MenuAction::SelectChecked => Action::SelectAll,
-            MenuAction::NewFolder | MenuAction::BrowseSidebar => Action::Refresh,
+            MenuAction::NewFolder | MenuAction::BrowseSidebar | MenuAction::Browse => {
+                Action::Refresh
+            }
             MenuAction::Exit => Action::Quit,
             MenuAction::Undo => Action::Undo,
             MenuAction::Copy => Action::Copy,
@@ -547,6 +553,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         SELECT_CHECKED => MenuAction::SelectChecked,
         NEW_FOLDER => MenuAction::NewFolder,
         BROWSE_SIDEBAR => MenuAction::BrowseSidebar,
+        BROWSE => MenuAction::Browse,
         EXIT => MenuAction::Exit,
         UNDO => MenuAction::Undo,
         COPY => MenuAction::Copy,
@@ -997,6 +1004,8 @@ pub struct SelectionItems {
     pub new_folder: MenuItem,
     /// View ▸ Show Sidebar, while Browse is on screen; checked while its sidebar is.
     pub sidebar: CheckMenuItem,
+    /// View ▸ Browse, checked while it's open.
+    pub browse: CheckMenuItem,
     deselect: MenuItem,
     delete: MenuItem,
     /// File ▸ Move Selected To.
@@ -1017,6 +1026,7 @@ impl SelectionItems {
             checked: MenuItem::with_id(ids::SELECT_CHECKED, "Select Checked Files", false, None),
             new_folder: MenuItem::with_id(ids::NEW_FOLDER, "New Folder\tCtrl+Shift+N", false, None),
             sidebar: CheckMenuItem::with_id(ids::BROWSE_SIDEBAR, "Show Sidebar", false, true, None),
+            browse: CheckMenuItem::with_id(ids::BROWSE, "Browse\tCtrl+B", true, false, None),
             deselect: new(Action::DeselectAll, "Deselect All"),
             delete: new(Action::DeleteSelected, "Delete Selected"),
             sort: Submenu::new("Move Selected To", true),
@@ -1045,6 +1055,7 @@ impl SelectionItems {
 
     /// New Folder and Show Sidebar go with Browse on screen (tasks #360, #260).
     pub fn browse_shown(&self, on_screen: bool, sidebar: bool) {
+        self.browse.set_checked(on_screen);
         self.new_folder.set_enabled(on_screen);
         self.sidebar.set_enabled(on_screen);
         self.sidebar.set_checked(sidebar);
@@ -1091,7 +1102,6 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let _ = file.append_items(&[
         &item(ids::OPEN_FILE, "Open File…\tO"),
         &item(ids::OPEN_FOLDER, "Open Folder…\tShift+O"),
-        &selection.new_folder,
         &cancel_scan,
         &sep(),
         &save_rotation,
@@ -1220,7 +1230,6 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &step_up,
         &sep(),
         &toolbar,
-        &selection.sidebar,
         &info,
         &full_exif,
         &item(
@@ -1230,6 +1239,14 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &export_mode,
         &toggle_panels,
     ]);
+
+    // Browse's (task #260), only while it's behind its switch: View ▸ Browse and Show Sidebar before Show Toolbar, and
+    // File ▸ New Folder after Open Folder.
+    if crate::browse_pane::kind().is_some() {
+        let _ = view.insert(&selection.browse, 15);
+        let _ = view.insert(&selection.sidebar, 16);
+        let _ = file.insert(&selection.new_folder, 2);
+    }
 
     // Go — folder navigation (Explorer's Alt+↑/←/→ idioms; hints from the live keymap).
     let go = Submenu::new("&Go", true);
@@ -1705,7 +1722,14 @@ pub fn menu_bar_spec(
                     true,
                     s.show_toolbar,
                 ),
-                // Browse's places and folders, while it's on screen (task #260).
+                // Browse itself (Ctrl+B), only behind its switch for now, and its places and folders while it's on
+                // screen (task #260).
+                check(
+                    MenuAction::Browse,
+                    "Browse\tCtrl+B",
+                    crate::browse_pane::kind().is_some(),
+                    browse_shown.is_some(),
+                ),
                 check(
                     MenuAction::BrowseSidebar,
                     "Show Sidebar",

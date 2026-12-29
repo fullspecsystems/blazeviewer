@@ -750,6 +750,8 @@ struct App {
     browse_egui_events: Vec<browse_pane::Event>,
     /// Browse's width in points, which its right edge can be dragged to change. For as long as the app runs.
     browse_width: f32,
+    /// Somebody has dragged Browse's edge: its width is theirs from then on, not a share of the window.
+    browse_width_set: bool,
     /// The user-resizable Inspector width (task #83), same session-only story as `tree_width`.
     inspector_width: f32,
     /// Whether the pointer is over an egui panel/area, from the **live** pointer position
@@ -1492,6 +1494,7 @@ impl App {
             browse_egui: browse_egui::EguiBrowse::default(),
             browse_egui_events: Vec::new(),
             browse_width: browse_pane::WIDTH,
+            browse_width_set: false,
             inspector_width: 360.0,
             pointer_over_panel: false,
             last_pointer: None,
@@ -1830,7 +1833,12 @@ impl App {
         let window = self.window.as_ref().map_or(0, |w| w.inner_size().width);
         let picture = (f64::from(browse_pane::PICTURE) * scale) as u32;
         let least = (f64::from(browse_pane::LEAST) * scale) as u32;
-        let wanted = (f64::from(self.browse_width) * scale).round() as u32;
+        // Until somebody drags its edge: 40 percent of the window, at most its usual width (the owner, 2026-12-29).
+        let wanted = match self.browse_width_set {
+            true => (f64::from(self.browse_width) * scale).round() as u32,
+            false => ((f64::from(window) * 0.4) as u32)
+                .min((f64::from(browse_pane::WIDTH) * scale).round() as u32),
+        };
         wanted
             .min(window.saturating_sub(picture))
             .max(least.min(window))
@@ -1916,6 +1924,7 @@ impl App {
             match event {
                 browse_pane::Event::Width(points) => {
                     self.browse_width = points.max(browse_pane::LEAST);
+                    self.browse_width_set = true;
                     self.refresh_chrome_inset();
                 }
                 // A name typed in a field (task #360): if the core can't give it, the field opens again with what was
@@ -4099,6 +4108,10 @@ impl App {
                 if let Err(why) = self.core.browse_new_folder() {
                     self.core.show_toast(&why);
                 }
+                self.sync_browse();
+            }
+            MenuAction::Browse => {
+                self.core.toggle_browse();
                 self.sync_browse();
             }
             MenuAction::BrowseSidebar => {

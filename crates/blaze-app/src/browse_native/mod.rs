@@ -1298,7 +1298,9 @@ impl NativePane {
         // Explorer's own list is drawn with the ItemsView classes, whose selection is grey in the dark and light blue
         // in the light; the plain Explorer theme outlines it in blue. Its navigation pane is a tree with Explorer's.
         if dark {
-            theme(self.list, w!("DarkMode_ItemsView"));
+            // Explorer's dark theme, as the tree has: its scroll bars are dark. Under DarkMode_ItemsView, whose grey
+            // selection is Windows 11's, the list's scroll bars stayed light whatever else was tried.
+            theme(self.list, w!("DarkMode_Explorer"));
             theme(self.header, w!("DarkMode_ItemsView"));
             theme(self.tree.hwnd, w!("DarkMode_Explorer"));
             theme(self.filter, w!("DarkMode_CFD"));
