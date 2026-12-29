@@ -112,9 +112,13 @@ impl AppCore {
         }
     }
 
+    /// The order is how somebody likes the rows, in every folder, so it's kept for the next start.
     pub fn browse_set_sort(&mut self, sort: Sort) {
         if self.browse.sort != sort {
             self.browse.sort = sort;
+            self.settings.browse_sort = sort.by.name().to_string();
+            self.settings.browse_sort_reversed = sort.reversed;
+            self.save_settings_soon();
             self.ask_browse();
         }
     }
@@ -125,10 +129,12 @@ impl AppCore {
         b.visible && !(b.filter.trim().is_empty() && b.types.is_empty())
     }
 
-    /// A grid or a list, of the same rows.
+    /// A grid or a list, of the same rows. Kept for the next start.
     pub fn browse_set_layout(&mut self, layout: Layout) {
         if self.browse.layout != layout {
             self.browse.layout = layout;
+            self.settings.browse_grid = layout == Layout::Grid;
+            self.save_settings_soon();
             if !self.browse.open.is_empty() {
                 self.ask_browse(); // what's in open folders comes or goes
             }

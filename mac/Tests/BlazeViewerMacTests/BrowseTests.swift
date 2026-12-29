@@ -626,6 +626,34 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: hidden), .text, "Browse isn't there")
     }
 
+    // MARK: What Browse remembers
+
+    /// How wide the sidebar and the list are is how somebody has set the pane up: both come back with the next start. A
+    /// width no pane can have isn't taken, and a model that's given nowhere to keep them writes nothing.
+    func testTheWidthsComeBack() throws {
+        let name = "blaze-browse-test-\(UUID().uuidString)"
+        let kept = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { kept.removePersistentDomain(forName: name) }
+        let first = BrowseModel(core: core, on: true, kept: kept) {}
+        XCTAssertEqual([first.treeWidth, first.listWidth], [160, 340], "the usual ones")
+        XCTAssertNil(kept.object(forKey: BrowseModel.listKey), "nothing is written for a width nobody has changed")
+        first.treeWidth = 212
+        first.listWidth = 478
+        let second = BrowseModel(core: core, on: true, kept: kept) {}
+        XCTAssertEqual([second.treeWidth, second.listWidth], [212, 478])
+
+        kept.set(Double.nan, forKey: BrowseModel.treeKey)
+        kept.set(-20.0, forKey: BrowseModel.listKey)
+        let third = BrowseModel(core: core, on: true, kept: kept) {}
+        XCTAssertEqual([third.treeWidth, third.listWidth], [160, 340], "a width no pane can have")
+        kept.set("wide", forKey: BrowseModel.listKey)
+        XCTAssertEqual(BrowseModel(core: core, on: true, kept: kept) {}.listWidth, 340)
+
+        // The tests' own model keeps nothing anywhere.
+        browse.listWidth = 401
+        XCTAssertNil(UserDefaults.standard.object(forKey: BrowseModel.listKey))
+    }
+
     // MARK: Where the viewer is (task #260)
 
     /// The bar's first line as it's drawn at this width, and how high it comes out.
@@ -2160,6 +2188,50 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(eyes(), [15])
         XCTAssertEqual(table.selectedRowIndexes, [15])
         XCTAssertEqual(inViewer(), ["p15.jpg"])
+    }
+
+    /// A page turn uses the row views again that the page before had, as it does the cells. Every row view used to be made
+    /// new, which was a good part of what a page turn cost under a held key.
+    func testAPageTurnUsesTheRowViewsAgain() throws {
+        try aLongFolder()
+        open("Rome")
+        let (list, table, show) = try aList()
+        show()
+        /// Which row each row view in sight is for.
+        func inSight() -> [ObjectIdentifier: Int] {
+            table.layoutSubtreeIfNeeded()
+            let rows = table.rows(in: table.visibleRect)
+            var views: [ObjectIdentifier: Int] = [:]
+            for row in rows.location..<rows.location + rows.length {
+                if let view = table.rowView(atRow: row, makeIfNecessary: false) { views[ObjectIdentifier(view)] = row }
+            }
+            return views
+        }
+        list.click(row: 0)
+        wait("in the viewer") { inViewer() == ["Fountain.jpg"] }
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        var seen = inSight()
+        XCTAssertGreaterThan(seen.count, 5)
+        var (time, again): (TimeInterval, Int) = (100, 0)
+        list.clock = { time }
+        // Four pages on, as a held key turns them. Used again: a row view that was another row's before.
+        for _ in 0..<4 {
+            step("Right", 9) { time += 0.02 }
+            let now = inSight()
+            again += now.filter { view, row in seen[view].map { $0 != row } ?? false }.count
+            seen.merge(now) { $1 }
+        }
+        XCTAssertEqual(browse.follow.here, 36)
+        XCTAssertGreaterThan(again, 4, "row views of earlier pages are in sight again")
+        // And a row view that's used again says what its new row has: the eye is on the photo's row alone.
+        let rows = table.rows(in: table.visibleRect)
+        let eyes = (rows.location..<rows.location + rows.length).filter {
+            eye(in: table.view(atColumn: 0, row: $0, makeIfNecessary: false)) != nil
+        }
+        XCTAssertEqual(eyes, [36])
+        XCTAssertEqual(table.selectedRowIndexes, [36])
     }
 
     /// What's kept in sight goes by who has the keys (the owner, 2026-12-29: "the item we're viewing doesn't scroll into

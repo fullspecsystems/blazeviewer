@@ -547,6 +547,32 @@ mod tests {
 
     use super::*;
 
+    /// What the Mac's two buttons and its column headings set is what's kept: tiles or a list, and the order by its name.
+    /// The numbers the Mac sends for the orders are its own, so they're checked against the names here.
+    #[test]
+    fn the_layout_and_the_order_are_kept_from_the_mac() {
+        let mut h = crate::tests::test_handle(800, 600, 2.0);
+        assert!(!h.browse_view().grid && h.browse_view().sort_by == 0);
+        h.browse_set_grid(true, 3);
+        assert!(h.core.settings.browse_grid);
+        for (by, name) in ["", "name", "size", "modified", "kind"]
+            .into_iter()
+            .enumerate()
+        {
+            h.browse_set_sort(by as u8, by % 2 == 1);
+            assert_eq!(h.core.settings.browse_sort, name);
+            assert_eq!(h.core.settings.browse_sort_reversed, by % 2 == 1);
+            // And a core that starts with those settings says the same to the Mac.
+            let again = blaze_app_core::browse::Browse::kept(&h.core.settings);
+            h.core.browse = again;
+            let view = h.browse_view();
+            assert_eq!(
+                (view.grid, view.sort_by, view.reversed),
+                (true, by as u8, by % 2 == 1)
+            );
+        }
+    }
+
     /// Once through everything, with a folder on disk, as the app would: what comes out of the core arrives as it is.
     #[test]
     fn a_folder_goes_over_the_bridge() {
