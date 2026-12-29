@@ -97,6 +97,17 @@ final class BrowseTile: NSView, NSDraggingSource {
     private var whole = ""
     private var selected = false
     private var strong = false
+    /// The item it shows.
+    var item: Int { at.row }
+    /// Files are dragged over it and a drop would go into this folder. It looks as a selected one does in a list that has
+    /// the keys, which is Finder's sign for it.
+    var dropping = false {
+        didSet {
+            guard dropping != oldValue else { return }
+            text.textColor = dropping || selected && strong ? .alternateSelectedControlTextColor : .labelColor
+            paint()
+        }
+    }
     /// Where the button went down, and on what. By the time it comes up, this view may show another file.
     private var pressed: (event: NSEvent, at: BrowseAt, folder: Bool)?
     weak var grid: BrowseGrid.Coordinator?
@@ -213,8 +224,9 @@ final class BrowseTile: NSView, NSDraggingSource {
     private func paint() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let grey = NSColor.unemphasizedSelectedContentBackgroundColor
-            back.layer?.backgroundColor = (selected ? grey : .clear).cgColor
-            pill.layer?.backgroundColor = (!selected ? .clear : strong ? .selectedContentBackgroundColor : grey).cgColor
+            let accent = NSColor.selectedContentBackgroundColor
+            back.layer?.backgroundColor = (dropping ? accent.withAlphaComponent(0.25) : selected ? grey : .clear).cgColor
+            pill.layer?.backgroundColor = (dropping ? accent : !selected ? .clear : strong ? accent : grey).cgColor
             image.layer?.borderColor = NSColor.separatorColor.cgColor
         }
     }
@@ -271,9 +283,9 @@ final class BrowseTile: NSView, NSDraggingSource {
         return true
     }
 
-    /// Only ever a copy: nothing is moved out of a folder from here.
+    /// Within Blaze the files may be moved into another folder. Another program gets copies only.
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .copy
+        BrowseDrop.offers(context)
     }
 }
 
@@ -382,6 +394,10 @@ struct BrowseGrid: NSViewRepresentable {
                     self?.model.pickNone()
                 })
             table.setAccessibilityLabel("Files and folders")
+            // Where a drop would go is shown here and not by the table, which only knows whole lines.
+            table.registerForDraggedTypes([.fileURL])
+            table.draggingDestinationFeedbackStyle = .none
+            table.dragLeft = { [weak self] in self?.aim(at: nil) }
             scroll.documentView = table
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = true
@@ -544,8 +560,74 @@ struct BrowseGrid: NSViewRepresentable {
                 tile.show(
                     BrowseAt(row: row, version: now.version), r, r.isFolder ? nil : model.picture(row),
                     strong: now.hasKeys, outlined: r.here && now.outlines(selected: r.selected))
+                tile.dropping = aim == .tile(row)
             }
             cell.needsLayout = true
+        }
+
+        // MARK: Files dropped here (task #360)
+
+        /// What a drag is aimed at: a folder's tile, or everything, for the folder that's listed.
+        enum Aim: Equatable { case tile(Int), all }
+        private(set) var aim: Aim?
+
+        private func aim(at new: Aim?) {
+            // The ring is around what's in sight, and that may be another part by now.
+            table.ringed = new == .all
+            guard new != aim else { return }
+            aim = new
+            table.enumerateAvailableRowViews { view, _ in
+                guard let cell = view.view(atColumn: 0) as? BrowseLine else { return }
+                for tile in cell.tiles { tile.dropping = new == .tile(tile.item) }
+            }
+        }
+
+        /// The item whose tile is at this point of the table.
+        func item(at point: NSPoint) -> Int? {
+            guard let now = shown, columns > 0 else { return nil }
+            let line = table.row(at: point)
+            guard line >= 0 else { return nil }
+            let top = table.rect(ofRow: line).minY
+            return (line * columns..<min((line + 1) * columns, now.rows)).first {
+                NSRect(x: lines.x($0 % columns), y: top, width: lines.tile.width, height: lines.tile.height).contains(point)
+            }
+        }
+
+        /// Where a drop at this point would go: into the folder whose tile is there, or else into the folder that's listed.
+        func dropPlace(at point: NSPoint) -> (folder: String, aim: Aim)? {
+            guard let now = shown else { return nil }
+            if let item = item(at: point) {
+                let at = BrowseAt(row: item, version: now.version)
+                if let r = model.row(at), r.isFolder, !r.isArchive, let path = model.path(at) { return (path, .tile(item)) }
+            }
+            return model.canMakeFolder ? (now.folder, .all) : nil
+        }
+
+        private func drop(_ info: any NSDraggingInfo) -> (folder: String, aim: Aim, plan: BrowseDrop.Plan)? {
+            guard let place = dropPlace(at: table.convert(info.draggingLocation, from: nil)),
+                let plan = BrowseDrop.plan(
+                    model, BrowseDrop.dragged(info).paths, into: place.folder, allowed: info.draggingSourceOperationMask,
+                    keys: BrowseDrop.keys())
+            else { return nil }
+            return (place.folder, place.aim, plan)
+        }
+
+        func tableView(
+            _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+            proposedDropOperation operation: NSTableView.DropOperation
+        ) -> NSDragOperation {
+            let drop = drop(info)
+            aim(at: drop?.aim)
+            return drop?.plan.sign ?? []
+        }
+
+        func tableView(
+            _ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation
+        ) -> Bool {
+            let drop = drop(info)
+            aim(at: nil)
+            guard let drop else { return false }
+            return model.put(BrowseDrop.dragged(info).paths, into: drop.folder, drop.plan.how)
         }
     }
 }

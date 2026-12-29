@@ -58,6 +58,45 @@ final class BrowseNSTable: NSTableView {
         return view
     }()
 
+    // MARK: Files dragged over it
+
+    /// A drag has left the table, or it's over: for whatever a coordinator shows about it by itself.
+    var dragLeft: (() -> Void)?
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        super.draggingExited(sender)
+        dragLeft?()
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        super.draggingEnded(sender)
+        dragLeft?()
+    }
+
+    /// Around everything that's in sight: a drop would go into the folder that's listed. The list has the table's own
+    /// sign for that. The grid has this one, because the table's own would mark a whole line of tiles for one folder.
+    private let ring: NSView = {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.borderWidth = 3
+        view.layer?.cornerRadius = 7
+        view.layer?.cornerCurve = .continuous
+        view.layer?.zPosition = 3
+        return view
+    }()
+
+    var ringed: Bool {
+        get { ring.superview != nil }
+        set {
+            guard newValue else { return ring.removeFromSuperview() }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                ring.layer?.borderColor = NSColor.controlAccentColor.cgColor
+            }
+            ring.frame = visibleRect.insetBy(dx: 3, dy: 3)
+            if ring.superview == nil { addSubview(ring) }
+        }
+    }
+
     /// A press on an empty place begins a box. Anywhere else it's the table's own: a click, or a drag of files.
     override func mouseDown(with event: NSEvent) {
         let from = convert(event.locationInWindow, from: nil)
@@ -711,8 +750,9 @@ struct BrowseList: NSViewRepresentable {
                     showSelection()
                 },
                 clicked: { [weak self] in self?.click(row: -1) })
-            table.setDraggingSourceOperationMask(.copy, forLocal: true)
-            table.setDraggingSourceOperationMask(.copy, forLocal: false)
+            table.setDraggingSourceOperationMask(BrowseDrop.offers(.withinApplication), forLocal: true)
+            table.setDraggingSourceOperationMask(BrowseDrop.offers(.outsideApplication), forLocal: false)
+            table.registerForDraggedTypes([.fileURL])
             table.setAccessibilityLabel("Files and folders")
             let menu = NSMenu()
             menu.delegate = self
@@ -1020,6 +1060,62 @@ struct BrowseList: NSViewRepresentable {
             operation: NSDragOperation
         ) {
             showSelection()
+        }
+
+        // MARK: Files dropped here (task #360)
+
+        /// The folder that a row inside an open one is in, by the rows above it. Kept for the row the pointer is over,
+        /// because a drag asks with every move of the mouse.
+        private var above: (version: UInt64, row: Int, folder: Int?)?
+
+        private func folderRow(above row: Int, depth: Int, version: UInt64) -> Int? {
+            if let above, above.version == version, above.row == row { return above.folder }
+            let found = stride(from: row - 1, through: 0, by: -1).first { model.row($0).depth < depth }
+            above = (version, row, found)
+            return found
+        }
+
+        /// Where a drop at this point of the table would go, as in Finder: into the folder whose row is there, into the
+        /// open folder that a file there is in, or else into the folder that's listed. `row`: the one that shows it, and
+        /// -1 for the folder that's listed, which the table shows by a ring around all of itself.
+        func dropPlace(at point: NSPoint) -> (folder: String, row: Int)? {
+            guard let now = shown, model.has(at(0)) else { return nil }
+            let row = table.row(at: point)
+            if row >= 0, row < now.rows {
+                let r = model.row(row)
+                if r.isFolder, !r.isArchive, let path = model.path(at(row)) { return (path, row) }
+                if r.depth > 0, let folder = folderRow(above: row, depth: r.depth, version: now.version),
+                    let path = model.path(at(folder))
+                {
+                    return (path, folder)
+                }
+            }
+            return model.canMakeFolder ? (now.folder, -1) : nil
+        }
+
+        private func drop(_ info: any NSDraggingInfo) -> (folder: String, row: Int, plan: BrowseDrop.Plan)? {
+            guard let place = dropPlace(at: table.convert(info.draggingLocation, from: nil)),
+                let plan = BrowseDrop.plan(
+                    model, BrowseDrop.dragged(info).paths, into: place.folder, allowed: info.draggingSourceOperationMask,
+                    keys: BrowseDrop.keys())
+            else { return nil }
+            return (place.folder, place.row, plan)
+        }
+
+        func tableView(
+            _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+            proposedDropOperation operation: NSTableView.DropOperation
+        ) -> NSDragOperation {
+            guard let drop = drop(info) else { return [] }
+            tableView.setDropRow(drop.row, dropOperation: .on)
+            return drop.plan.sign
+        }
+
+        func tableView(
+            _ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation
+        ) -> Bool {
+            guard let drop = drop(info) else { return false }
+            return model.put(BrowseDrop.dragged(info).paths, into: drop.folder, drop.plan.how)
         }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
