@@ -2111,6 +2111,9 @@ impl App {
             info_full: ms.info_full,
             tree_visible,
             can_delete: ms.file_actions_enabled,
+            browse: browse_pane::kind()
+                .is_some()
+                .then(|| self.core.browse_visible()),
         }
     }
 
@@ -3088,6 +3091,10 @@ impl App {
             #[cfg(all(unix, not(target_os = "macos")))]
             A::Menu(action) => self.dispatch_menu(action),
             // A toolbar one-shot button: the exact `Action` path a keypress/menu item takes.
+            A::ToggleBrowse => {
+                self.core.toggle_browse();
+                self.sync_browse();
+            }
             A::ToolbarAction(action) => {
                 // A button beside the photo that's about the photo gives it the keys back from Browse (task #260).
                 self.core.browse_gives_way_to(action);

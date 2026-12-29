@@ -254,6 +254,9 @@ pub enum PanelAction {
     /// A **toolbar** button (task #61) fired a one-shot action — the shell dispatches it through
     /// `AppCore::dispatch_action`, the same path a keypress uses.
     ToolbarAction(blaze_app_core::Action),
+    /// Show Browse or put it away (task #260): the toolbar's button and the welcome screen's Browse Files, as View ▸
+    /// Browse and Ctrl+B.
+    ToggleBrowse,
     /// A toolbar nav/random button was **pressed** — begin pointer hold-to-blaze for the action
     /// (`AppCore::begin_pointer_nav`): an initial advance now, then the self-paced blaze while held.
     ToolbarNavPress(blaze_app_core::Action),
@@ -401,7 +404,13 @@ pub struct WelcomePanel {
     pub prev_key: String,
     /// A message is on screen. It takes the place of the keys at the bottom until it goes.
     pub message_up: bool,
+    /// Browse is part of the app and closed: Browse Files takes Open Folder's place (the owner, 2026-12-29: "if we're
+    /// trying to help a noob out, the browser is something they definitely need to be able to open").
+    pub browse_key: Option<String>,
 }
+
+/// Open Folder beside Browse Files as well, should the owner want it back.
+const WELCOME_OPEN_FOLDER_TOO: bool = false;
 
 /// The **play hint** (bottom-center, above the info line): a `[icon] Play [P]` button that
 /// flashes when you settle on a motion item — the egui skin of the SwiftUI `PlayHintView`,
@@ -631,6 +640,8 @@ impl PanelFrame {
             next_key: core.shortcut_for(Action::Next),
             prev_key: core.shortcut_for(Action::Prev),
             message_up: core.toast.is_some(),
+            browse_key: (crate::browse_pane::kind().is_some() && !core.browse_visible())
+                .then(|| "Ctrl+B".to_string()),
         });
         PanelFrame {
             help,
@@ -2015,36 +2026,51 @@ fn welcome_panel(
     welcome: &WelcomePanel,
     actions: &mut Vec<PanelAction>,
 ) {
-    let opens =
-        egui::Area::new(egui::Id::new("blaze_welcome"))
-            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .order(egui::Order::Middle)
-            .show(ctx, |ui| {
-                // Both buttons take the wider one's natural content width, so they line up
-                // (SwiftUI's `OpenButtonWidth` preference key).
-                let w = open_button_width(ui, "Open File", &welcome.file_key)
-                    .max(open_button_width(ui, "Open Folder", &welcome.folder_key));
-                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                if open_button(ui, p, Icon::File, "Open File", &welcome.file_key, w) {
-                    actions.push(PanelAction::OpenFile);
+    let opens = egui::Area::new(egui::Id::new("blaze_welcome"))
+        .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            // Both buttons take the wider one's natural content width, so they line up
+            // (SwiftUI's `OpenButtonWidth` preference key).
+            let browse = welcome.browse_key.as_deref();
+            let folder = browse.is_none() || WELCOME_OPEN_FOLDER_TOO;
+            let mut w = open_button_width(ui, "Open File", &welcome.file_key);
+            if folder {
+                w = w.max(open_button_width(ui, "Open Folder", &welcome.folder_key));
+            }
+            if let Some(key) = browse {
+                w = w.max(open_button_width(ui, "Browse Files", key));
+            }
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            if open_button(ui, p, Icon::File, "Open File", &welcome.file_key, w) {
+                actions.push(PanelAction::OpenFile);
+            }
+            ui.add_space(OPEN_STACK_GAP);
+            // Browse in Open Folder's place, with the toolbar's icon for it; Open Folder stays in the File menu.
+            if let Some(key) = browse {
+                if open_button(ui, p, Icon::Browse, "Browse Files", key, w) {
+                    actions.push(PanelAction::ToggleBrowse);
                 }
-                ui.add_space(OPEN_STACK_GAP);
-                if open_button(ui, p, Icon::Folder, "Open Folder", &welcome.folder_key, w) {
-                    actions.push(PanelAction::OpenFolder);
+                if folder {
+                    ui.add_space(OPEN_STACK_GAP);
                 }
-                ui.add_space(OPEN_STACK_GAP);
-                // Centered under the button column. It takes the column's width and may be wider than
-                // it, so the buttons stay put.
-                let hint = tip_text(ui, p, "or drag and drop here");
-                let (hrect, _) =
-                    ui.allocate_exact_size(egui::vec2(w, hint.size().y), egui::Sense::hover());
-                paint_vtext(
-                    ui,
-                    hrect.center().x - hint.size().x / 2.0,
-                    hrect.center().y,
-                    &hint,
-                );
-            });
+            }
+            if folder && open_button(ui, p, Icon::Folder, "Open Folder", &welcome.folder_key, w) {
+                actions.push(PanelAction::OpenFolder);
+            }
+            ui.add_space(OPEN_STACK_GAP);
+            // Centered under the button column. It takes the column's width and may be wider than
+            // it, so the buttons stay put.
+            let hint = tip_text(ui, p, "or drag and drop here");
+            let (hrect, _) =
+                ui.allocate_exact_size(egui::vec2(w, hint.size().y), egui::Sense::hover());
+            paint_vtext(
+                ui,
+                hrect.center().x - hint.size().x / 2.0,
+                hrect.center().y,
+                &hint,
+            );
+        });
     if !welcome.message_up {
         navigation_tips(ctx, p, welcome, opens.response.rect.bottom());
     }
@@ -5743,6 +5769,7 @@ mod tests {
             next_key: "Space".into(),
             prev_key: "Backspace".into(),
             message_up: false,
+            browse_key: None,
         };
         change(&mut welcome);
         let mut painted = egui::FullOutput::default();

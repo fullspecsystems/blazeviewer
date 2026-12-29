@@ -683,6 +683,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 next_key: "Space".into(),
                 prev_key: "Backspace".into(),
                 message_up: false,
+                // `PB_SHOT_BROWSE=1`: the welcome screen with Browse Files in Open Folder's place.
+                browse_key: std::env::var_os("PB_SHOT_BROWSE").map(|_| "Ctrl+B".into()),
             }),
             failure: None,
             selected: false,
