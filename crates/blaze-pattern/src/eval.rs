@@ -54,6 +54,8 @@ impl Pattern {
 #[derive(Default)]
 struct Part {
     text: String,
+    /// A ( ) that found nothing. That's no reason to have no name, but `[ ]` and `$if` go by it.
+    nothing: bool,
     missing: Vec<String>,
     unknown: Vec<String>,
 }
@@ -92,7 +94,12 @@ impl Part {
         self.lack(&other);
     }
 
+    fn is_whole(&self) -> bool {
+        self.missing.is_empty() && !self.nothing
+    }
+
     fn lack(&mut self, other: &Part) {
+        self.nothing |= other.nothing;
         other
             .missing
             .iter()
@@ -114,12 +121,15 @@ impl Part {
                     Value::Has(_) | Value::Missing => note(&mut self.missing, id),
                     Value::Unknown => note(&mut self.unknown, id),
                 },
-                Node::Found(n) => self.push(plain(file.found(*n).unwrap_or_default())),
+                Node::Found(n) => match file.found(*n).filter(|text| !text.is_empty()) {
+                    Some(text) => self.push(plain(text)),
+                    None => self.nothing = true,
+                },
                 Node::Optional(inside) => {
                     let part = Part::of(inside, file);
                     // A field that doesn't exist is a slip of the pen, and leaving it out would hide that.
                     part.unknown.iter().for_each(|u| note(&mut self.unknown, u));
-                    if part.missing.is_empty() {
+                    if part.is_whole() {
                         self.push(part.text.chars());
                     }
                 }
@@ -141,14 +151,14 @@ impl Part {
                     .unknown
                     .iter()
                     .for_each(|u| note(&mut self.unknown, u));
-                return self.take(arg(if first.missing.is_empty() { 1 } else { 2 }));
+                return self.take(arg(if first.is_whole() { 1 } else { 2 }));
             }
             Function::If2 => {
                 first
                     .unknown
                     .iter()
                     .for_each(|u| note(&mut self.unknown, u));
-                let has = first.missing.is_empty();
+                let has = first.is_whole();
                 return self.take(if has { first } else { arg(1) });
             }
             _ => {}
@@ -265,6 +275,7 @@ pub(crate) mod tests {
                 "harbour LIGHTS > Don't stop",
             ),
             ("$num($1,3) $2${1} $7.", "003 dont03 ."),
+            ("[$7-]$if($7,a,b)$if2($7,c)$if2($1,c)", "bc03"),
             ("a'/'b 100'%'", "a-b 100%"),
             ("/a//", " > a >  > "),
         ] {

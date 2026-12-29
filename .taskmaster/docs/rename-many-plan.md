@@ -12,12 +12,13 @@ file's metadata is not: "we can kind of already do that in the viewer".
 
 ## What somebody sees
 
-Select files and choose Rename (F2, on the Mac also Shift-Return). With one it's the field in the list, as today. With more it's
-the dialog "Rename 12 Files", which every host draws with its own controls. Four ways, the first three in Finder's words:
+**In the menu** (the owner, 2026-12-29): **Rename** is the field in the list, as today, and **Advanced Rename…** is the dialog, also for one file. With several
+selected there's only **Rename 12 Files…**, which is the dialog. F2, and on the Mac Shift-Return, does what the first of them says. Every host draws the
+dialog with its own controls. Four ways, the first three in Finder's words:
 
 | Way | What it does |
 |---|---|
-| Replace Text | Find and replace, as plain text or as a regular expression |
+| Replace Text | Find and replace. Plain text to begin with, in which `*` is any text. A box makes it a regular expression |
 | Add Text | Before or after the name |
 | Number | A name and a counter |
 | From Metadata | A pattern of fields, text and folders |
@@ -47,6 +48,9 @@ the text opens the same list. So nobody has to look anything up, which was the o
 | `$num(%track%,2)` | At least two digits. Also `$lower`, `$upper`, `$caps`, `$left`, `$replace`, `$if`, `$if2` |
 | `$1`, `${1}` | In Replace with: what the first ( ) of the expression found |
 
+- **Nobody has to know expressions** (the owner: "there's a mode that doesn't require a user to understand regular expressions"). In plain text a `*` in Find is any
+  text, and a `*` in Replace with puts back what the one at its place found: find `IMG_*`, replace with `Iceland *`. Each is as short as it can be, and the last
+  goes to the end of the name.
 - **Regular expressions and fields go together.** Fields and functions work in Replace with: find `^.*?(\d+)\D*$`, replace with
   `$num($1,2) %artist% - %title%`. A field in Find stands for what that file has: find `%artist% - `, replace with nothing.
 - **A named group is a field of its own.** `(?<nr>\d+)` read from the current name gives `%nr%`. So names are a source like any other, for files
@@ -142,5 +146,10 @@ metadata that could be privacy compromising"):
 **Not part of it:** writing tags, changing formats (#349), and libraries such as Apple Photos, whose photos have no file names to change.
 
 ## Handoff
+
+- 2026-12-29, evening · Rowan · on the branch `rename-many`: `crates/blaze-pattern` (the language, names a disk takes, the order of renaming) and
+  `blaze-app-core/src/rename_many.rs` (from what's typed to one row for each file, with duplicates, companions and the star). The random tests found that with
+  Skip a file could get the name of one that then stayed after all; `give` decides anew until nobody is left out. Next: reading the fields on workers,
+  then the batch with its Undo and the list for a crash, then the dialog.
 
 - 2026-12-29 · Rowan · plan and mock-ups for the owner. Nothing is built.

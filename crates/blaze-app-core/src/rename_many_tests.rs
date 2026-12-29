@@ -1,0 +1,403 @@
+use super::*;
+use proptest::prelude::*;
+
+fn file(name: &str, has: &[(&'static str, &str)]) -> File {
+    File {
+        folder: "/Music".into(),
+        name: name.into(),
+        has: has.iter().map(|(k, v)| (*k, v.to_string())).collect(),
+    }
+}
+
+/// The badly named music of the mock-up.
+fn music() -> Vec<File> {
+    let paper = |name: &str, track: &str, title: &str| {
+        let has = [
+            ("artist", "The Paper Lanterns"),
+            ("album", "Harbour Lights"),
+            ("year", "2009"),
+            ("track", track),
+            ("title", title),
+        ];
+        file(name, &has)
+    };
+    let mut files = vec![
+        paper("01 track 1 (final).mp3", "1", "Low Tide"),
+        paper("paper lanterns harbour 03.mp3", "3", "Night/Day"),
+        paper("untitled(1).mp3", "4", ""),
+        file(
+            "NV_disc1_02.m4a",
+            &[
+                ("artist", "Nora Vale"),
+                ("album", "Two Rooms"),
+                ("disc", "1"),
+                ("track", "2"),
+                ("title", "Kitchen Radio"),
+            ],
+        ),
+        file(
+            "download (7).mp3",
+            &[("artist", "Kilo Kilo"), ("title", "Postcard")],
+        ),
+        file(
+            "download (8).mp3",
+            &[("artist", "Kilo Kilo"), ("title", "Postcard")],
+        ),
+        file("voice memo.m4a", &[]),
+    ];
+    files[2].has.remove("title");
+    files
+}
+
+const PATTERN: &str = "%artist%/[%year% - ][%album%/][%disc%-][$num(%track%,2) ]%title%";
+
+fn nobody(_: &str) -> bool {
+    false
+}
+
+/// As the dialog has it: the folders, the name, and the word.
+fn show(files: &[File], way: &Way, duplicates: Duplicates) -> Vec<String> {
+    let rows = new_names(files, way, duplicates, Rules::MAC, &nobody).unwrap();
+    let line = |row: &Row| {
+        let mark = row
+            .mark
+            .as_ref()
+            .map_or(String::new(), |m| format!(" | {}", m.word()));
+        format!(
+            "{}{mark}",
+            [&row.folders[..], std::slice::from_ref(&row.name)]
+                .concat()
+                .join("/")
+        )
+    };
+    rows.iter().map(line).collect()
+}
+
+fn regex(find: &str, with: &str) -> Way {
+    Way::Replace {
+        find: find.into(),
+        with: with.into(),
+        regex: true,
+    }
+}
+
+fn text(find: &str, with: &str) -> Way {
+    Way::Replace {
+        find: find.into(),
+        with: with.into(),
+        regex: false,
+    }
+}
+
+#[test]
+fn music_is_named_by_its_tags() {
+    let way = Way::Pattern(PATTERN.into());
+    let both = [
+        "The Paper Lanterns/2009 - Harbour Lights/01 Low Tide.mp3",
+        "The Paper Lanterns/2009 - Harbour Lights/03 Night-Day.mp3",
+        "untitled(1).mp3 | No title",
+        "Nora Vale/Two Rooms/1-02 Kitchen Radio.m4a",
+        "Kilo Kilo/Postcard.mp3",
+    ];
+    let number = [
+        "Kilo Kilo/Postcard 2.mp3 | Duplicate",
+        "voice memo.m4a | No artist",
+    ];
+    let skip = ["download (8).mp3 | Duplicate", "voice memo.m4a | No artist"];
+    assert_eq!(
+        show(&music(), &way, Duplicates::Number),
+        [&both[..], &number].concat()
+    );
+    assert_eq!(
+        show(&music(), &way, Duplicates::Skip),
+        [&both[..], &skip].concat()
+    );
+    let rows = new_names(&music(), &way, Duplicates::Number, Rules::MAC, &nobody).unwrap();
+    assert_eq!(&rows[5].name[rows[5].number.clone().unwrap()], " 2");
+}
+
+/// The owner's idea: a regular expression, with what the file has in it.
+#[test]
+fn expressions_and_fields_go_together() {
+    let files = music();
+    let one = |way: Way, n: usize| show(&files, &way, Duplicates::Number)[n].clone();
+    let way = regex(r"^.*?(\d+)\D*$", "$num($1,2) %artist% - %title%");
+    assert_eq!(one(way.clone(), 0), "01 The Paper Lanterns - Low Tide.mp3");
+    assert_eq!(one(way.clone(), 2), "untitled(1).mp3 | No title");
+    assert_eq!(one(way.clone(), 3), "02 Nora Vale - Kitchen Radio.m4a");
+    assert_eq!(one(way, 6), "voice memo.m4a", "nothing is found in it");
+    assert_eq!(one(regex(r"disc(?<nr>\d)", "%nr%-"), 3), "NV_1-_02.m4a");
+    assert_eq!(
+        one(regex(".*", "x"), 6),
+        "x 5.m4a | Duplicate".replace(" 5", " 2").as_str()
+    );
+    assert_eq!(one(regex("(a)|(b)", "$2"), 0), "01 trck 1 (finl).mp3");
+    // A field in what's looked for is what this file has, whatever signs are in that.
+    let live = [
+        file("Kilo (Live) - Song.mp3", &[("artist", "Kilo (Live)")]),
+        file("Kilo (Live) - b.mp3", &[]),
+    ];
+    assert_eq!(
+        show(&live, &text("%artist% - ", ""), Duplicates::Number),
+        ["Song.mp3", "Kilo (Live) - b.mp3"]
+    );
+    // Plain text is plain, also with an expression's signs, and in small letters or not.
+    let plain = [file("a.b (1) A.B 100%.jpg", &[])];
+    assert_eq!(
+        show(&plain, &text("a.b", "x"), Duplicates::Number),
+        ["x (1) x 100%.jpg"]
+    );
+    assert_eq!(
+        show(&plain, &text("(1)", "'['1']'"), Duplicates::Number),
+        ["a.b [1] A.B 100%.jpg"]
+    );
+    assert_eq!(
+        show(&plain, &text("100%", "all"), Duplicates::Number),
+        ["a.b (1) A.B all.jpg"]
+    );
+}
+
+/// For whoever doesn't know expressions.
+#[test]
+fn a_star_is_any_text() {
+    let files = ["IMG_4021.HEIC", "Low Tide - Paper.mp3", "a (1) (2).txt"];
+    let files = files.map(|n| file(n, &[("artist", "Nora")]));
+    let one = |find: &str, with: &str, n: usize| {
+        show(&files, &text(find, with), Duplicates::Number)[n].clone()
+    };
+    assert_eq!(one("IMG_*", "Iceland *", 0), "Iceland 4021.HEIC");
+    assert_eq!(one("IMG_*", "Iceland *", 1), "Low Tide - Paper.mp3");
+    assert_eq!(one("* - *", "$2 - $1", 1), "Paper - Low Tide.mp3");
+    assert_eq!(one("* - *", "%artist% - *", 1), "Nora - Low Tide.mp3");
+    assert_eq!(one(" (*)", "", 2), "a.txt", "each as short as it can be");
+    assert_eq!(one("*", "x *", 0), "x IMG_4021.HEIC");
+    assert_eq!(
+        one("IMG", "a*b", 0),
+        "a*b_4021.HEIC",
+        "a Mac's name can have one"
+    );
+}
+
+/// Files of two folders that are open in the list don't get in each other's way, and those in one folder do, whoever stays.
+#[test]
+fn each_folder_is_its_own() {
+    let mut files = ["a.jpg", "b.jpg", "a.jpg", "b.jpg"].map(|n| file(n, &[]));
+    files[2].folder = "/Music/more".into();
+    files[3].folder = "/Music/more".into();
+    assert_eq!(
+        show(&files, &regex(".*", "x"), Duplicates::Number),
+        [
+            "x.jpg",
+            "x 2.jpg | Duplicate",
+            "x.jpg",
+            "x 2.jpg | Duplicate"
+        ]
+    );
+    // One goes into a folder that others are in already.
+    assert_eq!(
+        show(&files, &regex("^(a)$", "more/b"), Duplicates::Skip),
+        ["a.jpg | Duplicate", "b.jpg", "more/b.jpg", "b.jpg"]
+    );
+    // c stays because b is there, so a can't have c's name.
+    let files =
+        [("a.jpg", "c"), ("b.jpg", "b"), ("c.jpg", "b")].map(|(n, t)| file(n, &[("title", t)]));
+    assert_eq!(
+        show(&files, &Way::Pattern("%title%".into()), Duplicates::Skip),
+        ["a.jpg | Duplicate", "b.jpg", "c.jpg | Duplicate"]
+    );
+}
+
+#[test]
+fn ten_thousand_files_that_want_one_name() {
+    let files: Vec<File> = (0..10_000)
+        .map(|n| file(&format!("{n}.jpg"), &[]))
+        .collect();
+    let clock = std::time::Instant::now();
+    let rows = new_names(
+        &files,
+        &regex(".*", "x"),
+        Duplicates::Number,
+        Rules::EVERYWHERE,
+        &nobody,
+    )
+    .unwrap();
+    assert_eq!(rows[9_999].name, "x 10000.jpg");
+    assert!(
+        clock.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        clock.elapsed()
+    );
+}
+
+#[test]
+fn text_is_added_and_files_are_numbered() {
+    let files = [file("a.jpg", &[]), file("b", &[]), file(".hidden", &[])];
+    let add = |text: &str, after| Way::Add {
+        text: text.into(),
+        after,
+    };
+    assert_eq!(
+        show(&files[..2], &add("100% ", false), Duplicates::Number),
+        ["100% a.jpg", "100% b"]
+    );
+    assert_eq!(
+        show(&files[..2], &add(" [x]", true), Duplicates::Number),
+        ["a [x].jpg", "b [x]"]
+    );
+    assert_eq!(
+        show(&files, &add("", true), Duplicates::Number),
+        ["a.jpg", "b", ".hidden"]
+    );
+    let number = |name: &str, start, digits| Way::Number {
+        name: name.into(),
+        start,
+        digits,
+    };
+    assert_eq!(
+        show(&files[..2], &number("Iceland", 9, 2), Duplicates::Number),
+        ["Iceland 09.jpg", "Iceland 10"]
+    );
+    assert_eq!(
+        show(&files[..2], &number("", 1, 3), Duplicates::Number),
+        ["001.jpg", "002"]
+    );
+}
+
+/// A Live Photo's film and its photo, and RAW with its JPEG, never part.
+#[test]
+fn what_belongs_together_keeps_one_name() {
+    let on = |name: &str| file(name, &[("date", "2026-06-14")]);
+    let files = [
+        "IMG_1.HEIC",
+        "IMG_2.HEIC",
+        "IMG_2.MOV",
+        "DSC_3.ARW",
+        "dsc_3.jpg",
+    ]
+    .map(on);
+    let way = Way::Pattern("%date%".into());
+    assert_eq!(
+        show(&files, &way, Duplicates::Number),
+        [
+            "2026-06-14.HEIC",
+            "2026-06-14 2.HEIC | Duplicate",
+            "2026-06-14 2.MOV | Duplicate",
+            "2026-06-14.ARW",
+            "2026-06-14.jpg",
+        ]
+    );
+    assert_eq!(
+        show(&files, &way, Duplicates::Skip)[1..3],
+        ["IMG_2.HEIC | Duplicate", "IMG_2.MOV | Duplicate"]
+    );
+}
+
+/// Names of files that aren't among these are taken. One of these files' own is free if that file gets another.
+#[test]
+fn names_that_are_there_already_are_taken() {
+    let files = ["a.jpg", "b.jpg", "c.jpg"].map(|n| file(n, &[]));
+    let there = |id: &str| {
+        let names = ["a.jpg", "b.jpg", "c.jpg", "x 2.jpg", "x.jpg"];
+        names.iter().any(|n| id == format!("/music/{n}"))
+    };
+    let names = |way: &Way| {
+        let rows = new_names(&files, way, Duplicates::Number, Rules::MAC, &there).unwrap();
+        rows.into_iter().map(|r| r.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&regex("^a$", "X")), ["X 3.jpg", "b.jpg", "c.jpg"]);
+    assert_eq!(
+        names(&regex("^a$", "b")),
+        ["b 2.jpg", "b.jpg", "c.jpg"],
+        "b stays, so its name is taken"
+    );
+    assert_eq!(
+        names(&regex("^a$|^b$", "$if2($3,c)")),
+        ["c 2.jpg", "c 3.jpg", "c.jpg"].map(String::from)
+    );
+    // Two change places, and case alone is no clash with oneself.
+    let swap = [
+        file("a.jpg", &[("title", "b")]),
+        file("b.jpg", &[("title", "a")]),
+    ];
+    let rows = new_names(
+        &swap,
+        &Way::Pattern("%title%".into()),
+        Duplicates::Skip,
+        Rules::MAC,
+        &there,
+    )
+    .unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        ["b.jpg", "a.jpg"]
+    );
+    let rows = new_names(
+        &files,
+        &Way::Pattern("$upper(%name%)".into()),
+        Duplicates::Skip,
+        Rules::MAC,
+        &there,
+    )
+    .unwrap();
+    assert!(rows.iter().all(|r| r.mark.is_none()), "{rows:?}");
+}
+
+#[test]
+fn what_makes_no_sense_yet_is_said() {
+    let says =
+        |way: Way| new_names(&music(), &way, Duplicates::Number, Rules::MAC, &nobody).unwrap_err();
+    assert_eq!(
+        says(Way::Pattern("[%title%".into())),
+        "There’s a [ without its ]."
+    );
+    assert_eq!(says(regex("(", "")), "That isn't a regular expression yet.");
+    assert_eq!(says(regex("a", "$nmu(1)")), "Blaze doesn’t know $nmu.");
+    let empty = show(
+        &music()[..1],
+        &Way::Pattern("[%disc%]".into()),
+        Duplicates::Number,
+    );
+    assert_eq!(empty, ["01 track 1 (final).mp3 | Empty"]);
+    assert_eq!(
+        show(
+            &music()[..1],
+            &Way::Pattern("%titel%".into()),
+            Duplicates::Number
+        ),
+        ["01 track 1 (final).mp3 | No such field"]
+    );
+}
+
+proptest! {
+    /// Whatever is typed: every file has a row, no two end up under one name, and nobody gets a name that's there already.
+    #[test]
+    fn no_two_files_get_one_name(
+        names in prop::collection::hash_set("[a-cA-C]{1,2}(\\.jpg|\\.mov)", 1..12),
+        titles in prop::collection::vec("[a-c/ .]{0,3}", 12),
+        with in "(%title%|%name%|/|a|\\$1| |\\[%title%\\]){0,4}",
+        find in prop::sample::select(vec!["(a)", ".*", "^(b)", "(?i)c$", "a|(b)"]),
+        pattern in any::<bool>(),
+        skip in any::<bool>(),
+    ) {
+        // As a Mac's disk has them: no two that differ in their letters' case alone.
+        let mut seen = HashSet::new();
+        let names: Vec<_> = names.into_iter().filter(|n| seen.insert(n.to_lowercase())).collect();
+        let files: Vec<File> = names.iter().zip(&titles).map(|(n, t)| match t.is_empty() {
+            true => file(n, &[]),
+            false => file(n, &[("title", t)]),
+        }).collect();
+        let others = ["b.jpg", "a 2.jpg", "aa.mov"];
+        let there = |id: &str| id.strip_prefix("/music/").is_some_and(|n| others.contains(&n) || seen.contains(n));
+        let way = if pattern { Way::Pattern(with) } else { regex(find, &with) };
+        let duplicates = if skip { Duplicates::Skip } else { Duplicates::Number };
+        let Ok(rows) = new_names(&files, &way, duplicates, Rules::EVERYWHERE, &there) else { return Ok(()) };
+        prop_assert_eq!(rows.len(), files.len());
+        let mut all = HashSet::new();
+        for (row, file) in rows.iter().zip(&files) {
+            let id = [&row.folders[..], std::slice::from_ref(&row.name)].concat().join("/").to_lowercase();
+            prop_assert!(all.insert(id.clone()), "{id} twice: {rows:?}");
+            prop_assert!(!row.changes(file) || seen.contains(&id) || !others.contains(&id.as_str()), "{id} is there");
+            prop_assert_eq!(split(&row.name).1, split(&file.name).1);
+        }
+    }
+}

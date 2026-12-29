@@ -44,6 +44,9 @@ blaze-source = { workspace = true }
 # "no winit/egui" invariant holds.
 blaze-hud = { workspace = true }
 blaze-tags = { workspace = true }
+# Renaming many files (task #369): the patterns, and what somebody looks for in a name. Its time grows with the text alone.
+blaze-pattern = { path = "../blaze-pattern" }
+regex = "1"
 blaze-modules = { workspace = true }
 # Send a deleted photo to the OS Recycle Bin / Trash on the Delete command (NS0 5.6 — the
 # delete op moved off the shell so it's a core arm). Cross-platform; the delete runs on the
@@ -103,6 +106,7 @@ export-codecs = ["blaze-encode/webp", "blaze-encode/jxl", "blaze-encode/jpegli"]
 avif-asm = ["blaze-encode/avif-asm"]
 
 [dev-dependencies]
+proptest = "1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 tempfile = "3"
 # Build an actual 7z for the thumbnail privacy regression test.
