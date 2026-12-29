@@ -61,6 +61,7 @@ pub mod background;
 pub mod batch;
 pub mod browse;
 pub mod browse_folder;
+pub mod browse_tiles;
 pub mod bursts;
 pub mod config;
 pub mod console;

@@ -3,7 +3,8 @@
 //!
 //!     cargo run --release -p blaze-app-core --example browse_bench
 //!
-//! Made-up names only: it opens no file and writes nothing. Dev tool.
+//! Made-up names only: it opens no file and writes nothing. With a folder behind it, that folder is looked into instead,
+//! as somebody would who digs through a tree, and still no file is opened. Dev tool.
 
 use blaze_app_core::app_core::Nav;
 use blaze_app_core::browse::{At, Sort, SortBy};
@@ -24,6 +25,9 @@ const WORDS: [&str; 8] = [
 ];
 
 fn main() {
+    if let Some(folder) = std::env::args_os().nth(1) {
+        return look_into(folder.into());
+    }
     for files in [1_000, 10_000, 100_000] {
         println!("\n{files} files");
         let mut core = open(files);
@@ -98,6 +102,53 @@ fn main() {
             ms(t.elapsed())
         );
     }
+}
+
+/// How long a folder on disk takes until its rows are there, with the sizes and dates of the first forty, and what it
+/// costs the app's own thread meanwhile.
+fn look_into(folder: PathBuf) {
+    let mut core = open(10);
+    core.show_browse(true);
+    wait(&mut core);
+    let (mut first, mut again, mut own, mut facts) = (vec![], vec![], vec![], vec![]);
+    for round in 0..10 {
+        let t = Instant::now();
+        core.browse_to(folder.clone());
+        own.push(t.elapsed().max(wait(&mut core)));
+        if round == 0 {
+            first.push(t.elapsed())
+        } else {
+            again.push(t.elapsed())
+        }
+        let view = core.browse_view();
+        if round == 0 {
+            println!(
+                "{} folders, {} files",
+                view.folders,
+                view.rows - view.folders
+            );
+        }
+        let Some(last) = view.rows.checked_sub(1) else {
+            return println!("{:?}", view.trouble);
+        };
+        let row = |row| At {
+            version: view.version,
+            row,
+        };
+        let t = Instant::now();
+        // Sizes and dates only: no folder of made-up files has pictures to decode.
+        core.browse_in_view(row(0), row(last.min(39)), 128);
+        while core.browse_facts(last.min(39)).is_none() {
+            tick(&mut core);
+        }
+        facts.push(t.elapsed());
+        core.browse_up();
+        wait(&mut core);
+    }
+    report("first time: rows after", &mut first);
+    report("again: rows after", &mut again);
+    report("own thread, longest", &mut own);
+    report("sizes and dates of 40", &mut facts);
 }
 
 fn open(files: usize) -> AppCore {

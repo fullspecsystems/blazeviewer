@@ -225,13 +225,18 @@ impl Thumbs {
                 overscan,
                 current,
                 warm: THUMB_WARM,
-                list: self.list.clone(),
+                cells: self.cells(),
             },
             None => ThumbDemand {
-                list: self.list.clone(),
+                cells: self.cells(),
                 ..ThumbDemand::centered(current, THUMB_WARM)
             },
         }
+    }
+
+    fn cells(&self) -> blaze_core::Cells {
+        let list = self.list.clone();
+        list.map_or(blaze_core::Cells::All, blaze_core::Cells::Rising)
     }
 
     /// Show only these items, or all of them again. The hosts report what's in view after that.

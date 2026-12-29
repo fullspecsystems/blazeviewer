@@ -1,0 +1,416 @@
+use std::sync::Mutex;
+
+use super::super::browse::folder_tests::tree;
+use super::super::browse::tests::{at, filter, plays, rows, settle, shown};
+use super::*;
+use crate::app_core_impl::test_support::test_core;
+use crate::browse::{Sort, SortBy};
+use crate::decode_pool::{DecodePool, Purpose};
+use crate::thumbs::THUMB_BUDGET_BYTES;
+
+/// Which files tiles were made for, in that order.
+type Made = Arc<Mutex<Vec<String>>>;
+
+/// The viewer has `trip` open, Browse shows it, and every file is a picture as large as it's asked for. One that's called
+/// "broken" isn't.
+fn browsing(root: &Path) -> (AppCore, Made) {
+    let mut core = test_core();
+    core.persist_prefs = false;
+    let made = Made::default();
+    let log = made.clone();
+    let decode = move |source: &dyn ItemSource,
+                       item: usize,
+                       fit: Option<FitBox>,
+                       _: bool,
+                       purpose,
+                       _: &AtomicBool| {
+        let name = source.name(item).to_string();
+        if purpose == Purpose::Thumb {
+            log.lock().unwrap().push(name.clone());
+        }
+        if name.contains("broken") {
+            return Err(blaze_decode::DecodeError::Corrupt("it's broken".into()));
+        }
+        let edge = fit.map_or(8, |f| f.max_width);
+        let mut picture = picture(edge, edge / 2);
+        picture.pixels.fill(shade(&name));
+        Ok(picture)
+    };
+    (core.pool, core.results) = DecodePool::new(1, 1 << 30, Arc::new(decode));
+    let trip = root.join("trip");
+    let files = crate::browse_folder::read(&trip, core.settings.shown(), &AtomicBool::new(false));
+    let files = files.ok().unwrap().files;
+    core.rebuild_playlist(files, trip.clone(), Some(trip), false, 0);
+    shown(&mut core);
+    core.show_browse(true);
+    settle(&mut core);
+    (core, made)
+}
+
+/// Every file's picture is as bright as its first letter says.
+fn shade(name: &str) -> u8 {
+    name.as_bytes()[0]
+}
+
+fn picture(width: u32, height: u32) -> blaze_decode::DecodedImage {
+    blaze_decode::DecodedImage {
+        width,
+        height,
+        orig_width: 4000,
+        orig_height: 2000,
+        codec: "JPEG",
+        format: blaze_decode::PixelFormat::Rgba8,
+        pixels: vec![200; (width * height * 4) as usize],
+        is_preview: false,
+        color: blaze_decode::ColorTransform::srgb(),
+        peak: 1.0,
+        animated: None,
+        pages: None,
+        model: None,
+        recovered: None,
+        taken: None,
+        facts: None,
+        song: None,
+    }
+}
+
+/// These rows are in view, and all that can be made for them has been.
+fn look(core: &mut AppCore, rows: std::ops::RangeInclusive<usize>, pixels: u32) {
+    let version = core.browse_view().version;
+    let at = |row| At { version, row };
+    core.browse_in_view(at(*rows.start()), at(*rows.end()), pixels);
+    finish(core);
+}
+
+fn finish(core: &mut AppCore) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        settle(core);
+        let tiles = &core.browse.tiles;
+        let busy = tiles.working() || tiles.asking.is_some() || tiles.planned.is_none();
+        if !busy && core.browse.tiles.in_view.is_some() {
+            // Once more, for what comes of the last one.
+            let before = core.browse_tiles_version();
+            core.tick();
+            if core.browse_tiles_version() == before && !core.browse.tiles.working() {
+                return;
+            }
+        }
+        assert!(std::time::Instant::now() < end, "it never ends");
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
+fn names(count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("trip/{i:04}.jpg")).collect()
+}
+
+fn many(count: usize) -> (tempfile::TempDir, PathBuf) {
+    let names = names(count);
+    tree(&names.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn has_tile(core: &AppCore) -> Vec<bool> {
+    let all = 0..core.browse_view().rows;
+    all.map(|r| core.browse_tile(r).is_some()).collect()
+}
+
+/// A folder with a thousand files, of which ten are in view: those get their tiles first, then as many on either side, and
+/// the others none at all. Sizes and dates are the same.
+#[test]
+fn only_whats_near_the_view_is_asked_for() {
+    let (_dir, root) = many(1000);
+    let (mut core, made) = browsing(&root);
+    assert!(made.lock().unwrap().is_empty(), "nothing is in view yet");
+    look(&mut core, 500..=509, 256);
+    let mut log = made.lock().unwrap().clone();
+    assert_eq!(log.len(), 30);
+    let number = |n: &String| n[..4].parse::<usize>().unwrap();
+    // Two are made at the same time, so the last of the view may be behind the first of the others.
+    assert!(
+        log[..9].iter().all(|n| (499..=510).contains(&number(n))),
+        "{log:?}"
+    );
+    log.sort();
+    assert_eq!((number(&log[0]), number(&log[29])), (490, 519));
+    let there: Vec<_> = (0..1000)
+        .filter(|&r| core.browse_tile(r).is_some())
+        .collect();
+    assert_eq!(there, (490..520).collect::<Vec<_>>());
+    let known: Vec<_> = (0..1000)
+        .filter(|&r| core.browse_facts(r).is_some())
+        .collect();
+    assert_eq!(known, there);
+    let facts = core.browse_facts(500).unwrap();
+    assert_eq!((facts.size, facts.modified.is_some()), (Some(1), true));
+    let tile = core.browse_tile(500).unwrap();
+    assert_eq!(
+        (tile.width, tile.height, tile.rgba.len()),
+        (256, 128, 256 * 128 * 4)
+    );
+}
+
+/// Another order, a filter, another folder and back: a file keeps its tile, wherever its row is.
+#[test]
+fn a_tile_belongs_to_its_file() {
+    let files = [
+        "trip/a.jpg",
+        "trip/b.jpg",
+        "trip/c.jpg",
+        "trip/in/x.jpg",
+        "trip/in/y.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let (mut core, made) = browsing(&root);
+    look(&mut core, 0..=3, 128);
+    assert_eq!(made.lock().unwrap().len(), 3, "the folder has none");
+    assert_eq!(has_tile(&core), [false, true, true, true]);
+    let key = |core: &AppCore, name| core.browse_tile(at(core, name, 0).row).unwrap().key;
+    let c = key(&core, "c.jpg");
+    core.browse_set_sort(Sort {
+        by: SortBy::Name,
+        reversed: true,
+    });
+    settle(&mut core);
+    assert_eq!(rows(&core), ["in", "c.jpg", "b.jpg", "a.jpg"]);
+    assert_eq!(key(&core, "c.jpg"), c);
+    filter(&mut core, "c");
+    look(&mut core, 0..=0, 128);
+    core.browse_to(root.join("trip/in"));
+    settle(&mut core);
+    look(&mut core, 0..=1, 128);
+    assert_eq!(made.lock().unwrap().len(), 5);
+    core.browse_back();
+    settle(&mut core);
+    look(&mut core, 0..=0, 128);
+    assert_eq!(
+        (rows(&core), key(&core, "c.jpg")),
+        (vec!["c.jpg".to_string()], c)
+    );
+    // Closed and open again, too.
+    core.show_browse(false);
+    core.show_browse(true);
+    look(&mut core, 0..=0, 128);
+    assert_eq!(key(&core, "c.jpg"), c);
+    assert_eq!(made.lock().unwrap().len(), 5, "each was made once");
+}
+
+/// Drawn larger, a tile is made again, and the small one stays until then. Drawn smaller, the large one will do.
+#[test]
+fn larger_tiles_are_made_when_theyre_drawn_larger() {
+    let (_dir, root) = tree(&["trip/a.jpg"]);
+    let (mut core, made) = browsing(&root);
+    look(&mut core, 0..=0, 90);
+    assert_eq!(core.browse_tile(0).unwrap().width, 128);
+    let version = core.browse_view().version;
+    let first = At { version, row: 0 };
+    core.browse_in_view(first, first, 400);
+    assert!(core.browse_tile(0).is_some());
+    finish(&mut core);
+    assert_eq!(core.browse_tile(0).unwrap().width, 512);
+    look(&mut core, 0..=0, 90);
+    assert_eq!(core.browse_tile(0).unwrap().width, 512);
+    assert_eq!(made.lock().unwrap().len(), 2);
+}
+
+/// A file that was edited meanwhile gets another tile once the folder is read again. One that couldn't be read is only
+/// tried again then.
+#[test]
+fn a_changed_file_gets_another_tile() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/broken.jpg"]);
+    let (mut core, made) = browsing(&root);
+    look(&mut core, 0..=2, 128);
+    assert_eq!(has_tile(&core), [true, true, false]);
+    let count = |name: &str| made.lock().unwrap().iter().filter(|n| *n == name).count();
+    for _ in 0..3 {
+        look(&mut core, 0..=1, 128);
+        look(&mut core, 0..=2, 128);
+    }
+    assert_eq!(
+        (count("a.jpg"), count("broken.jpg")),
+        (1, 1),
+        "nobody tries that over and over"
+    );
+    let before = core.browse_tile(1).unwrap().key;
+    std::fs::write(root.join("trip/b.jpg"), b"longer").unwrap();
+    std::fs::write(root.join("trip/broken.jpg"), b"longer").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    look(&mut core, 0..=2, 128);
+    assert_eq!(core.browse_facts(1).unwrap().size, Some(6));
+    assert_eq!(
+        (count("a.jpg"), count("b.jpg"), count("broken.jpg")),
+        (1, 2, 2)
+    );
+    assert_ne!(core.browse_tile(1).unwrap().key, before);
+}
+
+/// The strip and Browse at once, both with more in view than there's room for: together they never hold more than the
+/// strip did alone.
+#[test]
+fn the_strip_and_browse_share_the_memory() {
+    let (_dir, root) = many(600);
+    let (mut core, _) = browsing(&root);
+    core.native_thumbs = true;
+    core.show_browse(false);
+    core.thumbs.enable();
+    let fill = |core: &mut AppCore| {
+        for item in 0..600 {
+            let demand = core.thumbs.demand(300);
+            let pixels = crate::thumbs::ThumbPixels {
+                rgba: Vec::new(),
+                pages: None,
+                orig_w: 1,
+                orig_h: 1,
+                codec: "JPEG",
+            };
+            let (bytes, tier) = (512 * 512 * 4, ThumbTier::Full);
+            core.thumbs
+                .cache
+                .insert(item, tier, 512, 512, bytes, pixels, &demand);
+        }
+    };
+    let used =
+        |core: &AppCore| core.thumbs.cache.used_bytes() + core.browse.tiles.cache.used_bytes();
+    let budget = |core: &AppCore| core.thumbs.cache.budget() + core.browse.tiles.cache.budget();
+    fill(&mut core);
+    assert!(
+        used(&core) > THUMB_BUDGET_BYTES * 9 / 10,
+        "the strip has it all"
+    );
+    core.show_browse(true);
+    settle(&mut core);
+    look(&mut core, 0..=299, 512);
+    fill(&mut core);
+    assert!(core.browse.tiles.cache.used_bytes() > THUMB_BUDGET_BYTES / 3);
+    assert!(used(&core) <= THUMB_BUDGET_BYTES && budget(&core) <= THUMB_BUDGET_BYTES);
+    core.show_browse(false);
+    fill(&mut core);
+    assert!(used(&core) <= THUMB_BUDGET_BYTES && budget(&core) <= THUMB_BUDGET_BYTES);
+    assert!(
+        core.thumbs.cache.used_bytes() > THUMB_BUDGET_BYTES * 3 / 4,
+        "it has most of it back"
+    );
+}
+
+/// A tile that the strip has already isn't made again.
+#[test]
+fn the_strips_tiles_are_used() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/in/x.jpg"]);
+    let (mut core, made) = browsing(&root);
+    core.thumbs.enable();
+    let demand = core.thumbs.demand(0);
+    let pixels = crate::thumbs::ThumbPixels {
+        rgba: vec![7; 4],
+        pages: None,
+        orig_w: 1,
+        orig_h: 1,
+        codec: "JPEG",
+    };
+    core.thumbs
+        .cache
+        .insert(0, ThumbTier::Full, 1, 1, 4, pixels, &demand);
+    look(&mut core, 0..=2, 256);
+    assert_eq!(*made.lock().unwrap(), ["b.jpg"]);
+    assert_eq!(core.browse_tile(1).unwrap().rgba, [7; 4]);
+}
+
+/// While somebody holds the arrow key to go through photos, nothing is made for Browse. While a film plays it goes on, on
+/// threads that aren't the viewer's.
+#[test]
+fn whoever_blazes_gets_the_machine() {
+    let (_dir, root) = many(300);
+    let (mut core, made) = browsing(&root);
+    core.pointer_nav = Some(Action::Next);
+    let version = core.browse_view().version;
+    core.browse_in_view(At { version, row: 0 }, At { version, row: 9 }, 256);
+    for _ in 0..20 {
+        core.tick();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(made.lock().unwrap().is_empty());
+    core.pointer_nav = None;
+    let film = plays(&mut core);
+    finish(&mut core);
+    assert_eq!(made.lock().unwrap().len(), 20);
+    assert!(core.video.is_some(), "{film:?}");
+}
+
+/// Everything in view is there: nobody is woken, and nothing is asked again.
+#[test]
+fn with_all_tiles_there_nobody_is_woken() {
+    let (_dir, root) = many(50);
+    let (mut core, made) = browsing(&root);
+    look(&mut core, 0..=49, 256);
+    let (count, version) = (made.lock().unwrap().len(), core.browse_tiles_version());
+    for _ in 0..50 {
+        core.now += Duration::from_millis(16);
+        assert_eq!(core.tick_browse(core.now), None);
+    }
+    core.show_browse(false);
+    for _ in 0..50 {
+        assert_eq!(core.tick_browse(core.now), None);
+    }
+    assert_eq!(made.lock().unwrap().len(), count);
+    assert_eq!(core.browse_tiles_version(), version);
+}
+
+/// A drive that doesn't answer about sizes and dates holds up neither the app nor the next folder.
+#[test]
+fn facts_that_never_come_hold_nobody_up() {
+    let (_dir, root) = tree(&["trip/a.jpg", "other/b.jpg"]);
+    let (mut core, _) = browsing(&root);
+    look(&mut core, 0..=0, 128);
+    let (_never, answer) = std::sync::mpsc::channel();
+    let off = Arc::<AtomicBool>::default();
+    core.browse.tiles.asking = Some(Asking {
+        about: vec![0],
+        listing: core.browse.tiles.listing,
+        off: off.clone(),
+        answer,
+        asked: core.now,
+    });
+    core.now += Duration::from_secs(1);
+    let next = core.tick_browse(core.now).unwrap();
+    assert!(
+        next >= core.now + Duration::from_millis(50),
+        "looked at now and then"
+    );
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    look(&mut core, 0..=0, 128);
+    assert!(off.load(Ordering::Relaxed), "nobody waits for it any more");
+    assert_eq!(core.browse_facts(0).unwrap().size, Some(1));
+}
+
+/// A picture that was finished in the moment when somebody went to another folder. There, its number belongs to another
+/// file.
+#[test]
+fn a_late_picture_never_lands_on_another_file() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "other/x.jpg", "other/y.jpg"]);
+    let (mut core, made) = browsing(&root);
+    let version = core.browse_view().version;
+    core.browse_in_view(At { version, row: 0 }, At { version, row: 1 }, 128);
+    core.tick();
+    // Both are finished, and nobody has taken them in.
+    while made.lock().unwrap().len() < 2 || !core.browse.tiles.pool.as_ref().unwrap().0.idle() {
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    let old = core.browse.tiles.listing;
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    look(&mut core, 0..=1, 128);
+    // And one that comes even later, when the tiles for this folder have been ordered.
+    let mut late = picture(128, 64);
+    late.pixels.fill(shade("a.jpg"));
+    let kind = blaze_core::RepKind::Fit;
+    let mut late = crate::decode_pool::Outcome::synthetic(0, 0, old, kind, Ok(late));
+    late.key.purpose = Purpose::Thumb;
+    let sender = core.browse.tiles.pool.as_ref().unwrap().0.test_sender();
+    sender.send(late).unwrap();
+    core.tick();
+    for (row, name) in rows(&core).iter().enumerate() {
+        let tile = core.browse_tile(row).unwrap();
+        assert_eq!(tile.rgba[0], shade(name), "{name}");
+    }
+}

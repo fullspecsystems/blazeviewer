@@ -8,7 +8,7 @@ use crate::app_core_impl::test_support::test_core;
 use crate::browse::{Sort, SortBy};
 
 /// These files in a folder of their own, which is gone again with the first part.
-pub(super) fn tree(files: &[&str]) -> (tempfile::TempDir, PathBuf) {
+pub(in crate::app_core_impl) fn tree(files: &[&str]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     for f in files {

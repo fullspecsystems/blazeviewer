@@ -148,9 +148,12 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         });
         files = songs;
     }
-    let name = |path: &PathBuf| path.file_name().unwrap_or_default().to_owned();
-    folders.sort_by(|a, b| crate::scan::os_name_cmp(&name(&a.path), &name(&b.path)));
-    files.sort_by(|a, b| crate::scan::os_name_cmp(&name(a), &name(b)));
+    // Each name is looked at some twenty times, so nothing is copied for it.
+    fn name(path: &Path) -> &std::ffi::OsStr {
+        path.file_name().unwrap_or_default()
+    }
+    folders.sort_unstable_by(|a, b| crate::scan::os_name_cmp(name(&a.path), name(&b.path)));
+    files.sort_unstable_by(|a, b| crate::scan::os_name_cmp(name(a), name(b)));
     let files = crate::scan::dedup_companions(files, None);
     Ok(Listing {
         files: Arc::new(FsSource::new(files)),

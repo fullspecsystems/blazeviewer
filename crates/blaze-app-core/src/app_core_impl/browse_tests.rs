@@ -25,7 +25,7 @@ fn folder(names: &[&str], at: usize) -> AppCore {
 }
 
 /// As if the photo someone went to has been drawn.
-pub(super) fn shown(core: &mut AppCore) {
+pub(in crate::app_core_impl) fn shown(core: &mut AppCore) {
     core.displayed_item = core.playlist.current();
     core.target_item = core.displayed_item;
     core.presented_epoch = Some(core.epoch);
@@ -34,7 +34,9 @@ pub(super) fn shown(core: &mut AppCore) {
 
 /// Until the rows are those for what was typed last, and the decoder has said that it can't decode anything here, which
 /// changes the title.
-pub(super) fn settle(core: &mut AppCore) {
+/// Until the rows are those for what was typed last, and the decoder has said that it can't decode anything here, which
+/// changes the title.
+pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
     let end = std::time::Instant::now() + Duration::from_secs(10);
     core.tick();
     while core.browse_view().pending || core.pool.has_work() {
@@ -44,18 +46,18 @@ pub(super) fn settle(core: &mut AppCore) {
     }
 }
 
-pub(super) fn filter(core: &mut AppCore, text: &str) {
+pub(in crate::app_core_impl) fn filter(core: &mut AppCore, text: &str) {
     core.browse_set_filter(text);
     settle(core);
 }
 
-pub(super) fn rows(core: &AppCore) -> Vec<String> {
+pub(in crate::app_core_impl) fn rows(core: &AppCore) -> Vec<String> {
     let names = (0..core.browse_view().rows).map(|r| core.browse_row(r).unwrap().name);
     names.collect()
 }
 
 /// A film that's playing, 90 seconds in.
-pub(super) fn plays(core: &mut AppCore) -> blaze_decode::VideoSessionId {
+pub(in crate::app_core_impl) fn plays(core: &mut AppCore) -> blaze_decode::VideoSessionId {
     let (item, id) = (
         core.displayed_item.unwrap(),
         blaze_decode::VideoSessionId(7),
@@ -68,16 +70,16 @@ pub(super) fn plays(core: &mut AppCore) -> blaze_decode::VideoSessionId {
 }
 
 /// The viewer as it was, with a film playing.
-pub(super) struct Undisturbed {
+pub(in crate::app_core_impl) struct Undisturbed {
     item: Option<usize>,
     epoch: u64,
     deck: u64,
     source: Arc<dyn ItemSource>,
-    pub(super) checked: Arc<[usize]>,
+    pub(in crate::app_core_impl) checked: Arc<[usize]>,
 }
 
 impl Undisturbed {
-    pub(super) fn of(core: &AppCore) -> Self {
+    pub(in crate::app_core_impl) fn of(core: &AppCore) -> Self {
         Undisturbed {
             item: core.displayed_item,
             epoch: core.epoch,
@@ -89,7 +91,7 @@ impl Undisturbed {
 }
 
 /// The film from [`plays`] still plays, and nothing else has changed, either.
-pub(super) fn looks_undisturbed(
+pub(in crate::app_core_impl) fn looks_undisturbed(
     core: &AppCore,
     was: &Undisturbed,
     film: blaze_decode::VideoSessionId,
@@ -200,7 +202,7 @@ fn read_again(core: &mut AppCore, names: &[&str]) {
 }
 
 /// The row with this name, as it's drawn now. `nth`: there may be several.
-pub(super) fn at(core: &AppCore, name: &str, nth: usize) -> At {
+pub(in crate::app_core_impl) fn at(core: &AppCore, name: &str, nth: usize) -> At {
     let row = rows(core)
         .into_iter()
         .enumerate()
@@ -214,12 +216,12 @@ pub(super) fn at(core: &AppCore, name: &str, nth: usize) -> At {
 }
 
 /// Open the row with this name.
-pub(super) fn open_at(core: &mut AppCore, name: &str) -> bool {
+pub(in crate::app_core_impl) fn open_at(core: &mut AppCore, name: &str) -> bool {
     let at = at(core, name, 0);
     core.browse_open(at)
 }
 
-pub(super) fn focused(core: &AppCore) -> Option<String> {
+pub(in crate::app_core_impl) fn focused(core: &AppCore) -> Option<String> {
     Some(core.browse_row(core.browse_view().focus?)?.name)
 }
 

@@ -662,6 +662,41 @@ impl DecodePool {
         decode: Arc<DecodeFn>,
         select: Arc<SelectFn>,
     ) -> (Self, Receiver<Outcome>) {
+        // Display jobs always find a free worker.
+        let thumbs = workers.saturating_sub(2).max(1);
+        Self::start(workers, thumbs, byte_budget, decode, select)
+    }
+
+    /// Another pool that decodes as this one does, but only tiles, ready to be stored: plain sRGB, no larger than asked
+    /// for. For a view with files of its own (Browse, task #260), so that neither has to know what the other wants.
+    pub(crate) fn for_tiles(
+        &self,
+        workers: usize,
+        byte_budget: usize,
+    ) -> (Self, Receiver<Outcome>) {
+        let decode = self.shared.decode.clone();
+        let tile = move |source: &dyn ItemSource,
+                         item: usize,
+                         fit: Option<FitBox>,
+                         preview: bool,
+                         purpose: Purpose,
+                         cancel: &AtomicBool| {
+            let img = decode(source, item, fit, preview, purpose, cancel)?;
+            let edge = fit.map_or(crate::thumbs::THUMB_EDGE, |f| f.max_width);
+            let tile = blaze_decode::derive_thumbnail(img, edge);
+            tile.ok_or_else(|| DecodeError::Corrupt("no tile for this kind of picture".into()))
+        };
+        let select = self.shared.select.clone();
+        Self::start(workers, workers, byte_budget, Arc::new(tile), select)
+    }
+
+    fn start(
+        workers: usize,
+        thumb_cap: usize,
+        byte_budget: usize,
+        decode: Arc<DecodeFn>,
+        select: Arc<SelectFn>,
+    ) -> (Self, Receiver<Outcome>) {
         let workers = workers.max(1);
         let (results_tx, results_rx) = channel();
         let shared = Arc::new(Shared {
@@ -686,7 +721,7 @@ impl DecodePool {
             select,
             results_tx,
             byte_budget: byte_budget.max(1),
-            thumb_cap: workers.saturating_sub(2).max(1),
+            thumb_cap: thumb_cap.max(1),
             outstanding: AtomicUsize::new(0),
         });
         for _ in 0..workers {
@@ -964,6 +999,13 @@ impl DecodePool {
         !inner.queue.is_empty()
             || !inner.tracked.is_empty()
             || self.shared.outstanding.load(Ordering::Acquire) > 0
+    }
+
+    /// TEST ONLY: everything that was ordered is finished, whether or not somebody has taken it.
+    #[cfg(test)]
+    pub(crate) fn idle(&self) -> bool {
+        let inner = self.shared.inner.lock().unwrap();
+        inner.queue.is_empty() && inner.tracked.is_empty() && inner.running.is_empty()
     }
 
     /// TEST ONLY: a clone of the results-channel sender, so core tests can place an

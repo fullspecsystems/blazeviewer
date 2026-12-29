@@ -20,6 +20,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 mod browse;
+mod browse_tiles;
 mod bursts;
 mod chapter_art;
 mod chapters;

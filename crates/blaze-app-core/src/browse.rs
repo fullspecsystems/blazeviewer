@@ -239,6 +239,7 @@ pub struct Browse {
     asked_about: Option<Weak<dyn ItemSource>>,
     /// The viewer's deck, when Browse last looked.
     seen: Option<Weak<dyn ItemSource>>,
+    pub(crate) tiles: crate::browse_tiles::Tiles,
     /// What was to be listed when the folder was read, such as archives.
     pub(crate) shown: Option<crate::scan::Shown>,
 }
@@ -252,7 +253,12 @@ pub(crate) struct Checked {
 
 impl Browse {
     pub fn pending(&self) -> bool {
-        self.asked != self.answered || self.reading.is_some()
+        self.arranging() || self.reading.is_some()
+    }
+
+    /// Whether the rows are being made.
+    pub(crate) fn arranging(&self) -> bool {
+        self.asked != self.answered
     }
 
     /// Whether the rows are for the filter as it is now. In the moment after a letter was typed they aren't, and then

@@ -34,7 +34,9 @@ impl AppCore {
             // Files may have come and gone meanwhile.
             self.browse.stale = true;
             self.follow_in_browse();
+            self.share_tile_memory();
         } else {
+            self.share_tile_memory();
             self.browse.rest();
         }
         self.emit_panels_changed();
@@ -351,20 +353,27 @@ impl AppCore {
         self.browse.arriving &= self.scanning;
         let mut new = self.poll_browse_folder();
         new |= self.browse.poll();
+        new |= self.tick_browse_tiles();
         if new {
             self.emit_panels_changed();
         }
-        // A drive that takes long isn't asked about with every frame.
-        let slow = |r: &Reading| now >= r.asked + SOON;
-        let slow = self.browse.reading.as_ref().is_some_and(slow);
-        let next = if slow { LATER } else { self.frame_interval };
-        self.browse.pending().then(|| now + next)
+        // Whoever waits for a drive that takes long doesn't look with every frame.
+        let (b, tiles) = (&self.browse, &self.browse.tiles);
+        let drives = [
+            b.reading.as_ref().map(|r| r.asked),
+            tiles.asking.as_ref().map(|a| a.asked),
+        ];
+        let soon = b.arranging() || tiles.working();
+        let soon = soon || drives.iter().flatten().any(|&asked| now < asked + SOON);
+        let next = if soon { self.frame_interval } else { LATER };
+        let waiting = soon || drives.iter().any(Option::is_some);
+        waiting.then(|| now + next)
     }
 
     // ── What a host draws ──
 
     /// The rows that can be drawn.
-    fn browse_rows(&self) -> Option<&Rows> {
+    pub(super) fn browse_rows(&self) -> Option<&Rows> {
         let rows = self.browse.rows.as_ref();
         rows.filter(|r| r.listing().is_some())
     }
@@ -678,8 +687,8 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "browse_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "browse_folder_tests.rs"]
-mod folder_tests;
+pub(super) mod folder_tests;

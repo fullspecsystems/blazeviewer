@@ -40,16 +40,79 @@ pub struct ThumbEntry<T> {
 
 /// The demand window the eviction classes and the fill plan are computed
 /// against: the shell-reported visible cell range, the overscan margin, and
-/// the current item (whose ± `warm` neighborhood stays warm). All in cells, which are playlist
-/// indices unless there's a `list`; ranges are inclusive and clamped by the caller to the deck.
+/// the current item (whose ± `warm` neighborhood stays warm). All in cells, and [`Cells`] says which item is in which;
+/// ranges are inclusive and clamped by the caller to the deck.
 #[derive(Clone, Debug)]
 pub struct ThumbDemand {
     pub visible: (usize, usize),
     pub overscan: (usize, usize),
     pub current: usize,
     pub warm: usize,
-    /// The strip shows only these items, in rising order: cell `i` is `list[i]`.
-    pub list: Option<Arc<[usize]>>,
+    pub cells: Cells,
+}
+
+/// Which item is in which cell.
+#[derive(Clone, Debug, Default)]
+pub enum Cells {
+    /// Cell `i` is item `i`.
+    #[default]
+    All,
+    /// Only these items, in rising order.
+    Rising(Arc<[usize]>),
+    /// Items in any order, such as sorted by date or filtered.
+    Near(Near),
+}
+
+/// The cells around the view, for items in any order. The others may be a hundred thousand, and nobody needs a tile that
+/// far away.
+#[derive(Clone, Debug)]
+pub struct Near {
+    first: usize,
+    items: Arc<[Option<usize>]>,
+    cell_of: Arc<HashMap<usize, usize>>,
+    len: usize,
+}
+
+impl Near {
+    /// What's in the cells from `first` on, `None` for one without a tile, such as a folder. `len` is how many cells there
+    /// are altogether.
+    pub fn new(first: usize, items: Vec<Option<usize>>, len: usize) -> Self {
+        let cells = items.iter().enumerate();
+        let cell_of = cells.filter_map(|(i, item)| Some(((*item)?, first + i)));
+        Near {
+            first,
+            cell_of: Arc::new(cell_of.collect()),
+            items: items.into(),
+            len,
+        }
+    }
+}
+
+impl Cells {
+    /// How many cells there are, in a deck of `len` items.
+    fn len(&self, len: usize) -> usize {
+        match self {
+            Cells::All => len,
+            Cells::Rising(list) => list.len(),
+            Cells::Near(near) => near.len,
+        }
+    }
+
+    pub fn item_in(&self, cell: usize) -> Option<usize> {
+        match self {
+            Cells::All => Some(cell),
+            Cells::Rising(list) => list.get(cell).copied(),
+            Cells::Near(near) => *near.items.get(cell.checked_sub(near.first)?)?,
+        }
+    }
+
+    fn cell_of(&self, item: usize) -> Option<usize> {
+        match self {
+            Cells::All => Some(item),
+            Cells::Rising(list) => list.binary_search(&item).ok(),
+            Cells::Near(near) => near.cell_of.get(&item).copied(),
+        }
+    }
 }
 
 impl ThumbDemand {
@@ -61,18 +124,14 @@ impl ThumbDemand {
             overscan: (current, current),
             current,
             warm,
-            list: None,
+            cells: Cells::All,
         }
     }
 
     /// How protected `item` is, and how far it is from the current one. Smaller is nearer.
     fn rank(&self, item: usize) -> (u8, usize) {
-        let cell = match &self.list {
-            None => item,
-            Some(list) => match list.binary_search(&item) {
-                Ok(cell) => cell,
-                Err(_) => return (3, usize::MAX), // not in the strip at all
-            },
+        let Some(cell) = self.cells.cell_of(item) else {
+            return (3, usize::MAX); // in none of them, or nowhere near
         };
         let inside = |(a, b): (usize, usize)| cell >= a && cell <= b;
         let far = cell.abs_diff(self.current);
@@ -295,6 +354,12 @@ impl<T> ThumbCache<T> {
         true
     }
 
+    /// It may have more memory from now on, or less.
+    pub fn set_budget(&mut self, budget: u64, demand: &ThumbDemand) {
+        self.budget = budget.max(1);
+        self.rebalance(demand);
+    }
+
     /// Trim to budget against a new demand window (called when the window moves:
     /// scroll, navigation). Unlike insert-time eviction this may evict from any
     /// class, least-protected + farthest first — the demand move itself is what
@@ -336,15 +401,16 @@ impl<T> ThumbCache<T> {
         max_jobs: usize,
         skip: impl Fn(usize) -> bool,
     ) -> Vec<usize> {
-        let list = demand.list.as_deref();
-        let len = list.map_or(len, <[usize]>::len);
+        let len = demand.cells.len(len);
         if len == 0 || max_jobs == 0 {
             return Vec::new();
         }
         let clamp = |i: usize| i.min(len - 1);
         let mut plan: Vec<usize> = Vec::new();
         let push = |cell: usize, plan: &mut Vec<usize>| {
-            let it = list.map_or(cell, |l| l[cell]);
+            let Some(it) = demand.cells.item_in(cell) else {
+                return;
+            };
             let cold = !self.entries.get(&it).is_some_and(|e| !e.stale);
             if cold && !plan.contains(&it) && !skip(it) {
                 plan.push(it);
@@ -386,16 +452,70 @@ mod tests {
             overscan,
             current,
             warm: 64,
-            list: None,
+            cells: Cells::All,
         }
     }
 
     /// The strip shows only some of the photos: the ranges count cells, the answers are items.
+    /// Rows sorted by something else than their number, with folders among them that have no tile.
+    #[test]
+    fn rows_in_any_order_plan_and_keep_whats_near_the_view() {
+        // Cells 100 to 107 of a thousand. The view shows 102 to 104.
+        let items = [
+            Some(70),
+            None,
+            Some(3),
+            Some(900),
+            None,
+            Some(41),
+            Some(8),
+            Some(12),
+        ];
+        let mut d = demand((102, 104), (101, 105), 103);
+        d.warm = 3;
+        d.cells = Cells::Near(Near::new(100, items.to_vec(), 1000));
+        let mut c = ThumbCache::new(400);
+        // The view first, then around it, and nothing for a cell that has none or isn't known.
+        assert_eq!(c.fill_plan(&d, 5, 24, |_| false), [900, 3, 41, 70, 8]);
+        for item in [70, 3, 900, 41] {
+            assert_eq!(put(&mut c, item, 100, &d), InsertOutcome::Stored);
+        }
+        // Full. One that's nearer pushes out the one that's farthest, and one from nowhere pushes out nobody.
+        assert_eq!(put(&mut c, 8, 100, &d), InsertOutcome::NoRoom);
+        assert_eq!(put(&mut c, 555, 100, &d), InsertOutcome::NoRoom);
+        assert!(!d.covers(555) && d.covers(70));
+        // Scrolled on: what was in view goes.
+        let items = [Some(8), Some(12), Some(13), Some(14)];
+        d.cells = Cells::Near(Near::new(200, items.to_vec(), 1000));
+        (d.visible, d.overscan, d.current) = ((200, 203), (200, 203), 201);
+        for item in [8, 12, 13, 14] {
+            assert_eq!(put(&mut c, item, 100, &d), InsertOutcome::Stored);
+        }
+        assert!(c.get(900).is_none() && c.used_bytes() == 400);
+    }
+
+    /// Two views share the memory: when one gets less, what's farthest from it goes, and never what's in view while
+    /// anything else can.
+    #[test]
+    fn a_smaller_share_keeps_whats_in_view() {
+        let d = demand((10, 12), (8, 14), 11);
+        let mut c = ThumbCache::new(1000);
+        for item in 6..16 {
+            assert_eq!(put(&mut c, item, 100, &d), InsertOutcome::Stored);
+        }
+        c.set_budget(300, &d);
+        let mut left: Vec<_> = c.items().collect();
+        left.sort_unstable();
+        assert_eq!((left, c.used_bytes()), (vec![10, 11, 12], 300));
+        c.set_budget(1000, &d);
+        assert_eq!(put(&mut c, 9, 100, &d), InsertOutcome::Stored);
+    }
+
     #[test]
     fn a_strip_of_chosen_items_plans_and_keeps_those() {
         let mut d = demand((0, 2), (0, 3), 1);
         d.warm = 1;
-        d.list = Some([5, 40, 900, 2000, 5000].into());
+        d.cells = Cells::Rising([5, 40, 900, 2000, 5000].into());
         let mut c = ThumbCache::new(1000);
         let mut plan = c.fill_plan(&d, 10_000, 24, |_| false);
         plan.sort_unstable();
@@ -408,7 +528,7 @@ mod tests {
         assert_eq!(put(&mut c, 40, 300, &d), InsertOutcome::Stored);
         assert!(c.get(41).is_none() && c.get(5).is_some());
         assert_eq!(put(&mut c, 42, 300, &d), InsertOutcome::NoRoom);
-        d.list = Some([].into());
+        d.cells = Cells::Rising([].into());
         assert!(c.fill_plan(&d, 10_000, 24, |_| false).is_empty());
     }
 
@@ -566,7 +686,7 @@ mod tests {
             overscan: (500, 503),
             current: 500,
             warm: 4,
-            list: None,
+            cells: Cells::All,
         };
         // Insert a visible entry at the new location — evicts old far entries.
         assert_eq!(put(&mut c, 500, 250, &d1), InsertOutcome::Stored);
@@ -584,7 +704,7 @@ mod tests {
             overscan: (8, 14),
             current: 11,
             warm: 3,
-            list: None,
+            cells: Cells::All,
         };
         let c: ThumbCache<()> = ThumbCache::new(1000);
         let plan = c.fill_plan(&d, 100, 64, |_| false);
@@ -605,7 +725,7 @@ mod tests {
             overscan: (0, 6),
             current: 2,
             warm: 0,
-            list: None,
+            cells: Cells::All,
         };
         let mut c: ThumbCache<()> = ThumbCache::new(10_000);
         put(&mut c, 2, 10, &d);
@@ -622,7 +742,7 @@ mod tests {
             overscan: (90, 130),
             current: 98,
             warm: 5,
-            list: None,
+            cells: Cells::All,
         };
         let c: ThumbCache<()> = ThumbCache::new(1000);
         let plan = c.fill_plan(&d, 100, 64, |_| false);
@@ -644,7 +764,7 @@ mod tests {
                 overscan: (vis_lo.saturating_sub(5), vis_lo + 10),
                 current: vis_lo + 2,
                 warm: 20,
-                list: None,
+                cells: Cells::All,
             };
             let mut c: ThumbCache<()> = ThumbCache::new(2000);
             for (item, bytes) in ops {
@@ -677,7 +797,7 @@ mod tests {
             overscan: (0, 40),
             current: 0,
             warm: 0,
-            list: None,
+            cells: Cells::All,
         };
         // The ones in the middle come first, and they're all broken.
         let plan = c.fill_plan(&d, 100, 4, |i| (5..36).contains(&i));
