@@ -85,6 +85,12 @@ final class BrowseTile: NSView, NSDraggingSource {
     /// Around the picture of the photo that's in the viewer.
     private let ring = BrowseOutline(width: 2)
     private let check = NSImageView()
+    /// The photo in the viewer has an eye on its picture (`BrowseMark`): white on a dark round ground, so it shows on any
+    /// photo, in the corner opposite the check.
+    private let eye = NSImageView()
+    private let ground = NSView()
+    /// How large the eye's ground is. Smaller on a small picture.
+    private var eyeSide: CGFloat = 0
     /// The row this shows, of the rows it was drawn from.
     private var at = BrowseAt(row: 0, version: 0)
     private var folder = false
@@ -105,7 +111,14 @@ final class BrowseTile: NSView, NSDraggingSource {
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
             .withSymbolConfiguration(
                 .init(pointSize: 16, weight: .regular).applying(.init(paletteColors: [.white, .controlAccentColor])))
-        for v in [back, pill, image, text, ring, check] { addSubview(v) }
+        ground.wantsLayer = true
+        ground.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        // A hair of an edge, so it's a badge on a black photo, too.
+        ground.layer?.borderWidth = 0.5
+        ground.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
+        ground.identifier = BrowseMark.eyeID
+        eye.imageScaling = .scaleNone
+        for v in [back, pill, image, text, ring, check, ground, eye] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         // A press shows or selects, as a click does. Opening is a step of its own, as a double-click is: into a folder, or a
@@ -145,6 +158,16 @@ final class BrowseTile: NSView, NSDraggingSource {
         ring.frame = image.frame.insetBy(dx: -3, dy: -3)
         ring.radius = 8
         check.frame = NSRect(x: image.frame.maxX - 22, y: image.frame.minY + 2, width: 20, height: 20)
+        // The eye on the lower left. On a low picture it's smaller, or it would cover a good part of it.
+        let side: CGFloat = image.frame.height < 48 ? 14 : 20
+        let away: CGFloat = side < 20 ? 2 : 3
+        ground.frame = NSRect(x: image.frame.minX + away, y: image.frame.maxY - side - away, width: side, height: side)
+        ground.layer?.cornerRadius = side / 2
+        eye.frame = ground.frame
+        if side != eyeSide {
+            eyeSide = side
+            eye.image = browseSymbol("eye.fill", size: side < 20 ? 7 : 10, .white)
+        }
     }
 
     /// `outlined`: this is the photo in the viewer, and it isn't the selection that says so.
@@ -159,7 +182,9 @@ final class BrowseTile: NSView, NSDraggingSource {
         image.layer?.borderWidth = picture == nil ? 0 : 0.5
         text.textColor = selected && strong ? .alternateSelectedControlTextColor : .labelColor
         toolTip = r.folder.isEmpty ? r.name : "\(r.folder)/\(r.name)"
-        ring.isHidden = !outlined
+        ring.isHidden = !(outlined && BrowseMark.now == .outline)
+        let marked = r.here && !r.isFolder && BrowseMark.now == .eye
+        (eye.isHidden, ground.isHidden) = (!marked, !marked)
         check.isHidden = !r.checked
         (self.selected, self.strong) = (selected, strong)
         paint()
