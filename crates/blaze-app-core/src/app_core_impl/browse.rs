@@ -25,9 +25,12 @@ impl AppCore {
     /// Open it, or put it away. The folder, the filter, the order, the focus and where it was scrolled to are still there
     /// on coming back. While it's away it does nothing at all.
     pub fn show_browse(&mut self, on: bool) {
+        self.browse.comes_back = false;
         if std::mem::replace(&mut self.browse.visible, on) == on {
             return;
         }
+        self.settings.browse_open = on;
+        self.save_settings_soon();
         if on {
             if let Some(listing) = self.browse_listing() {
                 self.browse.wake(&listing);
@@ -46,6 +49,19 @@ impl AppCore {
             self.share_tile_memory();
             self.browse.rest();
         }
+        self.emit_panels_changed();
+    }
+
+    /// As it was left, for the first folder that's opened after a start. The keys stay with the viewer. It lists that folder as soon as
+    /// there's something of it.
+    pub(super) fn bring_browse_back(&mut self) {
+        let off = std::env::var_os("BLAZE_BROWSE").is_some_and(|v| v == "0");
+        if !std::mem::take(&mut self.browse.comes_back) || off {
+            return;
+        }
+        self.browse.visible = true;
+        self.browse.stale = true;
+        self.share_tile_memory();
         self.emit_panels_changed();
     }
 

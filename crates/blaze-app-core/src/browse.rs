@@ -349,6 +349,7 @@ impl Browse {
                 false => Layout::List,
             },
             sort: Sort::kept(settings),
+            comes_back: settings.browse_open,
             ..Browse::default()
         }
     }
@@ -357,6 +358,8 @@ impl Browse {
 #[derive(Default)]
 pub struct Browse {
     pub(crate) visible: bool,
+    /// It was open at the end of the last time, and nobody has opened a folder yet.
+    pub(crate) comes_back: bool,
     /// What the viewer had open when Browse last looked.
     pub(crate) viewing: Viewing,
     pub(crate) place: Place,

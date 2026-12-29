@@ -46,6 +46,10 @@ impl AppCore {
         // Any explicit open breaks an Open-Parent climb — the next ⌘↑ restarts from the
         // current folder. `open_parent_cmd` re-sets the anchor *after* it calls through here.
         self.climb_anchor = None;
+        // For a photo that was double-clicked, that photo is all somebody wants to see.
+        if matches!(source, Source::Scan { .. }) && cursor == blaze_core::open::Cursor::First {
+            self.bring_browse_back();
+        }
         match source {
             Source::Archive(path) => {
                 self.effects.push(contract::CoreEffect::BeginArchiveOpen {
