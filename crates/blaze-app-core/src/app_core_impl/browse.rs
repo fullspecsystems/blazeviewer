@@ -424,6 +424,7 @@ impl AppCore {
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
         new |= self.browse.poll();
+        new |= self.go_along();
         new |= self.tick_browse_tiles();
         if new {
             self.emit_panels_changed();
@@ -589,10 +590,41 @@ impl AppCore {
         let spot = self.browse_spot(at);
         let there = spot.is_some();
         if there && spot != self.browse.focus {
+            self.browse.along = None;
             self.browse.focus = spot;
             self.emit_panels_changed();
         }
         there
+    }
+
+    /// The viewer is about to go to another photo. If the focus is on the one on screen, it stays with what's on screen
+    /// until somebody moves it.
+    pub(super) fn browse_goes_along(&mut self) {
+        let here = self
+            .browse_view()
+            .focus
+            .and_then(|row| self.browse_row(row));
+        if here.is_some_and(|row| row.here) {
+            self.browse.along = self.displayed_item;
+        }
+    }
+
+    /// Whether the focus has gone to another row with the photo on screen. One that isn't listed leaves it where it is.
+    fn go_along(&mut self) -> bool {
+        let here = self.displayed_item;
+        if self.browse.along.is_none() || here.is_none() || self.browse.along == here {
+            return false;
+        }
+        self.browse.along = here;
+        let Some(listing) = self.browse_listing() else {
+            return false;
+        };
+        let Some(entry) = self.on_screen_in(&listing) else {
+            return false;
+        };
+        let id = listing.id(entry);
+        self.browse.focus = Some(Spot { entry, id });
+        true
     }
 
     /// The focus goes so many rows on, or back, and stops at the ends. Without one it begins at the first row.

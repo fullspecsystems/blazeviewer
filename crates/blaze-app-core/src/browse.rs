@@ -246,6 +246,8 @@ pub struct Browse {
     pub(crate) version: u64,
     /// The row the arrow keys are at. Kept while nothing matches, to come back to.
     pub(crate) focus: Option<Spot>,
+    /// The focus is on the photo on screen, this one, and goes along when there's another.
+    pub(crate) along: Option<usize>,
     pub(crate) top: Option<Spot>,
     /// The last check that was clicked, for Shift.
     pub(crate) check_from: Option<Spot>,
@@ -321,7 +323,7 @@ impl Browse {
         self.filter = stop.filter;
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
-        (self.known, self.asking) = (None, None);
+        (self.known, self.asking, self.along) = (None, None, None);
         self.stale = matches!(self.place, Place::Folder(_));
         self.version += 1;
         // Nobody wants the rows of the last place any more.

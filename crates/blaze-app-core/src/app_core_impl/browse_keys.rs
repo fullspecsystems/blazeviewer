@@ -34,8 +34,11 @@ impl AppCore {
             return false;
         }
         let action = self.keymap.action_for(&mods.chord_with(key));
-        // Space pauses what's playing, wherever somebody is.
-        if action == Some(Action::Next) && self.space_toggles_video() {
+        // Space does what it does in the viewer, not what it does in Finder (the owner, 2026-12-28): it pauses what's
+        // playing, and otherwise goes to the next photo, or from photo to photo while it's held.
+        let on = matches!(action, Some(Action::Next | Action::SkipNext));
+        if on && key == BlazeKey::Space {
+            self.browse_goes_along();
             return false;
         }
         let meaning = of_key(

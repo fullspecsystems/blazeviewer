@@ -89,7 +89,8 @@ fn a_tree_can_be_browsed_with_the_keys_alone() {
 }
 
 /// Nobody who is at a row and presses Delete means the photo in the viewer. Every command there is, by key and from the
-/// menu bar: the photo stays, its file stays, and nothing about it is asked, sent, copied or saved.
+/// menu bar: the photo stays, its file stays, and nothing about it is asked, sent, copied or saved. Space alone goes to
+/// another photo ([`space_goes_to_the_next_photo_as_in_the_viewer`]).
 #[test]
 fn no_command_reaches_the_photo_while_browse_has_the_keys() {
     let (_dir, root) = tree(&FILES);
@@ -110,6 +111,10 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
         let (item, deck) = (core.displayed_item, core.source.clone());
         core.handle(CoreEvent::MenuAction(action));
         for chord in core.keymap.bindings_for(action).to_vec() {
+            if chord.code == BlazeKey::Space {
+                assert!(matches!(action, Action::Next | Action::SkipNext));
+                continue;
+            }
             press(&mut core, &chord.to_string());
         }
         for _ in 0..3 {
@@ -231,4 +236,75 @@ fn a_held_key_is_let_go_of() {
     assert!(!core.browse_view().has_keys, "closed, it has none");
     core.browse_take_keys(true);
     assert!(!core.browse_view().has_keys);
+}
+
+/// Space does what it does in the viewer (the owner, 2026-12-28), not what it does in Finder. The focus goes along if it
+/// was on the photo on screen, so the arrows go on from there. The keys stay with Browse.
+#[test]
+fn space_goes_to_the_next_photo_as_in_the_viewer() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 2);
+    core.browse_take_keys(true);
+    let now = |core: &AppCore| (core.playlist.current(), focused(core).unwrap());
+    assert_eq!(now(&core), (Some(2), "c.jpg".into()));
+    press(&mut core, "Space");
+    assert_eq!(now(&core), (Some(3), "d.jpg".into()));
+    assert!(core.browse_view().has_keys);
+    press(&mut core, "Shift+Space");
+    assert_eq!(now(&core), (Some(4), "e.jpg".into()));
+    // The arrows only go from row to row, and then the focus is somebody's own.
+    press(&mut core, "Up");
+    press(&mut core, "Up");
+    assert_eq!(now(&core), (Some(4), "c.jpg".into()));
+    press(&mut core, "Space");
+    let (photo, focus) = now(&core);
+    assert_ne!(photo, Some(4));
+    assert_eq!(focus, "c.jpg");
+    // In another folder, too, and Browse stays there.
+    core.browse_to(root.join("trip/in"));
+    settle(&mut core);
+    let listed = rows(&core);
+    press(&mut core, "Space");
+    assert_ne!(core.playlist.current(), photo);
+    assert_eq!(rows(&core), listed);
+}
+
+/// Held down, it goes from photo to photo until it's let go of, and the focus is on the last one.
+#[test]
+fn space_can_be_held_in_browse() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_take_keys(true);
+    let (key, mods) = (BlazeKey::Space, contract::Modifiers::NONE);
+    for repeat in [false, true, true] {
+        core.handle(CoreEvent::KeyDown { key, mods, repeat });
+    }
+    assert!(core.held_nav().is_some());
+    core.handle(CoreEvent::KeyUp { key });
+    assert!(core.held_nav().is_none());
+    settle(&mut core);
+    let photo = core
+        .displayed_item
+        .and_then(|i| core.source.path(i))
+        .unwrap();
+    assert_eq!(
+        focused(&core).as_deref(),
+        photo.file_name().unwrap().to_str()
+    );
+}
+
+/// It's Space that does what it does in the viewer. Another key that somebody gave to Next would leave them with another
+/// photo, like the rest of the keys for that.
+#[test]
+fn only_space_goes_to_another_photo_from_browse() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let n = crate::keymap::KeyChord::parse("N").unwrap();
+    core.keymap.set_slot(Action::Next, 0, n);
+    core.browse_take_keys(true);
+    press(&mut core, "N");
+    assert_eq!(core.playlist.current(), Some(0));
+    core.browse_take_keys(false);
+    press(&mut core, "N");
+    assert_eq!(core.playlist.current(), Some(1), "it is a key for Next");
 }

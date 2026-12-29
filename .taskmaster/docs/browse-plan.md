@@ -87,28 +87,43 @@ Not measured: a real window, and the time to the photo on the display.
 | | Finder | Explorer | What it says for Blaze |
 |---|---|---|---|
 | Click a file or folder in the list | Selects it | Selects it | Selecting must be free of consequences |
-| Double-click a folder | Goes into it, in the same window | Goes into it, in the same window | It can't also mean "load this into the viewer" |
+| Double-click a folder in the list | Goes into it, in the same window | Goes into it, in the same window | It can't also mean "load this into the viewer". In the tree, where one click already lists the folder, it can |
 | Click a folder in the sidebar or tree | Shows it on the right | Shows it on the right | That's the Folders panel, and it's why a click there feels right today |
 | Return | Renames | Opens | Not the same on both. Blaze's own Return is Next |
 | Open | ⌘↓ | Enter, Alt+Down has another meaning in fields | |
 | Up, Back, Forward | ⌘↑, ⌘[, ⌘] | Alt+Up, Alt+Left, Alt+Right | Built that way |
-| Look without opening | Space, or the preview pane | The preview pane | The viewer beside it is Blaze's preview pane, and far better than theirs |
+| Look without opening | Space, or the preview pane | The preview pane | The viewer beside it is Blaze's preview pane, and far better than theirs. So Space is free to stay what it is |
 | Type a letter | Jumps to a name | Jumps to a name | Blaze's single letters are commands. The filter field takes letters instead |
 
-**Open, for the owner**
+**What the owner chose** (2026-12-28, after trying a mockup of it)
 
-1. A click on a **file** in Browse: only selects it, or shows it in the viewer at once? Rafael's lab shows it at once, which makes the
-   viewer a preview. While something plays, a click must not end it.
-2. How a folder gets into the viewer: a "View this folder" button that's always in sight, and the context menu. A double-click goes into
-   it, as everywhere.
-3. Space: preview as in Finder, pause what's playing, or check?
-4. Where it lives: a pane beside the picture, the whole window, or a window of its own. The first is the smallest step.
-5. What becomes of Folders and Thumbnails once Browse is there.
-6. Commands for a row (delete, rename, copy, move, reveal) aren't built. Until then they say so and do nothing.
+1. A click on a **file** shows it in the viewer at once. While a film or a song plays, a click only selects, so nothing ends by accident.
+   Return or a double-click opens the file.
+2. A click in the **folder tree** lists the folder in Browse. The viewer keeps what it has.
+3. Browse sits **beside the picture**.
+4. **Space does what it does in the viewer**, not what it does in Finder: it pauses what's playing, and otherwise goes to the next photo.
+   The focus goes along if it was on the photo on screen.
+5. Folders and Thumbnails stay as panels of their own. Folders may become less prominent.
+6. The button is called **Browse**.
+7. There has to be **a very easy way to load a whole folder** into the viewer, "probably" with everything below it.
+   `browse_view_folder` does that, and goes by "Open new folders recursively", which is on from the start.
+
+**Suggested, not confirmed yet**
+
+- For point 7: a double-click in the tree, dragging a folder from Browse onto the picture, and a "View this folder" button. In the list a
+  double-click goes into the folder, as in Finder and Explorer. A second click on the active folder does nothing, since that happens by
+  accident too easily and would end a film.
+- **⌘B on the Mac and Ctrl+B elsewhere** shows and hides Browse. The owner asked for a modifier: a plain letter does nothing while somebody
+  types in the filter. No command has it, and Capture One uses it for its browser. (Final Cut Pro has ⌃⌘1, and Aperture's V went
+  through browser, both and viewer.) Opened that way, Browse has the keys. Tab hides it with the other panels.
+
+**Still open**
+
+- Commands for a row (delete, rename, copy, move, reveal) aren't built. Until then they say so and do nothing.
 
 ## Next
 
-1. The Mac bridge and a first interface behind a switch, once the points above are talked through.
+1. A first interface on the Mac behind a switch. The calls for it are there (`blaze-mac-ffi/src/browse.rs`).
 2. Commands for the rows and for what's checked in a folder the viewer isn't in ([`batch`](../../crates/blaze-app-core/src/batch.rs)
    goes by the viewer's deck).
 3. Archives, albums and discs folder by folder. Now they're listed as a whole.
@@ -119,9 +134,11 @@ Not measured: a real window, and the time to the photo on the display.
 
 - **2026-12-28 · Rowan · shared core.** Everything under "What there is". 60 tests, three of them random against a simple model, and
   25 deliberate mistakes that they caught. All Rust sets pass on the Mac. On Linux arm64 the strict check and the core's tests pass
-  with the features the AppImage has. Not run on Windows yet. Nobody has seen any of it on a screen: no host calls it.
+  with the features the AppImage has. Not run on Windows yet. Nobody has seen any of it on a screen: no host calls it. The calls for the Mac app are in `blaze-mac-ffi/src/browse.rs`.
 - **A drift that's fixed on the way**: zooming at the pointer went by the whole window and the picture by the part below the toolbar, so
-  the spot under the pointer slid away by half the bar's height with every doubling. **Owed**: a look at it on Windows with the toolbar
-  on, and on the Mac.
+  the spot under the pointer slid away by half the bar's height with every doubling. Seen in the Mac app on macOS 27, against
+  a build from before: Fit, Fill, original size, a tall photo, a turned one and a PDF are the same to the pixel. Zooming with the wheel over
+  one spot leaves it there, where the old build moved on by 55 of the photo's pixels in three steps. **Owed**: the same look on Windows with
+  the toolbar on.
 - **To go back**: no host calls `show_browse(true)`, and without it a tick costs one comparison. The insets replace one height
   by four. With the top one alone, the picture is where it was.
