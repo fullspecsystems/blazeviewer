@@ -791,6 +791,8 @@ struct ShortcutsPane: View {
     @State private var groups: [CoreModel.ShortcutGroup] = []
     @State private var displays: [String: [String]] = [:]
     @State private var armed: Armed?
+    /// The Settings window, noted when a shortcut begins to wait for its key.
+    @State private var armedIn: NSWindow?
     /// The key just pressed is one of the Mac's shortcuts and can't be given to a command.
     @State private var macsKey = false
     @State private var note = ""
@@ -916,9 +918,18 @@ struct ShortcutsPane: View {
 
     static let macsKeyPrompt = "Shortcuts with the Globe key belong to macOS. Press another key. Esc cancels."
 
+    /// Whether a key press is for the shortcut that's waiting: only one pressed in the window the wait began in. The
+    /// monitor sees every key the app gets, and a password typed into the viewer's sheet meanwhile had its first
+    /// letter saved as a shortcut.
+    static func takes(keyIn pressed: NSWindow?, armedIn settings: NSWindow?) -> Bool {
+        pressed != nil && pressed === settings
+    }
+
     private func arm(_ id: String, _ slot: Int) {
         armed = Armed(id: id, slot: slot)
         macsKey = false
+        // The click that asks for a key was in this window.
+        armedIn = NSApp.keyWindow
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             capture(event)
@@ -927,6 +938,7 @@ struct ShortcutsPane: View {
 
     private func disarm() {
         armed = nil
+        armedIn = nil
         if let m = monitor {
             NSEvent.removeMonitor(m)
             monitor = nil
@@ -934,7 +946,7 @@ struct ShortcutsPane: View {
     }
 
     private func capture(_ event: NSEvent) -> NSEvent? {
-        guard let a = armed else { return event }
+        guard let a = armed, Self.takes(keyIn: event.window, armedIn: armedIn) else { return event }
         // A key the Carbon table can't name can't form a persistable binding — swallow
         // it and stay armed for one the keymap can express (egui parity).
         guard let position = KeyMap.blazeKeyName(for: event.keyCode) else { return nil }
