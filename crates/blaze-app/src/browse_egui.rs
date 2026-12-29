@@ -242,7 +242,7 @@ pub fn pane(
 fn bar(
     ui: &mut egui::Ui,
     p: &Palette,
-    _core: &AppCore,
+    core: &AppCore,
     view: &blaze_app_core::browse::View,
     events: &mut Vec<Event>,
 ) {
@@ -297,13 +297,46 @@ fn bar(
             .painter()
             .layout_no_wrap(opens.clone(), FontId::proportional(TEXT), p.text);
         let view_w = (galley.size().x + 24.0).clamp(80.0, 220.0);
+        // Where the viewer is, beside View (the owner, 2026-12-29): the eye and the name, never the eye alone.
+        let current = core.browse_viewer_name().map(|name| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(name, FontId::proportional(TEXT), p.accent);
+            let w = (galley.size().x + 40.0).clamp(90.0, 220.0);
+            (galley, w)
+        });
+        let current_w = current.as_ref().map_or(0.0, |(_, w)| *w + 6.0);
         let text = browse_pane::heading_text(view);
-        let width = (ui.available_width() - PAD - view_w - 8.0).max(0.0);
+        let width = (ui.available_width() - PAD - view_w - 8.0 - current_w).max(0.0);
         ui.add_sized(
             egui::vec2(width, 32.0),
             egui::Label::new(egui::RichText::new(text).size(TEXT).color(p.text)).truncate(),
         );
         ui.add_space(8.0);
+        if let Some((galley, w)) = current {
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(r, 4.0, p.control_hover);
+            }
+            let eye = Rect::from_center_size(
+                egui::pos2(r.left() + 16.0, r.center().y),
+                egui::Vec2::splat(14.0),
+            );
+            icon::paint_tinted(ui, eye, Icon::Eye, p.accent);
+            let text = Rect::from_min_max(
+                egui::pos2(eye.right() + 6.0, r.top()),
+                egui::pos2(r.right() - 6.0, r.bottom()),
+            );
+            ui.painter().with_clip_rect(text).galley(
+                egui::pos2(text.left(), r.center().y - galley.size().y / 2.0),
+                galley,
+                p.accent,
+            );
+            if resp.on_hover_text("Show current photo").clicked() {
+                events.push(Event::ShowCurrent);
+            }
+            ui.add_space(6.0);
+        }
         let (r, resp) = ui.allocate_exact_size(egui::vec2(view_w, 32.0), Sense::click());
         let on = view.can_view;
         if on && resp.hovered() {
@@ -496,6 +529,7 @@ fn sidebar(
             if let Some(v) = &viewing {
                 section(ui, p, "Viewing");
                 let resp = side_row(ui, p, Icon::Images, &v.name, 0.0, v.here, None);
+                side_eye(ui, p, &resp, resp.row.rect.right() - 24.0);
                 let x = Rect::from_center_size(
                     egui::pos2(resp.row.rect.right() - 14.0, resp.row.rect.center().y),
                     egui::Vec2::splat(16.0),
@@ -554,6 +588,7 @@ fn sidebar(
             }
             let rows = core.browse_tree_rows();
             let above = core.browse_tree_above();
+            let eye = core.browse_eye_in_tree();
             if rows.is_empty() && above.is_none() {
                 return;
             }
@@ -576,6 +611,9 @@ fn sidebar(
                     Icon::Folder
                 };
                 let resp = side_row(ui, p, glyph, &r.name, indent, r.is_current, arrow);
+                if eye.as_deref() == Some(&*r.path) {
+                    side_eye(ui, p, &resp, resp.row.rect.right() - 4.0);
+                }
                 let path = r.path.to_path_buf();
                 if resp.arrow {
                     events.push(Event::TreeToggle(path.clone()));
@@ -612,6 +650,20 @@ struct SideRow {
     row: egui::Response,
     /// Its arrow was clicked.
     arrow: bool,
+    /// Where its name ends.
+    name_end: f32,
+}
+
+/// The eye after a sidebar row's name: where the viewer is, as the list marks the photo on screen. Left out where
+/// there's no room for it before `right`.
+fn side_eye(ui: &egui::Ui, p: &Palette, row: &SideRow, right: f32) {
+    let at = Rect::from_center_size(
+        egui::pos2(row.name_end + 12.0, row.row.rect.center().y),
+        egui::Vec2::splat(12.0),
+    );
+    if at.right() <= right {
+        icon::paint_tinted(ui, at, Icon::Eye, p.text);
+    }
 }
 
 /// One row of the sidebar: an arrow when it can be opened (`Some(open)`), an icon and a name, cut off when long.
@@ -679,6 +731,7 @@ fn side_row(
         egui::pos2(icon_rect.right() + 6.0, cell.top()),
         egui::pos2(cell.right() - 4.0, cell.bottom()),
     );
+    let mut name_end = text.left();
     if text.width() > 0.0 {
         let galley = ui.painter().layout(
             name.to_string(),
@@ -686,6 +739,7 @@ fn side_row(
             p.text,
             f32::INFINITY,
         );
+        name_end = (text.left() + galley.size().x).min(text.right());
         ui.painter().with_clip_rect(text).galley(
             egui::pos2(text.left(), cell.center().y - galley.size().y / 2.0),
             galley,
@@ -695,6 +749,7 @@ fn side_row(
     SideRow {
         row,
         arrow: clicked_arrow,
+        name_end,
     }
 }
 
@@ -887,34 +942,7 @@ fn foot(
         3.5
     };
     painter.circle_filled(egui::pos2(knob_x, y), dot, p.accent);
-    let mut text_right = slider.left() - 12.0;
-    if view.viewer_is_elsewhere {
-        let words = "Show current photo";
-        let galley =
-            ui.painter()
-                .layout_no_wrap(words.to_string(), FontId::proportional(TEXT), p.accent);
-        let link = Rect::from_min_size(
-            egui::pos2(
-                text_right - galley.size().x,
-                r.center().y - galley.size().y / 2.0,
-            ),
-            galley.size(),
-        );
-        let resp = ui.interact(link, ui.id().with("browse_show_current"), Sense::click());
-        ui.painter().galley(link.min, galley, p.accent);
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            ui.painter().hline(
-                link.x_range(),
-                link.bottom(),
-                Stroke::new(1.0_f32, p.accent),
-            );
-        }
-        if resp.clicked() {
-            events.push(Event::ShowCurrent);
-        }
-        text_right = link.left() - 12.0;
-    }
+    let text_right = slider.left() - 12.0;
     let count = Rect::from_min_max(
         egui::pos2(r.left() + PAD + 4.0, r.top()),
         egui::pos2(text_right, r.bottom()),
@@ -1135,12 +1163,49 @@ fn rows(
                 name_field(ui, p, state, name_rect, events);
             } else {
                 let galley = painter.layout(name, font.clone(), p.text, f32::INFINITY);
+                let name_end = name_rect.left() + galley.size().x;
                 let clipped = painter.with_clip_rect(name_rect);
                 clipped.galley(
                     egui::pos2(name_rect.left(), cell.center().y - galley.size().y / 2.0),
                     galley,
                     p.text,
                 );
+                // How much is in a folder, in grey: at the end of its name's column where there's room after the
+                // name, otherwise on its icon. The name is never cut shorter for it.
+                if let Some(n) = core.browse_count(row).filter(|_| r.is_folder) {
+                    let words = crate::browse_pane::group(n);
+                    let count = painter.layout_no_wrap(words, font.clone(), p.text_secondary);
+                    if name_end + 12.0 + count.size().x <= name_rect.right() {
+                        painter.galley(
+                            egui::pos2(
+                                name_rect.right() - count.size().x,
+                                cell.center().y - count.size().y / 2.0,
+                            ),
+                            count,
+                            p.text_secondary,
+                        );
+                    } else {
+                        let small = painter.layout_no_wrap(
+                            crate::browse_pane::group(n),
+                            FontId::proportional(9.0),
+                            p.text_secondary,
+                        );
+                        let back = Rect::from_min_size(
+                            egui::pos2(
+                                icon_rect.right() - small.size().x - 1.0,
+                                icon_rect.bottom() - small.size().y,
+                            ),
+                            small.size() + egui::vec2(3.0, 0.0),
+                        );
+                        let fill = if p.dark {
+                            Color32::from_gray(0x19)
+                        } else {
+                            Color32::WHITE
+                        };
+                        painter.rect_filled(back, 2.0, fill);
+                        painter.galley(back.min + egui::vec2(1.5, 0.0), small, p.text_secondary);
+                    }
+                }
             }
             let painter = ui.painter();
             let key = if r.is_folder {

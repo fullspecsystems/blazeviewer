@@ -210,6 +210,14 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29, later · Rowan, with Fabio, Ember and Giz.** On main: folder counts (`browse_counts.rs`, whose `may_look` keeps the system's
+  permission question away), the button and the tree's eye for where the viewer is, Browse Files on the empty screen, and Browse going on into
+  the next folder with the photo. **macOS 15.8.3 is cleared** (Fabio, 9b4b1bbe, both themes, list, grid, drags by a helper, Rename, counts,
+  Viewing). Not looked at there: Paste, the Photos library, and Desktop, Documents and Downloads. On an M5 Air at 60 Hz it holds 60 photos a
+  second with 200 folders listed (Giz). **The switch goes with the branch `browse-on`**: `Action::Browse`, on by default on the Mac,
+  `BLAZE_BROWSE=0` to back out. It waits for the winit half (Ember), because Ctrl+B would open a Browse without a pane there. Before 0.12:
+  the page turn that takes a frame in the Mac's list, what Browse remembers after a restart, whether a toolbar from 0.11.2 gets the new
+  button after an update, real drags by hand on both systems, the release notes (draft in `.taskmaster/local`), and the guides.
 - **2026-12-29, evening · Rowan · whole folders, Copy and Paste, Viewing.** All in the core with tests and random days, and in the Mac's bridge.
   `folder_work.rs` is the worker's side of folders: nothing is deleted for good, merged or replaced, and a copy appears only when it's complete.
   `browse_put.rs` takes files and folders that are dropped, `browse_paste.rs` those from the clipboard; **a folder is marked by a slash at its end**, so no
