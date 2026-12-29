@@ -31,6 +31,13 @@ enum TextFocus {
         return event.modifierFlags.contains(.command)
     }
 
+    /// Whether what has the keyboard keeps it when the viewer becomes the key window again. The canvas takes it
+    /// back then, because AppKit gives it to the first toolbar button and leaves a ring there that can't be tabbed
+    /// away. Text keeps it: a field being typed in, or words selected in a panel.
+    static func keepsKeyboard(_ responder: NSResponder?) -> Bool {
+        responder is NSText
+    }
+
     /// Backspace, Forward Delete and the arrows.
     nonisolated static func isEditingKey(_ code: UInt16) -> Bool {
         [0x33, 0x75, 0x7B, 0x7C, 0x7D, 0x7E].contains(code)

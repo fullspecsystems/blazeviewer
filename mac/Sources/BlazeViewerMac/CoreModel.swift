@@ -875,7 +875,9 @@ final class CoreModel {
         // the first photo open — a blue focus ring that can't be Tabbed off (the SwiftUI-hosted
         // toolbar has no working key-view loop). Keys go through the monitor above, so pinning
         // first responder to the canvas is purely visual. Only touch the host window, and only
-        // when a control other than the canvas holds focus (avoid needless churn).
+        // when a control other than the canvas holds focus (avoid needless churn). Never text:
+        // a field being typed in lost the keyboard on the way back from another app, and the
+        // next letters drove the viewer (see `TextFocus.keepsKeyboard`).
         keyGainObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification,
             object: nil,
@@ -886,7 +888,9 @@ final class CoreModel {
                       let canvas = self.canvasView
                 else { return }
                 self.restartCursorTimer()
-                if window.firstResponder !== canvas { window.makeFirstResponder(canvas) }
+                if window.firstResponder !== canvas, !TextFocus.keepsKeyboard(window.firstResponder) {
+                    window.makeFirstResponder(canvas)
+                }
             }
         }
 

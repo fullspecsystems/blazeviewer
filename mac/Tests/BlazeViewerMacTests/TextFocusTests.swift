@@ -20,6 +20,21 @@ final class TextFocusTests: XCTestCase {
         return view
     }
 
+    /// Coming back to Blaze from another app or from Spotlight, the canvas took the keyboard from whatever had it,
+    /// to get rid of a focus ring on a toolbar button. It took it from a field being typed in as well, without a
+    /// sign, and the next letters drove the viewer: F went full screen, Forward Delete moved the photo to the Trash.
+    func testTextKeepsTheKeyboardWhenTheWindowComesBack() {
+        XCTAssertTrue(TextFocus.keepsKeyboard(field("1920")), "a size being typed in")
+        XCTAssertTrue(TextFocus.keepsKeyboard(field("selected words", editable: false)), "text selected in a panel")
+        XCTAssertFalse(TextFocus.keepsKeyboard(NSButton()), "a toolbar button with its ring")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered,
+            defer: true)
+        window.isReleasedWhenClosed = false
+        XCTAssertFalse(TextFocus.keepsKeyboard(window), "the window itself")
+        XCTAssertFalse(TextFocus.keepsKeyboard(nil))
+    }
+
     /// Typing "hello" and pressing ⌘⌫ clears the line. It used to trash the photo behind it.
     func testEditingKeysStayInAField() {
         let ask = field("hello")
