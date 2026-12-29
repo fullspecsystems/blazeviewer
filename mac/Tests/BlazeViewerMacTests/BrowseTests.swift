@@ -3207,7 +3207,7 @@ final class BrowseTests: XCTestCase {
         // One row, with nothing else selected: after Rename, with a line above it and one below.
         let one = titles(menu(5))
         let rename = try XCTUnwrap(one.firstIndex(of: "Rename"))
-        XCTAssertEqual(Array(one[rename...].prefix(4)), ["Rename", "-", "Move to Trash", "-"])
+        XCTAssertEqual(Array(one[rename...].prefix(5)), ["Rename", "Advanced Rename…", "-", "Move to Trash", "-"])
         XCTAssertFalse(one.contains { $0.contains("Immediately") })
 
         list.click(row: 1)
@@ -3257,9 +3257,9 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: waterfall.path))
     }
 
-    /// One name at a time. On one of several selected rows Rename is gray, as in Finder: it used to rename only the row
-    /// that was clicked (the owner, 2026-12-29). On a row outside the selection it means that row alone.
-    func testRenameIsGrayOnOneOfSeveralSelected() throws {
+    /// On one of several selected rows Rename opens the dialog for all of them (task #369). On a row outside the selection it means that row alone,
+    /// with the field in the list, and Advanced Rename has the dialog for it.
+    func testRenameIsAboutAllThatAreSelected() throws {
         _ = NSApplication.shared
         open("Iceland")
         let (list, _, show) = try aList()
@@ -3267,16 +3267,25 @@ final class BrowseTests: XCTestCase {
         list.click(row: 3, with: .shift)
         show()
         XCTAssertEqual(browse.selectedRows, IndexSet(1...3))
-        func rename(_ row: Int) throws -> NSMenuItem {
+        func rename(_ row: Int, _ title: String = "Rename") throws -> NSMenuItem {
             let menu = NSMenu()
             list.rowMenu(menu, row: row)
             menu.update()
-            return try XCTUnwrap(menu.items.first { $0.title == "Rename" })
+            return try XCTUnwrap(menu.items.first { $0.title == title }, "\(menu.items.map(\.title))")
         }
-        let among = try rename(2)
-        XCTAssertFalse(among.isEnabled, "one of the three")
-        XCTAssertNil(among.action)
+        func dialog(_ title: String, _ from: NSMenuItem) throws {
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(from.action), to: from.target, from: from))
+            wait("the dialog") { core.rename_view().shown }
+            XCTAssertEqual(core.rename_view().title.toString(), title)
+            core.rename_cancel()
+            work()
+            XCTAssertFalse(core.rename_view().shown)
+        }
+        try dialog("Rename 3 Files", try rename(2, "Rename 3 Files…"))
         XCTAssertFalse(list.renaming.isOpen)
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3), "still the three")
+        try dialog("Rename 1 File", try rename(5, "Advanced Rename…"))
+        XCTAssertEqual(browse.selectedRows, [5], "that row alone")
 
         let outside = try rename(5)
         XCTAssertTrue(outside.isEnabled)
