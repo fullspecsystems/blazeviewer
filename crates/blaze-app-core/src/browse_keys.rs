@@ -1,0 +1,306 @@
+//! What a key means while Browse has the keys (task #260). The `AppCore` half is `app_core_impl/browse_keys.rs`.
+//!
+//! The arrows do the most useful thing where somebody is, "somewhat like what Finder does" (the owner, 2026-12-28): here
+//! they move the focus from row to row. Return opens it, and the chords for a folder's parent, for Back and Forward and
+//! for opening are Finder's on the Mac and Explorer's elsewhere. What's in the keymap is asked by its command, so
+//! somebody's own keys work here as well.
+//!
+//! **Every other command is about the photo in the viewer, and nobody who looks at a row means that photo.** So only
+//! those on a list get through that change neither the photo nor which one it is ([`leaves_the_photo_alone`]). A command
+//! that's added to Blaze later isn't on it until somebody has thought about it.
+
+use crate::action::Action;
+use crate::blaze_key::BlazeKey;
+use crate::browse::Layout;
+use crate::contract::Modifiers;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Meaning {
+    /// So many rows on, or back.
+    Move(isize),
+    /// The row below in the grid, or above.
+    Line(isize),
+    /// A page on, or back.
+    Page(isize),
+    /// The first row, or the last.
+    First,
+    Last,
+    Open,
+    Up,
+    Back,
+    Forward,
+    Check,
+    CheckAll,
+    UncheckAll,
+    Refresh,
+    /// Clear the filter, and without one give the keys back.
+    Leave,
+    /// It's the viewer's in any case.
+    Viewer,
+    /// It would do something to the photo in the viewer.
+    AboutThePhoto,
+    /// It has none here.
+    Nothing,
+}
+
+/// What a key press means. `action` is what the keymap says it is, `mac` whether Finder's chords count or Explorer's.
+pub fn of_key(
+    key: BlazeKey,
+    mods: Modifiers,
+    action: Option<Action>,
+    layout: Layout,
+    mac: bool,
+) -> Meaning {
+    use BlazeKey::*;
+    let plain = mods == Modifiers::NONE;
+    // ⌘ on the Mac and Alt elsewhere, and nothing else.
+    let chord = match mac {
+        true => {
+            mods == Modifiers {
+                logo: true,
+                ..Modifiers::NONE
+            }
+        }
+        false => {
+            mods == Modifiers {
+                alt: true,
+                ..Modifiers::NONE
+            }
+        }
+    };
+    let grid = layout == Layout::Grid;
+    match key {
+        ArrowUp | ArrowDown if plain => {
+            let by = if key == ArrowUp { -1 } else { 1 };
+            if grid {
+                Meaning::Line(by)
+            } else {
+                Meaning::Move(by)
+            }
+        }
+        ArrowLeft if plain && grid => Meaning::Move(-1),
+        ArrowRight if plain && grid => Meaning::Move(1),
+        ArrowUp if chord => Meaning::Up,
+        ArrowDown if chord => Meaning::Open,
+        BracketLeft if chord && mac => Meaning::Back,
+        BracketRight if chord && mac => Meaning::Forward,
+        ArrowLeft if chord && !mac => Meaning::Back,
+        ArrowRight if chord && !mac => Meaning::Forward,
+        // With anything else held, too: an arrow that goes to another photo from in here would surprise everybody.
+        ArrowUp | ArrowDown | ArrowLeft | ArrowRight => Meaning::Nothing,
+        PageUp if plain => Meaning::Page(-1),
+        PageDown if plain => Meaning::Page(1),
+        Home if plain => Meaning::First,
+        End if plain => Meaning::Last,
+        Enter | NumpadEnter if plain => Meaning::Open,
+        Escape if plain => Meaning::Leave,
+        _ => action.map_or(Meaning::Nothing, of_command),
+    }
+}
+
+/// What a command means, whether it comes from a key or from the menu bar.
+pub fn of_command(action: Action) -> Meaning {
+    match action {
+        Action::OpenParent => Meaning::Up,
+        Action::ToggleSelected => Meaning::Check,
+        Action::SelectAll => Meaning::CheckAll,
+        Action::DeselectAll => Meaning::UncheckAll,
+        Action::Refresh => Meaning::Refresh,
+        // The keys to go through photos. Here they'd leave somebody with another photo than they had.
+        Action::Next | Action::Prev | Action::Random | Action::RandomPrev | Action::SkipNext => {
+            Meaning::Nothing
+        }
+        Action::PanLeft | Action::PanRight | Action::PanUp | Action::PanDown => Meaning::Nothing,
+        a if leaves_the_photo_alone(a) => Meaning::Viewer,
+        _ => Meaning::AboutThePhoto,
+    }
+}
+
+/// The commands that change neither the photo in the viewer, nor its file, nor which one it is.
+fn leaves_the_photo_alone(action: Action) -> bool {
+    use Action::*;
+    matches!(
+        action,
+        // What's playing.
+        PlayPause
+            | FrameNext
+            | FramePrev
+            | ChapterPrev
+            | ChapterNext
+            | SpeedSlower
+            | SpeedFaster
+            | SpeedNormal
+            | MuteLiveAudio
+            | ToggleSubtitles
+            | SubtitleCycle
+            | AudioNext
+            | AudioPrev
+            // How it's looked at.
+            | ZoomIn
+            | ZoomOut
+            | ScaleFit
+            | ScaleFill
+            | ScaleOriginal
+            | ToggleOriginal
+            | Fullscreen
+            // Panels and windows.
+            | Info
+            | FullExif
+            | Help
+            | FolderTree
+            | Thumbnails
+            | TogglePanels
+            | ShowTranscript
+            | ToggleToolbar
+            | Settings
+            | Documentation
+            | About
+            | Quit
+            // What somebody opens by name, and what's listed.
+            | OpenFile
+            | OpenFolder
+            | OpenLibrary
+            | ShowArchives
+            | ShowAudio
+            | CancelScan
+            // The last thing done to a file, whichever it was.
+            | Undo
+    )
+}
+
+/// The row to go to in a grid of `columns`, `by` lines from `row`. It stays in its column, and where there's no line
+/// it stays altogether. The last line may be shorter.
+pub fn line_from(row: usize, by: isize, columns: usize, rows: usize) -> usize {
+    let columns = columns.max(1);
+    let (line, last) = (row / columns, rows.saturating_sub(1) / columns);
+    match line.checked_add_signed(by) {
+        Some(to) if to <= last => (to * columns + row % columns).min(rows.saturating_sub(1)),
+        _ => row,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONE: Modifiers = Modifiers::NONE;
+
+    fn with(name: &str) -> Modifiers {
+        Modifiers {
+            ctrl: name == "ctrl",
+            shift: name == "shift",
+            alt: name == "alt",
+            logo: name == "logo",
+        }
+    }
+
+    #[test]
+    fn arrows_go_through_a_list_and_a_grid() {
+        use BlazeKey::*;
+        let list = |key| of_key(key, NONE, None, Layout::List, true);
+        assert_eq!(
+            (list(ArrowUp), list(ArrowDown)),
+            (Meaning::Move(-1), Meaning::Move(1))
+        );
+        assert_eq!(
+            (list(ArrowLeft), list(ArrowRight)),
+            (Meaning::Nothing, Meaning::Nothing)
+        );
+        let grid = |key| of_key(key, NONE, None, Layout::Grid, true);
+        assert_eq!(
+            (grid(ArrowUp), grid(ArrowDown)),
+            (Meaning::Line(-1), Meaning::Line(1))
+        );
+        assert_eq!(
+            (grid(ArrowLeft), grid(ArrowRight)),
+            (Meaning::Move(-1), Meaning::Move(1))
+        );
+    }
+
+    /// A grid of 4 with 10 rows: 0-3, 4-7, 8-9.
+    #[test]
+    fn a_line_in_a_grid_keeps_its_column() {
+        let from = |row, by| line_from(row, by, 4, 10);
+        assert_eq!((from(1, 1), from(5, 1), from(5, -1)), (5, 9, 1));
+        assert_eq!((from(2, -1), from(9, 1)), (2, 9), "no line there");
+        assert_eq!(from(7, 1), 9, "the last line is shorter");
+        assert_eq!((line_from(0, 1, 0, 3), line_from(0, 1, 4, 0)), (1, 0));
+    }
+
+    /// The chords people know from the file manager of their system.
+    #[test]
+    fn folders_go_by_the_systems_own_chords() {
+        use BlazeKey::*;
+        let mac = |key| of_key(key, with("logo"), None, Layout::List, true);
+        assert_eq!((mac(ArrowUp), mac(ArrowDown)), (Meaning::Up, Meaning::Open));
+        assert_eq!(
+            (mac(BracketLeft), mac(BracketRight)),
+            (Meaning::Back, Meaning::Forward)
+        );
+        let pc = |key| of_key(key, with("alt"), None, Layout::List, false);
+        assert_eq!((pc(ArrowUp), pc(ArrowDown)), (Meaning::Up, Meaning::Open));
+        assert_eq!(
+            (pc(ArrowLeft), pc(ArrowRight)),
+            (Meaning::Back, Meaning::Forward)
+        );
+        for mods in ["ctrl", "shift", "alt"] {
+            for key in [ArrowUp, ArrowDown, ArrowLeft, ArrowRight] {
+                let next = Some(Action::NextFolder);
+                assert_eq!(
+                    of_key(key, with(mods), next, Layout::Grid, true),
+                    Meaning::Nothing
+                );
+            }
+        }
+    }
+
+    /// Whatever gets through to the viewer is written down here once more, by its name. So a command that's added to
+    /// Blaze can't come through by accident, and one that changes the photo can't be put on the list by mistake.
+    #[test]
+    fn only_what_leaves_the_photo_alone_gets_through() {
+        let through = Action::ALL
+            .iter()
+            .filter(|&&a| of_command(a) == Meaning::Viewer);
+        for action in through {
+            let name = format!("{action:?}");
+            let bad = [
+                "Delete",
+                "Rotate",
+                "Save",
+                "Export",
+                "QuickSort",
+                "Album",
+                "Favorite",
+                "Copy",
+                "Describe",
+                "Ask",
+                "Reveal",
+                "Next",
+                "Prev",
+                "Random",
+                "Slideshow",
+                "PlayFolder",
+                "Recursive",
+                "Compare",
+                "GoTo",
+                "Rename",
+            ];
+            let playing = [
+                "FrameNext",
+                "FramePrev",
+                "ChapterNext",
+                "ChapterPrev",
+                "AudioNext",
+                "AudioPrev",
+            ];
+            assert!(
+                playing.contains(&&*name) || !bad.iter().any(|b| name.contains(b)),
+                "{name}"
+            );
+        }
+        assert_eq!(of_command(Action::Delete), Meaning::AboutThePhoto);
+        assert_eq!(of_command(Action::DeletePermanent), Meaning::AboutThePhoto);
+        assert_eq!(of_command(Action::DeleteSelected), Meaning::AboutThePhoto);
+        assert_eq!(of_command(Action::QuickSort(0)), Meaning::AboutThePhoto);
+    }
+}

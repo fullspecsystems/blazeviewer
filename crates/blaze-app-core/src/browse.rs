@@ -88,6 +88,8 @@ pub struct View {
     pub focus: Option<usize>,
     /// The row at the top of the view, for coming back to it.
     pub top: Option<usize>,
+    /// The keys are Browse's: the arrows move the focus, and Return opens it.
+    pub has_keys: bool,
     /// How many of the rows are checked, and how many checked files of what's listed the filter hides.
     pub checked: usize,
     pub checked_hidden: usize,
@@ -240,6 +242,9 @@ pub struct Browse {
     /// The viewer's deck, when Browse last looked.
     seen: Option<Weak<dyn ItemSource>>,
     pub(crate) tiles: crate::browse_tiles::Tiles,
+    pub(crate) has_keys: bool,
+    /// How many tiles there are side by side in the grid.
+    pub(crate) columns: usize,
     /// What was to be listed when the folder was read, such as archives.
     pub(crate) shown: Option<crate::scan::Shown>,
 }

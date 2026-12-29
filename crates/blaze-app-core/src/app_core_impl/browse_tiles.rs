@@ -164,7 +164,7 @@ impl AppCore {
         };
         for o in landed {
             // One for another listing is of no use: its number means another file here.
-            let number = Some(o.key.item).filter(|_| o.key.content_gen == tiles.listing);
+            let number = (o.key.content_gen == tiles.listing).then_some(o.key.item);
             let Some(&number) = number.and_then(|item| tiles.whose.get(&item)) else {
                 continue;
             };

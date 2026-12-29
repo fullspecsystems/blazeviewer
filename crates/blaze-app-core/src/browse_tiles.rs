@@ -68,7 +68,7 @@ impl Facts {
             return Facts::default();
         };
         // A photo library is a folder, whatever it looks like.
-        let size = about.is_file().then(|| about.len());
+        let size = about.is_file().then_some(about.len());
         let modified = about.modified().ok();
         Facts { size, modified }
     }

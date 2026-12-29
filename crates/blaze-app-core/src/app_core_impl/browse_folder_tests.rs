@@ -34,7 +34,7 @@ const FILES: [&str; 11] = [
 ];
 
 /// The viewer has `folder` open, with `on` on screen, and Browse is open there.
-fn viewing(root: &Path, folder: &str, on: usize) -> AppCore {
+pub(in crate::app_core_impl) fn viewing(root: &Path, folder: &str, on: usize) -> AppCore {
     let mut core = test_core();
     core.persist_prefs = false;
     let folder = root.join(folder);

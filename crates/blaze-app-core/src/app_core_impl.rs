@@ -20,6 +20,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 mod browse;
+mod browse_keys;
 mod browse_tiles;
 mod bursts;
 mod chapter_art;
@@ -980,6 +981,8 @@ impl AppCore {
                     self.nav_tip.begin_press();
                 }
                 match res {
+                    // While Browse has the keys, nothing meant for a row there reaches the photo.
+                    _ if self.browse_key(key, mods, repeat) => {}
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
                     // Export…) comes first.
                     _ if self.export_key(key, mods, repeat, res) => {}
@@ -1033,6 +1036,8 @@ impl AppCore {
                 self.cancel_pan_inertia();
                 self.cancel_zoom_inertia();
             }
+            // On the Mac, a chord such as ⌘⌫ comes as its menu command.
+            CoreEvent::MenuAction(action) if self.browse_command(action) => {}
             CoreEvent::MenuAction(action) => self.dispatch_action(action),
             CoreEvent::KeymapSubmitted(keymap) => self.apply_keymap(keymap),
             // Pointer moved: drag-to-pan (while the button is held) + refresh the folder-tree

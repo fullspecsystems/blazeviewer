@@ -225,6 +225,12 @@ pub(in crate::app_core_impl) fn focused(core: &AppCore) -> Option<String> {
     Some(core.browse_row(core.browse_view().focus?)?.name)
 }
 
+/// The rows that are checked.
+pub(in crate::app_core_impl) fn checked_names(core: &AppCore) -> Vec<String> {
+    let all = (0..core.browse_view().rows).map(|r| core.browse_row(r).unwrap());
+    all.filter(|r| r.checked).map(|r| r.name).collect()
+}
+
 fn on_screen(core: &AppCore) -> String {
     core.source
         .path(core.playlist.current().unwrap())

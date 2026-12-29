@@ -36,6 +36,7 @@ impl AppCore {
             self.follow_in_browse();
             self.share_tile_memory();
         } else {
+            self.browse.has_keys = false;
             self.share_tile_memory();
             self.browse.rest();
         }
@@ -401,6 +402,7 @@ impl AppCore {
             can_go_up: self.above_browse().is_some(),
             pending: b.pending(),
             focus: row(&b.focus),
+            has_keys: b.has_keys,
             top: row(&b.top),
             checked: checked.rows,
             checked_hidden: checked.hidden,
@@ -644,6 +646,29 @@ impl AppCore {
         let all = 0..rows.entries.len();
         self.check_rows(all, true);
         true
+    }
+
+    /// Take the check away from every file that's listed, those the filter hides, too.
+    pub(super) fn browse_uncheck_all(&mut self) {
+        if let Place::Folder(folder) = &self.browse.place {
+            let folder = folder.clone();
+            if let Some(listing) = self.browse_listing() {
+                let ids = (listing.folders.len()..listing.len()).map(|e| listing.id(e));
+                self.selection.set_elsewhere(&folder, ids, false);
+            }
+            // Those of them that the viewer has count as its own.
+            let id = self.ids_to_select();
+            let here = |i: &usize| self.source.path(*i).and_then(Path::parent) == Some(&*folder);
+            let items = self.selection.items();
+            let here: Vec<_> = items.iter().copied().filter(here).collect();
+            self.selection
+                .set(here.into_iter().map(|i| (i, id(i))), false);
+        } else {
+            let id = self.ids_to_select();
+            let items = self.selection.items();
+            self.selection.set(items.iter().map(|&i| (i, id(i))), false);
+        }
+        self.selection_changed();
     }
 
     fn check_rows(&mut self, which: std::ops::Range<usize>, on: bool) {

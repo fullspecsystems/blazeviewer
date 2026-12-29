@@ -1,0 +1,108 @@
+//! Browse's keys (task #260): the `AppCore` half of [`crate::browse_keys`].
+
+use super::*;
+use crate::browse::At;
+use crate::browse_keys::{line_from, of_command, of_key, Meaning};
+
+impl AppCore {
+    /// The keys are Browse's from now on, or the viewer's again. A host says so when somebody clicks in Browse, and when
+    /// they click anywhere else, a button for the photo included.
+    pub fn browse_take_keys(&mut self, take: bool) {
+        let take = take && self.browse.visible;
+        if std::mem::replace(&mut self.browse.has_keys, take) == take {
+            return;
+        }
+        // A key that's held to go through photos is let go of here, where the viewer won't hear about it.
+        self.held.clear();
+        self.hold_start = None;
+        self.emit_panels_changed();
+    }
+
+    /// How many tiles the host draws side by side.
+    pub fn browse_set_columns(&mut self, columns: usize) {
+        self.browse.columns = columns;
+    }
+
+    /// Whether Browse has taken care of this press. If so, it never gets to the viewer.
+    pub(super) fn browse_key(
+        &mut self,
+        key: BlazeKey,
+        mods: contract::Modifiers,
+        repeat: bool,
+    ) -> bool {
+        if !self.browse.has_keys {
+            return false;
+        }
+        let action = self.keymap.action_for(&mods.chord_with(key));
+        // Space pauses what's playing, wherever somebody is.
+        if action == Some(Action::Next) && self.space_toggles_video() {
+            return false;
+        }
+        let meaning = of_key(
+            key,
+            mods,
+            action,
+            self.browse.layout,
+            cfg!(target_os = "macos"),
+        );
+        let steps = matches!(
+            meaning,
+            Meaning::Move(_) | Meaning::Line(_) | Meaning::Page(_)
+        );
+        if repeat && !steps {
+            return true; // the viewer does nothing with those, either
+        }
+        self.browse_does(meaning)
+    }
+
+    /// The same for a command from the menu bar.
+    pub(super) fn browse_command(&mut self, action: Action) -> bool {
+        self.browse.has_keys && self.browse_does(of_command(action))
+    }
+
+    fn browse_does(&mut self, meaning: Meaning) -> bool {
+        let view = self.browse_view();
+        let (version, focus) = (view.version, view.focus);
+        let page = self.browse.tiles.in_view;
+        let page = page.map_or(1, |v| (v.last - v.first).max(1)) as isize;
+        let to = |row: usize| At { version, row };
+        match meaning {
+            Meaning::Viewer => return false,
+            Meaning::Move(by) => self.browse_move_focus(by),
+            Meaning::Page(by) => self.browse_move_focus(by * page),
+            Meaning::Line(by) => {
+                let row = focus.map(|row| line_from(row, by, self.browse.columns, view.rows));
+                self.browse_focus(to(row.unwrap_or(0)));
+            }
+            Meaning::First => _ = self.browse_focus(to(0)),
+            Meaning::Last => _ = self.browse_focus(to(view.rows.saturating_sub(1))),
+            Meaning::Open => _ = self.browse_open_focus(),
+            Meaning::Up => _ = self.browse_up(),
+            Meaning::Back => _ = self.browse_back(),
+            Meaning::Forward => _ = self.browse_forward(),
+            Meaning::Check => {
+                // Right after a letter was typed, the rows are still the old ones.
+                let row = focus.filter(|_| self.browse.rows_match());
+                if let Some(row) = row {
+                    self.browse_check(to(row), false);
+                }
+            }
+            Meaning::CheckAll => _ = self.browse_check_all(version),
+            Meaning::UncheckAll => self.browse_uncheck_all(),
+            Meaning::Refresh => self.browse_refresh(),
+            Meaning::Leave if !self.browse.filter.is_empty() => self.browse_set_filter(""),
+            Meaning::Leave => self.browse_take_keys(false),
+            Meaning::AboutThePhoto => {
+                self.show_toast(
+                    "The keys are in the file list. Press Esc to use this on the photo.",
+                );
+            }
+            Meaning::Nothing => {}
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "browse_keys_tests.rs"]
+mod tests;
