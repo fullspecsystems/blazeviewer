@@ -10,6 +10,8 @@ struct BrowsePane: View {
     /// All the room it may take, with some left for the photo.
     let room: CGFloat
 
+    /// How high the buttons of the bar are.
+    static let bar: CGFloat = 28
     /// Under this the tree would leave no list.
     static let leastList: CGFloat = 190
     private static let leastTree: CGFloat = 140
@@ -72,15 +74,20 @@ struct BrowsePane: View {
 
     private func bar(_ state: BrowseState) -> some View {
         VStack(spacing: 6) {
-            HStack(spacing: 2) {
-                step("chevron.left", "Back", "⌘[", state.canGoBack) { browse.back() }
-                step("chevron.right", "Forward", "⌘]", state.canGoForward) { browse.forward() }
+            HStack(spacing: 6) {
+                HStack(spacing: 0) {
+                    step("chevron.backward", "Back", "⌘[", state.canGoBack) { browse.back() }
+                    Divider().frame(height: 15)
+                    step("chevron.forward", "Forward", "⌘]", state.canGoForward) { browse.forward() }
+                }
+                .browseGlass(Capsule())
                 step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp) { browse.up() }
+                    .browseGlass(Circle())
                 Text(Self.title(state))
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .padding(.leading, 6)
+                    .padding(.leading, 4)
                     .help(state.folder)
                 Spacer(minLength: 8)
                 ViewThatFits(in: .horizontal) {
@@ -95,7 +102,8 @@ struct BrowsePane: View {
                     look("square.grid.2x2", "Grid", "As pictures", state.grid) { browse.setGrid(true) }
                     look("list.bullet", "List", "As a list", !state.grid) { browse.setGrid(false) }
                 }
-                .background(.quaternary.opacity(0.5), in: Capsule())
+                .padding(2)
+                .browseGlass(Capsule())
             }
         }
         .padding(.horizontal, 8)
@@ -107,11 +115,12 @@ struct BrowsePane: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 26, height: 24)
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: Self.bar, height: Self.bar)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? .primary : .tertiary)
         .disabled(!on)
         .help("\(name) (\(key))")
         .accessibilityLabel(name)
@@ -123,7 +132,7 @@ struct BrowsePane: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .frame(width: 30, height: 22)
+                .frame(width: 30, height: Self.bar - 4)
                 .background { if on { Capsule().fill(.quaternary) } }
                 .contentShape(Rectangle())
         }
@@ -134,9 +143,14 @@ struct BrowsePane: View {
     }
 
     private func view(_ state: BrowseState, @ViewBuilder _ label: () -> some View) -> some View {
-        Button { browse.viewThisFolder() } label: { label() }
-            .buttonStyle(.bordered)
-            .disabled(state.folder.isEmpty || !state.trouble.isEmpty)
+        let on = !state.folder.isEmpty && state.trouble.isEmpty
+        return Button { browse.viewThisFolder() } label: {
+            label().padding(.horizontal, 11).frame(height: Self.bar).contentShape(Capsule())
+        }
+            .buttonStyle(.plain)
+            .foregroundStyle(on ? .primary : .tertiary)
+            .browseGlass(Capsule())
+            .disabled(!on)
             .help("Load everything in this folder into the viewer")
             .accessibilityLabel("View Folder")
     }
@@ -208,6 +222,19 @@ struct BrowsePane: View {
     }
 }
 
+extension View {
+    /// The glass that macOS puts the buttons of its own toolbars on, so these look like Finder's. Before macOS 26 there is
+    /// none, and buttons had a plain grey behind them.
+    @ViewBuilder
+    fileprivate func browseGlass(_ shape: some Shape) -> some View {
+        if #available(macOS 26, *) {
+            glassEffect(.regular.interactive(), in: shape)
+        } else {
+            background(.quaternary.opacity(0.6), in: shape)
+        }
+    }
+}
+
 /// Which types of files are listed. The core knows the types and how many there are of each, so a new one is in this menu
 /// without anything done to it. Only what the folder has is offered.
 private struct BrowseTypes: View {
@@ -257,9 +284,10 @@ private struct TypesLabel: LabelStyle {
         }
         .font(.callout)
         .foregroundStyle(says ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .padding(.horizontal, says ? 9 : 8)
-        .frame(height: 22)
-        .background(says ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary.opacity(0.5)), in: Capsule())
+        .padding(.horizontal, says ? 11 : 9)
+        .frame(height: BrowsePane.bar)
+        .background { if says { Capsule().fill(Color.accentColor) } }
+        .browseGlass(Capsule())
         .contentShape(Capsule())
     }
 }
