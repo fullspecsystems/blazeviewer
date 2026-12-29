@@ -250,6 +250,8 @@ pub struct Browse {
     pub(crate) version: u64,
     /// The row the arrow keys are at. Kept while nothing matches, to come back to.
     pub(crate) focus: Option<Spot>,
+    /// A file that was opened and plays once it's on screen, and what was there before.
+    pub(crate) plays: Option<(String, Option<usize>)>,
     /// What the photo is found by that was on screen when Browse last looked.
     pub(crate) on_screen_id: Option<String>,
     /// The focus was on the photo on screen, and that has gone to one that isn't listed. It's still at this row, and goes

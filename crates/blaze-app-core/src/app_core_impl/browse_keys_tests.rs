@@ -506,3 +506,61 @@ fn browse_finds_the_photo_on_screen_again() {
     settle(&mut core);
     assert_eq!(core.browse_view().folder, Some(root.join("trip/in")));
 }
+
+/// Return plays a film, as it does in the viewer, and so does a double-click. A photo is only shown. Return on what's
+/// playing leaves it alone: Space is there to pause it.
+#[test]
+fn opening_a_film_plays_it() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let at = |core: &AppCore, name: &str| crate::browse::At {
+        version: core.browse_view().version,
+        row: rows(core).iter().position(|n| n == name).unwrap(),
+    };
+    core.browse_click(at(&core, "b.mp4"));
+    settle(&mut core);
+    assert_eq!(core.playlist.current(), Some(1));
+    assert!(!core.space_toggles_video(), "a click only shows it");
+    press(&mut core, "Enter");
+    assert!(core.space_toggles_video());
+    let session = core.media_session_id();
+    press(&mut core, "Enter");
+    assert_eq!(core.media_session_id(), session, "the same one goes on");
+    // Something else, on purpose, ends it.
+    assert!(core.browse_open(at(&core, "d.jpg")));
+    settle(&mut core);
+    assert_eq!(core.playlist.current(), Some(3));
+    assert!(!core.space_toggles_video());
+    // Twice, faster than the film's picture can come.
+    core.browse_click(at(&core, "b.mp4"));
+    core.browse_open(at(&core, "b.mp4"));
+    settle(&mut core);
+    assert!(core.space_toggles_video());
+}
+
+/// Somebody who has gone on by the time a film is on screen doesn't want to hear it.
+#[test]
+fn a_film_that_was_left_doesnt_begin() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let at = |core: &AppCore, name: &str| crate::browse::At {
+        version: core.browse_view().version,
+        row: rows(core).iter().position(|n| n == name).unwrap(),
+    };
+    core.browse.plays = Some((core.item_id(1), core.displayed_item));
+    core.browse_click(at(&core, "c.jpg"));
+    settle(&mut core);
+    core.browse_click(at(&core, "b.mp4"));
+    settle(&mut core);
+    assert_eq!(core.playlist.current(), Some(1));
+    assert!(!core.space_toggles_video());
+    // Gone with the viewer's own keys.
+    core.thumb_jump(0);
+    settle(&mut core);
+    core.browse.plays = Some((core.item_id(1), core.displayed_item));
+    core.thumb_jump(3);
+    settle(&mut core);
+    core.thumb_jump(1);
+    settle(&mut core);
+    assert!(!core.space_toggles_video());
+}

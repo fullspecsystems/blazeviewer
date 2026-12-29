@@ -465,6 +465,7 @@ impl AppCore {
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
         new |= self.browse.poll();
+        self.play_whats_opened();
         // The row on screen is marked. Somebody who holds a key passes by many of them, and hears of the last one.
         if self.held_nav().is_none() && self.browse.on_screen != self.displayed_item {
             self.browse.on_screen = self.displayed_item;
@@ -745,18 +746,56 @@ impl AppCore {
         let shows = (self.browse_row(row)).is_some_and(|row| !row.is_folder && !row.here);
         if shows {
             let version = view.version;
-            self.browse_open(At { version, row });
+            self.show_row(At { version, row });
         }
     }
 
-    /// Open a row: a file is shown in the viewer, and a folder is looked into, which the viewer doesn't notice. `false`
-    /// when the file is gone, or when the row was drawn before the rows changed.
+    /// Open a row, with Return or a double-click: a file is shown in the viewer and **played, if there's something to
+    /// play**, as Return does there. An archive opens. A folder is looked into, which the viewer doesn't notice. `false` when
+    /// the file is gone, or when the row was drawn before the rows changed.
     pub fn browse_open(&mut self, at: At) -> bool {
         if let Some(folder) = self.browse_folder_at(at) {
             self.browse_focus(at);
             self.browse_to(folder);
             return true;
         }
+        let id = self.browse_spot(at).map(|s| s.id);
+        let here = self.browse_row(at.row).is_some_and(|r| r.here);
+        // What's on already goes on.
+        if !(here && self.space_toggles_video()) && !self.show_row(at) {
+            return false;
+        }
+        self.browse_focus(at);
+        self.browse.plays = id.map(|id| (id, self.displayed_item));
+        self.play_whats_opened();
+        true
+    }
+
+    /// Whoever opens a film can be faster than its picture, which may come from a slow drive. So it plays as soon as it's
+    /// on screen, unless they've gone to something else by then.
+    fn play_whats_opened(&mut self) {
+        let Some((id, before)) = &self.browse.plays else {
+            return;
+        };
+        let here = self.displayed_item.map(|i| self.item_id(i));
+        if here.as_ref() != Some(id) {
+            if self.displayed_item != *before {
+                self.browse.plays = None;
+            }
+            return;
+        }
+        if self.target_item.is_some() && self.target_item != self.displayed_item {
+            return; // it's being left, or not quite there
+        }
+        self.browse.plays = None;
+        if !self.space_toggles_video() {
+            self.toggle_play_pause();
+        }
+    }
+
+    /// Show a file in the viewer.
+    fn show_row(&mut self, at: At) -> bool {
+        self.browse.plays = None;
         let Some(spot) = self.browse_spot(at) else {
             return false;
         };
