@@ -2128,6 +2128,13 @@ final class BrowseTests: XCTestCase {
         table.draggingExited(other)
         XCTAssertNil(grid.aim)
         XCTAssertFalse(table.ringed)
+        // Or it ends, which AppKit tells the table after every drag. (The table has no method of its own for that, and
+        // calling it raised.)
+        XCTAssertEqual(over(table, other), .move)
+        XCTAssertTrue(table.ringed)
+        table.draggingEnded(other)
+        XCTAssertNil(grid.aim)
+        XCTAssertFalse(table.ringed)
 
         // And it's let go on the folder's tile.
         other.draggingLocation = table.convert(middle(0), to: nil)

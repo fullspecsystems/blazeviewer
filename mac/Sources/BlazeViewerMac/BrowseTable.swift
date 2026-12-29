@@ -68,8 +68,12 @@ final class BrowseNSTable: NSTableView {
         dragLeft?()
     }
 
+    /// Every view is said to have this one, but a table has none of its own, and calling what isn't there raises: at the
+    /// end of every drag, since AppKit tells whoever answers to it.
     override func draggingEnded(_ sender: any NSDraggingInfo) {
-        super.draggingEnded(sender)
+        if NSTableView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) {
+            super.draggingEnded(sender)
+        }
         dragLeft?()
     }
 
