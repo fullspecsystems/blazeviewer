@@ -926,8 +926,11 @@ impl AppCore {
         }
         // A Transcript tool that a layout put on screen asks for nothing (task #351). What's been heard of the
         // recording in this session is there to read all the same. Only then the engines, as above.
-        let laid_out = self.transcript_open() && !self.transcript_asked_for();
-        let item = self.displayed_item.filter(|_| laid_out)?;
+        use crate::tools::{Shown, Tool};
+        let laid_out = self.tools.presented_as(Tool::Transcript) == Some(Shown::ByLayout);
+        let item = self
+            .displayed_item
+            .filter(|_| laid_out && self.transcript_open())?;
         if !self.transcription.store.has(item, self.details_gen) {
             return None;
         }

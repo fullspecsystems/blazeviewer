@@ -47,16 +47,23 @@ impl AppCore {
         self.tools_on_screen()[tool.index()].is_some()
     }
 
+    /// How a tool is on screen, if the item has such a thing to show.
+    pub(super) fn tool_shown_how(&self, tool: Tool) -> Option<Shown> {
+        let how = self.tools_on_screen()[tool.index()]?;
+        // The one tab is always one that the item has: `inspector_tab` saw to that, so it isn't asked again.
+        let has = self.tools.presented().is_none() || self.item_has()[tool.index()];
+        has.then_some(how)
+    }
+
     /// On screen, and the item has such a thing to show.
     pub(super) fn tool_shows(&self, tool: Tool) -> bool {
-        self.tool_on_screen(tool) && self.item_has()[tool.index()]
+        self.tool_shown_how(tool).is_some()
     }
 
     /// It shows, and somebody asked for it. Only that begins what a layout alone may not: hearing a whole
     /// recording, fetching a file.
     pub(super) fn tool_asked_for(&self, tool: Tool) -> bool {
-        let asked = self.tools_on_screen()[tool.index()] == Some(Shown::ByCommand);
-        asked && self.item_has()[tool.index()]
+        self.tool_shown_how(tool) == Some(Shown::ByCommand)
     }
 
     /// Somebody chose this tool, whether or not the item on screen has it, and it isn't hidden with Tab. With

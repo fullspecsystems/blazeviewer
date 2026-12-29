@@ -8,7 +8,7 @@ use super::*;
 use crate::media_details::ProbeState;
 use crate::panels::{TranscriptPanel, TranscriptState};
 use crate::subtitle_engine::TrackText;
-use crate::tools::Tool;
+use crate::tools::{Shown, Tool};
 use crate::transcription::text::Page;
 use crate::video::format_video_duration;
 #[cfg(test)]
@@ -241,10 +241,11 @@ impl AppCore {
                 self.ensure_exif_cached(i);
             }
         }
-        let item = self.displayed_item.filter(|_| self.transcript_open());
+        let how = self.tool_shown_how(Tool::Transcript);
+        let item = self.displayed_item.filter(|_| how.is_some());
         let from = item.map(|i| self.text_from(i));
         // An open tab wants the whole file, not only the minute ahead (#293), when somebody opened it.
-        let asked = self.transcript_asked_for();
+        let asked = how == Some(Shown::ByCommand);
         self.transcribe_whole(asked && from == Some(TextFrom::Speech));
         let (Some(item), Some(from)) = (item, from) else {
             self.reading.own = None;
@@ -260,7 +261,7 @@ impl AppCore {
             self.reading.version += 1;
         }
         if let TextFrom::Track(track) = from {
-            return self.read_own(item, track);
+            return self.read_own(item, track, asked);
         }
         (self.reading.own, self.reading.own_until) = (None, None);
         let model = self.transcription_models().1.unwrap_or_default();
@@ -280,7 +281,7 @@ impl AppCore {
     }
 
     /// The film's own subtitles, as far as they've been read.
-    fn read_own(&mut self, item: usize, track: TrackId) -> Option<Instant> {
+    fn read_own(&mut self, item: usize, track: TrackId, asked: bool) -> Option<Instant> {
         let gen = self.details_gen;
         let (id, now) = (track.local_id, self.now);
         // They may be on screen as well. A film can be big, and far away: it's read once.
@@ -289,7 +290,6 @@ impl AppCore {
         own = own.filter(|o| !shared && o.is_of(item, gen, track));
         // A film can be big, and far away. Somebody who asked for its words has them read. A layout alone shows
         // what's been read already: the subtitles on screen, or a read that was going on.
-        let asked = self.transcript_asked_for();
         if !shared && own.is_none() && asked && !self.transcription.passing_by {
             let catalog = self.media_tracks(item)?;
             let found = catalog.subtitles.tracks.iter().find(|t| t.id == track)?;
