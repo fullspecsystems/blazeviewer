@@ -2272,6 +2272,16 @@
         "details": "Found by Fabio in the core's test rig while fixing 48c9537a (#347): after 600 s it still waits. With a window, a second Quit gives up. To decide: how long a closing Blaze waits, and how it says that an edit wasn't saved. It has never been seen with a real Photos library."
       },
       {
+        "id": 356,
+        "title": "A paused recording lets go of the speech model after a while",
+        "description": "With the Transcript tab open, a recording that's paused in the background keeps its job, and with it the model, for as long as it stays paused. With Whisper that's about 1.3 GB of memory.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Seen by Ember with a real model, 2026-12-28, while testing #339. It was the same before. The idea: a job that has had nothing to do for a minute gives its engine back, and takes it again when a piece is needed. After 0.11.2. Also seen, and cheap: tapping through recordings that begin to play by themselves opens a sound decoder for each one, though the model isn't loaded again."
+      },
+      {
         "id": 348,
         "title": "Windows: parts of the window aren't redrawn after a resize or a restore",
         "description": "Seen on 0.11.0 while taking pictures for the guides: a ghost of the menu labels in light mode, rows of Details that stay blank until the pointer is over them, and a washed-out window after it's restored, until the pointer moves.",

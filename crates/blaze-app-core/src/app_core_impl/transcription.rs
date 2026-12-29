@@ -2143,7 +2143,10 @@ pub(super) mod tests {
         assert!(until(&mut core, |c| heard(c, 0)));
         host.no_sound.store(true, Ordering::Relaxed);
         show(&mut core, 1);
-        assert!(until(&mut core, |c| c.transcription.unusable.is_some()), "it couldn't be heard");
+        assert!(
+            until(&mut core, |c| c.transcription.unusable.is_some()),
+            "it couldn't be heard"
+        );
         let_go_after_a_while(&mut core, &host);
     }
 
