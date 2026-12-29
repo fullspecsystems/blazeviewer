@@ -1930,7 +1930,7 @@
             "id": 4,
             "title": "The same on Windows and Linux",
             "description": "With blaze-ui, after the Mac trial.",
-            "status": "pending"
+            "status": "in-progress"
           }
         ],
         "details": " || Plan since 2026-12-28: .taskmaster/docs/browse-plan.md"
