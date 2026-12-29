@@ -13,6 +13,7 @@ use std::io;
 mod ape;
 mod asf;
 mod avi;
+mod film;
 mod id3;
 mod matroska;
 mod mp4;
@@ -23,6 +24,7 @@ mod view;
 mod vorbis;
 mod wide;
 
+pub use film::{shot, Shot};
 pub use mpeg::{rate_control, RateControl};
 pub use view::{view, Format, View};
 

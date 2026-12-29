@@ -148,6 +148,11 @@ metadata that could be privacy compromising"):
 
 ## Handoff
 
+- 2026-12-29, night · Rowan · `rename-many`: `rename_fields.rs` reads songs' tags, photos and films (`blaze_tags::shot`: the date by the clock of the
+  place, else the index in UTC) on four workers. A film has no width and height yet. The owner asked for "a hell of a test suite": every script and
+  direction, invisible and hostile signs, tags that look like patterns, paths or commands, patterns that would run forever, one song in fourteen formats
+  (`every_format`, needs ffmpeg), and a folder of real files as counts (`real_photos`). They found: a photo could look like another one's Live Photo, and
+  FFmpeg's year in WMA, WavPack and TTA wasn't read. Dom's reference of the language runs its ~90 examples through this code. Next: the batch.
 - 2026-12-29, evening · Rowan · on the branch `rename-many`: `crates/blaze-pattern` (the language, names a disk takes, the order of renaming) and
   `blaze-app-core/src/rename_many.rs` (from what's typed to one row for each file, with duplicates, companions and the star). The random tests found that with
   Skip a file could get the name of one that then stayed after all; `give` decides anew until nobody is left out. Next: reading the fields on workers,

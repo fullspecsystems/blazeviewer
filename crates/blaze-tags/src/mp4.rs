@@ -61,7 +61,7 @@ pub fn moov(cur: &mut Cur, start: u64) -> Res<Atom> {
     Err(Refused::Malformed("an MP4 without its index"))
 }
 
-fn child(cur: &mut Cur, of: &Atom, skip: u64, kind: &[u8; 4]) -> Res<Option<Atom>> {
+pub fn child(cur: &mut Cur, of: &Atom, skip: u64, kind: &[u8; 4]) -> Res<Option<Atom>> {
     let mut at = of.body + skip;
     while let Some(b) = atom(cur, at, of.end)? {
         if &b.kind == kind {

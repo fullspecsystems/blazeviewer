@@ -278,6 +278,106 @@ fn the_year_as_ffmpeg_writes_it() {
     assert_eq!(first(&read_tags(&file), Field::Date), "2009");
 }
 
+/// A phone's film: Apple's way, Android's, and a camera that says nothing but when the file was made.
+#[test]
+fn when_and_where_a_film_was_made() {
+    let file = |boxes: &[Vec<u8>]| {
+        let moov = mp4_box(b"moov", &boxes.concat());
+        [
+            mp4_box(b"ftyp", b"qt  \0\0\0\0"),
+            mp4_box(b"mdat", &audio()),
+            moov,
+        ]
+        .concat()
+    };
+    let shot = |bytes: &[u8]| super::shot(&mut &bytes[..]);
+    let head = |seconds: u32| {
+        mp4_box(
+            b"mvhd",
+            &[&[0; 4][..], &seconds.to_be_bytes(), &[0; 92]].concat(),
+        )
+    };
+    let said = [
+        ("com.apple.quicktime.make", "Apple"),
+        ("com.apple.quicktime.something", "else"),
+        (
+            "com.apple.quicktime.creationdate",
+            "2026-06-14T18:40:11+0200",
+        ),
+        (
+            "com.apple.quicktime.location.ISO6709",
+            "+64.1466-021.9426+042.000/",
+        ),
+        ("com.apple.quicktime.model", "iPhone 17 Pro"),
+    ];
+    let name = |(name, _): &(&str, &str)| {
+        [
+            &(name.len() as u32 + 8).to_be_bytes()[..],
+            b"mdta",
+            name.as_bytes(),
+        ]
+        .concat()
+    };
+    let names: Vec<u8> = said.iter().flat_map(name).collect();
+    let count = (said.len() as u32).to_be_bytes();
+    let values = said
+        .iter()
+        .enumerate()
+        .flat_map(|(n, (_, v))| mp4_box(&(n as u32 + 1).to_be_bytes(), &data(1, v.as_bytes())));
+    let values: Vec<u8> = values.collect();
+    let hdlr = mp4_box(b"hdlr", &[0; 25]);
+    let meta = [
+        hdlr,
+        mp4_box(b"keys", &[&[0; 4][..], &count, &names].concat()),
+        mp4_box(b"ilst", &values),
+    ]
+    .concat();
+    // QuickTime's `meta`, and MP4's with four bytes more.
+    for meta in [meta.clone(), [vec![0; 4], meta].concat()] {
+        let bytes = file(&[head(0), mp4_box(b"meta", &meta)]);
+        let of = shot(&bytes);
+        assert_eq!(of.taken.as_deref(), Some("2026-06-14T18:40:11+0200"));
+        assert_eq!((of.place, of.made), (Some((64.1466, -21.9426)), None));
+        assert_eq!(
+            (of.make.as_deref(), of.model.as_deref()),
+            (Some("Apple"), Some("iPhone 17 Pro"))
+        );
+        // Cut off or damaged anywhere, it ends.
+        for end in 0..bytes.len() {
+            shot(&bytes[..end]);
+            let mut bytes = bytes.clone();
+            bytes[end] ^= 0xff;
+            shot(&bytes);
+        }
+    }
+    let old = |kind: &[u8; 4], text: &str| {
+        mp4_box(
+            kind,
+            &[
+                &(text.len() as u16).to_be_bytes()[..],
+                &[0x15, 0xc7],
+                text.as_bytes(),
+            ]
+            .concat(),
+        )
+    };
+    let udta = [
+        old(b"\xa9xyz", "+48.8584+002.2945/"),
+        old(b"\xa9day", "2009"),
+    ]
+    .concat();
+    let of = shot(&file(&[head(3_863_000_000), mp4_box(b"udta", &udta)]));
+    assert_eq!(
+        (of.place, of.made, of.taken),
+        (Some((48.8584, 2.2945)), Some(1_780_155_200), None)
+    );
+    for place in ["", "+", "+1", "+91+0/", "+1+181/", "+a+b/", "++", "-"] {
+        let udta = mp4_box(b"udta", &old(b"\xa9xyz", place));
+        assert_eq!(shot(&file(&[udta])).place, None, "{place}");
+    }
+    assert_eq!(shot(&audio()), Shot::default());
+}
+
 /// The version makes FFmpeg skip the tag by its size, and a footer counts.
 #[test]
 fn an_id3_tag_is_one_thing_to_skip() {

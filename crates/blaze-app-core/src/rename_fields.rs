@@ -84,7 +84,7 @@ pub fn read(path: &Path, wanted: Wanted, offset: &dyn Fn(i64) -> i64, stop: &Ato
             file.unread = Some(Unread::Cloud);
             return file;
         }
-        Ok(_) => look_into(path, wanted, has, stop),
+        Ok(_) => look_into(path, wanted, offset, has, stop),
         Err(e) => Err(e),
     };
     if looked.is_err() {
@@ -107,7 +107,13 @@ fn put(has: &mut Has, id: &'static str, text: String) {
     }
 }
 
-fn look_into(path: &Path, wanted: Wanted, has: &mut Has, stop: &AtomicBool) -> io::Result<()> {
+fn look_into(
+    path: &Path,
+    wanted: Wanted,
+    offset: &dyn Fn(i64) -> i64,
+    has: &mut Has,
+    stop: &AtomicBool,
+) -> io::Result<()> {
     let kind = classify_library_file(path);
     let open = || MeteredFile::open(path, BUDGET, Some(stop));
     match kind {
@@ -123,6 +129,9 @@ fn look_into(path: &Path, wanted: Wanted, has: &mut Has, stop: &AtomicBool) -> i
                     return Err(io::ErrorKind::Interrupted.into());
                 }
                 song(&tags, has);
+                if let Some(LibraryItemKind::Video(_)) = kind {
+                    film(&blaze_tags::shot(&mut open()?), offset, has);
+                }
             }
             if let (true, Some(LibraryItemKind::Audio(container))) = (wanted.sound, kind) {
                 sound(path, container.name(), has, stop);
@@ -283,33 +292,11 @@ fn shot(exif: &[(String, String)], dims: Option<(u32, u32)>, has: &mut Has) {
         crate::prompt::field(exif, tag).unwrap_or_default()
     }
     let field = |tag| text(exif, tag);
-    if let Some(((y, mo, d, h, mi, s), raw)) = taken(exif) {
-        put(has, "date", format!("{y:04}-{mo:02}-{d:02}"));
-        put(has, "year", format!("{y:04}"));
-        put(has, "month", format!("{mo:02}"));
-        put(has, "month name", MONTHS[mo as usize - 1].into());
-        put(has, "day", format!("{d:02}"));
-        if raw.contains(' ') || raw.contains('T') {
-            put(has, "time", format!("{h:02}.{mi:02}.{s:02}"));
-        }
+    if let Some((when, raw)) = taken(exif) {
+        taken_at(when, raw.contains([' ', 'T']), has);
     }
-    let place = crate::prompt::coordinates(exif)
-        .and_then(|(lat, lon)| crate::places::load().town(lat, lon));
-    if let Some((town, country)) = place {
-        put(has, "city", town.unwrap_or_default().into());
-        put(has, "country", country.into());
-    }
-    let model = field("Model");
-    put(
-        has,
-        "camera",
-        if model.is_empty() {
-            field("Make")
-        } else {
-            model
-        }
-        .into(),
-    );
+    taken_in(crate::prompt::coordinates(exif), has);
+    taken_with(field("Make"), field("Model"), has);
     put(has, "lens", field("LensModel").into());
     put(has, "iso", field("PhotographicSensitivity").into());
     // A name can't have a slash.
@@ -327,6 +314,54 @@ fn shot(exif: &[(String, String)], dims: Option<(u32, u32)>, has: &mut Has) {
         put(has, "width", w.to_string());
         put(has, "height", h.to_string());
     }
+}
+
+fn taken_at((y, mo, d, h, mi, s): When, with_time: bool, has: &mut Has) {
+    put(has, "date", format!("{y:04}-{mo:02}-{d:02}"));
+    put(has, "month", format!("{mo:02}"));
+    put(has, "month name", MONTHS[mo as usize - 1].into());
+    put(has, "day", format!("{d:02}"));
+    // A film that somebody sells says itself which year it's from.
+    if !has.contains_key("year") {
+        put(has, "year", format!("{y:04}"));
+    }
+    if with_time {
+        put(has, "time", format!("{h:02}.{mi:02}.{s:02}"));
+    }
+}
+
+fn taken_in(place: Option<(f64, f64)>, has: &mut Has) {
+    let place = place.and_then(|(lat, lon)| crate::places::load().town(lat, lon));
+    if let Some((town, country)) = place {
+        put(has, "city", town.unwrap_or_default().into());
+        put(has, "country", country.into());
+    }
+}
+
+fn taken_with(make: &str, model: &str, has: &mut Has) {
+    let camera = if model.trim().is_empty() { make } else { model };
+    put(has, "camera", camera.into());
+}
+
+fn film(shot: &blaze_tags::Shot, offset: &dyn Fn(i64) -> i64, has: &mut Has) {
+    // "2026-06-14T18:40:11+0200" is by the clock of that place, and the index goes by Greenwich.
+    let said = shot.taken.as_deref();
+    let said = said.map(|t| (t.get(..19).unwrap_or(t), t.len() >= 19));
+    let said = said.and_then(|(t, time)| Some((crate::prompt::parse_exif_datetime(t)?, time)));
+    let made = || {
+        let at = shot.made?;
+        let stamp = crate::dates::stamp(at + offset(at));
+        let (y, mo, d, h, mi, _) = crate::prompt::parse_exif_datetime(&stamp)?;
+        Some(((y, mo, d, h, mi, at.rem_euclid(60) as u32), true))
+    };
+    if let Some((when, time)) = said.or_else(made) {
+        if !crate::prompt::is_junk_datetime(when, None) {
+            taken_at(when, time, has);
+        }
+    }
+    taken_in(shot.place, has);
+    let text = |t: &Option<String>| t.clone().unwrap_or_default();
+    taken_with(&text(&shot.make), &text(&shot.model), has);
 }
 
 /// How many files are read at the same time. A share answers several questions at once faster, and a disk doesn't mind.

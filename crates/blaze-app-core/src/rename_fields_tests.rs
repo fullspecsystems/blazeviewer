@@ -405,6 +405,39 @@ fn every_format_gives_the_same_name() {
     }
 }
 
+/// A phone says it by the clock of the place. What a camera leaves in the index is by Greenwich, and a sold film has its own year.
+#[test]
+fn a_film_has_its_date_and_place() {
+    let shot = |taken: Option<&str>, made: Option<i64>, year: &str| {
+        let shot = blaze_tags::Shot {
+            taken: taken.map(String::from),
+            made,
+            place: Some((49.3017, -123.1417)),
+            make: Some("Apple".into()),
+            model: None,
+        };
+        let mut has = Has::new();
+        put(&mut has, "year", year.into());
+        film(&shot, &|_| -7 * 3600, &mut has);
+        let of = |id: &str| has.get(id).cloned().unwrap_or_default();
+        assert_eq!(
+            (of("city"), of("camera")),
+            ("Vancouver".into(), "Apple".into())
+        );
+        [of("date"), of("time"), of("year")].join(" ")
+    };
+    let night = Some(1_781_402_405); // 2026-06-14 02:00:05 UTC
+    assert_eq!(
+        shot(Some("2026-06-14T18:40:11+0200"), night, ""),
+        "2026-06-14 18.40.11 2026"
+    );
+    assert_eq!(shot(Some("2026-06-14"), night, ""), "2026-06-14  2026");
+    assert_eq!(shot(None, night, ""), "2026-06-13 19.00.05 2026");
+    assert_eq!(shot(None, night, "1999"), "2026-06-13 19.00.05 1999");
+    assert_eq!(shot(Some("yesterday ünd só wéiter"), None, ""), "  ");
+    assert_eq!(shot(None, None, ""), "  ");
+}
+
 /// What Blaze finds in a folder of somebody's own photos and songs, and how long that takes. Only numbers, never what's in them:
 /// `BLAZE_RENAME_FOLDER=… cargo test --release -p blaze-app-core --features ffprobe --lib -- --ignored --nocapture real_photos`
 #[test]
@@ -412,10 +445,8 @@ fn every_format_gives_the_same_name() {
 fn real_photos() {
     let folder =
         PathBuf::from(std::env::var_os("BLAZE_RENAME_FOLDER").expect("BLAZE_RENAME_FOLDER"));
-    let mut kinds: std::collections::BTreeMap<
-        String,
-        (usize, HashMap<&str, usize>, Vec<Duration>),
-    > = Default::default();
+    type Kind<'a> = (usize, HashMap<&'a str, usize>, Vec<Duration>);
+    let mut kinds: std::collections::BTreeMap<String, Kind> = Default::default();
     let mut folders = vec![folder];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
