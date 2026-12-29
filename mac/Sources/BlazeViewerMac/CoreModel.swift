@@ -905,8 +905,9 @@ final class CoreModel {
             guard f.contains(.command) else { return nil }
             let mine = self.core.key_is_bound(
                 name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
-            // The Go menu has ⌘↑ for the viewer, and Browse has just used it.
-            return mine || self.core.browse_took_key() ? nil : event
+            // The Go menu has ⌘↑ for the viewer, and Browse has just used it. And a held key is the menu's command once.
+            let used = self.core.browse_took_key()
+            return MenuChord.passesOn(event, bound: mine, usedByBrowse: used, menu: NSApp.mainMenu) ? event : nil
         }
 
         // The focus-loss release net: held keys are cleared so nothing keeps blazing —

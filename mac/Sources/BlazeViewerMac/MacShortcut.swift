@@ -59,3 +59,42 @@ enum MacShortcut {
 
     private static let counted: NSEvent.ModifierFlags = [.function, .control, .option, .shift, .command]
 }
+
+/// ⌘ chords and the menu bar. The key monitor gives the core every press first, and then AppKit gets the ones the menu
+/// bar may have a shortcut for.
+@MainActor
+enum MenuChord {
+    /// The menu's commands that go on while their key is held, by their ids in `MenuBar`: they step from one folder or
+    /// month to the next, and change no file.
+    static let stepping: Set<String> = ["prev_folder", "next_folder", "prev_month", "next_month"]
+
+    /// Whether AppKit gets this press of a ⌘ chord, once the core has had it. Not one that the keymap binds or that
+    /// Browse has just used: the command would be done twice.
+    ///
+    /// And not a key that's still held from the press before, unless its command is one that steps. The core does
+    /// nothing with a repeated press, but a chord that's in the menu bar and not in the keymap gets its command from
+    /// AppKit, which does a menu item for every repeat it's given. So a held ⌘⌫ moved a photo to the Trash with each
+    /// of them, by the photo and in Browse, and so did Backspace held to go back through the photos once ⌘ came down.
+    static func passesOn(_ event: NSEvent, bound: Bool, usedByBrowse: Bool, menu: NSMenu?) -> Bool {
+        if bound || usedByBrowse { return false }
+        guard event.type == .keyDown, event.isARepeat else { return true }
+        return steps(event, in: menu)
+    }
+
+    /// Whether a press is the shortcut of one of the stepping commands, as the menu bar has them. An arrow carries the
+    /// Globe key's flag and the number pad's on every press, so those two don't count.
+    static func steps(_ event: NSEvent, in menu: NSMenu?) -> Bool {
+        guard let menu, let typed = event.charactersIgnoringModifiers, !typed.isEmpty else { return false }
+        let held = event.modifierFlags.intersection(counted)
+        return menu.items.contains { item in
+            if let id = item.representedObject as? String, stepping.contains(id), item.keyEquivalent == typed,
+                item.keyEquivalentModifierMask.intersection(counted) == held
+            {
+                return true
+            }
+            return steps(event, in: item.submenu)
+        }
+    }
+
+    private static let counted: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+}
