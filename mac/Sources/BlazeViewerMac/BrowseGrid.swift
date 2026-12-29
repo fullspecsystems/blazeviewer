@@ -108,6 +108,17 @@ final class BrowseTile: NSView, NSDraggingSource {
         for v in [back, pill, image, text, ring, check] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        // A press shows or selects, as a click does. Opening is a step of its own, as a double-click is: into a folder, or a
+        // film begins.
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Open") { [weak self] in self?.openIt() ?? false }
+        ])
+    }
+
+    private func openIt() -> Bool {
+        guard let grid else { return false }
+        grid.model.open(at)
+        return true
     }
 
     @available(*, unavailable)
@@ -153,6 +164,9 @@ final class BrowseTile: NSView, NSDraggingSource {
         paint()
         needsLayout = true
         setAccessibilityLabel(r.here ? "\(r.name), in the viewer" : r.name)
+        // What's painted is said, too: where somebody is, and what's checked.
+        setAccessibilitySelected(focused)
+        setAccessibilityValue(r.checked ? "Checked" : nil)
     }
 
     /// A layer keeps the colours it was given, so they're given again when the theme changes.

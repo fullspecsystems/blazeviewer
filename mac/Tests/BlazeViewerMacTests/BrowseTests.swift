@@ -1293,6 +1293,47 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(NSLocationInRange(marked.first ?? -1, table.rows(in: table.visibleRect)), "it's scrolled to")
     }
 
+    /// VoiceOver hears what's painted on a tile: where somebody is, and what's checked. And it can open: a press only shows or
+    /// selects, as a click does, so a folder couldn't be gone into.
+    func testVoiceOverHearsATilesMarksAndCanOpen() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            grid.show(browse.state, width: 400)
+            draw(table, scroll)
+        }
+        show()
+        let across = lines(400, browse.state.size, scroll).columns
+        func tile(_ item: Int) throws -> NSView {
+            let line = try XCTUnwrap(table.view(atColumn: 0, row: item / across, makeIfNecessary: true))
+            return line.subviews[item % across]
+        }
+        XCTAssertEqual(try tile(0).accessibilityRole(), .button)
+        XCTAssertFalse(try tile(1).isAccessibilitySelected())
+
+        browse.click(1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        XCTAssertTrue(core.browse_check(browse.state.version, 2, false))
+        browse.refresh()
+        show()
+        XCTAssertEqual(try tile(1).accessibilityLabel(), "Black beach.jpg, in the viewer")
+        XCTAssertTrue(try tile(1).isAccessibilitySelected(), "where somebody is")
+        XCTAssertFalse(try tile(2).isAccessibilitySelected())
+        XCTAssertEqual(try tile(2).accessibilityValue() as? String, "Checked")
+        XCTAssertNil(try tile(1).accessibilityValue())
+
+        let open = try XCTUnwrap(try tile(0).accessibilityCustomActions()?.first { $0.name == "Open" })
+        XCTAssertEqual(open.handler?(), true)
+        wait("in the folder") { BrowsePane.title(browse.state) == "Day 2" }
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")
