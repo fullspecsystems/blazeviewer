@@ -7,6 +7,25 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-29
+
+### Highlights
+
+**Go to a chapter from Details.** Click a chapter's time in an audiobook,
+a podcast, or an album in one file, and playback goes there.
+
+**Shortcuts follow your keyboard.** With Command or Ctrl, the letter printed
+on the key counts. On a French Mac keyboard, Command-Q quits again.
+
+**Full screen on the Mac is smoother.** Globe-F enters the Mac's own full
+screen, the window comes back as it was, and leaving with F is faster.
+
+**Typing stays where you type.** On the Mac, keys meant for a text field
+could act on the photo after you had been in another app.
+
+**Speech models load once.** On Windows and Linux, going through several
+recordings no longer loads the model each time.
+
 ### Added
 
 - **Go to a chapter from Details.** In an audiobook, a podcast, or an album in one file, click a chapter's time to go there.
@@ -2786,7 +2805,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.1...v0.10.0
