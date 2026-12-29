@@ -130,4 +130,34 @@ final class ToolbarTests: XCTestCase {
         XCTAssertEqual(toolbar.items.count, controller.toolbarDefaultItemIdentifiers(toolbar).count)
         XCTAssertEqual(controller.madeLate, 0)
     }
+
+    /// Somebody has arranged their toolbar before there was a button for Browse. After the update it's there, and it was made in time.
+    func testANewButtonComesToAToolbarSomebodyHasArranged() throws {
+        guard BrowseModel.isOn else { throw XCTSkip("there's no Browse") }
+        let controller = ToolbarController(model: nil)
+        let old = controller.toolbarDefaultItemIdentifiers(controller.toolbar).filter { $0 != .browse }.map(\.rawValue)
+        let theirs = Array(old.dropLast(2))
+        let saved: [String: Any] = [
+            "TB Is Shown": true, "TB Default Item Identifiers": old, "TB Item Identifiers": theirs,
+        ]
+        let before = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(
+            before.merging(["NSToolbar Configuration BlazeViewerToolbar": saved]) { $1 }, forName: UserDefaults.argumentDomain)
+        defer {
+            UserDefaults.standard.setVolatileDomain(before, forName: UserDefaults.argumentDomain)
+            // AppKit has written down what the toolbar became, for the test runner and not for Blaze.
+            UserDefaults.standard.removeObject(forKey: "NSToolbar Configuration BlazeViewerToolbar")
+        }
+        let updated = ToolbarController(model: nil)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 450), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        updated.install(on: window)
+        XCTAssertEqual(window.toolbar?.items.map(\.itemIdentifier.rawValue), [NSToolbarItem.Identifier.browse.rawValue] + theirs)
+        XCTAssertEqual(updated.madeLate, 0)
+        // Whoever has taken it out again doesn't get it back.
+        let without = ["TB Item Identifiers": theirs, "TB Default Item Identifiers": [NSToolbarItem.Identifier.browse.rawValue] + old]
+        let make = ToolbarController.toMake(without, defaults: updated.toolbarDefaultItemIdentifiers(updated.toolbar))
+        XCTAssertEqual(make.map(\.rawValue), theirs)
+    }
 }

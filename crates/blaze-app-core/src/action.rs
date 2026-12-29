@@ -135,6 +135,8 @@ pub enum Action {
     /// top-left corner. Rows click-to-open; the "… n more" markers page the window
     /// (see `.taskmaster/docs/folder-tree-plan.md`).
     FolderTree,
+    /// Show Browse, the file browser beside the picture, or put it away (`Cmd+B`, or `Ctrl+B`; task #260).
+    Browse,
     /// Toggle the Thumbnails strip (`Shift+T`, task #83): the left pane's second tab
     /// beside Folders — a scrollable vertical strip of neighbor thumbnails with
     /// click-to-jump. Inspector-style per-tab semantics: opens the pane on the
@@ -293,6 +295,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::Info,
     Action::FullExif,
     Action::Help,
+    Action::Browse,
     Action::FolderTree,
     Action::Thumbnails,
     Action::ToggleSelected,
@@ -473,6 +476,7 @@ impl Action {
             Action::Info => "info",
             Action::FullExif => "full_exif",
             Action::Help => "help",
+            Action::Browse => "browse",
             Action::FolderTree => "folder_tree",
             Action::Thumbnails => "thumbnails",
             Action::ToggleSelected => "toggle_selected",
@@ -611,6 +615,7 @@ impl Action {
             Action::Info => "Info panel",
             Action::FullExif => "Detailed info panel",
             Action::Help => "Keyboard help",
+            Action::Browse => "Browse",
             Action::FolderTree => "Folder tree",
             Action::Thumbnails => "Thumbnails",
             Action::ToggleSelected => "Select or deselect",

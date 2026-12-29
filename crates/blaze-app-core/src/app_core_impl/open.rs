@@ -398,11 +398,14 @@ impl AppCore {
 
     /// Where somebody looks for something to open, if it's there.
     fn wanted_start(&self) -> PathBuf {
+        // With nothing open it's "." (`Resolved::empty`), which would be the folder this program happens to run in. Every folder that
+        // somebody opens is written out in full.
+        let root = Some(&*self.root).filter(|root| root.is_absolute());
         picker_start_dir(
             self.settings.picker_dir.as_deref(),
             self.disk_container(),
             self.scan_root.as_deref(),
-            &self.root,
+            root.unwrap_or(Path::new("")),
             self.settings.last_folder.as_deref(),
             Path::new(""),
         )
@@ -449,6 +452,23 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
+
+    /// With nothing open the root is only a placeholder, and not the folder that this program happens to run in (Ember, 2026-12-29:
+    /// Browse listed "."). The folder somebody was in last comes first, for Browse and for the dialogs.
+    #[test]
+    fn nothing_open_is_no_place_to_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = test_core();
+        core.root = crate::scan::Resolved::empty().root;
+        core.scan_root = None;
+        core.settings.picker_dir = None;
+        core.settings.last_folder = Some(dir.path().to_path_buf());
+        assert_eq!(core.where_browse_begins()[0], dir.path());
+        assert_eq!(core.where_opening_starts(), dir.path());
+        core.settings.last_folder = None;
+        assert_eq!(core.where_browse_begins(), crate::engine::usual_folders());
+        assert!(core.where_opening_starts().is_absolute());
+    }
 
     /// Task #230: a folder opened while Blaze runs (tree, breadcrumbs, Alt+Up, Go) follows
     /// "Open new folders recursively", like a launch.

@@ -58,7 +58,7 @@ struct EmptyStateView: View {
             // the backing scale (display move) or the keycap strings (keymap edit).
             .onChange(of: displayScale) { openButtonWidth = 0 }
             .onChange(
-                of: ["open_file", "open_folder", "open_library"].map(model.shortcut).joined()
+                of: ["open_file", "open_folder", "browse", "open_library"].map(model.shortcut).joined()
             ) {
                 openButtonWidth = 0
             }
@@ -84,7 +84,7 @@ struct EmptyStateView: View {
             openButton("Open Folder", icon: "folder", key: model.shortcut("open_folder")) { model.openFolder() }
         case .browse:
             // The toolbar's icon, so that people know it again there.
-            openButton("Browse Files", icon: BrowseModel.symbol, key: BrowseModel.key) { model.browse.toggle() }
+            openButton("Browse Files", icon: BrowseModel.symbol, key: model.shortcut("browse")) { model.browse.toggle() }
         case .library:
             openButton(
                 "Open Photos Library", icon: "photo.on.rectangle.angled", key: model.shortcut("open_library")

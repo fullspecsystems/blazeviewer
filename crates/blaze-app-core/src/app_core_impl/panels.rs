@@ -285,6 +285,7 @@ impl AppCore {
                     row("Info panel", sc(Action::Info)),
                     row("Detailed info panel", sc(Action::FullExif)),
                     row("Text in image", sc(Action::ShowImageText)),
+                    row("Browse", sc(Action::Browse)),
                     row("Folder tree", sc(Action::FolderTree)),
                     row("Thumbnails", sc(Action::Thumbnails)),
                     row("Hide/show panels", sc(Action::TogglePanels)),

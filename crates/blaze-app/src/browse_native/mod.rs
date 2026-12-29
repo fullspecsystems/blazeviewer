@@ -44,8 +44,8 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontIndirectW, CreatePen, CreateSolidBrush, DeleteObject,
     DrawTextW, Ellipse, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, RoundRect,
     ScreenToClient, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DT_CENTER, DT_LEFT,
-    DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC,
-    HFONT, HGDIOBJ, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD,
+    HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -222,6 +222,8 @@ struct RowText {
     selected: bool,
     /// Its picture's width and height, once its cell has one, for marks at the picture's corners.
     picture: Option<(u32, u32)>,
+    /// How much is in it, when it's a folder and that's known (`AppCore::browse_count`).
+    count: Option<usize>,
     /// Its own name, without the folder beside it, for its field when it's renamed.
     file_name: String,
 }
@@ -346,6 +348,15 @@ struct Shared {
     grid_cell: (i32, i32, i32, i32),
     /// What the View button says.
     view_label: String,
+    /// The name of where the viewer is, for the button that leads there; none while the photo is among the rows.
+    current_label: Option<String>,
+    /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
+    browse_chords: Vec<blaze_app_core::KeyChord>,
+    /// The filter took a key down for Browse: the character it makes isn't typed.
+    ate_char: bool,
+    /// The folder of the tree with the eye: where the viewer is; or "Viewing", while the viewer has those files.
+    tree_eye: Option<PathBuf>,
+    viewing_eye: bool,
     /// The list's size, in points, for the room its names need.
     list_points: f32,
 
@@ -766,7 +777,7 @@ fn copy_path(owner: HWND, path: &Path) {
 }
 
 /// What the pane was last laid out for: its rectangle, the tree's width, the types, Show current photo and the sidebar.
-type LayoutKey = (i32, i32, i32, i32, i32, bool, bool, bool);
+type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, bool);
 
 /// The pane and its controls.
 pub struct NativePane {
@@ -809,7 +820,7 @@ pub struct NativePane {
     /// The folder listed and its name, as the heading was last written for them.
     folder: Option<(Option<PathBuf>, String)>,
     can: [bool; 4],
-    away: Option<bool>,
+
     tree_width: i32,
     /// Icon and type name by extension, read from the registry once.
     kinds: HashMap<String, (i32, Vec<u16>)>,
@@ -966,7 +977,7 @@ impl NativePane {
                 facts_version: u64::MAX,
                 folder: None,
                 can: [true; 4],
-                away: None,
+
                 tree_width: 0,
                 kinds: HashMap::new(),
             };
@@ -1133,7 +1144,14 @@ impl NativePane {
         }
     }
 
-    fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, away: bool, sidebar: bool) {
+    /// `current_w`: the width of the button that leads to the viewer, or 0 without one.
+    fn layout(
+        &mut self,
+        rect: (i32, i32, i32, i32),
+        types_on: bool,
+        current_w: i32,
+        sidebar: bool,
+    ) {
         let key = (
             rect.0,
             rect.1,
@@ -1141,7 +1159,7 @@ impl NativePane {
             rect.3,
             self.tree_width,
             types_on,
-            away,
+            current_w,
             sidebar,
         );
         if self.layout_key == Some(key) {
@@ -1174,10 +1192,31 @@ impl NativePane {
             button,
         );
         let title_x = pad + 3 * (button + gap) + self.px(6.0);
+        // Where the viewer is, beside View folder (the owner, 2026-12-29): the eye and its folder's name, never the eye
+        // alone. The folder's name in the title gives way first.
+        let current_x = right - view_w - self.px(6.0) - current_w;
+        let current = self.button(ID_SHOW_CURRENT);
+        Self::place(current, current_x, pad, current_w, button);
+        // SAFETY: showing or hiding our own button.
+        unsafe {
+            let _ = ShowWindow(
+                current,
+                if current_w > 0 {
+                    SW_SHOWNOACTIVATE
+                } else {
+                    SW_HIDE
+                },
+            );
+        }
+        let title_right = if current_w > 0 {
+            current_x
+        } else {
+            right - view_w
+        };
         let title = RECT {
             left: title_x,
             top: pad,
-            right: right - view_w - self.px(8.0),
+            right: title_right - self.px(8.0),
             bottom: pad + button,
         };
         // Its second line: the filter, the types and the two views.
@@ -1223,21 +1262,7 @@ impl NativePane {
             right: foot.right - pad - knob,
             bottom: foot.bottom,
         };
-        let show_w = self.px(140.0);
-        let show = self.button(ID_SHOW_CURRENT);
-        let show_x = slider.left - knob - self.px(12.0) - show_w;
-        Self::place(
-            show,
-            show_x,
-            foot.top + self.px(2.0),
-            show_w,
-            foot_h - self.px(4.0),
-        );
-        let count_right = if away { show_x } else { slider.left - knob } - self.px(8.0);
-        // SAFETY: showing or hiding our own button.
-        unsafe {
-            let _ = ShowWindow(show, if away { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
+        let count_right = slider.left - knob - self.px(8.0);
         let body = foot.top - top - 1;
         let least_tree = self.px(110.0);
         let least_list = self.px(190.0);
@@ -1490,7 +1515,30 @@ impl NativePane {
             s.viewing_says = viewing.as_ref().filter(|v| v.here).map(|v| v.says.clone());
             s.viewing_from = viewing.as_ref().and_then(|v| v.from.clone());
         });
-        let away = view.viewer_is_elsewhere;
+        // Browse's key, as the filter has to know it while it has the keyboard.
+        let chords = core.keymap.bindings_for(blaze_app_core::Action::Browse);
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.browse_chords != chords {
+                s.browse_chords = chords.to_vec();
+            }
+        });
+        // The button that leads to the viewer: as wide as its words, within what the bar has for it.
+        let current = core.browse_viewer_name();
+        let current_w = match &current {
+            Some(name) => {
+                let w = self.text_width(name) + self.px(40.0);
+                w.clamp(self.px(90.0), self.px(220.0))
+            }
+            None => 0,
+        };
+        if SHARED.with(|s| s.borrow().current_label != current) {
+            SHARED.with(|s| s.borrow_mut().current_label = current.clone());
+            // SAFETY: repaint our own button.
+            unsafe {
+                let _ = InvalidateRect(Some(self.button(ID_SHOW_CURRENT)), None, true);
+            }
+        }
         if SHARED.with(|s| s.borrow().columns_changed) {
             self.layout_key = None;
         }
@@ -1500,7 +1548,7 @@ impl NativePane {
             self.layout(
                 (0, top as i32, (width as i32).min(size.0 as i32), height),
                 types_on,
-                away,
+                current_w,
                 core.browse_sidebar(),
             );
         }
@@ -1605,10 +1653,7 @@ impl NativePane {
             SHARED.with(|s| s.borrow_mut().quiet = false);
         }
         self.words(&view);
-        if self.away != Some(away) {
-            self.away = Some(away);
-            self.repaint_pane();
-        }
+
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
         // Files dragged over the pane from another program: the core says what dropping them there would do.
         let question = SHARED.with(|s| {
@@ -2163,11 +2208,12 @@ impl NativePane {
                 r.map(|r| (r.here, r.checked, r.is_open)),
                 cell,
                 picture,
+                core.browse_count(row),
             ));
         }
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
-            for (row, date, size, marks, cell, picture) in news {
+            for (row, date, size, marks, cell, picture, count) in news {
                 if let Some(r) = s.rows.get_mut(row) {
                     r.date = date;
                     r.size = size;
@@ -2178,6 +2224,7 @@ impl NativePane {
                         r.cell = cell;
                         r.picture = picture;
                     }
+                    r.count = count;
                 }
             }
         });
@@ -2697,7 +2744,7 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
 unsafe fn list_custom_draw(lp: LPARAM) -> isize {
     let cd = &mut *(lp.0 as *mut NMLVCUSTOMDRAW);
     let row = cd.nmcd.dwItemSpec;
-    let (marked, folder, open, grid, arrows, dark, list, small, scale) = SHARED.with(|s| {
+    let (marked, folder, open, grid, arrows, dark, list, small, scale, count) = SHARED.with(|s| {
         let s = s.borrow();
         let r = s.rows.get(row);
         (
@@ -2710,6 +2757,7 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
             s.list,
             s.small_icon_font,
             s.scale,
+            r.and_then(|r| r.count),
         )
     });
     match cd.nmcd.dwDrawStage.0 {
@@ -2718,7 +2766,9 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
             paint_box(hwnd(list), cd.nmcd.hdc, dark);
             CDRF_DODEFAULT
         }
-        CDDS_ITEMPREPAINT if marked || (folder && arrows && !grid) => CDRF_NOTIFYPOSTPAINT,
+        CDDS_ITEMPREPAINT if marked || (folder && (arrows && !grid || count.is_some())) => {
+            CDRF_NOTIFYPOSTPAINT
+        }
         CDDS_ITEMPOSTPAINT => {
             let mut icon = RECT {
                 left: LVIR_ICON,
@@ -2860,6 +2910,9 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                 let _ = DeleteObject(HGDIOBJ(brush.0));
                 let _ = DeleteObject(HGDIOBJ(pen.0));
             }
+            if let Some(n) = count.filter(|_| folder) {
+                paint_count(hdc, hwnd(list), row, icon, grid, n, dark, scale, small);
+            }
             CDRF_DODEFAULT
         }
         _ => CDRF_DODEFAULT,
@@ -2920,6 +2973,100 @@ unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, fo
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
     }
+    SelectObject(hdc, old);
+}
+
+/// How much is in a folder, in grey: at the end of its name's column when there's room after the name, otherwise on its
+/// icon, as always in the grid (the owner, 2026-12-29). The name is never shortened for it: the control cuts the name at
+/// the column's width, whatever the number is.
+#[allow(clippy::too_many_arguments)]
+unsafe fn paint_count(
+    hdc: HDC,
+    list: HWND,
+    row: usize,
+    icon: RECT,
+    grid: bool,
+    n: usize,
+    dark: bool,
+    scale: f64,
+    small: isize,
+) {
+    let c = colors(dark);
+    let words: Vec<u16> = group(n).encode_utf16().collect();
+    SetBkMode(hdc, TRANSPARENT);
+    let measure = |s: &[u16]| {
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, s, &mut size);
+        size.cx
+    };
+    if !grid {
+        // The name's column, and how much of it the name takes.
+        let mut label = RECT {
+            top: 0,
+            left: LVIR_LABEL,
+            ..Default::default()
+        };
+        send(list, LVM_GETSUBITEMRECT, row, &mut label as *mut _ as isize);
+        let name = SHARED.with(|s| {
+            s.borrow()
+                .rows
+                .get(row)
+                .map(|r| r.name.clone())
+                .unwrap_or_default()
+        });
+        let name_len = name.iter().position(|&ch| ch == 0).unwrap_or(name.len());
+        let pad = (6.0 * scale) as i32;
+        let (name_w, count_w) = (measure(&name[..name_len]), measure(&words));
+        if label.left + pad + name_w + pad * 2 + count_w <= label.right - pad {
+            SetTextColor(hdc, rgb(c.dim));
+            let mut r = RECT {
+                left: label.right - pad - count_w,
+                right: label.right - pad,
+                ..label
+            };
+            let mut w = words.clone();
+            DrawTextW(
+                hdc,
+                &mut w,
+                &mut r,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            return;
+        }
+    }
+    // On the icon: a small grey label at its lower right, on the background so that it can be read.
+    let old = SelectObject(hdc, HGDIOBJ(small as *mut core::ffi::c_void));
+    let side = if grid {
+        (icon.right - icon.left).min(icon.bottom - icon.top) * 3 / 5
+    } else {
+        icon.bottom - icon.top
+    };
+    let (cx, cy) = ((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
+    let inner = RECT {
+        left: cx - side / 2,
+        top: cy - side / 2,
+        right: cx + side / 2,
+        bottom: cy + side / 2,
+    };
+    let w = measure(&words) + (4.0 * scale) as i32;
+    let h = ((icon.bottom - icon.top).min((16.0 * scale) as i32)).max(1);
+    let mut r = RECT {
+        left: inner.right - w,
+        top: inner.bottom - h,
+        right: inner.right + (2.0 * scale) as i32,
+        bottom: inner.bottom,
+    };
+    let back = CreateSolidBrush(rgb(c.back));
+    FillRect(hdc, &r, back);
+    let _ = DeleteObject(HGDIOBJ(back.0));
+    SetTextColor(hdc, rgb(c.dim));
+    let mut w2 = words;
+    DrawTextW(
+        hdc,
+        &mut w2,
+        &mut r,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
     SelectObject(hdc, old);
 }
 
@@ -3508,6 +3655,26 @@ unsafe extern "system" fn filter_proc(
     _data: usize,
 ) -> LRESULT {
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
+    // Browse's own key puts it away from here too, as from anywhere (Ctrl+B unless somebody changed it).
+    if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+        SHARED.with(|s| s.borrow_mut().ate_char = false);
+        if let Some(chord) = chord_of(wp.0) {
+            if SHARED.with(|s| s.borrow().browse_chords.contains(&chord)) {
+                // Held, it's once.
+                if lp.0 & (1 << 30) == 0 {
+                    let _ = SetFocus(Some(root()));
+                    push(Event::ToggleBrowse);
+                }
+                SHARED.with(|s| s.borrow_mut().ate_char = true);
+                return LRESULT(0);
+            }
+        }
+    }
+    if (msg == WM_CHAR || msg == WM_SYSCHAR)
+        && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().ate_char))
+    {
+        return LRESULT(0);
+    }
     match (msg, wp.0) {
         (WM_KEYDOWN, VK_RETURN) => {
             // Ctrl+Enter is View, as everywhere in Browse; Return opens what was found.
@@ -3539,6 +3706,27 @@ unsafe extern "system" fn filter_proc(
         _ => {}
     }
     DefSubclassProc(h, msg, wp, lp)
+}
+
+/// The chord a key down in the filter makes with the modifiers held now, for the keys a shortcut there can use: letters,
+/// digits and F1 to F12.
+fn chord_of(vk: usize) -> Option<blaze_app_core::KeyChord> {
+    let name = match vk {
+        0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_string(),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        _ => return None,
+    };
+    let key = blaze_app_core::BlazeKey::from_name(&name)?;
+    // SAFETY: reading the keyboard's state for this thread.
+    let down =
+        |vk: i32| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) < 0 };
+    Some(blaze_app_core::KeyChord::new(
+        key,
+        down(0x11),
+        down(0x10),
+        down(0x12),
+        down(0x5B) || down(0x5C),
+    ))
 }
 
 /// The buttons light up under the pointer, as Explorer's do.
@@ -3579,7 +3767,7 @@ unsafe extern "system" fn button_proc(
 
 /// The bar's buttons, flat as in Explorer: a glyph, words, or both.
 unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
-    let (dark, hover, font, icon_font, label, grid, view_label) = SHARED.with(|s| {
+    let (dark, hover, font, icon_font, label, grid, view_label, current_label) = SHARED.with(|s| {
         let s = s.borrow();
         (
             s.dark,
@@ -3589,6 +3777,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
             s.types_label.clone(),
             s.grid,
             s.view_label.clone(),
+            s.current_label.clone(),
         )
     });
     let c = colors(dark);
@@ -3636,7 +3825,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         ID_TYPES => ("\u{E71C}", label),
         ID_AS_LIST => ("\u{E8FD}", String::new()),
         ID_AS_GRID => ("\u{F0E2}", String::new()),
-        ID_SHOW_CURRENT => ("", "Show current photo".to_string()),
+        ID_SHOW_CURRENT => ("\u{E890}", current_label.unwrap_or_default()),
         _ => ("", String::new()),
     };
     let text = if filtering {

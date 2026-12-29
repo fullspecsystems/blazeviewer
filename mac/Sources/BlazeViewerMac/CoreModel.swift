@@ -868,10 +868,10 @@ final class CoreModel {
                 self.transcriptKey = TranscriptKey(kind: kind, number: (self.transcriptKey?.number ?? 0) + 1)
                 return nil
             }
-            // ⌘ chords in a text field belong to the text (`TextFocus`). Those that export still do.
+            // ⌘ chords in a text field belong to the text (`TextFocus`). Those that export still do, and Browse's.
             if event.type == .keyDown, f.contains(.command),
                 (host.firstResponder as? NSTextView)?.isEditable == true,
-                !self.core.key_exports(
+                !self.core.key_passes_text(
                     name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
             {
                 return event

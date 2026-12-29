@@ -27,11 +27,21 @@ pub enum Kind {
 /// Which pane, if any. Read once.
 pub fn kind() -> Option<Kind> {
     static KIND: OnceLock<Option<Kind>> = OnceLock::new();
-    *KIND.get_or_init(|| match std::env::var("BLAZE_BROWSE").ok()?.trim() {
-        "native" if cfg!(windows) => Some(Kind::Native),
-        "native" | "egui" | "1" => Some(Kind::Egui),
-        _ => None,
-    })
+    // On for everybody (0.12): Windows has the native list, Linux egui. `BLAZE_BROWSE=0` turns it off, and `native` or
+    // `egui` choose one to compare them.
+    let usual = if cfg!(windows) {
+        Kind::Native
+    } else {
+        Kind::Egui
+    };
+    *KIND.get_or_init(
+        || match std::env::var("BLAZE_BROWSE").ok().as_deref().map(str::trim) {
+            Some("0" | "off") => None,
+            Some("egui") => Some(Kind::Egui),
+            Some("native") if cfg!(windows) => Some(Kind::Native),
+            _ => Some(usual),
+        },
+    )
 }
 
 /// The pane's width in points.
@@ -115,6 +125,8 @@ pub enum Event {
     /// Esc in the filter (the owner: "should clear the filter, otherwise just quit"): the core clears it if there's
     /// one, and otherwise quits. The field isn't told the filter is empty first, or the core would quit at once.
     Escape,
+    /// Browse's own key from the keymap, pressed in the native filter, which has the keys then (task #260).
+    ToggleBrowse,
     /// View: the selected folder or files, or the folder that's listed, as the button says (`View::opens`).
     ViewPicked,
     /// Load a folder into the viewer: the row's, or with `None` the one that's listed.
@@ -286,6 +298,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::RenameFolder { path, name } => _ = core.rename_folder(&path, &name),
         Event::NamePicked => core.browse_name_picked(),
         Event::Escape => core.browse_escape(),
+        Event::ToggleBrowse => core.toggle_browse(),
         Event::AllOpen => {
             core.browse_take_keys(true);
             core.browse_all_open();

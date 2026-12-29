@@ -367,7 +367,7 @@ pub enum MenuAction {
     NewFolder,
     /// View ▸ Show Sidebar: Browse's places and folders (task #260).
     BrowseSidebar,
-    /// View ▸ Browse: show it or put it away (Ctrl+B).
+    /// View ▸ Browse: show it or put it away (its key from the keymap, Ctrl+B unless changed).
     Browse,
     Exit,
     Undo,
@@ -1026,7 +1026,13 @@ impl SelectionItems {
             checked: MenuItem::with_id(ids::SELECT_CHECKED, "Select Checked Files", false, None),
             new_folder: MenuItem::with_id(ids::NEW_FOLDER, "New Folder\tCtrl+Shift+N", false, None),
             sidebar: CheckMenuItem::with_id(ids::BROWSE_SIDEBAR, "Show Sidebar", false, true, None),
-            browse: CheckMenuItem::with_id(ids::BROWSE, "Browse\tCtrl+B", true, false, None),
+            browse: CheckMenuItem::with_id(
+                ids::BROWSE,
+                labeled(keymap, "Browse", Action::Browse),
+                true,
+                false,
+                None,
+            ),
             deselect: new(Action::DeselectAll, "Deselect All"),
             delete: new(Action::DeleteSelected, "Delete Selected"),
             sort: Submenu::new("Move Selected To", true),
@@ -1034,6 +1040,8 @@ impl SelectionItems {
     }
 
     pub fn refresh(&self, keymap: &Keymap, s: &crate::contract::MenuState) {
+        self.browse
+            .set_text(labeled(keymap, "Browse", Action::Browse));
         let label = select_label(s.selection.here);
         self.toggle
             .set_text(labeled(keymap, label, Action::ToggleSelected));
@@ -1722,11 +1730,10 @@ pub fn menu_bar_spec(
                     true,
                     s.show_toolbar,
                 ),
-                // Browse itself (Ctrl+B), only behind its switch for now, and its places and folders while it's on
-                // screen (task #260).
+                // Browse itself, and its sidebar while it's on screen (task #260).
                 check(
                     MenuAction::Browse,
-                    "Browse\tCtrl+B",
+                    &l("Browse", Action::Browse),
                     crate::browse_pane::kind().is_some(),
                     browse_shown.is_some(),
                 ),

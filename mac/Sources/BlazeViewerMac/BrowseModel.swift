@@ -1,8 +1,7 @@
 // Browse on the Mac (task #260): what the pane knows and what it asks for. The core has the folders, the rows, their
 // order and what a key means. This takes over what it says, and asks for a row only when that's drawn.
 //
-// **A trial behind a switch** (`BrowseModel.isOn`), off for everybody. What the owner has decided about it is in
-// `.taskmaster/docs/browse-plan.md`.
+// What the owner has decided about it is in `.taskmaster/docs/browse-plan.md`.
 
 import AppKit
 import BlazeMacFfi
@@ -123,11 +122,11 @@ struct BrowseState: Equatable {
 
 @MainActor @Observable
 final class BrowseModel {
-    /// Its icon and its key, wherever there's a button for it.
+    /// Its icon, wherever there's a button for it.
     nonisolated static let symbol = "list.bullet.rectangle"
-    nonisolated static let key = "⌘\u{2009}B" // spaced as the core spells the others
-    /// Whether this build shows Browse at all. The trial copy says so in its Info.plist, and a test in its environment.
-    nonisolated static let isOn = ProcessInfo.processInfo.environment["BLAZE_BROWSE"] == "1"
+    /// `BLAZE_BROWSE=0` in the environment brings back a Blaze without Browse, to compare the two or to back out of it. It can go once a
+    /// release or two have had Browse.
+    nonisolated static let isOn = ProcessInfo.processInfo.environment["BLAZE_BROWSE"] != "0"
         || Bundle.main.object(forInfoDictionaryKey: "BlazeBrowse") as? Bool == true
 
     private(set) var state = BrowseState()

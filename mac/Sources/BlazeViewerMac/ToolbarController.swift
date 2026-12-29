@@ -89,10 +89,17 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     private func makeItems() {
         // As the user has arranged them, where AppKit keeps that.
         let saved = UserDefaults.standard.dictionary(forKey: "NSToolbar Configuration \(toolbar.identifier)")
-        let theirs = saved?["TB Item Identifiers"] as? [String]
-        let ids = theirs?.map { NSToolbarItem.Identifier($0) } ?? toolbarDefaultItemIdentifiers(toolbar)
+        let ids = Self.toMake(saved, defaults: toolbarDefaultItemIdentifiers(toolbar))
         madeLate = 0
         for id in ids where ready[id] == nil { ready[id] = make(id) }
+    }
+
+    /// The items AppKit will ask for, going by the toolbar it has saved. One that has joined the default ones since then it puts
+    /// in as well, wherever somebody has arranged the others (tried on macOS 27.2, 2026-12-29).
+    static func toMake(_ saved: [String: Any]?, defaults: [NSToolbarItem.Identifier]) -> [NSToolbarItem.Identifier] {
+        guard let theirs = saved?["TB Item Identifiers"] as? [String] else { return defaults }
+        let known = Set(saved?["TB Default Item Identifiers"] as? [String] ?? [])
+        return theirs.map { NSToolbarItem.Identifier($0) } + defaults.filter { !known.contains($0.rawValue) }
     }
 
     /// Heal a SwiftUI clobber (identity check preserves the user's Hide-Toolbar choice, which
@@ -126,6 +133,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                 (item as? NSToolbarItemGroup)?.selectedIndex = Int(s.scale)
             case .browse:
                 toggleState(item, model?.browse.state.visible == true)
+                if let tip = model?.toolbarTip("Browse", "browse"), item.toolTip != tip { item.toolTip = tip }
             case .folderTree:
                 toggleState(item, treeVisible)
             case .reveal:
@@ -312,7 +320,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             // Not `sidebar.left`: Browse has a sidebar of its own now, which View > Hide Sidebar is about (the owner,
             // 2026-12-29).
             let item = toggle(id, action: "browse", symbol: BrowseModel.symbol, label: "Browse", priority: .high)
-            item.toolTip = "Browse (\(BrowseModel.key))"
+            item.toolTip = model?.toolbarTip("Browse", "browse") ?? "Browse"
             return item
         case .folderTree:
             return toggle(id, action: "folder_tree", symbol: "folder.circle", label: "Folders")

@@ -540,7 +540,7 @@ pub fn toolbar(
                         true,
                         false,
                         None,
-                        "Browse (Ctrl+B)",
+                        &tip("Browse", Action::Browse),
                     )
                     .clicked()
                     {
