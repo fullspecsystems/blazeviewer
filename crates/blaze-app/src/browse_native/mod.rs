@@ -219,9 +219,22 @@ struct RowText {
     cell: Option<i32>,
     /// It's one of the selected rows, which a drag from it takes.
     selected: bool,
+    /// Its picture's width and height, once its cell has one, for marks at the picture's corners.
+    picture: Option<(u32, u32)>,
     /// Its own name, without the folder beside it, for its field when it's renamed.
     file_name: String,
 }
+
+/// How the photo on screen is marked in the rows. The owner, 2026-12-29, as a try: a small eye, in the list where a
+/// folder has its arrow so that no name moves, and in the grid as a badge at the picture's lower left. The outline it
+/// replaces (round the row, or the picture, unless that's all that's selected) stays here to go back to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Eye,
+    #[allow(dead_code)]
+    Outline,
+}
+const MARK: Mark = Mark::Eye;
 
 /// What's being renamed, and the words to put in its field when it opens: what was there, or what was typed when the
 /// core refused it, with why.
@@ -2037,11 +2050,15 @@ impl NativePane {
                     (r.folder, r.kind_key.clone(), r.icon)
                 })
             });
+            let mut picture = None;
             let cell =
                 self.cells
                     .as_mut()
                     .map(|cells| match core.browse_tile(row).filter(|_| !folder) {
-                        Some(tile) => cells.tile(tile.key, tile.width, tile.height, tile.rgba),
+                        Some(tile) => {
+                            picture = Some((tile.width, tile.height));
+                            cells.tile(tile.key, tile.width, tile.height, tile.rgba)
+                        }
                         None => cells.kind(&key, icon),
                     });
             news.push((
@@ -2050,11 +2067,12 @@ impl NativePane {
                 wide(&size),
                 r.map(|r| (r.here, r.checked, r.is_open)),
                 cell,
+                picture,
             ));
         }
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
-            for (row, date, size, marks, cell) in news {
+            for (row, date, size, marks, cell, picture) in news {
                 if let Some(r) = s.rows.get_mut(row) {
                     r.date = date;
                     r.size = size;
@@ -2063,6 +2081,7 @@ impl NativePane {
                     }
                     if cell.is_some() {
                         r.cell = cell;
+                        r.picture = picture;
                     }
                 }
             }
@@ -2497,7 +2516,9 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
                 }
                 const LVIF_INDENT: u32 = 0x0010;
                 if item.mask.0 & LVIF_INDENT != 0 && !s.grid {
-                    item.iIndent = (row.depth + usize::from(s.arrows)) as i32;
+                    // The room before the icon is a folder's arrow's, and the eye's at the photo on screen.
+                    let room = s.arrows || MARK == Mark::Eye;
+                    item.iIndent = (row.depth + usize::from(room)) as i32;
                 }
                 if item.mask.0 & LVIF_TEXT != 0 && !item.pszText.is_null() && item.cchTextMax > 0 {
                     let text: &[u16] = match item.iSubItem {
@@ -2584,7 +2605,7 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
         let s = s.borrow();
         let r = s.rows.get(row);
         (
-            r.is_some_and(|r| r.checked || r.here && !all_selected(&s, row)),
+            r.is_some_and(|r| r.checked || r.here && (MARK == Mark::Eye || !all_selected(&s, row))),
             r.is_some_and(|r| r.folder),
             r.is_some_and(|r| r.open),
             s.grid,
@@ -2639,10 +2660,38 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                 let (here, checked) = SHARED.with(|s| {
                     let s = s.borrow();
                     s.rows.get(row).map_or((false, false), |r| {
-                        (r.here && !all_selected(&s, row), r.checked)
+                        (
+                            r.here && (MARK == Mark::Eye || !all_selected(&s, row)),
+                            r.checked,
+                        )
                     })
                 });
-                if here {
+                if here && MARK == Mark::Eye {
+                    let (font, picture) = SHARED.with(|s| {
+                        let s = s.borrow();
+                        (s.icon_font, s.rows.get(row).and_then(|r| r.picture))
+                    });
+                    // In the grid, the picture's own corner: it's scaled into the middle of its square cell.
+                    let at = match (grid, picture) {
+                        (true, Some((w, h))) if w > 0 && h > 0 => {
+                            let edge = (icon.right - icon.left).min(icon.bottom - icon.top) as f64;
+                            let fit = (edge / f64::from(w.max(h))).min(1.0);
+                            let (pw, ph) =
+                                ((f64::from(w) * fit) as i32, (f64::from(h) * fit) as i32);
+                            let left = icon.left + (icon.right - icon.left - pw) / 2;
+                            let top = icon.top + (icon.bottom - icon.top - ph) / 2;
+                            RECT {
+                                left,
+                                top,
+                                right: left + pw,
+                                bottom: top + ph,
+                            }
+                        }
+                        _ => icon,
+                    };
+                    paint_eye(hdc, at, grid, dark, scale, font);
+                }
+                if here && MARK == Mark::Outline {
                     // Round the row in the list, from where its highlight begins (after the indent), round the picture
                     // in the grid.
                     let mut r = RECT {
@@ -2719,6 +2768,63 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
         }
         _ => CDRF_DODEFAULT,
     }
+}
+
+/// The eye at the photo on screen: in the list in the room before the icon, in the text's colour; in the grid a round
+/// badge at the picture's lower left, white on dark, as the check is at its lower right.
+unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, font: isize) {
+    let glyph = wide("\u{E890}"); // Segoe Fluent Icons: View
+    let n = glyph.len() - 1;
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+    SetBkMode(hdc, TRANSPARENT);
+    if grid {
+        let side = (22.0 * scale) as i32;
+        let (x, y) = (icon.left, icon.bottom - side);
+        let brush = CreateSolidBrush(rgb(0x2B2B2B));
+        let pen = CreatePen(
+            PS_SOLID,
+            (scale.round() as i32).max(1),
+            rgb(colors(dark).back),
+        );
+        let (ob, op) = (
+            SelectObject(hdc, HGDIOBJ(brush.0)),
+            SelectObject(hdc, HGDIOBJ(pen.0)),
+        );
+        let _ = Ellipse(hdc, x, y, x + side, y + side);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        let _ = DeleteObject(HGDIOBJ(brush.0));
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+        SetTextColor(hdc, rgb(0xFFFFFF));
+        let mut r = RECT {
+            left: x,
+            top: y,
+            right: x + side,
+            bottom: y + side,
+        };
+        DrawTextW(
+            hdc,
+            &mut glyph.clone()[..n],
+            &mut r,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+    } else {
+        let side = icon.bottom - icon.top;
+        let room = (16.0 * scale).round() as i32;
+        let mut r = RECT {
+            left: icon.left - room.min(side),
+            right: icon.left,
+            ..icon
+        };
+        SetTextColor(hdc, rgb(colors(dark).text));
+        DrawTextW(
+            hdc,
+            &mut glyph.clone()[..n],
+            &mut r,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+    }
+    SelectObject(hdc, old);
 }
 
 /// Whether a row is the only one selected, when the photo on screen needs no outline.

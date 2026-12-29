@@ -135,6 +135,8 @@ pub enum Icon {
     Drive,
     /// Browse's sidebar: a pinned folder (matches SF `pin`).
     Pin,
+    /// Browse: the photo that's in the viewer (matches SF `eye`).
+    Eye,
 }
 
 /// A **theme-aware** icon color. `Neutral` is the quiet default (a gray that varies
@@ -228,6 +230,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Home => glyph!("house"),
         Icon::Drive => glyph!("hard-drive"),
         Icon::Pin => glyph!("thumbtack"),
+        Icon::Eye => glyph!("eye"),
     }
 }
 
@@ -516,6 +519,7 @@ mod tests {
             Icon::Home,
             Icon::Drive,
             Icon::Pin,
+            Icon::Eye,
         ] {
             let img = rasterize_white(svg(icon), 32).expect("icon should rasterize");
             assert_eq!(img.size, [32, 32], "sprite is square");
