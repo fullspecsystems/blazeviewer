@@ -595,6 +595,8 @@ impl AppCore {
             counts: rows.map_or(Default::default(), |r| r.counts),
             sort: b.sort,
             layout: b.layout,
+            list_size: self.browse_size(Layout::List),
+            grid_size: self.browse_size(Layout::Grid),
             rows: rows.map_or(0, |r| r.entries.len()),
             folders: rows.map_or(0, |r| r.folders),
             of: rows.and_then(|r| r.listing()).map_or(0, |l| l.len()),

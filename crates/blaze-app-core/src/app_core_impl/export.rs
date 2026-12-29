@@ -321,6 +321,7 @@ impl AppCore {
     /// rather than silently dropping them (review F11). The window is already on its way down;
     /// nothing new is queued. Pending dialogs and suggestions are simply abandoned.
     pub fn finish_file_work_for_exit(&mut self, timeout: Duration) {
+        self.save_waiting_settings();
         if let Some(queue) = self.quick_sort_queue.take() {
             queue.stop(timeout);
         }

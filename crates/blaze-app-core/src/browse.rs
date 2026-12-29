@@ -67,6 +67,33 @@ pub enum Layout {
     Grid,
 }
 
+impl Layout {
+    /// How large the pictures can be, in points: the height of a row's in the list, and the longer side in the grid. No
+    /// larger than tiles are made for a screen with two pixels to a point.
+    pub fn sizes(self) -> std::ops::RangeInclusive<f32> {
+        match self {
+            Layout::List => 16.0..=64.0,
+            Layout::Grid => 48.0..=(crate::thumbs::THUMB_EDGE / 2) as f32,
+        }
+    }
+
+    /// The size until somebody chooses another. Every system's own file browser has another idea of it.
+    pub fn usual_size(self) -> f32 {
+        match (self, cfg!(target_os = "macos")) {
+            (Layout::List, true) => 30.0,
+            (Layout::Grid, true) => 92.0,
+            (Layout::List, false) => 16.0,
+            (Layout::Grid, false) => 128.0,
+        }
+    }
+
+    /// The nearest size there is, in whole points. `None` for what isn't a number.
+    pub(crate) fn nearest_size(self, size: f32) -> Option<f32> {
+        let sizes = self.sizes();
+        (!size.is_nan()).then(|| size.round().clamp(*sizes.start(), *sizes.end()))
+    }
+}
+
 /// A row as it was drawn. After the rows have changed, it's nobody's any more.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct At {
@@ -75,7 +102,7 @@ pub struct At {
 }
 
 /// What a host needs to draw Browse, apart from the rows themselves.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct View {
     /// Another number whenever the rows are others, or in another order.
     pub version: u64,
@@ -86,6 +113,9 @@ pub struct View {
     pub counts: Counts,
     pub sort: Sort,
     pub layout: Layout,
+    /// How large the pictures are in each layout, in points.
+    pub list_size: f32,
+    pub grid_size: f32,
     pub rows: usize,
     /// How many of them are folders. They're before the files next to them, in every order.
     pub folders: usize,

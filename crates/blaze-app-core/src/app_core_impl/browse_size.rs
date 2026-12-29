@@ -1,0 +1,137 @@
+//! How large the pictures in Browse are (task #260). The list and the grid each have a size of their own, and both are
+//! kept in the settings.
+
+use super::*;
+use crate::browse::Layout;
+
+/// After the last step of a slider or a wheel. The file isn't written for each of them.
+const SETTLED: Duration = Duration::from_millis(500);
+
+impl AppCore {
+    /// In points: the height of a picture in the list, and its longer side in the grid.
+    pub fn browse_size(&self, layout: Layout) -> f32 {
+        let chosen = match layout {
+            Layout::List => self.settings.browse_list_size,
+            Layout::Grid => self.settings.browse_grid_size,
+        };
+        chosen.unwrap_or_else(|| layout.usual_size())
+    }
+
+    /// Draw them this large from now on, or as near to it as there is. It's in whole points, so a step of less than half
+    /// of one does nothing.
+    pub fn browse_set_size(&mut self, layout: Layout, size: f32) {
+        let Some(size) = layout.nearest_size(size) else {
+            return;
+        };
+        if size == self.browse_size(layout) {
+            return;
+        }
+        match layout {
+            Layout::List => self.settings.browse_list_size = Some(size),
+            Layout::Grid => self.settings.browse_grid_size = Some(size),
+        }
+        self.save_settings_soon();
+        self.emit_panels_changed();
+    }
+
+    /// Write the settings once somebody has stopped changing them, together with where the window is.
+    fn save_settings_soon(&mut self) {
+        self.geometry_save_at = Some(self.now + SETTLED);
+    }
+
+    /// Blaze is about to quit, so what waits to be written is written now.
+    pub(super) fn save_waiting_settings(&mut self) {
+        if self.geometry_save_at.take().is_some() && self.persist_prefs {
+            self.settings.save();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_core_impl::test_support::test_core;
+    use crate::settings::Settings;
+
+    fn sizes(core: &AppCore) -> (f32, f32) {
+        let view = core.browse_view();
+        (view.list_size, view.grid_size)
+    }
+
+    /// Each layout has its own, and the host hears of a change.
+    #[test]
+    fn the_list_and_the_grid_have_sizes_of_their_own() {
+        let mut core = test_core();
+        let usual = (Layout::List.usual_size(), Layout::Grid.usual_size());
+        assert_eq!(sizes(&core), usual);
+        core.effects.clear();
+        core.browse_set_size(Layout::Grid, 180.4);
+        assert_eq!(sizes(&core), (usual.0, 180.0));
+        let news = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        assert!(core.effects.iter().any(news));
+        core.browse_set_size(Layout::List, 48.0);
+        assert_eq!(sizes(&core), (48.0, 180.0));
+    }
+
+    #[test]
+    fn a_size_stays_in_its_range() {
+        let mut core = test_core();
+        for layout in [Layout::List, Layout::Grid] {
+            assert!(layout.sizes().contains(&layout.usual_size()));
+            for (asked, got) in [
+                (0.0, *layout.sizes().start()),
+                (f32::NEG_INFINITY, *layout.sizes().start()),
+                (1e9, *layout.sizes().end()),
+                (f32::NAN, *layout.sizes().end()), // stays as it was
+            ] {
+                core.browse_set_size(layout, asked);
+                assert_eq!(core.browse_size(layout), got, "{layout:?} {asked}");
+            }
+        }
+        // As large as the largest tile on a screen with two pixels to a point, so nothing is ever drawn blurred there.
+        let most = crate::browse_tiles::EDGES.into_iter().max().unwrap();
+        assert_eq!(*Layout::Grid.sizes().end() * 2.0, most as f32);
+    }
+
+    /// A slider that's dragged writes the file once, half a second after it has stopped. Quitting doesn't wait for that.
+    #[test]
+    fn the_file_is_written_once_somebody_has_stopped() {
+        let mut core = test_core();
+        assert!(!core.persist_prefs);
+        let start = core.now;
+        for step in 0..100 {
+            core.now = start + Duration::from_millis(16) * step;
+            core.browse_set_size(Layout::Grid, 60.0 + step as f32);
+            assert_eq!(core.geometry_save_at, Some(core.now + SETTLED));
+        }
+        let due = core.geometry_save_at;
+        core.now += Duration::from_millis(100);
+        core.browse_set_size(Layout::Grid, 159.0); // nothing new
+        assert_eq!(core.geometry_save_at, due);
+        core.now = due.unwrap();
+        core.tick();
+        assert_eq!(core.geometry_save_at, None);
+        core.browse_set_size(Layout::Grid, 100.0);
+        core.finish_file_work_for_exit(Duration::ZERO);
+        assert_eq!(core.geometry_save_at, None);
+    }
+
+    #[test]
+    fn sizes_are_kept_and_a_broken_one_isnt() {
+        let read = |text: &str| {
+            let mut settings: Settings = toml::from_str(text).unwrap();
+            settings.clamp();
+            (settings.browse_list_size, settings.browse_grid_size)
+        };
+        let kept = Settings {
+            browse_grid_size: Some(200.0),
+            ..Settings::default()
+        };
+        let text = toml::to_string(&kept).unwrap();
+        assert!(!text.contains("browse_list_size"), "nobody has chosen it");
+        assert_eq!(read(&text), (None, Some(200.0)));
+        let broken = "browse_list_size = nan\nbrowse_grid_size = 1e30";
+        assert_eq!(read(broken), (None, Some(*Layout::Grid.sizes().end())));
+        assert_eq!(read(""), (None, None));
+    }
+}
