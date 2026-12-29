@@ -35,16 +35,21 @@ const FILES: [&str; 11] = [
 
 /// The viewer has `folder` open, with `on` on screen, and Browse is open there.
 pub(in crate::app_core_impl) fn viewing(root: &Path, folder: &str, on: usize) -> AppCore {
+    viewing_where(root, folder, false, on)
+}
+
+/// `recursive`: with the photos of the folders in it.
+fn viewing_where(root: &Path, folder: &str, recursive: bool, on: usize) -> AppCore {
     let mut core = test_core();
     core.persist_prefs = false;
     let folder = root.join(folder);
     let scan = blaze_core::open::Source::Scan {
         roots: vec![folder.clone()],
-        recursive: false,
+        recursive,
     };
     let first = blaze_core::open::Cursor::First;
     let found = crate::scan::resolve_scan(&scan, &first, core.settings.shown(), None);
-    core.rebuild_playlist(found.source, folder.clone(), Some(folder), false, on);
+    core.rebuild_playlist(found.source, folder.clone(), Some(folder), recursive, on);
     core.settings.last_folder = None;
     shown(&mut core);
     core.show_browse(true);
@@ -1021,4 +1026,81 @@ fn the_mark_goes_along_with_the_viewer() {
     core.held.clear();
     core.tick_browse(core.now);
     assert!(told(&mut core));
+}
+
+/// Photos of several folders, one after the other: Browse goes on with the photo, folder by folder (Giz, 2026-12-29: it stayed in the
+/// first one). With a held key only when that's let go, and not from under somebody who is at work in Browse.
+#[test]
+fn browse_goes_on_into_the_next_folder() {
+    let files = [
+        "all/1/a.jpg",
+        "all/1/b.jpg",
+        "all/2/c.jpg",
+        "all/2/d.jpg",
+        "all/3/e.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing_where(&root, "all", true, 0);
+    let to = |core: &mut AppCore, item: usize| {
+        core.playlist.jump_to(item);
+        shown(core);
+        settle(core);
+        settle(core); // the folder is read, and then there are rows
+    };
+    let now = |core: &AppCore| {
+        let view = core.browse_view();
+        let folder = view
+            .folder
+            .map_or("?".into(), |f| crate::fs_tree::display_name(&f));
+        let row = view.focus.map(|r| core.browse_row(r).unwrap().name);
+        format!(
+            "{folder}: {} {}",
+            rows(core).join(" "),
+            row.unwrap_or("-".into())
+        )
+    };
+    core.browse_to(root.join("all/1"));
+    settle(&mut core);
+    core.browse_show_current();
+    settle(&mut core);
+    assert_eq!(now(&core), "1: a.jpg b.jpg a.jpg");
+    to(&mut core, 1);
+    assert_eq!(now(&core), "1: a.jpg b.jpg b.jpg");
+    to(&mut core, 2);
+    assert_eq!(now(&core), "2: c.jpg d.jpg c.jpg");
+    assert_eq!(core.browse_viewer_name(), None);
+    // Back is about where somebody has gone, and not about every folder the photos led through.
+    let back = core.browse.back.len();
+    to(&mut core, 0);
+    assert_eq!(
+        (now(&core).as_str(), core.browse.back.len()),
+        ("1: a.jpg b.jpg a.jpg", back)
+    );
+    // While a key is held, folders fly by.
+    core.held.insert(BlazeKey::Space, Action::Next);
+    core.hold_start = Some(core.now);
+    for item in [2, 4] {
+        core.playlist.jump_to(item);
+        shown(&mut core);
+        core.tick_browse(core.now);
+        assert_eq!(core.browse_view().folder, Some(root.join("all/1")));
+    }
+    core.held.clear();
+    settle(&mut core);
+    settle(&mut core);
+    assert_eq!(now(&core), "3: e.jpg e.jpg");
+    // Somebody filters the list, is at another row, or has gone elsewhere: it stays.
+    to(&mut core, 0);
+    filter(&mut core, "a");
+    to(&mut core, 2);
+    assert_eq!(core.browse_view().folder, Some(root.join("all/1")));
+    filter(&mut core, "");
+    to(&mut core, 0);
+    core.browse.focus = core.browse_spot(at(&core, "b.jpg", 0));
+    to(&mut core, 2);
+    assert_eq!(now(&core), "1: a.jpg b.jpg b.jpg");
+    core.browse_to(root.join("all/1"));
+    settle(&mut core);
+    to(&mut core, 4);
+    assert_eq!(core.browse_view().folder, Some(root.join("all/1")));
 }
