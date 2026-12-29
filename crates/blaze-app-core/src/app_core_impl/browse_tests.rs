@@ -46,7 +46,15 @@ pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
         pending || counts || core.browse_tree_waits().is_some()
     };
     while busy(core) {
-        assert!(std::time::Instant::now() < end, "no answer");
+        assert!(
+            std::time::Instant::now() < end,
+            "no answer: rows {}, tiles {}, counts {}, tree {}, threads {}",
+            core.browse_view().pending,
+            core.pool.has_work(),
+            core.browse.counts.asking.is_some(),
+            core.browse_tree_waits().is_some(),
+            core.tree_readers.threads(),
+        );
         std::thread::sleep(Duration::from_micros(200));
         core.tick();
     }
