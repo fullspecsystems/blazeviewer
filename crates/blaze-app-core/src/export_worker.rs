@@ -132,7 +132,14 @@ impl Default for ExportWorker {
 }
 
 /// Run on low OS priority so an export never competes with browsing (review F8).
+///
+/// Not in tests: Windows' background mode gives such a thread next to nothing while every core is busy, as when the
+/// suite runs beside CI or other tests, and an export waited for in a test then never came (task #354: 0.5 s quiet,
+/// over a minute under load). What the tests check is what the work produces, not its priority.
 pub(crate) fn lower_thread_priority() {
+    if cfg!(test) {
+        return;
+    }
     #[cfg(target_os = "macos")]
     {
         extern "C" {

@@ -2569,17 +2569,29 @@ mod tests {
     #[test]
     fn a_dead_drive_doesnt_hold_up_the_next_folder() {
         let (pool, rx) = reading(3);
-        let (dead, here) = (On::new("dead", true), On::new("here", false));
+        let (dead, here) = (On::new("dead", true), On::new("here", true));
         let source: Arc<dyn ItemSource> = dead.clone();
         pool.set_targets(1, 1, &source, &targets(&[0, 1, 2, 3, 4]));
         dead.wait_for(3);
         let source: Arc<dyn ItemSource> = here.clone();
         let wanted: Vec<usize> = (0..12).collect();
         pool.set_targets(2, 2, &source, &targets(&wanted));
+        // It gets all the threads it would have had: the reads here wait until there are three, however late a busy PC
+        // starts the third (task #354: quick reads never met by chance there).
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while here.now.load(Ordering::SeqCst) < 3 {
+            assert!(
+                std::time::Instant::now() < end,
+                "only {} threads here",
+                here.now.load(Ordering::SeqCst)
+            );
+            ticks(&pool, Duration::from_millis(2));
+        }
+        here.back.store(true, Ordering::SeqCst);
         let mut got = ticking(&pool, &rx, 12);
         got.sort_unstable();
         assert_eq!(got, wanted);
-        // It had all the threads that it would have had, and not one more.
+        // And not one more.
         assert_eq!(here.most.load(Ordering::SeqCst), 3);
         assert_eq!(dead.now.load(Ordering::SeqCst), 3, "still stuck");
         // Once they're back there are as many threads as ever, and nobody hears of the old photos.
