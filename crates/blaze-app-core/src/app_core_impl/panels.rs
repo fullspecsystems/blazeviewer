@@ -68,6 +68,9 @@ impl AppCore {
         if self.panels.hidden {
             self.browse_take_keys(false); // Browse goes with the others, and the arrows are the photo's
         }
+        if self.browse.visible {
+            self.emit_panels_changed();
+        }
         self.refresh_tree_visibility();
         self.refresh_slot();
     }

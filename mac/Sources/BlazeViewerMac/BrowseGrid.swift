@@ -28,7 +28,13 @@ private final class BrowseTile: NSView, NSDraggingSource {
         text.alignment = .center
         text.lineBreakMode = .byTruncatingMiddle
         dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
+        // On a photo that's orange itself, only the ring shows.
+        dot.layer?.cornerRadius = 6
+        dot.layer?.borderWidth = 1.5
+        dot.layer?.borderColor = .white
+        dot.layer?.shadowOpacity = 0.5
+        dot.layer?.shadowRadius = 1.5
+        dot.layer?.shadowOffset = .zero
         dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
             .withSymbolConfiguration(
@@ -48,7 +54,7 @@ private final class BrowseTile: NSView, NSDraggingSource {
         let i = Self.inset
         image.frame = NSRect(x: i, y: i, width: bounds.width - 2 * i, height: bounds.height - Self.name - i)
         text.frame = NSRect(x: 2, y: bounds.height - Self.name + 2, width: bounds.width - 4, height: 16)
-        dot.frame = NSRect(x: i + 5, y: i + 5, width: 8, height: 8)
+        dot.frame = NSRect(x: i + 5, y: i + 5, width: 12, height: 12)
         check.frame = NSRect(x: bounds.width - i - 22, y: i + 2, width: 20, height: 20)
     }
 

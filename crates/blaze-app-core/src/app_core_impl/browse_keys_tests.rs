@@ -333,7 +333,7 @@ fn a_photo_is_shown_at_once() {
         let shown = core.displayed_item.or(core.target_item);
         let shown = core.source.path(shown.unwrap()).unwrap().to_owned();
         let name = shown.strip_prefix(&root).unwrap().display().to_string();
-        (name, focused(core).unwrap())
+        (name.replace('\\', "/"), focused(core).unwrap())
     };
     let is = |shown: &str, at: &str| (shown.to_string(), at.to_string());
     click(&mut core, "d.jpg");
@@ -380,8 +380,11 @@ fn browse_opens_closes_and_hides_like_a_panel() {
     assert!(core.browse_visible(), "it comes back with the others");
     press(&mut core, "Space");
     assert_eq!(core.playlist.current(), Some(1));
+    core.effects.clear();
     press(&mut core, "Tab");
     assert_eq!(now(&core), (true, false));
+    let news = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+    assert!(core.effects.iter().any(news), "the host has to hear of it");
     press(&mut core, "Tab");
     core.toggle_browse();
     assert_eq!(now(&core), (true, true));

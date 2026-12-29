@@ -94,6 +94,9 @@ final class BrowseTests: XCTestCase {
         browse.setFilter("wa")
         wait("filtered") { browse.state.rows == 2 }
         XCTAssertEqual(BrowsePane.count(browse.state), "2 of 6 items")
+        browse.openFound()
+        wait("what was found") { browse.state.onScreen >= 0 && browse.state.hasKeys }
+        XCTAssertEqual((0..<2).map { browse.row($0) }.filter(\.here).map(\.name), ["Glacier walk.jpg"])
     }
 
     /// What the tables do with it: the row the core is at is selected, a click on a header sorts, a narrow list has fewer

@@ -221,6 +221,13 @@ final class BrowseModel {
         if state.focus == nil, state.rows > 0 { click(0) } else { takeKeys() }
     }
 
+    /// Return in the filter: what it has found, which is the row that's selected.
+    func openFound() {
+        guard state.rows > 0 else { return takeKeys() }
+        takeKeys()
+        open(state.focus ?? 0)
+    }
+
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }
     func viewFolder(_ row: Int) { self.do { _ = core.browse_view_folder(state.version, Int64(row)) } }

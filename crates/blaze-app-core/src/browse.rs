@@ -202,6 +202,9 @@ fn same_deck(one: *const dyn ItemSource, other: &Arc<dyn ItemSource>) -> bool {
     std::ptr::addr_eq(one, Arc::as_ptr(other))
 }
 
+/// Which rows there were, and which item was on screen.
+pub(crate) type Seen = (u64, Option<usize>);
+
 /// The files of a listing, and what's known about each of its entries.
 pub(crate) type Known = (Weak<dyn ItemSource>, Arc<[crate::browse_tiles::Facts]>);
 
@@ -258,7 +261,7 @@ pub struct Browse {
     /// on from there.
     pub(crate) waits_at: Option<String>,
     /// Whether the photo on screen isn't among the rows, and what that was found out for.
-    pub(crate) away: std::cell::Cell<Option<((u64, Option<usize>), bool)>>,
+    pub(crate) away: std::cell::Cell<Option<(Seen, bool)>>,
     pub(crate) top: Option<Spot>,
     /// The item that the host last marked as the one on screen.
     pub(crate) on_screen: Option<usize>,

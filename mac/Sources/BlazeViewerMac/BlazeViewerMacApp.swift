@@ -317,7 +317,10 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 if model.browse.state.visible {
                     BrowsePane(
-                        model: model, browse: model.browse, room: max(190, windowWidth - Self.leastPhoto))
+                        model: model, browse: model.browse,
+                        room: max(BrowsePane.leastList, windowWidth - Self.leastPhoto)
+                    )
+                    .layoutPriority(1)
                 }
                 photo(leastWidth: model.browse.state.visible ? Self.leastPhoto : 520)
             }

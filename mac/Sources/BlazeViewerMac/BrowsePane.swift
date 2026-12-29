@@ -11,7 +11,7 @@ struct BrowsePane: View {
     let room: CGFloat
 
     /// Under this the tree would leave no list.
-    private static let leastList: CGFloat = 190
+    static let leastList: CGFloat = 190
     private static let leastTree: CGFloat = 140
 
     private var hasTree: Bool { browse.state.tree != 0 && room >= Self.leastTree + Self.leastList }
@@ -52,7 +52,10 @@ struct BrowsePane: View {
                 .background(Color(nsColor: .controlBackgroundColor))
             }
         }
+        // It gives way when the window gets smaller. With a fixed width, the window couldn't.
         .frame(width: list + (hasTree ? tree + 1 : 0))
+        .frame(minWidth: Self.leastList, maxWidth: list + (hasTree ? tree + 1 : 0), alignment: .leading)
+        .clipped()
         .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
         // A `Divider` in an overlay lies down.
         .overlay(alignment: .trailing) { Color(nsColor: .separatorColor).frame(width: 1).ignoresSafeArea() }
@@ -230,10 +233,12 @@ private struct BrowseFilterField: NSViewRepresentable {
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             switch command {
-            case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertNewline(_:)),
-                #selector(NSResponder.insertTab(_:)):
+            case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertTab(_:)):
                 leave(control)
                 browse.enterList()
+            case #selector(NSResponder.insertNewline(_:)):
+                leave(control)
+                browse.openFound()
             case #selector(NSResponder.cancelOperation(_:)):
                 if control.stringValue.isEmpty {
                     leave(control)
