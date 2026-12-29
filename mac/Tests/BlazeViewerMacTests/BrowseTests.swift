@@ -19,6 +19,7 @@ final class BrowseTests: XCTestCase {
             try FileManager.default.createDirectory(at: root.appending(path: folder), withIntermediateDirectories: true)
         }
         let files = ["Black beach", "Geyser", "Glacier walk", "Northern lights", "Waterfall"]
+        try picture(3).write(to: root.appending(path: "Rome/Fountain.jpg"))
         for (i, name) in files.enumerated() {
             try picture(i).write(to: root.appending(path: "Iceland/\(name).jpg"))
         }
@@ -138,6 +139,11 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(browse.state.version, before.version)
         XCTAssertNotEqual(browse.state.onScreen, before.onScreen)
         XCTAssertNotEqual(browse.state, before)
+        XCTAssertFalse(browse.state.away)
+        core.browse_to(root.appending(path: "Rome").path)
+        wait("elsewhere") { browse.state.away }
+        browse.showCurrent()
+        wait("back at the photo") { !browse.state.away && browse.state.focus == 4 }
     }
 
     /// The pictures: as many side by side as fit, and the arrows go by those lines.
@@ -171,7 +177,7 @@ final class BrowseTests: XCTestCase {
         }
         browse.clickTree(try row("Rome"))
         wait("Rome") { BrowsePane.title(browse.state) == "Rome" }
-        XCTAssertEqual(browse.state.rows, 0)
+        XCTAssertEqual(names(), ["Fountain.jpg"])
         browse.toggleTree(try row("Iceland"))
         wait("opened") { (0..<browse.treeCount).contains { browse.treeRow($0).name == "Day 2" } }
         XCTAssertEqual(BrowsePane.title(browse.state), "Rome", "only the tree")
@@ -188,6 +194,8 @@ final class BrowseTests: XCTestCase {
         guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else {
             throw XCTSkip("only on request")
         }
+        open("Rome")
+        browse.click(0)
         open("Iceland")
         let model = CoreModel()
         let views: [(String, CGFloat, () -> Void)] = [

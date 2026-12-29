@@ -59,6 +59,7 @@ impl AppCoreHandle {
             has_keys: view.has_keys,
             checked: view.checked,
             checked_hidden: view.checked_hidden,
+            away: view.viewer_is_elsewhere,
         }
     }
 
@@ -171,6 +172,11 @@ impl AppCoreHandle {
     pub(crate) fn browse_click(&mut self, version: u64, row: usize) -> bool {
         self.core.now = Instant::now();
         self.core.browse_click(At { version, row })
+    }
+
+    pub(crate) fn browse_show_current(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_show_current();
     }
 
     /// The file or folder on disk, or nothing.

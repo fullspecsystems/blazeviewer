@@ -63,6 +63,8 @@ struct BrowseState: Equatable {
     var onScreen: Int64 = -1
     var hasKeys = false
     var checked = 0
+    /// The photo in the viewer isn't in this list.
+    var away = false
 }
 
 @MainActor @Observable
@@ -107,7 +109,7 @@ final class BrowseModel {
             folder: v.folder.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
-            checked: Int(v.checked))
+            checked: Int(v.checked), away: v.away)
         if !new.visible { pictures.removeAll() }
         menuItem?.state = new.visible ? .on : .off
         // What's set to what it was would still be drawn anew.
@@ -210,6 +212,8 @@ final class BrowseModel {
     func back() { self.do { _ = core.browse_back() } }
     func forward() { self.do { _ = core.browse_forward() } }
     func up() { self.do { _ = core.browse_up() } }
+    /// To the photo in the viewer: its folder, and its row.
+    func showCurrent() { self.do { core.browse_show_current() } }
     func askForFilter() { filterAsked += 1 }
 
     /// From the filter into the list, where the arrows go on.

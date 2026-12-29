@@ -104,6 +104,8 @@ pub struct View {
     /// How many of the rows are checked, and how many checked files of what's listed the filter hides.
     pub checked: usize,
     pub checked_hidden: usize,
+    /// What's on screen isn't among the rows. [`browse_show_current`](crate::AppCore::browse_show_current) goes there.
+    pub viewer_is_elsewhere: bool,
 }
 
 /// One row.
@@ -248,8 +250,13 @@ pub struct Browse {
     pub(crate) version: u64,
     /// The row the arrow keys are at. Kept while nothing matches, to come back to.
     pub(crate) focus: Option<Spot>,
-    /// The focus is on the photo on screen, this one, and goes along when there's another.
-    pub(crate) along: Option<usize>,
+    /// What the photo is found by that was on screen when Browse last looked.
+    pub(crate) on_screen_id: Option<String>,
+    /// The focus was on the photo on screen, and that has gone to one that isn't listed. It's still at this row, and goes
+    /// on from there.
+    pub(crate) waits_at: Option<String>,
+    /// Whether the photo on screen isn't among the rows, and what that was found out for.
+    pub(crate) away: std::cell::Cell<Option<((u64, Option<usize>), bool)>>,
     pub(crate) top: Option<Spot>,
     /// The item that the host last marked as the one on screen.
     pub(crate) on_screen: Option<usize>,
@@ -327,7 +334,7 @@ impl Browse {
         self.filter = stop.filter;
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
-        (self.known, self.asking, self.along) = (None, None, None);
+        (self.known, self.asking, self.waits_at) = (None, None, None);
         self.stale = matches!(self.place, Place::Folder(_));
         self.version += 1;
         // Nobody wants the rows of the last place any more.

@@ -466,10 +466,10 @@ impl AppCore {
         new |= self.poll_all_facts();
         new |= self.browse.poll();
         // The row on screen is marked. Somebody who holds a key passes by many of them, and hears of the last one.
-        if self.held_nav().is_none() {
-            let on_screen = self.displayed_item;
-            new |= std::mem::replace(&mut self.browse.on_screen, on_screen) != on_screen;
-            new |= self.go_along();
+        if self.held_nav().is_none() && self.browse.on_screen != self.displayed_item {
+            self.browse.on_screen = self.displayed_item;
+            self.go_along();
+            new = true;
         }
         new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
@@ -526,6 +526,7 @@ impl AppCore {
             top: row(&b.top),
             checked: checked.rows,
             checked_hidden: checked.hidden,
+            viewer_is_elsewhere: self.viewer_is_elsewhere(),
         }
     }
 
@@ -638,41 +639,68 @@ impl AppCore {
         let spot = self.browse_spot(at);
         let there = spot.is_some();
         if there && spot != self.browse.focus {
-            self.browse.along = None;
             self.browse.focus = spot;
             self.emit_panels_changed();
         }
         there
     }
 
-    /// The viewer is about to go to another photo. If the focus is on the one on screen, it stays with what's on screen
-    /// until somebody moves it.
-    pub(super) fn browse_goes_along(&mut self) {
-        let here = self
-            .browse_view()
-            .focus
-            .and_then(|row| self.browse_row(row));
-        if here.is_some_and(|row| row.here) {
-            self.browse.along = self.displayed_item;
+    /// Another photo is on screen. **The focus goes along if it was on the one before**, whatever moved the viewer.
+    /// Somebody who has gone to another row stays there. A photo that isn't listed leaves the focus where it is, and
+    /// the next one that is takes it along. Whether it's at another row now.
+    fn go_along(&mut self) -> bool {
+        let id = self.displayed_item.map(|i| self.item_id(i));
+        let was = std::mem::replace(&mut self.browse.on_screen_id, id);
+        let Some(focus) = self.browse.focus.as_ref().map(|f| f.id.clone()) else {
+            return false;
+        };
+        let focus = Some(focus);
+        let together = focus == was || focus == self.browse.waits_at;
+        let row = |rows: &Rows| {
+            let listing = rows.listing()?;
+            let entry = self.on_screen_in(listing)?;
+            let id = listing.id(entry);
+            // One that the filter hides isn't there, either.
+            rows.row_of(entry).map(|_| Spot { entry, id })
+        };
+        let Some(spot) = self.browse_rows().and_then(row) else {
+            self.browse.waits_at = focus.filter(|_| together);
+            return false;
+        };
+        self.browse.waits_at = None;
+        if together {
+            self.browse.focus = Some(spot);
         }
+        together
     }
 
-    /// Whether the focus has gone to another row with the photo on screen. One that isn't listed leaves it where it is.
-    fn go_along(&mut self) -> bool {
-        let here = self.displayed_item;
-        if self.browse.along.is_none() || here.is_none() || self.browse.along == here {
-            return false;
+    /// Whether there's something on screen that isn't among the rows: it's in another folder, or the filter hides it.
+    fn viewer_is_elsewhere(&self) -> bool {
+        let now = (self.browse.version, self.displayed_item);
+        if let Some((_, away)) = self.browse.away.get().filter(|(at, _)| *at == now) {
+            return away;
         }
-        self.browse.along = here;
-        let Some(listing) = self.browse_listing() else {
-            return false;
+        let row = |rows: &Rows| rows.row_of(self.on_screen_in(rows.listing()?)?);
+        let listed = self.browse_rows().and_then(row).is_some();
+        let away = self.displayed_item.is_some() && !listed;
+        self.browse.away.set(Some((now, away)));
+        away
+    }
+
+    /// Bring Browse to the photo on screen: its folder, and its row. Back leads to where somebody was.
+    pub fn browse_show_current(&mut self) {
+        let Some(id) = self.displayed_item.map(|i| self.item_id(i)) else {
+            return;
         };
-        let Some(entry) = self.on_screen_in(&listing) else {
-            return false;
-        };
-        let id = listing.id(entry);
-        self.browse.focus = Some(Spot { entry, id });
-        true
+        let place = self.place_of_viewer();
+        if place != self.browse.place {
+            self.browse.leave_a_trail();
+        }
+        self.go_in_browse(Stop {
+            place,
+            focus: Some(Spot { entry: 0, id }),
+            ..Default::default()
+        });
     }
 
     /// The focus goes so many rows on, or back, and stops at the ends. Without one it begins at the first row.

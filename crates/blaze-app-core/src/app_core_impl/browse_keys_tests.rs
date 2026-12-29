@@ -426,3 +426,83 @@ fn nothing_that_plays_is_ended_by_a_click() {
     press(&mut core, "Enter");
     assert_eq!(core.playlist.current(), Some(4));
 }
+
+/// The browser and the viewer stay together until somebody walks off by themselves (the owner asked, 2026-12-29). The
+/// selected row goes along with the photo, whatever moves it, if it was on that photo.
+#[test]
+fn the_selected_row_goes_along_with_the_viewer() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 2);
+    let now = |core: &AppCore| (core.playlist.current().unwrap(), focused(core).unwrap());
+    // The keys are the viewer's.
+    press(&mut core, "Space");
+    assert_eq!(now(&core), (3, "d.jpg".into()));
+    press(&mut core, "Shift+Space");
+    assert_eq!(now(&core), (4, "e.jpg".into()));
+    core.thumb_jump(0);
+    settle(&mut core);
+    assert_eq!(now(&core), (0, "a.jpg".into()));
+    // Somebody is at another row, with a film on, which a click doesn't end.
+    core.thumb_jump(1);
+    settle(&mut core);
+    plays(&mut core);
+    let version = core.browse_view().version;
+    core.browse_click(crate::browse::At { version, row: 5 });
+    core.video = None;
+    core.browse_take_keys(false);
+    press(&mut core, "Space");
+    assert_eq!(now(&core), (2, "e.jpg".into()));
+    // The photo comes to that row, and they're together again.
+    press(&mut core, "Space");
+    press(&mut core, "Space");
+    assert_eq!(now(&core), (4, "e.jpg".into()));
+    core.thumb_jump(3);
+    settle(&mut core);
+    assert_eq!(now(&core), (3, "d.jpg".into()));
+}
+
+/// A photo that the filter hides doesn't take the selection away with it. That waits, and goes on with the next one that's
+/// listed.
+#[test]
+fn the_selected_row_stays_while_the_photo_isnt_listed() {
+    let (_dir, root) = tree(&["trip/a 1.jpg", "trip/b.jpg", "trip/c 1.jpg", "trip/d 1.jpg"]);
+    let mut core = viewing(&root, "trip", 0);
+    filter(&mut core, "1");
+    let now = |core: &AppCore| (core.playlist.current().unwrap(), focused(core).unwrap());
+    press(&mut core, "Space");
+    assert_eq!(now(&core), (1, "a 1.jpg".into()));
+    press(&mut core, "Space");
+    assert_eq!(now(&core), (2, "c 1.jpg".into()));
+}
+
+/// The way back to the photo on screen, from another folder or past a filter.
+#[test]
+fn browse_finds_the_photo_on_screen_again() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 2);
+    let away = |core: &AppCore| core.browse_view().viewer_is_elsewhere;
+    assert!(!away(&core));
+    core.browse_to(root.join("trip/in"));
+    settle(&mut core);
+    assert!(away(&core));
+    core.browse_show_current();
+    settle(&mut core);
+    let there = |core: &AppCore| (core.browse_view().folder, focused(core), away(core));
+    assert_eq!(
+        there(&core),
+        (Some(root.join("trip")), Some("c.jpg".into()), false)
+    );
+    assert_eq!(core.playlist.current(), Some(2), "the viewer hasn't moved");
+    filter(&mut core, "e.jpg");
+    assert!(away(&core));
+    core.browse_show_current();
+    settle(&mut core);
+    assert_eq!(core.browse_view().filter, "");
+    assert_eq!(
+        there(&core),
+        (Some(root.join("trip")), Some("c.jpg".into()), false)
+    );
+    core.browse_back();
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(root.join("trip/in")));
+}

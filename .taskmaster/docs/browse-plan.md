@@ -110,6 +110,11 @@ Not measured: a real window, and the time to the photo on the display.
 
 **Suggested, not confirmed yet**
 
+- **Together until somebody walks off** (the owner asked on 2026-12-29 whether the browser should go along with the viewer). The mark at the photo
+  on screen always moves. The selected row goes along if it was on that photo, whatever moved the viewer, and otherwise stays. The folder
+  that's listed doesn't change while somebody goes through photos: after "View This Folder" the first photo from a folder below would take them out
+  of the one they're in. When the photo on screen isn't among the rows, "Show Current Photo" leads to it, and Back leads back.
+
 - For point 7: a double-click in the tree, dragging a folder from Browse onto the picture, and a "View This Folder" button. In the list a
   double-click goes into the folder, as in Finder and Explorer. A second click on the active folder does nothing, since that happens by
   accident too easily and would end a film.

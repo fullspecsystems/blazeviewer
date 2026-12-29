@@ -150,14 +150,28 @@ struct BrowsePane: View {
             .allowsHitTesting(false)
     }
 
+    /// The browser and the viewer can be in different places, and this is the way back.
     private func foot(_ state: BrowseState) -> some View {
-        Text(Self.count(state))
-            .font(.caption)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .frame(height: 22)
+        HStack(spacing: 8) {
+            Text(Self.count(state))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: state.away ? .leading : .center)
+            if state.away {
+                Button { browse.showCurrent() } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Show Current Photo", systemImage: "scope").fixedSize()
+                        Image(systemName: "scope").accessibilityLabel("Show Current Photo")
+                    }
+                }
+                .buttonStyle(.link)
+                .help("Go to the photo in the viewer")
+            }
+        }
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .frame(height: 24)
     }
 
     static func count(_ state: BrowseState) -> String {

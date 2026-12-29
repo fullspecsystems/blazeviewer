@@ -38,7 +38,6 @@ impl AppCore {
         // playing, and otherwise goes to the next photo, or from photo to photo while it's held.
         let on = matches!(action, Some(Action::Next | Action::SkipNext));
         if on && key == BlazeKey::Space {
-            self.browse_goes_along();
             return false;
         }
         let meaning = of_key(

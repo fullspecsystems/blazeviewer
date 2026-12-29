@@ -6861,6 +6861,8 @@ mod ffi {
         has_keys: bool,
         checked: usize,
         checked_hidden: usize,
+        // What's on screen isn't among the rows.
+        away: bool,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -7561,6 +7563,7 @@ mod ffi {
         fn browse_toggle(&mut self);
         fn browse_view(&self) -> BrowseViewFfi;
         fn browse_click(&mut self, version: u64, row: usize) -> bool;
+        fn browse_show_current(&mut self);
         fn browse_path(&self, row: usize) -> String;
         fn browse_tree_count(&self) -> usize;
         fn browse_tree_row(&self, row: usize) -> BrowseTreeRowFfi;
