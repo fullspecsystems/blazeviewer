@@ -1020,6 +1020,7 @@ impl SelectionItems {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))] // as with `build_menu`
 impl SelectionItems {
     /// Select Checked Files is there to be chosen while Browse has the keys (task #361).
     pub fn browse_has_keys(&self, keys: bool) {
