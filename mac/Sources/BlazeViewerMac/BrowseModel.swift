@@ -458,6 +458,19 @@ final class BrowseModel {
         namePicked()
     }
 
+    /// Move to Trash in a row's right-click menu, as in Finder: on one of several selected rows it's all of them, and
+    /// the core asks first and says how many, as after Command-Delete. On any other row it's that row alone, which
+    /// becomes the selection and goes without a question. The file is looked for by its path, as for Rename.
+    func trash(path: String, near row: Int) {
+        guard let at = at(path: path, near: row) else { return }
+        if !(self.row(at)?.selected == true && state.selected > 1) { pickRows(at.version, [at.row], keep: false) }
+        self.do { core.browse_trash_picked() }
+    }
+
+    /// How many files and folders the selection's Move to Trash would move, as the core's question counts them: a
+    /// folder and what's selected inside it are one.
+    var trashCount: Int { Int(core.browse_trash_count()) }
+
     /// The row a file or folder has by now, for a menu that was opened on it a while ago. `nil`: it isn't listed any more.
     func at(path: String, near row: Int) -> BrowseAt? {
         refresh()

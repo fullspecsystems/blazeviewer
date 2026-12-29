@@ -242,8 +242,7 @@ impl AppCore {
         if self.dialog_open || self.quitting() || !self.browse.rows_match() {
             return;
         }
-        let (mut files, mut folders) = self.picked_paths();
-        crate::folder_work::outermost(&mut files, &mut folders);
+        let (files, folders) = self.picked_to_trash();
         match files.len() + folders.len() {
             0 if self.browse_view().selected == 0 => self.show_toast("Nothing is selected"),
             0 => self.show_toast("Only files can be moved or deleted"),
@@ -262,6 +261,20 @@ impl AppCore {
                 });
             }
         }
+    }
+
+    /// How many files and folders that would be, for a menu that says so before anybody is asked. It's the number in
+    /// the question: what's in a selected folder isn't counted, since it goes along.
+    pub fn browse_trash_count(&self) -> usize {
+        let (files, folders) = self.picked_to_trash();
+        files.len() + folders.len()
+    }
+
+    /// The selected files and folders that go to the Trash themselves.
+    fn picked_to_trash(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let (mut files, mut folders) = self.picked_paths();
+        crate::folder_work::outermost(&mut files, &mut folders);
+        (files, folders)
     }
 
     /// The answer to that. Returns false when the question was another one.

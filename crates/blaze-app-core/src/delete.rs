@@ -32,6 +32,24 @@ use std::path::PathBuf;
 /// Why nothing in a photo library is deleted, moved or changed (task #256). US English.
 pub const IN_PHOTO_LIBRARY: &str = "Blaze doesn't change files in an Apple photo library";
 
+/// A host's own tests leave the real Trash alone. The Mac's Swift tests load this library as it ships, so `cfg!(test)`
+/// doesn't hold in it, and a test that went wrong put a made-up picture into the Trash of whoever ran it (2026-12-29).
+static LEAVE_THE_TRASH_ALONE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+const LEFT_ALONE: &str = "tests leave the real Trash alone";
+
+/// From now on nothing in this process goes to the Trash: every attempt fails and says why. There's no way back.
+pub fn leave_the_trash_alone() {
+    LEAVE_THE_TRASH_ALONE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn trash_is_left_alone() -> Result<(), String> {
+    match LEAVE_THE_TRASH_ALONE.load(std::sync::atomic::Ordering::Relaxed) {
+        true => Err(LEFT_ALONE.into()),
+        false => Ok(()),
+    }
+}
+
 /// The last check before a file is changed or leaves its folder, however it was asked for.
 pub(crate) fn not_in_a_photo_library(path: &Path) -> Result<(), String> {
     match in_a_photo_library(path) {
@@ -131,6 +149,7 @@ impl RestoreHandle {
 /// `Err` when the OS refused the trash operation (the caller then offers permanent delete).
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+    trash_is_left_alone()?;
     not_in_a_photo_library(path)?;
     // Windows says which item it made in the bin: that's the one to restore, with nothing to search for.
     #[cfg(windows)]
@@ -485,6 +504,7 @@ impl RestoreHandle {
 /// permanent delete with confirmation.
 #[cfg(target_os = "macos")]
 pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+    trash_is_left_alone()?;
     not_in_a_photo_library(path)?;
     let trashed = macos::trash_item(path)?;
     Ok(RecycleOutcome::Recycled(RestoreHandle {
