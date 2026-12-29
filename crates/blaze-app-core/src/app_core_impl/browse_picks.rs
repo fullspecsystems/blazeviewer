@@ -17,6 +17,11 @@ enum Opens {
 }
 
 impl AppCore {
+    /// Whether the rows are still the ones with this number.
+    pub fn browse_has(&self, version: u64) -> bool {
+        self.browse.version == version
+    }
+
     /// A click with Command or Shift on a row.
     pub fn browse_pick(&mut self, at: At, how: Pick) -> bool {
         self.browse_take_keys(true);

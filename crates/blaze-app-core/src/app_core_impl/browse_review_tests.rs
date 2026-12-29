@@ -855,3 +855,42 @@ fn a_folder_that_is_only_there_for_a_find_isnt_it() {
     settle(&mut core);
     assert_eq!(focused(&core).as_deref(), Some("y.jpg"));
 }
+
+/// The same however somebody gets into the archive, also in a folder that the tree doesn't list by itself.
+#[test]
+fn the_open_archive_is_an_archive_in_the_tree() {
+    let (_dir, root) = tree(&["home/.trip/a.jpg", "home/.trip/all.zip", "home/z.jpg"]);
+    let zip = root.join("home/.trip/all.zip");
+    let look = |core: &mut AppCore, how: &str| {
+        for _ in 0..50 {
+            settle(core);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let rows = tree_rows(core);
+        assert!(rows.contains(&"[all.zip]*".to_string()), "{how}: {rows:?}");
+        let zips = rows.iter().filter(|r| r.contains("all.zip")).count();
+        assert_eq!(zips, 1, "{how}: {rows:?}");
+    };
+    let mut core = test_core();
+    core.show_browse(true);
+    in_an_archive(&mut core, &zip);
+    look(&mut core, "first thing");
+    let mut core = viewing(&root, "home/.trip", 0);
+    let at = row_of(&core, "all.zip");
+    core.browse_click(at);
+    core.browse_open(at);
+    in_an_archive(&mut core, &zip);
+    look(&mut core, "a double-click");
+    core.browse_refresh();
+    look(&mut core, "looked again");
+    core.show_browse(false);
+    settle(&mut core);
+    core.show_browse(true);
+    look(&mut core, "closed and opened");
+    core.browse_up();
+    settle(&mut core);
+    core.browse_back();
+    look(&mut core, "up and back");
+    core.browse_tree_up();
+    look(&mut core, "from further up");
+}

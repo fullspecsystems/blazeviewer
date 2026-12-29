@@ -442,6 +442,30 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 3)
     }
 
+    /// The core knows what's selected, and this only carries it over.
+    func testSeveralRowsSelected() throws {
+        open("Iceland 2025")
+        let at = { BrowseAt(row: $0, version: self.browse.state.version) }
+        browse.click(at(1))
+        browse.pickThrough(at(3))
+        browse.toggle(at(0))
+        XCTAssertEqual(browse.selectedRows, IndexSet(0...3))
+        XCTAssertEqual(browse.state.selected, 4)
+        XCTAssertTrue(browse.row(2).selected)
+        XCTAssertEqual(browse.state.opens, "View 4 Items")
+        XCTAssertEqual(browse.picked.map(\.lastPathComponent), (0...3).map { browse.row($0).name })
+        let was = browse.state.selection
+        browse.beginBox()
+        browse.pickRows(browse.state.version, [2, 4], keep: false)
+        XCTAssertEqual(browse.selectedRows, [2, 4])
+        XCTAssertNotEqual(browse.state.selection, was)
+        browse.pickNone()
+        XCTAssertEqual(browse.selectedRows, [])
+        XCTAssertEqual(browse.picked, [])
+        XCTAssertEqual(browse.state.opens, "View Folder")
+        XCTAssertFalse(browse.has(BrowseAt(row: 0, version: browse.state.version + 1)))
+    }
+
     /// What an archive and a photo library are drawn with. The Mac knows a ZIP, and Blaze has a picture for what it doesn't.
     func testArchivesHaveIcons() throws {
         for name in ["Trip.zip", "Strange.blazetest"] { try Data([1]).write(to: root.appending(path: "Rome/\(name)")) }

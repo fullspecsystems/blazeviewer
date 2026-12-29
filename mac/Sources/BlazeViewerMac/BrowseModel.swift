@@ -24,6 +24,8 @@ struct BrowseRow: Equatable {
     var isOpen = false
     /// Others are packed in it, so it has an icon and no picture.
     var isArchive = false
+    /// The next command is about it. There can be several.
+    var selected = false
 }
 
 /// A type of file that can be filtered by, as the core tells them apart.
@@ -79,6 +81,12 @@ struct BrowseState: Equatable {
     var folder = ""
     /// What that's called: the folder, the archive, or the album.
     var title = ""
+    /// How many rows are selected, and another number with every change of which (`BrowseModel.selectedRows`).
+    var selected = 0
+    var selection: UInt64 = 0
+    /// What the button says that shows the selected folder or files, or the listed folder, and whether it can.
+    var opens = ""
+    var canView = false
     var reading = false
     var pending = false
     var trouble = ""
@@ -152,7 +160,8 @@ final class BrowseModel {
             visible: v.visible, version: v.version, tiles: v.tiles, tree: v.tree, above: v.above.toString(),
             filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid,
             size: CGFloat(v.size), rows: Int(v.rows), of: Int(v.of),
-            folder: v.folder.toString(), title: v.title.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
+            folder: v.folder.toString(), title: v.title.toString(),
+            selected: Int(v.selected), selection: v.selection, opens: v.opens.toString(), canView: v.can_view, reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
             notAllowed: v.not_allowed,
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
@@ -185,7 +194,7 @@ final class BrowseModel {
         return BrowseRow(
             name: r.name.toString(), isFolder: r.is_folder, folder: r.folder.toString(), checked: r.checked, here: r.here,
             size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil,
-            depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive)
+            depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive, selected: r.selected)
     }
 
     /// The file or folder on disk, or `nil` for one in an archive or a library, and for a row of rows that are gone. Nobody
@@ -280,7 +289,7 @@ final class BrowseModel {
     /// Show what's in a folder below its row, or hide it.
     func setOpen(_ at: BrowseAt, _ open: Bool) { self.do { _ = core.browse_set_open(at.version, UInt(at.row), open) } }
     /// Whether the core's rows are still the ones this was drawn from.
-    func has(_ at: BrowseAt) -> Bool { core.browse_view().version == at.version }
+    func has(_ at: BrowseAt) -> Bool { core.browse_has(at.version) }
     /// The row as it was drawn, or `nil` when the rows are others by now.
     func row(_ at: BrowseAt) -> BrowseRow? { has(at) ? row(at.row) : nil }
     /// Only these types, or everything for none.
@@ -320,6 +329,42 @@ final class BrowseModel {
     /// Return in the filter: what it has found, which is the row that's selected. Whoever types fast is done before that's
     /// there, and the core waits for it.
     func openFound() { self.do { core.browse_open_found() } }
+
+    // MARK: Several selected rows (task #361)
+
+    // None of these changes what the viewer shows. The core knows what's selected: the rows change under it.
+
+    /// Command-click: this one, too, or not any more.
+    func toggle(_ at: BrowseAt) { self.do { _ = core.browse_pick_toggle(at.version, UInt(at.row)) } }
+    /// Shift-click: from the last one that was clicked to this one.
+    func pickThrough(_ at: BrowseAt) { self.do { _ = core.browse_through(at.version, UInt(at.row)) } }
+    func pickNone() { self.do { core.browse_pick_none() } }
+    /// Somebody begins to draw a box. With `keep`, what's selected now stays selected with it.
+    func beginBox() { core.browse_begin_box() }
+    /// The rows in the box, whenever they're others.
+    func pickRows(_ version: UInt64, _ rows: IndexSet, keep: Bool) {
+        let runs = RustVec<UInt>()
+        for run in rows.rangeView {
+            runs.push(value: UInt(run.lowerBound))
+            runs.push(value: UInt(run.count))
+        }
+        self.do { _ = core.browse_pick_rows(version, runs, keep) }
+    }
+    var selectedRows: IndexSet {
+        let runs = core.browse_selected_rows().map { Int($0) }
+        var rows = IndexSet()
+        for i in stride(from: 0, to: runs.count - 1, by: 2) { rows.insert(integersIn: runs[i]..<runs[i] + runs[i + 1]) }
+        return rows
+    }
+    /// What's selected, in the order it's listed. Empty for what has no path, such as photos in an archive.
+    var picked: [URL] {
+        let paths = core.browse_picked().toString().split(separator: "\0")
+        return paths.map { URL(fileURLWithPath: String($0), isDirectory: false) }
+    }
+    /// The checked files that are listed here become the selected ones.
+    func pickChecked() { atWork { core.browse_pick_checked() } }
+    /// Show the selected folder or files in the viewer, or the folder that's listed.
+    func viewPicked() { self.do { _ = core.browse_view_picked() } }
 
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }

@@ -70,12 +70,18 @@ impl AppCore {
         self.place_browse_tree();
         let show_archives = false; // they're among the files
         if let Some(BrowseTree { tree, io, archive }) = &mut self.browse.tree {
+            let mut news = false;
             for (folder, inside) in io.rx.try_iter() {
                 io.pending.remove(&folder);
                 tree.set_sorted_children(&folder, inside);
+                news = true;
             }
-            // Again after its folder was read anew.
-            if let Some(archive) = archive {
+            // Again after its folder was read anew. That, or one above it, may be hidden.
+            if let Some(archive) = archive.as_ref().filter(|_| news) {
+                archive
+                    .parent()
+                    .into_iter()
+                    .for_each(|f| tree.put_folder(f));
                 tree.put_archive(archive, true);
             }
             super::tree::read_open_folders(tree, io, &self.tree_readers, self.now, show_archives);

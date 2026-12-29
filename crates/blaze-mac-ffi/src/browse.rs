@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::{Instant, UNIX_EPOCH};
 
 use blaze_app_core::browse::{At, Layout, Sort, SortBy};
+use blaze_app_core::browse_picks::Pick;
 use blaze_app_core::media::{Media, Types};
 
 use crate::{ffi, AppCoreHandle};
@@ -71,6 +72,10 @@ impl AppCoreHandle {
             trouble: view.trouble.unwrap_or_default(),
             not_allowed: view.not_allowed,
             title: view.title,
+            selected: view.selected,
+            selection: view.selection,
+            opens: view.opens,
+            can_view: view.can_view,
             can_go_back: view.can_go_back,
             can_go_forward: view.can_go_forward,
             can_go_up: view.can_go_up,
@@ -103,6 +108,7 @@ impl AppCoreHandle {
                 depth: u32::try_from(row.depth).unwrap_or(u32::MAX),
                 is_open: row.is_open,
                 is_archive: row.is_archive,
+                selected: row.selected,
                 size,
                 modified,
             },
@@ -114,6 +120,7 @@ impl AppCoreHandle {
                 here: false,
                 depth: 0,
                 is_open: false,
+                selected: false,
                 is_archive: false,
                 size: -1,
                 modified: 0.0,
@@ -343,6 +350,55 @@ impl AppCoreHandle {
         let row = usize::try_from(row).ok();
         self.core
             .browse_view_folder(row.map(|row| At { version, row }))
+    }
+
+    pub(crate) fn browse_has(&self, version: u64) -> bool {
+        self.core.browse_has(version)
+    }
+
+    pub(crate) fn browse_pick_toggle(&mut self, version: u64, row: usize) -> bool {
+        self.core.browse_pick(At { version, row }, Pick::Toggle)
+    }
+
+    /// As in Finder: what else was selected stays.
+    pub(crate) fn browse_through(&mut self, version: u64, row: usize) -> bool {
+        let through = Pick::Through { keep: true };
+        self.core.browse_pick(At { version, row }, through)
+    }
+
+    pub(crate) fn browse_pick_none(&mut self) {
+        self.core.browse_pick_none();
+    }
+
+    pub(crate) fn browse_begin_box(&mut self) {
+        self.core.browse_begin_box();
+    }
+
+    pub(crate) fn browse_pick_rows(&mut self, version: u64, runs: Vec<usize>, keep: bool) -> bool {
+        let runs = runs.chunks_exact(2);
+        let runs: Vec<_> = runs.map(|r| r[0]..r[0].saturating_add(r[1])).collect();
+        self.core.browse_pick_rows(version, &runs, keep)
+    }
+
+    pub(crate) fn browse_selected_rows(&self) -> Vec<usize> {
+        let runs = self.core.browse_selected_rows();
+        runs.iter().flat_map(|r| [r.start, r.len()]).collect()
+    }
+
+    pub(crate) fn browse_picked(&self) -> String {
+        let paths = self.core.browse_picked();
+        paths.iter().map(|p| format!("{}\0", p.display())).collect()
+    }
+
+    pub(crate) fn browse_pick_checked(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_pick_checked();
+    }
+
+    /// Show what's selected in the viewer, or the folder that's listed.
+    pub(crate) fn browse_view_picked(&mut self) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_view_picked()
     }
 
     pub(crate) fn browse_focus(&mut self, version: u64, row: usize) -> bool {

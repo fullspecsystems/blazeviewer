@@ -6861,6 +6861,12 @@ mod ffi {
         folder: String,
         // What that's called: the folder, the archive, or the album.
         title: String,
+        // How many rows are selected, and another number with every change of which.
+        selected: usize,
+        selection: u64,
+        // What the button for browse_view_picked says, and whether there's anything to view.
+        opens: String,
+        can_view: bool,
         // Nothing to show yet, or the rows are still the old ones.
         reading: bool,
         pending: bool,
@@ -6900,6 +6906,8 @@ mod ffi {
         name: String,
         is_folder: bool,
         folder: String,
+        // The next command is about it. There can be several.
+        selected: bool,
         checked: bool,
         here: bool,
         // How many open folders it's in, and whether it's one itself.
@@ -7625,6 +7633,19 @@ mod ffi {
         fn browse_refresh(&mut self);
         fn browse_open(&mut self, version: u64, row: usize) -> bool;
         fn browse_view_folder(&mut self, version: u64, row: i64) -> bool;
+        // Several selected rows (task #361). Runs of rows are pairs: the first one, and how many.
+        // Whether the rows are still these, without making a whole view for the answer.
+        fn browse_has(&self, version: u64) -> bool;
+        fn browse_pick_toggle(&mut self, version: u64, row: usize) -> bool;
+        fn browse_through(&mut self, version: u64, row: usize) -> bool;
+        fn browse_pick_none(&mut self);
+        fn browse_begin_box(&mut self);
+        fn browse_pick_rows(&mut self, version: u64, runs: Vec<usize>, keep: bool) -> bool;
+        fn browse_selected_rows(&self) -> Vec<usize>;
+        // The paths of what's selected, in order, each with a zero after it.
+        fn browse_picked(&self) -> String;
+        fn browse_pick_checked(&mut self);
+        fn browse_view_picked(&mut self) -> bool;
         fn browse_focus(&mut self, version: u64, row: usize) -> bool;
         fn browse_scrolled(&mut self, version: u64, row: usize);
         fn browse_check(&mut self, version: u64, row: usize, through: bool) -> bool;
