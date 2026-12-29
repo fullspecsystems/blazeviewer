@@ -1221,3 +1221,77 @@ fn a_disk_that_goes_away_in_the_middle_of_a_rename() {
         assert_eq!(f.all(), before, "{state}");
     }
 }
+
+/// Links. A link that's renamed is renamed itself, and what it points to stays. A link at the new name is in the way like any file,
+/// also one that points nowhere. And a new folder that's there already as a link to another folder is followed: the file ends up in
+/// that other folder, outside the one it's about, and Undo brings it back.
+#[cfg(unix)]
+#[test]
+fn links() {
+    use std::os::unix::fs::symlink;
+    let f = Folder::new();
+    let at = f.1.clone();
+    let outside = f.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("real.jpg"), "real").unwrap();
+    symlink(outside.join("real.jpg"), at.join("link.jpg")).unwrap();
+    symlink(at.join("nowhere"), at.join("taken.jpg")).unwrap();
+    symlink(&outside, at.join("Elsewhere")).unwrap();
+    std::fs::write(at.join("a.jpg"), "a.jpg").unwrap();
+    std::fs::write(at.join("b.jpg"), "b.jpg").unwrap();
+    let units = f.units(&[
+        (s("link"), s("moved"), ONE),
+        (s("a"), s("taken"), ONE),
+        (s("b"), s("Elsewhere/b"), ONE),
+    ]);
+    let mut asked = Vec::new();
+    let out = go(&mut Real, &units, |q| {
+        asked.push((q.name, q.why));
+        Answer::Skip
+    });
+    // The link has its new name and still points to the file, which is where it was.
+    assert!(std::fs::symlink_metadata(at.join("moved.jpg"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(at.join("moved.jpg")).unwrap(),
+        "real"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.join("real.jpg")).unwrap(),
+        "real"
+    );
+    // The link to nowhere keeps its name, and the file that wanted it keeps its own.
+    assert_eq!(
+        asked,
+        [(
+            s("a.jpg"),
+            s("Something with the new name is there already.")
+        )]
+    );
+    assert!(std::fs::symlink_metadata(at.join("taken.jpg"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(std::fs::read_to_string(at.join("a.jpg")).unwrap(), "a.jpg");
+    // Through the link, out of the folder it's about.
+    assert_eq!(
+        std::fs::read_to_string(outside.join("b.jpg")).unwrap(),
+        "b.jpg"
+    );
+    assert!(out.made.is_empty(), "the folder was there, as a link");
+    // And back.
+    go(&mut Real, &back(&out.renamed), never);
+    remove_empty(&out.made);
+    assert_eq!(std::fs::read_to_string(at.join("b.jpg")).unwrap(), "b.jpg");
+    assert!(std::fs::symlink_metadata(at.join("link.jpg"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert!(std::fs::symlink_metadata(at.join("Elsewhere"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert!(!outside.join("b.jpg").exists());
+}
