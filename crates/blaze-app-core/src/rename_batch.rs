@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use blaze_pattern::{order, Step};
 
-use crate::rename_list::List;
+use crate::rename_list::{List, Which};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Move {
@@ -34,7 +34,7 @@ pub struct Unit {
     pub takes: String,
     /// The one that a message is about comes first.
     pub files: Vec<Move>,
-    /// How many of them somebody has selected.
+    /// How many of them somebody has selected. None: it's what was left neither here nor there, and some of it may have its old name after all.
     pub counts: usize,
 }
 
@@ -177,7 +177,7 @@ pub(crate) fn new_tag() -> String {
 }
 
 /// A name in between, beside the old one.
-fn aside(from: &Path, tag: &str, n: usize) -> PathBuf {
+pub(crate) fn aside(from: &Path, tag: &str, n: usize) -> PathBuf {
     let ending = from
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()));
@@ -234,7 +234,15 @@ pub(crate) fn run_on(
             if block.len() == 1 && kept.contains(units[inside[0]].takes.as_str()) {
                 break Some((inside[0], STILL_THERE.to_string()));
             }
-            let Err((who, e, stuck)) = one_go(disk, units, block, &tag, &mut out.made) else {
+            // One rename needs no notes of its own: it's done, or it isn't.
+            let several = block.len() > 1 || units[inside[0]].files.len() > 1;
+            let mut note = |renames| {
+                if let Some(list) = list.as_mut().filter(|_| several) {
+                    list.within(n, renames);
+                }
+            };
+            let went = one_go(disk, units, block, &tag, &mut out.made, &mut note);
+            let Err((who, e, stuck)) = went else {
                 for &i in &inside {
                     done += units[i].counts;
                     out.renamed.push(units[i].clone());
@@ -315,33 +323,65 @@ pub(crate) fn run_on(
 /// Which unit it was, why, and what's now neither here nor there because it couldn't be put back.
 type Failed = (usize, io::Error, Vec<Move>);
 
-/// All of a block, or nothing of it.
+/// All of a block, or nothing of it. `note` hears how many of its renames are done.
 fn one_go(
     disk: &mut dyn Disk,
     units: &[Unit],
     block: &[Step],
     tag: &str,
     made: &mut Vec<PathBuf>,
+    note: &mut dyn FnMut(usize),
 ) -> Result<(), Failed> {
     let mut done: Vec<Move> = Vec::new();
     for step in block {
         for one in moves(units, step, tag) {
             let folder = one.to.parent().unwrap_or(Path::new(""));
-            let result = make_folder(folder, made).and_then(|()| disk.rename(&one.from, &one.to));
-            let Err(e) = result else {
+            // The disk had gone when these were renamed, and couldn't say whether they were.
+            let is_there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+            let odd = units[unit_of(step)].counts == 0;
+            if odd && !is_there(&one.from) && is_there(&one.to) {
+                continue;
+            }
+            let result = match make_folder(folder, made) {
+                Ok(()) => rename_and_look(disk, &one),
+                Err(e) => Err((e, false)),
+            };
+            let Err((e, unsure)) = result else {
                 done.push(one);
+                note(done.len());
                 continue;
             };
-            let mut stuck = Vec::new();
-            for one in done.iter().rev() {
-                if disk.rename(&one.to, &one.from).is_err() {
+            let mut stuck: Vec<Move> = unsure.then(|| one.clone()).into_iter().collect();
+            for (n, one) in done.iter().enumerate().rev() {
+                if rename_and_look(disk, &one.back()).is_err() {
                     stuck.push(one.clone());
+                } else if stuck.is_empty() {
+                    note(n);
                 }
             }
             return Err((unit_of(step), e, stuck));
         }
     }
     Ok(())
+}
+
+/// A disk that goes away can say that it couldn't, and it did (a memory card that was pulled out, Fabio, 2026-12-29). So look. `true`: nobody can
+/// say which of the two names it has.
+fn rename_and_look(disk: &mut dyn Disk, one: &Move) -> Result<(), (io::Error, bool)> {
+    let was = Which::of(&one.from);
+    let Err(e) = disk.rename(&one.from, &one.to) else {
+        return Ok(());
+    };
+    let Some(was) = was.filter(|_| std::fs::symlink_metadata(&one.from).is_err()) else {
+        return Err((e, false));
+    };
+    if Which::of(&one.to).is_some_and(|now| now.is(&was)) {
+        return Ok(());
+    }
+    // Somebody has deleted it at this very moment, and its folder is there.
+    let folder = one.from.parent().unwrap_or(Path::new(""));
+    let gone = e.kind() == io::ErrorKind::NotFound && std::fs::metadata(folder).is_ok();
+    Err((e, !gone))
 }
 
 fn make_folder(folder: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {

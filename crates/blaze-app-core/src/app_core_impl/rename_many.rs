@@ -22,7 +22,10 @@ pub struct RenameMany {
     seen: u64,
     work: Option<Work>,
     /// What an earlier Blaze didn't come to the end of.
-    left: Vec<Left>,
+    left: Option<Left>,
+    /// There are older ones. They're looked at again after this one, which may be about the same files.
+    older: Option<PathBuf>,
+    lists: PathBuf,
     looking: Option<Receiver<Vec<Left>>>,
     looked: bool,
     /// Somebody is to be asked about `left` as soon as no other dialog is up.
@@ -230,8 +233,10 @@ impl AppCore {
             contract::DialogKind::RenameMany => self.rename_cancel(),
             contract::DialogKind::RenameQuestion => self.rename_answer(Answer::Stop),
             // Nobody has decided anything, so the list stays, and the next start asks again.
-            contract::DialogKind::RenameInterrupted if !self.rename_many.left.is_empty() => {
-                self.rename_many.left.remove(0);
+            contract::DialogKind::RenameInterrupted => {
+                // The lists stay, so the next start asks again.
+                self.rename_many.left = None;
+                self.rename_many.older = None;
             }
             _ => {}
         }
@@ -289,7 +294,7 @@ impl AppCore {
         }
         let job = Job {
             units: units.clone(),
-            then_remove: if undoes { made.clone() } else { Vec::new() },
+            undoes: undoes.then(|| made.clone()),
             // Tests keep their settings to themselves, and this as well.
             lists: self.persist_prefs.then(crate::config::config_dir).flatten(),
             left,
@@ -344,6 +349,12 @@ impl AppCore {
     /// With every tick.
     pub(super) fn poll_renaming(&mut self) {
         self.look_for_an_interrupted_one();
+        let many = &mut self.rename_many;
+        if many.work.is_none() && many.left.is_none() {
+            if let Some(folder) = many.older.take() {
+                self.look_for_lists_in(folder);
+            }
+        }
         if self.rename_many.to_ask && !self.dialog_open {
             self.ask_about_an_interrupted_one();
         }
@@ -487,11 +498,17 @@ impl AppCore {
         match found {
             Some(Ok(left)) => {
                 self.rename_many.looking = None;
-                // If nobody has a new name, there's nothing to put right.
-                let (some, none): (Vec<_>, Vec<_>) =
-                    left.into_iter().partition(|l| !l.renamed.is_empty());
-                none.into_iter().for_each(Left::end);
-                self.rename_many.left = some;
+                let mut left = left.into_iter();
+                let first = left.by_ref().find_map(|l| match l.is_half_done() {
+                    true => Some(l),
+                    false => {
+                        l.end();
+                        None
+                    }
+                });
+                let older = left.next().map(|_| self.rename_many.lists.clone());
+                self.rename_many.older = older;
+                self.rename_many.left = first;
                 self.ask_about_an_interrupted_one();
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
@@ -502,6 +519,7 @@ impl AppCore {
     }
 
     pub(super) fn look_for_lists_in(&mut self, folder: PathBuf) {
+        self.rename_many.lists = folder.clone();
         let (tell, hear) = std::sync::mpsc::channel();
         let work = move || _ = tell.send(Left::find(&folder));
         if std::thread::Builder::new()
@@ -515,11 +533,11 @@ impl AppCore {
 
     fn ask_about_an_interrupted_one(&mut self) {
         // Not on top of another question. It's asked as soon as that is gone.
-        self.rename_many.to_ask = self.dialog_open && !self.rename_many.left.is_empty();
+        self.rename_many.to_ask = self.dialog_open && self.rename_many.left.is_some();
         if self.dialog_open {
             return;
         }
-        if let Some(left) = self.rename_many.left.first() {
+        if let Some(left) = &self.rename_many.left {
             let count = |units: &[Unit]| units.iter().map(|u| u.counts).sum::<usize>();
             let done = count(&left.renamed);
             let (title, text) = words::interrupted(done, done + count(&left.waiting));
@@ -531,7 +549,7 @@ impl AppCore {
 
     /// The answer to [`ShowRenameInterrupted`](contract::CoreEffect::ShowRenameInterrupted).
     pub fn rename_after_crash(&mut self, choice: AfterCrash) {
-        if self.rename_many.left.is_empty() {
+        if self.rename_many.left.is_none() {
             return;
         }
         self.close_rename_dialog();
@@ -539,7 +557,9 @@ impl AppCore {
             self.show_toast("Still working on the last command");
             return self.ask_about_an_interrupted_one();
         }
-        let left = self.rename_many.left.remove(0);
+        let Some(left) = self.rename_many.left.take() else {
+            return;
+        };
         match choice {
             AfterCrash::Leave => left.end(),
             AfterCrash::PutBack => {

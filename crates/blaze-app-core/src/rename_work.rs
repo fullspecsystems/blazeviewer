@@ -12,8 +12,8 @@ use crate::rename_list::{Left, List};
 /// What's to be done.
 pub struct Job {
     pub units: Vec<Unit>,
-    /// These go afterwards if they're empty: it's an Undo, and they were made for what is undone.
-    pub then_remove: Vec<PathBuf>,
+    /// It's an Undo. These folders were made for what is undone, and go afterwards if they're empty.
+    pub undoes: Option<Vec<PathBuf>>,
     /// Where the list is kept while it's at work. `None` in tests, which leave no files with whoever runs them.
     pub lists: Option<PathBuf>,
     /// It goes on from an earlier Blaze, whose list ends with it.
@@ -105,9 +105,13 @@ fn begin(
 ) -> Result<Outcome, String> {
     let mut list = match &job.lists {
         None => None,
-        Some(folder) => Some(List::begin(folder, &job.units).map_err(|e| {
-            format!("Nothing was renamed, because Blaze can't write down the old names first: {e}")
-        })?),
+        Some(folder) => Some(
+            List::begin(folder, &job.units, job.undoes.as_deref()).map_err(|e| {
+                format!(
+                    "Nothing was renamed, because Blaze can't write down the old names first: {e}"
+                )
+            })?,
+        ),
     };
     let mut talk = Talk {
         stop,
@@ -118,7 +122,7 @@ fn begin(
         },
     };
     let out = run(&job.units, &mut talk, list.as_mut());
-    remove_empty(&job.then_remove);
+    remove_empty(job.undoes.as_deref().unwrap_or_default());
     // One that's neither here nor there is the only reason to keep it: a drive that was pulled out comes back.
     if !out.renamed.iter().any(|u| u.counts == 0) {
         list.into_iter().for_each(List::end);
