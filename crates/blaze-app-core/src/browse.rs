@@ -251,6 +251,8 @@ pub struct Browse {
     /// The focus is on the photo on screen, this one, and goes along when there's another.
     pub(crate) along: Option<usize>,
     pub(crate) top: Option<Spot>,
+    /// The item that the host last marked as the one on screen.
+    pub(crate) on_screen: Option<usize>,
     /// The last check that was clicked, for Shift.
     pub(crate) check_from: Option<Spot>,
     /// How many files are checked, and what that was counted for.

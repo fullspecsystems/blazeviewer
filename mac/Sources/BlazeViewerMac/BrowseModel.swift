@@ -59,6 +59,8 @@ struct BrowseState: Equatable {
     var canGoUp = false
     var focus: Int?
     var top: Int?
+    /// The item in the viewer. Its row says so by itself, and this is how a list hears that it's another one.
+    var onScreen: Int64 = -1
     var hasKeys = false
     var checked = 0
 }
@@ -66,7 +68,7 @@ struct BrowseState: Equatable {
 @MainActor @Observable
 final class BrowseModel {
     /// Whether this build shows Browse at all. The trial copy says so in its Info.plist, and a test in its environment.
-    static let isOn = ProcessInfo.processInfo.environment["BLAZE_BROWSE"] == "1"
+    nonisolated static let isOn = ProcessInfo.processInfo.environment["BLAZE_BROWSE"] == "1"
         || Bundle.main.object(forInfoDictionaryKey: "BlazeBrowse") as? Bool == true
 
     private(set) var state = BrowseState()
@@ -104,7 +106,7 @@ final class BrowseModel {
             filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid, rows: Int(v.rows), of: Int(v.of),
             folder: v.folder.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
-            focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), hasKeys: v.has_keys,
+            focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked))
         if !new.visible { pictures.removeAll() }
         menuItem?.state = new.visible ? .on : .off

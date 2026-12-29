@@ -135,6 +135,7 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
   in the accent colour while Browse has the keys, else in grey. Only the filter is a real text field. ⌘F goes there, ↓, Tab and Return lead into the
   list, and Esc clears it first and leaves it second.
 - **The tree is the core's** (`app_core_impl/browse_tree.rs`), a second one of the kind in the Folders panel, with Browse's folder as the current one.
+- **With nothing open**, Browse starts in the folder where the Open dialog would, and goes along with what's opened next.
 - `BrowseTests` runs all of it against a real folder without a window on screen. `BLAZE_BROWSE_SHOTS=<folder>` makes it write pictures of the
   pane, light and dark.
 

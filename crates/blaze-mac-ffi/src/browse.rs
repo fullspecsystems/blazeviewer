@@ -55,6 +55,7 @@ impl AppCoreHandle {
             can_go_up: view.can_go_up,
             focus: row(view.focus),
             top: row(view.top),
+            on_screen: row(self.core.displayed_item),
             has_keys: view.has_keys,
             checked: view.checked,
             checked_hidden: view.checked_hidden,

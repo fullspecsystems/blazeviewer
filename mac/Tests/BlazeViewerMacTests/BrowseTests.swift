@@ -23,7 +23,7 @@ final class BrowseTests: XCTestCase {
             try picture(i).write(to: root.appending(path: "Iceland/\(name).jpg"))
         }
         core = AppCoreHandle(800, 600, 2)
-        browse = BrowseModel(core: core, on: true) { [weak self] in self?.core.tick() }
+        browse = BrowseModel(core: core, on: true) { [weak self] in self?.work() }
     }
 
     override func tearDown() async throws {
@@ -46,11 +46,17 @@ final class BrowseTests: XCTestCase {
         return try XCTUnwrap(rep.representation(using: .jpeg, properties: [:]))
     }
 
+    /// As the app does with every frame. Taking the effects also begins what the core wants done, such as reading a folder.
+    private func work() {
+        core.tick()
+        while core.next_effect() != nil {}
+    }
+
     /// Let the core work until `done`.
     private func wait(_ what: String, _ done: () -> Bool) {
         let end = Date().addingTimeInterval(10)
         while Date() < end {
-            core.tick()
+            work()
             browse.refresh()
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
             if !browse.state.pending, !browse.state.reading, done() { return }
@@ -117,6 +123,21 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, true, false])
         let dragged = list.tableView(table, pasteboardWriterForRow: 0) as? NSURL
         XCTAssertEqual(dragged?.path, root.appending(path: "Iceland/Day 2").path)
+    }
+
+    /// The mark is at the photo on screen, and goes along without the rows being made anew.
+    func testTheMarkFollowsThePhoto() throws {
+        open("Iceland")
+        func marked() -> [String] { (0..<browse.state.rows).map { browse.row($0) }.filter(\.here).map(\.name) }
+        XCTAssertEqual(marked(), [])
+        browse.click(1)
+        wait("on screen") { marked() == ["Black beach.jpg"] }
+        let before = browse.state
+        browse.click(4)
+        wait("another one") { marked() == ["Northern lights.jpg"] }
+        XCTAssertEqual(browse.state.version, before.version)
+        XCTAssertNotEqual(browse.state.onScreen, before.onScreen)
+        XCTAssertNotEqual(browse.state, before)
     }
 
     /// The pictures: as many side by side as fit, and the arrows go by those lines.

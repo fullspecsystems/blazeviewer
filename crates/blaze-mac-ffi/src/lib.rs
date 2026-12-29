@@ -6946,6 +6946,8 @@ mod ffi {
         // -1: none.
         focus: i64,
         top: i64,
+        // The item in the viewer, so that the mark goes along with it.
+        on_screen: i64,
         has_keys: bool,
         checked: usize,
         checked_hidden: usize,

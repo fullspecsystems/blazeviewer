@@ -32,6 +32,16 @@ impl AppCore {
             if let Some(listing) = self.browse_listing() {
                 self.browse.wake(&listing);
             }
+            // With nothing open there'd be nothing to list, and that's when somebody wants to look around most.
+            let empty = self.source.is_empty() && !self.scanning;
+            if empty && self.browse.place == Place::Deck {
+                let place = Place::Folder(self.where_opening_starts());
+                self.go_in_browse(Stop {
+                    place,
+                    ..Default::default()
+                });
+                self.browse.strayed = false; // nobody has chosen it, so it goes along with what's opened next
+            }
             // Files may have come and gone meanwhile.
             self.browse.stale = true;
             self.follow_in_browse();
@@ -455,7 +465,12 @@ impl AppCore {
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
         new |= self.browse.poll();
-        new |= self.go_along();
+        // The row on screen is marked. Somebody who holds a key passes by many of them, and hears of the last one.
+        if self.held_nav().is_none() {
+            let on_screen = self.displayed_item;
+            new |= std::mem::replace(&mut self.browse.on_screen, on_screen) != on_screen;
+            new |= self.go_along();
+        }
         new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
         if new {

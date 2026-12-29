@@ -378,7 +378,17 @@ impl AppCore {
     /// the drain and re-enters via [`App::finish_picker`]. Modal — it blocks the event loop
     /// while open, which is fine: the app isn't blazing through photos with a dialog up.
     pub fn open_picker(&mut self, folder: bool) {
-        let mut start_dir = picker_start_dir(
+        let start_dir = self.where_opening_starts();
+        self.effects.push(if folder {
+            contract::CoreEffect::OpenFolderPanel { start_dir }
+        } else {
+            contract::CoreEffect::OpenFilePanel { start_dir }
+        });
+    }
+
+    /// The folder to look for something to open in. Browse starts there as well when nothing is open.
+    pub(super) fn where_opening_starts(&self) -> PathBuf {
+        let start_dir = picker_start_dir(
             self.settings.picker_dir.as_deref(),
             self.disk_container(),
             self.scan_root.as_deref(),
@@ -390,13 +400,9 @@ impl AppCore {
         // unmounted), use the safe default rather than letting the OS dialog surface its
         // own remembered last folder.
         if start_dir.as_os_str().is_empty() || !self.is_there(&start_dir) {
-            start_dir = default_picker_dir(|dir| self.is_there(dir));
+            return default_picker_dir(|dir| self.is_there(dir));
         }
-        self.effects.push(if folder {
-            contract::CoreEffect::OpenFolderPanel { start_dir }
-        } else {
-            contract::CoreEffect::OpenFilePanel { start_dir }
-        });
+        start_dir
     }
 
     /// Whether a folder can be opened. Somebody who wants to get away from a drive that has stopped answering waits for

@@ -774,3 +774,65 @@ fn an_order_that_takes_long_leaves_the_rows_alone() {
     settle(&mut core);
     assert_eq!(rows(&core).len(), before.len());
 }
+
+/// With nothing open, Browse starts where the Open dialog does, and goes along with what's opened then.
+#[test]
+fn with_nothing_open_theres_somewhere_to_start() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = test_core();
+    core.persist_prefs = false;
+    core.settings.picker_dir = Some(root.join("trip"));
+    core.show_browse(true);
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(root.join("trip")));
+    assert!(rows(&core).contains(&"a.jpg".to_string()));
+    assert!(!core.browse_view().can_go_back, "nobody has been anywhere");
+    let folder = root.join("trip/day 2");
+    let found = crate::scan::resolve_scan(
+        &blaze_core::open::Source::Scan {
+            roots: vec![folder.clone()],
+            recursive: false,
+        },
+        &blaze_core::open::Cursor::First,
+        core.settings.shown(),
+        None,
+    );
+    core.rebuild_playlist(found.source, folder.clone(), Some(folder.clone()), false, 0);
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(folder));
+}
+
+/// The row on screen has a mark, and the host hears of it when another one has it. While somebody holds a key, only once
+/// they let go.
+#[test]
+fn the_mark_goes_along_with_the_viewer() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/c.jpg", "trip/d.jpg"]);
+    let mut core = viewing(&root, "trip", 0);
+    let here = |core: &AppCore| {
+        let all = (0..core.browse_view().rows).map(|r| core.browse_row(r).unwrap());
+        all.filter(|r| r.here).map(|r| r.name).collect::<Vec<_>>()
+    };
+    let told = |core: &mut AppCore| {
+        let news = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        let told = core.effects.iter().any(news);
+        core.effects.clear();
+        told
+    };
+    core.tick_browse(core.now);
+    told(&mut core);
+    core.tick_browse(core.now);
+    assert!(!told(&mut core), "nothing is new");
+    core.displayed_item = Some(2);
+    core.tick_browse(core.now);
+    assert!(told(&mut core));
+    assert_eq!(here(&core), ["c.jpg"]);
+    core.held.insert(BlazeKey::Space, Action::Next);
+    core.hold_start = Some(core.now);
+    assert!(core.held_nav().is_some());
+    core.displayed_item = Some(3);
+    core.tick_browse(core.now);
+    assert!(!told(&mut core), "on the way by");
+    core.held.clear();
+    core.tick_browse(core.now);
+    assert!(told(&mut core));
+}
