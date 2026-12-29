@@ -928,6 +928,14 @@ fn a_disk_that_something_happens_to() {
                     }
                 },
                 ask: &mut |q| {
+                    if whys.len() < 2 && !whys.contains_key(&q.why) {
+                        eprintln!(
+                            "ASKED {} {:?}; its folder is there: {}",
+                            q.name,
+                            q.why,
+                            files.exists()
+                        );
+                    }
                     *whys.entry(q.why).or_default() += 1;
                     Answer::Skip
                 },
