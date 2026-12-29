@@ -213,7 +213,14 @@ pub fn pane(
                     )),
                     |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                        foot(ui, &p, &view, events);
+                        let viewing = core.browse_viewing().filter(|v| v.here);
+                        foot(
+                            ui,
+                            &p,
+                            &view,
+                            viewing.as_ref().map(|v| v.says.as_str()),
+                            events,
+                        );
                     },
                 );
             });
@@ -477,11 +484,34 @@ fn sidebar(
     }
     let pins = core.browse_pins().to_vec();
     let here = view.folder.clone();
+    let viewing = core.browse_viewing();
     egui::ScrollArea::vertical()
         .id_salt("browse_side")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            // The files viewed together (task #360), at the very top: a click lists them, the x goes back.
+            if let Some(v) = &viewing {
+                section(ui, p, "Viewing");
+                let resp = side_row(ui, p, Icon::Images, &v.name, 0.0, v.here, None);
+                let x = Rect::from_center_size(
+                    egui::pos2(resp.row.rect.right() - 14.0, resp.row.rect.center().y),
+                    egui::Vec2::splat(16.0),
+                );
+                let close = ui.interact(x, ui.id().with("browse_close_viewing"), Sense::click());
+                let tip = v
+                    .from
+                    .as_ref()
+                    .map_or_else(|| "Close".to_string(), |f| format!("Back to {f}"));
+                if resp.row.hovered() || close.hovered() {
+                    icon::paint_tinted(ui, x.shrink(3.0), Icon::Xmark, p.text_secondary);
+                }
+                if close.on_hover_text(tip).clicked() {
+                    events.push(Event::CloseViewing);
+                } else if resp.row.clicked() {
+                    events.push(Event::AllOpen);
+                }
+            }
             if !pins.is_empty() {
                 section(ui, p, "Pinned");
                 for pin in &pins {
@@ -787,6 +817,7 @@ fn foot(
     ui: &mut egui::Ui,
     p: &Palette,
     view: &blaze_app_core::browse::View,
+    says: Option<&str>,
     events: &mut Vec<Event>,
 ) {
     use blaze_app_core::browse::Layout;
@@ -889,7 +920,7 @@ fn foot(
     ui.painter().with_clip_rect(count).text(
         egui::pos2(count.left(), r.center().y),
         Align2::LEFT_CENTER,
-        browse_pane::foot_text(view),
+        browse_pane::foot_text(view, says),
         FontId::proportional(TEXT),
         p.text_secondary,
     );

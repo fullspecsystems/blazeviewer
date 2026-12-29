@@ -24,7 +24,7 @@ use windows::Win32::UI::Shell::{
 const CF_HDROP: u16 = 15;
 
 /// `DROPFILES` and the paths after it, each ended by a nul and the list by another.
-fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
+pub(crate) fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
     let header = DROPFILES {
         pFiles: std::mem::size_of::<DROPFILES>() as u32,
         pt: POINT::default(),

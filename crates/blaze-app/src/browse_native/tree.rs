@@ -33,6 +33,8 @@ pub(super) enum Node {
     Pin(PathBuf),
     /// "Favorites" or "Drives", over those.
     Heading,
+    /// "Viewing": the files viewed together (task #360), at the very top.
+    Viewing,
     /// One of the user's own folders, or a drive: it can be gone to, but not dragged out.
     Place(PathBuf),
     /// The folder above the tree, to begin it there.
@@ -47,7 +49,7 @@ impl Node {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Node::Pin(path) | Node::Folder { path, .. } | Node::Place(path) => Some(path),
-            Node::Pinned | Node::Heading | Node::Up => None,
+            Node::Pinned | Node::Heading | Node::Up | Node::Viewing => None,
         }
     }
 
@@ -67,6 +69,8 @@ pub(super) struct Tree {
     version: Option<u64>,
     pins: Vec<PathBuf>,
     folder: Option<PathBuf>,
+    /// What "Viewing" said when the tree was last drawn, and whether Browse was in it.
+    viewing: Option<(String, bool)>,
 }
 
 impl Tree {
@@ -74,6 +78,7 @@ impl Tree {
         Tree {
             hwnd,
             items: Vec::new(),
+            viewing: None,
             version: None,
             pins: Vec::new(),
             folder: None,
@@ -84,9 +89,15 @@ impl Tree {
     pub fn sync(&mut self, core: &AppCore, folder: &Option<PathBuf>) {
         let version = core.browse_tree_version();
         let pins = core.browse_pins();
-        if self.version == Some(version) && self.pins == pins && &self.folder == folder {
+        let viewing = core.browse_viewing().map(|v| (v.name, v.here));
+        if self.version == Some(version)
+            && self.pins == pins
+            && &self.folder == folder
+            && self.viewing == viewing
+        {
             return;
         }
+        self.viewing = viewing.clone();
         let moved = &self.folder != folder;
         self.version = Some(version);
         self.pins = pins.to_vec();
@@ -134,6 +145,19 @@ impl Tree {
             item
         };
         let mut expand = Vec::new();
+        // The files viewed together, at the very top, as on the Mac: a click lists them, a right-click goes back.
+        let mut viewing_row = None;
+        let mut viewing_top = None;
+        if let Some((name, here)) = &viewing {
+            let header = add(TVI_ROOT, "Viewing", folder_icon, true, Node::Heading);
+            let icon = shell_kind("jpg", false).0;
+            let row = add(header, name, icon, false, Node::Viewing);
+            if *here {
+                viewing_row = Some(row);
+                viewing_top = Some(header);
+            }
+            expand.push(header);
+        }
         if !pins.is_empty() {
             let header = add(TVI_ROOT, "Pinned", folder_icon, true, Node::Pinned);
             for pin in pins {
@@ -193,7 +217,12 @@ impl Tree {
         for item in expand {
             send(h, TVM_EXPAND, TVE_EXPAND, item);
         }
-        send(h, TVM_SELECTITEM, TVGN_CARET, here.unwrap_or(0));
+        send(
+            h,
+            TVM_SELECTITEM,
+            TVGN_CARET,
+            viewing_row.or(here).unwrap_or(0),
+        );
         let same = |a: &Node, b: &Node| {
             std::mem::discriminant(a) == std::mem::discriminant(b) && a.path() == b.path()
         };
@@ -203,8 +232,15 @@ impl Tree {
         if let (Some(item), false) = (same_top, moved) {
             send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, item);
         }
-        if let (Some(item), true) = (here, moved || same_top.is_none()) {
+        if let (Some(item), true) = (
+            viewing_row.or(here),
+            moved || same_top.is_none() || viewing_row.is_some(),
+        ) {
             send(h, TVM_ENSUREVISIBLE, 0, item);
+        }
+        // In "Viewing", the tree begins with it, its heading in sight.
+        if let Some(top) = viewing_top {
+            send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, top);
         }
         send(h, WM_SETREDRAW, 1, 0);
         self.items = items;
@@ -300,6 +336,7 @@ pub(super) unsafe extern "system" fn tree_proc(
                 Some((node, false)) => {
                     let click = match &node {
                         Node::Pinned | Node::Heading => None,
+                        Node::Viewing => Some(Event::AllOpen),
                         Node::Place(path) => Some(Event::TreeClick {
                             path: Some(path.clone()),
                             here: false,
@@ -358,6 +395,10 @@ pub(super) unsafe extern "system" fn tree_proc(
         WM_CAPTURECHANGED => SHARED.with(|s| s.borrow_mut().press = None),
         WM_RBUTTONDOWN => {
             super::give_back_keyboard();
+            if let Some((Node::Viewing, _)) = hit(h, x, y) {
+                super::viewing_menu(h, x, y);
+                return LRESULT(0);
+            }
             if let Some((node, false)) = hit(h, x, y) {
                 if let Some(path) = node.path() {
                     let pinned = SHARED.with(|s| s.borrow().pins.iter().any(|p| p == path));
