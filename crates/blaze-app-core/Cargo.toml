@@ -19,6 +19,8 @@ toml = { version = "0.8", default-features = false, features = ["parse", "displa
 toml_edit = "0.20"
 # Which settings.toml keys the Settings model ignores, so a save keeps them (task #231).
 serde_ignored = "0.1"
+# "é" as one letter or as two, for finding a file by its name (task #260). lopdf brings it along already.
+unicode-normalization = "0.1"
 # Typed (de)serialization for the persisted Settings model (NS0 5.5 / Phase 0.5).
 serde = { version = "1", features = ["derive"] }
 # fp16 → sRGB8 conversion for the clipboard copy prep (`engine::to_clipboard_rgba8`),

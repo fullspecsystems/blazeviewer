@@ -1879,11 +1879,36 @@
       {
         "id": 260,
         "title": "Overview: thumbnails across the whole window",
-        "description": "The owner's idea, 2026-12-23, probably for later: a full-window grid or list, somewhat like Finder or Explorer, for an overview of all files without leaving Blaze. Also the natural place for search results (#205), Sort By (#243) and marks (#259). To think through: there's no thumbnail database on disk (privacy), so a large folder on a slow drive fills in as you scroll, every time. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md. Grid, Mosaic and List are in the mockups. || 2026-12-23: the owner wants the review sheet of the mockups to be this view, not a sheet of its own. || The owner, 2026-12-23: Photos shows an album's own picture as its symbol. Too small to help in the Albums panel, but here albums could have their covers.",
-        "status": "pending",
-        "priority": "low",
+        "description": "The owner's idea, 2026-12-23, probably for later: a full-window grid or list, somewhat like Finder or Explorer, for an overview of all files without leaving Blaze. Also the natural place for search results (#205), Sort By (#243) and marks (#259). To think through: there's no thumbnail database on disk (privacy), so a large folder on a slow drive fills in as you scroll, every time. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md. Grid, Mosaic and List are in the mockups. || 2026-12-23: the owner wants the review sheet of the mockups to be this view, not a sheet of its own. || The owner, 2026-12-23: Photos shows an album's own picture as its symbol. Too small to help in the Albums panel, but here albums could have their covers. || 2026-12-28: the first Mac trial showed that filtering a folder by name, as a grid or a list beside the viewer, is what helps most. The owner wants that first, before separate panels (#351) and movable tabs (#352). The core is built (see the plan's Handoff): rows, filter, order, focus and checks, without any interface yet.",
+        "status": "in-progress",
+        "priority": "high",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "A filtered view of the open folder in the shared core",
+            "description": "Names the deck has already, on a thread of its own. What's on screen, the focus, the rows and the checks are four separate things. `browse.rs`, `app_core_impl/browse.rs`.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Thumbnails for the rows",
+            "description": "ThumbDemand knows one list in rising order. Browse needs its rows in any order, beside the strip, within the one budget.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Show it on the Mac, opt-in",
+            "description": "A split pane with the field, a list and a grid. The strip and the Folders tab stay. After the owner has seen the interface of the core.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "The same on Windows and Linux",
+            "description": "With blaze-ui, after the Mac trial.",
+            "status": "pending"
+          }
+        ]
       },
       {
         "id": 262,
@@ -2329,6 +2354,55 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 351,
+        "title": "Let Details and Transcript stay open together without slowing down viewing",
+        "description": "Proposed for 0.12.0. Separate the tools on screen from keyboard focus, the item they describe and the work they can request. Start with one playing recording and two live tools. Preserve the current single-panel experience and the fast path with all panels closed.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "See .taskmaster/docs/panel-architecture-plan.md and .taskmaster/docs/viewer-workflows.md. The first Mac layout trial showed why people want several tools at once. Viewer currently ties the selected tab to one snapshot, one Mac row and action buffer, Copy, Find and whether speech work covers the whole recording. A placement change by itself must never request analysis. Retain explicit commands, authorized automatic behaviour, existing Help and Export rules, and the source and privacy guarantees. Coordinate with #339 on model reuse and #260 on Folders and Thumbnails. No dependency on Search or the final window layout.",
+        "testStrategy": "Baseline before changing behaviour. Add failing two-tool tests first. Count work before assembling rows on unchanged ticks. Measure held and parked navigation separately, then seek, copy, play, reparent and restore with stale replies and a blocked drive. Check no unexpected model work, disk writes or transfers. Compare both presenters and roll back on reproducible regression.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Characterize the single-panel behaviour and measure its cost",
+            "description": "Record closed, hidden and open cases. Write the two-tool tests, including changed-item action rejection, before implementing the new path.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Separate intent, visibility and tool data in the shared core",
+            "description": "Keep the legacy adapter. Coalesce demand per item, invalidate only changed data and preserve the existing worker budgets and action targets.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Prove Details beside Transcript on the Mac",
+            "description": "Scope the bridge rows, chapter actions, progress, selection, Find and Copy to the right tool and item. Exercise Text and Describe as delayed or unavailable results.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Verify both presenters and the performance and privacy gates",
+            "description": "Check the winit initializer and single-panel adapter as well as the Mac host. Compare matched builds and report skips, fallback and conditions for retiring it.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 352,
+        "title": "Move, separate and rejoin panel tabs, with an easy way back",
+        "description": "Let people see two tools at once while keeping the usual Viewer uncluttered. Start with the Mac interaction. Try the choices in the standalone lab before bringing the proven behaviour to Viewer, then adapt for Windows and Linux.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          351
+        ],
+        "details": "See .taskmaster/docs/viewer-workflows.md, trial A. The production change needs #351. The independent Mac lab trial can start now. Compare dragging a header with a grip, resizing from every edge and corner, snapping to an inset, drop previews and explicit menu commands to separate, join and reset. Evaluate a drop outside the window independently. No decision yet on the secondary window name, general docking or saved layouts. Secondary window and optional Overview (#260) trials are separate.",
+        "testStrategy": "With no instructions, ask someone to keep Details and Transcript in view, move them away from a face and restore the original layout. Check click versus drag, cancelled capture, keyboard and accessibility alternatives, full screen, monitor removal, scaling and input reaching only the intended target. Repeat the performance and privacy gates from #351. Prove the old arrangement remains available.",
+        "subtasks": []
       }
     ],
     "metadata": {

@@ -1330,6 +1330,7 @@ impl App {
             library_view: None,
             library_readers: Default::default(),
             selection: Default::default(),
+            browse: Default::default(),
             anim_stream: None,
             video: None,
             audio_play: None,

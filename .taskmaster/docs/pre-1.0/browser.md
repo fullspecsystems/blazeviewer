@@ -2,6 +2,8 @@
 
 [Review overview](../pre-1.0-review.md) · Rafael · #309 · 2026-12-26 · Source review of `a45ef275`, no live UI observations
 
+> **Follow-up, 2026-12-28.** The [first Mac layout trial](../viewer-workflows.md) moves separating and rejoining tabs up the list. Test Browse in place and in its own window with the same selection rules. The [engineering proposal](../panel-architecture-plan.md) covers simultaneous inspectors (#351) before production tear-off tabs (#352). The observations and priorities below record the original review.
+
 **Give Browse the centre of the window when asked.** Let Folders choose the scope, let the centre show the matches and let the inspector explain the focused match. Opening one result puts the media back in the centre. The ordinary viewer stays the default, including when someone double-clicks a file in Finder or Explorer.
 
 ## What Feels Crowded

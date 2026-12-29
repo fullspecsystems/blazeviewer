@@ -111,7 +111,71 @@ library. The owner hasn't chosen yet.
 - What a command took away is out of the selection, and only its undo selects it again. A new file with the same
   name isn't selected.
 
+## Browse: the open folder, filtered (first slice, 2026-12-28)
+
+The owner's order after the first Mac trial: filter the open folder by name, as a grid or a list, with the viewer as the
+preview. Before separate panels (#351) and movable tabs (#352). In the lab a filter changed the photo on screen. Here it
+never does.
+
+**Four things, kept apart.**
+
+| What | Whose | Changed by |
+|---|---|---|
+| What's on screen or playing | the viewer's (`playlist`, `displayed_item`, `video`) | `browse_open` only |
+| The focus, where the arrow keys are | `Browse::focus`, by identity | the arrow keys, a click, and the filter when the file isn't listed any more |
+| The rows: which files, in which order | `Browse::rows`, numbers of the deck they were made from | the filter, the order, the folder itself |
+| What's checked | `Selection`, by identity, unchanged | `browse_check`, `browse_check_all`, and what there was before |
+
+**The interface** (`app_core_impl/browse.rs`). Grid and list are a word in the view (`Layout`). Both draw the same rows.
+
+| Call | What it does |
+|---|---|
+| `show_browse(on)` | Opens it or puts it away. Filter, order, focus and scroll position are there on coming back, until another folder, archive or album is opened. |
+| `browse_set_filter(text)` | Every word has to be in the file's own name. Capitals and accents don't count, however a drive stores them. |
+| `browse_set_sort`, `browse_set_layout` | As in the folder or by name, either way round. Size and date would ask the disk about each file (#243). |
+| `browse_view()` | A version, the counts, the focus and the top row, whether an answer is due, and how many checked files the filter hides. |
+| `browse_row(row)` | Name, folder (two files can share a name), checked, on screen. |
+| `browse_focus`, `browse_move_focus`, `browse_scrolled` | Where someone is. Nothing opens. |
+| `browse_open(at)`, `browse_open_focus()` | A click on a row, and Return. The viewer goes there, and Next goes on in the order of the folder. |
+| `browse_check(at, shift)`, `browse_check_all(version)` | Shift takes the rows between as they're shown. All means those listed now. Nothing joins later. |
+
+- **A row is named by `At`**: a version and a row number, as it was drawn. The core finds out which file that was and where
+  it is now. A late click means the file that was drawn, or nothing.
+- **A thread of its own** makes the rows, for as long as Browse is open. An answer to an earlier question is thrown away. While
+  one is due, the old rows stay, and Return and Select All wait for the rows that belong to the filter.
+- **Select All with a filter** means the files listed, from the menu as well. Before, it would have taken the hidden ones along.
+- **Closed, it does nothing**: no thread, no wake, and no deck held on to (an archive can be gigabytes).
+- **To go back to before**: no host calls it yet. Without `show_browse(true)` a tick costs one comparison.
+
+**Measured** on an M5 Ultra, release build, made-up names, no window (`examples/browse_bench.rs`). Rows after a letter
+(p50, p99) and what that costs the app's own thread (p99):
+
+| Files | Rows after | Own thread | First opened | Opened again |
+|---|---|---|---|---|
+| 1,000 | 0.03 ms, 0.04 ms | 0.004 ms | 0.3 ms | 0.002 ms |
+| 10,000 | 0.16 ms, 0.23 ms | 0.008 ms | 0.5 ms | 0.004 ms |
+| 100,000 | 1.6 ms, 2.2 ms | 0.02 ms | 4.3 ms | 0.03 ms |
+
+While another build keeps the Mac busy, the own thread takes up to 2 ms at 100,000 files (p99). A host sees the rows at its next tick, so within a frame. With Browse closed, a tick (1.5 µs), a step, a held key and a
+resize cost the same as at `3d9fea88`, and nothing asks to be woken. `nav_bench` with 120 synthetic photos of 12 megapixels
+and a renderer that only counts: 66 photos a second, held, before and after.
+
+**Not measured**: a real window, the time to the photo on the display, and memory in the app. That needs a host that shows it.
+
+**What the interface will need next.**
+
+1. Thumbnails for the rows. `ThumbDemand` takes one list in rising order, for the strip. Browse has any order, and both can be
+   open. One budget for both, visible rows first, and the strip keeps its place.
+2. A decision: what a command for the checked files says while a filter hides some of them. Suggested: the button names the
+   whole number ("Move 5 to Trash"), with "3 not listed" beside it and one click to see all five.
+
 ## Handoff
+
+- 2026-12-28 (Rowan), Browse's first slice on branch `browse-filter`, parent `3d9fea88`. Shared core only. 22 tests, one of
+  them random against a simple model (`BLAZE_BROWSE_RUNS=3000` passes). The scenario with the playing film failed first, with
+  the lab's behaviour: the film was closed at the first letter. All Rust sets pass on the Mac, and `blaze-app` with its
+  tests on Linux arm64. Not run on Windows. No interface, no bridge, nothing seen on a screen yet. The
+  Mac's and winit's `AppCore` both have the new field.
 
 - 2026-12-23 (Rowan), selecting on all three systems. Checked on the test Mac with real clicks: circles,
   Shift+V, Move to, Trash and Undo of both, the check beside Details, a low window, a narrow panel, light mode.

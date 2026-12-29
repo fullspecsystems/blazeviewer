@@ -47,6 +47,13 @@ impl AppCore {
 
     /// All there is in the open folder, archive or album. What's still being read joins them.
     pub fn select_all(&mut self) {
+        // With a filter in Browse, that's all that match. Nobody has said anything about the others.
+        if self.browse_filters() {
+            if self.browse_check_all(self.browse.version) {
+                self.say_all_selected();
+            }
+            return;
+        }
         // In the Selected view they are already, and nobody would see the others.
         if !(self.selection.only && self.thumbs_visible()) {
             let id = self.ids_to_select();
@@ -364,7 +371,7 @@ impl AppCore {
 
     /// What a selection knows the photos of the deck by. One that has left the library has nothing, for as
     /// long as its place is still there.
-    fn ids_to_select(&self) -> impl Fn(usize) -> String {
+    pub(super) fn ids_to_select(&self) -> impl Fn(usize) -> String {
         let source = self.source.clone();
         let view = self.library_view.as_ref();
         let gone = view.map_or_else(Default::default, |v| v.gone.clone());

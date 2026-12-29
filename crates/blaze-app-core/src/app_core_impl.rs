@@ -19,11 +19,12 @@ pub mod audio_play;
 mod audio_tracks;
 mod background;
 mod batch;
+mod browse;
 mod bursts;
 mod chapter_art;
 mod chapters;
 mod clipboard;
-mod compare;
+pub(crate) mod compare;
 pub(crate) use compare::item_id;
 mod dates;
 mod delete;
@@ -455,6 +456,7 @@ impl AppCore {
             library_view: None,
             library_readers: Arc::default(),
             selection: Default::default(),
+            browse: Default::default(),
             anim_stream: None,
             video: None,
             audio_play: None,
@@ -2296,6 +2298,7 @@ impl AppCore {
         let words_wake = self.tick_song_words();
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
+        let browse_wake = self.tick_browse(now);
         let wake = [
             model_list_wake,
             art_wake,
@@ -2309,6 +2312,7 @@ impl AppCore {
             words_wake,
             waveform_wake,
             notes_wake,
+            browse_wake,
             poster_wake,
             text_wake,
             base_wake,
