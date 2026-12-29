@@ -182,6 +182,10 @@ impl AppCoreHandle {
     /// what the core kept at the last tick, so nothing is made for it there, and rows of the same version
     /// aren't laid out again. A tool that's off screen has none: what it had is let go of. No other tool's
     /// rows, actions or chapters are touched.
+    ///
+    /// One that came on screen since the last tick has nothing kept yet. The app refreshes right after the
+    /// command that opened it, so the rows are made once for that, and it's never drawn empty. Have the
+    /// core tick after it: then they're its own.
     pub(crate) fn tool_refresh(&mut self, number: u8) -> bool {
         let Some(t) = tool(number) else {
             return false;
@@ -189,7 +193,15 @@ impl AppCoreHandle {
         let version = self.core.tool_version(t);
         let kept = &mut self.tool_rows[t.index()];
         match self.core.tool_shown(t) {
-            None => std::mem::take(kept).version.is_some(),
+            None if self.core.tool_on_screen(t) => {
+                let content = self.core.tool_snapshot(t);
+                *kept = ToolRows::of(&content, self.core.listed_item());
+                true
+            }
+            None => {
+                let had = std::mem::take(kept);
+                had.version.is_some() || !had.rows.is_empty()
+            }
             Some(_) if kept.version == Some(version) => false,
             Some(content) => {
                 // The item that this content is about, which is the one its chapters belong to. By now
@@ -559,6 +571,41 @@ mod tests {
         // A number that's no tool is nothing at all.
         assert!(!h.tool_refresh(9) && !h.tool_on_screen(9));
         assert_eq!((h.tool_version(9), h.tool_row_count(9)), (0, 0));
+    }
+
+    /// A tool that came on screen since the core last ticked has nothing kept there yet. The app refreshes right
+    /// after the command that opened it, so its rows are made once for that: it's never drawn empty.
+    #[test]
+    fn a_tool_thats_just_come_on_screen_has_its_rows_at_once() {
+        let (_dir, mut h) = showing(&["photo.jpg"]);
+        let read = blaze_app_core::image_text::ImageText {
+            qr: Vec::new(),
+            lines: vec!["Pier 4".into()],
+            ocr_error: None,
+            frame: Default::default(),
+        };
+        h.core.recognized_text.insert(0, read);
+        h.core.panels.open_inspector(InspectorTab::Text);
+        // No tick yet.
+        let text_tool = blaze_app_core::tools::Tool::Text;
+        assert!(h.tool_on_screen(TEXT) && h.core.tool_shown(text_tool).is_none());
+        assert!(h.tool_refresh(TEXT));
+        assert_eq!(tool_rows(&h, TEXT), [text(2, "Pier 4")]);
+        // Once the core has kept them they're its own, and then they aren't laid out again.
+        h.tick();
+        assert!(h.tool_refresh(TEXT));
+        assert_eq!(tool_rows(&h, TEXT), [text(2, "Pier 4")]);
+        assert!(!h.tool_refresh(TEXT));
+        // Closed before the core ticked again: the rows are let go of, and the app hears of it.
+        h.core.panels.open_inspector(InspectorTab::Details);
+        assert!(h.tool_refresh(DETAILS) && h.tool_row_count(DETAILS) > 0);
+        h.core.panels.open_inspector(InspectorTab::Text);
+        h.tick();
+        assert!(
+            h.tool_refresh(DETAILS),
+            "they were made for a tool that's gone again"
+        );
+        assert_eq!(h.tool_row_count(DETAILS), 0);
     }
 
     /// What the app says reaches the core as it was said: which tools, and which of them somebody chose.
