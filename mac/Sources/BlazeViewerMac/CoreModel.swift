@@ -4552,7 +4552,8 @@ final class CoreModel {
             : speedModeFullscreen ? .fMode : inNativeFullScreen ? .macFullScreen : .window
         guard ScreenFit.isNeeded(for: frame, in: visible, state: state) else { return }
         let fitted = Self.shrunkToFit(frame, in: visible)
-        window.setFrame(fitted, display: true, animate: true)
+        // At once. An animated one holds the app's own thread until it's over, and with it a film (task #346).
+        window.setFrame(fitted, display: true)
         log("clamped oversized window to \(Int(fitted.width))×\(Int(fitted.height)) after screen change")
     }
 

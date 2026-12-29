@@ -2232,16 +2232,6 @@
         "subtasks": []
       },
       {
-        "id": 346,
-        "title": "Mac: F takes less of the main thread",
-        "description": "Going into Blaze's F mode and out holds the main thread for 120 to 220 ms in a release build on a fast Mac: the window's style, its size and the layout in one go.",
-        "status": "pending",
-        "priority": "low",
-        "dependencies": [],
-        "subtasks": [],
-        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Measure first what takes the time. If there's no cheap gain, it stays as it is."
-      },
-      {
         "id": 347,
         "title": "Mac: try the reports of the 0.11.1 review that nobody has run",
         "description": "Some reports about the Mac window, two displays, focus and the end of playback were only read out of the code. Each is tried in the running app, and fixed or crossed off.",

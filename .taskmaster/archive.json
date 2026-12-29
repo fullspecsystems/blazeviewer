@@ -6129,6 +6129,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. The calls are confirmed by a trace, the freeze itself wasn't provoked. The check that comes first runs elsewhere, but the system asks again when the icon is set. The icon can still be dragged and Command-clicked afterwards.\n\nOn main since 2026-12-28 for 0.11.2 (865e1d4e, 43fa86af, by Fabio). For a file on a share, the title bar's file is set only when the pointer is over the title and another thread has had an answer. macOS asks the disk six times on the app's own thread whenever it's set, and nothing spares it that. With the transparent toolbar off it goes the way it went before. Dragging the icon and the Command-click on a share are still to be tried by a person (check 38). Settings coming up over the viewer in the Mac's full screen is a2da1959."
+      },
+      {
+        "id": 346,
+        "title": "Mac: F takes less of the main thread",
+        "description": "Going into Blaze's F mode and out holds the main thread for 120 to 220 ms in a release build on a fast Mac: the window's style, its size and the layout in one go.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Measure first what takes the time. If there's no cheap gain, it stays as it is.\n\nOn main since 2026-12-28 for 0.11.2 (402142ab, by Fabio). It was Blaze itself: on the way out, the menu bar's return counted as a change of the screen, and Blaze's fit to the screen animated the window for 0.3 s on the app's own thread. Release build in a test Mac: out of F mode 86 to 122 ms (was 381 to 439), F mode into the Mac's full screen 101 to 147 ms (was about 490). The fit after a real change of the screens is instant now, too. What a playing film still does through a change is #215."
       }
     ]
   }
