@@ -334,6 +334,45 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowseIcon.kind(row("README", false, 1)), "")
     }
 
+    /// A word that's a letter or two too long for its line doesn't leave those alone on the next one, as "Waterfall.jp" and
+    /// "g" (2026-12-29). It loses them in the middle, as the long names do. A break at a space stays, and so does a second
+    /// line with enough on it.
+    func testANameDoesntStrandItsLastLetters() {
+        let field = BrowseName.makeField()
+        func lines(_ text: String, _ width: CGFloat) -> Int {
+            field.stringValue = text
+            let height = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1000)).height ?? 0
+            return Int((height / BrowseName.line).rounded())
+        }
+        let name = "Waterfall.jpg"
+        var (stranded, kept) = (0, 0)
+        for width in (40...110).map({ CGFloat($0) }) {
+            let fit = BrowseName.fit(name, width)
+            switch lines(name, width) {
+            case 1: XCTAssertEqual(fit.text, name, "\(width)")
+            case 2 where lines(String(name.dropLast(3)), width) == 1:
+                stranded += 1
+                XCTAssertTrue(fit.text.contains("…") && fit.text.hasPrefix("W") && fit.text.hasSuffix("jpg"), "\(fit.text) at \(width)")
+                XCTAssertEqual(lines(fit.text, width), 1, "\(fit.text) at \(width)")
+                XCTAssertLessThan(fit.size.height, 20)
+            case 2:
+                kept += 1
+                XCTAssertEqual(fit.text, name, "\(width): a second line with enough on it")
+            default: break
+            }
+        }
+        XCTAssertGreaterThan(stranded, 0, "at no width was it a letter or two too long")
+        XCTAssertGreaterThan(kept, 0)
+        // A short last word after a space is a line of its own, and a good one.
+        let words = "Glacier walk at"
+        var broken = 0
+        for width in (40...130).map({ CGFloat($0) }) where lines(words, width) == 2 && lines("Glacier walk", width) == 1 {
+            broken += 1
+            XCTAssertEqual(BrowseName.fit(words, width).text, words, "\(width)")
+        }
+        XCTAssertGreaterThan(broken, 0)
+    }
+
     /// A name takes two lines at most. What's left out is in its middle, so its ending can be read.
     func testALongNameGoesOverTwoLines() {
         XCTAssertEqual(BrowseName.fit("Geyser.jpg", 100).text, "Geyser.jpg")

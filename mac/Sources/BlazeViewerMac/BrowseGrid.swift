@@ -16,19 +16,35 @@ enum BrowseName {
         if width != self.width || kept.count > 4000 { (kept, self.width) = ([:], width) }
         if let had = kept[name] { return had }
         var (text, size) = (name, measure(name, width))
+        let letters = Array(name)
         if size.height > 2 * line + 1 {
-            // How many letters may stay, half of them at each end.
-            let letters = Array(name)
-            var (some, all) = (2, letters.count)
-            while some + 1 < all {
-                let n = (some + all) / 2
-                if measure(shortened(letters, n), width).height > 2 * line + 1 { all = n } else { some = n }
-            }
-            text = shortened(letters, some)
+            text = shortened(letters, width, lines: 2)
+            size = measure(text, width)
+        } else if size.height > line + 1, strands(letters, width) {
+            // A word that's a letter or two too long for its line would leave those alone on the next one, as
+            // "Waterfall.jp" and "g". It loses them in the middle instead, as the long names do.
+            text = shortened(letters, width, lines: 1)
             size = measure(text, width)
         }
         kept[name] = (text, size)
         return (text, size)
+    }
+
+    /// As many letters as fit in so many lines, half of them from each end.
+    private static func shortened(_ letters: [Character], _ width: CGFloat, lines: CGFloat) -> String {
+        var (some, all) = (2, letters.count)
+        while some + 1 < all {
+            let n = (some + all) / 2
+            if measure(shortened(letters, n), width).height > lines * line + 1 { all = n } else { some = n }
+        }
+        return shortened(letters, some)
+    }
+
+    /// Whether the second line would have only the last three letters, or fewer, of a word that was broken in the middle.
+    /// A short last word after a space or a hyphen is a line of its own, and a good one.
+    private static func strands(_ letters: [Character], _ width: CGFloat) -> Bool {
+        guard letters.count > 6, !letters.suffix(4).contains(where: { $0.isWhitespace || $0 == "-" }) else { return false }
+        return measure(String(letters.dropLast(3)), width).height <= line + 1
     }
 
     private static func shortened(_ letters: [Character], _ n: Int) -> String {
