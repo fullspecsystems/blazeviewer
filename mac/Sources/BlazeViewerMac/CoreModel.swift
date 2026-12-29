@@ -4589,7 +4589,9 @@ final class CoreModel {
         let elsewhere = !want.isEmpty && core.current_photo_is_elsewhere()
         let onShare = !want.isEmpty && core.current_photo_is_on_a_share()
         titleBarFileOnShare = nil
-        switch TitleBarFile.of(want, elsewhere: elsewhere, onShare: onShare) {
+        // The canvas sees the pointer over the title only where it reaches under the title bar.
+        let seen = hostWindow?.styleMask.contains(.fullSizeContentView) == true
+        switch TitleBarFile.of(want, elsewhere: elsewhere, onShare: onShare, pointerSeenOverTitle: seen) {
         case .none:
             hostWindow?.representedURL = nil
         case .now(let file):

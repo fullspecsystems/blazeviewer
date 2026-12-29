@@ -16,18 +16,25 @@ final class MediaURLTests: XCTestCase {
     /// nothing. On another drive of this Mac it waits for a first answer. On a share it waits for the pointer, too:
     /// nobody who only looks at photos pays for an icon that shows itself only under the pointer (task #345).
     func testWhichFileStandsInTheTitleBar() {
+        func of(_ path: String, elsewhere: Bool, onShare: Bool, seen: Bool = true) -> TitleBarFile {
+            TitleBarFile.of(path, elsewhere: elsewhere, onShare: onShare, pointerSeenOverTitle: seen)
+        }
         let here = "/Users/me/Pictures/a.jpg"
-        XCTAssertEqual(TitleBarFile.of(here, elsewhere: false, onShare: false), .now(.media(here)))
+        XCTAssertEqual(of(here, elsewhere: false, onShare: false), .now(.media(here)))
+        XCTAssertEqual(of(here, elsewhere: false, onShare: false, seen: false), .now(.media(here)))
         let drive = "/Volumes/Photos 2019/a.jpg"
-        XCTAssertEqual(TitleBarFile.of(drive, elsewhere: true, onShare: false), .onceItAnswers(.media(drive)))
+        XCTAssertEqual(of(drive, elsewhere: true, onShare: false), .onceItAnswers(.media(drive)))
         let share = "/Volumes/Media/a.jpg"
-        XCTAssertEqual(TitleBarFile.of(share, elsewhere: true, onShare: true), .whenPointedAt(.media(share)))
+        XCTAssertEqual(of(share, elsewhere: true, onShare: true), .whenPointedAt(.media(share)))
         // A share can be mounted anywhere, also where the system's own disk is.
         let odd = "/Users/me/nas/a.jpg"
-        XCTAssertEqual(TitleBarFile.of(odd, elsewhere: false, onShare: true), .whenPointedAt(.media(odd)))
+        XCTAssertEqual(of(odd, elsewhere: false, onShare: true), .whenPointedAt(.media(odd)))
+        // With "Transparent toolbar" off the canvas ends below the title bar and never sees the pointer there. Then a
+        // file on a share goes the way it went before, so that nobody loses the icon by that setting.
+        XCTAssertEqual(of(share, elsewhere: true, onShare: true, seen: false), .onceItAnswers(.media(share)))
         // Nothing open, or something inside an archive.
-        XCTAssertEqual(TitleBarFile.of("", elsewhere: false, onShare: false), .none)
-        XCTAssertEqual(TitleBarFile.of("", elsewhere: true, onShare: true), .none)
+        XCTAssertEqual(of("", elsewhere: false, onShare: false), .none)
+        XCTAssertEqual(of("", elsewhere: true, onShare: true), .none)
     }
 
     /// Where the title is in the title bar, from the window's left edge: after the three round buttons, as wide as

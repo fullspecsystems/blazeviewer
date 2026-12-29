@@ -28,10 +28,13 @@ enum TitleBarFile: Equatable {
     /// answer, and whoever only looks at photos asks the share nothing for it.
     case whenPointedAt(URL)
 
-    static func of(_ path: String, elsewhere: Bool, onShare: Bool) -> TitleBarFile {
+    /// `pointerSeenOverTitle`: whether the canvas reaches under the title bar, which it does while the toolbar is
+    /// see-through. Where it doesn't, nobody knows when the pointer is over the title, and a file on a share goes the
+    /// way of one on another drive, as it did before.
+    static func of(_ path: String, elsewhere: Bool, onShare: Bool, pointerSeenOverTitle: Bool) -> TitleBarFile {
         if path.isEmpty { return .none }
-        if onShare { return .whenPointedAt(.media(path)) }
-        return elsewhere ? .onceItAnswers(.media(path)) : .now(.media(path))
+        if onShare && pointerSeenOverTitle { return .whenPointedAt(.media(path)) }
+        return elsewhere || onShare ? .onceItAnswers(.media(path)) : .now(.media(path))
     }
 
     /// Where the title is, across the title bar, counted from the window's left edge: from the three round buttons
