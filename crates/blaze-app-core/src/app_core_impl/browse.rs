@@ -413,7 +413,12 @@ impl AppCore {
             Place::Folder(folder) => {
                 let path = self.source.path(item)?;
                 let nested = listing.above.is_some() && path.starts_with(folder);
-                (nested || path.parent() == Some(folder)).then(|| listing.entry_of(path))?
+                if !(nested || path.parent() == Some(folder)) {
+                    return None;
+                }
+                let entry = listing.entry_near(path, self.browse.near.get())?;
+                self.browse.near.set(entry);
+                Some(entry)
             }
         }
     }
@@ -605,12 +610,20 @@ impl AppCore {
             }
         }
         self.play_whats_opened();
-        // The row on screen is marked. Somebody who holds a key passes by many of them, and hears of the last one.
-        if self.held_nav().is_none() && self.browse.on_screen != self.displayed_item {
+        // The row on screen is marked. While somebody holds a key and photos go by, only that moves ([`Follow`]), and the
+        // host has a whole view again with the last one.
+        if self.browse.on_screen != self.displayed_item {
             self.browse.on_screen = self.displayed_item;
             self.go_along();
+            let held = self.held_nav().is_some();
+            self.browse.followed |= held;
+            new |= !held;
+        }
+        if self.browse.followed && self.held_nav().is_none() {
+            self.browse.followed = false;
             new = true;
         }
+        self.browse.follow = self.browse_follows();
         new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
         if new {
@@ -852,6 +865,24 @@ impl AppCore {
         if !same {
             self.browse.focus = spot;
             self.emit_panels_changed();
+        }
+    }
+
+    /// Which rows are the photo's and the selected one's, right now. For a host to ask with every frame.
+    pub fn browse_follow(&self) -> crate::browse::Follow {
+        self.browse.follow
+    }
+
+    fn browse_follows(&self) -> crate::browse::Follow {
+        let Some(rows) = self.browse_rows() else {
+            return Default::default();
+        };
+        let here = rows.listing().and_then(|l| self.on_screen_in(l));
+        let focus = self.browse.focus.as_ref().map(|f| f.entry);
+        crate::browse::Follow {
+            version: self.browse.version,
+            here: here.and_then(|e| rows.row_of(e)),
+            focus: focus.and_then(|e| rows.row_of(e)),
         }
     }
 

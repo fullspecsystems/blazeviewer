@@ -882,6 +882,112 @@ fn with_nothing_open_theres_somewhere_to_start() {
     assert_eq!(core.browse_view().folder, Some(folder));
 }
 
+/// Photos go by while somebody holds a key: the mark and the selection move with every one of them, and nothing else is made
+/// anew until they let go (the owner, 2026-12-29).
+#[test]
+fn browse_keeps_up_while_photos_go_by() {
+    let names = [
+        "trip/a.jpg",
+        "trip/b.jpg",
+        "trip/c.jpg",
+        "trip/d.jpg",
+        "trip/in/x.jpg",
+    ];
+    let (_dir, root) = tree(&names);
+    let mut core = viewing(&root, "trip", 0);
+    let row = |core: &AppCore, name: &str| {
+        (0..core.browse_view().rows).find(|&r| core.browse_row(r).unwrap().name == name)
+    };
+    let told = |core: &mut AppCore| {
+        let news = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        let told = core.effects.iter().any(news);
+        core.effects.clear();
+        told
+    };
+    let hold = |core: &mut AppCore| {
+        core.held.insert(BlazeKey::Space, Action::Next);
+        core.hold_start = Some(core.now);
+        assert!(core.held_nav().is_some());
+    };
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.tick_browse(core.now);
+    told(&mut core);
+    hold(&mut core);
+    for (item, name) in [
+        (1, "b.jpg"),
+        (2, "c.jpg"),
+        (3, "d.jpg"),
+        (0, "a.jpg"),
+        (2, "c.jpg"),
+    ] {
+        core.displayed_item = Some(item);
+        core.tick_browse(core.now);
+        let (follow, there) = (core.browse_follow(), row(&core, name));
+        assert!(there.is_some());
+        assert_eq!((follow.here, follow.focus), (there, there), "{name}");
+        assert_eq!(follow.version, core.browse_view().version);
+        assert!(!told(&mut core), "{name}: only the mark moves");
+    }
+    core.held.clear();
+    core.tick_browse(core.now);
+    assert!(told(&mut core), "and then the host has all of it");
+    core.tick_browse(core.now);
+    assert!(!told(&mut core), "once");
+    // Somebody who has gone to another row stays there.
+    core.browse_focus(at(&core, "in", 0));
+    hold(&mut core);
+    core.displayed_item = Some(3);
+    core.tick_browse(core.now);
+    let follow = core.browse_follow();
+    assert_eq!(
+        (follow.here, follow.focus),
+        (row(&core, "d.jpg"), row(&core, "in"))
+    );
+    // One that the filter hides has no row.
+    core.held.clear();
+    core.browse_set_filter("b");
+    settle(&mut core);
+    hold(&mut core);
+    core.displayed_item = Some(2);
+    core.tick_browse(core.now);
+    assert_eq!(core.browse_follow().here, None);
+    core.displayed_item = Some(1);
+    core.tick_browse(core.now);
+    assert_eq!(core.browse_follow().here, row(&core, "b.jpg"));
+}
+
+/// Beside the last one or at the other end: it's found, and nothing else is.
+#[test]
+fn a_file_is_found_from_anywhere() {
+    let names: Vec<String> = (0..150).map(|i| format!("trip/{i:03}.jpg")).collect();
+    let mut all: Vec<&str> = names.iter().map(String::as_str).collect();
+    all.extend(["trip/in/x.jpg", "trip/out/y.jpg"]);
+    let (_dir, root) = tree(&all);
+    let core = viewing(&root, "trip", 0);
+    let listing = core.browse_listing().unwrap();
+    for entry in 0..listing.len() {
+        let path = listing.path(entry).unwrap().to_path_buf();
+        for near in [
+            0,
+            entry.saturating_sub(1),
+            entry,
+            entry + 1,
+            entry + 31,
+            75,
+            151,
+            9_999,
+        ] {
+            let file = listing.item(entry).is_some().then_some(entry);
+            assert_eq!(
+                listing.entry_near(&path, near),
+                file.or(listing.entry_of(&path)),
+                "{entry} from {near}"
+            );
+        }
+    }
+    assert_eq!(listing.entry_near(&root.join("trip/no.jpg"), 3), None);
+}
+
 /// The row on screen has a mark, and the host hears of it when another one has it. While somebody holds a key, only once
 /// they let go.
 #[test]

@@ -159,6 +159,18 @@ impl Listing {
         self.facts.as_ref()?.get(entry).copied()
     }
 
+    /// The same for a file that's probably near this entry, as the next photo is. With a hundred thousand files in a folder,
+    /// going through all of them for each photo would be felt.
+    pub fn entry_near(&self, path: &Path, near: usize) -> Option<usize> {
+        const REACH: usize = 32;
+        let is = |&entry: &usize| self.item(entry).is_some() && self.path(entry) == Some(path);
+        let (from, to) = (near.saturating_sub(REACH), (near + REACH).min(self.len()));
+        let beside = (near.min(to)..to)
+            .chain((from..near.min(to)).rev())
+            .find(is);
+        beside.or_else(|| self.entry_of(path))
+    }
+
     /// Where the file at `path` is, or the folder.
     pub fn entry_of(&self, path: &Path) -> Option<usize> {
         let path = path.as_os_str();

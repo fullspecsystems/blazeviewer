@@ -174,9 +174,15 @@ fn go_through(folder: PathBuf) {
     core.show_browse(true);
     wait(&mut core);
     let files = core.source.len();
+    for (what, by) in [("beside", 1), ("anywhere", 7919)] {
+        photos_go_by(&mut core, what, by, files);
+    }
+}
+
+fn photos_go_by(core: &mut AppCore, what: &str, by: usize, files: usize) {
     let (mut own, mut draws) = (Vec::new(), Vec::new());
-    for i in 0..200 {
-        core.displayed_item = Some(i * 7919 % files);
+    for i in 0..500 {
+        core.displayed_item = Some((files / 2 + i * by) % files);
         core.now = Instant::now();
         let t = Instant::now();
         core.tick_browse(core.now);
@@ -186,8 +192,8 @@ fn go_through(folder: PathBuf) {
         draws.push(t.elapsed());
         core.effects.clear();
     }
-    report("viewer goes on: own thread", &mut own);
-    report("viewer goes on: asking the state", &mut draws);
+    report(&format!("the next photo is {what}: own thread"), &mut own);
+    report("  asking the state", &mut draws);
 }
 
 fn open(files: usize) -> AppCore {

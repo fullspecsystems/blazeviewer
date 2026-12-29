@@ -243,6 +243,8 @@ pub(crate) struct Rows {
     pub folders: usize,
     /// The first one that the filter is about, and that isn't only there for what's in it.
     first: Option<usize>,
+    /// The row of each entry, or [`NO_ROW`]. Somebody who holds an arrow asks with every photo.
+    places: Arc<[u32]>,
     /// Which entries are among them, a bit for each.
     has: Arc<[u64]>,
     /// The listing they're from. Only held on to while Browse is open: an archive can be gigabytes.
@@ -261,8 +263,8 @@ impl Rows {
     }
 
     pub fn row_of(&self, entry: usize) -> Option<usize> {
-        self.has(entry)
-            .then(|| self.entries.iter().position(|&e| e == entry))?
+        let row = self.places.get(entry).filter(|&&row| row != NO_ROW)?;
+        Some(*row as usize)
     }
 
     /// The row to begin at.
@@ -368,6 +370,11 @@ pub struct Browse {
     /// Whether the photo on screen isn't among the rows, and what that was found out for.
     pub(crate) away: std::cell::Cell<Option<(Seen, bool)>>,
     pub(crate) top: Option<Spot>,
+    /// What the host moves with every photo that goes by, and that it has moved something since it last had a whole view.
+    pub(crate) follow: Follow,
+    pub(crate) followed: bool,
+    /// Where the photo on screen was found last. The next one is mostly beside it.
+    pub(crate) near: std::cell::Cell<usize>,
     /// The item that the host last marked as the one on screen.
     pub(crate) on_screen: Option<usize>,
     /// The last check that was clicked, for Shift.
@@ -389,6 +396,21 @@ pub struct Browse {
     /// What was to be listed when the folder was read, such as archives.
     pub(crate) shown: Option<crate::scan::Shown>,
 }
+
+/// What moves while somebody holds a key and photos go by (the owner, 2026-12-29). Small enough to ask for with every frame, so
+/// that nothing else has to be made anew: no rows, no panels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Follow {
+    /// Of which rows. A host that has others shown does nothing with it.
+    pub version: u64,
+    /// The row of the photo on screen. `None`: it isn't listed.
+    pub here: Option<usize>,
+    /// The row that's selected, if it's one. It goes along with the photo when it was on that.
+    pub focus: Option<usize>,
+}
+
+/// An entry that isn't listed.
+const NO_ROW: u32 = u32::MAX;
 
 /// How many of the listed files are checked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -941,8 +963,13 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     }
     let fits = |e: usize| by_itself[e / 64] >> (e % 64) & 1 == 1;
     let first = entries.iter().copied().find(|&e| fits(e));
+    let mut places = vec![NO_ROW; count];
+    for (row, &entry) in entries.iter().enumerate() {
+        places[entry] = row as u32;
+    }
     let rows = Rows {
         first,
+        places: places.into(),
         entries: entries.into(),
         folders,
         has: has.into(),
