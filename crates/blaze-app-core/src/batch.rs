@@ -44,7 +44,7 @@ pub(crate) type Placed = (Option<usize>, PathBuf);
 
 /// Which photo the viewer goes to when an undo brings files back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Show {
+pub enum Show {
     /// The first of them: they had been selected in the viewer.
     #[default]
     First,
