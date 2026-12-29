@@ -37,6 +37,8 @@ pub struct EguiBrowse {
     pub filter_focused: bool,
     /// Ctrl+F: the filter takes the keyboard on the next frame.
     pub focus_filter: bool,
+    /// A row being renamed, its field open (task #360).
+    pub renaming: Option<Renaming>,
     in_view: Option<(u64, usize, usize)>,
     /// The focus as it was last drawn, so that a new one is scrolled to.
     focus: Option<(u64, usize)>,
@@ -57,6 +59,38 @@ pub struct EguiBrowse {
     row_h: Option<f32>,
     /// The row clicked last, and when: a double-click is two clicks on the same one, close together.
     last_click: Option<(u64, usize, std::time::Instant)>,
+}
+
+/// A row's file or folder being renamed: what's in its field, and why the core refused the last try, if it did.
+pub struct Renaming {
+    pub at: At,
+    pub text: String,
+    pub folder: bool,
+    pub why: Option<String>,
+    /// The field has just opened: it takes the keyboard, with the part before the ending selected.
+    pub fresh: bool,
+    /// It has the keyboard, so the window passes it what's typed.
+    pub focused: bool,
+}
+
+impl Renaming {
+    pub fn new(at: At, text: String, folder: bool, why: Option<String>) -> Self {
+        Renaming {
+            at,
+            text,
+            folder,
+            why,
+            fresh: true,
+            focused: false,
+        }
+    }
+}
+
+impl EguiBrowse {
+    /// A field of the pane has the keyboard: the filter, or a row's name.
+    pub fn typing(&self) -> bool {
+        self.filter_focused || self.renaming.as_ref().is_some_and(|r| r.focused)
+    }
 }
 
 /// The widths of the columns after the name, those that fit beside it: Type goes first when there isn't room, then
@@ -116,7 +150,8 @@ pub fn pane(
                 // The sidebar beside the rows, while there's room for both; the line between them can be dragged.
                 let body_h = (ui.available_height() - FOOT_H).max(0.0);
                 let total = ui.available_width();
-                let side_w = if total >= SIDE_LEAST + SPLIT + ROWS_LEAST {
+                // Hidden as in Finder, with View ▸ Show Sidebar.
+                let side_w = if core.browse_sidebar() && total >= SIDE_LEAST + SPLIT + ROWS_LEAST {
                     state
                         .side_w
                         .unwrap_or(SIDE_W)
@@ -315,14 +350,11 @@ fn filter(ui: &mut egui::Ui, p: &Palette, state: &mut EguiBrowse, events: &mut V
                 resp.surrender_focus();
                 state.filter_focused = false;
             } else if esc {
-                if state.filter.is_empty() {
-                    events.push(Event::TakeKeys(true));
-                    resp.surrender_focus();
-                    state.filter_focused = false;
-                } else {
-                    state.filter.clear();
-                    events.push(Event::Filter(String::new()));
-                }
+                // The field empties without saying so, the keys go back, and the core clears its filter or quits.
+                state.filter.clear();
+                resp.surrender_focus();
+                state.filter_focused = false;
+                events.push(Event::Escape);
             }
         }
         let _ = p;
@@ -659,6 +691,86 @@ fn pin_menu(row: &egui::Response, path: &std::path::Path, pinned: bool, events: 
     });
 }
 
+/// A row's field for a new name (task #360): the part before the ending selected when it opens, what's wrong with the
+/// name said under it as it's typed, Return to give it and Esc to leave it as it was.
+fn name_field(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    state: &mut EguiBrowse,
+    rect: Rect,
+    events: &mut Vec<Event>,
+) {
+    let Some(n) = state.renaming.as_mut() else {
+        return;
+    };
+    let id = egui::Id::new(("browse_rename", n.at.version, n.at.row));
+    let edit = egui::TextEdit::singleline(&mut n.text)
+        .id(id)
+        .font(FontId::proportional(TEXT))
+        .margin(egui::vec2(2.0, 0.0));
+    let resp = ui.put(rect.shrink2(egui::vec2(0.0, 2.0)), edit);
+    let fresh = std::mem::take(&mut n.fresh);
+    if fresh {
+        resp.request_focus();
+        let end = match n.text.rfind('.') {
+            Some(dot) if !n.folder && dot > 0 => n.text[..dot].chars().count(),
+            _ => n.text.chars().count(),
+        };
+        if let Some(mut s) = egui::text_edit::TextEditState::load(ui.ctx(), id) {
+            s.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(end),
+            )));
+            s.store(ui.ctx(), id);
+        } else {
+            let mut s = egui::text_edit::TextEditState::default();
+            s.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(end),
+            )));
+            s.store(ui.ctx(), id);
+        }
+    }
+    if resp.changed() {
+        n.why = None;
+    }
+    n.focused = resp.has_focus() || fresh;
+    // Why it can't be named that, under the field, over whatever is below it.
+    let trouble = n
+        .why
+        .clone()
+        .or_else(|| blaze_app_core::name_trouble(&n.text).map(String::from));
+    if let Some(why) = trouble {
+        let layer = egui::LayerId::new(egui::Order::Tooltip, id.with("why"));
+        let painter = ui.ctx().layer_painter(layer);
+        let galley = painter.layout(why, FontId::proportional(TEXT - 1.0), Color32::WHITE, 280.0);
+        let at = egui::pos2(rect.left(), rect.bottom() + 2.0);
+        let back = Rect::from_min_size(at, galley.size() + egui::vec2(12.0, 8.0));
+        painter.rect_filled(back, 4.0, Color32::from_rgb(0xC4, 0x2B, 0x1C));
+        painter.galley(at + egui::vec2(6.0, 4.0), galley, Color32::WHITE);
+    }
+    let (enter, esc) = ui.input(|i| {
+        (
+            i.key_pressed(egui::Key::Enter),
+            i.key_pressed(egui::Key::Escape),
+        )
+    });
+    if esc && (resp.has_focus() || resp.lost_focus()) {
+        state.renaming = None;
+        events.push(Event::TakeKeys(true));
+    } else if resp.lost_focus() {
+        // Return gives the name, and so does a click elsewhere, as in Explorer.
+        let n = state.renaming.take().expect("renaming");
+        let _ = enter;
+        events.push(Event::Rename {
+            at: n.at,
+            name: n.text,
+        });
+        events.push(Event::TakeKeys(true));
+    }
+    let _ = p;
+}
+
 /// The foot, as on Windows: how many there are, Show current photo while the viewer is elsewhere, and a slider for the
 /// size of the layout in view.
 fn foot(
@@ -953,13 +1065,22 @@ fn rows(
                 egui::pos2(icon_rect.right() + 6.0, cell.top()),
                 egui::pos2(cell.left() + name_w - 4.0, cell.bottom()),
             );
-            let galley = painter.layout(name, font.clone(), p.text, f32::INFINITY);
-            let clipped = painter.with_clip_rect(name_rect);
-            clipped.galley(
-                egui::pos2(name_rect.left(), cell.center().y - galley.size().y / 2.0),
-                galley,
-                p.text,
-            );
+            let editing = state
+                .renaming
+                .as_ref()
+                .is_some_and(|n| n.at == At { version, row });
+            if editing {
+                name_field(ui, p, state, name_rect, events);
+            } else {
+                let galley = painter.layout(name, font.clone(), p.text, f32::INFINITY);
+                let clipped = painter.with_clip_rect(name_rect);
+                clipped.galley(
+                    egui::pos2(name_rect.left(), cell.center().y - galley.size().y / 2.0),
+                    galley,
+                    p.text,
+                );
+            }
+            let painter = ui.painter();
             let key = if r.is_folder {
                 "\\".to_string()
             } else {
@@ -1023,6 +1144,19 @@ fn rows(
                 && resp
                     .interact_pointer_pos()
                     .is_some_and(|p| arrow_rect.expand(2.0).contains(p));
+            resp.context_menu(|ui| {
+                if ui.button("Rename").clicked() {
+                    if !r.selected {
+                        events.push(Event::Click(at));
+                    }
+                    events.push(Event::NamePicked);
+                    ui.close_menu();
+                }
+                if ui.button("New folder").clicked() {
+                    events.push(Event::NewFolder);
+                    ui.close_menu();
+                }
+            });
             if on_arrow && resp.clicked() {
                 events.push(Event::SetOpen {
                     at,

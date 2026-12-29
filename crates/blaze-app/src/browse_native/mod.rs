@@ -593,10 +593,13 @@ pub(super) fn folder_menu(owner: HWND, x: i32, y: i32, path: &Path, pinned: bool
     const PIN: usize = 3;
     const SHOW: usize = 4;
     const COPY: usize = 5;
+    const RENAME: usize = 6;
     let items = [
         (OPEN, "Open", 0),
         (VIEW, "View folder", 0),
         (PIN, if pinned { "Unpin" } else { "Pin" }, 0),
+        (0, "", 0),
+        (RENAME, "Rename", 0),
         (0, "", 0),
         (SHOW, "Show in File Explorer", 0),
         (COPY, "Copy as path", 0),
@@ -616,6 +619,11 @@ pub(super) fn folder_menu(owner: HWND, x: i32, y: i32, path: &Path, pinned: bool
                 here: false,
             },
         }),
+        // In the list, the selected row's name, when the core says so; in the tree, the folder's own field at once.
+        RENAME => push(match at {
+            Some(_) => Event::NamePicked,
+            None => Event::NameTreeFolder(path.to_path_buf()),
+        }),
         PIN if pinned => push(Event::Unpin(path.to_path_buf())),
         PIN => push(Event::Pin(path.to_path_buf())),
         SHOW => show_in_explorer(path),
@@ -629,15 +637,19 @@ fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At) {
     const OPEN: usize = 1;
     const SHOW: usize = 4;
     const COPY: usize = 5;
+    const RENAME: usize = 6;
     let on = if path.is_some() { 0 } else { MF_GRAYED };
     let items = [
         (OPEN, "Open", 0),
+        (0, "", 0),
+        (RENAME, "Rename", on),
         (0, "", 0),
         (SHOW, "Show in File Explorer", on),
         (COPY, "Copy as path", on),
     ];
     match (popup(owner, x, y, &items), path) {
         (OPEN, _) => push(Event::Open(at)),
+        (RENAME, Some(_)) => push(Event::NamePicked),
         (SHOW, Some(path)) => show_in_explorer(path),
         (COPY, Some(path)) => copy_path(owner, path),
         _ => {}
@@ -684,6 +696,9 @@ fn copy_path(owner: HWND, path: &Path) {
     }
 }
 
+/// What the pane was last laid out for: its rectangle, the tree's width, the types, Show current photo and the sidebar.
+type LayoutKey = (i32, i32, i32, i32, i32, bool, bool, bool);
+
 /// The pane and its controls.
 pub struct NativePane {
     pane: HWND,
@@ -703,7 +718,9 @@ pub struct NativePane {
     images: Option<(bool, i32, i32)>,
     scale: f64,
     shown: bool,
-    layout_key: Option<(i32, i32, i32, i32, i32, bool, bool)>,
+    layout_key: Option<LayoutKey>,
+    /// Where the photo on screen and the selected row were last, as the core follows them while a key is held.
+    followed: Option<blaze_app_core::browse::Follow>,
     dark: Option<bool>,
     version: Option<u64>,
     focus: Option<usize>,
@@ -863,6 +880,7 @@ impl NativePane {
                 scale: 0.0,
                 shown: false,
                 layout_key: None,
+                followed: None,
                 dark: None,
                 version: None,
                 focus: None,
@@ -1044,7 +1062,7 @@ impl NativePane {
         }
     }
 
-    fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, away: bool) {
+    fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, away: bool, sidebar: bool) {
         let key = (
             rect.0,
             rect.1,
@@ -1053,6 +1071,7 @@ impl NativePane {
             self.tree_width,
             types_on,
             away,
+            sidebar,
         );
         if self.layout_key == Some(key) {
             return;
@@ -1153,7 +1172,8 @@ impl NativePane {
         let least_list = self.px(190.0);
         let split_zone = self.px(6.0);
         // The line between them counts too, or the tree's width below has no room to be in.
-        let has_tree = w - edge >= least_tree + split_zone + least_list;
+        // The sidebar can be hidden, as in Finder (View ▸ Show Sidebar).
+        let has_tree = sidebar && w - edge >= least_tree + split_zone + least_list;
         let (list_x, split) = if has_tree {
             self.tree_width = self
                 .tree_width
@@ -1379,6 +1399,12 @@ impl NativePane {
         if !on {
             return;
         }
+        // While a key is held the core tells the rest nothing new: only the mark and the selection move, cheaply, every
+        // frame. Nothing is asked of the core that it would have to build.
+        if core.held_nav().is_some() {
+            self.follow(core.browse_follow());
+            return;
+        }
         self.rescale(scale);
         if let Some(w) = SHARED.with(|s| s.borrow_mut().tree_width.take()) {
             self.tree_width = w;
@@ -1390,11 +1416,15 @@ impl NativePane {
             self.layout_key = None;
         }
         let height = size.1 as i32 - top as i32;
-        self.layout(
-            (0, top as i32, (width as i32).min(size.0 as i32), height),
-            types_on,
-            away,
-        );
+        // A field for a name is cancelled by the list moving or changing size: the layout waits until it's closed.
+        if SHARED.with(|s| s.borrow().renaming.is_none()) {
+            self.layout(
+                (0, top as i32, (width as i32).min(size.0 as i32), height),
+                types_on,
+                away,
+                core.browse_sidebar(),
+            );
+        }
         self.theme(core.hud_dark);
         let grid = view.layout == Layout::Grid;
         self.view(grid, view.grid_size, view.list_size);
@@ -1414,7 +1444,10 @@ impl NativePane {
         if !view.has_keys && self.filter_has_focus() {
             self.give_back_focus(); // somebody clicked the picture: the keys are the viewer's
         }
-        if self.has_keys != Some(view.has_keys) {
+        // While a field for a name is open, the selection and the focus the list is told of wait: changing either
+        // ends the control's field. They're brought up to date once it closes.
+        let renaming = SHARED.with(|s| s.borrow().renaming.is_some());
+        if !renaming && self.has_keys != Some(view.has_keys) {
             self.has_keys = Some(view.has_keys);
             // The list draws its selection in the accent while it has the focus, and in grey without. It's told so,
             // and never given the keyboard: the keys stay with the main window and go to the core.
@@ -1432,7 +1465,7 @@ impl NativePane {
             SHARED.with(|s| s.borrow_mut().pretending = false);
         }
         let selection = (view.version, view.selection, view.focus);
-        if self.selection != Some(selection) {
+        if !renaming && self.selection != Some(selection) {
             self.select(core, &view, self.focus != view.focus);
             self.selection = Some(selection);
         }
@@ -1498,6 +1531,11 @@ impl NativePane {
             self.repaint_pane();
         }
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
+        // Somebody wants to type a row's name: its field opens, once.
+        if let Some(at) = core.browse_name_now() {
+            self.rename_row(at);
+        }
+        self.followed = Some(core.browse_follow());
     }
 
     /// How many pictures a line of the grid has, for Up and Down. Measured every turn, after the rows are in: a scroll
@@ -1537,27 +1575,24 @@ impl NativePane {
         }
     }
 
-    /// Open the field for the row that has the focus, to rename its file or folder (task #360). Nothing begins it yet:
-    /// the owner hasn't said how Rename should begin.
-    #[allow(dead_code)]
-    pub fn rename_focused(&mut self) {
-        let Some(row) = self.focus else {
-            return;
-        };
+    /// Open the field for a row, to rename its file or folder (task #360): when the core says somebody wants to type its
+    /// name (F2, the menu, a new folder). The rows are shown by then: the core says so of the version it has, and the
+    /// pane takes that one in the same turn, before.
+    fn rename_row(&mut self, at: At) {
         let (version, text, folder) = SHARED.with(|s| {
             let s = s.borrow();
-            let r = s.rows.get(row);
+            let r = s.rows.get(at.row);
             (
                 s.version,
                 r.map(|r| r.file_name.clone()),
                 r.is_some_and(|r| r.folder),
             )
         });
-        let Some(text) = text else {
+        let Some(text) = text.filter(|_| version == at.version) else {
             return;
         };
         self.open_field(Renaming::Row {
-            at: At { version, row },
+            at,
             text,
             folder,
             why: None,
@@ -1593,8 +1628,7 @@ impl NativePane {
         }
     }
 
-    /// Open the field for a folder of the tree. Nothing begins it yet, as for the rows.
-    #[allow(dead_code)]
+    /// Open the field for a folder of the tree, from its right-click menu.
     pub fn rename_tree_folder(&mut self, path: &Path) {
         let text = path
             .file_name()
@@ -1604,6 +1638,74 @@ impl NativePane {
             text,
             why: None,
         });
+    }
+
+    /// The photo on screen and the selected row, where the core follows them while a key is held: each moves from its
+    /// old row to its new one, and only those are drawn again. Of other rows than those shown, nothing.
+    fn follow(&mut self, now: blaze_app_core::browse::Follow) {
+        let Some(was) = self.followed.filter(|f| f.version == now.version) else {
+            return;
+        };
+        if Some(now.version) != self.version || was == now {
+            return;
+        }
+        let item = |bits: u32, on: bool| LVITEMW {
+            mask: windows::Win32::UI::Controls::LIST_VIEW_ITEM_FLAGS(LVIF_STATE),
+            state: windows::Win32::UI::Controls::LIST_VIEW_ITEM_STATE_FLAGS(if on {
+                bits
+            } else {
+                0
+            }),
+            stateMask: windows::Win32::UI::Controls::LIST_VIEW_ITEM_STATE_FLAGS(bits),
+            ..Default::default()
+        };
+        let mut redraw = Vec::new();
+        if was.focus != now.focus {
+            let bits = LVIS_SELECTED | LVIS_FOCUSED;
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some(r) = was.focus.and_then(|row| s.rows.get_mut(row)) {
+                    r.selected = false;
+                }
+                if let Some(r) = now.focus.and_then(|row| s.rows.get_mut(row)) {
+                    r.selected = true;
+                }
+            });
+            if let Some(row) = was.focus {
+                send(
+                    self.list,
+                    LVM_SETITEMSTATE,
+                    row,
+                    &item(bits, false) as *const _ as isize,
+                );
+            }
+            if let Some(row) = now.focus {
+                send(
+                    self.list,
+                    LVM_SETITEMSTATE,
+                    row,
+                    &item(bits, true) as *const _ as isize,
+                );
+                send(self.list, LVM_ENSUREVISIBLE, row, 0);
+            }
+            self.focus = now.focus;
+        }
+        if was.here != now.here {
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some(r) = was.here.and_then(|row| s.rows.get_mut(row)) {
+                    r.here = false;
+                }
+                if let Some(r) = now.here.and_then(|row| s.rows.get_mut(row)) {
+                    r.here = true;
+                }
+            });
+            redraw.extend(was.here.into_iter().chain(now.here));
+        }
+        for row in redraw {
+            send(self.list, LVM_REDRAWITEMS, row, row as isize);
+        }
+        self.followed = Some(now);
     }
 
     /// How wide some words are in the pane's font, in pixels.
@@ -3065,13 +3167,23 @@ unsafe extern "system" fn list_proc(
                     version: version(),
                     row,
                 };
-                let (folder, path, pinned) = SHARED.with(|s| {
+                let (folder, path, pinned, selected) = SHARED.with(|s| {
                     let s = s.borrow();
                     let r = s.rows.get(row);
                     let path = r.and_then(|r| r.path.clone());
                     let pinned = path.as_ref().is_some_and(|p| s.pins.contains(p));
-                    (r.is_some_and(|r| r.folder), path, pinned)
+                    (
+                        r.is_some_and(|r| r.folder),
+                        path,
+                        pinned,
+                        r.is_some_and(|r| r.selected),
+                    )
                 });
+                // As in Explorer: what's right-clicked is selected, unless it was already, so that the menu's commands
+                // are about it.
+                if !selected {
+                    push(Event::Click(at));
+                }
                 match (folder, path) {
                     (true, Some(path)) => folder_menu(h, x, y, &path, pinned, Some(at)),
                     (_, path) => file_menu(h, x, y, path.as_deref(), at),
@@ -3131,9 +3243,13 @@ fn view_menu(list: HWND, x: i32, y: i32) {
             (1 + i, *words, if on { MF_CHECKED } else { 0 })
         })
         .collect();
+    const NEW_FOLDER: usize = 20;
     items.push((DETAILS, "Details", if grid { 0 } else { MF_CHECKED }));
+    items.push((0, "", 0));
+    items.push((NEW_FOLDER, "New folder", 0));
     match popup(list, x, y, &items) {
         DETAILS => push(Event::Layout(Layout::List)),
+        NEW_FOLDER => push(Event::NewFolder),
         n if n >= 1 && n <= PRESETS.len() => {
             push(Event::Layout(Layout::Grid));
             push(Event::Size {
@@ -3206,12 +3322,12 @@ unsafe extern "system" fn filter_proc(
             return LRESULT(0);
         }
         (WM_KEYDOWN, VK_ESCAPE) => {
-            if GetWindowTextLengthW(h) > 0 {
-                let _ = SetWindowTextW(h, w!(""));
-            } else {
-                push(Event::TakeKeys(true));
-                let _ = SetFocus(Some(root()));
-            }
+            // The field empties without saying so, the keys go back, and the core clears its filter or quits.
+            SHARED.with(|s| s.borrow_mut().quiet = true);
+            let _ = SetWindowTextW(h, w!(""));
+            SHARED.with(|s| s.borrow_mut().quiet = false);
+            let _ = SetFocus(Some(root()));
+            push(Event::Escape);
             return LRESULT(0);
         }
         // Without a beep.

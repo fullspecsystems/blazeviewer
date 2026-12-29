@@ -96,6 +96,15 @@ pub enum Event {
         path: PathBuf,
         name: String,
     },
+    /// Rename from the right-click menu: the selected row's name is typed, when the core says so (task #360).
+    NamePicked,
+    /// Rename a folder of the tree, from its right-click menu: its field opens at once. The shell's.
+    NameTreeFolder(PathBuf),
+    /// A new folder in the one listed; its name is typed at once, when the core says so.
+    NewFolder,
+    /// Esc in the filter (the owner: "should clear the filter, otherwise just quit"): the core clears it if there's
+    /// one, and otherwise quits. The field isn't told the filter is empty first, or the core would quit at once.
+    Escape,
     /// View: the selected folder or files, or the folder that's listed, as the button says (`View::opens`).
     ViewPicked,
     /// Load a folder into the viewer: the row's, or with `None` the one that's listed.
@@ -231,6 +240,14 @@ pub fn apply(core: &mut AppCore, event: Event) {
         // The shell takes these itself, to show what went wrong beside the field; here only for a pane without one.
         Event::Rename { at, name } => _ = core.browse_rename(at, &name),
         Event::RenameFolder { path, name } => _ = core.rename_folder(&path, &name),
+        Event::NamePicked => core.browse_name_picked(),
+        Event::Escape => core.browse_escape(),
+        Event::NameTreeFolder(_) => {}
+        Event::NewFolder => {
+            if let Err(why) = core.browse_new_folder() {
+                core.show_toast(&why);
+            }
+        }
         Event::PickNone => {
             core.browse_take_keys(true);
             core.browse_pick_none();
