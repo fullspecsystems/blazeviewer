@@ -1,0 +1,222 @@
+// Browse on the Mac (task #260): what the pane knows and what it asks for. The core has the folders, the rows, their
+// order and what a key means. This takes over what it says, and asks for a row only when that's drawn.
+//
+// **A trial behind a switch** (`BrowseModel.isOn`), off for everybody. What the owner has decided about it is in
+// `.taskmaster/docs/browse-plan.md`.
+
+import AppKit
+import BlazeMacFfi
+
+/// One row of the list, as it's drawn.
+struct BrowseRow: Equatable {
+    let name: String
+    let isFolder: Bool
+    /// The folder it's in, when files of several are listed together.
+    let folder: String
+    let checked: Bool
+    /// It's the one on screen, or the one playing.
+    let here: Bool
+    /// `nil` until it's known, and for a folder.
+    let size: Int64?
+    let modified: Date?
+}
+
+/// One row of the tree beside it.
+struct BrowseTreeRow: Equatable {
+    let name: String
+    let path: String
+    let depth: Int
+    let expanded: Bool
+    let loading: Bool
+    let hasChildren: Bool
+    /// The folder that's listed.
+    let here: Bool
+    /// The way up, on top of the tree. It has no path.
+    var isUp = false
+}
+
+/// What the core said last. The rows themselves stay there.
+struct BrowseState: Equatable {
+    var visible = false
+    var version: UInt64 = 0
+    /// Another number when a picture, a size or a date has come.
+    var tiles: UInt64 = 0
+    var tree: UInt64 = 0
+    var above = ""
+    var filter = ""
+    var sortBy = 0
+    var reversed = false
+    var rows = 0
+    var of = 0
+    /// Empty: everything the viewer has open is listed.
+    var folder = ""
+    var reading = false
+    var pending = false
+    var trouble = ""
+    var canGoBack = false
+    var canGoForward = false
+    var canGoUp = false
+    var focus: Int?
+    var top: Int?
+    var hasKeys = false
+    var checked = 0
+}
+
+@MainActor @Observable
+final class BrowseModel {
+    /// Whether this build shows Browse at all. The trial copy says so in its Info.plist, and a test in its environment.
+    static let isOn = ProcessInfo.processInfo.environment["BLAZE_BROWSE"] == "1"
+        || Bundle.main.object(forInfoDictionaryKey: "BlazeBrowse") as? Bool == true
+
+    private(set) var state = BrowseState()
+    /// Goes up when somebody asks for the filter with ⌘F.
+    private(set) var filterAsked = 0
+
+    /// The widths, for as long as the app runs.
+    var treeWidth: CGFloat = 180
+    var listWidth: CGFloat = 340
+
+    @ObservationIgnored private let core: AppCoreHandle
+    /// Have the core go on, and take in what it says.
+    @ObservationIgnored private let pump: () -> Void
+    @ObservationIgnored private var pictures: [Int: (key: UInt64, image: NSImage)] = [:]
+    @ObservationIgnored private var picturesOf: UInt64 = 0
+
+    init(core: AppCoreHandle, pump: @escaping () -> Void) {
+        self.core = core
+        self.pump = pump
+    }
+
+    /// Something about a panel has changed.
+    func refresh() {
+        guard Self.isOn else { return }
+        let v = core.browse_view()
+        let new = BrowseState(
+            visible: v.visible, version: v.version, tiles: v.tiles, tree: v.tree, above: v.above.toString(),
+            filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, rows: Int(v.rows), of: Int(v.of),
+            folder: v.folder.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
+            canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
+            focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), hasKeys: v.has_keys,
+            checked: Int(v.checked))
+        if !new.visible { pictures.removeAll() }
+        // What's set to what it was would still be drawn anew.
+        if new != state { state = new }
+    }
+
+    // MARK: - Rows
+
+    func row(_ i: Int) -> BrowseRow {
+        let r = core.browse_row(UInt(i))
+        return BrowseRow(
+            name: r.name.toString(), isFolder: r.is_folder, folder: r.folder.toString(), checked: r.checked, here: r.here,
+            size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil)
+    }
+
+    /// The file or folder on disk, or `nil` for one in an archive or a library. Nobody asks the disk about it: a share that
+    /// doesn't answer would stop the whole app.
+    func url(_ i: Int, isFolder: Bool) -> URL? {
+        let path = core.browse_path(UInt(i)).toString()
+        return path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: isFolder)
+    }
+
+    /// The small picture, if it has come. It's made into an image once.
+    func picture(_ i: Int) -> NSImage? {
+        if picturesOf != state.version {
+            pictures.removeAll()
+            picturesOf = state.version
+        }
+        let key = core.browse_tile_key(UInt(i))
+        guard key != 0 else { return nil }
+        if let had = pictures[i], had.key == key { return had.image }
+        let (w, h) = (Int(core.browse_tile_width(UInt(i))), Int(core.browse_tile_height(UInt(i))))
+        let rgba = core.browse_tile_rgba(UInt(i))
+        guard w > 0, h > 0, rgba.len() == w * h * 4 else { return nil }
+        let data = Data(bytes: UnsafeRawPointer(rgba.as_ptr()), count: rgba.len())
+        guard let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let made = CGImage(
+                width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider, decode: nil,
+                shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        let image = NSImage(cgImage: made, size: NSSize(width: w, height: h))
+        if pictures.count > 400 { pictures.removeAll() }
+        pictures[i] = (key, image)
+        return image
+    }
+
+    /// The rows in sight, with how many pixels their pictures have on the longer side.
+    func inView(_ first: Int, _ last: Int, pixels: Int) {
+        core.browse_in_view(state.version, UInt(first), UInt(last), UInt32(pixels))
+        core.browse_scrolled(state.version, UInt(first))
+        pump()
+    }
+
+    /// The tree as it's drawn, the way up first.
+    var treeCount: Int { state.tree == 0 ? 0 : Int(core.browse_tree_count()) + (state.above.isEmpty ? 0 : 1) }
+
+    func treeRow(_ i: Int) -> BrowseTreeRow {
+        let up = state.above.isEmpty ? 0 : 1
+        if i < up {
+            return BrowseTreeRow(
+                name: state.above, path: "", depth: 0, expanded: false, loading: false, hasChildren: false, here: false,
+                isUp: true)
+        }
+        let r = core.browse_tree_row(UInt(i - up))
+        return BrowseTreeRow(
+            name: r.name.toString(), path: r.path.toString(), depth: Int(r.depth) + up, expanded: r.expanded,
+            loading: r.loading, hasChildren: r.has_children, here: r.here)
+    }
+
+    // MARK: - What somebody does
+
+    private func `do`(_ what: () -> Void) {
+        what()
+        pump()
+        refresh()
+    }
+
+    func toggle() { self.do { core.browse_toggle() } }
+
+    /// Somebody clicked the photo or a button for it, so the keys are the viewer's again.
+    func leave() {
+        guard Self.isOn, state.hasKeys else { return }
+        self.do { core.browse_take_keys(false) }
+    }
+
+    func takeKeys() { self.do { core.browse_take_keys(true) } }
+    func click(_ row: Int) { self.do { _ = core.browse_click(state.version, UInt(row)) } }
+    func open(_ row: Int) { self.do { _ = core.browse_open(state.version, UInt(row)) } }
+    func setFilter(_ text: String) { self.do { core.browse_set_filter(text) } }
+    func setSort(_ by: Int, reversed: Bool) { self.do { core.browse_set_sort(UInt8(by), reversed) } }
+    func back() { self.do { _ = core.browse_back() } }
+    func forward() { self.do { _ = core.browse_forward() } }
+    func up() { self.do { _ = core.browse_up() } }
+    func askForFilter() { filterAsked += 1 }
+
+    /// From the filter into the list, where the arrows go on.
+    func enterList() {
+        if state.focus == nil, state.rows > 0 { click(0) } else { takeKeys() }
+    }
+
+    /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
+    func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }
+    func viewFolder(_ row: Int) { self.do { _ = core.browse_view_folder(state.version, Int64(row)) } }
+
+    func clickTree(_ row: BrowseTreeRow) {
+        self.do {
+            core.browse_take_keys(true)
+            if row.isUp { core.browse_tree_up() } else if !row.here { core.browse_to(row.path) }
+        }
+    }
+
+    func toggleTree(_ row: BrowseTreeRow) { self.do { core.browse_tree_toggle(row.path) } }
+
+    /// A double-click in the tree. Its first click has listed the folder.
+    func openTree(_ row: BrowseTreeRow) {
+        guard !row.isUp else { return }
+        self.do {
+            if !row.here { core.browse_to(row.path) }
+            _ = core.browse_view_folder(state.version, -1)
+        }
+    }
+}

@@ -393,6 +393,16 @@ final class MenuBar: NSObject {
         return item
     }
 
+    /// A trial (task #260), so it isn't one of the core's commands yet.
+    private func browseItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Browse", action: #selector(toggleBrowse), keyEquivalent: "b")
+        item.keyEquivalentModifierMask = [.command]
+        item.target = self
+        return item
+    }
+
+    @objc private func toggleBrowse() { model?.browse.toggle() }
+
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
         if title == "Playback" || title == "Edit" { menu.delegate = self }
@@ -716,6 +726,7 @@ final class MenuBar: NSObject {
             item("full_exif", "Show Detailed Info", key: "i"),
             item("folder_tree", "Show Folder Tree"),
             item("thumbnails", "Show Thumbnails"),
+        ] + (BrowseModel.isOn ? [browseItem()] : []) + [
             // Export mode takes the Inspector's place (task #89); E toggles it.
             item("export_mode", "Export Mode"),
             item("toggle_panels", "Hide Panels"),

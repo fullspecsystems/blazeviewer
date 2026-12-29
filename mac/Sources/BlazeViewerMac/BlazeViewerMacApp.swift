@@ -307,7 +307,27 @@ struct ContentView: View {
             && !model.exportNoticeVisible && !model.fullscreenHintVisible
     }
 
+    /// What the photo needs beside Browse, so that its panels still fit.
+    private static let leastPhoto: CGFloat = 360
+    @State private var windowWidth: CGFloat = 0
+
     var body: some View {
+        if BrowseModel.isOn {
+            // Side by side, so Browse never covers anything. Everything over the photo goes by the photo's own room.
+            HStack(spacing: 0) {
+                if model.browse.state.visible {
+                    BrowsePane(
+                        model: model, browse: model.browse, room: max(190, windowWidth - Self.leastPhoto))
+                }
+                photo(leastWidth: model.browse.state.visible ? Self.leastPhoto : 520)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        } else {
+            photo(leastWidth: 520)
+        }
+    }
+
+    private func photo(leastWidth: CGFloat) -> some View {
         MetalCanvas(model: model)
             // The borderless speed mode (F) keeps `.titled` (a borderless NSWindow can't
             // become key) and instead extends content under a transparent titlebar
@@ -338,7 +358,7 @@ struct ContentView: View {
                 }
             }
             .ignoresSafeArea()
-            .frame(minWidth: 520, minHeight: 360)
+            .frame(minWidth: leastWidth, minHeight: 360)
             // Track the OS window-corner radius for the shared edge gap (macOS 26+). Full-bleed
             // behind the canvas, so its corner-adaptive insets are the window's; older systems
             // keep `edge`.

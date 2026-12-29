@@ -6917,7 +6917,11 @@ mod ffi {
     // Browse (task #260, `browse.rs`), but for the rows themselves.
     #[swift_bridge(swift_repr = "struct")]
     struct BrowseViewFfi {
+        // Open, and not hidden with Tab.
         visible: bool,
+        // Another number with every change of the tree beside the rows, 0 without one, and the folder above it.
+        tree: u64,
+        above: String,
         // Another number whenever the rows are others, and whenever a tile, a size or a date has come.
         version: u64,
         tiles: u64,
@@ -6945,6 +6949,18 @@ mod ffi {
         has_keys: bool,
         checked: usize,
         checked_hidden: usize,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseTreeRowFfi {
+        name: String,
+        path: String,
+        depth: u32,
+        expanded: bool,
+        loading: bool,
+        has_children: bool,
+        // The folder that's listed.
+        here: bool,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -7614,7 +7630,14 @@ mod ffi {
         fn tree_row_loading(&self, i: usize) -> bool;
         // Browse (task #260).
         fn browse_show(&mut self, on: bool);
+        fn browse_toggle(&mut self);
         fn browse_view(&self) -> BrowseViewFfi;
+        fn browse_click(&mut self, version: u64, row: usize) -> bool;
+        fn browse_path(&self, row: usize) -> String;
+        fn browse_tree_count(&self) -> usize;
+        fn browse_tree_row(&self, row: usize) -> BrowseTreeRowFfi;
+        fn browse_tree_toggle(&mut self, folder: &str);
+        fn browse_tree_up(&mut self);
         fn browse_row(&self, row: usize) -> BrowseRowFfi;
         fn browse_tile_key(&self, row: usize) -> u64;
         fn browse_tile_width(&self, row: usize) -> u32;

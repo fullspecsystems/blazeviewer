@@ -20,11 +20,18 @@ impl AppCoreHandle {
         self.core.show_browse(on);
     }
 
+    pub(crate) fn browse_toggle(&mut self) {
+        self.core.now = Instant::now();
+        self.core.toggle_browse();
+    }
+
     pub(crate) fn browse_view(&self) -> ffi::BrowseViewFfi {
         let view = self.core.browse_view();
         let row = |row: Option<usize>| row.map_or(-1, |r| r as i64);
         ffi::BrowseViewFfi {
-            visible: self.core.browse_visible(),
+            visible: self.core.browse_on_screen(),
+            tree: self.core.browse_tree_version(),
+            above: self.core.browse_tree_above().unwrap_or_default(),
             version: view.version,
             tiles: self.core.browse_tiles_version(),
             filter: view.filter,
@@ -160,6 +167,55 @@ impl AppCoreHandle {
         self.core.browse_open(At { version, row })
     }
 
+    pub(crate) fn browse_click(&mut self, version: u64, row: usize) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_click(At { version, row })
+    }
+
+    /// The file or folder on disk, or nothing.
+    pub(crate) fn browse_path(&self, row: usize) -> String {
+        let path = self.core.browse_path(row);
+        path.map_or(String::new(), |p| p.to_string_lossy().into_owned())
+    }
+
+    pub(crate) fn browse_tree_count(&self) -> usize {
+        self.core.browse_tree_rows().len()
+    }
+
+    pub(crate) fn browse_tree_row(&self, row: usize) -> ffi::BrowseTreeRowFfi {
+        let rows = self.core.browse_tree_rows();
+        let Some(row) = rows.get(row) else {
+            return ffi::BrowseTreeRowFfi {
+                name: String::new(),
+                path: String::new(),
+                depth: 0,
+                expanded: false,
+                loading: false,
+                has_children: false,
+                here: false,
+            };
+        };
+        ffi::BrowseTreeRowFfi {
+            name: row.name.to_string(),
+            path: row.path.to_string_lossy().into_owned(),
+            depth: row.depth,
+            expanded: row.expanded,
+            loading: row.loading,
+            has_children: row.has_children,
+            here: row.is_current,
+        }
+    }
+
+    pub(crate) fn browse_tree_toggle(&mut self, folder: &str) {
+        self.core.now = Instant::now();
+        self.core.browse_tree_toggle(std::path::Path::new(folder));
+    }
+
+    pub(crate) fn browse_tree_up(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_tree_up();
+    }
+
     /// Show a folder in the viewer: the row's, or with a negative one the folder that's listed.
     pub(crate) fn browse_view_folder(&mut self, version: u64, row: i64) -> bool {
         self.core.now = Instant::now();
@@ -210,6 +266,7 @@ mod tests {
                 h.core.tick();
                 let view = h.browse_view();
                 let known = view.rows == 0 || h.browse_row(0).modified > 0.0;
+                let known = known && (0..h.browse_tree_count()).any(|i| h.browse_tree_row(i).here);
                 if !view.pending && known {
                     return view;
                 }
@@ -219,6 +276,16 @@ mod tests {
             }
         };
         let view = settle(&mut h);
+        assert_eq!(h.browse_path(2), dir.join("b.jpg").display().to_string());
+        assert_eq!(h.browse_path(99), "");
+        let tree: Vec<_> = (0..h.browse_tree_count())
+            .map(|i| h.browse_tree_row(i))
+            .collect();
+        let here = tree.iter().position(|r| r.here).expect("the folder");
+        assert_eq!(tree[here].path, dir.display().to_string());
+        assert!(tree[here].expanded && !view.above.is_empty() && view.tree != 0);
+        assert_eq!((&*tree[here + 1].name, tree[here + 1].depth), ("in", 2));
+        assert!(h.browse_tree_row(tree.len()).name.is_empty());
         assert!(view.visible && view.can_go_up && !view.reading && view.trouble.is_empty());
         assert_eq!((view.rows, view.folders, view.focus), (3, 1, -1));
         assert_eq!(view.folder, dir.display().to_string());

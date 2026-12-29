@@ -32,6 +32,47 @@ impl Drop for FolderAnswer {
     }
 }
 
+/// Have the open folders read that haven't been, a few at a time (task #313): each takes a thread, and on a share that
+/// doesn't answer it's gone for as long as that takes. The others wait for their turn.
+pub(super) fn read_open_folders(
+    tree: &crate::fs_tree::FsTree,
+    io: &mut crate::app_core::FsTreeIo,
+    readers: &crate::readers::Readers,
+    now: Instant,
+    show_archives: bool,
+) {
+    if std::mem::replace(&mut io.looked_at, tree.shape()) != tree.shape() {
+        io.waiting = tree.unread();
+        io.waiting.retain(|path| !io.pending.contains(path));
+        // The way to the folder on screen comes first.
+        let on_the_way = |path: &Path| tree.current().is_some_and(|c| c.starts_with(path));
+        let order = |path: &PathBuf| (!on_the_way(path), path.clone());
+        io.waiting.sort_by_cached_key(order);
+    }
+    let mut full: Vec<crate::readers::Place> = Vec::new();
+    for path in std::mem::take(&mut io.waiting) {
+        let place = crate::readers::Place::of(&path);
+        if full.contains(&place) {
+            io.waiting.push(path);
+            continue;
+        }
+        let (tx, folder) = (io.tx.clone(), path.clone());
+        // Read subfolders always, and archive files too when Show Archives is on
+        // (task #108) — an archive shows as a leaf zipper row inside the folder.
+        let begun = readers.run_now(place.clone(), move || {
+            let mut answer = FolderAnswer::to(tx, folder);
+            answer.0 .1 = crate::folder_tree::dir_children(&answer.0 .0, show_archives);
+        });
+        if begun {
+            io.asked = Some(now);
+            io.pending.insert(path);
+        } else {
+            full.push(place);
+            io.waiting.push(path);
+        }
+    }
+}
+
 impl AppCore {
     /// Apply the tree's visibility after a hide/reveal: clear the bitmap when hidden,
     /// force a rebuild against fresh state when revealed (the signature gate re-runs
@@ -630,43 +671,12 @@ impl AppCore {
         }
     }
 
-    /// Have the open folders read that haven't been, a few at a time (task #313): each takes a thread, and on a share that
-    /// doesn't answer it's gone for as long as that takes. The others wait for their turn.
     fn read_open_folders(&mut self) {
         let (Some(tree), Some(io)) = (self.fs_tree.as_ref(), self.fs_tree_io.as_mut()) else {
             return;
         };
-        if std::mem::replace(&mut io.looked_at, tree.shape()) != tree.shape() {
-            io.waiting = tree.unread();
-            io.waiting.retain(|path| !io.pending.contains(path));
-            // The way to the folder on screen comes first.
-            let on_the_way = |path: &Path| tree.current().is_some_and(|c| c.starts_with(path));
-            let order = |path: &PathBuf| (!on_the_way(path), path.clone());
-            io.waiting.sort_by_cached_key(order);
-        }
-        let mut full: Vec<crate::readers::Place> = Vec::new();
-        for path in std::mem::take(&mut io.waiting) {
-            let place = crate::readers::Place::of(&path);
-            if full.contains(&place) {
-                io.waiting.push(path);
-                continue;
-            }
-            let (tx, folder) = (io.tx.clone(), path.clone());
-            // Read subfolders always, and archive files too when Show Archives is on
-            // (task #108) — an archive shows as a leaf zipper row inside the folder.
-            let show_archives = self.settings.show_archives;
-            let begun = self.tree_readers.run_now(place.clone(), move || {
-                let mut answer = FolderAnswer::to(tx, folder);
-                answer.0 .1 = crate::folder_tree::dir_children(&answer.0 .0, show_archives);
-            });
-            if begun {
-                io.asked = Some(self.now);
-                io.pending.insert(path);
-            } else {
-                full.push(place);
-                io.waiting.push(path);
-            }
-        }
+        let show_archives = self.settings.show_archives;
+        read_open_folders(tree, io, &self.tree_readers, self.now, show_archives);
     }
 
     /// When to look for folders that are being read, while somebody sees the tree: with the next frame, and less often

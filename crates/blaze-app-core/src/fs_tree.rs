@@ -509,6 +509,13 @@ impl FsTree {
         self.changed();
     }
 
+    /// Leave this folder open when somebody goes somewhere else, as if they had opened it with the chevron.
+    pub fn keep_open(&mut self, path: &Path) {
+        let node = self.nodes.entry(path.to_path_buf()).or_default();
+        (node.expanded, node.user_expanded) = (true, true);
+        self.changed();
+    }
+
     /// Collapse a folder (keeps its already-read children cached for a cheap re-expand).
     pub fn collapse(&mut self, path: &Path) {
         if let Some(n) = self.nodes.get_mut(path) {

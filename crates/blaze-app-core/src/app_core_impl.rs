@@ -22,6 +22,7 @@ mod batch;
 mod browse;
 mod browse_keys;
 mod browse_tiles;
+pub(crate) mod browse_tree;
 mod bursts;
 mod chapter_art;
 mod chapters;

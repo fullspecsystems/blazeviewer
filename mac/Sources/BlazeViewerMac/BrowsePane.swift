@@ -1,0 +1,225 @@
+// Browse beside the picture (task #260): the bar, the tree, the list, and a line at the bottom. It isn't a panel over
+// the photo. The photo gets the room that's left, so nothing of it is ever covered.
+
+import AppKit
+import SwiftUI
+
+struct BrowsePane: View {
+    let model: CoreModel
+    let browse: BrowseModel
+    /// All the room it may take, with some left for the photo.
+    let room: CGFloat
+
+    /// Under this the tree would leave no list.
+    private static let leastList: CGFloat = 190
+    private static let leastTree: CGFloat = 140
+
+    private var hasTree: Bool { browse.state.tree != 0 && room >= Self.leastTree + Self.leastList }
+    private var tree: CGFloat { min(max(browse.treeWidth, Self.leastTree), room - Self.leastList) }
+    private var list: CGFloat { min(max(browse.listWidth, Self.leastList), room - (hasTree ? tree : 0)) }
+
+    var body: some View {
+        let state = browse.state
+        VStack(spacing: 0) {
+            bar(state)
+            Divider()
+            HStack(spacing: 0) {
+                if hasTree {
+                    BrowseTree(model: browse)
+                        .frame(width: tree)
+                        .overlay(alignment: .trailing) {
+                            ResizeHandle(
+                                model: model,
+                                width: Binding(get: { tree }, set: { browse.treeWidth = $0 }),
+                                minWidth: Self.leastTree, maxWidth: max(Self.leastTree, room - list), sign: 1)
+                        }
+                        .zIndex(1)
+                    Divider()
+                }
+                VStack(spacing: 0) {
+                    BrowseList(model: browse, width: list)
+                        .overlay { nothing(state) }
+                    Divider()
+                    foot(state)
+                }
+                .frame(width: list)
+                .background(Color(nsColor: .controlBackgroundColor))
+            }
+        }
+        .frame(width: list + (hasTree ? tree + 1 : 0))
+        .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
+        // A `Divider` in an overlay lies down.
+        .overlay(alignment: .trailing) { Color(nsColor: .separatorColor).frame(width: 1).ignoresSafeArea() }
+        .overlay(alignment: .trailing) {
+            ResizeHandle(
+                model: model,
+                width: Binding(get: { list }, set: { browse.listWidth = $0 }),
+                minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1)
+        }
+        .arrowCursorOnHover()
+    }
+
+    // MARK: - The bar
+
+    private func bar(_ state: BrowseState) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 2) {
+                step("chevron.left", "Back", "⌘[", state.canGoBack) { browse.back() }
+                step("chevron.right", "Forward", "⌘]", state.canGoForward) { browse.forward() }
+                step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp) { browse.up() }
+                Text(Self.title(state))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.leading, 6)
+                    .help(state.folder)
+                Spacer(minLength: 8)
+                ViewThatFits(in: .horizontal) {
+                    view(state) { Label("View This Folder", systemImage: "photo") .fixedSize() }
+                    view(state) { Image(systemName: "photo") }
+                }
+            }
+            BrowseFilterField(browse: browse, asked: browse.filterAsked)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+
+    private func step(
+        _ icon: String, _ name: String, _ key: String, _ on: Bool, _ action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!on)
+        .help("\(name) (\(key))")
+        .accessibilityLabel(name)
+    }
+
+    private func view(_ state: BrowseState, @ViewBuilder _ label: () -> some View) -> some View {
+        Button { browse.viewThisFolder() } label: { label() }
+            .buttonStyle(.borderedProminent)
+            .disabled(state.folder.isEmpty || !state.trouble.isEmpty)
+            .help("Load everything in this folder into the viewer")
+            .accessibilityLabel("View This Folder")
+    }
+
+    static func title(_ state: BrowseState) -> String {
+        guard !state.folder.isEmpty else { return "Open Files" }
+        let name = (state.folder as NSString).lastPathComponent
+        return name.isEmpty ? state.folder : name
+    }
+
+    // MARK: - Instead of rows, and below them
+
+    @ViewBuilder
+    private func nothing(_ state: BrowseState) -> some View {
+        if !state.trouble.isEmpty {
+            words(state.trouble)
+        } else if state.reading {
+            ProgressView().controlSize(.small)
+        } else if state.rows == 0, !state.pending {
+            words(state.filter.isEmpty ? "No photos, videos or folders here" : "Nothing here matches “\(state.filter)”")
+        }
+    }
+
+    private func words(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(24)
+            .allowsHitTesting(false)
+    }
+
+    private func foot(_ state: BrowseState) -> some View {
+        Text(Self.count(state))
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .frame(height: 22)
+    }
+
+    static func count(_ state: BrowseState) -> String {
+        guard !state.reading, state.trouble.isEmpty else { return " " }
+        let items = "\(state.of.formatted()) \(state.of == 1 ? "item" : "items")"
+        let listed = state.filter.isEmpty ? items : "\(state.rows.formatted()) of \(items)"
+        return state.checked == 0 ? listed : "\(state.checked.formatted()) selected, \(listed)"
+    }
+}
+
+/// The filter. A field of AppKit's own, because it has to say when it's left with the arrows or Return, and an input
+/// method's keys must stay its own meanwhile.
+private struct BrowseFilterField: NSViewRepresentable {
+    let browse: BrowseModel
+    let asked: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(browse) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = "Filter"
+        field.setAccessibilityLabel("Filter by name")
+        field.delegate = context.coordinator
+        field.focusRingType = .default
+        field.sendsSearchStringImmediately = true
+        context.coordinator.asked = asked
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        // Another folder begins without one. What's being typed is never written over.
+        let typing = field.currentEditor() != nil
+        if field.stringValue != browse.state.filter, !typing || browse.state.filter.isEmpty && !context.coordinator.fresh {
+            field.stringValue = browse.state.filter
+        }
+        context.coordinator.fresh = false
+        guard context.coordinator.asked != asked else { return }
+        context.coordinator.asked = asked
+        field.window?.makeFirstResponder(field)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        private let browse: BrowseModel
+        var asked = 0
+        /// Something has been typed that the core hasn't said back yet.
+        var fresh = false
+
+        init(_ browse: BrowseModel) { self.browse = browse }
+
+        func controlTextDidChange(_ note: Notification) {
+            guard let field = note.object as? NSSearchField else { return }
+            fresh = true
+            browse.setFilter(field.stringValue)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            switch command {
+            case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertNewline(_:)),
+                #selector(NSResponder.insertTab(_:)):
+                leave(control)
+                browse.enterList()
+            case #selector(NSResponder.cancelOperation(_:)):
+                if control.stringValue.isEmpty {
+                    leave(control)
+                    browse.takeKeys()
+                } else {
+                    control.stringValue = ""
+                    fresh = true
+                    browse.setFilter("")
+                }
+            default: return false
+            }
+            return true
+        }
+
+        /// The field has the keyboard no more, and nobody else needs it: keys go through the app's monitor.
+        private func leave(_ control: NSControl) { control.window?.makeFirstResponder(nil) }
+    }
+}

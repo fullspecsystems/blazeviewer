@@ -230,6 +230,8 @@ pub struct Browse {
     pub(crate) known: Option<Known>,
     /// Those on their way.
     pub(crate) asking: Option<crate::browse_tiles::Asking>,
+    /// The folders beside the rows.
+    pub(crate) tree: Option<crate::app_core_impl::browse_tree::BrowseTree>,
     /// The folder may have changed since it was read.
     pub(crate) stale: bool,
     /// The viewer is still reading the folder that Browse went to together with it. What it finds isn't news.

@@ -245,6 +245,7 @@ final class MetalCanvasNSView: NSView {
             return
         }
         canvasPressActive = true
+        model?.browse.leave()
         // Track the press position first so control hit-tests see the click point.
         let (x, y) = corePoint(for: event)
         model?.modifiersChanged(event.modifierFlags)

@@ -59,11 +59,14 @@ impl AppCore {
     /// hints stay their own ephemeral layer, untouched by `Tab`.
     pub fn toggle_panels(&mut self) {
         self.pdf_pane_restore = None; // An explicit choice inside a PDF wins on exit.
-        if !self
-            .panels
-            .toggle_hidden(self.folder_tree_open, self.info_line || self.bar_stays())
-        {
+        if !self.panels.toggle_hidden(
+            self.folder_tree_open || self.browse.visible,
+            self.info_line || self.bar_stays(),
+        ) {
             return;
+        }
+        if self.panels.hidden {
+            self.browse_take_keys(false); // Browse goes with the others, and the arrows are the photo's
         }
         self.refresh_tree_visibility();
         self.refresh_slot();

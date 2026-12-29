@@ -27,6 +27,11 @@ enum SheetKind: String, Identifiable {
 final class CoreModel {
     /// The Rust engine. All calls happen on the main actor.
     private let core: AppCoreHandle
+    /// The file browser beside the photo, a trial behind a switch (task #260).
+    @ObservationIgnored private(set) lazy var browse = BrowseModel(core: core) { [weak self] in
+        self?.kick()
+        self?.drainEffects()
+    }
     let pdfText = PDFTextInteraction()
     @ObservationIgnored private var pdfVisibility = PageTextVisibility()
 
@@ -797,6 +802,17 @@ final class CoreModel {
             {
                 self.transcriptSearchAsked += 1
                 return nil
+            }
+            // ⌘F in Browse goes to its filter, and what's typed there is the field's.
+            if self.browse.state.visible, event.type == .keyDown {
+                if name.uppercased() == "F", f.intersection([.command, .control, .option, .shift]) == .command,
+                    !self.core.key_is_bound(name, false, false, false, true)
+                {
+                    self.browse.askForFilter()
+                    return nil
+                }
+                let editor = host.firstResponder as? NSTextView
+                if editor?.delegate is NSSearchField, !f.contains(.command) { return event }
             }
             // Typing a speaker's name. Return and Esc are the field's own.
             if self.speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }
@@ -4195,6 +4211,7 @@ final class CoreModel {
             refreshExportPanel()
             refreshTree()
             refreshThumbs()
+            browse.refresh()
             syncToolbar() // the folder-tree / inspector toggle state lives here, not MenuState
         case .ShowContextMenu(
             let hasImage, let hasMotion, let canReveal, let canModifyFile, let fullscreen,

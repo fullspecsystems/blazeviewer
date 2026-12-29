@@ -90,7 +90,8 @@ fn a_tree_can_be_browsed_with_the_keys_alone() {
 
 /// Nobody who is at a row and presses Delete means the photo in the viewer. Every command there is, by key and from the
 /// menu bar: the photo stays, its file stays, and nothing about it is asked, sent, copied or saved. Space alone goes to
-/// another photo ([`space_goes_to_the_next_photo_as_in_the_viewer`]).
+/// another photo ([`space_goes_to_the_next_photo_as_in_the_viewer`]), and the keys that go to another row show the photo that's
+/// there ([`a_photo_is_shown_at_once`]).
 #[test]
 fn no_command_reaches_the_photo_while_browse_has_the_keys() {
     let (_dir, root) = tree(&FILES);
@@ -113,6 +114,14 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
         for chord in core.keymap.bindings_for(action).to_vec() {
             if chord.code == BlazeKey::Space {
                 assert!(matches!(action, Action::Next | Action::SkipNext));
+                continue;
+            }
+            use BlazeKey::*;
+            if matches!(
+                chord.code,
+                ArrowUp | ArrowDown | Home | End | PageUp | PageDown
+            ) && !(chord.ctrl || chord.shift || chord.alt || chord.logo)
+            {
                 continue;
             }
             press(&mut core, &chord.to_string());
@@ -252,14 +261,13 @@ fn space_goes_to_the_next_photo_as_in_the_viewer() {
     assert!(core.browse_view().has_keys);
     press(&mut core, "Shift+Space");
     assert_eq!(now(&core), (Some(4), "e.jpg".into()));
-    // The arrows only go from row to row, and then the focus is somebody's own.
-    press(&mut core, "Up");
-    press(&mut core, "Up");
-    assert_eq!(now(&core), (Some(4), "c.jpg".into()));
+    // On a folder the focus is somebody's own, and stays there.
+    press(&mut core, "Home");
+    assert_eq!(now(&core), (Some(4), "in".into()));
     press(&mut core, "Space");
     let (photo, focus) = now(&core);
     assert_ne!(photo, Some(4));
-    assert_eq!(focus, "c.jpg");
+    assert_eq!(focus, "in");
     // In another folder, too, and Browse stays there.
     core.browse_to(root.join("trip/in"));
     settle(&mut core);
@@ -307,4 +315,114 @@ fn only_space_goes_to_another_photo_from_browse() {
     core.browse_take_keys(false);
     press(&mut core, "N");
     assert_eq!(core.playlist.current(), Some(1), "it is a key for Next");
+}
+
+/// A click shows a photo at once, and so do the arrows (the owner, 2026-12-28). A folder is only selected: looking into
+/// it takes Return or a double-click.
+#[test]
+fn a_photo_is_shown_at_once() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let click = |core: &mut AppCore, name: &str| {
+        let row = rows(core).iter().position(|n| n == name).unwrap();
+        let version = core.browse_view().version;
+        assert!(core.browse_click(crate::browse::At { version, row }));
+        settle(core);
+    };
+    let now = |core: &AppCore| {
+        let shown = core.displayed_item.or(core.target_item);
+        let shown = core.source.path(shown.unwrap()).unwrap().to_owned();
+        let name = shown.strip_prefix(&root).unwrap().display().to_string();
+        (name, focused(core).unwrap())
+    };
+    let is = |shown: &str, at: &str| (shown.to_string(), at.to_string());
+    click(&mut core, "d.jpg");
+    assert_eq!(now(&core), is("trip/d.jpg", "d.jpg"));
+    assert!(core.browse_view().has_keys, "the arrows go on from there");
+    press(&mut core, "Up");
+    assert_eq!(now(&core), is("trip/c.jpg", "c.jpg"));
+    click(&mut core, "in");
+    assert_eq!(now(&core), is("trip/c.jpg", "in"));
+    // In a folder that the viewer isn't in: looking around changes nothing, and a click on a photo does.
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    assert_eq!(core.source.len(), 5);
+    let opens = |core: &AppCore| {
+        let at = |e: &contract::CoreEffect| match e {
+            contract::CoreEffect::BeginDirScan {
+                cursor: blaze_core::open::Cursor::At(path),
+                ..
+            } => Some(path.clone()),
+            _ => None,
+        };
+        core.effects.iter().find_map(at)
+    };
+    assert_eq!(opens(&core), None);
+    click(&mut core, "z.jpg");
+    assert_eq!(opens(&core), Some(root.join("other/z.jpg")));
+    assert_eq!(rows(&core), ["z.jpg"]);
+}
+
+/// ⌘B opens it with the keys in the list, and closes it again. Tab hides it with the other panels, and then the keys are
+/// the photo's. While it's hidden ⌘B brings everything back, as the other panels' keys do.
+#[test]
+fn browse_opens_closes_and_hides_like_a_panel() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let now = |core: &AppCore| (core.browse_on_screen(), core.browse_view().has_keys);
+    core.toggle_browse();
+    assert_eq!(now(&core), (false, false));
+    core.toggle_browse();
+    settle(&mut core);
+    assert_eq!(now(&core), (true, true));
+    press(&mut core, "Tab");
+    assert_eq!(now(&core), (false, false));
+    assert!(core.browse_visible(), "it comes back with the others");
+    press(&mut core, "Space");
+    assert_eq!(core.playlist.current(), Some(1));
+    press(&mut core, "Tab");
+    assert_eq!(now(&core), (true, false));
+    press(&mut core, "Tab");
+    core.toggle_browse();
+    assert_eq!(now(&core), (true, true));
+    assert!(!core.panels.hidden);
+    // Closed, there's nothing for Tab to hide.
+    core.toggle_browse();
+    press(&mut core, "Tab");
+    assert!(!core.panels.hidden);
+}
+
+/// What can be dragged somewhere: files and folders on disk.
+#[test]
+fn a_row_knows_its_path() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let path = |core: &AppCore, row| core.browse_path(row).map(Path::to_path_buf);
+    assert_eq!(path(&core, 0), Some(root.join("trip/in")));
+    assert_eq!(path(&core, 1), Some(root.join("trip/a.jpg")));
+    assert_eq!(path(&core, 99), None);
+    filter(&mut core, "e");
+    assert_eq!(rows(&core), ["e.jpg"]);
+    assert_eq!(path(&core, 0), Some(root.join("trip/e.jpg")));
+    core.browse_all_open();
+    settle(&mut core);
+    assert_eq!(path(&core, 0), Some(root.join("trip/a.jpg")));
+}
+
+/// While a film is on, paused or not, a click and the arrows only select. Return opens the file.
+#[test]
+fn nothing_that_plays_is_ended_by_a_click() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 1);
+    let film = plays(&mut core);
+    let before = Undisturbed::of(&core);
+    let version = core.browse_view().version;
+    assert!(core.browse_click(crate::browse::At { version, row: 4 }));
+    assert_eq!(focused(&core).as_deref(), Some("d.jpg"));
+    press(&mut core, "Down");
+    press(&mut core, "Home");
+    press(&mut core, "End");
+    looks_undisturbed(&core, &before, film, "clicks and arrows");
+    press(&mut core, "Enter");
+    assert_eq!(core.playlist.current(), Some(4));
 }

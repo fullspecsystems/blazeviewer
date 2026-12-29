@@ -69,6 +69,7 @@ impl AppCore {
         let page = self.browse.tiles.in_view;
         let page = page.map_or(1, |v| (v.last - v.first).max(1)) as isize;
         let to = |row: usize| At { version, row };
+        let went = self.browse.focus.clone();
         match meaning {
             Meaning::Viewer => return false,
             Meaning::Move(by) => self.browse_move_focus(by),
@@ -101,6 +102,13 @@ impl AppCore {
                 );
             }
             Meaning::Nothing => {}
+        }
+        let steps = matches!(
+            meaning,
+            Meaning::Move(_) | Meaning::Line(_) | Meaning::Page(_) | Meaning::First | Meaning::Last
+        );
+        if steps && self.browse.focus != went {
+            self.browse_look();
         }
         true
     }

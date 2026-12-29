@@ -1,0 +1,137 @@
+use super::super::browse::folder_tests::{tree, viewing};
+use super::super::browse::tests::{looks_undisturbed, plays, rows, settle, Undisturbed};
+use super::*;
+
+const FILES: [&str; 6] = [
+    "home/trip/a.jpg",
+    "home/trip/in/x.jpg",
+    "home/trip/in/deep/y.jpg",
+    "home/other/z.jpg",
+    "home/other/more/w.jpg",
+    "elsewhere/q.jpg",
+];
+
+/// The tree as it's drawn: one line for each row, two spaces for each level, and a star at the folder that's listed.
+fn drawn(core: &AppCore) -> Vec<String> {
+    let line = |r: &Row| {
+        let star = if r.is_current { "*" } else { "" };
+        format!("{}{}{star}", "  ".repeat(r.depth as usize), r.name)
+    };
+    core.browse_tree_rows().iter().map(line).collect()
+}
+
+fn wait(core: &mut AppCore) {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        settle(core);
+        if core.browse_tree_waits().is_none() {
+            return;
+        }
+        assert!(Instant::now() < end, "still reading: {:?}", drawn(core));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The folder that's listed among its siblings, and the way there. Going around in it leaves the viewer alone, and the
+/// Folders panel's own tree.
+#[test]
+fn the_tree_goes_along_with_what_is_listed() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    let film = plays(&mut core);
+    let before = Undisturbed::of(&core);
+    wait(&mut core);
+    assert_eq!(drawn(&core), ["home", "  other", "  trip*", "    in"]);
+    core.browse_to(root.join("home/trip/in"));
+    wait(&mut core);
+    assert_eq!(
+        drawn(&core),
+        ["home", "  other", "  trip", "    in*", "      deep"]
+    );
+    // One that was only on the way folds up again.
+    core.browse_to(root.join("home/other"));
+    wait(&mut core);
+    assert_eq!(drawn(&core), ["home", "  other*", "    more", "  trip"]);
+    core.browse_back();
+    wait(&mut core);
+    assert_eq!(drawn(&core).iter().position(|l| l.contains('*')), Some(3));
+    looks_undisturbed(&core, &before, film, "all of that");
+    assert!(core.fs_tree.is_none(), "nobody has opened that one");
+}
+
+/// Opening a folder in the tree lists nothing, and it stays open while somebody goes somewhere else, further up too.
+#[test]
+fn what_somebody_opens_in_the_tree_stays_open() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    wait(&mut core);
+    let listed = rows(&core);
+    core.browse_tree_toggle(&root.join("home/other"));
+    wait(&mut core);
+    assert_eq!(
+        drawn(&core),
+        ["home", "  other", "    more", "  trip*", "    in"]
+    );
+    assert_eq!(rows(&core), listed);
+    core.browse_up();
+    core.browse_up();
+    wait(&mut core);
+    let now = drawn(&core);
+    assert!(now[0].ends_with('*'), "{now:?}");
+    assert!(now.contains(&"    other".to_string()), "{now:?}");
+    assert!(now.contains(&"      more".to_string()), "{now:?}");
+    // The folder above the tree is one step away, without going there.
+    let above = core.browse_tree_above().unwrap();
+    let top = root.parent().unwrap().file_name().unwrap();
+    assert_eq!(Some(&*above), top.to_str());
+    core.browse_tree_up();
+    assert_eq!(core.browse_tree_rows()[0].name.to_string(), above);
+    assert_eq!(core.browse_view().folder.as_deref(), Some(&*root));
+}
+
+/// Somewhere that isn't in the tree, it begins there. For what isn't a folder there's none.
+#[test]
+fn another_place_has_another_tree() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    wait(&mut core);
+    core.browse_to(root.join("elsewhere"));
+    wait(&mut core);
+    let now = drawn(&core);
+    assert!(now.contains(&"  elsewhere*".to_string()), "{now:?}");
+    assert!(now.contains(&"  home".to_string()), "{now:?}");
+    core.browse_all_open();
+    wait(&mut core);
+    assert_eq!((drawn(&core).len(), core.browse_tree_version()), (0, 0));
+}
+
+/// A folder that turns up in what's listed is in the tree, without being read once more. One that's gone isn't.
+#[test]
+fn the_tree_learns_from_what_is_listed() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    wait(&mut core);
+    std::fs::create_dir(root.join("home/trip/new")).unwrap();
+    std::fs::rename(root.join("home/trip/in"), root.join("home/gone")).unwrap();
+    core.browse_refresh();
+    wait(&mut core);
+    assert_eq!(drawn(&core)[2..], ["  trip*", "    new"]);
+}
+
+/// Closed, it reads nothing and wakes nobody, and it's still there afterwards.
+#[test]
+fn a_closed_browser_leaves_its_tree_alone() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    wait(&mut core);
+    core.browse_tree_toggle(&root.join("home/other"));
+    core.show_browse(false);
+    for _ in 0..3 {
+        assert_eq!(core.tick_browse(core.now), None);
+    }
+    let io = &core.browse.tree.as_ref().unwrap().io;
+    assert!(io.pending.is_empty());
+    core.show_browse(true);
+    wait(&mut core);
+    assert_eq!(drawn(&core)[1..3], ["  other", "    more"]);
+}

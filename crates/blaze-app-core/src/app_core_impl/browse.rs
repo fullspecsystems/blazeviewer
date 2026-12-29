@@ -48,6 +48,36 @@ impl AppCore {
         self.browse.visible
     }
 
+    /// Open, and not hidden with Tab.
+    pub fn browse_on_screen(&self) -> bool {
+        self.browse.visible && !self.panels.hidden
+    }
+
+    /// Show Browse, with the keys in the list, or put it away. While Tab hides everything it only ever shows, like the
+    /// other panels.
+    pub fn toggle_browse(&mut self) {
+        let hidden = self.panels.reveal();
+        if hidden {
+            self.refresh_tree_visibility();
+            self.refresh_slot();
+        }
+        self.show_browse(hidden || !self.browse.visible);
+        self.browse_take_keys(true);
+        self.emit_panels_changed();
+    }
+
+    /// The file on disk that a row is about, or the folder. None for what's in an archive or a library.
+    pub fn browse_path(&self, row: usize) -> Option<&Path> {
+        let rows = self.browse_rows()?;
+        let entry = *rows.entries.get(row)?;
+        // `listing` gives a copy, and the path has to outlive it.
+        match (&self.browse.listing, &self.browse.place) {
+            (Some(listing), Place::Folder(_)) if rows.from(&listing.files) => listing.path(entry),
+            (_, Place::Deck) if rows.from(&self.source) => self.source.path(entry),
+            _ => None,
+        }
+    }
+
     /// Only the folders and files with these words in their names. Nothing is opened by it, however few are left.
     pub fn browse_set_filter(&mut self, text: &str) {
         self.follow_in_browse(); // so that it isn't cleared again a moment later
@@ -403,6 +433,7 @@ impl AppCore {
         self.browse.reading = None;
         self.browse.trouble = read.as_ref().err().copied();
         self.browse.listing = read.ok();
+        self.browse_tree_learns();
         if self.browse.listing.is_some() {
             self.ask_browse();
         } else {
@@ -425,6 +456,7 @@ impl AppCore {
         new |= self.poll_all_facts();
         new |= self.browse.poll();
         new |= self.go_along();
+        new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
         if new {
             self.emit_panels_changed();
@@ -435,6 +467,7 @@ impl AppCore {
             b.reading.as_ref().map(|r| r.asked),
             tiles.asking.as_ref().map(|a| a.asked),
             b.asking.as_ref().map(|a| a.asked),
+            self.browse_tree_waits(),
         ];
         let soon = b.arranging() || tiles.working();
         let soon = soon || drives.iter().flatten().any(|&asked| now < asked + SOON);
@@ -645,6 +678,31 @@ impl AppCore {
     pub fn browse_scrolled(&mut self, at: At) {
         if let Some(spot) = self.browse_spot(at) {
             self.browse.top = Some(spot);
+        }
+    }
+
+    /// A click on a row. It takes the keys, and a photo is on screen at once (the owner, 2026-12-28).
+    pub fn browse_click(&mut self, at: At) -> bool {
+        self.browse_take_keys(true);
+        let there = self.browse_focus(at);
+        if there {
+            self.browse_look();
+        }
+        there
+    }
+
+    /// Somebody has gone to another row, by click or by key: show its file. **While a film or a song is on, it's only
+    /// selected**, paused or not, so nothing ends by accident. A folder is looked into on purpose, with Return or a
+    /// double-click.
+    pub(super) fn browse_look(&mut self) {
+        let view = self.browse_view();
+        let Some(row) = view.focus.filter(|_| !self.space_toggles_video()) else {
+            return;
+        };
+        let shows = (self.browse_row(row)).is_some_and(|row| !row.is_folder && !row.here);
+        if shows {
+            let version = view.version;
+            self.browse_open(At { version, row });
         }
     }
 

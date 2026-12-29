@@ -1,0 +1,183 @@
+import AppKit
+import BlazeMacFfi
+import SwiftUI
+import XCTest
+
+@testable import BlazeViewerMac
+
+/// Browse's pane (task #260) over a real folder and a real core, in a window that's never shown.
+@MainActor
+final class BrowseTests: XCTestCase {
+    private var root = URL(fileURLWithPath: "/")
+    private var core: AppCoreHandle!
+    private var browse: BrowseModel!
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "browse-\(UUID().uuidString)/Pictures")
+            .resolvingSymlinksInPath()
+        for folder in ["Iceland/Day 2", "Rome"] {
+            try FileManager.default.createDirectory(at: root.appending(path: folder), withIntermediateDirectories: true)
+        }
+        let files = ["Black beach", "Geyser", "Glacier walk", "Northern lights", "Waterfall"]
+        for (i, name) in files.enumerated() {
+            try picture(i).write(to: root.appending(path: "Iceland/\(name).jpg"))
+        }
+        core = AppCoreHandle(800, 600, 2)
+        browse = BrowseModel(core: core) { [weak self] in self?.core.tick() }
+    }
+
+    override func tearDown() async throws {
+        browse = nil
+        core = nil
+        try? FileManager.default.removeItem(at: root.deletingLastPathComponent())
+    }
+
+    /// A picture with a colour of its own.
+    private func picture(_ i: Int) throws -> Data {
+        let rep = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 300, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor(hue: CGFloat(i) / 5, saturation: 0.6, brightness: 0.9, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: 300, height: 200).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return try XCTUnwrap(rep.representation(using: .jpeg, properties: [:]))
+    }
+
+    /// Let the core work until `done`.
+    private func wait(_ what: String, _ done: () -> Bool) {
+        let end = Date().addingTimeInterval(10)
+        while Date() < end {
+            core.tick()
+            browse.refresh()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            if !browse.state.pending, !browse.state.reading, done() { return }
+        }
+        XCTFail("never: \(what)")
+    }
+
+    private func names() -> [String] { (0..<browse.state.rows).map { browse.row($0).name } }
+
+    private func open(_ folder: String) {
+        core.browse_show(true)
+        core.browse_to(root.appending(path: folder).path)
+        browse.refresh()
+        wait("the tree has the folder") { (0..<browse.treeCount).contains { browse.treeRow($0).here } }
+    }
+
+    private func table(in view: NSView) -> [NSTableView] {
+        ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(table)
+    }
+
+    func testTheRowsAreWhatsInTheFolder() throws {
+        try XCTSkipUnless(BrowseModel.isOn, "BLAZE_BROWSE=1 turns it on")
+        open("Iceland")
+        XCTAssertEqual(
+            names(), ["Day 2", "Black beach.jpg", "Geyser.jpg", "Glacier walk.jpg", "Northern lights.jpg", "Waterfall.jpg"])
+        XCTAssertTrue(browse.row(0).isFolder)
+        XCTAssertNil(browse.row(0).size)
+        XCTAssertGreaterThan(try XCTUnwrap(browse.row(1).size), 100)
+        XCTAssertLessThan(abs(try XCTUnwrap(browse.row(1).modified).timeIntervalSinceNow), 60)
+        XCTAssertEqual(browse.url(1, isFolder: false)?.path, root.appending(path: "Iceland/Black beach.jpg").path)
+        let tree = (0..<browse.treeCount).map { browse.treeRow($0) }
+        XCTAssertTrue(tree[0].isUp)
+        XCTAssertEqual(tree.dropFirst().map(\.name), ["Pictures", "Iceland", "Day 2", "Rome"])
+        XCTAssertEqual(tree.filter(\.here).map(\.name), ["Iceland"])
+        browse.setFilter("wa")
+        wait("filtered") { browse.state.rows == 2 }
+        XCTAssertEqual(BrowsePane.count(browse.state), "2 of 6 items")
+    }
+
+    /// What the tables do with it: the row the core is at is selected, a click on a header sorts, a narrow list has fewer
+    /// columns, and rows are dragged as files.
+    func testTheListFollowsTheCore() throws {
+        try XCTSkipUnless(BrowseModel.isOn, "BLAZE_BROWSE=1 turns it on")
+        open("Iceland")
+        let list = BrowseList.Coordinator(browse)
+        let scroll = list.make()
+        scroll.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(table.numberOfRows, 6)
+        XCTAssertFalse(table.acceptsFirstResponder, "keys go to the core")
+        browse.click(0)
+        wait("focused") { browse.state.focus == 0 }
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(table.selectedRow, 0)
+        XCTAssertTrue(browse.state.hasKeys)
+        // The header of Size, once and once more.
+        let size = try XCTUnwrap(table.tableColumns.last?.sortDescriptorPrototype)
+        table.sortDescriptors = [size]
+        XCTAssertEqual([browse.state.sortBy, browse.state.reversed ? 1 : 0], [2, 1], "the largest first")
+        table.sortDescriptors = [try XCTUnwrap(size.reversedSortDescriptor as? NSSortDescriptor)]
+        XCTAssertEqual([browse.state.sortBy, browse.state.reversed ? 1 : 0], [2, 0])
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, false, false])
+        XCTAssertLessThanOrEqual(table.rect(ofColumn: 2).maxX, 400, "all of them are in sight")
+        list.show(browse.state, width: 300)
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, true, false])
+        let dragged = list.tableView(table, pasteboardWriterForRow: 0) as? NSURL
+        XCTAssertEqual(dragged?.path, root.appending(path: "Iceland/Day 2").path)
+    }
+
+    /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
+    func testTheTreeLeadsAround() throws {
+        try XCTSkipUnless(BrowseModel.isOn, "BLAZE_BROWSE=1 turns it on")
+        open("Iceland")
+        func row(_ name: String) throws -> BrowseTreeRow {
+            try XCTUnwrap((0..<browse.treeCount).map { browse.treeRow($0) }.first { $0.name == name })
+        }
+        browse.clickTree(try row("Rome"))
+        wait("Rome") { BrowsePane.title(browse.state) == "Rome" }
+        XCTAssertEqual(browse.state.rows, 0)
+        browse.toggleTree(try row("Iceland"))
+        wait("opened") { (0..<browse.treeCount).contains { browse.treeRow($0).name == "Day 2" } }
+        XCTAssertEqual(BrowsePane.title(browse.state), "Rome", "only the tree")
+        let above = browse.state.above
+        browse.clickTree(browse.treeRow(0))
+        XCTAssertNotEqual(browse.state.above, above)
+        XCTAssertEqual(BrowsePane.title(browse.state), "Rome")
+        browse.back()
+        wait("back") { BrowsePane.title(browse.state) == "Iceland" }
+    }
+
+    /// Pictures of the pane, for looking at it without a screen: BLAZE_BROWSE_SHOTS=a folder.
+    func testPictures() throws {
+        guard BrowseModel.isOn, let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else {
+            throw XCTSkip("only on request")
+        }
+        open("Iceland")
+        let model = CoreModel()
+        let views: [(String, CGFloat, () -> Void)] = [
+            ("wide", 560, { self.browse.click(2) }), ("checked", 700, { _ = self.core.browse_check(self.browse.state.version, 3, false); self.browse.listWidth = 480 }), ("least", 180, {}),
+            ("nothing", 560, { self.browse.listWidth = 340;  self.browse.setFilter("xyz") }),
+        ]
+        for dark in [true, false] {
+            browse.setFilter("")
+            for (name, room, prepare) in views {
+                prepare()
+                wait(name) { true }
+                let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: room).frame(height: 420))
+                let window = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: room, height: 420), styleMask: [.borderless], backing: .buffered,
+                    defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = view
+                view.frame.size = view.fittingSize
+                for _ in 0..<60 {
+                    core.tick()
+                    browse.refresh()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                }
+                view.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: to).appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+                XCTAssertEqual(table(in: view).count, room >= 330 ? 2 : 1)
+            }
+        }
+    }
+}
