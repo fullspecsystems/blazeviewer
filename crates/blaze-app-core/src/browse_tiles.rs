@@ -130,6 +130,9 @@ pub(crate) struct Tiles {
     pub asking: Option<Asking>,
     /// What the last plan was made for. The same again needs none.
     pub planned: Option<Plan>,
+    /// The first order for the threads, by the files' names. Which one they finish first is up to the machine.
+    #[cfg(test)]
+    pub first_order: Vec<String>,
     /// Something is ordered, and may be called off.
     pub ordered: bool,
     /// How often sizes and dates have come.
@@ -161,6 +164,8 @@ impl Default for Tiles {
             facts: HashMap::new(),
             asking: None,
             planned: None,
+            #[cfg(test)]
+            first_order: Vec::new(),
             ordered: false,
             told: 0,
         }

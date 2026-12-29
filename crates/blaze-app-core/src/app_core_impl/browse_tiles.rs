@@ -261,6 +261,11 @@ impl AppCore {
             max_height: view.edge,
         };
         let wants: Vec<_> = plan.iter().map(|n| Want::thumb(item_of[n], fit)).collect();
+        #[cfg(test)]
+        if tiles.first_order.is_empty() {
+            let name = |n| listing.files.name(item_of[n]).to_string();
+            tiles.first_order = plan.iter().map(name).collect();
+        }
         let pool = &self.pool;
         let (pool, _) = tiles.pool.get_or_insert_with(|| {
             pool.for_tiles(

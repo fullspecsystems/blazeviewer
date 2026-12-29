@@ -100,6 +100,7 @@ fn finish(core: &mut AppCore) {
         settle(core);
         let tiles = &core.browse.tiles;
         let busy = tiles.working() || tiles.asking.is_some() || tiles.planned.is_none();
+        let busy = busy || core.browse_tree_waits().is_some(); // the folders beside the list
         if !busy && core.browse.tiles.in_view.is_some() {
             // Once more, for what comes of the last one.
             let before = core.browse_tiles_version();
@@ -138,11 +139,14 @@ fn only_whats_near_the_view_is_asked_for() {
     let mut log = made.lock().unwrap().clone();
     assert_eq!(log.len(), 30);
     let number = |n: &String| n[..4].parse::<usize>().unwrap();
-    // Two are made at the same time, so the last of the view may be behind the first of the others.
-    assert!(
-        log[..9].iter().all(|n| (499..=510).contains(&number(n))),
-        "{log:?}"
-    );
+    // By the order they were given in. Two are made at the same time, and on a busy machine one of them can take longer
+    // than all the others together.
+    let order: Vec<usize> = (core.browse.tiles.first_order.iter())
+        .map(|name| number(&crate::browse::file_name(name).to_string()))
+        .collect();
+    let view = 500..=509;
+    assert_eq!(order.len(), crate::thumbs::THUMB_MAX_FILL_JOBS);
+    assert!(order[..10].iter().all(|n| view.contains(n)), "{order:?}");
     log.sort();
     assert_eq!((number(&log[0]), number(&log[29])), (490, 519));
     let there: Vec<_> = (0..1000)
