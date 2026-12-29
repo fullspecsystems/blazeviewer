@@ -8,11 +8,18 @@ use std::path::PathBuf;
 use std::time::{Instant, UNIX_EPOCH};
 
 use blaze_app_core::browse::{At, Layout, Sort, SortBy};
+use blaze_app_core::media::{Media, Types};
 
 use crate::{ffi, AppCoreHandle};
 
 /// The orders by their number on the bridge.
-const ORDERS: [SortBy; 4] = [SortBy::Folder, SortBy::Name, SortBy::Size, SortBy::Modified];
+const ORDERS: [SortBy; 5] = [
+    SortBy::Folder,
+    SortBy::Name,
+    SortBy::Size,
+    SortBy::Modified,
+    SortBy::Kind,
+];
 
 impl AppCoreHandle {
     pub(crate) fn browse_show(&mut self, on: bool) {
@@ -35,6 +42,7 @@ impl AppCoreHandle {
             version: view.version,
             tiles: self.core.browse_tiles_version(),
             filter: view.filter,
+            types: view.types.bits(),
             sort_by: ORDERS
                 .iter()
                 .position(|&by| by == view.sort.by)
@@ -120,6 +128,27 @@ impl AppCoreHandle {
     pub(crate) fn browse_set_filter(&mut self, text: &str) {
         self.core.now = Instant::now();
         self.core.browse_set_filter(text);
+    }
+
+    /// How many types of files there are, whether or not the folder has any of them.
+    pub(crate) fn browse_type_count(&self) -> usize {
+        Media::ALL.len()
+    }
+
+    pub(crate) fn browse_type_name(&self, number: usize) -> String {
+        let media = Media::ALL.get(number);
+        media.map_or(String::new(), |m| m.words().into())
+    }
+
+    /// How many files of that type are listed without a filter.
+    pub(crate) fn browse_type_files(&self, number: usize) -> usize {
+        let counts = self.core.browse_view().counts;
+        counts.get(number).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn browse_set_types(&mut self, bits: u32) {
+        self.core.now = Instant::now();
+        self.core.browse_set_types(Types::from_bits(bits));
     }
 
     pub(crate) fn browse_set_sort(&mut self, by: u8, reversed: bool) {

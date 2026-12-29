@@ -116,14 +116,25 @@ Not measured: a real window, and the time to the photo on the display.
 10. Later, once the core is very solid: **a slider for the size of the thumbnails**, in the list and in the grid. The list shows file sizes when
     it's wide enough (built: from 230 points on, and the date from 400).
 
+11. **"View Folder"**, not "View This Folder".
+12. **Kind is a column for whoever wants it**, off at first ("completely superfluous", the owner): a right-click on the headers picks the columns, as in
+    Finder. It's good for sorting.
+13. **A filter by type of media** (photos, videos, audio, documents), extensible, maybe as a pop-up menu. Built: `media.rs` has the types,
+    and the menu lists those that the folder has. It stays from folder to folder, and the button says so in colour. *Not confirmed: the button's
+    look, and that it stays.*
+14. **⌘F opens Browse with the cursor in the filter** (the owner's idea). With a transcript open it's the transcript's, unless somebody is at work in
+    Browse. A search will come to the same field.
+15. **The sidebar has Finder's Favorites and the drives, and folders pinned in Blaze.** Pins are only in Blaze and only when somebody pins, so they
+    fit the privacy rule. Not built yet. Favorites come from `LSSharedFileList`, deprecated without a replacement, so there's a fallback.
+
 **Suggested, not confirmed yet**
 
 - **Together until somebody walks off** (the owner asked on 2026-12-29 whether the browser should go along with the viewer). The mark at the photo
   on screen always moves. The selected row goes along if it was on that photo, whatever moved the viewer, and otherwise stays. The folder
-  that's listed doesn't change while somebody goes through photos: after "View This Folder" the first photo from a folder below would take them out
+  that's listed doesn't change while somebody goes through photos: after "View Folder" the first photo from a folder below would take them out
   of the one they're in. When the photo on screen isn't among the rows, "Show Current Photo" leads to it, and Back leads back.
 
-- For point 7: a double-click in the tree, dragging a folder from Browse onto the picture, and a "View This Folder" button. In the list a
+- For point 7: a double-click in the tree, dragging a folder from Browse onto the picture, and a "View Folder" button. In the list a
   double-click goes into the folder, as in Finder and Explorer. A second click on the active folder does nothing, since that happens by
   accident too easily and would end a film.
 - **⌘B on the Mac and Ctrl+B elsewhere** shows and hides Browse. The owner asked for a modifier: a plain letter does nothing while somebody
@@ -164,6 +175,10 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 
 ## Handoff
 
+- **2026-12-29 · Rowan · looks like Finder.** Compared with the real one on macOS 27.3.1, by its own settings and by screenshots. **Finder isn't
+  decompiled**, and nothing here comes from Apple's code. Stripes, words ("92 KB", "--", "Yesterday"), grey columns, names over two lines,
+  the two-part mark in the grid, the system's folder icons. Types: 100,000 files are counted and listed in 17 ms.
+  **Different on purpose, for the owner to say**: folders are on top (Finder's default sorts them in), rows are 36 points for a real thumbnail (Finder: 20).
 - **2026-12-29 · Rowan · Undo survives another folder** (the owner's point 8), in the core and so in every shell. `UndoStack::leave_deck` takes the
   place in the deck away from each entry instead of clearing them. `AppCore::files_came_back` reads the open folder again if the file belongs
   to it, and nothing else in the viewer moves. Browse hears of every command's folders (`browse_hears_of`), so its list is right even when
@@ -172,7 +187,7 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
   thread, as it's saved there. **To go back**: `clear()` for `leave_deck()` in `nav.rs`.
 - **2026-12-29 · Rowan · the Mac pane.** Used in a trial copy on macOS 27.3.1, dark and light: ⌘B and its button, the arrows' row and Space,
   clicks, a double-click that plays a film, clicks while it plays, the filter with ⌘F and Return, the grid, the tree with a click and a
-  double-click, View This Folder with subfolders, Show Current Photo, Tab, F, windows from 640 to 1300 points wide, and Details beside it.
+  double-click, View Folder with subfolders, Show Current Photo, Tab, F, windows from 640 to 1300 points wide, and Details beside it.
   No crash report. **Not tried by hand**: dragging a folder onto the photo, a network drive in the app, a second display, the Mac's own full screen,
   VoiceOver, macOS 14 and 15. All Rust and Swift sets pass on the Mac, and the Rust ones on Linux arm64.
 - **To go back**: without the switch `ContentView` builds the photo as before, and there's no menu item and no button.

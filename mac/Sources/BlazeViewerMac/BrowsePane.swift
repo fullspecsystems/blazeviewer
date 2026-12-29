@@ -84,12 +84,13 @@ struct BrowsePane: View {
                     .help(state.folder)
                 Spacer(minLength: 8)
                 ViewThatFits(in: .horizontal) {
-                    view(state) { Label("View This Folder", systemImage: "photo") .fixedSize() }
+                    view(state) { Label("View Folder", systemImage: "photo") .fixedSize() }
                     view(state) { Image(systemName: "photo") }
                 }
             }
             HStack(spacing: 8) {
                 BrowseFilterField(browse: browse, asked: browse.filterAsked)
+                BrowseTypes(browse: browse)
                 HStack(spacing: 0) {
                     look("square.grid.2x2", "Grid", "As pictures", state.grid) { browse.setGrid(true) }
                     look("list.bullet", "List", "As a list", !state.grid) { browse.setGrid(false) }
@@ -137,7 +138,7 @@ struct BrowsePane: View {
             .buttonStyle(.bordered)
             .disabled(state.folder.isEmpty || !state.trouble.isEmpty)
             .help("Load everything in this folder into the viewer")
-            .accessibilityLabel("View This Folder")
+            .accessibilityLabel("View Folder")
     }
 
     static func title(_ state: BrowseState) -> String {
@@ -155,7 +156,7 @@ struct BrowsePane: View {
         } else if state.reading {
             ProgressView().controlSize(.small)
         } else if state.rows == 0, !state.pending {
-            words(state.filter.isEmpty ? "No photos, videos or folders here" : "Nothing here matches “\(state.filter)”")
+            words(Self.empty(state.filter, browse.types.filter(\.on)))
         }
     }
 
@@ -191,11 +192,75 @@ struct BrowsePane: View {
         .frame(height: 24)
     }
 
+    static func empty(_ filter: String, _ types: [BrowseType]) -> String {
+        if !filter.isEmpty { return "Nothing here matches “\(filter)”" }
+        guard let one = types.first else { return "No photos, videos or folders here" }
+        // "3D Models" keeps its capital.
+        let name = one.name.hasPrefix("3D") ? "3D models" : one.name.lowercased()
+        return types.count == 1 ? "No \(name) here" : "Nothing of these types here"
+    }
+
     static func count(_ state: BrowseState) -> String {
         guard !state.reading, state.trouble.isEmpty else { return " " }
         let items = "\(state.of.formatted()) \(state.of == 1 ? "item" : "items")"
-        let listed = state.filter.isEmpty ? items : "\(state.rows.formatted()) of \(items)"
+        let listed = state.rows == state.of ? items : "\(state.rows.formatted()) of \(items)"
         return state.checked == 0 ? listed : "\(state.checked.formatted()) selected, \(listed)"
+    }
+}
+
+/// Which types of files are listed. The core knows the types and how many there are of each, so a new one is in this menu
+/// without anything done to it. Only what the folder has is offered.
+private struct BrowseTypes: View {
+    let browse: BrowseModel
+
+    var body: some View {
+        let types = browse.types
+        let on = types.filter(\.on)
+        Menu {
+            Toggle("All Files", isOn: Binding(get: { on.isEmpty }, set: { _ in browse.setTypes([]) }))
+            Divider()
+            ForEach(types.filter { $0.count > 0 || $0.on }) { type in
+                Toggle(
+                    isOn: Binding(
+                        get: { type.on },
+                        set: { now in browse.setTypes(on.filter { $0 != type } + (now ? [type] : [])) })
+                ) { Text(type.name) }
+                .badge(type.count)
+            }
+        } label: {
+            Label(Self.words(on), systemImage: "line.3.horizontal.decrease")
+                .labelStyle(TypesLabel(says: !on.isEmpty))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(on.isEmpty ? "Show only some types of files" : "Only \(on.map(\.name).joined(separator: ", ")) are listed")
+        .accessibilityLabel("Types of files")
+        .accessibilityValue(on.isEmpty ? "All Files" : on.map(\.name).joined(separator: ", "))
+    }
+
+    /// "Videos", or "2 Types" when there'd be no room for all of them.
+    static func words(_ on: [BrowseType]) -> String {
+        on.count > 1 ? "\(on.count) Types" : on.first?.name ?? ""
+    }
+}
+
+/// A plain sign, or while it filters, in colour and with words, so that nobody wonders where the other files are.
+private struct TypesLabel: LabelStyle {
+    let says: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            if says { configuration.title.lineLimit(1) }
+        }
+        .font(.callout)
+        .foregroundStyle(says ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .padding(.horizontal, says ? 9 : 8)
+        .frame(height: 22)
+        .background(says ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary.opacity(0.5)), in: Capsule())
+        .contentShape(Capsule())
     }
 }
 
@@ -214,7 +279,6 @@ private struct BrowseFilterField: NSViewRepresentable {
         field.delegate = context.coordinator
         field.focusRingType = .default
         field.sendsSearchStringImmediately = true
-        context.coordinator.asked = asked
         return field
     }
 
@@ -225,15 +289,15 @@ private struct BrowseFilterField: NSViewRepresentable {
             field.stringValue = browse.state.filter
         }
         context.coordinator.fresh = false
-        guard context.coordinator.asked != asked else { return }
-        context.coordinator.asked = asked
-        field.window?.makeFirstResponder(field)
+        guard browse.filterAnswered != asked else { return }
+        browse.filterAnswered = asked
+        // When ⌘F opened Browse, the field gets its window only after this.
+        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
     }
 
     @MainActor
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         private let browse: BrowseModel
-        var asked = 0
         /// Something has been typed that the core hasn't said back yet.
         var fresh = false
 

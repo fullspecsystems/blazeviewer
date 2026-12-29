@@ -640,3 +640,88 @@ fn what_changes_while_a_folder_is_read_is_read_again() {
     assert_eq!(reads.load(Ordering::Relaxed), 2);
     assert_eq!(rows(&core), ["z.jpg"]);
 }
+
+/// Only videos, or videos and sound. The folders stay, so that somebody can go on from here, and so does the choice. Each
+/// type says how many there are, whatever is filtered.
+#[test]
+fn files_are_listed_by_type() {
+    use crate::media::{Media, Types};
+    let files = [
+        "trip/a.jpg",
+        "trip/b.mp4",
+        "trip/c.JPEG",
+        "trip/d.pdf",
+        "trip/e.png",
+        "trip/lake.mp4",
+        "trip/in/x.jpg",
+        "trip/in/y.mp4",
+    ];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    let film = plays(&mut core);
+    let before = Undisturbed::of(&core);
+    let counted = |core: &AppCore| {
+        let view = core.browse_view();
+        [Media::Photo, Media::Video, Media::Audio, Media::Document].map(|m| view.counts[m as usize])
+    };
+    assert_eq!(counted(&core), [3, 2, 0, 1]);
+    let videos = Types::default().with(Media::Video, true);
+    core.browse_set_types(videos);
+    settle(&mut core);
+    assert_eq!(rows(&core), ["in", "b.mp4", "lake.mp4"]);
+    assert_eq!(counted(&core), [3, 2, 0, 1], "as many as there are");
+    assert_eq!((core.browse_view().rows, core.browse_view().of), (3, 7));
+    core.browse_set_types(videos.with(Media::Document, true));
+    settle(&mut core);
+    assert_eq!(rows(&core), ["in", "b.mp4", "d.pdf", "lake.mp4"]);
+    // Together with a name.
+    filter(&mut core, "lak");
+    assert_eq!(rows(&core), ["lake.mp4"]);
+    filter(&mut core, "");
+    // All that's checked is what can be seen.
+    core.select_all();
+    assert_eq!(checked_names(&core), ["b.mp4", "d.pdf", "lake.mp4"]);
+    core.browse_uncheck_all();
+    core.effects.clear(); // their marks are drawn
+    // Another folder: the name is forgotten, the types aren't.
+    core.browse_to(root.join("trip/in"));
+    settle(&mut core);
+    assert_eq!(rows(&core), ["y.mp4"]);
+    assert_eq!(counted(&core), [1, 1, 0, 0]);
+    core.browse_set_types(Types::default());
+    settle(&mut core);
+    assert_eq!(rows(&core), ["x.jpg", "y.mp4"]);
+    looks_undisturbed(&core, &before, film, "by type");
+}
+
+/// By kind: photos before videos before documents, JPEGs side by side however their names end, and by name among those.
+#[test]
+fn files_are_sorted_by_kind() {
+    use crate::browse::{Sort, SortBy};
+    let files = [
+        "trip/a.pdf",
+        "trip/b.png",
+        "trip/c.mp4",
+        "trip/d.JPEG",
+        "trip/e.jpg",
+        "trip/f.jpg",
+        "trip/g.mkv",
+        "trip/zoo/x.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    let mut by_kind = |reversed: bool| {
+        let by = SortBy::Kind;
+        core.browse_set_sort(Sort { by, reversed });
+        settle(&mut core);
+        rows(&core).join(" ")
+    };
+    assert_eq!(
+        by_kind(false),
+        "zoo d.JPEG e.jpg f.jpg b.png g.mkv c.mp4 a.pdf"
+    );
+    assert_eq!(
+        by_kind(true),
+        "zoo a.pdf c.mp4 g.mkv b.png d.JPEG e.jpg f.jpg"
+    );
+}

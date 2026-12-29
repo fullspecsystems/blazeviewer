@@ -123,6 +123,7 @@ pub mod perf;
 pub mod blaze_key;
 pub mod file_stamp;
 pub mod left_off;
+pub mod media;
 pub mod mojibake;
 pub mod nav_tip;
 pub mod overlay;

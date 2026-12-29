@@ -103,6 +103,9 @@ final class BrowseTests: XCTestCase {
     /// columns, and rows are dragged as files.
     func testTheListFollowsTheCore() throws {
         open("Iceland")
+        let forget = { UserDefaults.standard.removeObject(forKey: "BrowseColumns") }
+        forget()
+        defer { forget() }
         let list = BrowseList.Coordinator(browse)
         let scroll = list.make()
         scroll.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
@@ -129,10 +132,68 @@ final class BrowseTests: XCTestCase {
         list.show(browse.state, width: 300)
         XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, true, false, true])
         list.show(browse.state, width: 560)
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, false, false, true], "Kind is for whoever wants it")
+        // A right-click on the headers.
+        let menu = try XCTUnwrap(table.headerView?.menu)
+        let choose = { (title: String) in
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+        }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(menu.items.map(\.title), ["Date Modified", "Size", "Kind"])
+        XCTAssertEqual(menu.items.map(\.state), [.on, .on, .off])
+        choose("Kind")
         XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, false, false, false])
         XCTAssertLessThanOrEqual(table.rect(ofColumn: 3).maxX, 560)
+        // In a narrow list the one just chosen is there, or it would look as if nothing had happened.
+        list.show(browse.state, width: 300)
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, true, true, false])
+        for title in ["Kind", "Size"] { choose(title) }
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, false, true, true])
+        // It's kept, for a list made later.
+        let other = BrowseList.Coordinator(browse)
+        let again = try XCTUnwrap(other.make().documentView as? NSTableView)
+        other.show(browse.state, width: 560)
+        XCTAssertEqual(again.tableColumns.map(\.isHidden), [false, false, true, true])
         let dragged = list.tableView(table, pasteboardWriterForRow: 0) as? NSURL
         XCTAssertEqual(dragged?.path, root.appending(path: "Iceland/Day 2").path)
+    }
+
+    /// The menu of types has what the core says, with how many there are, and picks one or several.
+    func testFilesByType() throws {
+        open("Iceland")
+        let photos = try XCTUnwrap(browse.types.first)
+        XCTAssertEqual([photos.name, "\(photos.count)", "\(photos.on)"], ["Photos", "5", "false"])
+        XCTAssertGreaterThan(browse.types.count, 4)
+        let videos = browse.types[1]
+        browse.setTypes([videos])
+        wait("only videos") { !browse.state.pending && browse.state.rows == 1 }
+        XCTAssertTrue(browse.row(0).isFolder, "somebody has to be able to go on")
+        XCTAssertEqual(browse.types.filter(\.on).map(\.name), ["Videos"])
+        XCTAssertEqual(browse.types[0].count, 5, "as many as there are, not as are listed")
+        XCTAssertEqual(BrowsePane.count(browse.state), "1 of 6 items")
+        browse.setTypes([videos, photos])
+        wait("both") { !browse.state.pending && browse.state.rows == 6 }
+        XCTAssertEqual(browse.types.filter(\.on).map(\.name), ["Photos", "Videos"])
+        browse.setTypes([])
+        wait("all") { !browse.state.pending && browse.types.allSatisfy { !$0.on } }
+        XCTAssertEqual(BrowsePane.empty("", [videos]), "No videos here")
+        XCTAssertEqual(BrowsePane.empty("", [videos, photos]), "Nothing of these types here")
+        XCTAssertEqual(BrowsePane.empty("lake", [videos]), "Nothing here matches “lake”")
+        XCTAssertEqual(BrowsePane.empty("", []), "No photos, videos or folders here")
+    }
+
+    /// ⌘F opens Browse if it's closed, and asks for the filter either way.
+    func testFindOpensBrowse() {
+        open("Iceland")
+        browse.toggle()
+        wait("closed") { !browse.state.visible }
+        let asked = browse.filterAsked
+        browse.askForFilter()
+        wait("open") { browse.state.visible }
+        browse.askForFilter()
+        XCTAssertTrue(browse.state.visible, "it doesn't close it")
+        XCTAssertEqual(browse.filterAsked, asked + 2)
     }
 
     /// The words are Finder's: "92 KB", "--", "JPEG image".

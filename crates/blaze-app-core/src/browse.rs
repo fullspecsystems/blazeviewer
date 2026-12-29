@@ -28,6 +28,7 @@ use blaze_source::ItemSource;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::browse_folder::{Listing, Reading, Trouble};
+use crate::media::{Counts, Media, Types};
 
 /// How the rows are ordered. By size and by date need to know about every file, which macOS and Windows say together with
 /// the names. Elsewhere the rows stay as they were until all of them have been asked about.
@@ -48,6 +49,8 @@ pub enum SortBy {
     Size,
     /// The oldest first, or the newest with `reversed`.
     Modified,
+    /// Photos together, then videos, and so on, and among those the JPEGs together. Folders go by name.
+    Kind,
 }
 
 impl SortBy {
@@ -77,6 +80,10 @@ pub struct View {
     /// Another number whenever the rows are others, or in another order.
     pub version: u64,
     pub filter: String,
+    /// The types of files that are listed, or none for all of them. Folders always are, or nobody could go on from here.
+    pub types: Types,
+    /// How many files of each type there'd be without any filter.
+    pub counts: Counts,
     pub sort: Sort,
     pub layout: Layout,
     pub rows: usize,
@@ -174,6 +181,8 @@ pub(crate) struct Rows {
     from: Weak<dyn ItemSource>,
     /// The filter they're the answer to.
     filter: String,
+    types: Types,
+    pub counts: Counts,
 }
 
 impl Rows {
@@ -247,6 +256,8 @@ pub struct Browse {
     #[cfg(test)]
     pub(crate) read: Option<ReadFolder>,
     pub(crate) filter: String,
+    /// Which types are listed. It stays from folder to folder, as the order does.
+    pub(crate) types: Types,
     pub(crate) sort: Sort,
     pub(crate) layout: Layout,
     pub(crate) rows: Option<Rows>,
@@ -305,7 +316,8 @@ impl Browse {
     /// Whether the rows are for the filter as it is now. In the moment after a letter was typed they aren't, and then
     /// nothing may be done to all of them, or to one that nobody has pointed at.
     pub(crate) fn rows_match(&self) -> bool {
-        self.rows.as_ref().is_some_and(|r| r.filter == self.filter)
+        let now = (self.filter.as_str(), self.types);
+        (self.rows.as_ref()).is_some_and(|r| (r.filter.as_str(), r.types) == now)
     }
 
     /// The sizes and dates that were asked for, if they're about these files.
@@ -384,6 +396,7 @@ impl Browse {
             number: self.asked,
             listing: listing.clone(),
             filter: self.filter.clone(),
+            types: self.types,
             sort: self.sort,
             before: self.rows.clone(),
             spots: Spots {
@@ -541,6 +554,7 @@ struct Ask {
     number: u64,
     listing: Listing,
     filter: String,
+    types: Types,
     sort: Sort,
     /// What's on screen now, for finding the nearest one when a file is no longer there.
     before: Option<Rows>,
@@ -569,6 +583,9 @@ struct Names {
     of: Option<Weak<dyn ItemSource>>,
     text: String,
     ends: Vec<usize>,
+    /// The type of each entry, `None` for a folder.
+    media: Vec<Option<Media>>,
+    counts: Counts,
     /// The entries by name, folders first. Only made when somebody wants that order.
     by_name: Vec<usize>,
 }
@@ -590,7 +607,15 @@ impl Names {
         self.text.clear();
         self.ends.clear();
         self.by_name.clear();
+        self.media.clear();
+        self.counts = Counts::default();
         for entry in 0..listing.len() {
+            let item = listing.item(entry);
+            let media = item.map(|i| Media::of(listing.files.as_ref(), i));
+            if let Some(media) = media {
+                self.counts[media as usize] += 1;
+            }
+            self.media.push(media);
             fold(file_name(listing.name(entry)), &mut self.text);
             self.ends.push(self.text.len());
             if entry % LOOK_UP == 0 && stop() {
@@ -652,7 +677,8 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     let mut has = vec![0u64; count.div_ceil(64)];
     for entry in 0..count {
         let name = names.name(entry);
-        if words.iter().all(|w| name.contains(w)) {
+        let wanted = ask.types.is_empty() || names.media[entry].is_none_or(|m| ask.types.has(m));
+        if wanted && words.iter().all(|w| name.contains(w)) {
             has[entry / 64] |= 1 << (entry % 64);
         }
         if entry % LOOK_UP == 0 && stop() {
@@ -682,6 +708,10 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
             by_fact(of_folders, ask.sort.reversed, |e| known(e).modified);
             by_fact(of_files, ask.sort.reversed, |e| known(e).modified);
         }
+        SortBy::Kind => {
+            let kind = |e: usize| Some((names.media[e], alike(listing.name(e))));
+            by_fact(of_files, ask.sort.reversed, kind);
+        }
     }
     let rows = Rows {
         entries: entries.into(),
@@ -690,6 +720,8 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
         held: Some(listing.clone()),
         from: Arc::downgrade(&listing.files),
         filter: ask.filter.clone(),
+        types: ask.types,
+        counts: names.counts,
     };
     if stop() {
         return None;
@@ -708,6 +740,18 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
         found,
         rows,
     })
+}
+
+/// A file's ending, the same for two that mean the same.
+fn alike(name: &str) -> String {
+    let ending = crate::media::ending(name).to_ascii_lowercase();
+    match ending.as_str() {
+        "jpeg" | "jpe" => "jpg".into(),
+        "tiff" => "tif".into(),
+        "heif" | "hif" => "heic".into(),
+        "stp" => "step".into(),
+        _ => ending,
+    }
 }
 
 /// Put what's in the order of names in the order of something else. The same size or date leaves two in the order of their

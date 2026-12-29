@@ -97,6 +97,14 @@ impl AppCore {
         }
     }
 
+    /// Only files of these types, and the folders. None of them lists everything.
+    pub fn browse_set_types(&mut self, types: crate::media::Types) {
+        if self.browse.types != types {
+            self.browse.types = types;
+            self.ask_browse();
+        }
+    }
+
     pub fn browse_set_sort(&mut self, sort: Sort) {
         if self.browse.sort != sort {
             self.browse.sort = sort;
@@ -106,7 +114,8 @@ impl AppCore {
 
     /// Whether the rows aren't all there is.
     pub(super) fn browse_filters(&self) -> bool {
-        self.browse.visible && !self.browse.filter.trim().is_empty()
+        let b = &self.browse;
+        b.visible && !(b.filter.trim().is_empty() && b.types.is_empty())
     }
 
     /// A grid or a list, of the same rows.
@@ -515,6 +524,8 @@ impl AppCore {
         View {
             version: b.version,
             filter: b.filter.clone(),
+            types: b.types,
+            counts: rows.map_or(Default::default(), |r| r.counts),
             sort: b.sort,
             layout: b.layout,
             rows: rows.map_or(0, |r| r.entries.len()),

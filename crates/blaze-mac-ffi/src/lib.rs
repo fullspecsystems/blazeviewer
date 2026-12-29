@@ -6836,7 +6836,9 @@ mod ffi {
         version: u64,
         tiles: u64,
         filter: String,
-        // 0 as in the folder, 1 by name, 2 by size, 3 by date.
+        // A bit for each type that's listed, in the core's order. 0: all of them.
+        types: u32,
+        // 0 as in the folder, 1 by name, 2 by size, 3 by date, 4 by kind.
         sort_by: u8,
         reversed: bool,
         grid: bool,
@@ -7576,6 +7578,10 @@ mod ffi {
         fn browse_tile_rgba(&self, row: usize) -> Vec<u8>;
         fn browse_in_view(&mut self, version: u64, first: usize, last: usize, pixels: u32);
         fn browse_set_filter(&mut self, text: &str);
+        fn browse_type_count(&self) -> usize;
+        fn browse_type_name(&self, number: usize) -> String;
+        fn browse_type_files(&self, number: usize) -> usize;
+        fn browse_set_types(&mut self, bits: u32);
         fn browse_set_sort(&mut self, by: u8, reversed: bool);
         fn browse_set_grid(&mut self, grid: bool, columns: usize);
         fn browse_to(&mut self, folder: &str);

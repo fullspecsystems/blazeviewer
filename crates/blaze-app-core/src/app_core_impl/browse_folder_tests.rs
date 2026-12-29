@@ -538,6 +538,7 @@ fn nothing_random_in_folders_reaches_the_viewer() {
         (seed % n as u64) as usize
     };
     let mut checked = std::collections::BTreeSet::<PathBuf>::new();
+    let mut types = crate::media::Types::default();
     let in_viewer = |checked: &std::collections::BTreeSet<PathBuf>, core: &AppCore| {
         let all = 0..core.source.len();
         let there = all.filter(|&i| checked.contains(core.source.path(i).unwrap()));
@@ -557,9 +558,19 @@ fn nothing_random_in_folders_reaches_the_viewer() {
             .filter(|_| row.version == view.version);
         let path = |name: &str| folder.as_ref().unwrap().join(name);
         match random(12) {
-            0 | 1 => core.browse_set_filter(["", "lake", "1", "o", "img", "zzz"][random(6)]),
+            0 => core.browse_set_filter(["", "lake", "1", "o", "img", "zzz"][random(6)]),
+            1 => {
+                types = crate::media::Types::from_bits([0, 0, 1, 2, 3, 4][random(6)]);
+                core.browse_set_types(types);
+            }
             2 => core.browse_set_sort(Sort {
-                by: [SortBy::Name, SortBy::Folder, SortBy::Size, SortBy::Modified][random(4)],
+                by: [
+                    SortBy::Name,
+                    SortBy::Folder,
+                    SortBy::Size,
+                    SortBy::Modified,
+                    SortBy::Kind,
+                ][random(5)],
                 reversed: random(2) == 0,
             }),
             3 => {
@@ -621,6 +632,10 @@ fn nothing_random_in_folders_reaches_the_viewer() {
             let names = entries.map(|e| e.file_name().into_string().unwrap());
             let mut names: Vec<_> = names
                 .filter(|n| n.to_lowercase().contains(&view.filter))
+                .filter(|n| {
+                    let film = n.ends_with(".mp4");
+                    wanted || types.is_empty() || types.bits() & (1 << film as u32) != 0
+                })
                 .collect();
             names.sort_by(|a, b| blaze_source::order::name_cmp(a, b));
             let about = |name: &String| std::fs::metadata(folder.join(name)).unwrap();
@@ -629,6 +644,7 @@ fn nothing_random_in_folders_reaches_the_viewer() {
                 SortBy::Name | SortBy::Folder if reversed => names.reverse(),
                 // Every file is as large as the others, and the size of a folder isn't known.
                 SortBy::Name | SortBy::Folder | SortBy::Size => {}
+                SortBy::Kind => names.sort_by_key(|n| n.ends_with(".mp4") != reversed),
                 SortBy::Modified => names.sort_by(|a, b| {
                     let (a, b) = (about(a).modified().unwrap(), about(b).modified().unwrap());
                     if reversed {

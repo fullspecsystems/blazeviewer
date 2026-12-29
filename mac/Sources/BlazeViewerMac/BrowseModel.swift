@@ -21,6 +21,15 @@ struct BrowseRow: Equatable {
     let modified: Date?
 }
 
+/// A type of file that can be filtered by, as the core tells them apart.
+struct BrowseType: Equatable, Identifiable {
+    let id: Int
+    let name: String
+    /// How many there are, whatever is filtered.
+    let count: Int
+    let on: Bool
+}
+
 /// One row of the tree beside it.
 struct BrowseTreeRow: Equatable {
     let name: String
@@ -74,8 +83,11 @@ final class BrowseModel {
         || Bundle.main.object(forInfoDictionaryKey: "BlazeBrowse") as? Bool == true
 
     private(set) var state = BrowseState()
+    private(set) var types: [BrowseType] = []
     /// Goes up when somebody asks for the filter with ⌘F.
     private(set) var filterAsked = 0
+    /// The last of those that the field has answered. It may not have been there yet when it was asked for.
+    @ObservationIgnored var filterAnswered = 0
 
     /// The widths, for as long as the app runs.
     var treeWidth: CGFloat = 180
@@ -114,6 +126,12 @@ final class BrowseModel {
         menuItem?.state = new.visible ? .on : .off
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }
+        let types = !new.visible ? [] : (0..<Int(core.browse_type_count())).map { i in
+            BrowseType(
+                id: i, name: core.browse_type_name(UInt(i)).toString(), count: Int(core.browse_type_files(UInt(i))),
+                on: v.types >> UInt32(i) & 1 == 1)
+        }
+        if types != self.types { self.types = types }
     }
 
     // MARK: - Rows
@@ -199,6 +217,10 @@ final class BrowseModel {
     func takeKeys() { self.do { core.browse_take_keys(true) } }
     func click(_ row: Int) { self.do { _ = core.browse_click(state.version, UInt(row)) } }
     func open(_ row: Int) { self.do { _ = core.browse_open(state.version, UInt(row)) } }
+    /// Only these types, or everything for none.
+    func setTypes(_ types: [BrowseType]) {
+        self.do { core.browse_set_types(types.reduce(0) { $0 | 1 << UInt32($1.id) }) }
+    }
     func setFilter(_ text: String) { self.do { core.browse_set_filter(text) } }
     func setSort(_ by: Int, reversed: Bool) { self.do { core.browse_set_sort(UInt8(by), reversed) } }
 
@@ -214,7 +236,10 @@ final class BrowseModel {
     func up() { self.do { _ = core.browse_up() } }
     /// To the photo in the viewer: its folder, and its row.
     func showCurrent() { self.do { core.browse_show_current() } }
-    func askForFilter() { filterAsked += 1 }
+    func askForFilter() {
+        if !state.visible { toggle() }
+        filterAsked += 1
+    }
 
     /// From the filter into the list, where the arrows go on.
     func enterList() {

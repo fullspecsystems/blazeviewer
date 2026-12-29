@@ -108,7 +108,7 @@ final class BrowseMenu: NSObject {
             menu.addItem(item)
         }
         add("Open") { model.open(row) }
-        if r.isFolder { add("View This Folder") { model.viewFolder(row) } }
+        if r.isFolder { add("View Folder") { model.viewFolder(row) } }
         guard let url = model.url(row, isFolder: r.isFolder) else { return }
         menu.addItem(.separator())
         add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -237,13 +237,13 @@ struct BrowseList: NSViewRepresentable {
                 case .kind: "Kind"
                 }
             }
-            /// The core's number for this order. It doesn't sort by kind.
-            var order: Int? {
+            /// The core's number for this order.
+            var order: Int {
                 switch self {
                 case .name: 1
                 case .size: 2
                 case .modified: 3
-                case .kind: nil
+                case .kind: 4
                 }
             }
             var id: NSUserInterfaceItemIdentifier { .init(rawValue) }
@@ -265,9 +265,8 @@ struct BrowseList: NSViewRepresentable {
             for c in Column.allCases {
                 let column = NSTableColumn(identifier: c.id)
                 column.title = c.title
-                if c.order != nil {
-                    column.sortDescriptorPrototype = NSSortDescriptor(key: c.rawValue, ascending: c == .name)
-                }
+                // As in Finder: names and kinds from A on, the newest and the largest first.
+                column.sortDescriptorPrototype = NSSortDescriptor(key: c.rawValue, ascending: c == .name || c == .kind)
                 switch c {
                 case .name: (column.minWidth, column.width) = (110, 220)
                 case .modified: (column.minWidth, column.width, column.maxWidth) = (92, 96, 220)
@@ -297,6 +296,8 @@ struct BrowseList: NSViewRepresentable {
             let menu = NSMenu()
             menu.delegate = self
             table.menu = menu
+            columnMenu.delegate = self
+            table.headerView?.menu = columnMenu
             scroll.documentView = table
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = true
@@ -333,12 +334,55 @@ struct BrowseList: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.scrolled() }
         }
 
+        // MARK: Columns
+
+        /// The columns somebody wants beside the name. The one chosen last goes first when there isn't room for all.
+        /// Kind isn't among them at the beginning (the owner, 2026-12-29): the name says it already.
+        private static let chosenKey = "BrowseColumns"
+        private var chosen: [Column] {
+            get {
+                let kept = UserDefaults.standard.stringArray(forKey: Self.chosenKey)
+                return kept?.compactMap(Column.init(rawValue:)) ?? [.size, .modified]
+            }
+            set { UserDefaults.standard.set(newValue.map(\.rawValue), forKey: Self.chosenKey) }
+        }
+
+        /// A right-click on the headers, as in Finder.
+        private let columnMenu = NSMenu()
+
+        private func fillColumnMenu() {
+            let chosen = chosen
+            for c in Column.allCases where c != .name {
+                let item = NSMenuItem(title: c.title, action: #selector(chooseColumn), keyEquivalent: "")
+                item.target = self
+                item.representedObject = c.rawValue
+                item.state = chosen.contains(c) ? .on : .off
+                columnMenu.addItem(item)
+            }
+        }
+
+        @objc private func chooseColumn(_ item: NSMenuItem) {
+            guard let c = (item.representedObject as? String).flatMap(Column.init(rawValue:)) else { return }
+            let others = chosen.filter { $0 != c }
+            chosen = others.count < chosen.count ? others : [c] + others
+            fit(to: width)
+        }
+
         /// A narrow list says less, and the names get what's left over.
         private func fit(to width: CGFloat) {
             self.width = width
-            table.tableColumn(withIdentifier: Column.modified.id)?.isHidden = width < 400
-            table.tableColumn(withIdentifier: Column.size.id)?.isHidden = width < 230
-            table.tableColumn(withIdentifier: Column.kind.id)?.isHidden = width < 520
+            // The first one leaves the names this much, and those after it more.
+            var (taken, least): (CGFloat, CGFloat) = (0, 150)
+            var fits: Set<Column> = [.name]
+            for c in chosen {
+                guard let column = table.tableColumn(withIdentifier: c.id) else { continue }
+                let needs = column.minWidth + table.intercellSpacing.width
+                guard width >= least + taken + needs else { break }
+                fits.insert(c)
+                taken += needs
+                least = 210
+            }
+            for c in Column.allCases { table.tableColumn(withIdentifier: c.id)?.isHidden = !fits.contains(c) }
             table.frame.size.width = width
             table.sizeToFit()
         }
@@ -458,9 +502,9 @@ struct BrowseList: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
             guard !telling, let now = tableView.sortDescriptors.first, let key = now.key,
-                let order = Column(rawValue: key)?.order
+                let by = Column(rawValue: key)
             else { return }
-            model.setSort(order, reversed: !now.ascending)
+            model.setSort(by.order, reversed: !now.ascending)
         }
 
         // MARK: Clicks
@@ -484,6 +528,7 @@ struct BrowseList: NSViewRepresentable {
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
+            if menu === columnMenu { return fillColumnMenu() }
             if table.clickedRow >= 0 { BrowseMenu.fill(menu, table.clickedRow, model) }
         }
     }

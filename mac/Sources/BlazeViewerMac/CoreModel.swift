@@ -795,22 +795,24 @@ final class CoreModel {
                     return nil
                 }
             }
-            // ⌘F with the transcript open.
+            // ⌘F with the transcript open, unless somebody is at work in Browse.
             if event.type == .keyDown, name.uppercased() == "F", self.inspectorVisible, self.inspectorTab == 3,
+                !self.browse.state.hasKeys,
                 f.intersection([.command, .control, .option, .shift]) == .command,
                 !self.core.key_is_bound(name, false, false, false, true)
             {
                 self.transcriptSearchAsked += 1
                 return nil
             }
-            // ⌘F in Browse goes to its filter, and what's typed there is the field's.
+            // Any other ⌘F goes to Browse's filter, and opens Browse for it. What's typed there is the field's.
+            if BrowseModel.isOn, event.type == .keyDown, name.uppercased() == "F",
+                f.intersection([.command, .control, .option, .shift]) == .command,
+                !self.core.key_is_bound(name, false, false, false, true)
+            {
+                self.browse.askForFilter()
+                return nil
+            }
             if self.browse.state.visible, event.type == .keyDown {
-                if name.uppercased() == "F", f.intersection([.command, .control, .option, .shift]) == .command,
-                    !self.core.key_is_bound(name, false, false, false, true)
-                {
-                    self.browse.askForFilter()
-                    return nil
-                }
                 let editor = host.firstResponder as? NSTextView
                 if editor?.delegate is NSSearchField, !f.contains(.command) { return event }
             }
