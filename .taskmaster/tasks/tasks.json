@@ -2468,12 +2468,32 @@
           260
         ],
         "subtasks": []
+      },
+      {
+        "id": 362,
+        "title": "Browse: notice what changes in the listed folder",
+        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          260
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 363,
+        "title": "Windows: Undo after a delete has to find the file in the Recycle Bin",
+        "description": "Ember, 2026-12-29: after Delete in Browse, Edit > Undo is grey on the PC, though the files are in the bin. Suspected: trash::os_limited::list() ends with an error at the first entry it can't read, and the error is thrown away. To be found out: whether Del in the viewer has it too, which would mean released versions. Preferred fix: take the new item from IFileOperationProgressSink::PostDeleteItem and list nothing.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 112,
+      "taskCount": 114,
       "completedCount": 3,
       "tags": [
         "master"

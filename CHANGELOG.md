@@ -16,7 +16,6 @@ with any pre-release suffix carried only by the tag.
   phones put a small picture, and not all of it.
 - Undo still works after you open another folder. A deleted, moved or copied photo, or a saved rotation, can be undone from anywhere,
   and the message says which folder the photo went back to.
-
 - On the Mac, an Apple photo library that you come across in a folder has a button that opens your Photos library, instead of
   telling you which menu to use.
 
@@ -26,7 +25,9 @@ with any pre-release suffix carried only by the tag.
   slid away a little with every step.
 - The Describe tab names the key you've given to Describe, not always D.
 - If a drive is unplugged when you press Undo, Blaze says so and tries once more the next time, instead of giving up on the photo.
-- When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once.
+- When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once. Photos that are still
+  on their way when you open that folder show up in it.
+- On the Mac, holding down Command-Delete moves one photo to the Trash, and not one after another until you let go.
 
 ## [0.11.2] - 2026-12-29
 
