@@ -432,6 +432,10 @@ final class BrowseModel {
     /// Blaze quits, as it does on Esc by the photo and in the list.
     func escape() { self.do { core.browse_escape() } }
 
+    /// Where the sidebar was scrolled to when it went away, and for which folder. View > Show Sidebar brings it back
+    /// like that, and not scrolled to the folder as a new one is.
+    @ObservationIgnored var sidebarLeft: (folder: String, y: CGFloat)?
+
     /// With every frame while Browse is on screen, from the app's pump. While a key is held the photo changes and no
     /// refresh comes until the key is let go, so nothing else says where it is. The list or the grid hears of it only
     /// when a number is another.

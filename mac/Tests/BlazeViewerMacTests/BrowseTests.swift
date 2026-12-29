@@ -1789,6 +1789,51 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(browse.state.hasKeys)
     }
 
+    /// View > Show Sidebar brings the sidebar back where it was left, and not scrolled to the folder that's listed, as a
+    /// new one is: that looked broken, with Favorites gone off the top.
+    func testTheSidebarComesBackWhereItWasLeft() throws {
+        for i in 1...30 {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: "Iceland/Day 2/Hour \(String(format: "%02d", i))"), withIntermediateDirectories: true)
+        }
+        open("Iceland/Day 2")
+        func sidebar() throws -> (BrowseSidebar.Coordinator, NSScrollView, NSTableView) {
+            let side = BrowseSidebar.Coordinator(browse)
+            let scroll = side.make()
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 200, height: 160), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = scroll
+            return (side, scroll, try XCTUnwrap(scroll.documentView as? NSTableView))
+        }
+        let (side, scroll, table) = try sidebar()
+        wait("the folders below it") {
+            side.show(browse.state)
+            return table.numberOfRows > 30
+        }
+        scroll.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 130))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        XCTAssertEqual(scroll.contentView.bounds.minY, 130)
+        side.leave()
+        XCTAssertEqual(browse.sidebarLeft?.y, 130)
+
+        let (again, back, _) = try sidebar()
+        again.show(browse.state)
+        XCTAssertEqual(back.contentView.bounds.minY, 130, accuracy: 0.5, "where it was left")
+        XCTAssertNil(browse.sidebarLeft, "once")
+
+        // With another folder listed by then, it's a new sidebar's way: the folder is scrolled to.
+        again.leave()
+        browse.goTo(root.appending(path: "Iceland/Day 2/Hour 25").path)
+        wait("the other folder") { (0..<browse.treeCount).contains { browse.treeRow($0).here && browse.treeRow($0).name == "Hour 25" } }
+        let (third, there, rows) = try sidebar()
+        third.show(browse.state)
+        there.layoutSubtreeIfNeeded()
+        let marked = try XCTUnwrap(rows.selectedRowIndexes.last)
+        XCTAssertTrue(rows.visibleRect.intersects(rows.rect(ofRow: marked)), "the folder that's listed is in sight")
+    }
+
     // MARK: View > Hide Sidebar
 
     /// The core remembers whether the sidebar is there. The menu item says which way it goes, and is only there to
