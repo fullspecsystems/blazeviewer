@@ -140,8 +140,9 @@ enum Kept {
     /// A job has this model's engine. The core has one job at a time, so another that wants it waits for a job
     /// that has been dropped and is handing it back.
     InUse(String),
-    /// An open engine nobody uses, since then.
-    Ready(Box<dyn SpeechEngine>, Instant),
+    /// An open engine nobody uses, since then, with the model it was opened for: kept by that name, not by what the
+    /// engine calls itself.
+    Ready(String, Box<dyn SpeechEngine>, Instant),
 }
 
 impl Engines {
@@ -165,8 +166,8 @@ impl Engines {
             }
             let waited_enough = Instant::now() >= until;
             match &*kept {
-                Kept::Ready(engine, _) if engine.model() == model => {
-                    let Kept::Ready(engine, _) =
+                Kept::Ready(kept_for, _, _) if kept_for == model => {
+                    let Kept::Ready(_, engine, _) =
                         std::mem::replace(&mut *kept, Kept::InUse(model.to_string()))
                     else {
                         unreachable!()
@@ -204,14 +205,14 @@ impl Engines {
         }
     }
 
-    /// A job is done with its engine: kept for the next one. While another model is loading or in use it goes.
-    fn give_back(&self, engine: Box<dyn SpeechEngine>, now: Instant) {
+    /// A job is done with the engine it took for `model`: kept for the next one. While another model is loading or in
+    /// use it goes.
+    fn give_back(&self, model: &str, engine: Box<dyn SpeechEngine>, now: Instant) {
         let mut kept = self.lock();
-        let ours = |m: &String| m == engine.model();
-        if matches!(&*kept, Kept::Loading(m) | Kept::InUse(m) if !ours(m)) {
+        if matches!(&*kept, Kept::Loading(m) | Kept::InUse(m) if m != model) {
             return;
         }
-        let old = std::mem::replace(&mut *kept, Kept::Ready(engine, now));
+        let old = std::mem::replace(&mut *kept, Kept::Ready(model.to_string(), engine, now));
         drop(kept);
         self.changed.notify_all();
         drop(old);
@@ -229,7 +230,7 @@ impl Engines {
     /// When the engine that's kept is to be let go.
     fn idle_until(&self) -> Option<Instant> {
         match &*self.lock() {
-            Kept::Ready(_, since) => Some(*since + KEEP),
+            Kept::Ready(_, _, since) => Some(*since + KEEP),
             _ => None,
         }
     }
@@ -237,7 +238,7 @@ impl Engines {
     /// Let go of an engine no job has wanted for [`KEEP`], on a thread of its own: freeing a model can take a moment.
     fn let_go_if_idle(&self, now: Instant) {
         let mut kept = self.lock();
-        if !matches!(&*kept, Kept::Ready(_, since) if now.saturating_duration_since(*since) >= KEEP)
+        if !matches!(&*kept, Kept::Ready(_, _, since) if now.saturating_duration_since(*since) >= KEEP)
         {
             return;
         }
@@ -252,7 +253,7 @@ impl Engines {
     #[cfg(test)]
     fn kept_model(&self) -> Option<String> {
         match &*self.lock() {
-            Kept::Ready(engine, _) => Some(engine.model().to_string()),
+            Kept::Ready(model, _, _) => Some(model.clone()),
             _ => None,
         }
     }
@@ -271,7 +272,7 @@ struct Lent {
 impl Drop for Lent {
     fn drop(&mut self) {
         match self.engine.take() {
-            Some(engine) => self.home.give_back(engine, Instant::now()),
+            Some(engine) => self.home.give_back(&self.model, engine, Instant::now()),
             None => self.home.lost(&self.model),
         }
     }
@@ -1293,6 +1294,8 @@ pub(super) mod tests {
         /// How many engines it has made (each loads its model), and how many are still open.
         pub made: AtomicUsize,
         pub alive: Arc<AtomicUsize>,
+        /// What its engines call themselves, when that isn't the model's name.
+        pub calls_itself: Mutex<Option<String>>,
     }
 
     impl FakeHost {
@@ -1345,6 +1348,7 @@ pub(super) mod tests {
                 only_speech: Arc::default(),
                 made: AtomicUsize::new(0),
                 alive: Arc::default(),
+                calls_itself: Mutex::default(),
             })
         }
 
@@ -1371,7 +1375,8 @@ pub(super) mod tests {
         }
 
         fn engine(&self, model: &str) -> Result<Box<dyn SpeechEngine>, EngineError> {
-            let mut e = FakeEngine::new(model, self.behaviour.clone());
+            let name = self.calls_itself.lock().unwrap().clone();
+            let mut e = FakeEngine::new(name.as_deref().unwrap_or(model), self.behaviour.clone());
             e.asked = Arc::clone(&self.asked);
             e.cancelled = Arc::clone(&self.cancelled);
             e.hinted = Arc::clone(&self.hinted);
@@ -2050,6 +2055,22 @@ pub(super) mod tests {
         }
         assert_eq!(host.made.load(Ordering::SeqCst), 1, "one load");
         assert_eq!(host.alive.load(Ordering::SeqCst), 1);
+    }
+
+    /// An engine is kept by the model it was opened for, not by what it calls itself: one that names itself otherwise
+    /// is shared all the same.
+    #[test]
+    fn an_engine_that_names_itself_otherwise_is_shared_too() {
+        let host = FakeHost::new(Behaviour::Answers);
+        *host.calls_itself.lock().unwrap() = Some("ggml-something.bin".into());
+        let (mut core, _on) = deck("named", &["a.flac", "b.flac"]);
+        core.set_transcriber(Some(host.clone()));
+        tab_open(&mut core);
+        for item in [0, 1, 0] {
+            show(&mut core, item);
+            assert!(until(&mut core, |c| heard(c, item)), "item {item}");
+        }
+        assert_eq!(host.made.load(Ordering::SeqCst), 1);
     }
 
     /// Kept a while for the next recording, then let go: the engine holds hundreds of MB.
