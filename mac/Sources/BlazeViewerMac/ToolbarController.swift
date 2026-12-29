@@ -124,6 +124,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                 refreshTips(item.view as? HoldSegmentedControl)
             case .scale:
                 (item as? NSToolbarItemGroup)?.selectedIndex = Int(s.scale)
+            case .browse:
+                toggleState(item, model?.browse.state.visible == true)
             case .folderTree:
                 toggleState(item, treeVisible)
             case .reveal:
@@ -197,7 +199,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// the core owns the real toggle and the next `sync` sets the authoritative state.
     @objc private func toggleFired(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
-        model?.menuAction(id)
+        if id == "browse" { model?.browse.toggle() } else { model?.menuAction(id) }
     }
 
     // Group actions fire with the group as sender; `selectedIndex` is the clicked segment.
@@ -229,7 +231,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// random · folder-nav · slideshow) off the title; the rotate pair + panel toggles trail,
     /// and Fullscreen sits on its own past a fixed space (not clustered with the panels).
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
+        // Browse opens at the left edge, so its button is there. A trial (task #260).
+        (BrowseModel.isOn ? [.browse] : []) + [
             .flexibleSpace,
             .navigation, .random, .folderNav, .slideshow, .playAnimation,
             .flexibleSpace,
@@ -239,7 +242,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
+        (BrowseModel.isOn ? [.browse] : []) + [
             .navigation, .random, .folderNav, .slideshow, .scale, .rotate, .saveRotation, .zoom,
             .folderTree, .infoLine, .inspector, .fullscreen, .playAnimation, .compare, .pin,
             .copy, .copyPath, .reveal, .delete, .describe, .showText,
@@ -305,6 +308,10 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
         case .slideshow:
             return slideshowControl(id)
+        case .browse:
+            let item = toggle(id, action: "browse", symbol: "sidebar.left", label: "Browse", priority: .high)
+            item.toolTip = "Browse (⌘B)"
+            return item
         case .folderTree:
             return toggle(id, action: "folder_tree", symbol: "folder.circle", label: "Folders")
         case .infoLine:
@@ -555,6 +562,7 @@ extension NSToolbarItem.Identifier {
     static let rotate = NSToolbarItem.Identifier("pb.rotate")
     static let saveRotation = NSToolbarItem.Identifier("pb.saveRotation")
     static let zoom = NSToolbarItem.Identifier("pb.zoom")
+    static let browse = NSToolbarItem.Identifier("pb.browse")
     static let folderTree = NSToolbarItem.Identifier("pb.folderTree")
     static let infoLine = NSToolbarItem.Identifier("pb.infoLine")
     static let inspector = NSToolbarItem.Identifier("pb.inspector")

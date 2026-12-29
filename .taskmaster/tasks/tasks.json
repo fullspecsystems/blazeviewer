@@ -1912,7 +1912,7 @@
             "id": 8,
             "title": "Work out the interface with the owner",
             "description": "What Finder and Explorer do, what's open, and something to try: see browse-plan.md. Nothing visible is built in before that.",
-            "status": "pending"
+            "status": "in-progress"
           },
           {
             "id": 7,
@@ -1924,7 +1924,7 @@
             "id": 3,
             "title": "Show it on the Mac, opt-in",
             "description": "A split pane with the field, a list and a grid. The strip and the Folders tab stay. After the owner has seen the interface of the core.",
-            "status": "pending"
+            "status": "in-progress"
           },
           {
             "id": 4,
