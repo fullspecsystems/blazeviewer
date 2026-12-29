@@ -805,3 +805,163 @@ fn names_of(f: &Folder) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+/// For disks that something is done to from outside, between making the files and renaming them: made read-only, filled up, or pulled
+/// out in the middle. `BLAZE_RENAME_PHASE=make` makes the files in `BLAZE_RENAME_TEST_DIR/phases` and writes the plan beside the lists
+/// in `BLAZE_RENAME_PHASE_ROOT`. `run` renames, skipping whatever fails, and writes down what it did. `undo` takes that back, and
+/// `check` says whether every file is there once, under its old or its new name, and `same` whether all is as it began.
+#[test]
+fn a_disk_that_something_happens_to() {
+    let Ok(phase) = std::env::var("BLAZE_RENAME_PHASE") else {
+        return;
+    };
+    let root = PathBuf::from(std::env::var_os("BLAZE_RENAME_PHASE_ROOT").unwrap());
+    let files = PathBuf::from(std::env::var_os("BLAZE_RENAME_TEST_DIR").unwrap()).join("phases");
+    let f = std::mem::ManuallyDrop::new(Folder(root.clone(), files.clone()));
+    let read = |name: &str| std::fs::read(root.join(name)).unwrap();
+    match phase.as_str() {
+        "make" => {
+            std::fs::create_dir_all(root.join("lists")).unwrap();
+            std::fs::create_dir_all(&files).unwrap();
+            let mut names: Vec<(String, String, &[&str])> = Vec::new();
+            for i in (0..120).step_by(6) {
+                let n = |k: usize| format!("f{:03}", i + k);
+                let pair: &[&str] = if i % 12 == 0 { PAIR } else { ONE };
+                names.push((n(0), n(1), pair));
+                names.push((n(1), n(0), pair));
+                names.push((n(2), n(3), ONE));
+                names.push((n(3), n(4), ONE));
+                names.push((n(4), n(2), ONE));
+                names.push((n(5), format!("New/In{}/{}", i % 5, n(5)), pair));
+            }
+            let units = f.units(&names);
+            f.make(&units);
+            std::fs::write(root.join("units.json"), serde_json::to_vec(&units).unwrap()).unwrap();
+            std::fs::write(
+                root.join("before.json"),
+                serde_json::to_vec(&f.all()).unwrap(),
+            )
+            .unwrap();
+        }
+        "run" => {
+            let units: Vec<Unit> = serde_json::from_slice(&read("units.json")).unwrap();
+            let slow = std::env::var("BLAZE_RENAME_SLOW_MS")
+                .ok()
+                .and_then(|ms| ms.parse::<u64>().ok());
+            let mut list = List::begin(&root.join("lists"), &units).unwrap();
+            let stop = AtomicBool::new(false);
+            let mut whys: BTreeMap<String, usize> = BTreeMap::new();
+            let mut talk = Talk {
+                stop: &stop,
+                progress: &mut |_| {
+                    if let Some(ms) = slow {
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                    }
+                },
+                ask: &mut |q| {
+                    *whys.entry(q.why).or_default() += 1;
+                    Answer::Skip
+                },
+            };
+            let out = run_on(&mut Real, &units, &mut talk, Some(&mut list));
+            list.end();
+            std::fs::write(
+                root.join("renamed.json"),
+                serde_json::to_vec(&out.renamed).unwrap(),
+            )
+            .unwrap();
+            std::fs::write(
+                root.join("made.json"),
+                serde_json::to_vec(&out.made).unwrap(),
+            )
+            .unwrap();
+            let stuck = out.renamed.iter().filter(|u| u.counts == 0).count();
+            eprintln!(
+                "RUN renamed {} units, skipped {}, stopped {}, stuck {stuck}, asked about {whys:?}, lists left {}",
+                out.renamed.len() - stuck,
+                out.skipped.len(),
+                out.stopped,
+                f.lists()
+            );
+        }
+        "undo" => {
+            let renamed: Vec<Unit> = serde_json::from_slice(&read("renamed.json")).unwrap();
+            let made: Vec<PathBuf> = serde_json::from_slice(&read("made.json")).unwrap();
+            let mut whys: BTreeMap<String, usize> = BTreeMap::new();
+            go(&mut Real, &back(&renamed), |q| {
+                *whys.entry(q.why).or_default() += 1;
+                Answer::Skip
+            });
+            remove_empty(&made);
+            eprintln!("UNDO asked about {whys:?}");
+        }
+        "check" | "same" => {
+            let units: Vec<Unit> = serde_json::from_slice(&read("units.json")).unwrap();
+            let whole = (|| -> Result<(), TestCaseError> { is_whole(&f, &units) })();
+            let before: BTreeMap<String, String> =
+                serde_json::from_slice(&read("before.json")).unwrap();
+            let now = f.all();
+            let files = now.keys().filter(|n| !n.ends_with('/')).count();
+            let odd: Vec<&String> = now
+                .keys()
+                .filter(|n| n.contains("Blaze is renaming"))
+                .collect();
+            eprintln!(
+                "CHECK {files} files of {}, whole: {}, as it began: {}, in-between names: {}",
+                before.keys().filter(|n| !n.ends_with('/')).count(),
+                whole.is_ok(),
+                now == before,
+                odd.len()
+            );
+            if let Err(e) = &whole {
+                eprintln!(
+                    "CHECK not whole: {}",
+                    &e.to_string()[..e.to_string().len().min(600)]
+                );
+            }
+            assert!(phase == "check" || now == before, "not as it began");
+        }
+        other => panic!("no phase {other}"),
+    }
+}
+
+/// A disk that's pulled out can say that a rename failed which went through all the same. Seen with FAT32 (a disk image detached by
+/// force in the middle, `a_disk_that_something_happens_to`): the first file of a pair went aside, the disk answered "Device not
+/// configured", and when the disk was back the file had its in-between name. Nothing knew: it wasn't among the renamed, no list was
+/// kept, and Undo left it there.
+struct Lies {
+    n: usize,
+    at: usize,
+}
+
+impl Disk for Lies {
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        let n = self.n;
+        self.n += 1;
+        Real.rename(from, to)?;
+        match n == self.at {
+            // ENXIO, as the Mac said it.
+            true => Err(io::Error::from_raw_os_error(6)),
+            false => Ok(()),
+        }
+    }
+}
+
+#[test]
+fn a_rename_that_went_through_and_said_it_didnt() {
+    for at in 0..6 {
+        let f = Folder::new();
+        let units = f.units(&[(s("f1"), s("f2"), PAIR), (s("f2"), s("f1"), PAIR)]);
+        f.make(&units);
+        let before = names(&f);
+        let out = go(&mut Lies { n: 0, at }, &units, |_| Answer::Skip);
+        let after = names(&f);
+        // Whatever came of it, what was done is known, so that it can be taken back.
+        go(&mut Real, &back(&out.renamed), |_| Answer::Skip);
+        assert_eq!(
+            names(&f),
+            before,
+            "rename {at} went through and said it didn't. It was left as: {after}"
+        );
+    }
+}
