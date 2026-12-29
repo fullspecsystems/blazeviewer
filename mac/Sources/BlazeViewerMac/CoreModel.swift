@@ -848,6 +848,15 @@ final class CoreModel {
                     }
                     if !f.contains(.command) { return event }
                 }
+                // A new name for a file is being typed (task #360). No key means anything to Browse or to the viewer then:
+                // Space, the arrows and ⌫ are the text's. ⌘↩ takes the name as Return does, and exports nothing.
+                if let field = editor?.delegate as? BrowseRenameField {
+                    if name == "Return" || name == "NumpadEnter", f.contains(.command) {
+                        if !event.isARepeat { (field.delegate as? BrowseRename)?.take() }
+                        return nil
+                    }
+                    if !f.contains(.command) { return event }
+                }
             }
             // Typing a speaker's name. Return and Esc are the field's own.
             if self.speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }

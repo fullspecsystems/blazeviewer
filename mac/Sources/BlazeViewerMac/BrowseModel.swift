@@ -408,6 +408,37 @@ final class BrowseModel {
         return trouble.isEmpty ? nil : trouble
     }
 
+    /// Which file or folder a row is, to find it again when the rows are others: its path. `nil` for what has none, such as
+    /// a photo in an archive.
+    func path(_ at: BrowseAt) -> String? {
+        guard has(at) else { return nil }
+        let path = core.browse_path(UInt(at.row)).toString()
+        return path.isEmpty ? nil : path
+    }
+    /// The row that file or folder has now. It's looked for where it was, first.
+    func row(ofPath path: String, near: Int) -> Int? {
+        let isIt = { (row: Int) in row >= 0 && row < self.state.rows && self.core.browse_path(UInt(row)).toString() == path }
+        return isIt(near) ? near : (0..<state.rows).first(where: isIt)
+    }
+    /// A message for the person, as the core's own are.
+    func say(_ words: String) { self.do { core.toast(words) } }
+
+    /// Whether a folder is listed that a new one could be made in. Not when it's everything the viewer has open.
+    var canMakeFolder: Bool { !state.folder.isEmpty && state.trouble.isEmpty }
+
+    /// File > New Folder. The core says when its row is there, and the field for its name opens on it then.
+    func makeFolder() {
+        if let trouble = newFolder() { say(trouble) }
+    }
+
+    /// Open the field for a new name on this row: the one way in, from the right-click menu and from the core, which says
+    /// so after a key for it and when a new folder's row has come. Whoever shows the rows has the field.
+    func beginName(_ at: BrowseAt) {
+        if has(at) { namer?(at) }
+    }
+    /// The list or the grid, whichever is showing the rows.
+    @ObservationIgnored var namer: ((BrowseAt) -> Void)?
+
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }
     func viewFolder(_ at: BrowseAt) { self.do { _ = core.browse_view_folder(at.version, Int64(at.row)) } }

@@ -259,6 +259,7 @@ final class BrowseMenu: NSObject {
         return menu
     }
 
+    /// For a row of the list or a tile of the grid.
     static func fill(_ menu: NSMenu, _ at: BrowseAt, _ model: BrowseModel) {
         // With other rows by now, what's under the pointer isn't what the core has there: nothing to offer.
         guard let r = model.row(at) else { return }
@@ -266,6 +267,9 @@ final class BrowseMenu: NSObject {
         add("Open") { model.open(at) }
         if r.isFolder { add("View Folder") { model.viewFolder(at) } }
         guard let url = model.url(at, isFolder: r.isFolder) else { return }
+        menu.addItem(.separator())
+        // The field opens on the name, as in Finder (the owner, 2026-12-29).
+        add("Rename") { model.beginName(at) }
         place(menu, url, isFolder: r.isFolder, model)
     }
 
@@ -366,6 +370,10 @@ private final class BrowseNameCell: NSTableCellView {
     /// size a row is as high as Finder's.
     static func picture(_ size: CGFloat) -> NSSize { NSSize(width: (size * 1.5).rounded(), height: size) }
     static func row(_ size: CGFloat) -> CGFloat { size + max(4, (size / 5).rounded()) }
+    /// Where the name begins in its cell: after the room for the triangle, the picture and the space between them.
+    static func nameLeading(size: CGFloat, depth: Int) -> CGFloat { indent(depth) + 14 + 1 + picture(size).width + 9 }
+    /// Deep down there'd be no room left for the names.
+    private static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, 8)) * 16 - 3 }
 
     private var room: [NSLayoutConstraint] = []
     private let image = NSImageView()
@@ -430,8 +438,7 @@ private final class BrowseNameCell: NSTableCellView {
         isOpen = row.isOpen
         arrow.isHidden = !row.isFolder
         arrow.setAccessibilityLabel(row.isOpen ? "Collapse \(row.name)" : "Expand \(row.name)")
-        // Deep down there'd be no room left for the names.
-        indent?.constant = CGFloat(min(row.depth, 8)) * 16 - 3
+        indent?.constant = Self.indent(row.depth)
         name.stringValue = row.name
         toolTip = row.folder.isEmpty ? row.name : "\(row.folder)/\(row.name)"
         check.isHidden = !row.checked
@@ -537,6 +544,23 @@ struct BrowseList: NSViewRepresentable {
 
         init(_ model: BrowseModel) { self.model = model }
 
+        // MARK: A new name
+
+        private(set) lazy var renaming = BrowseRename(model, in: table) { [unowned self] row in renamePlace(row) }
+
+        /// Open the field for a new name on this row. `BrowseModel.beginName` is how somebody asks for it.
+        func rename(_ at: BrowseAt) { renaming.begin(at) }
+
+        /// Over the name, as wide as what's left of its column.
+        private func renamePlace(_ row: Int) -> BrowseRename.Place? {
+            let column = table.column(withIdentifier: Column.name.id)
+            guard let now = shown, row < now.rows, row < table.numberOfRows, column >= 0 else { return nil }
+            let cell = table.frameOfCell(atColumn: column, row: row)
+            // The field's own edge and the space inside it, so the letters stay where they were.
+            let from = cell.minX + BrowseNameCell.nameLeading(size: size, depth: model.row(row).depth) - 6
+            return .init(frame: NSRect(x: from, y: (cell.midY - 11).rounded(), width: max(60, cell.maxX - from), height: 22))
+        }
+
         func make() -> NSScrollView {
             for c in Column.allCases {
                 let column = NSTableColumn(identifier: c.id)
@@ -600,7 +624,9 @@ struct BrowseList: NSViewRepresentable {
 
         func show(_ now: BrowseState, width: CGFloat) {
             // The grid has been chosen and this is on its way out: its rows aren't laid out as high as the grid's pictures.
-            guard !now.grid else { return }
+            guard !now.grid else { return renaming.close() }
+            model.namer = { [weak self] at in self?.rename(at) }
+            defer { renaming.follow() }
             let was = shown
             shown = now
             table.strong = now.hasKeys

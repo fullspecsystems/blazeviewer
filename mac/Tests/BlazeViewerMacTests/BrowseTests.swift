@@ -1625,6 +1625,247 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(browse.selectedRows, [])
     }
 
+    // MARK: The field for a new name (task #360)
+
+    /// As somebody types: the field has the text, and hears of it.
+    private func type(_ text: String, into rename: BrowseRename) {
+        rename.field.stringValue = text
+        rename.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: rename.field))
+    }
+
+    private func isThere(_ file: String) -> Bool { FileManager.default.fileExists(atPath: root.appending(path: file).path) }
+
+    /// Finder's way: the field lies over the name with the part before the ending selected, the row is the selection and
+    /// the photo stays. Return takes the name, and the row is selected under it.
+    func testTheFieldForANewName() throws {
+        open("Iceland")
+        let (list, table, show) = try aList()
+        let at = { BrowseAt(row: $0, version: self.browse.state.version) }
+        list.click(row: 1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        show()
+        browse.beginName(at(2))
+        let (rename, field) = (list.renaming, list.renaming.field)
+        XCTAssertTrue(rename.isOpen)
+        XCTAssertTrue(field.superview === table, "over the table, and no part of a row")
+        XCTAssertEqual(field.stringValue, "Geyser.jpg")
+        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 0, length: 6), "without the ending")
+        XCTAssertEqual(browse.selectedRows, [2])
+        settle()
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"], "the photo stays")
+
+        // In the row, and beginning where the name does, less the field's own edge.
+        show()
+        XCTAssertEqual(field.frame.midY, table.rect(ofRow: 2).midY, accuracy: 1)
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 2, makeIfNecessary: true) as? NSTableCellView)
+        cell.layoutSubtreeIfNeeded()
+        let name = try XCTUnwrap(cell.textField)
+        XCTAssertEqual(field.frame.minX, table.convert(name.bounds, from: name).minX - 6, accuracy: 2)
+        XCTAssertLessThanOrEqual(field.frame.maxX, table.frameOfCell(atColumn: 0, row: 2).maxX + 0.5)
+        XCTAssertGreaterThan(field.frame.width, 100)
+
+        type("Hot spring.jpg", into: rename)
+        XCTAssertEqual(rename.note.words, "")
+        rename.take()
+        XCTAssertFalse(rename.isOpen)
+        XCTAssertNil(field.superview)
+        wait("it has its name") { names().contains("Hot spring.jpg") }
+        XCTAssertTrue(isThere("Iceland/Hot spring.jpg"))
+        XCTAssertFalse(isThere("Iceland/Geyser.jpg"))
+        let focus = try XCTUnwrap(browse.state.focus)
+        XCTAssertEqual(browse.row(focus).name, "Hot spring.jpg")
+        XCTAssertTrue(browse.row(focus).selected, "selected under its new name")
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"])
+    }
+
+    /// Escape leaves the old name, and so does a name that hasn't changed.
+    func testEscapeAndAnUnchangedNameDoNothing() throws {
+        open("Iceland")
+        let (list, _, show) = try aList()
+        let rename = list.renaming
+        let before = names()
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        type("Something else.jpg", into: rename)
+        rename.leave()
+        XCTAssertFalse(rename.isOpen)
+        XCTAssertNil(rename.field.superview)
+        settle()
+        show()
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        XCTAssertEqual(rename.field.stringValue, "Geyser.jpg", "what was typed before is gone")
+        rename.take()
+        XCTAssertFalse(rename.isOpen)
+        settle()
+        XCTAssertEqual(names(), before)
+        XCTAssertTrue(isThere("Iceland/Geyser.jpg"))
+        // A late one, drawn before the rows changed, opens nothing.
+        let old = BrowseAt(row: 2, version: browse.state.version)
+        turnTheOrder()
+        browse.beginName(old)
+        XCTAssertFalse(rename.isOpen)
+    }
+
+    /// Why a name can't be is said under the field while it's typed, in the core's words. Return then keeps the field
+    /// open. After a click elsewhere the old name stays.
+    func testANameThatCantBe() throws {
+        open("Iceland")
+        let (list, _, _) = try aList()
+        let rename = list.renaming
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        XCTAssertEqual(rename.note.words, "")
+        type("a/b.jpg", into: rename)
+        let why = try XCTUnwrap(browse.trouble(with: "a/b.jpg"))
+        XCTAssertEqual(rename.note.words, why)
+        XCTAssertFalse(rename.note.isHidden)
+        XCTAssertTrue(rename.note.superview === rename.field.superview)
+        XCTAssertGreaterThanOrEqual(rename.note.frame.minY, rename.field.frame.maxY, "under the field")
+        rename.take()
+        XCTAssertTrue(rename.isOpen, "somebody can put it right")
+        XCTAssertEqual(rename.note.words, why)
+        type("", into: rename)
+        XCTAssertEqual(rename.note.words, browse.trouble(with: ""))
+        rename.take()
+        XCTAssertTrue(rename.isOpen)
+        type("Geyser.jpg", into: rename)
+        XCTAssertEqual(rename.note.words, "", "the old name is no trouble")
+        type("a:b.jpg", into: rename)
+        rename.close()
+        XCTAssertFalse(rename.isOpen)
+        settle()
+        XCTAssertTrue(isThere("Iceland/Geyser.jpg"))
+        XCTAssertEqual(names().filter { $0.contains("b.jpg") }, [])
+    }
+
+    /// The rows are made anew under the field, as they are when Blaze comes to the front and the folder is read again.
+    /// What's typed stays, the field goes where its file is now, and the name goes to that file and not to the one
+    /// that has its row now. If the file is gone, so is the field.
+    func testTheFieldStaysWithItsFile() throws {
+        open("Iceland")
+        let (list, table, show) = try aList()
+        let rename = list.renaming
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        type("Hot", into: rename)
+        let version = browse.state.version
+        try picture(1).write(to: root.appending(path: "Iceland/Aurora.jpg"))
+        browse.readAgain()
+        wait("read again") { names().contains("Aurora.jpg") }
+        XCTAssertNotEqual(browse.state.version, version)
+        XCTAssertEqual(names().firstIndex(of: "Geyser.jpg"), 3, "a row further down")
+        show()
+        XCTAssertTrue(rename.isOpen)
+        XCTAssertTrue(rename.field.superview === table)
+        XCTAssertEqual(rename.field.stringValue, "Hot")
+        XCTAssertEqual(rename.row, 3)
+        XCTAssertEqual(rename.field.frame.midY, table.rect(ofRow: 3).midY, accuracy: 1)
+        type("Hot spring.jpg", into: rename)
+        rename.take()
+        wait("it has its name") { names().contains("Hot spring.jpg") }
+        XCTAssertFalse(isThere("Iceland/Geyser.jpg"))
+        XCTAssertTrue(isThere("Iceland/Black beach.jpg"), "the file that has its old row")
+        XCTAssertTrue(isThere("Iceland/Aurora.jpg"))
+
+        show()
+        let row = try XCTUnwrap(names().firstIndex(of: "Waterfall.jpg"))
+        browse.beginName(BrowseAt(row: row, version: browse.state.version))
+        type("Falls", into: rename)
+        try FileManager.default.removeItem(at: root.appending(path: "Iceland/Waterfall.jpg"))
+        browse.readAgain()
+        wait("read again") { !names().contains("Waterfall.jpg") }
+        show()
+        XCTAssertFalse(rename.isOpen, "its file is gone")
+        XCTAssertNil(rename.field.superview)
+        settle()
+        XCTAssertEqual(names().filter { $0.hasPrefix("Falls") }, [])
+    }
+
+    /// What's selected when the field opens: the name without its ending. All of a folder's, and all of a name that's
+    /// nothing but an ending.
+    func testThePartOfTheNameThatsSelected() {
+        let part = { (name: String, folder: Bool) in BrowseRename.stem(of: name, isFolder: folder).length }
+        XCTAssertEqual(part("Geyser.jpg", false), 6)
+        XCTAssertEqual(part("Back up.tar.gz", false), 11)
+        XCTAssertEqual(part("Notes", false), 5)
+        XCTAssertEqual(part(".gitignore", false), 10)
+        XCTAssertEqual(part("Day 2.5", true), 7)
+        XCTAssertEqual(part("Füße 🌋.heic", false), ("Füße 🌋" as NSString).length, "as the text counts")
+    }
+
+    /// The right-click menu has Rename, and it opens the field: for a folder with all of its name selected. A new folder
+    /// gets its field the same way, when the core says its row has come.
+    func testRenameInTheMenuAndANewFolder() throws {
+        _ = NSApplication.shared
+        open("Iceland")
+        let (list, _, show) = try aList()
+        let rename = list.renaming
+        let menu = NSMenu()
+        list.rowMenu(menu, row: 0)
+        let item = try XCTUnwrap(menu.items.first { $0.title == "Rename" })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertTrue(rename.isOpen)
+        XCTAssertEqual(rename.field.stringValue, "Day 2")
+        XCTAssertEqual(rename.field.currentEditor()?.selectedRange, NSRange(location: 0, length: 5))
+        rename.leave()
+
+        browse.makeFolder()
+        wait("the new folder is selected") { browse.state.focus.map { browse.row($0).name } == "untitled folder" }
+        show()
+        // As the core says it after New Folder: this row's name is to be typed now.
+        browse.beginName(BrowseAt(row: try XCTUnwrap(browse.state.focus), version: browse.state.version))
+        XCTAssertTrue(rename.isOpen)
+        XCTAssertEqual(rename.field.stringValue, "untitled folder")
+        XCTAssertEqual(rename.field.currentEditor()?.selectedRange, NSRange(location: 0, length: 15))
+        type("Day 3", into: rename)
+        rename.take()
+        wait("it has its name") { names().contains("Day 3") }
+        var folder: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "Iceland/Day 3").path, isDirectory: &folder))
+        XCTAssertTrue(folder.boolValue)
+        XCTAssertFalse(isThere("Iceland/untitled folder"))
+    }
+
+    /// In the grid the field is under the picture where the name is, as wide as the tile, with its letters in the middle.
+    func testTheFieldInTheGrid() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            grid.show(browse.state, width: 400)
+            draw(table, scroll)
+        }
+        show()
+        let l = lines(400, browse.state.size, scroll)
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        let (rename, field) = (grid.renaming, grid.renaming.field)
+        XCTAssertTrue(rename.isOpen)
+        XCTAssertTrue(field.superview === table)
+        XCTAssertEqual(field.stringValue, "Geyser.jpg")
+        XCTAssertEqual(field.alignment, .center)
+        show()
+        let tile = NSRect(x: l.x(2 % l.columns), y: table.rect(ofRow: 2 / l.columns).minY, width: l.tile.width, height: l.tile.height)
+        XCTAssertEqual(field.frame.midX, tile.midX, accuracy: 1)
+        XCTAssertEqual(field.frame.width, tile.width - 4, accuracy: 1)
+        XCTAssertEqual(field.frame.minY, tile.maxY - BrowseTile.name, accuracy: 1, "where the name begins")
+        XCTAssertLessThanOrEqual(field.frame.maxY, tile.maxY)
+        type("Hot spring.jpg", into: rename)
+        rename.take()
+        wait("it has its name") { names().contains("Hot spring.jpg") }
+        XCTAssertFalse(isThere("Iceland/Geyser.jpg"))
+        // The list comes instead: a field that's open goes with the grid.
+        show()
+        browse.beginName(BrowseAt(row: 1, version: browse.state.version))
+        XCTAssertTrue(rename.isOpen)
+        browse.setGrid(false)
+        grid.show(browse.state, width: 400)
+        XCTAssertFalse(rename.isOpen)
+        XCTAssertNil(field.superview)
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")

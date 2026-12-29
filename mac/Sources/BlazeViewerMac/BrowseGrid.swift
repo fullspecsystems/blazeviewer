@@ -299,6 +299,21 @@ struct BrowseGrid: NSViewRepresentable {
 
         init(_ model: BrowseModel) { self.model = model }
 
+        // MARK: A new name
+
+        private(set) lazy var renaming = BrowseRename(model, in: table) { [unowned self] item in renamePlace(item) }
+
+        /// Open the field for a new name on this item. `BrowseModel.beginName` is how somebody asks for it.
+        func rename(_ at: BrowseAt) { renaming.begin(at) }
+
+        /// Under the picture where the name is, as wide as the tile, with the letters in the middle as the name's are.
+        private func renamePlace(_ item: Int) -> BrowseRename.Place? {
+            guard let now = shown, item < now.rows, columns > 0, item / columns < table.numberOfRows else { return nil }
+            let bottom = table.rect(ofRow: item / columns).minY + lines.tile.height
+            let frame = NSRect(x: lines.x(item % columns) + 2, y: bottom - BrowseTile.name, width: lines.tile.width - 4, height: 22)
+            return .init(frame: frame, centred: true)
+        }
+
         func make() -> NSScrollView {
             table.addTableColumn(NSTableColumn(identifier: .init("line")))
             table.headerView = nil
@@ -338,7 +353,9 @@ struct BrowseGrid: NSViewRepresentable {
             // Somebody has chosen the list, and this is shown once more before it goes. A list's state has the list's own
             // size: counted by that, the columns would be others, the core would be told, and that would turn the grid on
             // again. A view that's leaving says nothing and lays nothing out.
-            guard now.grid else { return }
+            guard now.grid else { return renaming.close() }
+            model.namer = { [weak self] at in self?.rename(at) }
+            defer { renaming.follow() }
             let was = shown
             shown = now
             // Scroll bars that are always there take their room from the pictures.
