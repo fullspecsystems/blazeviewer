@@ -10,6 +10,7 @@ with any pre-release suffix carried only by the tag.
 ### Added
 
 - **Go to a chapter from Details.** In an audiobook, a podcast, or an album in one file, click a chapter's time to go there.
+- Details shows which program a PNG or JPEG was last saved with, if the file says so. When an editor has left out something, such as the workflow of an AI image, you can see where it went.
 
 ### Changed
 

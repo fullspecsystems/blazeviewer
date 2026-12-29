@@ -170,6 +170,7 @@ pub mod png_text;
 /// The one poster walk policy (task #115), shared by the MF / FFmpeg /
 /// AVFoundation backends. Pure: no unsafe, no cfg, no I/O.
 pub mod poster_walk;
+mod saved_by;
 // 2D CAD drawings (task #169): DXF read and drawn to a still, like an SVG.
 mod dxf;
 mod label;
@@ -345,6 +346,7 @@ pub use mf_poster::{
 #[cfg(windows)]
 pub use mf_stream::mem_istream;
 pub use png_text::read_png_text;
+pub use saved_by::saved_by;
 pub use thumb::{bake_color, derive_thumbnail, exif_thumbnail, jpeg_preview_first, jpeg_sof_dims};
 // Platform-neutral (defined in `video`); both platform probes construct it.
 #[cfg(windows)]

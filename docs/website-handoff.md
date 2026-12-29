@@ -6,6 +6,21 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Which program saved a picture (all platforms)**
+
+- Details has a row "Last saved with" for a PNG or JPEG whose file keeps a history of its saves, as Photoshop, Affinity and GIMP write it.
+  A PNG that only names a program has "Software" instead. Most pictures have neither.
+- Guides: Details, and where the data of AI images is explained: an editor may leave that data out when it exports a picture, and this row
+  shows it. Blaze's own Export leaves it out, too, unless "Generation data" is kept.
+
+**Unreleased · Fabio, Rowan · Small things on the Mac**
+
+- For a file on a network share, the icon in the title bar appears when the pointer is over the title.
+- Settings opens over the photo in the Mac's own full screen.
+- Leaving Quick Full Screen no longer slides the window. No pictures needed.
+- Quitting waits at most five seconds for changes to a Photos library, and says what wasn't saved or confirmed. Guides: Apple Photos, if it
+  says what happens to a rotation when Blaze quits.
+
 **Unreleased · Fabio · Globe-F and the Mac's own full screen (Mac)**
 
 - Globe-F enters the Mac's own full screen and leaves it, as the View menu shows. F alone is still Quick Full Screen, and it leaves the

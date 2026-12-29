@@ -53,6 +53,11 @@ const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 /// Never panics and never allocates more than [`MAX_INFLATED`] per chunk —
 /// see the module docs for the four rejection policies.
 pub fn read_png_text(bytes: &[u8]) -> Vec<(String, String)> {
+    texts(bytes, &WANTED)
+}
+
+/// The same for other keywords.
+pub(crate) fn texts(bytes: &[u8], wanted: &[&str]) -> Vec<(String, String)> {
     if bytes.len() < SIGNATURE.len() || bytes[..SIGNATURE.len()] != SIGNATURE {
         return Vec::new();
     }
@@ -88,7 +93,7 @@ pub fn read_png_text(bytes: &[u8]) -> Vec<(String, String)> {
             // Peek the keyword before doing any work: the allow-list check is a
             // memcmp, while decoding is an allocation and possibly an inflate.
             if let Some(keyword) = peek_keyword(data) {
-                if WANTED.contains(&keyword.as_str()) {
+                if wanted.contains(&keyword.as_str()) {
                     let duplicate = seen.contains(&keyword);
                     seen.push(keyword.clone());
                     if duplicate {

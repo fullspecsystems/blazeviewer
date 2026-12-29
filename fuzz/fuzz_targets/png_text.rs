@@ -18,4 +18,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(!keyword.is_empty() && keyword.len() <= 79);
         assert!(text.len() <= 1 << 20);
     }
+    // The program that saved it (task #358), from the same chunks or from a JPEG's segments.
+    if let Some((program, _)) = blaze_decode::saved_by(data) {
+        assert!(!program.is_empty() && program.len() <= 200);
+    }
 });

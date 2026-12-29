@@ -455,7 +455,15 @@ pub fn of_photo(size: u64, bytes: &[u8]) -> ItemDetails {
     // The readers of others may trip over a broken file, as with every decoder.
     let found = std::panic::catch_unwind(|| {
         let (blobs, longest) = (&crate::engine::EXIF_BLOBS, crate::engine::EXIF_BLOB_LEN);
-        let (fields, comment) = blaze_decode::read_exif_facts(bytes, blobs, longest);
+        let (mut fields, comment) = blaze_decode::read_exif_facts(bytes, blobs, longest);
+        // Which program it was saved with last. EXIF has a "Software" of its own, which stays as it is: on a photo that's
+        // often the camera's.
+        if let Some((program, last)) = blaze_decode::saved_by(bytes) {
+            let what = if last { "Last saved with" } else { "Software" };
+            if last || !fields.iter().any(|(tag, _)| tag == what) {
+                fields.insert(0, (what.into(), program));
+            }
+        }
         let text = blaze_decode::read_png_text(bytes);
         (fields, crate::genmeta::parse(&text, comment.as_deref()))
     });

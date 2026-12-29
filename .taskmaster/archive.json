@@ -6159,6 +6159,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "Found by Fabio in the core's test rig while fixing 48c9537a (#347): after 600 s it still waits. With a window, a second Quit gives up. To decide: how long a closing Blaze waits, and how it says that an edit wasn't saved. It has never been seen with a real Photos library.\n\nOn main since 2026-12-28 for 0.11.2 (by Fabio, a3c418c2 on Fabio's branch). The owner's decision: close in a few seconds. Each change gets five from the moment quitting was asked, sent or not. One that never reached the library is said to be unsaved, one that did is to be checked in Photos. Deleting isn't waited for, as before, because macOS may be asking about it. Not tried with a real library."
+      },
+      {
+        "id": 358,
+        "title": "Details say which program a picture was last saved with",
+        "description": "The owner wondered why some AI images had no workflow: an editor had left it out when it exported them. The file's own history of saves (XMP) names the program.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "\n\nOn main since 2026-12-28 for 0.11.2. blaze-decode/src/saved_by.rs reads the last program in a PNG's or JPEG's XMP history, on the thread that decodes the picture, in at most 0.02 ms. A PNG without one may have a Software text, which is shown under that name. Not CreatorTool, which is the program a picture was begun with. Tried on 72 real files."
       }
     ]
   }

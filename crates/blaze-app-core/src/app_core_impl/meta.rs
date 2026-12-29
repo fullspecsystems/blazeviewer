@@ -1593,6 +1593,36 @@ mod tests {
         png
     }
 
+    /// Someone wonders where the workflow of an AI image went. Affinity left it out when the image was exported, and the
+    /// file says that it was Affinity (task #358).
+    #[test]
+    fn details_say_which_program_saved_a_picture_last() {
+        let history = "<xmpMM:History><rdf:Seq><rdf:li stEvt:action=\"produced\" \
+             stEvt:softwareAgent=\"Affinity Photo 2 2.6.5\"/></rdf:Seq></xmpMM:History>";
+        let rows = |keyword, text| {
+            let png = png_with_text(keyword, text);
+            let mut core = test_core();
+            core.source = five_photos();
+            core.playlist = Playlist::new(1, 0);
+            core.displayed_item = Some(0);
+            let found = crate::media_details::of_photo(png.len() as u64, &png);
+            core.exif_cache.insert(0, found);
+            let rows = core.exif_rows().into_iter();
+            rows.filter_map(|r| match r {
+                DetailRow::Pair { label, value } => Some(format!("{label}: {value}")),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let of = |rows: Vec<String>| rows.last().cloned().unwrap();
+        assert_eq!(
+            of(rows("XML:com.adobe.xmp", history)),
+            "Last saved with: Affinity Photo 2 2.6.5"
+        );
+        assert_eq!(of(rows("Software", "some editor")), "Software: some editor");
+        assert!(of(rows("Comment", "some editor")).starts_with("File Size"));
+    }
+
     /// End to end (task #137): a generated PNG on disk reaches the Details table
     /// as a Generation block, ahead of Dimensions, with the prompt as a labelled
     /// `Pair` — a prompt we *have* is a Pair (its text wraps in the value), while one
