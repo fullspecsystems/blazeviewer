@@ -1015,7 +1015,7 @@ impl SelectionItems {
             show: check_item(show.id(), &labeled(keymap, "Show Selected", show)),
             all: new(Action::SelectAll, "Select All"),
             checked: MenuItem::with_id(ids::SELECT_CHECKED, "Select Checked Files", false, None),
-            new_folder: MenuItem::with_id(ids::NEW_FOLDER, "New Folder", false, None),
+            new_folder: MenuItem::with_id(ids::NEW_FOLDER, "New Folder\tCtrl+Shift+N", false, None),
             sidebar: CheckMenuItem::with_id(ids::BROWSE_SIDEBAR, "Show Sidebar", false, true, None),
             deselect: new(Action::DeselectAll, "Deselect All"),
             delete: new(Action::DeleteSelected, "Delete Selected"),
@@ -1518,7 +1518,11 @@ pub fn menu_bar_spec(
                 item(MenuAction::OpenFile, "Open File…\tO", true),
                 item(MenuAction::OpenFolder, "Open Folder…\tShift+O", true),
                 // Browse's, while it's on screen (task #360).
-                item(MenuAction::NewFolder, "New Folder", browse_shown.is_some()),
+                item(
+                    MenuAction::NewFolder,
+                    "New Folder\tCtrl+Shift+N",
+                    browse_shown.is_some(),
+                ),
                 item(
                     MenuAction::CancelScan,
                     "Stop Scanning",

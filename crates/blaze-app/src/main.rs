@@ -5545,18 +5545,27 @@ impl ApplicationHandler for App {
         if matches!(event, WindowEvent::KeyboardInput { .. }) && self.browse_native.is_some() {
             self.browse_events();
         }
-        // A click in the window is outside the list control, which is a window of its own: the keys are the viewer's
-        // again (task #260).
-        #[cfg(windows)]
+        // A click on the picture gives the viewer the keys again (task #260). The native pane is a window of its own, so
+        // whatever the main window hears is outside it; the egui pane is drawn in it, so a click there is Browse's.
         if matches!(
             event,
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
             }
-        ) && self.browse_native.is_some()
-        {
-            self.core.browse_take_keys(false);
+        ) {
+            #[cfg(windows)]
+            let native = self.browse_native.is_some();
+            #[cfg(not(windows))]
+            let native = false;
+            let beside = browse_pane::kind() == Some(browse_pane::Kind::Egui)
+                && self.core.browse_on_screen()
+                && self
+                    .last_cursor_moved
+                    .is_some_and(|p| p.x >= f64::from(self.core.content_insets.left));
+            if native || beside {
+                self.core.browse_take_keys(false);
+            }
         }
         if matches!(
             event,

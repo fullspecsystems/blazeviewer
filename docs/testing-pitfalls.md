@@ -46,6 +46,14 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   For a box selection, filter the list first so that there's blank space, and hit-test the starting point
   (`LVM_HITTEST` returns -1) before pressing there. A list that's full has no blank space below its last row.
   (Hit 2026-12-29: no drop target was there, as the desk was locked.)
+- **A list's field for a name closes as soon as it opens**, with the keyboard still in it and no Escape pressed. The
+  ListView cancels its label edit when the list is moved or sized (`SetWindowPos`, even to the same place) or when an
+  item's state changes (`LVM_SETITEMSTATE`), and a pane that lays itself out or applies the selection on its next turn
+  does both. A backtrace from `LVN_ENDLABELEDIT` shows only system frames. Hold those back while the field is open.
+- **A posted mouse move is undone at once when the real pointer is elsewhere**: Windows follows with `WM_MOUSELEAVE`,
+  which winit turns into `CursorLeft`, so state set by the move ("where the pointer is") is cleared before the posted
+  click arrives. A test of a click by position needs what the move left that a leave doesn't clear, or the click's own
+  coordinates.
 - **Clean up test copies by their path, not their name.** `Get-Process blazeviewer | Stop-Process` also ends the
   owner's own Blaze. Filter on `$_.Path` under the test's folder.
 - **A menu's check mark moves when the item is chosen**, before the player has done anything. To see whether a

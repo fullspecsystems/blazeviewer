@@ -20,6 +20,7 @@
 //! and marks only for the rows in view, and what somebody did waits in [`take_events`] until the app's next turn.
 
 mod drag;
+mod drop;
 mod grid;
 mod tree;
 mod win;
@@ -354,6 +355,14 @@ struct Shared {
     selected_count: usize,
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
+    /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
+    dropping: Option<drop::Dropping>,
+    put_answer: Option<drop::Answer>,
+    /// What a drag that began in Browse carries, a folder ending in a separator, while it lasts.
+    own_drag: Option<Vec<PathBuf>>,
+    /// The folder listed, for a drop beside the rows.
+    listed_folder: Option<PathBuf>,
+    tree: isize,
     /// A box being drawn from beside the rows: where it began, in the list's content (scrolled) pixels, the corner
     /// the pointer is at, in the list's client pixels, and whether it keeps what was selected.
     boxing: Option<Boxing>,
@@ -566,8 +575,31 @@ pub(super) fn maybe_drag(h: HWND, x: i32, y: i32, buttons: usize) {
     if let Some(event) = p.on_drag {
         push(event);
     }
+    // What a drop on Browse itself will put, a folder's path ending in a separator.
+    let own: Vec<PathBuf> = SHARED.with(|s| {
+        let s = s.borrow();
+        p.paths
+            .iter()
+            .map(|path| {
+                let folder = s
+                    .rows
+                    .iter()
+                    .any(|r| r.folder && r.path.as_ref() == Some(path))
+                    || s.tree_nodes.iter().any(|n| {
+                        matches!(n, tree::Node::Folder { .. } | tree::Node::Pin(_))
+                            && n.path() == Some(path.as_path())
+                    });
+                match folder {
+                    true => PathBuf::from(format!("{}\\", path.display())),
+                    false => path.clone(),
+                }
+            })
+            .collect()
+    });
+    SHARED.with(|s| s.borrow_mut().own_drag = Some(own));
     // Nothing is borrowed now: while the drag goes on, the app runs, the drop included.
     drag::files(h, POINT { x, y }, &p.paths);
+    SHARED.with(|s| s.borrow_mut().own_drag = None);
 }
 
 /// A popup menu of `(id, words, flags)`, with 0 for a line. Returns the id chosen, or 0.
@@ -600,7 +632,15 @@ fn popup(owner: HWND, x: i32, y: i32, items: &[(usize, &str, u32)]) -> usize {
 }
 
 /// What a right-click on a folder offers, in the tree or in the list (`at`).
-pub(super) fn folder_menu(owner: HWND, x: i32, y: i32, path: &Path, pinned: bool, at: Option<At>) {
+pub(super) fn folder_menu(
+    owner: HWND,
+    x: i32,
+    y: i32,
+    path: &Path,
+    pinned: bool,
+    at: Option<At>,
+    one: bool,
+) {
     const OPEN: usize = 1;
     const VIEW: usize = 2;
     const PIN: usize = 3;
@@ -612,7 +652,7 @@ pub(super) fn folder_menu(owner: HWND, x: i32, y: i32, path: &Path, pinned: bool
         (VIEW, "View folder", 0),
         (PIN, if pinned { "Unpin" } else { "Pin" }, 0),
         (0, "", 0),
-        (RENAME, "Rename", 0),
+        (RENAME, "Rename", if one { 0 } else { MF_GRAYED }),
         (0, "", 0),
         (SHOW, "Show in File Explorer", 0),
         (COPY, "Copy as path", 0),
@@ -646,7 +686,7 @@ pub(super) fn folder_menu(owner: HWND, x: i32, y: i32, path: &Path, pinned: bool
 }
 
 /// What a right-click on a file offers.
-fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At) {
+fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At, one: bool) {
     const OPEN: usize = 1;
     const SHOW: usize = 4;
     const COPY: usize = 5;
@@ -655,7 +695,8 @@ fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At) {
     let items = [
         (OPEN, "Open", 0),
         (0, "", 0),
-        (RENAME, "Rename", on),
+        // One row at a time: grey when the row is one of several selected (the owner, 2026-12-29).
+        (RENAME, "Rename", if one { on } else { MF_GRAYED }),
         (0, "", 0),
         (SHOW, "Show in File Explorer", on),
         (COPY, "Copy as path", on),
@@ -873,6 +914,7 @@ impl NativePane {
                 s.list = list.0 as isize;
                 s.header = header.0 as isize;
                 s.filter = filter.0 as isize;
+                s.tree = tree.0 as isize;
                 s.chosen = chosen;
                 s.columns_changed = true;
             });
@@ -915,6 +957,7 @@ impl NativePane {
             };
             me.rescale(scale);
             me.tree_width = me.px(150.0);
+            drop::register(me.list, me.tree.hwnd);
             Some(me)
         }
     }
@@ -1544,11 +1587,38 @@ impl NativePane {
             self.repaint_pane();
         }
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
+        // Files dragged over the pane from another program: the core says what dropping them there would do.
+        let question = SHARED.with(|s| {
+            let s = s.borrow();
+            let d = s.dropping.as_ref().filter(|d| !d.ours)?;
+            let (folder, how) = (d.folder.clone()?, d.how?);
+            let asked = s
+                .put_answer
+                .as_ref()
+                .is_some_and(|a| a.folder == folder && a.how == how);
+            (!asked).then(|| (d.files.clone(), folder, how))
+        });
+        if let Some((files, folder, how)) = question {
+            let does = core.browse_put_does(&files, &folder, how);
+            SHARED.with(|s| s.borrow_mut().put_answer = Some(drop::Answer { folder, how, does }));
+        }
+        SHARED.with(|s| s.borrow_mut().listed_folder = view.folder.clone());
         // Somebody wants to type a row's name: its field opens, once.
         if let Some(at) = core.browse_name_now() {
             self.rename_row(at);
         }
-        self.followed = Some(core.browse_follow());
+        let follow = core.browse_follow();
+        // The owner, 2026-12-29: while the photo has the keys, the list goes along to the photo's row, by as little as it
+        // takes, whatever is selected. Without a row for it, nothing moves.
+        if !view.has_keys && Some(follow.version) == self.version {
+            if let Some(row) = follow
+                .here
+                .filter(|_| self.followed.is_none_or(|f| f.here != follow.here))
+            {
+                send(self.list, LVM_ENSUREVISIBLE, row, 0);
+            }
+        }
+        self.followed = Some(follow);
     }
 
     /// How many pictures a line of the grid has, for Up and Down. Measured every turn, after the rows are in: a scroll
@@ -1699,7 +1769,6 @@ impl NativePane {
                     row,
                     &item(bits, true) as *const _ as isize,
                 );
-                send(self.list, LVM_ENSUREVISIBLE, row, 0);
             }
             self.focus = now.focus;
         }
@@ -1714,6 +1783,10 @@ impl NativePane {
                 }
             });
             redraw.extend(was.here.into_iter().chain(now.here));
+            // A key held is the photo's: its row is kept in sight.
+            if let Some(row) = now.here {
+                send(self.list, LVM_ENSUREVISIBLE, row, 0);
+            }
         }
         for row in redraw {
             send(self.list, LVM_REDRAWITEMS, row, row as isize);
@@ -1920,7 +1993,8 @@ impl NativePane {
         }
         if let Some(row) = view.focus {
             state(row as isize, LVIS_FOCUSED, true);
-            if moved {
+            // The selected row is kept in sight while Browse has the keys; while the photo has them, its row is.
+            if moved && view.has_keys {
                 send(self.list, LVM_ENSUREVISIBLE, row, 0);
             }
         }
@@ -2118,6 +2192,7 @@ impl NativePane {
 
 impl Drop for NativePane {
     fn drop(&mut self) {
+        drop::revoke(self.list, self.tree.hwnd);
         // The list lets go of the cells while it's still there to be told.
         self.drop_cells();
         // SAFETY: our own window and fonts, which nothing uses after this.
@@ -3290,9 +3365,11 @@ unsafe extern "system" fn list_proc(
                 if !selected {
                     push(Event::Click(at));
                 }
+                // A row outside the selection is that row alone; one of several selected can't be renamed.
+                let one = !selected || SHARED.with(|s| s.borrow().selected_count) <= 1;
                 match (folder, path) {
-                    (true, Some(path)) => folder_menu(h, x, y, &path, pinned, Some(at)),
-                    (_, path) => file_menu(h, x, y, path.as_deref(), at),
+                    (true, Some(path)) => folder_menu(h, x, y, &path, pinned, Some(at), one),
+                    (_, path) => file_menu(h, x, y, path.as_deref(), at, one),
                 }
             } else {
                 view_menu(h, x, y);
