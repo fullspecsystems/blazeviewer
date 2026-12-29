@@ -155,7 +155,10 @@ metadata that could be privacy compromising"):
   `PatternEditor.swift` (a text view with capsules, TextKit 1). **For Windows and Linux:** set `rename_many.has_dialog`, open the dialog for
   `ShowDialog(RenameMany)`, draw `rename_view()`, `rename_row(n, marked)`, `rename_fields(text)` and `rename_presets()`, answer with `rename_ask`, `rename_go`
   and `rename_cancel`, and show `ShowRenameQuestion` and `ShowRenameInterrupted`. `blaze_pattern::{pieces, join}` turn a pattern into capsules and back.
-  **Owed:** Fabio tries to break it on other disks (`fabio/rename-break`); by hand in the test Mac; many folders at once are followed one by one in the viewer.
+  **By hand in the macOS 27 test Mac, the same evening:** photos and songs with the first preset, a field added from the list, a capsule's menu, Undo (names back,
+  new folders gone), a locked file (`chflags uchg`) with its question, `kill -9` while that question was open, the question at the next start (twice, since
+  nobody had answered the first time), and Put Old Names Back. All of it did what it should.
+  **Owed:** Fabio tries to break it on other disks (`fabio/rename-break`); many folders at once are followed one by one in the viewer.
 
 - 2026-12-29, night · Rowan · `rename-many`: `rename_fields.rs` reads songs' tags, photos and films (`blaze_tags::shot`: the date by the clock of the
   place, else the index in UTC) on four workers. A film has no width and height yet. The owner asked for "a hell of a test suite": every script and
