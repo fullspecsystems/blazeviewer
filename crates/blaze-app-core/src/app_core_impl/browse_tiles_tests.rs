@@ -100,7 +100,6 @@ fn finish(core: &mut AppCore) {
         settle(core);
         let tiles = &core.browse.tiles;
         let busy = tiles.working() || tiles.asking.is_some() || tiles.planned.is_none();
-        let busy = busy || core.browse_tree_waits().is_some(); // the folders beside the list
         if !busy && core.browse.tiles.in_view.is_some() {
             // Once more, for what comes of the last one.
             let before = core.browse_tiles_version();
