@@ -178,6 +178,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   doesn't). In the real window AppKit left the stripe below a list's last row as it was drawn in the other theme, for the part a narrow
   window had hidden. Try such a fix in the real app with the steps that show the fault, before and after, and write no test that can't
   fail. (Hit 2026-12-29: a white strip under the list in the dark theme.)
+- **A deliberate mistake did for real what the test only pretends:** the Mac's Swift tests load the core as it ships, so what keeps
+  the core's own tests out of the Trash (`cfg!(test)`) doesn't hold in them. A test of "three files ask first" was tried against the
+  mistake "always one file", one file needs no question, and a made-up picture went to the Trash of the Mac it ran on. A Swift test's
+  core now refuses the Trash (`delete::leave_the_trash_alone`). A deliberate mistake that can delete, move or overwrite only runs with
+  that guard in the built library: `strings` on the library finds "tests leave the real Trash alone". (Hit 2026-12-29.)
 
 ## When something only appears after a click
 
