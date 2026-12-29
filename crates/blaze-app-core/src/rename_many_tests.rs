@@ -101,10 +101,10 @@ fn music_is_named_by_its_tags() {
         "Kilo Kilo/Postcard.mp3",
     ];
     let number = [
-        "Kilo Kilo/Postcard 2.mp3 | Duplicate",
+        "Kilo Kilo/Postcard 2.mp3 | Numbered",
         "voice memo.m4a | No artist",
     ];
-    let skip = ["download (8).mp3 | Duplicate", "voice memo.m4a | No artist"];
+    let skip = ["download (8).mp3 | Skipped", "voice memo.m4a | No artist"];
     assert_eq!(
         show(&music(), &way, Duplicates::Number),
         [&both[..], &number].concat()
@@ -128,7 +128,7 @@ fn expressions_and_fields_go_together() {
     assert_eq!(one(way.clone(), 3), "02 Nora Vale - Kitchen Radio.m4a");
     assert_eq!(one(way, 6), "voice memo.m4a", "nothing is found in it");
     assert_eq!(one(regex(r"disc(?<nr>\d)", "%nr%-"), 3), "NV_1-_02.m4a");
-    assert_eq!(one(regex(".*", "x"), 6), "x 7.m4a | Duplicate");
+    assert_eq!(one(regex(".*", "x"), 6), "x 7.m4a | Numbered");
     assert_eq!(one(regex("TRACK", "x"), 0), "01 track 1 (final).mp3");
     assert_eq!(one(regex("(?i)TRACK", "x"), 0), "01 x 1 (final).mp3");
     assert_eq!(one(regex("(a)|(b)", "$2"), 0), "01 trck 1 (finl).mp3");
@@ -186,24 +186,19 @@ fn each_folder_is_its_own() {
     files[3].folder = "/Music/more".into();
     assert_eq!(
         show(&files, &regex(".*", "x"), Duplicates::Number),
-        [
-            "x.jpg",
-            "x 2.jpg | Duplicate",
-            "x.jpg",
-            "x 2.jpg | Duplicate"
-        ]
+        ["x.jpg", "x 2.jpg | Numbered", "x.jpg", "x 2.jpg | Numbered"]
     );
     // One goes into a folder that others are in already.
     assert_eq!(
         show(&files, &regex("^(a)$", "more/b"), Duplicates::Skip),
-        ["a.jpg | Duplicate", "b.jpg", "more/b.jpg", "b.jpg"]
+        ["a.jpg | Skipped", "b.jpg", "more/b.jpg", "b.jpg"]
     );
     // c stays because b is there, so a can't have c's name.
     let files =
         [("a.jpg", "c"), ("b.jpg", "b"), ("c.jpg", "b")].map(|(n, t)| file(n, &[("title", t)]));
     assert_eq!(
         show(&files, &Way::Pattern("%title%".into()), Duplicates::Skip),
-        ["a.jpg | Duplicate", "b.jpg", "c.jpg | Duplicate"]
+        ["a.jpg | Skipped", "b.jpg", "c.jpg | Skipped"]
     );
 }
 
@@ -280,15 +275,15 @@ fn what_belongs_together_keeps_one_name() {
         show(&files, &way, Duplicates::Number),
         [
             "2026-06-14.HEIC",
-            "2026-06-14 2.HEIC | Duplicate",
-            "2026-06-14 2.MOV | Duplicate",
-            "2026-06-14 3.ARW | Duplicate",
-            "2026-06-14 3.jpg | Duplicate",
+            "2026-06-14 2.HEIC | Numbered",
+            "2026-06-14 2.MOV | Numbered",
+            "2026-06-14 3.ARW | Numbered",
+            "2026-06-14 3.jpg | Numbered",
         ]
     );
     assert_eq!(
         show(&files, &way, Duplicates::Skip)[1..3],
-        ["IMG_2.HEIC | Duplicate", "IMG_2.MOV | Duplicate"]
+        ["IMG_2.HEIC | Skipped", "IMG_2.MOV | Skipped"]
     );
 }
 
@@ -336,7 +331,7 @@ fn no_photo_gets_the_film_of_another() {
             &way,
             Duplicates::Number
         ),
-        ["2026-06-14.HEIC", "2026-06-14 2.MOV | Duplicate"]
+        ["2026-06-14.HEIC", "2026-06-14 2.MOV | Numbered"]
     );
     let names = |there: &Taken| {
         let rows = new_names(
@@ -371,7 +366,7 @@ fn folders_get_new_names_too() {
     );
     assert_eq!(
         show(&files, &regex(".*", "x"), Duplicates::Number),
-        ["x", "x.jpg", "x 2 | Duplicate"]
+        ["x", "x.jpg", "x 2 | Numbered"]
     );
 }
 

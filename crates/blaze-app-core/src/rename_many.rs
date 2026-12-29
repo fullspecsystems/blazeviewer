@@ -125,7 +125,9 @@ impl Mark {
 
     pub fn word(&self) -> String {
         match self {
-            Mark::Duplicate { .. } => "Duplicate".into(),
+            // Not "Duplicate", which is a copy of the same picture in a program for photos (the owner, 2026-12-29).
+            Mark::Duplicate { stays: false } => "Numbered".into(),
+            Mark::Duplicate { stays: true } => "Skipped".into(),
             Mark::Shortened => "Shortened".into(),
             Mark::Missing(field) => format!("No {field}"),
             Mark::Unread(Unread::Reading) => "Reading".into(),

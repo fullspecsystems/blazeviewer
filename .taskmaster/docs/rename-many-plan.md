@@ -24,7 +24,7 @@ dialog with its own controls. Four ways, the first three in Finder's words:
 | From Metadata | A pattern of fields, text and folders |
 
 **What's special about a file is a sign and one word** at the end of its row (the owner: "more concise messaging … maybe just like an icon or a single word"):
-"Duplicate" and "Shortened" in blue, whose names were made to fit, "No title" in orange, which stay as they are. An added number is blue in the name itself. The
+"Numbered" and "Shortened" in blue, whose names were made to fit, "No title" and "Skipped" in orange, which stay as they are. (Not "Duplicate": in programs for photos that's a copy of the same picture. Dom's idea, the owner's yes.) An added number is blue in the name itself. The
 sentence for it is the tooltip, and what VoiceOver says. A box shows only the marked ones.
 
 Below is always the same list: the current name, the new one with its new folders, and a word where something is special. It's worked out anew with
