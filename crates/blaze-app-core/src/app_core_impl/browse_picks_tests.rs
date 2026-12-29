@@ -643,6 +643,56 @@ fn browse_follows_a_folder_with_another_name() {
     );
 }
 
+/// Rename begins in one row, and the host hears of it once.
+#[test]
+fn a_name_is_asked_for_once() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    let named = |core: &mut AppCore| {
+        let at = core.browse_name_now()?;
+        assert_eq!(at.version, core.browse_view().version);
+        Some(core.browse_row(at.row).unwrap().name)
+    };
+    assert_eq!(named(&mut core), None);
+    core.browse_click(at(&core, "b.jpg"));
+    core.browse_name_picked();
+    assert_eq!(named(&mut core).as_deref(), Some("b.jpg"));
+    assert_eq!(named(&mut core), None, "once");
+    // A folder as well.
+    core.browse_focus(at(&core, "in"));
+    core.browse_name_picked();
+    assert_eq!(named(&mut core).as_deref(), Some("in"));
+    // Not two at a time.
+    core.browse_click(at(&core, "b.jpg"));
+    toggle(&mut core, "c.jpg");
+    core.browse_name_picked();
+    assert_eq!(named(&mut core), None);
+    // Somebody who has gone on doesn't get a field in a row they've left.
+    core.browse_click(at(&core, "b.jpg"));
+    core.browse_name_picked();
+    core.browse_click(at(&core, "c.jpg"));
+    assert_eq!(named(&mut core), None);
+    core.browse_click(at(&core, "b.jpg"));
+    assert_eq!(named(&mut core), None, "nor when they come back");
+    // A new folder: not before its row is there, and then at once.
+    core.browse_new_folder().unwrap();
+    assert_eq!(named(&mut core), None);
+    while core.batch_running() {
+        core.poll_quick_sort();
+    }
+    let new = crate::folder_work::UNTITLED;
+    if row_there(&core, new).is_none() {
+        assert_eq!(named(&mut core), None, "it isn't listed yet");
+    }
+    settle(&mut core);
+    assert_eq!(named(&mut core).as_deref(), Some(new));
+}
+
+fn row_there(core: &AppCore, name: &str) -> Option<usize> {
+    (0..core.browse_view().rows).find(|&r| core.browse_row(r).unwrap().name == name)
+}
+
 /// It's selected as soon as it's there, for its name to be typed.
 #[test]
 fn a_new_folder_is_selected() {

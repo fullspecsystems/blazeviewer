@@ -16,8 +16,20 @@ use crate::file_stamp::FileStamp;
 use crate::live_pair::live_photo_movie;
 use std::collections::HashSet;
 
+const GONE: &str = "This file isn't in its folder anymore";
+
+/// Whether somebody else has deleted or moved the file. A drive that's away has no folder, either, and that's something else.
+fn is_gone(path: &Path) -> bool {
+    use std::io::ErrorKind::NotFound;
+    let gone = std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == NotFound);
+    gone && path.parent().is_some_and(Path::is_dir)
+}
+
 /// Trash `path`, or remove it for good (`None`: nothing to restore).
 fn remove(path: &Path, permanent: bool) -> Result<Option<crate::delete::RecycleOutcome>, String> {
+    if cfg!(test) && path.to_string_lossy().contains("stuck") {
+        return Err("the Trash won't take it".into());
+    }
     if permanent {
         crate::delete::delete_permanently(path).map(|()| None)
     } else {
@@ -211,6 +223,8 @@ impl AppCore {
                     self.delete_movie_of(path, movie, permanent, DELETE_RETRY_MAX);
                 }
             }
+            // Deleted or moved by another program. It's what they wanted, so on to the next photo.
+            Err(_) if is_gone(path) => self.finish_gone(Some(item)),
             Err(e) => {
                 // A video's decoder can still be retiring (~1 s on HEVC) — the handle
                 // clears momentarily, so retry off the event loop instead of failing.
@@ -297,6 +311,13 @@ impl AppCore {
             Some(crate::delete::RecycleOutcome::Permanent) => ToastIcon::Delete,
         };
         self.show_toast_icon("", icon);
+        self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
+    }
+
+    /// There was nothing left to delete: the photo leaves the deck, and nothing can be undone.
+    fn finish_gone(&mut self, item: Option<usize>) {
+        self.stop_playback();
+        self.show_toast(GONE);
         self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
     }
 
@@ -387,6 +408,10 @@ impl AppCore {
                 // Looked up now: the deck can have changed while the retry waited.
                 let item = self.index_of_path(&retry.path);
                 self.finish_delete(item, &retry.path, retry.permanent, outcome);
+            }
+            Err(_) if is_gone(&retry.path) => {
+                let item = self.index_of_path(&retry.path);
+                self.finish_gone(item);
             }
             Err(e) => {
                 retry.tries_left = retry.tries_left.saturating_sub(1);
@@ -937,16 +962,48 @@ mod tests {
 
     /// The `do_delete` trash-refused fallback (delete.rs:90) re-offers permanent delete via
     /// `request_delete_confirm` → `ShowDeleteConfirm`, not the old `ShellFlowAction(DeletePermanent)`.
-    /// Triggered deterministically by recycling a path that does not exist (the OS refuses, and
-    /// nothing actually reaches the Recycle Bin).
+    /// Somebody has deleted the photo with the Finder already (the owner, 2026-12-29). There's nothing to ask, and nothing has failed.
+    #[test]
+    fn a_file_that_is_gone_already_only_leaves_the_deck() {
+        for permanent in [false, true] {
+            let mut core = test_core();
+            core.native_toast = true;
+            let dir = tempfile::tempdir().unwrap();
+            let paths = ["a.jpg", "b.mp4", "c.jpg"].map(|n| dir.path().join(n));
+            for p in &paths {
+                std::fs::write(p, "x").unwrap();
+            }
+            core.source = Arc::new(FsSource::new(paths.to_vec()));
+            core.mark_resolved(1);
+            std::fs::remove_file(&paths[1]).unwrap();
+            core.do_delete(1, &paths[1], permanent);
+            let asks = |e: &contract::CoreEffect| {
+                matches!(e, contract::CoreEffect::ShowDeleteConfirm { .. })
+            };
+            assert!(!core.effects.iter().any(asks), "nothing to delete for good");
+            assert!(core.pending_delete_retry.is_none() && core.undo_stack.is_empty());
+            let said = core.toast_native.as_ref().map(|t| t.message.as_str());
+            assert_eq!(said, Some(GONE));
+            core.flush_pending_delete();
+            assert_eq!(core.source.len(), 2);
+            assert!(paths[0].is_file() && paths[2].is_file());
+            // The whole folder is away, as with a drive that's been unplugged: that says nothing about the file.
+            drop(dir);
+            assert!(!is_gone(&paths[0]));
+        }
+    }
+
+    /// In tests, a file with "stuck" in its name is one that the Trash won't take.
     #[test]
     fn do_delete_trash_refused_reoffers_via_show_delete_confirm() {
         let mut core = test_core();
-        let missing = std::env::temp_dir().join("blaze-131-does-not-exist-holiday.jpg");
-        core.source = Arc::new(FsSource::new(vec![missing.clone()]));
+        let dir = tempfile::tempdir().unwrap();
+        let stuck = dir.path().join("stuck.jpg");
+        std::fs::write(&stuck, "x").unwrap();
+        core.source = Arc::new(FsSource::new(vec![stuck.clone()]));
         core.mark_resolved(0);
 
-        core.do_delete(0, &missing, false); // recoverable delete of a missing file → OS refuses
+        core.do_delete(0, &stuck, false);
 
         assert!(
             core.effects

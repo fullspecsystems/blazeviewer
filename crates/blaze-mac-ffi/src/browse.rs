@@ -407,6 +407,29 @@ impl AppCoreHandle {
         done.err().unwrap_or_default()
     }
 
+    pub(crate) fn browse_name_picked(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_name_picked();
+    }
+
+    pub(crate) fn browse_name_now(&mut self) -> ffi::BrowseAtFfi {
+        let at = self.core.browse_name_now();
+        ffi::BrowseAtFfi {
+            version: at.map_or(0, |at| at.version),
+            row: at.map_or(-1, |at| at.row as i64),
+        }
+    }
+
+    pub(crate) fn browse_follow(&self) -> ffi::BrowseFollowFfi {
+        let follow = self.core.browse_follow();
+        let row = |row: Option<usize>| row.map_or(-1, |r| r as i64);
+        ffi::BrowseFollowFfi {
+            version: follow.version,
+            here: row(follow.here),
+            focus: row(follow.focus),
+        }
+    }
+
     pub(crate) fn browse_new_folder(&mut self) -> String {
         self.core.now = Instant::now();
         self.core.browse_new_folder().err().unwrap_or_default()

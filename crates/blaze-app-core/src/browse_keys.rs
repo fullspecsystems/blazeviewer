@@ -50,6 +50,8 @@ pub enum Meaning {
     View,
     /// The selected files go to the Trash.
     Trash,
+    /// Somebody types another name for the selected file or folder.
+    Rename,
     Refresh,
     /// Larger pictures, or smaller ones.
     Larger,
@@ -112,6 +114,9 @@ pub fn of_key(
         };
     match key {
         Enter | NumpadEnter if command => Meaning::View,
+        // Explorer's key everywhere, and one without Fn on the Mac (the owner, 2026-12-29).
+        F2 if plain => Meaning::Rename,
+        Enter | NumpadEnter if shift && mac => Meaning::Rename,
         ArrowUp if shift && grid => Meaning::Reach(Step::Lines(-1)),
         ArrowDown if shift && grid => Meaning::Reach(Step::Lines(1)),
         ArrowLeft if shift && grid => Meaning::Reach(Step::Rows(-1)),
@@ -356,6 +361,11 @@ mod tests {
             (Meaning::View, Meaning::View)
         );
         assert_ne!(view("ctrl", true), Meaning::View);
+        // Rename: F2 everywhere, and Shift-Return on the Mac.
+        let name =
+            |key, mods, mac| of_key(key, with(mods), None, Layout::List, mac) == Meaning::Rename;
+        assert!(name(F2, "", true) && name(F2, "", false) && name(Enter, "shift", true));
+        assert!(!name(Enter, "shift", false) && !name(Enter, "", true) && !name(F2, "alt", true));
     }
 
     /// Whatever gets through to the viewer is written down here once more, by its name. So a command that's added to

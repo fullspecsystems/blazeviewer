@@ -316,6 +316,42 @@ impl AppCore {
         }
     }
 
+    /// Somebody wants to type another name for what's selected.
+    pub fn browse_name_picked(&mut self) {
+        let view = self.browse_view();
+        let one = self.browse.focus.as_ref().filter(|_| view.selected == 1);
+        match one.map(|f| f.id.clone()) {
+            Some(id) => {
+                self.browse.name_wanted = Some(id);
+                self.emit_panels_changed();
+            }
+            None if view.selected > 1 => {
+                self.show_toast("Only one file or folder at a time can be renamed")
+            }
+            None => {}
+        }
+    }
+
+    /// The row whose name somebody wants to type, **once**: after Rename, and for a new folder as soon as its row is there. A host asks
+    /// after each `PanelsChanged`, and begins its field there.
+    pub fn browse_name_now(&mut self) -> Option<At> {
+        let wanted = self.browse.name_wanted.as_ref()?;
+        let focus = self.browse.focus.as_ref().filter(|f| f.id == *wanted);
+        let Some(focus) = focus.filter(|_| self.browse.visible) else {
+            self.browse.name_wanted = None; // they've gone somewhere else meanwhile
+            return None;
+        };
+        if !self.browse.rows_match() || focus.entry == usize::MAX {
+            return None; // it's still being read
+        }
+        let row = self.browse_rows()?.row_of(focus.entry);
+        self.browse.name_wanted = None;
+        row.map(|row| At {
+            version: self.browse.version,
+            row,
+        })
+    }
+
     // ── View ──
 
     fn browse_opens(&self) -> Opens {

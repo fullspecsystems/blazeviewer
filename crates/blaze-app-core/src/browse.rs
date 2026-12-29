@@ -370,6 +370,8 @@ pub struct Browse {
     /// Whether the photo on screen isn't among the rows, and what that was found out for.
     pub(crate) away: std::cell::Cell<Option<(Seen, bool)>>,
     pub(crate) top: Option<Spot>,
+    /// What somebody wants to type a name for. The host asks for its row ([`crate::AppCore::browse_name_now`]).
+    pub(crate) name_wanted: Option<String>,
     /// What the host moves with every photo that goes by, and that it has moved something since it last had a whole view.
     pub(crate) follow: Follow,
     pub(crate) followed: bool,

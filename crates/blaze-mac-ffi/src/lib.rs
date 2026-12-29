@@ -6922,6 +6922,19 @@ mod ffi {
     }
 
     #[swift_bridge(swift_repr = "struct")]
+    struct BrowseAtFfi {
+        version: u64,
+        row: i64,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseFollowFfi {
+        version: u64,
+        here: i64,
+        focus: i64,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
     struct BrowseRowFfi {
         name: String,
         is_folder: bool,
@@ -7669,6 +7682,12 @@ mod ffi {
         // Rename and New Folder (task #360). Empty: it's begun. Otherwise why not, in words for the person.
         fn browse_rename(&mut self, version: u64, row: usize, name: &str) -> String;
         fn browse_new_folder(&mut self) -> String;
+        // The row whose name somebody wants to type, once: after Rename, and for a new folder as soon as it's listed. Ask after
+        // each PanelsChanged. row -1: none.
+        fn browse_name_picked(&mut self);
+        fn browse_name_now(&mut self) -> BrowseAtFfi;
+        // Where the photo on screen is, and the selected row. For every frame, also while a key is held. -1: none.
+        fn browse_follow(&self) -> BrowseFollowFfi;
         // Why nothing can be called that, or empty. Whether the name is taken turns out later.
         fn browse_name_trouble(&self, name: &str) -> String;
         fn browse_focus(&mut self, version: u64, row: usize) -> bool;

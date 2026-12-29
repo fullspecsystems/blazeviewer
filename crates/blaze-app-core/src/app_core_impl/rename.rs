@@ -153,6 +153,7 @@ impl AppCore {
                 entry: usize::MAX, // it isn't listed yet
                 id: path_id(folder),
             };
+            self.browse.name_wanted = Some(spot.id.clone());
             self.browse_focus_spot(Some(spot));
             self.browse.stale = true;
         }

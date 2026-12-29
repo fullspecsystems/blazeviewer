@@ -448,6 +448,12 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(browse.newFolder())
         let named = { self.browse.state.focus.map { self.browse.row($0).name } }
         wait("the new folder is selected") { named() == "untitled folder" && !self.browse.state.pending }
+        XCTAssertEqual(browse.nameNow().map { self.browse.row($0.row).name }, "untitled folder", "its name is to be typed")
+        XCTAssertNil(browse.nameNow(), "once")
+        browse.namePicked()
+        XCTAssertEqual(browse.nameNow()?.row, browse.state.focus)
+        XCTAssertEqual(browse.follow.focus, browse.state.focus)
+        XCTAssertEqual(browse.follow.version, browse.state.version)
         let at = { BrowseAt(row: self.browse.state.focus ?? 0, version: self.browse.state.version) }
         XCTAssertEqual(browse.rename(at(), to: "a/b"), browse.trouble(with: "a/b"))
         XCTAssertNotNil(browse.trouble(with: ""))

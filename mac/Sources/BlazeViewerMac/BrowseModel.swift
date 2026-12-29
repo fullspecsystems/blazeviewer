@@ -380,6 +380,27 @@ final class BrowseModel {
         let trouble = core.browse_name_trouble(name).toString()
         return trouble.isEmpty ? nil : trouble
     }
+    /// Somebody chose Rename for what's selected. The answer is in `nameNow`, like after F2 and after New Folder.
+    func namePicked() { self.do { core.browse_name_picked() } }
+    /// The row whose name somebody wants to type, once. For a new folder that's as soon as its row is there. Ask after each refresh.
+    func nameNow() -> BrowseAt? {
+        let at = core.browse_name_now()
+        return at.row < 0 ? nil : BrowseAt(row: Int(at.row), version: at.version)
+    }
+
+    /// Where the photo on screen is, and the selected row. The core has it ready, so a table may ask with every frame, and while a key is
+    /// held nothing else tells it. A table that shows another version leaves it.
+    struct Follow: Equatable {
+        var version: UInt64 = 0
+        var here: Int?
+        var focus: Int?
+    }
+    var follow: Follow {
+        let f = core.browse_follow()
+        let row = { (r: Int64) -> Int? in r < 0 ? nil : Int(r) }
+        return Follow(version: f.version, here: row(f.here), focus: row(f.focus))
+    }
+
     /// A new folder in the one that's listed. It's selected as soon as it's there. `nil`: it's on its way.
     func newFolder() -> String? {
         var trouble = ""
