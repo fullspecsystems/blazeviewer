@@ -172,6 +172,9 @@ impl Engines {
                     else {
                         unreachable!()
                     };
+                    if diag() {
+                        eprintln!("transcribe: {model} taken from the one kept");
+                    }
                     return Some((Ok(engine), true));
                 }
                 // Another job is loading it or giving it back, or has another model, which goes when it's back:
@@ -191,6 +194,9 @@ impl Engines {
                     drop(kept);
                     drop(other);
                     let engine = host.engine(model);
+                    if diag() {
+                        eprintln!("transcribe: {model} loaded (ok {})", engine.is_ok());
+                    }
                     let mut kept = self.lock();
                     if matches!(&*kept, Kept::Loading(m) if m == model) {
                         *kept = match engine.is_ok() {
@@ -211,6 +217,9 @@ impl Engines {
         let mut kept = self.lock();
         if matches!(&*kept, Kept::Loading(m) | Kept::InUse(m) if m != model) {
             return;
+        }
+        if diag() {
+            eprintln!("transcribe: {model} kept for the next recording");
         }
         let old = std::mem::replace(&mut *kept, Kept::Ready(model.to_string(), engine, now));
         drop(kept);
@@ -244,6 +253,9 @@ impl Engines {
         }
         let old = std::mem::take(&mut *kept);
         drop(kept);
+        if diag() {
+            eprintln!("transcribe: the engine kept is let go");
+        }
         let _ = std::thread::Builder::new()
             .name("blaze-transcribe-free".into())
             .spawn(move || drop(old));
@@ -1013,6 +1025,15 @@ impl AppCore {
     /// Run the job: start or drop it, take its answers, ask for the next piece. Returns when to look
     /// again.
     pub(super) fn tick_transcription(&mut self) -> Option<Instant> {
+        let wake = self.tick_transcription_jobs();
+        // Whatever the job is doing (none, one for this item, one that couldn't open its sound), an engine nobody
+        // has wanted for a while goes, and the tick wakes for it.
+        let engines = &self.transcription.engines;
+        engines.let_go_if_idle(self.now);
+        [wake, engines.idle_until()].into_iter().flatten().min()
+    }
+
+    fn tick_transcription_jobs(&mut self) -> Option<Instant> {
         if self.transcription.deck_gen != self.details_gen {
             self.transcription.deck_gen = self.details_gen;
             self.transcription.store.clear();
@@ -1031,9 +1052,7 @@ impl AppCore {
             // Not wanted, nothing heard, or the file was left: the job goes, and its reading with it. The engine it
             // had is kept a while for the next recording, then let go.
             self.transcription.job = None;
-            let engines = &self.transcription.engines;
-            engines.let_go_if_idle(self.now);
-            return engines.idle_until();
+            return None;
         };
         let fetch = self.may_fetch_sound(key.item);
         let mut once_more = false;
@@ -2110,6 +2129,21 @@ pub(super) mod tests {
         show(&mut core, 1);
         core.panels.open_inspector(InspectorTab::Details);
         core.transcribe_whole(false);
+        let_go_after_a_while(&mut core, &host);
+    }
+
+    /// The tab stays open on something whose sound can't be had (a photo, as seen in the app with a real model): the
+    /// job there never takes the engine, and the one kept goes all the same.
+    #[test]
+    fn the_engine_is_let_go_while_the_tab_stays_open_on_what_cant_be_heard() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on) = deck("unheard", &["a.flac", "b.flac"]);
+        core.set_transcriber(Some(host.clone()));
+        tab_open(&mut core);
+        assert!(until(&mut core, |c| heard(c, 0)));
+        host.no_sound.store(true, Ordering::Relaxed);
+        show(&mut core, 1);
+        assert!(until(&mut core, |c| c.transcription.unusable.is_some()), "it couldn't be heard");
         let_go_after_a_while(&mut core, &host);
     }
 
