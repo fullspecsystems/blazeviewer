@@ -47,6 +47,9 @@ pub(crate) struct Batch {
     pub taken: Vec<usize>,
     /// How to take each one back.
     pub undo: Vec<UndoAction>,
+    /// For an undo: what failed because its folder wasn't there, and can be tried once more. Not when this was that.
+    pub later: Vec<UndoAction>,
+    pub again: bool,
     /// A file of each folder it has changed something in.
     pub touched: Vec<PathBuf>,
     /// Files that are in their old place again, after an undo.
@@ -77,6 +80,13 @@ pub(crate) fn count(n: usize, photos: bool) -> String {
     let word = if photos { "photo" } else { "item" };
     let s = if n == 1 { "" } else { "s" };
     format!("{n} {word}{s}")
+}
+
+const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
+
+/// For one file whose folder is away with its drive.
+pub(crate) fn couldnt_bring_back(name: &str) -> String {
+    format!("Couldn't bring back {name}. {NOT_THERE}")
 }
 
 /// What this system calls it.
@@ -140,9 +150,41 @@ impl Batch {
         }
     }
 
+    /// The undo that's left for later, in one piece. What it's called goes by what it takes back.
+    pub fn take_later(&mut self) -> Option<UndoAction> {
+        let mut entries = std::mem::take(&mut self.later);
+        let n = count(entries.len(), self.photos);
+        let n = n.replace("photo", "Photo").replace("item", "Item");
+        let what = match entries.first()? {
+            UndoAction::Sorted {
+                mode: SortMode::Move,
+                ..
+            } => "Move",
+            UndoAction::Sorted {
+                mode: SortMode::Copy,
+                ..
+            } => "Copy",
+            _ => "Delete",
+        };
+        let undo = match entries.len() {
+            1 => entries.remove(0),
+            _ => UndoAction::Batch {
+                title: format!("{what} {n}"),
+                photos: self.photos,
+                entries,
+            },
+        };
+        Some(UndoAction::Again(Box::new(undo)))
+    }
+
     /// What didn't. `None` when everything did.
     pub fn problem(&self) -> Option<String> {
-        let mut parts: Vec<String> = self.failures().into_iter().collect();
+        let one = self.later.first().filter(|_| self.total == 1);
+        let one = one.map(|_| crate::engine::file_name_of(&self.failed[0].0 .1.to_string_lossy()));
+        let first = one
+            .map(|name| couldnt_bring_back(&name))
+            .or_else(|| self.failures());
+        let mut parts: Vec<String> = first.into_iter().collect();
         let undoing = self.what == What::Undo;
         parts.extend(match self.movies_left {
             0 => None,
@@ -187,6 +229,9 @@ impl Batch {
             },
             What::Undo => "brought back".into(),
         };
+        if !self.later.is_empty() {
+            return Some(format!("{n} couldn't be {what}. {NOT_THERE}"));
+        }
         // One reason for all of them is worth saying.
         let same = self.failed.iter().all(|(_, why)| why == first);
         let why = crate::quick_sort::reason(first).filter(|_| same);
@@ -222,6 +267,8 @@ mod tests {
             photos: true,
             taken: Vec::new(),
             undo: Vec::new(),
+            later: Vec::new(),
+            again: false,
             touched: Vec::new(),
             returned: Vec::new(),
             refused: Vec::new(),

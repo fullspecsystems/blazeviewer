@@ -130,10 +130,19 @@ impl AppCore {
                     name,
                     mode,
                     result,
+                    again,
                     ..
                 } => {
-                    self.browse_hears_of(&[from.clone(), to]);
-                    if let Err(e) = result {
+                    self.browse_hears_of(&[from.clone(), to.clone()]);
+                    // It had been sorted into a folder below the open one, which has it, too.
+                    let gone = result.is_ok() && current && self.index_of_path(&to).is_some();
+                    if let Some(mut again) = again {
+                        if !current {
+                            again.leave_deck();
+                        }
+                        self.undo_stack.push(UndoAction::Again(again));
+                        self.file_failed(&crate::batch::couldnt_bring_back(&name));
+                    } else if let Err(e) = result {
                         let why = format!("{e:?}");
                         let why = crate::console::reason(&why);
                         eprintln!(
@@ -163,7 +172,7 @@ impl AppCore {
                         }
                     } else {
                         // Another folder is open, so it says where.
-                        self.files_came_back(std::slice::from_ref(&from));
+                        self.files_came_back(&[from.clone(), to]);
                         let back = crate::undo::back_in(&from);
                         match result {
                             Ok(SortMode::Copy) if mode == SortMode::Move => {
@@ -179,6 +188,9 @@ impl AppCore {
                                 self.show_toast_icon(&format!("Returned {back}"), ToastIcon::Undo);
                             }
                         }
+                    }
+                    if gone {
+                        self.rescan_current_folder();
                     }
                 }
                 SortDone::Trashed(..) | SortDone::Restored { .. } => {} // only ever in a batch

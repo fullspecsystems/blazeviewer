@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::batch::BatchId;
 use crate::delete::{not_in_a_photo_library, RestoreHandle, IN_PHOTO_LIBRARY};
 use crate::export_worker::{commit_no_clobber, temp_path};
+use crate::undo::{folder_is_there, UndoAction};
 
 /// How many quick-sort slots exist.
 ///
@@ -935,6 +936,8 @@ pub(crate) enum SortDone {
         mode: SortMode,
         /// What really happened: a Move that came back as a `Copy` left the sorted file there.
         result: Result<SortMode, UndoError>,
+        /// All of it once more, when it failed because a folder wasn't there.
+        again: Option<Box<UndoAction>>,
         batch: BatchId,
     },
     Trashed(TrashJob, Result<Trashed, String>),
@@ -945,6 +948,7 @@ pub(crate) enum SortDone {
         /// The photo is back, but its movie is still in the Trash.
         movie_stayed: bool,
         result: Result<(), String>,
+        again: Option<Box<UndoAction>>,
     },
 }
 
@@ -977,6 +981,18 @@ impl SortWork {
                     SortMode::Move => undo_move(&from, &to, &sidecars, &files),
                     SortMode::Copy => undo_copy(&files, to_trash).map(|()| mode),
                 };
+                let away = || !(folder_is_there(&from) && folder_is_there(&to));
+                let again = (matches!(result, Err(UndoError::Failed(_))) && away()).then(|| {
+                    Box::new(UndoAction::Sorted {
+                        index,
+                        from: from.clone(),
+                        to: to.clone(),
+                        sidecars,
+                        files,
+                        name: name.clone(),
+                        mode,
+                    })
+                });
                 SortDone::Undone {
                     index,
                     from,
@@ -984,6 +1000,7 @@ impl SortWork {
                     name,
                     mode,
                     result,
+                    again,
                     batch,
                 }
             }
@@ -998,7 +1015,16 @@ impl SortWork {
                 movie,
                 batch,
             } => {
-                let result = crate::delete::restore(handle);
+                let result = crate::delete::restore(handle.clone());
+                let again = (result.is_err() && !folder_is_there(&path)).then(|| {
+                    Box::new(UndoAction::Deletion {
+                        index,
+                        name: crate::engine::file_name_of(&path.to_string_lossy()),
+                        path: path.clone(),
+                        handle,
+                        movie: movie.clone(),
+                    })
+                });
                 let mut movie_stayed = false;
                 if let (Ok(()), Some(movie)) = (&result, movie) {
                     if let Err(e) = crate::delete::restore(movie) {
@@ -1012,6 +1038,7 @@ impl SortWork {
                     batch,
                     movie_stayed,
                     result,
+                    again,
                 }
             }
         }

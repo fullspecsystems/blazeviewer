@@ -114,6 +114,7 @@ pub enum RecycleOutcome {
 /// A restorable handle to a just-recycled file — the `trash` crate's [`trash::TrashItem`] on the
 /// platforms that can list and restore the bin (Windows/Linux).
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+#[derive(Clone)]
 pub struct RestoreHandle(trash::TrashItem);
 
 /// Send `path` to the OS Recycle Bin / Trash and report whether it actually recycled to a
@@ -327,6 +328,7 @@ pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
 /// A restorable handle on macOS: the file's original location plus where it now lives inside the
 /// Trash (from `trashItemAtURL:resultingItemURL:`). Undo moves `trashed` back to `original`.
 #[cfg(target_os = "macos")]
+#[derive(Clone)]
 pub struct RestoreHandle {
     original: std::path::PathBuf,
     trashed: std::path::PathBuf,

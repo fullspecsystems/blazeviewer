@@ -36,6 +36,15 @@ impl AppCore {
             self.show_toast("Nothing to undo");
             return;
         };
+        if let UndoAction::Again(action) = action {
+            let (photos, entries) = match *action {
+                UndoAction::Batch {
+                    photos, entries, ..
+                } => (photos, entries),
+                one => (false, vec![one]),
+            };
+            return self.undo_batch(photos, entries, true);
+        }
         match action {
             UndoAction::SaveRotation {
                 path,
@@ -120,7 +129,7 @@ impl AppCore {
             }
             // Another folder is open. This one's drive may be asleep or gone by now, so it's asked on the worker.
             elsewhere @ UndoAction::Deletion { index: None, .. } => {
-                self.undo_batch(false, vec![elsewhere]);
+                self.undo_batch(false, vec![elsewhere], false);
             }
             // Undo a delete: restore the file from the Recycle Bin and re-insert it into the
             // playlist at its old position, navigating to it so the "Restored …" toast lands on
@@ -131,7 +140,7 @@ impl AppCore {
                 name,
                 handle,
                 movie,
-            } => match crate::delete::restore(handle) {
+            } => match crate::delete::restore(handle.clone()) {
                 Ok(()) => {
                     if let Some(Err(e)) = movie.map(crate::delete::restore) {
                         let why = crate::console::reason(&e);
@@ -142,9 +151,21 @@ impl AppCore {
                 Err(e) => {
                     let why = crate::console::reason(&e);
                     eprintln!("undo delete failed: {}: {why}", crate::console::file(&path));
+                    if !crate::undo::folder_is_there(&path) {
+                        self.show_toast(&crate::batch::couldnt_bring_back(&name));
+                        let again = UndoAction::Deletion {
+                            index,
+                            path,
+                            name,
+                            handle,
+                            movie,
+                        };
+                        self.undo_stack.push(UndoAction::Again(Box::new(again)));
+                        return;
+                    }
                     // A collision (a file already occupies the original path) is the usual
                     // failure; either way the file stays recoverable in the Recycle Bin, so the
-                    // entry is spent (the handle was consumed) and we just report it.
+                    // entry is spent and we just report it.
                     self.show_toast("Couldn't restore");
                 }
             },
@@ -175,7 +196,8 @@ impl AppCore {
             }
             UndoAction::Batch {
                 photos, entries, ..
-            } => self.undo_batch(photos, entries),
+            } => self.undo_batch(photos, entries, false),
+            UndoAction::Again(_) => unreachable!("it's been taken out"),
             UndoAction::Deselected { place, ids, words } => self.select_again(place, ids, &words),
             UndoAction::LibraryDelete(photos) => {
                 let what = if photos == 1 { "it" } else { "them" };

@@ -202,6 +202,8 @@ impl AppCore {
             photos,
             taken: Vec::new(),
             undo: Vec::new(),
+            later: Vec::new(),
+            again: false,
             touched: Vec::new(),
             returned: Vec::new(),
             failed: Vec::new(),
@@ -321,6 +323,7 @@ impl AppCore {
                 from,
                 mode,
                 result,
+                again,
                 ..
             } => match result {
                 // A copy went away again. The photo never left.
@@ -332,6 +335,7 @@ impl AppCore {
                 Err(e) => {
                     let file = (index.unwrap_or_default(), from);
                     b.failed.push((file, format!("{e:?}")));
+                    b.later.extend(again.filter(|_| !b.again).map(|a| *a));
                 }
             },
             SortDone::Restored {
@@ -339,13 +343,17 @@ impl AppCore {
                 path,
                 movie_stayed,
                 result,
+                again,
                 ..
             } => match result {
                 Ok(()) => {
                     b.movies_left += usize::from(movie_stayed);
                     b.returned.push((index.unwrap_or_default(), path));
                 }
-                Err(e) => b.failed.push(((index.unwrap_or_default(), path), e)),
+                Err(e) => {
+                    b.failed.push(((index.unwrap_or_default(), path), e));
+                    b.later.extend(again.filter(|_| !b.again).map(|a| *a));
+                }
             },
         }
         self.batch_ended(id);
@@ -364,11 +372,13 @@ impl AppCore {
             eprintln!("{}: {file}: {why}", b.working());
         }
         let undoing = b.what == What::Undo;
+        let (problem, failed) = (b.problem(), b.failed.len()); // before it's taken apart
         let mut undo = (!b.undo.is_empty()).then(|| UndoAction::Batch {
             title: b.title(),
             photos: b.photos,
             entries: std::mem::take(&mut b.undo),
         });
+        undo = undo.or_else(|| b.take_later());
         if let Some(undo) = undo.as_mut().filter(|_| b.elsewhere) {
             undo.leave_deck();
         }
@@ -384,13 +394,20 @@ impl AppCore {
         let mut one = None;
         if b.elsewhere {
             let back: Vec<PathBuf> = back.into_iter().map(|(_, path)| path).collect();
-            self.files_came_back(&back);
+            // After an undo, others may have gone from the folder that's open now.
+            let all = back.iter().chain(b.touched.iter().filter(|_| undoing));
+            let all: Vec<PathBuf> = all.cloned().collect();
+            self.files_came_back(&all);
             if let ([file], true) = (&back[..], undoing) {
                 one = Some(format!("Restored {}", crate::undo::back_in(file)));
             }
         } else {
             let back: Vec<Placed> = back.into_iter().filter(|(_, p)| p.is_file()).collect();
             let kept = std::mem::take(&mut b.kept);
+            // They had been sorted into a folder below this one, and the deck has it, too.
+            let stays = |p: &PathBuf| kept.contains(p) || back.iter().any(|(_, b)| b == p);
+            let gone = |p: &&PathBuf| !stays(p) && self.index_of_path(p).is_some();
+            let gone = undoing && b.touched.iter().any(|p| gone(&p));
             if !back.is_empty() || !kept.is_empty() {
                 let paths = back.iter().map(|(_, p)| p).chain(&kept);
                 self.selection.expect(paths.map(|p| path_id(p)));
@@ -400,6 +417,9 @@ impl AppCore {
                 }
                 self.selection_arrives();
                 self.selection_changed();
+            }
+            if gone {
+                self.rescan_current_folder();
             }
         }
         if !b.refused.is_empty() && !b.elsewhere && !self.dialog_open && !self.quitting() {
@@ -424,7 +444,12 @@ impl AppCore {
                 }
             }
         }
-        match b.problem() {
+        let problem = if b.failed.len() < failed {
+            b.problem()
+        } else {
+            problem
+        };
+        match problem {
             Some(problem) => self.file_failed(&problem),
             None => {
                 let icon = match b.what {
@@ -485,7 +510,8 @@ impl AppCore {
     }
 
     /// Undo a command for many files.
-    pub(super) fn undo_batch(&mut self, photos: bool, entries: Vec<UndoAction>) {
+    /// `again`: it has failed once already.
+    pub(super) fn undo_batch(&mut self, photos: bool, entries: Vec<UndoAction>, again: bool) {
         let id = self.next_batch();
         let work = |entry| match entry {
             UndoAction::Sorted {
@@ -522,12 +548,16 @@ impl AppCore {
             // Never in one.
             UndoAction::SaveRotation { .. }
             | UndoAction::Batch { .. }
+            | UndoAction::Again(_)
             | UndoAction::Library { .. }
             | UndoAction::Deselected { .. }
             | UndoAction::LibraryDelete(_) => None,
         };
         let work: Vec<_> = entries.into_iter().filter_map(work).collect();
         self.open_batch(id, What::Undo, work.len(), photos);
+        if let Some(b) = self.selection.batches.last_mut() {
+            b.again = again;
+        }
         for work in work {
             self.submit_for(id, work);
         }

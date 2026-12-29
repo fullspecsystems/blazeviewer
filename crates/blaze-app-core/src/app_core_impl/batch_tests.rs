@@ -119,6 +119,23 @@ impl Rig {
         self.shown();
     }
 
+    /// Until one that's sorted by itself is done.
+    fn finish_sorting(&mut self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while self
+            .core
+            .quick_sort_queue
+            .as_ref()
+            .is_some_and(|q| q.busy())
+        {
+            self.core.poll_quick_sort();
+            assert!(Instant::now() < end, "it never ended");
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        self.core.flush_pending_delete();
+        self.shown();
+    }
+
     fn deck(&self) -> Vec<String> {
         let s = &self.core.source;
         let name = |i| {
@@ -637,6 +654,166 @@ fn what_stayed_behind_is_found_again_from_another_folder() {
     assert_eq!(r.files("photos"), ABCDE);
     assert_eq!(r.undo_title(), None);
     assert!(rescans(&mut r.core));
+}
+
+/// Photos were sorted into a folder, which is the open one by now. Undo takes them out of it, and it doesn't go on showing
+/// files that aren't there.
+#[test]
+fn undo_takes_files_out_of_the_open_folder_too() {
+    for (slot, folder) in [(0, "keepers"), (1, "prints")] {
+        for one in [false, true] {
+            let mut r = rig(&format!("phantom{slot}{one}"), &ABCDE);
+            if one {
+                r.core.mark_resolved(0);
+                r.core.quick_sort_to_slot(slot);
+                r.finish_sorting();
+            } else {
+                r.select(&["a.jpg", "b.jpg"]);
+                r.core.sort_selected(slot);
+                r.settle();
+            }
+            let sorted = if one {
+                vec!["a.jpg"]
+            } else {
+                vec!["a.jpg", "b.jpg"]
+            };
+            std::fs::write(r.dir.0.join(folder).join("mine.jpg"), "mine").unwrap();
+            r.open(folder, &[]);
+            assert_eq!(r.deck().len(), sorted.len() + 1, "{folder}");
+            r.core.undo();
+            r.finish_sorting();
+            r.settle();
+            r.rescan();
+            assert_eq!(r.deck(), ["mine.jpg"], "{folder}, one: {one}");
+            assert_eq!(r.files("photos"), ABCDE);
+        }
+    }
+}
+
+/// The same when the photos were sorted into a folder below the open one, and that has been read again since.
+#[test]
+fn undo_takes_files_out_of_a_folder_below_too() {
+    for (slot, folder) in [(0, "keepers"), (1, "prints")] {
+        for one in [false, true] {
+            let mut r = rig(&format!("below{slot}{one}"), &ABCDE);
+            let all = |r: &mut Rig| {
+                let found = |folder: &str| {
+                    let at = r.dir.0.join(folder);
+                    let files = if at.exists() {
+                        r.files(folder)
+                    } else {
+                        Vec::new()
+                    };
+                    files
+                        .into_iter()
+                        .map(move |f| at.join(f))
+                        .collect::<Vec<_>>()
+                };
+                let paths = found("photos").into_iter().chain(found(folder)).collect();
+                let root = r.dir.0.clone();
+                let deck = Arc::new(FsSource::new(paths));
+                (r.core).rebuild_playlist(deck, root.clone(), Some(root), true, 0);
+                r.shown();
+            };
+            all(&mut r);
+            if one {
+                r.core.mark_resolved(0);
+                r.core.quick_sort_to_slot(slot);
+                r.finish_sorting();
+            } else {
+                r.select(&["a.jpg", "b.jpg"]);
+                r.core.sort_selected(slot);
+                r.settle();
+            }
+            all(&mut r);
+            let more = if slot == 0 {
+                0
+            } else if one {
+                1
+            } else {
+                2
+            };
+            assert_eq!(r.deck().len(), 5 + more);
+            rescans(&mut r.core);
+            r.core.undo();
+            r.finish_sorting();
+            r.settle();
+            if rescans(&mut r.core) {
+                all(&mut r);
+            }
+            let mut deck = r.deck();
+            deck.sort();
+            assert_eq!(deck, ABCDE, "{folder}, one: {one}");
+        }
+    }
+}
+
+/// The drive was pulled out before Undo. The file is still in its Trash, so once the drive is back, Undo brings it back after
+/// all. It's only tried twice, or nobody could undo anything older any more.
+#[cfg(target_os = "macos")]
+#[test]
+fn undo_waits_for_a_drive_that_was_pulled_out() {
+    for (comes_back, elsewhere) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut r = rig(&format!("drive{comes_back}{elsewhere}"), &ABCDE);
+        r.trash_one("d.jpg");
+        r.trash_one("b.jpg");
+        if elsewhere {
+            r.open("other", &["x.jpg"]);
+        }
+        let (here, away) = (r.dir.0.join("photos"), r.dir.0.join("away"));
+        std::fs::rename(&here, &away).unwrap();
+        r.core.undo();
+        r.settle();
+        assert_eq!(
+            r.said(),
+"Couldn't bring back b.jpg. The folder isn't there right now, so Undo will try once more"
+        );
+        assert_eq!(r.undo_title().as_deref(), Some("Undo Delete b.jpg"));
+        if comes_back {
+            std::fs::rename(&away, &here).unwrap();
+        }
+        r.core.undo();
+        r.settle();
+        assert_eq!(r.undo_title().as_deref(), Some("Undo Delete d.jpg"));
+        if comes_back {
+            assert_eq!(r.files("photos"), ["a.jpg", "b.jpg", "c.jpg", "e.jpg"]);
+            r.core.undo();
+            r.settle();
+            assert_eq!(r.files("photos"), ABCDE);
+        }
+    }
+}
+
+/// The same for one command with many files, and for sorted ones.
+#[cfg(target_os = "macos")]
+#[test]
+fn undo_of_many_waits_for_the_drive_too() {
+    let mut r = rig("drive_many", &ABCDE);
+    r.select(&["a.jpg", "b.jpg", "c.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    r.select(&["d.jpg"]);
+    r.core.sort_selected(0);
+    r.settle();
+    r.open("other", &["x.jpg"]);
+    let (here, away) = (r.dir.0.join("photos"), r.dir.0.join("away"));
+    std::fs::rename(&here, &away).unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("keepers"), ["d.jpg"], "it stays where it is");
+    std::fs::rename(&away, &here).unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("photos"), ["d.jpg", "e.jpg"]);
+    std::fs::rename(&here, &away).unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.undo_title().as_deref(), Some("Undo Delete 3 Photos"));
+    std::fs::rename(&away, &here).unwrap();
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("photos"), ABCDE);
+    assert_eq!(r.undo_title(), None);
 }
 
 /// A saved rotation can be undone from anywhere, and says whose it was.

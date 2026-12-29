@@ -182,6 +182,9 @@ pub enum UndoAction {
         /// Calls the host when the library has answered. It may not be the one on screen any more.
         wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     },
+    /// It has failed once, because the folder wasn't there: its drive may have been pulled out. What's in that drive's Trash
+    /// is still there when it's back, so this is tried once more. Not more often, or nobody could undo anything older.
+    Again(Box<UndoAction>),
     /// Undo Deselect All (task #283): nothing happened to the files, but going through a folder again to
     /// select them takes long.
     Deselected {
@@ -202,6 +205,7 @@ impl UndoAction {
         match self {
             Self::Deletion { index, .. } | Self::Sorted { index, .. } => *index = None,
             Self::Batch { entries, .. } => entries.iter_mut().for_each(Self::leave_deck),
+            Self::Again(action) => action.leave_deck(),
             // These never had a place in it.
             Self::SaveRotation { .. }
             | Self::Library { .. }
@@ -226,10 +230,16 @@ impl UndoAction {
             UndoAction::Batch { title, .. } | UndoAction::Library { title, .. } => {
                 format!("Undo {title}")
             }
+            UndoAction::Again(action) => action.menu_label(),
             UndoAction::Deselected { .. } => "Undo Deselect All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }
     }
+}
+
+/// Whether there's a folder for this file at the moment. Asks its drive.
+pub(crate) fn folder_is_there(file: &std::path::Path) -> bool {
+    file.parent().is_some_and(std::path::Path::is_dir)
 }
 
 /// `a.jpg to “trip”`, for a file that's back in a folder nobody is looking at.
