@@ -125,6 +125,8 @@ pub struct Asked {
     /// Its place among the commands that can be undone. `None`: it takes one back itself.
     pub(crate) undo_place: Option<u64>,
     pub(crate) undoing: Option<Undoing>,
+    /// Calls the host when there's an answer. Kept, because Undo may ask once more from another folder.
+    pub(crate) wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// The command that a change takes back. It stays undoable if nothing comes of it.

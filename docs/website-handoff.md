@@ -6,6 +6,15 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Undo reaches back into other folders (all platforms)**
+
+- Opening another folder no longer empties the Undo history. Undo takes back the last command wherever it was: deleting, Quick Sort,
+  moving or copying selected photos, a saved rotation, and changes in Apple Photos. The open folder and the photo on screen stay, and a
+  message says where the photo went, such as: Restored IMG_1.jpg to “Trip”. Edit > Undo names the command beforehand, as it did.
+- If the photo belongs to the open folder, or to a subfolder that's shown with it, it's in the list again.
+- The history still ends when Blaze is closed.
+- Guides: Delete and Undo, Quick Sort (an entry for 0.8.1 below says that changing folders ends the history; that's over).
+
 **Unreleased · Fabio, Ember · Keys by what they print (all platforms)**
 
 - Every shortcut is the key that prints its letter or sign, on every keyboard, with or without Ctrl or Command: on a French keyboard M

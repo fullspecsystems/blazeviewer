@@ -6,7 +6,7 @@
 use crate::file_stamp::FileStamp;
 use crate::quick_sort::SortMode;
 use crate::undo::UndoAction;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Tells which batch a file belongs to. `None` = a command for one photo.
@@ -47,6 +47,8 @@ pub(crate) struct Batch {
     pub taken: Vec<usize>,
     /// How to take each one back.
     pub undo: Vec<UndoAction>,
+    /// A file of each folder it has changed something in.
+    pub touched: Vec<PathBuf>,
     /// Files that are in their old place again, after an undo.
     pub returned: Vec<Placed>,
     /// The ones that stayed, and why.
@@ -96,6 +98,12 @@ impl Batch {
         let place = |i: usize| i - left.iter().filter(|&&l| l < i).count();
         let files = self.failed.iter().map(|(file, _)| file);
         files.map(|(i, path)| (place(*i), path.clone())).collect()
+    }
+
+    pub fn touches(&mut self, path: &Path) {
+        if !self.touched.iter().any(|t| t.parent() == path.parent()) {
+            self.touched.push(path.to_path_buf());
+        }
     }
 
     /// While it takes a moment.
@@ -214,6 +222,7 @@ mod tests {
             photos: true,
             taken: Vec::new(),
             undo: Vec::new(),
+            touched: Vec::new(),
             returned: Vec::new(),
             refused: Vec::new(),
             movies_left: 0,

@@ -126,11 +126,13 @@ impl AppCore {
                 SortDone::Undone {
                     index,
                     from,
+                    to,
                     name,
                     mode,
                     result,
                     ..
                 } => {
+                    self.browse_hears_of(&[from.clone(), to]);
                     if let Err(e) = result {
                         let why = format!("{e:?}");
                         let why = crate::console::reason(&why);
@@ -148,7 +150,7 @@ impl AppCore {
                             (_, SortMode::Move) => format!("Couldn't bring back {name}"),
                             (_, SortMode::Copy) => format!("Couldn't remove the copy of {name}"),
                         });
-                    } else if current {
+                    } else if let Some(index) = index.filter(|_| current) {
                         if mode == SortMode::Move {
                             self.restore_sorted_photo(index, &from);
                         }
@@ -158,6 +160,24 @@ impl AppCore {
                             self.file_failed(&format!(
                                 "Returned {name}, but the sorted copy couldn't be removed"
                             ));
+                        }
+                    } else {
+                        // Another folder is open, so it says where.
+                        self.files_came_back(std::slice::from_ref(&from));
+                        let back = crate::undo::back_in(&from);
+                        match result {
+                            Ok(SortMode::Copy) if mode == SortMode::Move => {
+                                self.file_failed(&format!(
+                                    "Returned {back}, but the sorted copy couldn't be removed"
+                                ));
+                            }
+                            Ok(SortMode::Copy) => {
+                                let said = format!("Removed the copy of {name}");
+                                self.show_toast_icon(&said, ToastIcon::Undo);
+                            }
+                            _ => {
+                                self.show_toast_icon(&format!("Returned {back}"), ToastIcon::Undo);
+                            }
                         }
                     }
                 }
@@ -178,6 +198,15 @@ impl AppCore {
         }
     }
 
+    /// It couldn't leave its folder. The deck had let go of it, or there's another one by now.
+    fn sorted_photo_stays(&mut self, current: bool, index: usize, path: &Path) {
+        if current {
+            self.restore_sorted_photo(index, path);
+        } else {
+            self.files_came_back(&[path.to_path_buf()]);
+        }
+    }
+
     fn finish_quick_sort(
         &mut self,
         current: bool,
@@ -185,11 +214,12 @@ impl AppCore {
         result: Result<crate::quick_sort::SortOutcome, String>,
     ) {
         let name = crate::engine::file_name_of(&job.src.to_string_lossy());
-        if result.is_err() || !current {
+        if result.is_err() {
             self.undo_stack.settle(job.undo_place, None);
         }
         match result {
             Ok(outcome) => {
+                self.browse_hears_of(&[job.src.clone(), outcome.dest.clone()]);
                 if outcome.sidecar_failures > 0 {
                     // The image is filed — that is the operation — but a label file left
                     // behind is exactly the silent corruption this feature must not cause,
@@ -209,14 +239,11 @@ impl AppCore {
                         job.slot_label
                     ));
                 }
-                if !current {
-                    return;
-                }
                 if original_left {
-                    self.restore_sorted_photo(job.index, &job.src);
+                    self.sorted_photo_stays(current, job.index, &job.src);
                 }
                 let undo = UndoAction::Sorted {
-                    index: job.index,
+                    index: current.then_some(job.index),
                     from: job.src,
                     to: outcome.dest,
                     sidecars: outcome.sidecars,
@@ -244,8 +271,8 @@ impl AppCore {
                 // A Move already retired the item from the deck on the keypress. The file is
                 // still on disk, so put it back where it was rather than leaving the user with
                 // a photo that silently vanished from the deck but not from the folder.
-                if current && job.mode == SortMode::Move {
-                    self.restore_sorted_photo(job.index, &job.src);
+                if job.mode == SortMode::Move {
+                    self.sorted_photo_stays(current, job.index, &job.src);
                 }
             }
         }
@@ -515,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_sort_cannot_edit_a_different_folder_or_its_undo_history() {
+    fn a_slow_sort_cannot_edit_a_different_folder_but_can_be_undone_there() {
         for fails in [false, true] {
             let t = TempTree::new(if fails { "old_failed" } else { "old_ok" });
             let src = t.write("src/a.jpg", "old");
@@ -540,9 +567,25 @@ mod tests {
             // Hold delivery until the replacement folder is installed, even on a fast disk.
             drain_worker(&mut core);
             assert_eq!(src.exists(), fails);
-            assert!(core.undo_stack.is_empty());
-            assert_eq!(core.source.len(), 1);
-            assert_eq!(core.source.path(0), Some(other.as_path()));
+            assert_eq!(core.undo_stack.is_empty(), fails);
+            let undisturbed = |core: &AppCore| {
+                assert_eq!(core.source.len(), 1);
+                assert_eq!(core.source.path(0), Some(other.as_path()));
+            };
+            undisturbed(&core);
+            core.undo();
+            drain_worker(&mut core);
+            assert!(src.exists());
+            undisturbed(&core);
+            let said = toast_of(&core).unwrap();
+            assert_eq!(
+                said,
+                if fails {
+                    "Nothing to undo"
+                } else {
+                    "Returned a.jpg to “src”"
+                }
+            );
         }
     }
 

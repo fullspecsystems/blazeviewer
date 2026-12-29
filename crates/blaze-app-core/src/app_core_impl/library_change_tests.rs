@@ -1330,9 +1330,12 @@ fn leaving_the_album_isnt_being_deleted() {
     assert_eq!(r.holds(CollectionId::All), "abcdefgh");
 }
 
+/// As for files: whatever was done last is what Undo takes back, wherever somebody is by then. The folder that's open
+/// has nothing to do with it.
 #[test]
-fn a_change_from_before_another_folder_isnt_undone_there() {
+fn a_change_from_before_another_folder_can_be_undone_there() {
     let mut r = rig();
+    let before = r.holds(album("p"));
     r.mood(Mood::Slow);
     r.core.add_to_album(&album("p"), false);
     r.pass(50);
@@ -1341,8 +1344,19 @@ fn a_change_from_before_another_folder_isnt_undone_there() {
         .rebuild_playlist(folder, PathBuf::from("photos"), None, false, 0);
     r.answer();
     r.pass(50);
-    assert!(r.core.library_changes.is_empty());
+    assert!(r.core.library_changes.is_empty() && r.core.library_view.is_none());
+    assert_ne!(r.holds(album("p")), before);
+    assert_eq!(r.undo_label(), "Undo Add to Puffins");
+    // The library isn't on screen, so nothing but its answer wakes the host.
+    r.core.undo();
+    let wakes = r.core.library_changes.last().unwrap().wake.is_some();
+    assert!(wakes);
+    r.answer();
+    r.pass(50);
+    assert_eq!(r.holds(album("p")), before);
     assert_eq!(r.undo_label(), "");
+    let deck = &r.core;
+    assert_eq!((deck.source.len(), deck.playlist.current()), (5, Some(0)));
 }
 
 /// Two workers of the library would race, and the second change could be about an album from before

@@ -905,7 +905,7 @@ pub(crate) struct Trashed {
 pub(crate) enum SortWork {
     File(SortJob),
     Undo {
-        index: usize,
+        index: Option<usize>,
         from: PathBuf,
         to: PathBuf,
         sidecars: Vec<(PathBuf, PathBuf)>,
@@ -916,7 +916,7 @@ pub(crate) enum SortWork {
     },
     Trash(TrashJob),
     Restore {
-        index: usize,
+        index: Option<usize>,
         path: PathBuf,
         handle: RestoreHandle,
         movie: Option<RestoreHandle>,
@@ -927,8 +927,10 @@ pub(crate) enum SortWork {
 pub(crate) enum SortDone {
     Filed(SortJob, Result<SortOutcome, String>),
     Undone {
-        index: usize,
+        index: Option<usize>,
         from: PathBuf,
+        /// Where it had been sorted to.
+        to: PathBuf,
         name: String,
         mode: SortMode,
         /// What really happened: a Move that came back as a `Copy` left the sorted file there.
@@ -937,7 +939,7 @@ pub(crate) enum SortDone {
     },
     Trashed(TrashJob, Result<Trashed, String>),
     Restored {
-        index: usize,
+        index: Option<usize>,
         path: PathBuf,
         batch: u64,
         /// The photo is back, but its movie is still in the Trash.
@@ -978,6 +980,7 @@ impl SortWork {
                 SortDone::Undone {
                     index,
                     from,
+                    to,
                     name,
                     mode,
                     result,
@@ -1200,7 +1203,7 @@ impl SortQueue {
         self.pending != 0
     }
 
-    /// Same lifetime as Undo history. An ordinary sort itself rebuilds
+    /// Another folder was opened. An ordinary sort itself rebuilds
     /// the playlist, so content_gen would reject the sort's own result.
     pub(crate) fn new_deck(&mut self) {
         self.deck = self.deck.wrapping_add(1);

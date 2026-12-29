@@ -110,6 +110,12 @@ Not measured: a real window, and the time to the photo on the display.
 7. There has to be **a very easy way to load a whole folder** into the viewer, "probably" with everything below it.
    `browse_view_folder` does that, and goes by "Open new folders recursively", which is on from the start.
 
+8. **⌘Z still brings back a deleted file after another folder was opened**, as in Finder (2026-12-29).
+9. **Finder is the yardstick on the Mac** (2026-12-29): the look and feel should be "really parallel with Finder so it feels familiar to Mac users
+   and doesn't feel like some alien thing inside Blaze Viewer". On Windows the same goes for Explorer, by the owner's fifth point above.
+10. Later, once the core is very solid: **a slider for the size of the thumbnails**, in the list and in the grid. The list shows file sizes when
+    it's wide enough (built: from 230 points on, and the date from 400).
+
 **Suggested, not confirmed yet**
 
 - **Together until somebody walks off** (the owner asked on 2026-12-29 whether the browser should go along with the viewer). The mark at the photo
@@ -149,17 +155,21 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 ## Next
 
 1. The owner tries the Mac pane. Then a toolbar button for it, its key as a command that can be changed in Settings, and Windows and Linux.
-2. Commands for the rows and for what's checked in a folder the viewer isn't in. **Undo comes first.** It's cleared when the viewer opens
-   another folder (`nav.rs`, `!same_root`), so a file deleted from the list couldn't be brought back after the next click on a photo
-   somewhere else. The entries go by path already. What's left: keep them, put a file back into the deck only when its folder is open,
-   and say which folder it went back to. That changes what ⌘Z does for everybody, so it's the owner's call (suggested: as in Finder, which
-   remembers). Then [`batch`](../../crates/blaze-app-core/src/batch.rs), which goes by places in the viewer's deck, has to take files that have none.
+2. Commands for the rows and for what's checked in a folder the viewer isn't in: delete, move, copy, new folder, rename. Undo is ready for
+   them (below). What's left: [`batch`](../../crates/blaze-app-core/src/batch.rs) goes by places in the viewer's deck and has to take
+   files that have none. A place is already an `Option` on the way back (`UndoAction`, `SortWork::Undo` and `Restore`).
 3. Archives, albums and discs folder by folder. Now they're listed as a whole.
 4. On Windows and Linux: subtitles and messages are placed by the whole window, and have to go by the picture's area.
 5. On Windows: the drives above `C:\`, and a film's tile through the poster selection (#114).
 
 ## Handoff
 
+- **2026-12-29 · Rowan · Undo survives another folder** (the owner's point 8), in the core and so in every shell. `UndoStack::leave_deck` takes the
+  place in the deck away from each entry instead of clearing them. `AppCore::files_came_back` reads the open folder again if the file belongs
+  to it, and nothing else in the viewer moves. Browse hears of every command's folders (`browse_hears_of`), so its list is right even when
+  the viewer is elsewhere. A change in Apple Photos can be undone from a folder, too: skipping it would have taken back something older.
+  A file comes back on the worker, for its drive may be gone by then. **Owed**: a saved rotation is still undone on the main
+  thread, as it's saved there. **To go back**: `clear()` for `leave_deck()` in `nav.rs`.
 - **2026-12-29 · Rowan · the Mac pane.** Used in a trial copy on macOS 27.3.1, dark and light: ⌘B and its button, the arrows' row and Space,
   clicks, a double-click that plays a film, clicks while it plays, the filter with ⌘F and Return, the grid, the tree with a click and a
   double-click, View This Folder with subfolders, Show Current Photo, Tab, F, windows from 640 to 1300 points wide, and Details beside it.

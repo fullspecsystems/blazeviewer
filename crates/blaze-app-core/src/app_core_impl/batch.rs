@@ -202,6 +202,7 @@ impl AppCore {
             photos,
             taken: Vec::new(),
             undo: Vec::new(),
+            touched: Vec::new(),
             returned: Vec::new(),
             failed: Vec::new(),
             refused: Vec::new(),
@@ -256,6 +257,23 @@ impl AppCore {
         let b = self.selection.batches.iter_mut().find(|b| b.id == id)?;
         b.left = b.left.saturating_sub(1);
         b.elsewhere |= !current;
+        if let SortDone::Undone { index: None, .. } | SortDone::Restored { index: None, .. } = &done
+        {
+            b.elsewhere = true; // another folder was opened before that was asked for
+        }
+        match &done {
+            SortDone::Filed(job, Ok(outcome)) => {
+                b.touches(&job.src);
+                b.touches(&outcome.dest);
+            }
+            SortDone::Undone { from, to, .. } => {
+                b.touches(from);
+                b.touches(to);
+            }
+            SortDone::Trashed(job, _) => b.touches(&job.path),
+            SortDone::Restored { path, .. } => b.touches(path),
+            SortDone::Filed(_, Err(_)) => {}
+        }
         let name = |p: &Path| crate::engine::file_name_of(&p.to_string_lossy());
         match done {
             SortDone::Filed(job, Ok(outcome)) => {
@@ -266,7 +284,7 @@ impl AppCore {
                     b.failed.push(((job.index, job.src.clone()), why));
                 }
                 b.undo.push(UndoAction::Sorted {
-                    index: job.index,
+                    index: Some(job.index),
                     name: name(&job.src),
                     from: job.src,
                     to: outcome.dest,
@@ -280,7 +298,7 @@ impl AppCore {
                 b.movies_left += usize::from(trashed.movie_stayed);
                 if let Some(handle) = trashed.handle {
                     b.undo.push(UndoAction::Deletion {
-                        index: job.index,
+                        index: Some(job.index),
                         name: name(&job.path),
                         path: job.path,
                         handle,
@@ -309,9 +327,12 @@ impl AppCore {
                 Ok(_) if mode == SortMode::Copy => b.kept.push(from),
                 Ok(how) => {
                     b.copies_left += usize::from(how != mode);
-                    b.returned.push((index, from));
+                    b.returned.push((index.unwrap_or_default(), from));
                 }
-                Err(e) => b.failed.push(((index, from), format!("{e:?}"))),
+                Err(e) => {
+                    let file = (index.unwrap_or_default(), from);
+                    b.failed.push((file, format!("{e:?}")));
+                }
             },
             SortDone::Restored {
                 index,
@@ -322,9 +343,9 @@ impl AppCore {
             } => match result {
                 Ok(()) => {
                     b.movies_left += usize::from(movie_stayed);
-                    b.returned.push((index, path));
+                    b.returned.push((index.unwrap_or_default(), path));
                 }
-                Err(e) => b.failed.push(((index, path), e)),
+                Err(e) => b.failed.push(((index.unwrap_or_default(), path), e)),
             },
         }
         self.batch_ended(id);
@@ -343,19 +364,31 @@ impl AppCore {
             eprintln!("{}: {file}: {why}", b.working());
         }
         let undoing = b.what == What::Undo;
-        let undo = (!b.elsewhere && !b.undo.is_empty()).then(|| UndoAction::Batch {
+        let mut undo = (!b.undo.is_empty()).then(|| UndoAction::Batch {
             title: b.title(),
             photos: b.photos,
             entries: std::mem::take(&mut b.undo),
         });
+        if let Some(undo) = undo.as_mut().filter(|_| b.elsewhere) {
+            undo.leave_deck();
+        }
         self.undo_stack.settle(b.undo_place, undo);
-        if !b.elsewhere {
-            // After an undo the ones that came back are in the deck again. Otherwise it's the ones
-            // that never left their folder.
-            let back = match undoing {
-                true => std::mem::take(&mut b.returned),
-                false => b.stayed(),
-            };
+        self.browse_hears_of(&b.touched);
+        // After an undo the ones that came back are in the deck again. Otherwise it's the ones
+        // that never left their folder.
+        let back = match undoing {
+            true => std::mem::take(&mut b.returned),
+            false => b.stayed(),
+        };
+        // One file that's back in a folder nobody is looking at: which one, and where.
+        let mut one = None;
+        if b.elsewhere {
+            let back: Vec<PathBuf> = back.into_iter().map(|(_, path)| path).collect();
+            self.files_came_back(&back);
+            if let ([file], true) = (&back[..], undoing) {
+                one = Some(format!("Restored {}", crate::undo::back_in(file)));
+            }
+        } else {
             let back: Vec<Placed> = back.into_iter().filter(|(_, p)| p.is_file()).collect();
             let kept = std::mem::take(&mut b.kept);
             if !back.is_empty() || !kept.is_empty() {
@@ -400,7 +433,7 @@ impl AppCore {
                     What::File { .. } => ToastIcon::Sorted,
                     What::Undo => ToastIcon::Undo,
                 };
-                self.show_toast_icon(&b.finished(), icon);
+                self.show_toast_icon(&one.unwrap_or_else(|| b.finished()), icon);
             }
         }
     }

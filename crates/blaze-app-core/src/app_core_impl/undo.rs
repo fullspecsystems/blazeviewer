@@ -90,7 +90,16 @@ impl AppCore {
                             self.target_item = self.playlist.current();
                             self.request_prefetch();
                         }
-                        self.show_toast_icon("Rotation undone", ToastIcon::Undo);
+                        let said = match idx {
+                            Some(_) => "Rotation undone".to_string(),
+                            // Nobody sees it turn back.
+                            None => {
+                                self.browse_hears_of(std::slice::from_ref(&path));
+                                let name = crate::engine::file_name_of(&path.to_string_lossy());
+                                format!("Rotation of {name} undone")
+                            }
+                        };
+                        self.show_toast_icon(&said, ToastIcon::Undo);
                     }
                     Err(e) => {
                         eprintln!("undo rotation failed: {}: {e}", crate::console::file(&path));
@@ -109,6 +118,10 @@ impl AppCore {
                     }
                 }
             }
+            // Another folder is open. This one's drive may be asleep or gone by now, so it's asked on the worker.
+            elsewhere @ UndoAction::Deletion { index: None, .. } => {
+                self.undo_batch(false, vec![elsewhere]);
+            }
             // Undo a delete: restore the file from the Recycle Bin and re-insert it into the
             // playlist at its old position, navigating to it so the "Restored …" toast lands on
             // the recovered photo.
@@ -124,7 +137,7 @@ impl AppCore {
                         let why = crate::console::reason(&e);
                         eprintln!("undo delete: a Live Photo's movie stayed in the bin: {why}");
                     }
-                    self.photo_restored(index, &path, &name);
+                    self.photo_restored(index.unwrap_or(0), &path, &name);
                 }
                 Err(e) => {
                     let why = crate::console::reason(&e);
@@ -177,9 +190,10 @@ impl AppCore {
                 album,
                 photos,
                 again,
+                wake,
             } => {
                 let place = self.undo_stack.reserve();
-                self.ask_library(library, change, album, photos, None);
+                self.ask_library(library, change, album, photos, None, wake);
                 if let Some(asked) = self.library_changes.last_mut() {
                     asked.undoing = Some(crate::library_view::Undoing {
                         place,
@@ -201,6 +215,21 @@ impl AppCore {
             self.reinsert_after_restore(index, path);
         }
         self.show_toast_icon(&format!("Restored {name}"), ToastIcon::Undo);
+    }
+
+    /// These files are in their folder again, or never left it, and the deck has been another one since. The viewer
+    /// doesn't go to them. If they belong to what's open, it's read again, and so is the folder that Browse lists.
+    pub(super) fn files_came_back(&mut self, paths: &[PathBuf]) {
+        self.browse_hears_of(paths);
+        let root = self.scan_root.as_deref();
+        let in_deck = |path: &PathBuf| match root {
+            Some(root) if self.recursive => path.starts_with(root),
+            Some(root) => path.parent() == Some(root),
+            None => false, // an archive, a library, or files somebody has picked
+        };
+        if paths.iter().any(in_deck) {
+            self.rescan_current_folder();
+        }
     }
 
     /// Restore a just-undeleted file to the playlist: rebuild the `FsSource` from the current

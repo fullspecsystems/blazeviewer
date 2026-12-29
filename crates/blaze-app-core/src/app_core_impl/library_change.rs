@@ -253,7 +253,7 @@ impl AppCore {
         };
         let place = Some(self.undo_stack.reserve());
         let key = choosing.slot.map(|slot| (slot, self.album_key(slot)));
-        self.ask_library(library, change, album, choosing.plain, place);
+        self.ask_library(library, change, album, choosing.plain, place, None);
         if let Some(asked) = self.library_changes.last_mut() {
             asked.slot = key;
         }
@@ -298,6 +298,7 @@ impl AppCore {
             name,
             plain,
             place,
+            None,
         );
     }
 
@@ -353,7 +354,7 @@ impl AppCore {
         let place = Some(self.undo_stack.reserve());
         let name = was.clone();
         let change = Change::Rename { album, title, was };
-        self.ask_library(library, change, name, true, place);
+        self.ask_library(library, change, name, true, place, None);
     }
 
     /// The row the panel should scroll to, among these. Said once.
@@ -542,9 +543,11 @@ impl AppCore {
             return;
         };
         let place = Some(self.undo_stack.reserve());
-        self.ask_library(library, change, album, photos, place);
+        self.ask_library(library, change, album, photos, place, None);
     }
 
+    /// `wake` calls the host when the answer is there, for a library that isn't on screen any more. The one that is
+    /// has its own.
     pub(super) fn ask_library(
         &mut self,
         library: Arc<dyn PhotoLibrary>,
@@ -552,6 +555,7 @@ impl AppCore {
         album: String,
         photos: bool,
         undo_place: Option<u64>,
+        wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) {
         if let (Change::TakeOut { photos, .. } | Change::Delete { photos }, Some(view)) =
             (&change, &mut self.library_view)
@@ -559,9 +563,10 @@ impl AppCore {
             view.leaving.extend(photos.iter().cloned());
         }
         let (tx, answer) = std::sync::mpsc::channel();
-        let wake = self.library_view.as_ref().map(|v| v.wake.clone());
+        let wake = wake.or_else(|| self.library_view.as_ref().map(|v| v.wake.clone()));
+        let call = wake.clone();
         let reply = move |answer| {
-            if let (Ok(()), Some(wake)) = (tx.send(answer), wake) {
+            if let (Ok(()), Some(wake)) = (tx.send(answer), call) {
                 wake();
             }
         };
@@ -579,6 +584,7 @@ impl AppCore {
             reveal: false,
             undo_place,
             undoing: None,
+            wake,
         });
         self.send_library_changes();
     }
@@ -699,6 +705,7 @@ impl AppCore {
             slot,
             reveal,
             since,
+            wake,
             ..
         } = asked;
         let turned = matches!(change, Change::Turn { .. });
@@ -735,6 +742,7 @@ impl AppCore {
                     album: album.clone(),
                     photos,
                     again: undoing.again || answer != Answer::Refused,
+                    wake,
                 });
                 self.undo_stack.settle(undoing.place, action);
             }
@@ -749,7 +757,6 @@ impl AppCore {
             self.show_toast(&change.not_done(&album, &answer));
             return;
         };
-        // Undo in a folder that was opened meanwhile isn't about this library.
         if let Some(place) = undo_place.filter(|&p| self.undo_stack.awaits(p)) {
             let title = change.undo_title(&album, &did, photos);
             let undo = change.undone_by(&did).zip(title);
@@ -760,6 +767,7 @@ impl AppCore {
                 album: album.clone(),
                 photos,
                 again: false,
+                wake,
             });
             let undo = match (&change, did.photos.len() + did.with_it.len()) {
                 (Change::Delete { .. }, n) if n > 0 => Some(UndoAction::LibraryDelete(n)),

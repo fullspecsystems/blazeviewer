@@ -14,6 +14,8 @@ with any pre-release suffix carried only by the tag.
 - A single-key shortcut you recorded on a non-US keyboard may now be on the key that prints its letter. If one moved, record it again in Settings > Shortcuts.
 - Thumbnails of JPEG photos on a network drive come up faster. Blaze reads only the beginning of each photo, where most cameras and
   phones put a small picture, and not all of it.
+- Undo still works after you open another folder. A deleted, moved or copied photo, or a saved rotation, can be undone from anywhere,
+  and the message says which folder the photo went back to.
 
 ### Fixed
 

@@ -273,7 +273,7 @@ impl AppCore {
             Some(crate::delete::RecycleOutcome::Recycled(handle)) => {
                 let name = crate::engine::file_name_of(&path.to_string_lossy());
                 self.undo_stack.push(UndoAction::Deletion {
-                    index: item.unwrap_or(0),
+                    index: item,
                     path: path.to_path_buf(),
                     name,
                     handle,

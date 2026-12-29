@@ -6,7 +6,11 @@
 //! reinsert), so an index-keyed entry silently rots the moment any *other* action reshapes the
 //! deck. Path-keyed entries survive a same-deck rebuild untouched, and any transient index an
 //! action needs (e.g. which cached decode to drop) is re-resolved from the path at *apply* time
-//! (`AppCore::undo`). Only a genuinely new deck (a different root) clears the stack.
+//! (`AppCore::undo`).
+//!
+//! **Opening another folder doesn't forget anything** (the owner, 2026-12-29: as in Finder). The entries
+//! only lose the place in the deck that a file comes back to ([`UndoStack::leave_deck`]), so it comes back
+//! on disk, and into the deck only if that's the folder it's in (`AppCore::files_came_back`).
 //!
 //! This is what lets undo entries of *different kinds* coexist: you can Save Rotation, then delete
 //! two photos, then `Ctrl+Z` three times (undelete, undelete, undo-rotate) and every entry is
@@ -78,6 +82,12 @@ impl UndoStack {
         Some(self.done.remove(at))
     }
 
+    /// The deck is another one now, so no place in it means anything to what was done before.
+    pub(crate) fn leave_deck(&mut self) {
+        self.done.iter_mut().for_each(UndoAction::leave_deck);
+    }
+
+    /// Everything, for good: Blaze is closing.
     pub fn clear(&mut self) {
         self.done.clear();
         self.places.clear();
@@ -114,11 +124,12 @@ pub enum UndoAction {
     },
     /// Undo a delete-to-Recycle-Bin: restore the file from the bin via `handle` and re-insert it
     /// into the playlist at `index` (its position when deleted, clamped to the current length).
+    /// `None` once another folder has been open.
     /// `name` is the file name, for the "Restored {name}" confirmation. Only recorded when the
     /// delete genuinely recycled to a restorable bin (every platform now — see
     /// [`crate::delete::recycle`]).
     Deletion {
-        index: usize,
+        index: Option<usize>,
         path: PathBuf,
         name: String,
         handle: crate::delete::RestoreHandle,
@@ -137,7 +148,7 @@ pub enum UndoAction {
     /// [`Copy`](crate::quick_sort::SortMode::Copy) takes the `files` back, unless they were
     /// edited since (the original never left, so restoring it would be a no-op).
     Sorted {
-        index: usize,
+        index: Option<usize>,
         /// Where the file came from — where undo puts it back.
         from: PathBuf,
         /// Where it landed. Not simply `dest_dir + from.file_name()`: a destination collision
@@ -168,6 +179,8 @@ pub enum UndoAction {
         photos: bool,
         /// It has failed once already.
         again: bool,
+        /// Calls the host when the library has answered. It may not be the one on screen any more.
+        wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     },
     /// Undo Deselect All (task #283): nothing happened to the files, but going through a folder again to
     /// select them takes long.
@@ -184,6 +197,19 @@ pub enum UndoAction {
 }
 
 impl UndoAction {
+    /// Forget where in the deck it was.
+    pub(crate) fn leave_deck(&mut self) {
+        match self {
+            Self::Deletion { index, .. } | Self::Sorted { index, .. } => *index = None,
+            Self::Batch { entries, .. } => entries.iter_mut().for_each(Self::leave_deck),
+            // These never had a place in it.
+            Self::SaveRotation { .. }
+            | Self::Library { .. }
+            | Self::Deselected { .. }
+            | Self::LibraryDelete(_) => {}
+        }
+    }
+
     /// The dynamic Edit-menu title for this action, naming the specific file so the menu shows
     /// *exactly* what the next undo will reverse (e.g. "Undo Delete a.jpg"). A long file name is
     /// middle-elided (`elide_name`) so the menu item stays a sane width on both shells; both the
@@ -203,6 +229,15 @@ impl UndoAction {
             UndoAction::Deselected { .. } => "Undo Deselect All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }
+    }
+}
+
+/// `a.jpg to “trip”`, for a file that's back in a folder nobody is looking at.
+pub(crate) fn back_in(path: &std::path::Path) -> String {
+    let name = |p: &std::path::Path| crate::engine::file_name_of(&p.to_string_lossy());
+    match path.parent().map(name).filter(|folder| !folder.is_empty()) {
+        Some(folder) => format!("{} to “{folder}”", name(path)),
+        None => name(path),
     }
 }
 

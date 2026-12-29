@@ -567,3 +567,76 @@ fn a_film_that_was_left_doesnt_begin() {
     settle(&mut core);
     assert!(!core.space_toggles_video());
 }
+
+/// Browse lists a folder that the viewer isn't in. What a sort takes out of it, and what Undo brings back, shows there
+/// without anybody asking, and the viewer stays where it is.
+#[test]
+fn browse_shows_what_undo_does_in_a_folder_the_viewer_isnt_in() {
+    use crate::quick_sort::{QuickSortSlot, SortMode};
+    let with = ["in", "a.jpg", "b.mp4", "c.jpg", "d.jpg", "e.jpg"];
+    let without = &["in", "b.mp4", "c.jpg", "d.jpg", "e.jpg"];
+    let folders: [(&str, &[&str], &[&str]); 2] = [
+        ("trip", without, &with),
+        ("other", &["a.jpg", "z.jpg"], &["z.jpg"]),
+    ];
+    for (listed, sorted, undone) in folders {
+        let (_dir, root) = tree(&FILES);
+        let mut core = viewing(&root, "trip", 0);
+        core.settings.quick_sort[0] = QuickSortSlot {
+            folder: Some(root.join("other")),
+            label: String::new(),
+            mode: SortMode::Move,
+        };
+        let done = |core: &mut AppCore| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while core.quick_sort_queue.as_ref().unwrap().busy() {
+                assert!(Instant::now() < end, "no answer");
+                std::thread::sleep(Duration::from_micros(200));
+                core.poll_quick_sort();
+            }
+            settle(core);
+        };
+        core.browse_to(root.join(listed));
+        settle(&mut core);
+        core.quick_sort_to_slot(0);
+        let inside = root.join("trip/in");
+        let photos = vec![inside.join("x.jpg"), inside.join("y.jpg")];
+        let deck = Arc::new(FsSource::new(photos));
+        core.rebuild_playlist(deck, inside.clone(), Some(inside.clone()), false, 1);
+        settle(&mut core); // Browse goes along
+        core.browse_to(root.join(listed));
+        done(&mut core);
+        assert_eq!(rows(&core), sorted, "{listed}");
+        core.undo();
+        done(&mut core);
+        assert_eq!(rows(&core), undone, "{listed}");
+        assert_eq!((&core.root, core.playlist.current()), (&inside, Some(1)));
+    }
+}
+
+/// A file leaves while its folder is being read. It's read once more, and nobody has to do anything for that: the host may
+/// go to sleep as soon as there's nothing left to wait for.
+#[test]
+fn what_changes_while_a_folder_is_read_is_read_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let reads = Arc::<AtomicUsize>::default();
+    let count = reads.clone();
+    core.browse.read = Some(Arc::new(move |folder, shown, stop| {
+        count.fetch_add(1, Ordering::Relaxed);
+        crate::browse_folder::read(folder, shown, stop)
+    }));
+    core.browse_to(root.join("other"));
+    core.tick();
+    assert!(core.browse.reading.is_some());
+    core.browse_hears_of(&[root.join("other/z.jpg")]);
+    while core.browse.reading.is_some() && reads.load(Ordering::Relaxed) < 2 {
+        core.tick();
+    }
+    let again = core.browse.reading.is_some() || reads.load(Ordering::Relaxed) == 2;
+    assert!(again, "it sleeps on old news");
+    settle(&mut core);
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+    assert_eq!(rows(&core), ["z.jpg"]);
+}

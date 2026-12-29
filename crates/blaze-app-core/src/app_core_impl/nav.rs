@@ -138,9 +138,9 @@ impl AppCore {
         self.disc_fallback = None;
         let start = start.min(source.len() - 1);
         // Whether this is the *same* deck reshaped (a delete-advance, recursive toggle, or the
-        // undo-restore reinsert) vs a genuinely new one (open, archive, folder switch). Deletion
-        // undo entries survive the former (the delete's own rebuild would otherwise wipe the entry
-        // it just recorded) but not the latter. Captured before `self.root` is reassigned below.
+        // undo-restore reinsert) vs a genuinely new one (open, archive, folder switch). A deleted
+        // file comes back to its place in the former, and only to its folder after the latter.
+        // Captured before `self.root` is reassigned below.
         let same_root = root == self.root;
         self.pending_delete = None; // any rebuild supersedes a deferred delete-advance
         self.stop_playback(); // a new source drops any playback of the old one (#2)
@@ -235,10 +235,10 @@ impl AppCore {
         // Every undo entry is keyed by stable path (see `crate::undo`), so all survive a same-deck
         // rebuild — the delete-advance that just recorded a Deletion, a recursive toggle, an
         // undo-restore reinsert. This is what lets rotation- and delete-undo entries coexist: a
-        // delete's rebuild no longer wipes a rotation recorded before it. A genuinely new deck
-        // (different root) clears the whole stack.
+        // delete's rebuild no longer wipes a rotation recorded before it. In a genuinely new deck
+        // (different root) they can still be undone, but their places in the old one are gone.
         if !same_root {
-            self.undo_stack.clear();
+            self.undo_stack.leave_deck();
             if let Some(queue) = &mut self.quick_sort_queue {
                 queue.new_deck();
             }
@@ -694,12 +694,12 @@ mod tests {
     }
 
     #[test]
-    fn a_rotation_undo_survives_a_same_root_rebuild_but_clears_on_a_new_deck() {
+    fn a_rotation_undo_survives_a_rebuild_and_a_new_deck() {
         // Regression: a SaveRotation undo entry used to be keyed by playlist *index*, so *any*
         // rebuild dropped it — deleting a photo after a Save Rotation silently wiped the
         // rotation-undo (the "rotate→save, delete, delete, Ctrl+Z ×3" report: the 3rd undo was
-        // gone). Now every undo entry is path-keyed and survives a same-deck rebuild; only a
-        // genuinely new deck (different root) clears the stack.
+        // gone). Now every undo entry is path-keyed and survives, and since 0.12 a genuinely new deck
+        // (different root) as well.
         let mut core = test_core();
         let dir = std::env::temp_dir();
         let paths: Vec<PathBuf> = (0..3).map(|i| dir.join(format!("{i}.jpg"))).collect();
@@ -725,14 +725,11 @@ mod tests {
         );
         assert_eq!(core.undo_stack[0].menu_label(), "Undo Rotate 1.jpg");
 
-        // A genuinely new deck (different root) clears the whole stack.
+        // A genuinely new deck (different root) keeps it, too.
         let other = dir.join("blaze_other_deck");
         let fresh: Arc<dyn ItemSource> = Arc::new(FsSource::new(vec![other.join("z.jpg")]));
         core.rebuild_playlist(fresh, other.clone(), Some(other), false, 0);
-        assert!(
-            core.undo_stack.is_empty(),
-            "opening a new deck clears the undo stack"
-        );
+        assert_eq!(core.undo_stack[0].menu_label(), "Undo Rotate 1.jpg");
     }
 
     /// A deck rebuild drops the in-flight probe and bumps the generation, so nothing from

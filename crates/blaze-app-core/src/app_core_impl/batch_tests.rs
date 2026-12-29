@@ -59,6 +59,46 @@ impl Rig {
         self.core.redraw_pending = false;
     }
 
+    /// Open another folder. If it isn't there yet, it's made, with these files in it.
+    fn open(&mut self, folder: &str, names: &[&str]) {
+        let root = self.dir.0.join(folder);
+        if !root.exists() {
+            std::fs::create_dir_all(&root).unwrap();
+            for name in names {
+                std::fs::write(root.join(name), name).unwrap();
+            }
+        }
+        let paths = self.files(folder).iter().map(|n| root.join(n)).collect();
+        let deck = Arc::new(FsSource::new(paths));
+        (self.core).rebuild_playlist(deck, root.clone(), Some(root), false, 0);
+        self.shown();
+    }
+
+    /// Read the open folder again, if Blaze has asked for it.
+    fn rescan(&mut self) {
+        if rescans(&mut self.core) {
+            let folder = self.core.root.file_name().unwrap().to_os_string();
+            self.open(folder.to_str().unwrap(), &[]);
+        }
+    }
+
+    /// Delete one as Del does, with the tests' own Trash, and let it leave the deck.
+    #[cfg(target_os = "macos")]
+    fn trash_one(&mut self, name: &str) {
+        let index = self.deck().iter().position(|n| n == name).unwrap();
+        let path = self.core.source.path(index).unwrap().to_path_buf();
+        let handle = crate::delete::test_trash(&path).unwrap().unwrap();
+        self.core.undo_stack.push(UndoAction::Deletion {
+            index: Some(index),
+            name: name.into(),
+            path,
+            handle,
+            movie: None,
+        });
+        self.core.leave_deck(&HashSet::from([index]), Some(0));
+        self.shown();
+    }
+
     fn select(&mut self, names: &[&str]) {
         for name in names {
             let item = self.deck().iter().position(|n| n == name).unwrap();
@@ -468,20 +508,154 @@ fn it_says_what_it_cant_do() {
     );
 }
 
-/// Someone has gone to another folder before it was done.
+/// Someone has gone to another folder before it was done. It can still be undone there, as in Finder.
 #[test]
 fn another_folder_isnt_touched_by_what_ends_late() {
     let mut r = rig("late", &ABCDE);
     r.select(&["a.jpg", "b.jpg"]);
     r.core.sort_selected(0);
-    let other = r.dir.0.join("other");
-    let paths = vec![other.join("x.jpg"), other.join("y.jpg")];
-    r.core
-        .rebuild_playlist(Arc::new(FsSource::new(paths)), other, None, false, 0);
+    r.open("other", &["x.jpg", "y.jpg"]);
     r.settle();
     assert_eq!(r.deck(), ["x.jpg", "y.jpg"]);
     assert_eq!(r.files("keepers"), ["a.jpg", "b.jpg"]);
-    assert_eq!(r.undo_title(), None, "that belongs to the other folder");
+    assert_eq!(r.undo_title().as_deref(), Some("Undo Move 2 Photos"));
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.deck(), ["x.jpg", "y.jpg"], "none of these came back here");
+    assert_eq!(r.here().as_deref(), Some("x.jpg"));
+    assert_eq!(r.files("photos"), ABCDE);
+    assert_eq!(r.said(), "2 photos back where they were");
+    assert_eq!(r.undo_title(), None);
+}
+
+/// Whether the open folder was asked to be read again, since the last time somebody wondered.
+fn rescans(core: &mut AppCore) -> bool {
+    let effects = std::mem::take(&mut core.effects);
+    let scan = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
+    effects.iter().any(scan)
+}
+
+/// The owner, 2026-12-29: Undo brings back a deleted file after another folder was opened, as in Finder. It comes
+/// back to its folder, and the one that's open stays as it is.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_deleted_file_comes_back_after_another_folder_was_opened() {
+    let mut r = rig("elsewhere", &ABCDE);
+    r.trash_one("b.jpg");
+    r.select(&["c.jpg", "d.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    r.open("other", &["x.jpg", "y.jpg"]);
+    r.core.playlist.jump_to(1);
+    r.shown();
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("photos"), ["a.jpg", "c.jpg", "d.jpg", "e.jpg"]);
+    assert_eq!(r.undo_title().as_deref(), Some("Undo Delete b.jpg"));
+    rescans(&mut r.core);
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("photos"), ABCDE);
+    assert_eq!(r.said(), "Restored b.jpg to “photos”");
+    assert_eq!(r.deck(), ["x.jpg", "y.jpg"]);
+    assert_eq!(r.here().as_deref(), Some("y.jpg"));
+    assert!(!rescans(&mut r.core), "it isn't in there");
+    r.core.undo();
+    assert_eq!(r.said(), "Nothing to undo");
+}
+
+/// Back in the first folder, or in the one around it, the file belongs to what's open. Its old place may be another
+/// photo's by now, so the folder is read again.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_that_belongs_to_the_open_folder_is_found_again() {
+    for (folder, recursive, finds) in [
+        ("photos", false, true),
+        ("photos", true, true),
+        ("", true, true),
+        ("", false, false),
+        ("photos/deeper", true, false),
+    ] {
+        let mut r = rig("found_again", &ABCDE);
+        r.trash_one("b.jpg");
+        r.open("other", &["x.jpg"]);
+        let root = r.dir.0.join(folder);
+        let paths = vec![r.dir.0.join("photos/a.jpg"), r.dir.0.join("photos/c.jpg")];
+        r.core.rebuild_playlist(
+            Arc::new(FsSource::new(paths)),
+            root.clone(),
+            Some(root),
+            recursive,
+            0,
+        );
+        r.shown();
+        rescans(&mut r.core);
+        r.core.undo();
+        r.settle();
+        assert_eq!(rescans(&mut r.core), finds, "{folder:?} {recursive}");
+        assert_eq!(r.here().as_deref(), Some("a.jpg"), "nobody is moved");
+        assert_eq!(r.files("photos"), ABCDE);
+    }
+}
+
+/// An archive has no paths. Putting a file back into its deck would leave nothing but that file.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_doesnt_come_back_into_an_archive() {
+    let mut r = rig("into_archive", &ABCDE);
+    r.trash_one("b.jpg");
+    r.core.rebuild_playlist(
+        crate::app_core_impl::test_support::five_photos(),
+        r.dir.0.join("photos/all.zip"),
+        None,
+        false,
+        2,
+    );
+    r.shown();
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("photos"), ABCDE);
+    let deck = &r.core;
+    assert_eq!((deck.source.len(), deck.playlist.current()), (5, Some(2)));
+    assert!(!rescans(&mut r.core));
+}
+
+/// What couldn't be moved is still in its folder. If that's around again, or a part of what's open, it's shown again.
+#[test]
+fn what_stayed_behind_is_found_again_from_another_folder() {
+    let mut r = rig("stayed_behind", &ABCDE);
+    let keepers = r.dir.0.join("keepers");
+    std::fs::write(&keepers, "not a folder").unwrap();
+    r.select(&["a.jpg", "b.jpg"]);
+    r.core.sort_selected(0);
+    let root = r.dir.0.clone();
+    let paths = vec![root.join("photos/c.jpg")];
+    let deck = Arc::new(FsSource::new(paths));
+    (r.core).rebuild_playlist(deck, root.clone(), Some(root), true, 0);
+    rescans(&mut r.core);
+    r.settle();
+    assert_eq!(r.files("photos"), ABCDE);
+    assert_eq!(r.undo_title(), None);
+    assert!(rescans(&mut r.core));
+}
+
+/// A saved rotation can be undone from anywhere, and says whose it was.
+#[test]
+fn a_rotation_is_undone_from_another_folder() {
+    const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/orient6.jpg");
+    let mut r = rig("turned", &ABCDE);
+    let photo = r.dir.0.join("photos/a.jpg");
+    std::fs::write(&photo, FIXTURE).unwrap();
+    let up = |p: &Path| blaze_decode::exif_orientation(&std::fs::read(p).unwrap());
+    let before = up(&photo);
+    r.core.rotations.insert(0, Rotation::R90);
+    r.core.mark_resolved(0);
+    r.core.save_rotation();
+    assert_ne!(up(&photo), before);
+    r.open("other", &["x.jpg"]);
+    r.core.undo();
+    assert_eq!(up(&photo), before);
+    assert_eq!(r.said(), "Rotation of a.jpg undone");
 }
 
 /// A Live Photo and its movie, under these names in the folder.
@@ -676,8 +850,9 @@ fn a_deleted_photo_is_selected_again_only_by_undo() {
 /// what's in the folder, and undoing everything brings it all back.
 #[test]
 fn nothing_random_loses_a_file() {
-    let runs = std::env::var("BLAZE_BATCH_RUNS").map_or(12, |n| n.parse().unwrap());
-    for seed in 0..runs {
+    let number = |name: &str| std::env::var(name).ok().map(|n| n.parse::<u64>().unwrap());
+    let from = number("BLAZE_BATCH_FROM").unwrap_or(0);
+    for seed in from..from + number("BLAZE_BATCH_RUNS").unwrap_or(12) {
         random_day(seed);
     }
 }
@@ -696,8 +871,11 @@ fn random_day(seed: u64) {
     // Copies and what's trashed on a system whose Trash can't be stood in for don't come back.
     let trash = cfg!(target_os = "macos");
     let mut log = Vec::new();
-    for _ in 0..40 {
-        let what = roll(10);
+    r.open("photos", &[]);
+    r.core.effects.clear();
+    let mut others = 0;
+    for _ in 0..60 {
+        let what = roll(12);
         log.push(what);
         match what {
             0..=3 if !r.core.source.is_empty() => {
@@ -713,9 +891,20 @@ fn random_day(seed: u64) {
                     .advance([Nav::Forward, Nav::Backward, Nav::Random][roll(3)]);
                 r.shown();
             }
+            // To the other folder or back, maybe while files are still on their way. A scan leaves those out, so
+            // here it waits for them.
+            10 if r.core.root.ends_with("photos") => {
+                others = 2;
+                r.open("other", &["x.jpg", "y.jpg"]);
+            }
+            10 => {
+                r.settle();
+                r.open("photos", &[]);
+            }
             _ => r.settle(),
         }
         r.core.poll_quick_sort();
+        r.rescan();
         r.shown();
         let selected = r.core.selection.items();
         assert!(
@@ -723,31 +912,49 @@ fn random_day(seed: u64) {
             "{seed}: {log:?}"
         );
         if !r.core.batch_running() {
-            check(&r, &names, &format!("{seed}: {log:?}"));
+            check(&r, names.len() + others, &format!("{seed}: {log:?}"));
         }
     }
     r.settle();
+    r.rescan();
     while r.undo_title().is_some() {
         r.core.undo();
         r.settle();
+        r.rescan();
+        check(
+            &r,
+            names.len() + others,
+            &format!("{seed} undoing: {log:?}"),
+        );
     }
-    assert_eq!(r.deck(), names, "{seed}: {log:?}");
-    check(&r, &names, &format!("{seed} undone: {log:?}"));
+    match r.core.root.ends_with("photos") {
+        true => assert_eq!(r.deck(), names, "{seed}: {log:?}"),
+        false => assert_eq!(r.deck(), ["x.jpg", "y.jpg"], "{seed}: {log:?}"),
+    }
+    assert_eq!(r.files("photos"), names, "{seed}: {log:?}");
 }
 
-fn check(r: &Rig, names: &[&str], about: &str) {
+/// The deck is what's in its folder, and `count` files are there, each once, in one folder or another.
+fn check(r: &Rig, count: usize, about: &str) {
     let mut deck = r.deck();
     deck.sort();
-    assert_eq!(deck, r.files("photos"), "{about}");
+    let folder = r.core.root.file_name().unwrap().to_str().unwrap();
+    assert_eq!(deck, r.files(folder), "{about}");
     let mut all: BTreeMap<String, usize> = BTreeMap::new();
-    for folder in ["photos", "keepers", "photos/.test-trash"] {
+    for folder in [
+        "photos",
+        "other",
+        "keepers",
+        "photos/.test-trash",
+        "other/.test-trash",
+    ] {
         for name in r.files(folder) {
             let held = std::fs::read(r.dir.0.join(folder).join(&name)).unwrap();
             assert_eq!(held, name.as_bytes(), "{about}");
             *all.entry(name).or_default() += 1;
         }
     }
-    assert_eq!(all.len(), names.len(), "{about}: {all:?}");
+    assert_eq!(all.len(), count, "{about}: {all:?}");
     assert!(all.values().all(|&n| n == 1), "{about}: {all:?}");
 }
 

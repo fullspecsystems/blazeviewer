@@ -198,6 +198,13 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// Something has happened to these files. The folder that's listed may hold them, even if the viewer is elsewhere.
+    pub(super) fn browse_hears_of(&mut self, paths: &[PathBuf]) {
+        if let Place::Folder(folder) = &self.browse.place {
+            self.browse.stale |= paths.iter().any(|p| p.parent() == Some(folder));
+        }
+    }
+
     fn go_in_browse(&mut self, stop: Stop) {
         self.browse.go(stop);
         self.browse.strayed = self.browse.place != self.place_of_viewer();
@@ -443,6 +450,7 @@ impl AppCore {
         self.browse.reading = None;
         self.browse.trouble = read.as_ref().err().copied();
         self.browse.listing = read.ok();
+        self.read_for_browse(); // something may have changed in there meanwhile
         self.browse_tree_learns();
         if self.browse.listing.is_some() {
             self.ask_browse();
