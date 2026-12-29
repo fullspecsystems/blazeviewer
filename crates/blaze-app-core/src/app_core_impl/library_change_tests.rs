@@ -1121,6 +1121,40 @@ fn a_rotation_is_never_saved_twice() {
     assert_eq!(r.turned("c"), (2, Rotation::R0));
 }
 
+/// The viewer's close button while a photo's second rotation waits for its first: the window goes and the host asks
+/// `poll_exit` alone, with no tick any more, until it may quit. That never read what the library had answered. The
+/// first answer stayed unread, the second save was never given to the library, and Blaze stayed without a window
+/// for good.
+#[test]
+fn a_closing_host_finishes_the_changes_to_the_library() {
+    use crate::app_core::QuitWait;
+    let mut r = rig();
+    r.go("c");
+    r.mood(Mood::Slow);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(100);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    assert!(!r.core.may_quit(), "two saves are on their way");
+    // The window is gone. Only the host's question comes, ten times a second.
+    let asks = |r: &mut Rig| {
+        let mut last = QuitWait::Yes;
+        for _ in 0..5 {
+            r.core.now += Duration::from_millis(100);
+            last = r.core.poll_exit();
+        }
+        last
+    };
+    assert_eq!(asks(&mut r), QuitWait::Yes);
+    assert_eq!(r.turned("c").0, 1, "one at a time");
+    r.answer();
+    assert_eq!(asks(&mut r), QuitWait::Yes);
+    assert_eq!(r.turned("c").0, 2, "the second is with the library now");
+    r.answer();
+    assert_eq!(asks(&mut r), QuitWait::No, "both are saved");
+}
+
 /// A Live Photo can take seconds, and nobody waits for that to turn it further (the owner, 2026-12-24:
 /// "the second time I try to rotate it, it refuses to save it again").
 #[test]

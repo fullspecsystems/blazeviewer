@@ -108,6 +108,10 @@ impl AppCore {
     pub fn poll_exit(&mut self) -> QuitWait {
         self.poll_quick_sort();
         self.poll_export();
+        // Changes to a photo library count as files left, so what the library has answered is read
+        // here as well. The window may be gone and the tick with it: without this, a change that
+        // waited for another was never given to the library, and the host waited for good.
+        self.poll_library_answers();
         match self.quit_waits {
             QuitWait::CalledOff => {
                 self.quit_waits = QuitWait::No;
