@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 
 use blaze_app_core::AppCore;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE,
+    DT_VCENTER, HGDIOBJ, TRANSPARENT,
+};
 use windows::Win32::UI::Controls::{
     HTREEITEM, NMCUSTOMDRAW, NMHDR, NMTVCUSTOMDRAW, TVHITTESTINFO, TVINSERTSTRUCTW,
     TVINSERTSTRUCTW_0, TVITEMEXW_CHILDREN, TVITEMW, TVITEM_MASK,
@@ -87,6 +91,22 @@ impl Tree {
 
     /// Draw it anew when its folders or the pins have changed.
     pub fn sync(&mut self, core: &AppCore, folder: &Option<PathBuf>) {
+        // Where the viewer is: its row has the eye, and the tree is drawn again when that's another one.
+        let eye = core.browse_eye_in_tree().map(|p| p.to_path_buf());
+        let viewing_eye = core.browse_viewing().is_some();
+        let moved_eye = SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            let moved = s.tree_eye != eye || s.viewing_eye != viewing_eye;
+            s.tree_eye = eye;
+            s.viewing_eye = viewing_eye;
+            moved
+        });
+        if moved_eye {
+            // SAFETY: repaint our own control.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
         let version = core.browse_tree_version();
         let pins = core.browse_pins();
         let viewing = core.browse_viewing().map(|v| (v.name, v.here));
@@ -444,10 +464,65 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                     super::LIGHT.dim
                 });
             }
+            if node.as_ref().is_some_and(has_eye) {
+                return CDRF_NOTIFYPOSTPAINT;
+            }
+            CDRF_DODEFAULT
+        }
+        CDDS_ITEMPOSTPAINT => {
+            // The eye after the name of where the viewer is, as the list marks the photo on screen.
+            let item = cd.nmcd.dwItemSpec as isize;
+            let mut r = RECT::default();
+            // TVM_GETITEMRECT takes the item in the rectangle's place and, told so, gives the text's bounds.
+            std::ptr::write(&mut r as *mut RECT as *mut isize, item);
+            let tree = (*(lp.0 as *const NMHDR)).hwndFrom;
+            if send(tree, TVM_GETITEMRECT, 1, &mut r as *mut _ as isize) != 0 {
+                let (dark, font, scale) =
+                    SHARED.with(|s| (s.borrow().dark, s.borrow().icon_font, s.borrow().scale));
+                let hdc = cd.nmcd.hdc;
+                let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(
+                    hdc,
+                    super::rgb(if dark {
+                        super::DARK.text
+                    } else {
+                        super::LIGHT.text
+                    }),
+                );
+                let w = (18.0 * scale) as i32;
+                let mut at = RECT {
+                    left: r.right + (4.0 * scale) as i32,
+                    right: r.right + (4.0 * scale) as i32 + w,
+                    ..r
+                };
+                let glyph = wide("\u{E890}");
+                let n = glyph.len() - 1;
+                DrawTextW(
+                    hdc,
+                    &mut glyph.clone()[..n],
+                    &mut at,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                SelectObject(hdc, old);
+            }
             CDRF_DODEFAULT
         }
         _ => CDRF_DODEFAULT,
     }
+}
+
+/// Whether a row of the tree is where the viewer is: its folder (`AppCore::browse_eye_in_tree`), or "Viewing" while the
+/// viewer has those files.
+fn has_eye(node: &Node) -> bool {
+    SHARED.with(|s| {
+        let s = s.borrow();
+        match node {
+            Node::Viewing => s.viewing_eye,
+            Node::Folder { path, .. } => s.tree_eye.as_deref() == Some(path.as_path()),
+            _ => false,
+        }
+    })
 }
 
 #[allow(dead_code)]

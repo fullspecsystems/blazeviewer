@@ -407,6 +407,8 @@ pub struct WelcomePanel {
     /// Browse is part of the app and closed: Browse Files takes Open Folder's place (the owner, 2026-12-29: "if we're
     /// trying to help a noob out, the browser is something they definitely need to be able to open").
     pub browse_key: Option<String>,
+    /// Browse is part of the app: Open Folder is in the File menu only, while Browse is open too, as on the Mac.
+    pub browse: bool,
 }
 
 /// Open Folder beside Browse Files as well, should the owner want it back.
@@ -642,6 +644,7 @@ impl PanelFrame {
             message_up: core.toast.is_some(),
             browse_key: (crate::browse_pane::kind().is_some() && !core.browse_visible())
                 .then(|| "Ctrl+B".to_string()),
+            browse: crate::browse_pane::kind().is_some(),
         });
         PanelFrame {
             help,
@@ -910,7 +913,7 @@ pub fn build(
     // The welcome screen (empty deck). Help takes the center when up, so hide it then
     // (mirrors the SwiftUI `openPanelVisible && !helpVisible`).
     if let (Some(welcome), None) = (&frame.welcome, &frame.help) {
-        welcome_panel(ctx, &p, welcome, actions);
+        welcome_panel(ctx, &p, welcome, frame.left_inset, actions);
     }
     if let Some(help) = &frame.help {
         let r = duck(
@@ -2020,20 +2023,22 @@ const OPEN_HINT_SIZE: f32 = 13.0;
 /// over a "or drag and drop here" hint, centered on screen, with [`navigation_tips`] at the
 /// bottom — the egui skin of the SwiftUI `EmptyStateView`. Transparent (no card): it sits
 /// directly on the empty canvas.
+/// `left`: Browse's width, so that it's centred on the picture's part of the window.
 fn welcome_panel(
     ctx: &egui::Context,
     p: &Palette,
     welcome: &WelcomePanel,
+    left: f32,
     actions: &mut Vec<PanelAction>,
 ) {
     let opens = egui::Area::new(egui::Id::new("blaze_welcome"))
-        .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .anchor(Align2::CENTER_CENTER, egui::vec2(left / 2.0, 0.0))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             // Both buttons take the wider one's natural content width, so they line up
             // (SwiftUI's `OpenButtonWidth` preference key).
             let browse = welcome.browse_key.as_deref();
-            let folder = browse.is_none() || WELCOME_OPEN_FOLDER_TOO;
+            let folder = !welcome.browse || WELCOME_OPEN_FOLDER_TOO;
             let mut w = open_button_width(ui, "Open File", &welcome.file_key);
             if folder {
                 w = w.max(open_button_width(ui, "Open Folder", &welcome.folder_key));
@@ -2046,19 +2051,20 @@ fn welcome_panel(
                 actions.push(PanelAction::OpenFile);
             }
             ui.add_space(OPEN_STACK_GAP);
-            // Browse in Open Folder's place, with the toolbar's icon for it; Open Folder stays in the File menu.
+            // Browse in Open Folder's place, with the toolbar's icon for it; Open Folder stays in the File menu. Each
+            // button has the same gap after it, the last one before the hint.
             if let Some(key) = browse {
                 if open_button(ui, p, Icon::Browse, "Browse Files", key, w) {
                     actions.push(PanelAction::ToggleBrowse);
                 }
-                if folder {
-                    ui.add_space(OPEN_STACK_GAP);
+                ui.add_space(OPEN_STACK_GAP);
+            }
+            if folder {
+                if open_button(ui, p, Icon::Folder, "Open Folder", &welcome.folder_key, w) {
+                    actions.push(PanelAction::OpenFolder);
                 }
+                ui.add_space(OPEN_STACK_GAP);
             }
-            if folder && open_button(ui, p, Icon::Folder, "Open Folder", &welcome.folder_key, w) {
-                actions.push(PanelAction::OpenFolder);
-            }
-            ui.add_space(OPEN_STACK_GAP);
             // Centered under the button column. It takes the column's width and may be wider than
             // it, so the buttons stay put.
             let hint = tip_text(ui, p, "or drag and drop here");
@@ -2072,7 +2078,7 @@ fn welcome_panel(
             );
         });
     if !welcome.message_up {
-        navigation_tips(ctx, p, welcome, opens.response.rect.bottom());
+        navigation_tips(ctx, p, welcome, opens.response.rect.bottom(), left);
     }
 }
 
@@ -2085,7 +2091,13 @@ fn tip_text(ui: &egui::Ui, p: &Palette, text: &str) -> std::sync::Arc<egui::Gall
 /// The keys that move through files, under a heading at the bottom of the welcome screen: each a
 /// keycap like the Open buttons' and what it does, with nothing to click. A command without a key
 /// is left out, and so is all of it in a window too short to keep it clear of `above`.
-fn navigation_tips(ctx: &egui::Context, p: &Palette, welcome: &WelcomePanel, above: f32) {
+fn navigation_tips(
+    ctx: &egui::Context,
+    p: &Palette,
+    welcome: &WelcomePanel,
+    above: f32,
+    left: f32,
+) {
     /// Heading to keys, a keycap to its word, and one tip to the next.
     const HEADING_GAP: f32 = 12.0;
     const KEY_GAP: f32 = 7.0;
@@ -2099,7 +2111,7 @@ fn navigation_tips(ctx: &egui::Context, p: &Palette, welcome: &WelcomePanel, abo
         return;
     }
     egui::Area::new(egui::Id::new("blaze_navigation_tips"))
-        .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -EDGE))
+        .anchor(Align2::CENTER_BOTTOM, egui::vec2(left / 2.0, -EDGE))
         .order(egui::Order::Middle)
         .interactable(false)
         .show(ctx, |ui| {
@@ -5770,6 +5782,7 @@ mod tests {
             prev_key: "Backspace".into(),
             message_up: false,
             browse_key: None,
+            browse: false,
         };
         change(&mut welcome);
         let mut painted = egui::FullOutput::default();
@@ -5779,7 +5792,7 @@ mod tests {
                 ..Default::default()
             };
             painted = ctx.run(input, |ctx| {
-                welcome_panel(ctx, &Palette::new(true), &welcome, &mut Vec::new());
+                welcome_panel(ctx, &Palette::new(true), &welcome, 0.0, &mut Vec::new());
             });
         }
         painted
