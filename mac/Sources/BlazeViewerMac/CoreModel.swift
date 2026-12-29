@@ -1475,13 +1475,13 @@ final class CoreModel {
             let n = Self.grouped(String(full[nRange]))
             let count = "\(idx) of \(n)"
             // Prepend the immediate parent folder when the photo is a real on-disk file
-            // ("Pictures · 2 of 147"); archive entries have no path, so just the count.
+            // ("Pictures · 2 of 147"), or the archive that it's in ("Holiday.zip · 6 of 36").
             // A library's photo has its album there ("Lake Days · 2 of 20"), unless that's the title.
-            let album = core.album_title().toString()
+            let (album, archive) = (core.album_title().toString(), core.archive_title().toString())
             let folder =
-                album.isEmpty
-                ? folderLabel(for: core.current_photo_path().toString())
-                : album == windowTitleText ? "" : album
+                !album.isEmpty
+                ? (album == windowTitleText ? "" : album)
+                : archive.isEmpty ? folderLabel(for: core.current_photo_path().toString()) : archive
             windowSubtitleText = folder.isEmpty ? count : "\(folder)  ·  \(count)"
         } else {
             windowTitleText = full

@@ -16,6 +16,9 @@ with any pre-release suffix carried only by the tag.
   phones put a small picture, and not all of it.
 - Undo still works after you open another folder. A deleted, moved or copied photo, or a saved rotation, can be undone from anywhere,
   and the message says which folder the photo went back to.
+- When you come back to Blaze after deleting or moving the file on screen with another program, a message says that it's gone. The
+  picture stays.
+- On the Mac, the line under the title names the archive you're in, such as "Holiday.zip · 6 of 36".
 - On the Mac, an Apple photo library that you come across in a folder has a button that opens your Photos library, instead of
   telling you which menu to use.
 

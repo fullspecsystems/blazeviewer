@@ -77,6 +77,22 @@ impl AppCore {
         }
     }
 
+    /// Whether the tree and the places are beside the list. Only a host draws them, and it's remembered.
+    pub fn browse_sidebar(&self) -> bool {
+        self.settings.browse_sidebar
+    }
+
+    /// View > Show Sidebar and Hide Sidebar.
+    pub fn browse_set_sidebar(&mut self, on: bool) {
+        if std::mem::replace(&mut self.settings.browse_sidebar, on) == on {
+            return;
+        }
+        if self.persist_prefs {
+            self.settings.save();
+        }
+        self.emit_panels_changed();
+    }
+
     /// With every tick while Browse is open. Whether there's something new to draw.
     pub(super) fn drive_browse_tree(&mut self) -> bool {
         let before = self.browse_tree_version();
@@ -92,8 +108,12 @@ impl AppCore {
             if news {
                 t.keep_in_sight();
             }
-            let BrowseTree { tree, io, .. } = t;
-            super::tree::read_open_folders(tree, io, &self.tree_readers, self.now, show_archives);
+            // Nobody sees it while the sidebar is hidden, so no drive is asked for it.
+            if self.settings.browse_sidebar {
+                let BrowseTree { tree, io, .. } = t;
+                let (readers, now) = (&self.tree_readers, self.now);
+                super::tree::read_open_folders(tree, io, readers, now, show_archives);
+            }
         }
         self.browse_tree_version() != before
     }

@@ -40,6 +40,15 @@ impl AppCoreHandle {
         self.core.toggle_browse();
     }
 
+    pub(crate) fn browse_sidebar(&self) -> bool {
+        self.core.browse_sidebar()
+    }
+
+    pub(crate) fn browse_set_sidebar(&mut self, on: bool) {
+        self.core.now = Instant::now();
+        self.core.browse_set_sidebar(on);
+    }
+
     pub(crate) fn came_to_front(&mut self) {
         self.core.now = Instant::now();
         self.core.came_to_front();

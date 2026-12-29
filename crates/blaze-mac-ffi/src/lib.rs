@@ -1919,6 +1919,11 @@ impl AppCoreHandle {
         self.core.album_title().unwrap_or_default()
     }
 
+    /// The archive that's open, or "" outside of one.
+    fn archive_title(&self) -> String {
+        self.core.archive_title().unwrap_or_default()
+    }
+
     /// The displayed photo's on-disk path ("" for an archive entry or the empty deck) —
     /// the host's title-bar **proxy icon** source (`NSWindow.representedURL`, macOS port
     /// task #12). Pulled on each `SetTitle` (that effect fires exactly when the displayed
@@ -7327,6 +7332,7 @@ mod ffi {
         fn work_pending(&self) -> bool;
         fn toast(&mut self, msg: &str);
         fn album_title(&self) -> String;
+        fn archive_title(&self) -> String;
         fn current_photo_path(&self) -> String;
         fn current_photo_is_elsewhere(&self) -> bool;
         fn current_photo_is_on_a_share(&self) -> bool;
@@ -7627,6 +7633,9 @@ mod ffi {
         fn browse_toggle(&mut self);
         // Blaze is the app in front again: files may have come, or gone, meanwhile.
         fn came_to_front(&mut self);
+        // Whether the column with the places and folders is beside the list. Remembered.
+        fn browse_sidebar(&self) -> bool;
+        fn browse_set_sidebar(&mut self, on: bool);
         fn browse_view(&self) -> BrowseViewFfi;
         fn browse_click(&mut self, version: u64, row: usize) -> bool;
         fn browse_set_open(&mut self, version: u64, row: usize, open: bool) -> bool;

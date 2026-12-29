@@ -492,6 +492,8 @@ pub struct Settings {
     /// size, also when a later version has another idea of that.
     pub browse_list_size: Option<f32>,
     pub browse_grid_size: Option<f32>,
+    /// Whether Browse has its column with favorites, pins, drives and folders beside the list (the owner, 2026-12-29).
+    pub browse_sidebar: bool,
     /// **Export mode's preferences** (task #89, rung 2): format, JPEG quality, PNG
     /// compression, size. Preferences only (privacy #2) — never what was exported or where;
     /// *Strip metadata* is deliberately absent (it starts checked at every entry).
@@ -585,6 +587,7 @@ impl Default for Settings {
             pinned_folders: Vec::new(),
             browse_list_size: None,
             browse_grid_size: None,
+            browse_sidebar: true,
             export: crate::export_panel::ExportPrefs::default(),
             load_notice: false,
         }

@@ -123,6 +123,15 @@ impl AppCore {
         Some((a.deck.container()?, a.deck.name(a.item)))
     }
 
+    /// The archive that's open, for the line under the title: "Holiday.zip · 6 of 36" (the owner, 2026-12-29). A long name is shortened
+    /// in the middle, so that the count stays whole. A PDF's pages have its name in the title already.
+    pub fn archive_title(&self) -> Option<String> {
+        let archive = self.disk_container()?;
+        let pages = self.source.page(0).is_some() && self.archive_pdf_entry().is_none();
+        let name = crate::engine::file_name_of(&archive.to_string_lossy());
+        (!pages).then(|| crate::browse_picks::short_to(&name, 40))
+    }
+
     /// The deck's container as a file on disk: the archive for the pages of a PDF from one,
     /// whose own place exists only inside it. What Open and Export start beside.
     pub fn disk_container(&self) -> Option<&Path> {

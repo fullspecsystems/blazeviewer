@@ -891,6 +891,24 @@ fn a_deleted_archive_has_no_row_in_the_tree() {
     }
 }
 
+/// "Holiday.zip · 6 of 36", as a photo in a folder has the folder's name there.
+#[test]
+fn the_title_names_the_archive() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/all.zip"]);
+    let mut core = viewing(&root, "trip", 0);
+    assert_eq!(core.archive_title(), None);
+    in_an_archive(&mut core, &root.join("trip/all.zip"));
+    assert_eq!(core.archive_title().as_deref(), Some("all.zip"));
+    let long = format!("{}.zip", "Holiday in the mountains ".repeat(4));
+    in_an_archive(&mut core, &root.join("trip").join(&long));
+    let title = core.archive_title().unwrap();
+    assert_eq!(title.chars().count(), 40);
+    assert!(
+        title.starts_with("Holiday in the") && title.ends_with(".zip"),
+        "{title}"
+    );
+}
+
 /// The same however somebody gets into the archive, also in a folder that the tree doesn't list by itself.
 #[test]
 fn the_open_archive_is_an_archive_in_the_tree() {

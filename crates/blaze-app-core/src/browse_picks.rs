@@ -96,14 +96,18 @@ pub(crate) fn carry(
 
 /// A name for a button that shouldn't get too wide.
 pub(crate) fn short(name: &str) -> String {
-    const MOST: usize = 24;
+    short_to(name, 24)
+}
+
+/// At most so many letters, with the middle left out: what it begins with and its ending say the most.
+pub(crate) fn short_to(name: &str, most: usize) -> String {
     let letters: Vec<char> = name.chars().collect();
-    if letters.len() <= MOST {
+    if letters.len() <= most {
         return name.to_string();
     }
     let (start, end) = (
-        &letters[..MOST / 2],
-        &letters[letters.len() - MOST / 2 + 1..],
+        &letters[..most / 2],
+        &letters[letters.len() - most / 2 + 1..],
     );
     format!(
         "{}…{}",

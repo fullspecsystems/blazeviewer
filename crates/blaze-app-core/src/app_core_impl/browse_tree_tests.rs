@@ -164,3 +164,27 @@ fn a_folder_made_later_has_a_row_once_somebody_is_in_it() {
         drawn(&core)
     );
 }
+
+/// Without the sidebar nobody sees the folders, so no drive is asked for them. They're there as soon as it's shown again.
+#[test]
+fn a_hidden_sidebar_reads_nothing() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    core.persist_prefs = false;
+    core.browse.tree = None;
+    core.browse_set_sidebar(false);
+    core.browse_to(root.join("home/other"));
+    wait(&mut core);
+    core.browse_to(root.join("elsewhere"));
+    wait(&mut core);
+    assert_eq!(rows(&core), ["q.jpg"], "the list is the same");
+    let asked = core.browse.tree.as_ref().and_then(|t| t.io.asked);
+    assert_eq!(asked, None);
+    core.browse_set_sidebar(true);
+    wait(&mut core);
+    assert!(
+        drawn(&core).contains(&"  elsewhere*".to_string()),
+        "{:?}",
+        drawn(&core)
+    );
+}
