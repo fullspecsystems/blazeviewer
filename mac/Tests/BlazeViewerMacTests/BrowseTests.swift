@@ -1775,6 +1775,20 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(marks().selected, [16])
     }
 
+    /// Esc in the filter's field with something typed: the filter is cleared and the list has the keys. (With nothing
+    /// typed it quits, which the core's own tests have.)
+    func testEscapeInTheFilterClearsIt() throws {
+        open("Iceland")
+        browse.setFilter("gla")
+        wait("found") { names() == ["Glacier walk.jpg"] }
+        core.browse_take_keys(false)
+        browse.refresh()
+        browse.escape()
+        wait("everything again") { names().count > 3 }
+        XCTAssertEqual(browse.state.filter, "")
+        XCTAssertTrue(browse.state.hasKeys)
+    }
+
     // MARK: View > Hide Sidebar
 
     /// The core remembers whether the sidebar is there. The menu item says which way it goes, and is only there to

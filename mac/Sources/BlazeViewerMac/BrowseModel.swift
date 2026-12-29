@@ -428,6 +428,10 @@ final class BrowseModel {
         return Follow(version: f.version, here: row(f.here), focus: row(f.focus))
     }
 
+    /// Esc in the filter's field. With something typed, the filter is cleared and the list has the keys. With nothing,
+    /// Blaze quits, as it does on Esc by the photo and in the list.
+    func escape() { self.do { core.browse_escape() } }
+
     /// With every frame while Browse is on screen, from the app's pump. While a key is held the photo changes and no
     /// refresh comes until the key is let go, so nothing else says where it is. The list or the grid hears of it only
     /// when a number is another.

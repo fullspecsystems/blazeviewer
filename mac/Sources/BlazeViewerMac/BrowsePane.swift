@@ -382,14 +382,15 @@ private struct BrowseFilterField: NSViewRepresentable {
                 leave(control)
                 browse.openFound()
             case #selector(NSResponder.cancelOperation(_:)):
-                if control.stringValue.isEmpty {
-                    leave(control)
-                    browse.takeKeys()
-                } else {
+                // One press without a filter quits, as Esc does by the photo and in the list (the owner, 2026-12-29: three
+                // presses were two too many). With something typed it clears that first and the list has the keys. The
+                // core does either, by what the filter is.
+                leave(control)
+                if !control.stringValue.isEmpty {
                     control.stringValue = ""
                     fresh = true
-                    browse.setFilter("")
                 }
+                browse.escape()
             default: return false
             }
             return true
