@@ -30,6 +30,8 @@ struct EmptyStateView: View {
     /// 2026-12-29). While it's open it needs no button.
     static func buttons(browse: Bool, isOpen: Bool) -> [Open] {
         guard browse else { return [.file, .folder, .library] }
+        // The owner is on the fence about Open Folder. To have it back beside Browse Files:
+        // return isOpen ? [.file, .folder, .library] : [.file, .folder, .browse, .library]
         return isOpen ? [.file, .library] : [.file, .browse, .library]
     }
 
