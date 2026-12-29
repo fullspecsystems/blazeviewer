@@ -88,6 +88,12 @@ pub struct Store {
 pub const KEPT: usize = 32;
 
 impl Store {
+    /// Whether anything has been heard of this item, in any language or with any model.
+    pub fn has(&self, item: usize, deck_gen: u64) -> bool {
+        let of_it = |key: &Key| key.item == item && key.deck_gen == deck_gen;
+        self.transcripts.keys().any(of_it)
+    }
+
     pub fn get(&self, key: &Key) -> Option<&Transcript> {
         self.transcripts.get(key).map(|(t, _)| t)
     }

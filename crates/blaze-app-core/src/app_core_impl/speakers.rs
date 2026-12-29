@@ -258,7 +258,8 @@ impl AppCore {
 
     fn look_after_speakers(&mut self) -> Option<Instant> {
         let now = self.now;
-        let open = self.transcript_open();
+        // Their models are a download, which a layout alone doesn't begin.
+        let open = self.transcript_asked_for();
         let models = self.speaker_models().filter(|_| open);
         if let Some(models) = models {
             // Those of another version, or that didn't come the last time.

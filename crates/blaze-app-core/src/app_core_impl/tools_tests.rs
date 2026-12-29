@@ -5,6 +5,7 @@
 //! the core does for the tools that are on screen.
 
 use super::audio_play::tests::effects;
+use super::details_read_tests::a_photo_on_disk;
 use super::test_support::{test_core, text_result};
 use super::transcript_tab::tests::{film_folder, read, FILM, SAID};
 use super::transcription::tests::{playing, until, FakeHost};
@@ -59,27 +60,34 @@ fn copied(core: &mut AppCore) -> Option<String> {
 
 // MARK: - The one panel, as it is
 
-/// The baseline at main `abe3bf09`, before the tools answered for themselves: the tab that's open is made anew
-/// on every tick, only to be compared with the last one. Ten ticks, ten times, whether a photo stays on or a
-/// recording plays, and nothing else is made.
+/// What a tool on screen costs in ten ticks while nothing changes: how often its content is made.
+///
+/// At main `abe3bf09` the open tab was made anew on every tick, only to be compared with the last one: ten
+/// times each, whether a photo stayed on or a recording played. Now Text and Describe say for themselves that
+/// nothing changed, and aren't made. Details read some thirty things that move, and the Transcript is a few
+/// numbers, so those two are made and compared as before. Their version stands still all the same, so nobody
+/// who goes by it asks again.
 #[test]
-fn the_open_tab_is_made_on_every_tick_and_no_other() {
+fn what_a_tool_on_screen_costs_while_nothing_changes() {
     let tabs = [
         (InspectorTab::Details, [10, 0, 0, 0]),
-        (InspectorTab::Text, [0, 10, 0, 0]),
-        (InspectorTab::Describe, [0, 0, 10, 0]),
+        (InspectorTab::Text, [0; 4]),
+        (InspectorTab::Describe, [0; 4]),
     ];
     for (tab, expected) in tabs {
         let mut core = parked();
         core.panels.open_inspector(tab);
         ticks(&mut core, 1);
-        let before = counts(&core);
+        let (before, version) = (counts(&core), core.tool_version(tab.into()));
+        effects(&mut core);
         ticks(&mut core, 10);
         assert_eq!(
             made(&core, before),
             expected,
             "{tab:?}, a photo that stays on"
         );
+        assert_eq!(core.tool_version(tab.into()), version, "{tab:?}");
+        assert!(!told(&mut core), "{tab:?}: nothing to tell the shell");
     }
     let host = FakeHost::new(Behaviour::Answers);
     let tabs = [
@@ -171,7 +179,6 @@ fn without_a_word_from_the_shell_its_the_one_tab() {
 /// Somebody reads the transcript while the chapters and tracks are beside it. Both are served, and each has its
 /// own Copy.
 #[test]
-#[ignore = "two tools at once: #351 slice 2"]
 fn details_and_the_transcript_are_served_side_by_side() {
     let host = FakeHost::new(Behaviour::Answers);
     let (mut core, _on, _) = playing(&host, 12.0);
@@ -202,7 +209,6 @@ fn details_and_the_transcript_are_served_side_by_side() {
 /// What hasn't changed isn't made again. Today a long text is copied out of the cache sixty times a second,
 /// to be compared with itself.
 #[test]
-#[ignore = "an unchanged tool builds nothing: #351 slice 2"]
 fn a_tool_that_hasnt_changed_isnt_made_again() {
     let mut core = parked();
     core.panels.open_inspector(InspectorTab::Text);
@@ -235,7 +241,6 @@ fn a_tool_that_hasnt_changed_isnt_made_again() {
 
 /// The shell is told when any tool on screen has something new, not only the one the Inspector calls its tab.
 #[test]
-#[ignore = "two tools at once: #351 slice 2"]
 fn a_change_in_any_tool_on_screen_is_told() {
     let mut core = parked();
     core.descriptions.clear();
@@ -254,20 +259,153 @@ fn a_change_in_any_tool_on_screen_is_told() {
 }
 
 /// A window that puts its panels back has asked for nothing. The transcript is there to read, with what there
-/// is of it, and the whole recording is heard only once somebody asks.
+/// is of it, and the recording is heard only once somebody asks.
 #[test]
-#[ignore = "how a tool came on screen: #351 slice 2"]
-fn a_layout_alone_starts_nothing() {
+fn a_layout_alone_hears_nothing() {
     let host = FakeHost::new(Behaviour::Answers);
     let (mut core, _on, _) = playing(&host, 12.0);
     core.native_inspector = true;
     core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
     ticks(&mut core, 3);
     assert!(core.tool_on_screen(Tool::Transcript), "it's there to read");
-    assert!(!core.transcription.whole, "and nobody asked for all of it");
-    assert!(core.describe_scan.is_none() && core.text_scan.is_none());
+    assert!(core.transcript_open() && !core.transcript_asked_for());
+    assert!(!core.transcription.whole, "nobody asked for all of it");
+    assert!(core.transcript_key().is_none(), "nor for the minute ahead");
+    assert_eq!(host.sounds_held(), 0);
     // Somebody asks.
     core.present_tools(&[(Tool::Transcript, Shown::ByCommand)]);
     ticks(&mut core, 1);
-    assert!(core.transcription.whole);
+    assert!(core.transcription.whole && core.transcript_key().is_some());
+    let heard = |c: &AppCore| c.current_transcript().is_some_and(|t| t.version() > 0);
+    assert!(until(&mut core, heard));
+    // What's been heard stays to read when the tool is only laid out again.
+    core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
+    ticks(&mut core, 2);
+    assert!(!core.transcription.whole);
+    assert!(!core.transcript_page().is_empty());
+}
+
+/// Reading a photo's text and describing it are analysis. With Describe by itself switched on, a description
+/// may leave the computer, so a layout alone begins neither. Somebody who chooses the tool does.
+#[test]
+fn a_layout_alone_reads_and_describes_nothing() {
+    let (_folder, _path, mut core) = a_photo_on_disk("Canon");
+    core.settings.describe_auto = true;
+    core.settings.describe_backend = crate::settings::DescribeBackend::LocalEndpoint;
+    core.settings.describe_endpoint = "http://127.0.0.1:9/v1".into(); // nobody listens there
+    core.panels.inspector = None;
+    let (text, describe) = (Tool::Text, Tool::Describe);
+    core.present_tools(&[(text, Shown::ByLayout), (describe, Shown::ByLayout)]);
+    ticks(&mut core, 5);
+    assert!(core.tool_on_screen(text) && core.tool_on_screen(describe));
+    assert!(core.text_scan.is_none() && core.describe_scan.is_none());
+    assert!(core.recognized_text.is_empty() && core.descriptions.is_empty());
+    // The text is asked for, and only the text is read.
+    core.present_tools(&[(text, Shown::ByCommand), (describe, Shown::ByLayout)]);
+    ticks(&mut core, 1);
+    assert!(core.text_scan.is_some() || core.recognized_text.contains_key(&0));
+    assert!(core.describe_scan.is_none() && core.descriptions.is_empty());
+    // The description is asked for.
+    core.present_tools(&[(describe, Shown::ByCommand)]);
+    ticks(&mut core, 1);
+    assert!(core.describe_scan.is_some() || core.descriptions.contains_key(&0));
+}
+
+/// A film's own subtitles can be read as its transcript. The film may be big and far away, so a layout alone
+/// doesn't begin that either, and doesn't keep looking for what nobody reads.
+#[test]
+fn a_layout_alone_reads_no_subtitles_off_the_film() {
+    let files: &[(&str, &[u8])] = &[("f.mp4", FILM), ("f.en.srt", SAID)];
+    let (mut core, _host) = film_folder("tools-layout", false, files);
+    core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
+    // What the film has is found out all the same: that's what says whether there's a transcript at all.
+    read(&mut core, |c| c.transcript_open());
+    for _ in 0..20 {
+        core.now = Instant::now();
+        core.tick();
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    assert!(!core.reads_own_subtitles() && core.transcript_page().is_empty());
+    assert_eq!(core.tick_transcript_tab(), None, "nothing to look for");
+    core.present_tools(&[(Tool::Transcript, Shown::ByCommand)]);
+    read(&mut core, |c| {
+        c.transcript_status() == "From the video's subtitles"
+    });
+    assert!(!core.transcript_page().is_empty());
+    // A read that was going on, or is done, stays when the tool is only laid out again.
+    core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
+    ticks(&mut core, 2);
+    assert!(core.reads_own_subtitles() && !core.transcript_page().is_empty());
+}
+
+/// The shell says what's on screen, and the core still knows a few things better.
+#[test]
+fn a_tool_the_file_hasnt_got_begins_nothing_and_tab_hides_them_all() {
+    let mut core = parked();
+    let on_screen = |core: &AppCore| Tool::ALL.map(|t| core.tool_on_screen(t));
+    core.present_tools(&[
+        (Tool::Text, Shown::ByCommand),
+        (Tool::Transcript, Shown::ByCommand),
+    ]);
+    // A photo has no transcript. The tool is on screen all the same, to say so.
+    assert_eq!(on_screen(&core), [false, true, false, true]);
+    assert!(!core.transcript_open() && !core.transcript_asked_for());
+    ticks(&mut core, 2);
+    assert!(!core.transcription.whole);
+    let nothing = core.tool_snapshot(Tool::Transcript);
+    assert!(matches!(nothing, InspectorSnapshot::Transcript(_)));
+    // Tab hides them all, whoever put them there, and the shell hears that they went.
+    effects(&mut core);
+    core.panels.hidden = true;
+    assert_eq!(on_screen(&core), [false; 4]);
+    ticks(&mut core, 1);
+    assert!(told(&mut core));
+    assert!(
+        Tool::ALL.iter().all(|&t| core.tools.seen(t).is_none()),
+        "nothing is kept of them"
+    );
+    core.panels.hidden = false;
+    ticks(&mut core, 1);
+    assert!(told(&mut core), "and that they're back");
+    // Without the shell's word it's the Inspector's tab again, and that's closed.
+    core.present_one_panel();
+    assert_eq!(on_screen(&core), [false; 4]);
+}
+
+/// Each tool says which item it's about. The next photo is another item, also when its text reads the same, so
+/// its rows are never taken for the last one's. The shell isn't asked to draw the same thing again for that.
+#[test]
+fn the_next_photo_is_another_item_for_a_tool() {
+    let mut core = parked();
+    core.source = super::test_support::five_photos();
+    let same = text_result(&[], &["A sign that says Ferry"]);
+    core.recognized_text.insert(1, same);
+    core.panels.open_inspector(InspectorTab::Text);
+    ticks(&mut core, 2);
+    let (before, version) = (counts(&core), core.tool_version(Tool::Text));
+    assert_eq!(core.tool_about(Tool::Text), core.listed_item());
+    assert_eq!(core.tool_about(Tool::Text).map(|a| a.1), Some(0));
+    // What it showed is kept, and reading that makes nothing.
+    let kept = core.tool_shown(Tool::Text).cloned();
+    assert_eq!(counts(&core), before);
+    assert_eq!(kept, Some(core.tool_snapshot(Tool::Text)));
+    assert!(core.tool_shown(Tool::Describe).is_none(), "off screen");
+    let before = counts(&core);
+    effects(&mut core);
+    core.displayed_item = Some(1);
+    ticks(&mut core, 5);
+    assert_eq!(
+        made(&core, before),
+        [0, 1, 0, 0],
+        "made once for the new photo"
+    );
+    assert_eq!(core.tool_about(Tool::Text).map(|a| a.1), Some(1));
+    assert_eq!(core.tool_version(Tool::Text), version + 1);
+    assert!(!told(&mut core), "the same words: nothing to draw");
+    // Other words on the next one are news.
+    core.recognized_text
+        .insert(2, text_result(&[], &["Pier 4"]));
+    core.displayed_item = Some(2);
+    ticks(&mut core, 1);
+    assert!(told(&mut core));
 }

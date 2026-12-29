@@ -813,7 +813,9 @@ impl AppCore {
     /// While a file is being read: a photo's is only read for as long as somebody wants to know, and a film's that went by
     /// until it's stuck. Whoever looks at the panel sees when it takes unusually long.
     fn wait_for_details(&mut self) {
-        let details = self.slot_content() == Some(SlotContent::Details);
+        // The Transcript needs to know a film's tracks, so it wants to know as much as Details do.
+        let up = |tool| self.tool_up(tool).is_some();
+        let details = up(crate::tools::Tool::Details) || up(crate::tools::Tool::Transcript);
         let copy = self.details_desk.copy.as_ref().map(|c| c.item);
         let here = self.displayed_item.or(self.target_item);
         let now = self.now;

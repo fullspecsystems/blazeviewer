@@ -899,27 +899,39 @@ impl AppCore {
         if !wanted || !self.transcription_available() {
             return None;
         }
-        // Which transcript: the language asked for, else the tag. The job may still hear another.
+        Some((self.transcript_key_of(item)?, heard))
+    }
+
+    /// Which transcript an item has: the language asked for, else the tag. The job may still hear another.
+    fn transcript_key_of(&self, item: usize) -> Option<Key> {
         let language = self
             .transcription
             .language
             .clone()
             .or_else(|| self.audio_tag(item))
             .unwrap_or_default();
-        let key = Key {
+        Some(Key {
             item,
             deck_gen: self.details_gen,
             track: self.other_audio_track(item),
             language,
             model: self.transcription_model()?,
-        };
-        Some((key, heard))
+        })
     }
 
     /// The transcript of the item on screen, as far as it's been heard.
     pub fn current_transcript(&self) -> Option<&Transcript> {
-        let (key, _) = self.transcript_key()?;
-        self.transcription.store.get(&key)
+        if let Some((key, _)) = self.transcript_key() {
+            return self.transcription.store.get(&key);
+        }
+        // A Transcript tool that a layout put on screen asks for nothing (task #351). What's been heard of the
+        // recording in this session is there to read all the same. Only then the engines, as above.
+        let laid_out = self.transcript_open() && !self.transcript_asked_for();
+        let item = self.displayed_item.filter(|_| laid_out)?;
+        if !self.transcription.store.has(item, self.details_gen) {
+            return None;
+        }
+        self.transcription.store.get(&self.transcript_key_of(item)?)
     }
 
     /// Transcribe the whole file, not only the minute ahead (the Transcript tab is open, #293); the
@@ -993,7 +1005,7 @@ impl AppCore {
             return false;
         }
         let t = &self.transcription;
-        let asked = t.showing || t.wanted_for == Some(item) || self.transcript_open();
+        let asked = t.showing || t.wanted_for == Some(item) || self.transcript_asked_for();
         let sparing = |l: &crate::library_fetch::LibraryFetch| !l.may_download();
         let unasked = !self.slides.by_itself && !self.library.as_ref().is_some_and(sparing);
         self.video_may_download() && (asked || unasked)

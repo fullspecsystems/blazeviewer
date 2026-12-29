@@ -322,11 +322,11 @@ impl AppCore {
             audio_active: None,
             poster_audio: None,
             subtitles: crate::subtitle_engine::SubtitleEngine::from_settings(&settings),
-            recognized_text: std::collections::HashMap::new(),
+            recognized_text: Default::default(),
             frame_capture: Default::default(),
             text_scan: None,
             text_gen: 0,
-            descriptions: std::collections::HashMap::new(),
+            descriptions: Default::default(),
             spoken: None,
             describe_scan: None,
             describe_wait: None,
@@ -401,7 +401,6 @@ impl AppCore {
             native_open: false,
             last_open_visible: false,
             native_inspector: false,
-            last_inspector_snap: None,
             tools: Default::default(),
             native_thumbs: false,
             native_tree: false,
@@ -1929,57 +1928,8 @@ impl AppCore {
                 self.emit_panels_changed();
             }
         }
-        if self.native_inspector {
-            // Kick the active tab's scan (no-op when cached / already running): the panel
-            // tracks the displayed photo, and on this native path `show_overlay`'s HUD
-            // branch — which normally kicks these — is suppressed.
-            //
-            // NOT while blazing: OCR and describe are expensive (a per-photo OCR thread, or a
-            // describe network round-trip), and at blaze speed they'd fire on every photo you
-            // pass, starving decode and stuttering the flight. Only kick when settled — the
-            // current photo gets scanned the moment you stop (the HUD path gets this for free
-            // via its blaze-suppressed `show_overlay`; the native path needs the guard explicitly).
-            //
-            // Also hard-cap concurrency: only auto-kick when no scan is already in flight.
-            // Each scan `std::thread::spawn`s an uncancellable job that full-res-decodes +
-            // OCRs/describes (holding a whole image), so without this a fast walk — or a slow
-            // network volume where each job lives for seconds — piles up resident full-res
-            // decodes until OOM. Deferring (vs. superseding) keeps at most one auto job alive;
-            // the explicit Copy Text / D commands still supersede for responsiveness.
-            if self.inspector_panel_visible() && self.current.is_some() && !blazing {
-                match self.panels.inspector.map(|_| self.inspector_tab()) {
-                    // Warm the Details for the *displayed* photo. A photo's facts come with its pixels, so
-                    // there's nothing to do for most of them. What's missing is read on a worker (task 98.6, #312). The
-                    // native path needs this explicitly (the HUD path warms it in `show_overlay`, suppressed here).
-                    // `!blazing` keeps it off the fast-flick hot path.
-                    Some(InspectorTab::Details) => {
-                        if let Some(item) = self.displayed_item {
-                            self.ensure_exif_cached(item);
-                        }
-                    }
-                    Some(InspectorTab::Text) if self.text_scan.is_none() => self.ensure_text_scan(),
-                    // Never auto-describe a playing video/animation frame by frame (#81).
-                    Some(InspectorTab::Describe)
-                        if self.describes_by_itself()
-                            && self.describe_scan.is_none()
-                            && !self.displayed_item.is_some_and(|i| self.frame_is_moving(i)) =>
-                    {
-                        self.ensure_describe_scan(None)
-                    }
-                    _ => {}
-                }
-            }
-            // Re-signal on any visibility / tab / content change — async OCR and describe
-            // results land in the caches by now (the polls ran above), so the snapshot
-            // diff catches them without a per-tick marker.
-            let snap = self
-                .inspector_panel_visible()
-                .then(|| self.inspector_snapshot());
-            if snap != self.last_inspector_snap {
-                self.last_inspector_snap = snap;
-                self.emit_panels_changed();
-            }
-        }
+        // The tools beside the picture (task #351): what those on screen may begin, and news of them.
+        self.tick_tools(blazing);
         // Export mode's live preview (task #89 rung 3): ask for one once the screen settles,
         // land it on the GPU, and redraw when the side on screen changes.
         self.tick_export_preview();
@@ -2367,8 +2317,13 @@ impl AppCore {
         };
         Self::trim_nearest(&mut self.meta_cache, cur, CAP, HIGH);
         self.exif_cache.trim(cur);
-        Self::trim_nearest(&mut self.recognized_text, cur, CAP, HIGH);
-        Self::trim_nearest(&mut self.descriptions, cur, CAP, HIGH);
+        // These two count every reach to change them, so they're only reached for when there's something to do.
+        if self.recognized_text.len() > HIGH {
+            Self::trim_nearest(&mut self.recognized_text, cur, CAP, HIGH);
+        }
+        if self.descriptions.len() > HIGH {
+            Self::trim_nearest(&mut self.descriptions, cur, CAP, HIGH);
+        }
     }
 
     /// Evict entries farthest (by item index) from `cur` until `map` holds at most `cap` — but

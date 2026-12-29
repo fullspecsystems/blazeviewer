@@ -1177,11 +1177,11 @@ impl App {
             // here only because this shell had no presenter to reveal it; `from_settings`
             // takes the whole `Settings` precisely so the style can't be forgotten either.
             subtitles: blaze_app_core::subtitle_engine::SubtitleEngine::from_settings(&settings),
-            recognized_text: HashMap::new(),
+            recognized_text: Default::default(),
             frame_capture: Default::default(),
             text_scan: None,
             text_gen: 0,
-            descriptions: HashMap::new(),
+            descriptions: Default::default(),
             describe_scan: None,
             describe_wait: None,
             spoken: None,
@@ -1269,7 +1269,6 @@ impl App {
             native_open: true,
             last_open_visible: false,
             native_inspector: true,
-            last_inspector_snap: None,
             tools: Default::default(),
             // The egui overlay draws the Thumbnails strip (task #83 phase 7) — Shift+T
             // opens the left pane's second tab; the shell renders + hit-tests the cells.

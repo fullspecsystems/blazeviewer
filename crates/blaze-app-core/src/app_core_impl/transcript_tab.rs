@@ -8,6 +8,7 @@ use super::*;
 use crate::media_details::ProbeState;
 use crate::panels::{TranscriptPanel, TranscriptState};
 use crate::subtitle_engine::TrackText;
+use crate::tools::Tool;
 use crate::transcription::text::Page;
 use crate::video::format_video_duration;
 #[cfg(test)]
@@ -53,9 +54,9 @@ impl std::fmt::Debug for Reading {
 }
 
 impl AppCore {
-    /// The tabs for the file on screen. Text and Describe are about pictures, and Transcript is about sound.
-    pub fn inspector_tabs(&self) -> Vec<InspectorTab> {
-        use InspectorTab::*;
+    /// Which tools the file on screen has something for, in [`Tool::ALL`]'s order. Text and Describe are about
+    /// pictures, and Transcript is about sound.
+    pub(super) fn item_has(&self) -> [bool; 4] {
         let item = self.displayed_item;
         let sound = item.is_some_and(|i| self.item_is_audio(i));
         let silent = sound && item.is_some_and(|i| self.is_module(i)); // nobody speaks in a tracker module
@@ -64,23 +65,23 @@ impl AppCore {
         let shell = self.transcription.host.is_some();
         let own = item.is_some_and(|i| !self.own_texts(i).is_empty());
         let words = shell && !silent && (sound || film) && (self.transcription_available() || own);
-        let mut tabs = vec![Details];
-        if !sound || !words {
-            tabs.extend([Text, Describe]);
-        }
-        if words {
-            tabs.push(Transcript);
-        }
-        tabs
+        let pictures = !sound || !words;
+        [true, pictures, pictures, words]
+    }
+
+    /// The tabs for the file on screen.
+    pub fn inspector_tabs(&self) -> Vec<InspectorTab> {
+        let has = self.item_has();
+        let tools = Tool::ALL.into_iter().filter(|t| has[t.index()]);
+        tools.map(Tool::tab).collect()
     }
 
     /// The one that's shown. The choice stays when a file hasn't got it, for the next one that has.
     pub fn inspector_tab(&self) -> InspectorTab {
         let chosen = self.panels.inspector.unwrap_or(InspectorTab::Details);
-        let tabs = self.inspector_tabs();
-        match chosen {
-            chosen if tabs.contains(&chosen) => chosen,
-            _ => InspectorTab::Details,
+        match self.item_has()[Tool::from(chosen).index()] {
+            true => chosen,
+            false => InspectorTab::Details,
         }
     }
 
@@ -107,13 +108,19 @@ impl AppCore {
 
     /// Whether someone is looking at the transcript.
     pub(super) fn transcript_open(&self) -> bool {
-        self.inspector_panel_visible() && self.inspector_tab() == InspectorTab::Transcript
+        self.tool_shows(Tool::Transcript)
+    }
+
+    /// Somebody asked for the transcript, and it's on screen. One that a layout put there is read as far as
+    /// there's something, and begins nothing.
+    pub(super) fn transcript_asked_for(&self) -> bool {
+        self.tool_asked_for(Tool::Transcript)
     }
 
     /// What the open tab is about, and where it's heard: from the beginning when it isn't playing, and once more
     /// from there after its end. It can be read all the same.
     pub(super) fn read_now(&self) -> Option<(usize, Duration)> {
-        let open = self.transcript_open().then_some(self.displayed_item);
+        let open = self.transcript_asked_for().then_some(self.displayed_item);
         self.heard_now()
             .or_else(|| Some((open.flatten()?, Duration::ZERO)))
     }
@@ -179,9 +186,10 @@ impl AppCore {
         TextFrom::Track(id.unwrap_or(first.id))
     }
 
-    /// Whether the open tab wants the speech recognized.
+    /// Whether the open tab wants the speech recognized: one that somebody opened. Hearing is analysis, and a
+    /// layout alone can't ask for it.
     pub(super) fn wants_speech(&self) -> bool {
-        let item = self.displayed_item.filter(|_| self.transcript_open());
+        let item = self.displayed_item.filter(|_| self.transcript_asked_for());
         item.is_some_and(|i| self.text_from(i) == TextFrom::Speech)
     }
 
@@ -226,8 +234,7 @@ impl AppCore {
     }
 
     fn renew_transcript(&mut self) -> Option<Instant> {
-        let chosen = self.panels.inspector == Some(InspectorTab::Transcript);
-        if chosen && self.inspector_panel_visible() && !self.transcription.passing_by {
+        if self.tool_wanted(Tool::Transcript) && !self.transcription.passing_by {
             // Without an engine, whether there's a tab at all depends on the film's subtitles.
             let film = self.displayed_item.filter(|&i| self.item_is_video(i));
             if let Some(i) = film {
@@ -236,8 +243,9 @@ impl AppCore {
         }
         let item = self.displayed_item.filter(|_| self.transcript_open());
         let from = item.map(|i| self.text_from(i));
-        // An open tab wants the whole file, not only the minute ahead (#293).
-        self.transcribe_whole(from == Some(TextFrom::Speech));
+        // An open tab wants the whole file, not only the minute ahead (#293), when somebody opened it.
+        let asked = self.transcript_asked_for();
+        self.transcribe_whole(asked && from == Some(TextFrom::Speech));
         let (Some(item), Some(from)) = (item, from) else {
             self.reading.own = None;
             if self.reading.of.take().is_some() {
@@ -279,7 +287,10 @@ impl AppCore {
         let shared = self.subtitles.cues_of(item, id).is_some();
         let mut own = self.reading.own.take();
         own = own.filter(|o| !shared && o.is_of(item, gen, track));
-        if !shared && own.is_none() && !self.transcription.passing_by {
+        // A film can be big, and far away. Somebody who asked for its words has them read. A layout alone shows
+        // what's been read already: the subtitles on screen, or a read that was going on.
+        let asked = self.transcript_asked_for();
+        if !shared && own.is_none() && asked && !self.transcription.passing_by {
             let catalog = self.media_tracks(item)?;
             let found = catalog.subtitles.tracks.iter().find(|t| t.id == track)?;
             let film = self.film_in_memory(item);
@@ -316,13 +327,21 @@ impl AppCore {
         let another = self.reading.of.as_ref() != Some(&of);
         let page = (another && (all || !soon || self.reading.page.is_empty()))
             .then(|| Page::of_cues(cues, self.video_chapters()));
+        let coming = own.is_some() || shared;
         self.reading.own = own;
         self.reading.own_until = (!all).then_some(until);
         if let Some(page) = page {
             self.reading.made = Some(now);
             self.show_page(page, of);
         }
-        (!all).then_some(now + LOOK)
+        // Nothing to look for where nothing is being read.
+        (!all && coming).then_some(now + LOOK)
+    }
+
+    /// Whether the film's own subtitles are being read, or have been, for the transcript.
+    #[cfg(test)]
+    pub(super) fn reads_own_subtitles(&self) -> bool {
+        self.reading.own.is_some()
     }
 
     fn show_page(&mut self, page: Page, of: (usize, String, u64, usize, u64)) {

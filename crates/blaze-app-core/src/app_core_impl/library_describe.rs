@@ -176,7 +176,7 @@ impl AppCore {
         let source = Arc::clone(&self.source);
         let photo = |i: usize| source.library_item(i).cloned();
         let frames = &self.frame_capture.described;
-        let done = std::mem::take(&mut self.descriptions)
+        let done = std::mem::take(&mut *self.descriptions)
             .into_iter()
             .filter_map(|(i, text)| Some((photo(i)?, text, frames.get(&i).copied())))
             .collect();

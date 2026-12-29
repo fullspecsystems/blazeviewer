@@ -205,6 +205,48 @@ fn a_hidden_panel_waits_for_nothing() {
     assert!(until(&mut core, |c| text(c).contains("Make: Canon")));
 }
 
+/// With two tools at once (task #351), Details can be on screen away from the Inspector, which is closed. What
+/// a file says about itself is no analysis, so it's read for them however they came there, once, and for as
+/// long as they're on screen.
+#[test]
+fn details_away_from_the_inspector_are_read_for() {
+    use crate::tools::{Shown, Tool};
+    let (mut core, slow) = looking_at_details();
+    core.panels.inspector = None;
+    core.tick();
+    assert!(core.details_probe.is_none(), "nobody asks");
+    core.present_tools(&[(Tool::Details, Shown::ByLayout)]);
+    for _ in 0..5 {
+        core.tick();
+        assert!(
+            core.details_probe.is_some(),
+            "the tool asks, and goes on waiting"
+        );
+    }
+    // The reader has a thread of its own, which may be late on a busy computer.
+    let end = Instant::now() + Duration::from_secs(10);
+    while slow.reads.load(SeqCst) == 0 && Instant::now() < end {
+        core.tick();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..5 {
+        core.tick();
+    }
+    assert_eq!(
+        slow.reads.load(SeqCst),
+        1,
+        "one read, not one for every tick"
+    );
+    // Off screen, nobody waits.
+    core.present_tools(&[]);
+    core.tick();
+    assert!(core.details_probe.is_none() && core.exif_cache.is_empty());
+    // Back, it's read again, and this time it's there.
+    slow.open.store(true, SeqCst);
+    core.present_tools(&[(Tool::Details, Shown::ByLayout)]);
+    assert!(until(&mut core, |c| text(c).contains("Make: Canon")));
+}
+
 #[test]
 fn somebody_who_waits_for_a_copy_hears_about_it() {
     let (mut core, slow) = looking_at_details();
@@ -403,7 +445,7 @@ fn an_archives_size_is_asked_for_on_a_worker_too() {
 // Rafael's recheck of all this at b079ca43.
 
 /// A photo in a folder of its own that was written a while ago, on screen with Details open. This core really decodes.
-fn a_photo_on_disk(make: &str) -> (tempfile::TempDir, std::path::PathBuf, AppCore) {
+pub(super) fn a_photo_on_disk(make: &str) -> (tempfile::TempDir, std::path::PathBuf, AppCore) {
     on_disk("photo.jpg", |path| replace(path, make, 3600))
 }
 

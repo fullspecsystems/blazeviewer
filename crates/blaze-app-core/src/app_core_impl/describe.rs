@@ -345,7 +345,7 @@ impl AppCore {
     pub(super) fn update_speech(&mut self) {
         let target = if self.settings.speak_descriptions
             && self.held_nav().is_none()
-            && self.slot_content() == Some(SlotContent::Describe)
+            && self.tool_up(crate::tools::Tool::Describe).is_some()
         {
             self.displayed_item.and_then(|item| {
                 let said = self.descriptions.get(&item);
@@ -508,7 +508,8 @@ impl AppCore {
         // Someone on the way to another photo still has this one on screen.
         let leaving = self.target_item.is_some_and(|t| t != wait.item);
         let gone = self.displayed_item.is_some_and(|d| d != wait.item);
-        let open = self.panels.inspector == Some(InspectorTab::Describe);
+        // Moving the tool to another place doesn't end the wait. Taking it away does.
+        let open = self.tool_kept(crate::tools::Tool::Describe);
         let same = wait.backend == self.settings.describe_backend;
         // A library's album that's put up again has nothing on screen for a moment.
         let up = self.displayed_item.is_some() && self.library_photo_is_up();
@@ -1019,6 +1020,27 @@ mod tests {
         }
     }
 
+    /// With two tools at once (task #351), moving Describe to another place doesn't call the wait off. Taking
+    /// it away does, as closing the panel did.
+    #[test]
+    fn a_wait_goes_on_when_the_tool_only_moves() {
+        use crate::tools::{Shown, Tool};
+        let (mut core, _host) = asked_too_early(DescribeBackend::AppleOnDevice);
+        // The shell says what's on screen: Describe beside Details, and the Inspector's own tab is Details now.
+        let (details, describe) = (Tool::Details, Tool::Describe);
+        core.present_tools(&[(details, Shown::ByCommand), (describe, Shown::ByCommand)]);
+        core.panels.inspector = Some(InspectorTab::Details);
+        core.tick_model_wait();
+        assert!(core.describe_wait.is_some(), "it's still on screen");
+        // A layout puts it somewhere else.
+        core.present_tools(&[(describe, Shown::ByLayout)]);
+        core.tick_model_wait();
+        assert!(core.describe_wait.is_some(), "moved, not taken away");
+        core.present_tools(&[(details, Shown::ByCommand)]);
+        core.tick_model_wait();
+        assert!(core.describe_wait.is_none(), "gone from the screen");
+    }
+
     #[test]
     fn the_model_is_asked_after_now_and_then() {
         use std::sync::atomic::Ordering;
@@ -1478,6 +1500,29 @@ mod tests {
         assert_eq!(speech(&mut core), vec![Some("A red bicycle.".to_string())]);
         core.update_speech();
         assert!(speech(&mut core).is_empty(), "level-triggered: no repeat");
+    }
+
+    /// With two tools at once (task #351), the description is spoken while its tool is on screen, whichever tab
+    /// the Inspector calls its own, and not once the tool is gone.
+    #[test]
+    fn the_description_is_spoken_for_its_tool_wherever_that_is() {
+        use crate::tools::{Shown, Tool};
+        let mut core = speaking_core();
+        core.native_inspector = true;
+        core.panels.inspector = Some(InspectorTab::Details);
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.update_speech();
+        assert!(speech(&mut core).is_empty(), "the one panel shows Details");
+        core.present_tools(&[
+            (Tool::Details, Shown::ByCommand),
+            (Tool::Describe, Shown::ByLayout),
+        ]);
+        core.update_speech();
+        assert_eq!(speech(&mut core), vec![Some("A red bicycle.".to_string())]);
+        core.present_tools(&[(Tool::Details, Shown::ByCommand)]);
+        core.update_speech();
+        assert_eq!(speech(&mut core), vec![None], "it stops with its tool");
     }
 
     #[test]

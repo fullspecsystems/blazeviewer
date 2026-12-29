@@ -635,7 +635,7 @@ pub struct AppCore {
     /// Per-item "text in image" results (`T` / Copy Text from Image, task #45):
     /// on-device OCR lines + QR payloads, cached so a revisit is instant. RAM-only
     /// (privacy #2) — dropped on rebuild and exit, never written anywhere.
-    pub recognized_text: HashMap<usize, crate::image_text::ImageText>,
+    pub recognized_text: crate::tools::Versioned<HashMap<usize, crate::image_text::ImageText>>,
     /// Frame capture (task #81): Copy Image of a video/animation frame in flight, and which
     /// frame each cached description came from.
     pub frame_capture: crate::frame_capture::FrameCaptureState,
@@ -648,7 +648,7 @@ pub struct AppCore {
     /// Per-item AI description (task #44, `D` / Ask): the vision model's text, or a
     /// user-facing error message. Cached so a revisit is instant; RAM-only (privacy #2),
     /// dropped on rebuild and exit, never written anywhere.
-    pub descriptions: HashMap<usize, Result<String, String>>,
+    pub descriptions: crate::tools::Versioned<HashMap<usize, Result<String, String>>>,
     /// The in-flight off-thread describe job, or `None`. Polled by the tick
     /// (`poll_describe_scan`); superseded by replacing it (the old receiver drops).
     pub describe_scan: Option<crate::describe::DescribeScan>,
@@ -951,12 +951,9 @@ pub struct AppCore {
     /// and describe results re-signal the host to re-pull. Default `false` (winit keeps
     /// the CPU panel). The macOS host sets it at construction.
     pub native_inspector: bool,
-    /// The last Inspector snapshot the tick emitted a marker for — visibility + tab +
-    /// content — so the marker fires on a real change (open/close, tab switch, or an
-    /// async result landing), never per tick. `None` = the Inspector was hidden.
-    pub last_inspector_snap: Option<crate::panels::InspectorSnapshot>,
-    /// The tools beside the picture, each answering for itself (task #351): which are on screen, and how often
-    /// each was made.
+    /// The tools beside the picture, each answering for itself (task #351): which are on screen, what each last
+    /// showed and about which item, so that the shell hears of a real change (a tool that comes or goes, or an
+    /// async result landing) and never per tick.
     pub tools: crate::tools::Tools,
     /// The host presents the **Thumbnails strip** (task #83) natively: gates the
     /// `Shift+T` toggle so a shell without a strip presenter (the winit shell,

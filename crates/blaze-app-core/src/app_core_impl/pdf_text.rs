@@ -113,7 +113,9 @@ impl AppCore {
             self.pdf_text.since = key.map(|_| now);
             self.refresh_cursor();
         }
-        let text_tab = self.slot_content() == Some(SlotContent::Text);
+        // Somebody chose the Text tool. One that a layout put there reads no page by itself.
+        let text_tab =
+            self.tool_up(crate::tools::Tool::Text) == Some(crate::tools::Shown::ByCommand);
         let opened_tab = text_tab && !self.pdf_text.text_tab;
         self.pdf_text.text_tab = text_tab;
         let Some(key) = key else { return };
@@ -734,6 +736,23 @@ mod tests {
         assert!(c.pdf_text.job.is_none(), "not while pages are turning");
         c.tick_pdf_text(t0 + crate::pdf_text::SETTLE + Duration::from_millis(1));
         assert!(c.pdf_text.job.is_some() || c.pdf_text.draining.is_some());
+    }
+
+    /// With two tools at once (task #351), a Text tool that a layout put on screen reads no page by itself, at
+    /// once or after the settle. One that somebody chose reads as the tab does.
+    #[test]
+    fn a_text_tool_that_a_layout_put_there_reads_no_page() {
+        use crate::tools::{Shown, Tool};
+        let mut c = showing("text/two-columns.pdf");
+        c.native_inspector = true;
+        c.present_tools(&[(Tool::Text, Shown::ByLayout)]);
+        let t0 = Instant::now();
+        c.tick_pdf_text(t0);
+        c.tick_pdf_text(t0 + crate::pdf_text::SETTLE + Duration::from_millis(1));
+        assert!(c.pdf_text.job.is_none() && c.pdf_text.layer.is_none());
+        c.present_tools(&[(Tool::Text, Shown::ByCommand)]);
+        c.tick_pdf_text(t0 + crate::pdf_text::SETTLE + Duration::from_millis(2));
+        assert!(c.pdf_text.job.is_some(), "somebody asked");
     }
 
     /// A read the page turned away from is told to stop and waited for: never two at once.

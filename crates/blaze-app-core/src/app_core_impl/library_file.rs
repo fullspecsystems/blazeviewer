@@ -259,13 +259,11 @@ impl AppCore {
     /// Details is open and couldn't read the photo's file yet. One that came ahead of time is let go
     /// of as soon as there's a picture of it.
     pub(super) fn details_lack_the_file(&self, item: usize) -> bool {
-        !self.panels.hidden
-            && self.panels.inspector == Some(InspectorTab::Details)
-            && !self.exif_cache.contains_key(&item)
+        self.tool_chosen(crate::tools::Tool::Details) && !self.exif_cache.contains_key(&item)
     }
 
     pub(super) fn text_tab_open(&self) -> bool {
-        !self.panels.hidden && self.panels.inspector == Some(InspectorTab::Text)
+        self.tool_chosen(crate::tools::Tool::Text)
     }
 
     /// What a library's photo is called as a file, as far as someone has looked.
