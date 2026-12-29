@@ -1032,6 +1032,13 @@ final class CoreModel {
         }
     }
 
+    private func cameToFront() {
+        core.came_to_front()
+        kick()
+        drainEffects()
+        browse.refresh()
+    }
+
     private func forwardFocusLost(_ why: String) {
         restoreIdleCursor()
         log("focusLost ← \(why)")

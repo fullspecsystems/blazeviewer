@@ -448,10 +448,8 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(browse.newFolder())
         let named = { self.browse.state.focus.map { self.browse.row($0).name } }
         wait("the new folder is selected") { named() == "untitled folder" && !self.browse.state.pending }
-        XCTAssertEqual(browse.nameNow().map { self.browse.row($0.row).name }, "untitled folder", "its name is to be typed")
-        XCTAssertNil(browse.nameNow(), "once")
-        browse.namePicked()
-        XCTAssertEqual(browse.nameNow()?.row, browse.state.focus)
+        XCTAssertTrue(browse.waitsForAName, "its name is to be typed, once somebody shows the row")
+        XCTAssertNil(browse.nameNow(), "the core says it once")
         XCTAssertEqual(browse.follow.focus, browse.state.focus)
         XCTAssertEqual(browse.follow.version, browse.state.version)
         let at = { BrowseAt(row: self.browse.state.focus ?? 0, version: self.browse.state.version) }
@@ -1809,9 +1807,9 @@ final class BrowseTests: XCTestCase {
         browse.makeFolder()
         wait("the new folder is selected") { browse.state.focus.map { browse.row($0).name } == "untitled folder" }
         show()
-        // As the core says it after New Folder: this row's name is to be typed now.
-        browse.beginName(BrowseAt(row: try XCTUnwrap(browse.state.focus), version: browse.state.version))
-        XCTAssertTrue(rename.isOpen)
+        // The core asks for its name, and the field opens as soon as the row is drawn.
+        wait("the field") { rename.isOpen }
+        XCTAssertFalse(browse.waitsForAName)
         XCTAssertEqual(rename.field.stringValue, "untitled folder")
         XCTAssertEqual(rename.field.currentEditor()?.selectedRange, NSRange(location: 0, length: 15))
         type("Day 3", into: rename)
@@ -1821,6 +1819,15 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "Iceland/Day 3").path, isDirectory: &folder))
         XCTAssertTrue(folder.boolValue)
         XCTAssertFalse(isThere("Iceland/untitled folder"))
+
+        // F2 on a row that's drawn: nothing else changes, and the field opens all the same.
+        settle()
+        show()
+        XCTAssertFalse(rename.isOpen)
+        browse.namePicked()
+        wait("the field again") { rename.isOpen }
+        XCTAssertEqual(rename.field.stringValue, "Day 3")
+        rename.leave()
     }
 
     /// In the grid the field is under the picture where the name is, as wide as the tile, with its letters in the middle.

@@ -185,6 +185,8 @@ final class BrowseModel {
         if types != self.types { self.types = types }
         let pins = (0..<Int(core.browse_pin_count())).map { core.browse_pin_at(UInt($0)).toString() }
         if pins != self.pins { self.pins = pins }
+        if let at = nameNow() { naming = path(at) }
+        if waitsForAName { beginWanted() }
     }
 
     // MARK: - Rows
@@ -434,10 +436,23 @@ final class BrowseModel {
     /// Open the field for a new name on this row: the one way in, from the right-click menu and from the core, which says
     /// so after a key for it and when a new folder's row has come. Whoever shows the rows has the field.
     func beginName(_ at: BrowseAt) {
-        if has(at) { namer?(at) }
+        if has(at) { _ = namer?(at) }
     }
-    /// The list or the grid, whichever is showing the rows.
-    @ObservationIgnored var namer: ((BrowseAt) -> Void)?
+    /// The list or the grid, whichever is showing the rows. Whether it shows the ones that this row is from.
+    @ObservationIgnored var namer: ((BrowseAt) -> Bool)?
+    /// What the core has said is to be named, until its row is drawn.
+    @ObservationIgnored private var naming: String?
+    var waitsForAName: Bool { naming != nil }
+
+    /// Open the field that the core has asked for, if its row is drawn by now. It's the selected one, or somebody has gone on.
+    func beginWanted() {
+        guard let path = naming, let row = state.focus else { return naming = nil }
+        let at = BrowseAt(row: row, version: state.version)
+        guard has(at) else { return } // newer rows are on their way
+        naming = nil
+        guard self.path(at) == path, namer?(at) != true else { return }
+        naming = path
+    }
 
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }

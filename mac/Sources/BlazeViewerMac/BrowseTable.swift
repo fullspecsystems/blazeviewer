@@ -549,7 +549,12 @@ struct BrowseList: NSViewRepresentable {
         private(set) lazy var renaming = BrowseRename(model, in: table) { [unowned self] row in renamePlace(row) }
 
         /// Open the field for a new name on this row. `BrowseModel.beginName` is how somebody asks for it.
-        func rename(_ at: BrowseAt) { renaming.begin(at) }
+        /// `false`: these aren't the rows that are drawn, so not yet.
+        @discardableResult func rename(_ at: BrowseAt) -> Bool {
+            guard shown?.version == at.version else { return false }
+            renaming.begin(at)
+            return true
+        }
 
         /// Over the name, as wide as what's left of its column.
         private func renamePlace(_ row: Int) -> BrowseRename.Place? {
@@ -625,8 +630,12 @@ struct BrowseList: NSViewRepresentable {
         func show(_ now: BrowseState, width: CGFloat) {
             // The grid has been chosen and this is on its way out: its rows aren't laid out as high as the grid's pictures.
             guard !now.grid else { return renaming.close() }
-            model.namer = { [weak self] at in self?.rename(at) }
-            defer { renaming.follow() }
+            model.namer = { [weak self] at in self?.rename(at) ?? false }
+            defer {
+                renaming.follow()
+                // A new folder's row has just been drawn, and its name is to be typed. Not in the middle of SwiftUI's update.
+                if model.waitsForAName { DispatchQueue.main.async { [weak model] in model?.beginWanted() } }
+            }
             let was = shown
             shown = now
             table.strong = now.hasKeys
