@@ -66,7 +66,8 @@ final class BrowseTile: NSView, NSDraggingSource {
     private let pill = NSView()
     private let image = NSImageView()
     private let text = BrowseName.makeField()
-    private let dot = NSView()
+    /// Around the picture of the photo that's in the viewer.
+    private let ring = BrowseOutline(width: 2)
     private let check = NSImageView()
     /// The row this shows, of the rows it was drawn from.
     private var at = BrowseAt(row: 0, version: 0)
@@ -85,19 +86,10 @@ final class BrowseTile: NSView, NSDraggingSource {
         pill.layer?.cornerRadius = 4
         image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true
-        dot.wantsLayer = true
-        // On a photo that's orange itself, only the ring shows.
-        dot.layer?.cornerRadius = 6
-        dot.layer?.borderWidth = 1.5
-        dot.layer?.borderColor = .white
-        dot.layer?.shadowOpacity = 0.5
-        dot.layer?.shadowRadius = 1.5
-        dot.layer?.shadowOffset = .zero
-        dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
             .withSymbolConfiguration(
                 .init(pointSize: 16, weight: .regular).applying(.init(paletteColors: [.white, .controlAccentColor])))
-        for v in [back, pill, image, text, dot, check] { addSubview(v) }
+        for v in [back, pill, image, text, ring, check] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
@@ -122,11 +114,14 @@ final class BrowseTile: NSView, NSDraggingSource {
         text.frame = NSRect(x: 4, y: top, width: bounds.width - 8, height: name.size.height)
         pill.frame = NSRect(
             x: (bounds.midX - name.size.width / 2 - 2).rounded(), y: top - 1, width: name.size.width + 4, height: name.size.height + 2)
-        dot.frame = NSRect(x: image.frame.minX + 5, y: image.frame.minY + 5, width: 12, height: 12)
+        // A hair away from the picture, in the room the tile keeps around it. So it covers nothing of the photo.
+        ring.frame = image.frame.insetBy(dx: -3, dy: -3)
+        ring.radius = 8
         check.frame = NSRect(x: image.frame.maxX - 22, y: image.frame.minY + 2, width: 20, height: 20)
     }
 
-    func show(_ at: BrowseAt, _ r: BrowseRow, _ picture: NSImage?, focused: Bool, strong: Bool) {
+    /// `outlined`: this is the photo in the viewer, and it isn't the selection that says so.
+    func show(_ at: BrowseAt, _ r: BrowseRow, _ picture: NSImage?, focused: Bool, strong: Bool, outlined: Bool = false) {
         (self.at, folder) = (at, r.isFolder)
         image.image = picture ?? BrowseIcon.of(r)
         whole = r.name
@@ -136,7 +131,7 @@ final class BrowseTile: NSView, NSDraggingSource {
         image.layer?.borderWidth = picture == nil ? 0 : 0.5
         text.textColor = focused && strong ? .alternateSelectedControlTextColor : .labelColor
         toolTip = r.folder.isEmpty ? r.name : "\(r.folder)/\(r.name)"
-        dot.isHidden = !r.here
+        ring.isHidden = !outlined
         check.isHidden = !r.checked
         (self.focused, self.strong) = (focused, strong)
         paint()
@@ -358,7 +353,7 @@ struct BrowseGrid: NSViewRepresentable {
                 let r = model.row(row)
                 tile.show(
                     BrowseAt(row: row, version: now.version), r, r.isFolder ? nil : model.picture(row),
-                    focused: now.focus == row, strong: now.hasKeys)
+                    focused: now.focus == row, strong: now.hasKeys, outlined: r.here && now.outlines(row))
             }
             cell.needsLayout = true
         }

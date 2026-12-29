@@ -890,6 +890,200 @@ final class BrowseTests: XCTestCase {
         wait("the photo the press began on") { inViewer() == ["Northern lights.jpg"] }
     }
 
+    /// Whether a row or a tile has the outline of the photo that's in the viewer.
+    private func outlined(_ view: NSView?) -> Bool {
+        view?.subviews.contains { $0.identifier?.rawValue == "BrowseInViewer" && !$0.isHidden } ?? false
+    }
+
+    /// The check of a row or a tile, wherever it is among its views.
+    private func check(in view: NSView) -> NSImageView? {
+        if let image = view as? NSImageView, image.image?.accessibilityDescription == "Selected",
+            !image.isHiddenOrHasHiddenAncestor
+        {
+            return image
+        }
+        for inner in view.subviews {
+            if let found = check(in: inner) { return found }
+        }
+        return nil
+    }
+
+    /// The photo in the viewer has an outline over its row, and a check lies on the small picture. Neither takes room: the
+    /// name stays where it is and as long as it was. The outline is left out while that photo is the only thing selected.
+    func testThePhotoInTheViewerIsOutlinedInTheList() throws {
+        let long = "A photograph with a very long name of a waterfall in the north of Iceland in the rain.jpg"
+        try picture(2).write(to: root.appending(path: "Iceland/\(long)"))
+        open("Iceland")
+        let list = BrowseList.Coordinator(browse)
+        let scroll = list.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            list.show(browse.state, width: 400)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        show()
+        let row = try XCTUnwrap(names().firstIndex(of: long))
+        func cell() throws -> NSTableCellView {
+            let cell = try XCTUnwrap(table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)
+            cell.layoutSubtreeIfNeeded()
+            return cell
+        }
+        /// Where the name is in its cell.
+        func name() throws -> NSRect {
+            let cell = try cell()
+            let text = try XCTUnwrap(cell.textField)
+            return cell.convert(text.bounds, from: text)
+        }
+        func line(_ row: Int) -> NSView? { table.rowView(atRow: row, makeIfNecessary: true) }
+        let plain = try name()
+        XCTAssertFalse(outlined(line(row)))
+
+        // In the viewer and the only thing selected: the selection says it.
+        browse.click(row)
+        wait("in the viewer") { inViewer() == [long] }
+        show()
+        XCTAssertEqual(try name(), plain, "the name of the photo in the viewer")
+        XCTAssertFalse(outlined(line(row)), "the selection says it")
+
+        // Somebody is at a folder now: the outline says which photo is in the viewer.
+        browse.click(0)
+        wait("at the folder") { browse.state.focus == 0 }
+        show()
+        XCTAssertEqual(inViewer(), [long])
+        XCTAssertTrue(outlined(line(row)))
+        XCTAssertFalse(outlined(line(0)))
+        XCTAssertFalse(outlined(line(row + 1)))
+        XCTAssertEqual(try name(), plain)
+
+        // Back at the photo, with another file checked: the selection alone wouldn't say which of the two is in the viewer.
+        browse.click(row)
+        wait("back at it") { browse.state.focus == row }
+        XCTAssertTrue(core.browse_check(browse.state.version, UInt(row + 1), false))
+        browse.refresh()
+        show()
+        XCTAssertEqual(browse.state.checked, 1)
+        XCTAssertTrue(outlined(line(row)))
+
+        // Its own check lies on the picture, and the name doesn't give way to it.
+        XCTAssertTrue(core.browse_check(browse.state.version, UInt(row), false))
+        browse.refresh()
+        show()
+        let mark = try XCTUnwrap(check(in: try cell()))
+        XCTAssertLessThanOrEqual(try cell().convert(mark.bounds, from: mark).maxX, plain.minX, "the check is before the name")
+        XCTAssertEqual(try name(), plain, "the name of a photo that's checked")
+        XCTAssertEqual(try cell().accessibilityLabel(), "\(long), in the viewer")
+    }
+
+    /// In the grid the outline is around the picture, by the same rule.
+    func testThePhotoInTheViewerIsOutlinedInTheGrid() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            grid.show(browse.state, width: 400)
+            draw(table, scroll)
+        }
+        show()
+        let across = lines(400, browse.state.size, scroll).columns
+        func tile(_ item: Int) throws -> NSView {
+            let line = try XCTUnwrap(table.view(atColumn: 0, row: item / across, makeIfNecessary: true))
+            line.layoutSubtreeIfNeeded()
+            return line.subviews[item % across]
+        }
+        XCTAssertFalse(outlined(try tile(1)))
+        browse.click(1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        show()
+        XCTAssertFalse(outlined(try tile(1)), "the selection says it")
+
+        browse.click(0)
+        wait("at the folder") { browse.state.focus == 0 }
+        show()
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"])
+        XCTAssertTrue(outlined(try tile(1)))
+        XCTAssertFalse(outlined(try tile(0)))
+        XCTAssertFalse(outlined(try tile(2)))
+
+        browse.click(1)
+        wait("back at it") { browse.state.focus == 1 }
+        XCTAssertTrue(core.browse_check(browse.state.version, 2, false))
+        browse.refresh()
+        show()
+        XCTAssertTrue(outlined(try tile(1)), "with something checked, the selection alone doesn't say it")
+        XCTAssertEqual(try tile(1).accessibilityLabel(), "Black beach.jpg, in the viewer")
+        // Around the picture, and inside the tile: it takes no room from its neighbours.
+        let it = try tile(1)
+        it.layoutSubtreeIfNeeded()
+        let ring = try XCTUnwrap(it.subviews.first { $0.identifier?.rawValue == "BrowseInViewer" })
+        XCTAssertTrue(it.bounds.contains(ring.frame), "\(ring.frame) in \(it.bounds)")
+    }
+
+    /// Pictures of the signs on a row and a tile: selected, checked and in the viewer, each way round, at the smallest and
+    /// the largest size, light and dark. For somebody to look at.
+    func testPicturesOfTheMarks() throws {
+        guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else {
+            throw XCTSkip("only on request")
+        }
+        let long = "A photograph with a very long name of a waterfall in the north of Iceland in the rain.jpg"
+        try picture(2).write(to: root.appending(path: "Iceland/\(long)"))
+        open("Iceland")
+        let check = { [unowned self] (row: UInt) in
+            _ = core.browse_check(browse.state.version, row, false)
+            browse.refresh()
+        }
+        let states: [(String, () -> Void)] = [
+            ("1-only-it", { self.browse.click(2) }),
+            ("2-at-it-with-checks", { check(2); check(4) }),
+            ("3-the-same-without-the-keys", { self.core.browse_take_keys(false) }),
+            ("4-at-a-folder-with-checks", { self.browse.click(0) }),
+            ("5-at-a-folder", { check(2); check(4) }),
+        ]
+        let layouts: [(String, Bool, CGFloat)] = [("list16", false, 16), ("list64", false, 64), ("grid48", true, 48), ("grid160", true, 160)]
+        for (state, prepare) in states {
+            prepare()
+            wait(state) { true }
+            for (layout, inGrid, size) in layouts {
+                browse.setGrid(inGrid, columns: 3)
+                browse.setSize(size)
+                for dark in [false, true] {
+                    let (grid, list) = (BrowseGrid.Coordinator(browse), BrowseList.Coordinator(browse))
+                    let scroll = inGrid ? grid.make() : list.make()
+                    let window = NSWindow(
+                        contentRect: NSRect(x: 0, y: 0, width: 420, height: inGrid ? 330 : 250), styleMask: [.borderless],
+                        backing: .buffered, defer: false)
+                    window.isReleasedWhenClosed = false
+                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                    window.backgroundColor = .windowBackgroundColor
+                    window.contentView = scroll
+                    let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+                    for _ in 0..<30 {
+                        work()
+                        browse.refresh()
+                        if inGrid { grid.show(browse.state, width: 420) } else { list.show(browse.state, width: 420) }
+                        draw(table, scroll)
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                    }
+                    let rep = try XCTUnwrap(scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds))
+                    scroll.cacheDisplay(in: scroll.bounds, to: rep)
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    try png.write(
+                        to: URL(fileURLWithPath: to).appending(path: "marks-\(state)-\(layout)-\(dark ? "dark" : "light").png"))
+                }
+            }
+        }
+        browse.setGrid(false)
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")

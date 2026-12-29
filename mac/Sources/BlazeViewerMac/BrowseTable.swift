@@ -17,11 +17,92 @@ final class BrowseNSTable: NSTableView {
     override var needsPanelToBecomeKey: Bool { false }
 }
 
-private final class BrowseRowView: NSTableRowView {
+/// The sign of the photo that's in the viewer: a thin outline in the accent colour, over a row of the list or around a
+/// picture of the grid. It takes no room, so no name gets shorter and nothing moves when the viewer goes on to another photo.
+final class BrowseOutline: NSView {
+    static let id = NSUserInterfaceItemIdentifier("BrowseInViewer")
+
+    /// On the selection's own colour only white shows.
+    var onAccent = false { didSet { if onAccent != oldValue { paint() } } }
+    var radius: CGFloat = 0 { didSet { layer?.cornerRadius = radius } }
+
+    init(width: CGFloat) {
+        super.init(frame: .zero)
+        identifier = Self.id
+        wantsLayer = true
+        layer?.borderWidth = width
+        layer?.cornerCurve = .continuous
+        // Over whatever else the row or the tile has.
+        layer?.zPosition = 1
+        isHidden = true
+        paint()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// A click is for what's below it.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
+    }
+
+    /// A layer keeps the colour it was given, so it's given again when the theme or the accent changes.
+    private func paint() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = (onAccent ? NSColor.alternateSelectedControlTextColor : .controlAccentColor).cgColor
+        }
+    }
+}
+
+extension BrowseState {
+    /// Whether the photo in the viewer, listed at this row, gets its outline. While it's the only thing that's selected, the
+    /// selection says it already (the owner, 2026-12-29).
+    func outlines(_ row: Int) -> Bool { focus != row || checked > 0 }
+}
+
+final class BrowseRowView: NSTableRowView {
+    private let outline = BrowseOutline(width: 1.5)
+    /// A table of this style draws its selection and its stripes ten points in from either side, over the row's whole
+    /// height, with corners of this many points. Measured, since AppKit doesn't say.
+    private static let (inset, corner): (CGFloat, CGFloat) = if #available(macOS 26, *) { (10, 6) } else { (10, 5) }
+
+    /// This row's photo is in the viewer, and it isn't the selection that says so.
+    var inViewer = false { didSet { if inViewer != oldValue { mark() } } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addSubview(outline)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
     /// The table never has the keyboard, so AppKit always says no. What's in the row hears it from AppKit all the same.
     override var isEmphasized: Bool {
         get { super.isEmphasized }
-        set { super.isEmphasized = (superview as? BrowseNSTable)?.strong ?? false }
+        set {
+            super.isEmphasized = (superview as? BrowseNSTable)?.strong ?? false
+            mark()
+        }
+    }
+
+    override var isSelected: Bool { didSet { mark() } }
+
+    private func mark() {
+        outline.isHidden = !inViewer
+        outline.onAccent = isSelected && isEmphasized
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        // On the selection's own colour it lies a little inside it, in white.
+        let inside: CGFloat = outline.onAccent ? 2 : 0
+        outline.frame = bounds.insetBy(dx: Self.inset + inside, dy: inside)
+        outline.radius = Self.corner - inside
     }
 
     override func viewDidMoveToSuperview() {
@@ -209,7 +290,8 @@ final class BrowseHold {
 
 // MARK: - The list
 
-/// The first column: the small picture, the name, a dot at the one on screen, and a check.
+/// The first column: the small picture, with a check on its corner, and the name. Nothing beside the name comes and goes,
+/// so it's always where it was and as long (the owner, 2026-12-29).
 private final class BrowseNameCell: NSTableCellView {
     /// How much room the picture gets in a row, and how high the row is. Three to two, as most photos are. At the smallest
     /// size a row is as high as Finder's.
@@ -219,10 +301,13 @@ private final class BrowseNameCell: NSTableCellView {
     private var room: [NSLayoutConstraint] = []
     private let image = NSImageView()
     private let name = browseLabel()
-    private let dot = NSView()
     private let check = NSImageView()
+    /// The check's size in points. It has to be readable on a picture of 16 points, and not cover one of 64.
+    private var badge: CGFloat = 12
     private let arrow = NSButton()
     private var indent: NSLayoutConstraint?
+    /// How far the check hangs below the picture.
+    private var drop: NSLayoutConstraint?
     private var toggled: (() -> Void)?
 
     override init(frame: NSRect) {
@@ -231,23 +316,23 @@ private final class BrowseNameCell: NSTableCellView {
         image.wantsLayer = true
         image.layer?.cornerRadius = 3
         image.layer?.masksToBounds = true
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
+        // A thin shadow, so that the check stands out on any picture.
+        check.wantsLayer = true
+        check.layer?.shadowOpacity = 0.4
+        check.layer?.shadowRadius = 1
+        check.layer?.shadowOffset = .zero
         arrow.isBordered = false
         arrow.imagePosition = .imageOnly
         arrow.target = self
         arrow.action = #selector(press)
         arrow.refusesFirstResponder = true
-        for v in [image, dot, check, arrow] { v.translatesAutoresizingMaskIntoConstraints = false }
-        // A sign that isn't there takes no room from the name.
-        let line = NSStackView(views: [name, dot, check])
-        line.spacing = 5
-        line.detachesHiddenViews = true
-        line.translatesAutoresizingMaskIntoConstraints = false
-        for v in [arrow, image, line] { addSubview(v) }
+        for v in [image, check, arrow] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for v in [arrow, image, name, check] { addSubview(v) }
         textField = name
         let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
         self.indent = indent
+        let drop = check.bottomAnchor.constraint(equalTo: image.bottomAnchor, constant: 2)
+        self.drop = drop
         room = [image.widthAnchor, image.heightAnchor].map { $0.constraint(equalToConstant: 30) }
         NSLayoutConstraint.activate([
             indent,
@@ -256,11 +341,12 @@ private final class BrowseNameCell: NSTableCellView {
             arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
             image.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 1),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
-            line.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 9),
-            line.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
-            line.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 8),
-            dot.heightAnchor.constraint(equalToConstant: 8),
+            name.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 9),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
+            name.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // On the picture's lower corner, reaching a little into the space before the name. It takes no room.
+            check.trailingAnchor.constraint(equalTo: image.trailingAnchor, constant: 4),
+            drop,
         ] + room)
     }
 
@@ -279,8 +365,10 @@ private final class BrowseNameCell: NSTableCellView {
         indent?.constant = CGFloat(min(row.depth, 8)) * 16 - 3
         name.stringValue = row.name
         toolTip = row.folder.isEmpty ? row.name : "\(row.folder)/\(row.name)"
-        dot.isHidden = !row.here
         check.isHidden = !row.checked
+        badge = size < 24 ? 10 : size < 40 ? 12 : 14
+        // In a low row there's no room below the picture, and the outline of the photo in the viewer runs there.
+        drop?.constant = size < 24 ? 0 : 2
         setAccessibilityLabel(row.here ? "\(row.name), in the viewer" : row.name)
         image.image = picture ?? BrowseIcon.of(row)
         paint()
@@ -292,10 +380,9 @@ private final class BrowseNameCell: NSTableCellView {
     private func paint() {
         let strong = backgroundStyle == .emphasized
         arrow.image = browseSymbol(isOpen ? "chevron.down" : "chevron.right", size: 9, strong ? .white : .secondaryLabelColor)
-        dot.layer?.backgroundColor = (strong ? NSColor.white : NSColor.systemOrange).cgColor
         let colours: [NSColor] = strong ? [.controlAccentColor, .white] : [.white, .controlAccentColor]
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular).applying(.init(paletteColors: colours)))
+            .withSymbolConfiguration(.init(pointSize: badge, weight: .regular).applying(.init(paletteColors: colours)))
     }
 
     override var backgroundStyle: NSView.BackgroundStyle { didSet { paint() } }
@@ -549,11 +636,22 @@ struct BrowseList: NSViewRepresentable {
             let rows = table.rows(in: table.visibleRect)
             guard rows.length > 0 else { return }
             for row in rows.location..<min(rows.location + rows.length, table.numberOfRows) {
+                (table.rowView(atRow: row, makeIfNecessary: false) as? BrowseRowView)?.inViewer = outlined(row)
                 for (i, column) in table.tableColumns.enumerated() {
                     guard let cell = table.view(atColumn: i, row: row, makeIfNecessary: false) else { continue }
                     fill(cell, column, row)
                 }
             }
+        }
+
+        /// Whether this row has the outline of the photo in the viewer.
+        private func outlined(_ row: Int) -> Bool {
+            guard let now = shown, row < now.rows else { return false }
+            return model.row(row).here && now.outlines(row)
+        }
+
+        func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+            (rowView as? BrowseRowView)?.inViewer = outlined(row)
         }
 
         @objc private func scrolled() {
