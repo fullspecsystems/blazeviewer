@@ -65,6 +65,23 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// How many had to be made while it did.
     private(set) var madeLate = 0
 
+    /// Called a moment after items were added, for the model to tell the toolbar the state again (`sync`).
+    var itemsChanged: () -> Void = {}
+    private var itemsChangedIsDue = false
+
+    /// An item comes as it was made: Slideshow says "4s" whatever the interval is, and Play Animation looks ready on a
+    /// still. `sync` only reaches items that are in the toolbar, and the model only syncs when something changes, so
+    /// one dragged in from the Customize sheet stayed that way until then. The item isn't among the toolbar's yet
+    /// when this is called, hence the next turn of the main queue. Once for however many come together.
+    func toolbarWillAddItem(_ notification: Notification) {
+        guard !itemsChangedIsDue else { return }
+        itemsChangedIsDue = true
+        DispatchQueue.main.async { [weak self] in
+            self?.itemsChangedIsDue = false
+            self?.itemsChanged()
+        }
+    }
+
     /// AppKit asks for the items one by one while the toolbar goes on. Making a group measures its buttons, and that lets
     /// SwiftUI catch up on an update of the window it still owes. That update asks for all items too, in the middle of it,
     /// and AppKit aborts: "index < [_currentItems count]". It hit the first start on a new Mac

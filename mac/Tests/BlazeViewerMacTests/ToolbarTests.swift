@@ -34,6 +34,28 @@ final class ToolbarTests: XCTestCase {
         return (controller, try XCTUnwrap(window.toolbar))
     }
 
+    /// An item put into the toolbar comes as it was made: Slideshow says "4s" whatever the interval is, and Play
+    /// Animation looks ready on a still. They stayed so until something else changed. The toolbar now asks to be told
+    /// the state again a moment after an item was added, when the item is among its items.
+    func testAnItemPutIntoTheToolbarIsToldTheStateAtOnce() throws {
+        let (controller, toolbar) = try installed()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        var asked = 0
+        controller.itemsChanged = { [unowned controller] in
+            asked += 1
+            controller.sync(
+                self.state(), treeVisible: false, slideshowInterval: "10s", hasMotion: false, playing: false)
+        }
+        let at = try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == .slideshow })
+        toolbar.removeItem(at: at)
+        toolbar.insertItem(withItemIdentifier: .slideshow, at: at)
+        toolbar.insertItem(withItemIdentifier: .reveal, at: 0)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(asked, 1, "once for however many came together")
+        let slideshow = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier == .slideshow })
+        XCTAssertEqual((slideshow.view as? NSButton)?.title, "  10s")
+    }
+
     /// "Show in Finder", put into the toolbar, stayed clickable with nothing open and answered "Nothing to reveal".
     /// The File menu greyed the same command out.
     func testShowInFinderIsGreyWithNothingToShow() throws {

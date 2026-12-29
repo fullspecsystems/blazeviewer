@@ -1254,6 +1254,7 @@ final class CoreModel {
         toolbarWindow = window
         // A new one for each window: a viewer that's closed while Settings is open may come back as another window.
         let tc = ToolbarController(model: self)
+        tc.itemsChanged = { [weak self] in self?.syncToolbar() }
         toolbarController = tc
         // Defer the `window.toolbar =` assignment off the window-realization callstack.
         // `installToolbarIfNeeded` runs inside `attachCanvas` ← `viewDidMoveToWindow` ←
