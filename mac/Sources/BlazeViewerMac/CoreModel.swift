@@ -3437,6 +3437,8 @@ final class CoreModel {
         }
         core.tick()
         drainEffects()
+        // Browse goes with the photo while a key is held. No refresh comes then, and this costs three numbers.
+        browse.followTick()
         // Reconcile the native video against the core's authority: if we hold a player the
         // core no longer has (a torn-down/replaced session whose StopVideo we somehow
         // missed), tear it down now — so a stale video can never keep playing behind a new

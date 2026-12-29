@@ -185,6 +185,7 @@ struct BrowseSidebar: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model) }
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.make() }
     func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.show(model.state) }
+    static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) { coordinator.leave() }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
@@ -237,6 +238,12 @@ struct BrowseSidebar: NSViewRepresentable {
             return scroll
         }
 
+        /// The sidebar goes away, hidden by View > Hide Sidebar or with Browse. Where it was is kept for when it's back.
+        func leave() {
+            guard let scroll = table.enclosingScrollView, let folder else { return }
+            model.sidebarLeft = (folder, scroll.contentView.bounds.minY)
+        }
+
         func show(_ now: BrowseState) {
             let new = From(
                 tree: now.tree, above: now.above, pins: model.pins,
@@ -251,6 +258,18 @@ struct BrowseSidebar: NSViewRepresentable {
             // The tree's row can come later than the folder itself, because those above it are read first. The tree says
             // when it has it, with another version.
             let inTree = here.last { if case .folder = rows[$0] { true } else { false } }
+            // Back after it was hidden, with the same folder listed: where it was left, and not scrolled to the folder,
+            // which looked broken with Favorites gone off the top.
+            if let left = model.sidebarLeft, let scroll = table.enclosingScrollView {
+                model.sidebarLeft = nil
+                if left.folder == now.folder {
+                    scroll.layoutSubtreeIfNeeded()
+                    let most = max(table.frame.height - scroll.contentView.bounds.height, 0)
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: min(left.y, most)))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    awaited = false
+                }
+            }
             if awaited, let inTree {
                 // Nobody who has clicked a favorite wants the list to run away from under the pointer.
                 if here.count == 1 { table.scrollRowToVisible(inTree) }

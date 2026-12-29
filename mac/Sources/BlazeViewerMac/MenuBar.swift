@@ -437,9 +437,11 @@ final class MenuBar: NSObject {
 
     @objc private func toggleSidebar() { model?.browse.toggleSidebar() }
 
-    /// A folder in the one Browse lists, with the field for its name open on it (task #360). No key yet.
+    /// A folder in the one Browse lists, with the field for its name open on it (task #360). Finder's key for it (the
+    /// owner, 2026-12-29). While Browse has the keys the core does it by itself; this is for when the photo has them.
     private func newFolderItem() -> NSMenuItem {
-        let item = NSMenuItem(title: "New Folder", action: #selector(makeNewFolder), keyEquivalent: "")
+        let item = NSMenuItem(title: "New Folder", action: #selector(makeNewFolder), keyEquivalent: "N")
+        item.keyEquivalentModifierMask = [.command, .shift]
         item.target = self
         item.isHidden = !BrowseModel.isOn
         item.isEnabled = false

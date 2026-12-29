@@ -1634,6 +1634,301 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(browse.selectedRows, [])
     }
 
+    // MARK: Following while a key is held
+
+    /// Forty photos beside the fountain, for a list that has to scroll.
+    private func aLongFolder() throws {
+        for i in 1...40 { try picture(i % 5).write(to: root.appending(path: "Rome/p\(String(format: "%02d", i)).jpg")) }
+    }
+
+    /// The photo moves on by a key by the photo, and nobody refreshes Browse: as while a key is held, when no refresh
+    /// comes until it's let go. Only the pump's call tells the list or the grid.
+    private func step(_ key: String, _ times: Int = 1, _ meanwhile: () -> Void = {}) {
+        for _ in 0..<times {
+            meanwhile()
+            let before = browse.follow
+            core.key_down(key, false, false, false, false, false)
+            core.key_up(key)
+            let end = Date().addingTimeInterval(2)
+            repeat {
+                work()
+                browse.followTick()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.003))
+            } while browse.follow == before && Date() < end
+        }
+    }
+
+    /// While a key is held the list goes along by three numbers: the eye is on the photo's row, that row is the blue one
+    /// and it's in sight, a row at a time. Nothing is refreshed for it. After a far jump the row is in the middle. Numbers
+    /// for other rows than the ones drawn are left alone, and when the key is let go and the refresh comes, nothing moves.
+    func testTheListFollowsThePhotoWhileAKeyIsHeld() throws {
+        try aLongFolder()
+        open("Rome")
+        let (list, table, show) = try aList()
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        list.click(row: 0)
+        wait("in the viewer") { inViewer() == ["Fountain.jpg"] }
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        func eyes() -> [Int] {
+            let rows = table.rows(in: table.visibleRect)
+            return (rows.location..<rows.location + rows.length).filter {
+                eye(in: table.view(atColumn: 0, row: $0, makeIfNecessary: false)) != nil
+            }
+        }
+        func sight() -> NSRect { BrowseHold.sight(scroll) }
+        let stale = browse.state
+        XCTAssertEqual(browse.follow, .init(version: stale.version, here: 0, focus: 0))
+        XCTAssertEqual(eyes(), [0])
+        // The list tells a held key from single steps by the time between them.
+        var time: TimeInterval = 100
+        list.clock = { time }
+
+        // Step by step, slowly: a row at a time.
+        step("Right", 12) { time += 1 }
+        XCTAssertEqual(browse.state, stale, "nothing was refreshed")
+        XCTAssertEqual(browse.follow.here, 12)
+        XCTAssertEqual(eyes(), [12], "the eye goes with the photo")
+        XCTAssertEqual(table.selectedRowIndexes, [12], "and so does the blue row")
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 12)))
+        XCTAssertEqual(table.rect(ofRow: 12).maxY, sight().maxY, accuracy: 1, "a row at a time: it's the last one in sight")
+
+        // Under a held key the list turns pages: the row that left the sight is the first of the next page, and it runs
+        // through that page with nothing scrolling.
+        step("Right", 1) { time += 0.02 }
+        XCTAssertEqual(table.rect(ofRow: 13).minY, sight().minY, accuracy: 1, "the first row of the next page")
+        let page = table.visibleRect
+        step("Right", 5) { time += 0.02 }
+        XCTAssertEqual(table.visibleRect, page, "nothing scrolls while it's in sight")
+        XCTAssertEqual(eyes(), [18])
+        XCTAssertEqual(table.selectedRowIndexes, [18])
+        step("Right", 12) { time += 0.02 }
+        XCTAssertEqual(eyes(), [30])
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 30)))
+        // And back up the same way: the row that left at the top is the last of the page before.
+        step("Left", 12) { time += 0.02 }
+        XCTAssertEqual(eyes(), [18])
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 18)))
+
+        // Far away in one jump: back to the first.
+        step("Home") { time += 1 }
+        XCTAssertEqual(browse.follow.here, 0)
+        XCTAssertEqual(eyes(), [0])
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 0)))
+        // A far jump to somewhere that isn't an end lands in the middle. (The numbers alone: no key goes there.)
+        time += 1
+        list.follow(.init(version: stale.version, here: 20, focus: 20))
+        XCTAssertEqual(table.rect(ofRow: 20).midY, sight().midY, accuracy: table.rowHeight, "in the middle after a far jump")
+
+        // Numbers of other rows than the ones that are drawn.
+        let before = table.visibleRect
+        list.follow(.init(version: stale.version + 1, here: 3, focus: 3))
+        XCTAssertEqual(table.visibleRect, before)
+
+        // The key is let go: the refresh comes, and finds the list where the hold has left it.
+        step("Right", 15) { time += 1 }
+        XCTAssertEqual(browse.follow.here, 15)
+        XCTAssertEqual(eyes(), [15])
+        let left = table.visibleRect
+        browse.refresh()
+        XCTAssertNotEqual(browse.state, stale)
+        show()
+        XCTAssertEqual(table.visibleRect, left, "nothing moves when the key is let go")
+        XCTAssertEqual(eyes(), [15])
+        XCTAssertEqual(table.selectedRowIndexes, [15])
+        XCTAssertEqual(inViewer(), ["p15.jpg"])
+    }
+
+    /// What's kept in sight goes by who has the keys (the owner, 2026-12-29: "the item we're viewing doesn't scroll into
+    /// view; in my opinion, it should"). While the photo has them it's the photo's row, whatever is selected, and what's
+    /// selected stays selected. While Browse has them it's the selected row, and the photo may go where it likes: a
+    /// slideshow mustn't take the list away from somebody who is working in it. Nothing scrolls because the keys changed
+    /// sides, and nothing pulls the list back from where somebody scrolled it until the next photo comes.
+    func testWhatsKeptInSightGoesByWhoHasTheKeys() throws {
+        try aLongFolder()
+        open("Rome")
+        let (list, table, show) = try aList()
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        func sight() -> NSRect { BrowseHold.sight(scroll) }
+        func eyes() -> [Int] {
+            let rows = table.rows(in: table.visibleRect)
+            return (rows.location..<rows.location + rows.length).filter {
+                eye(in: table.view(atColumn: 0, row: $0, makeIfNecessary: false)) != nil
+            }
+        }
+        var time: TimeInterval = 100
+        list.clock = { time }
+        list.click(row: 0)
+        wait("in the viewer") { inViewer() == ["Fountain.jpg"] }
+        // Three far down are selected, and then somebody clicks the photo.
+        browse.pickRows(browse.state.version, [30, 31, 32], keep: false)
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        table.scrollRowToVisible(32)
+        XCTAssertFalse(sight().intersects(table.rect(ofRow: 1)))
+        let version = browse.state.version
+
+        step("Right") { time += 1 }
+        XCTAssertEqual(browse.follow.here, 1)
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 1)), "the photo's row comes into sight")
+        XCTAssertEqual(eyes(), [1])
+        XCTAssertEqual(browse.selectedRows, [30, 31, 32], "the three stay selected")
+        step("Right", 9) { time += 1 }
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 10)), "with every step")
+        step("Right", 20) { time += 0.02 }
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 30)), "and under a held key")
+        XCTAssertEqual(eyes(), [30])
+        XCTAssertEqual(table.selectedRowIndexes, [30, 31, 32])
+
+        // Somebody scrolls away with the wheel. Nothing pulls the list back until the next photo comes.
+        table.scrollRowToVisible(0)
+        let wheel = table.visibleRect
+        browse.followTick()
+        list.follow(browse.follow)
+        XCTAssertEqual(table.visibleRect, wheel)
+        step("Right") { time += 1 }
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 31)), "the next photo")
+
+        // The keys change sides: nothing scrolls for that.
+        table.scrollRowToVisible(0)
+        let mine = table.visibleRect
+        core.browse_take_keys(true)
+        browse.refresh()
+        show()
+        XCTAssertTrue(browse.state.hasKeys)
+        XCTAssertEqual(table.visibleRect, mine)
+        // Browse has them, and the photo goes on by itself, as in a slideshow: the list stays where its owner is.
+        time += 1
+        list.follow(.init(version: version, here: 35, focus: browse.follow.focus))
+        XCTAssertEqual(table.visibleRect, mine, "the list stays with whoever works in it")
+        // The photo isn't listed: nothing scrolls.
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        time += 1
+        list.follow(.init(version: version, here: nil, focus: browse.follow.focus))
+        XCTAssertEqual(table.visibleRect, mine)
+    }
+
+    /// The grid goes along the same way: the badge and the selected tile, and the line with them in sight.
+    func testTheGridFollowsThePhotoWhileAKeyIsHeld() throws {
+        try aLongFolder()
+        open("Rome")
+        browse.setGrid(true, columns: 3)
+        browse.setSize(124)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            grid.show(browse.state, width: 470)
+            draw(table, scroll)
+        }
+        show()
+        let across = lines(470, browse.state.size, scroll).columns
+        XCTAssertEqual(across, 3)
+        /// The items in sight whose tiles show the badge, and those that are painted as selected.
+        func marks() -> (eyes: [Int], selected: [Int]) {
+            let lines = table.rows(in: table.visibleRect)
+            var (eyes, selected): ([Int], [Int]) = ([], [])
+            for line in lines.location..<lines.location + lines.length {
+                guard let cell = table.view(atColumn: 0, row: line, makeIfNecessary: false) else { continue }
+                for (i, tile) in cell.subviews.enumerated() where line * across + i < browse.state.rows {
+                    if eye(in: tile) != nil { eyes.append(line * across + i) }
+                    if tile.isAccessibilitySelected() { selected.append(line * across + i) }
+                }
+            }
+            return (eyes, selected)
+        }
+        browse.click(0)
+        wait("in the viewer") { inViewer() == ["Fountain.jpg"] }
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        let stale = browse.state
+        XCTAssertEqual(marks().eyes, [0])
+        var time: TimeInterval = 100
+        grid.clock = { time }
+
+        step("Right", 16) { time += 1 }
+        XCTAssertEqual(browse.state, stale, "nothing was refreshed")
+        XCTAssertEqual(browse.follow.here, 16)
+        XCTAssertEqual(marks().eyes, [16])
+        XCTAssertEqual(marks().selected, [16])
+        XCTAssertTrue(BrowseHold.sight(scroll).contains(table.rect(ofRow: 16 / across)), "its line is in sight")
+
+        let left = table.visibleRect
+        browse.refresh()
+        show()
+        XCTAssertEqual(table.visibleRect, left, "nothing moves when the key is let go")
+        XCTAssertEqual(marks().eyes, [16])
+        XCTAssertEqual(marks().selected, [16])
+    }
+
+    /// Esc in the filter's field with something typed: the filter is cleared and the list has the keys. (With nothing
+    /// typed it quits, which the core's own tests have.)
+    func testEscapeInTheFilterClearsIt() throws {
+        open("Iceland")
+        browse.setFilter("gla")
+        wait("found") { names() == ["Glacier walk.jpg"] }
+        core.browse_take_keys(false)
+        browse.refresh()
+        browse.escape()
+        wait("everything again") { names().count > 3 }
+        XCTAssertEqual(browse.state.filter, "")
+        XCTAssertTrue(browse.state.hasKeys)
+    }
+
+    /// View > Show Sidebar brings the sidebar back where it was left, and not scrolled to the folder that's listed, as a
+    /// new one is: that looked broken, with Favorites gone off the top.
+    func testTheSidebarComesBackWhereItWasLeft() throws {
+        for i in 1...30 {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: "Iceland/Day 2/Hour \(String(format: "%02d", i))"), withIntermediateDirectories: true)
+        }
+        open("Iceland/Day 2")
+        func sidebar() throws -> (BrowseSidebar.Coordinator, NSScrollView, NSTableView) {
+            let side = BrowseSidebar.Coordinator(browse)
+            let scroll = side.make()
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 200, height: 160), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = scroll
+            return (side, scroll, try XCTUnwrap(scroll.documentView as? NSTableView))
+        }
+        let (side, scroll, table) = try sidebar()
+        wait("the folders below it") {
+            side.show(browse.state)
+            return table.numberOfRows > 30
+        }
+        scroll.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 130))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        XCTAssertEqual(scroll.contentView.bounds.minY, 130)
+        side.leave()
+        XCTAssertEqual(browse.sidebarLeft?.y, 130)
+
+        let (again, back, _) = try sidebar()
+        again.show(browse.state)
+        XCTAssertEqual(back.contentView.bounds.minY, 130, accuracy: 0.5, "where it was left")
+        XCTAssertNil(browse.sidebarLeft, "once")
+
+        // With another folder listed by then, it's a new sidebar's way: the folder is scrolled to.
+        again.leave()
+        browse.goTo(root.appending(path: "Iceland/Day 2/Hour 25").path)
+        wait("the other folder") { (0..<browse.treeCount).contains { browse.treeRow($0).here && browse.treeRow($0).name == "Hour 25" } }
+        let (third, there, rows) = try sidebar()
+        third.show(browse.state)
+        there.layoutSubtreeIfNeeded()
+        let marked = try XCTUnwrap(rows.selectedRowIndexes.last)
+        XCTAssertTrue(rows.visibleRect.intersects(rows.rect(ofRow: marked)), "the folder that's listed is in sight")
+    }
+
     // MARK: View > Hide Sidebar
 
     /// The core remembers whether the sidebar is there. The menu item says which way it goes, and is only there to
@@ -2102,6 +2397,40 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(again.action), to: again.target, from: again))
         settle()
         XCTAssertFalse(rename.isOpen)
+    }
+
+    /// One name at a time. On one of several selected rows Rename is gray, as in Finder: it used to rename only the row
+    /// that was clicked (the owner, 2026-12-29). On a row outside the selection it means that row alone.
+    func testRenameIsGrayOnOneOfSeveralSelected() throws {
+        _ = NSApplication.shared
+        open("Iceland")
+        let (list, _, show) = try aList()
+        list.click(row: 1)
+        list.click(row: 3, with: .shift)
+        show()
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3))
+        func rename(_ row: Int) throws -> NSMenuItem {
+            let menu = NSMenu()
+            list.rowMenu(menu, row: row)
+            menu.update()
+            return try XCTUnwrap(menu.items.first { $0.title == "Rename" })
+        }
+        let among = try rename(2)
+        XCTAssertFalse(among.isEnabled, "one of the three")
+        XCTAssertNil(among.action)
+        XCTAssertFalse(list.renaming.isOpen)
+
+        let outside = try rename(5)
+        XCTAssertTrue(outside.isEnabled)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(outside.action), to: outside.target, from: outside))
+        wait("the field") { list.renaming.isOpen }
+        XCTAssertEqual(list.renaming.field.stringValue, "Waterfall.jpg")
+        XCTAssertEqual(browse.selectedRows, [5], "that row alone")
+        list.renaming.leave()
+
+        // And with one row selected it's that row's.
+        show()
+        XCTAssertTrue(try rename(5).isEnabled)
     }
 
     /// In the grid the field is under the picture where the name is, as wide as the tile, with its letters in the middle.
