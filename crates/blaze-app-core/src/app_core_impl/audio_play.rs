@@ -1013,16 +1013,26 @@ pub(super) mod tests {
             }
         }
         let (mut core, _on) = song_core();
-        core.source = std::sync::Arc::new(Flaky(Default::default()));
+        let flaky = std::sync::Arc::new(Flaky(Default::default()));
+        core.source = flaky.clone();
         let starts = |e: &_| matches!(e, contract::CoreEffect::StartAudio { .. });
+        let reads = || flaky.0.load(std::sync::atomic::Ordering::Relaxed);
+        // However slowly a busy PC unpacks it (task #354): the first time until its read has failed and been heard,
+        // the second until it plays.
         for (time, plays) in [(1, false), (2, true)] {
             core.audio_play_pause(0);
             let mut all = Vec::new();
-            for _ in 0..200 {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            let mut after = 200;
+            while std::time::Instant::now() < end && after > 0 && !has(&all, starts) {
                 core.poll_audio();
                 all.extend(effects(&mut core));
+                if !plays && reads() >= time {
+                    after -= 1; // read, and it shouldn't play: a while more to hear that it doesn't
+                }
                 std::thread::sleep(Duration::from_millis(1));
             }
+            assert!(reads() >= time, "time {time}: never read");
             assert_eq!(has(&all, starts), plays, "time {time}");
         }
     }

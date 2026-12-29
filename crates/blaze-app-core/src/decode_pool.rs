@@ -2688,9 +2688,19 @@ mod tests {
             let source: Arc<dyn ItemSource> = dead[n].clone();
             let deck = n as u64 + 1;
             pool.set_targets(deck, deck, &source, &[walk(0), walk(1), walk(2)]);
+            // The walks that may begin, however late a busy PC starts them (task #354), and then no more.
+            let walks = || {
+                dead.iter()
+                    .map(|d| d.now.load(Ordering::SeqCst))
+                    .sum::<usize>()
+            };
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while walks() < most {
+                assert!(std::time::Instant::now() < end, "{n}: only {}", walks());
+                ticks(&pool, Duration::from_millis(2));
+            }
             ticks(&pool, LET_GO * 2);
-            let walks: usize = dead.iter().map(|d| d.now.load(Ordering::SeqCst)).sum();
-            assert_eq!(walks, most, "{n}");
+            assert_eq!(walks(), most, "{n}");
         }
         dead.iter()
             .for_each(|d| d.back.store(true, Ordering::SeqCst));
