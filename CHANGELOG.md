@@ -22,6 +22,8 @@ with any pre-release suffix carried only by the tag.
 - Zooming at the pointer keeps the spot under it in place when there's a toolbar or menu bar above the picture. Before, it
   slid away a little with every step.
 - The Describe tab names the key you've given to Describe, not always D.
+- If a drive is unplugged when you press Undo, Blaze says so and tries once more the next time, instead of giving up on the photo.
+- When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once.
 
 ## [0.11.2] - 2026-12-29
 

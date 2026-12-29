@@ -1931,6 +1931,12 @@
             "title": "The same on Windows and Linux",
             "description": "With blaze-ui, after the Mac trial.",
             "status": "in-progress"
+          },
+          {
+            "id": 9,
+            "title": "Browse drawn with egui, on Linux",
+            "description": "The owner, 2026-12-29: there is still substantial work to do on egui and on testing Linux. The egui pane has Back, Forward, Up, the filter, the headers, the rows with their indent, and the size. It has no tree, grid, types menu, pins, View Folder, dragging or right-click menu, and nobody has looked at it on a Linux screen. First: look at it in the desktop container, light and dark, and write down what is wrong. For the owner to say: how much of Browse Linux gets.",
+            "status": "pending"
           }
         ],
         "details": " || Plan since 2026-12-28: .taskmaster/docs/browse-plan.md"
@@ -2438,12 +2444,24 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 360,
+        "title": "Browse: act on files and folders (new folder, rename, move, copy, delete)",
+        "description": "The owner, 2026-12-29: Browse can't launch without these, and they have to be tested very hard. On a row and on what's checked, also in a folder the viewer isn't in. Undo for each (it reaches into other folders since 2026-12-29). A batch goes by places in the viewer's deck so far and has to take files that have none. Keys and menu items as Finder and Explorer have them, worked out with the owner first. Files first, whole folders after that. A checked file that the filter hides is counted on the button (\"Move 5 to Trash\", \"3 not listed\").",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          260
+        ],
+        "testStrategy": "On purpose: a name that's taken, a drive that's read-only or gone, a file that's playing or on screen, a share without a Trash, a move to another drive, a rename that only changes the case, names a system doesn't allow, many files at once, the undo of each, a folder that changes meanwhile, and that nothing else on disk changes. Random days as in batch_tests.rs, compared with the disk.",
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 107,
+      "taskCount": 111,
       "completedCount": 3,
       "tags": [
         "master"
