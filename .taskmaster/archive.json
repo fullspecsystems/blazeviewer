@@ -6149,6 +6149,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Last in the order. Also: whether the audio engine rests once the last song of a folder has ended. First batch, 2026-12-28: five happened and are fixed (160c922e, 428ee14b, b2749efb, 89a1f0cd, 48c9537a), two don't happen (a start that brings back only Settings, and closing the viewer with Settings open). Those about two displays of different density wait for a time when the owner's displays may be used.\n\nDone 2026-12-28 for 0.11.2 (by Fabio). Tried in the running app: nine happened and are fixed (text fields and the keyboard, a password letter as a shortcut, --start-at for later files, the start's own file from Finder, a waiting library save at closing, and in the toolbar Show in Finder, new items and the overflow menu, and input methods in the transcript's search, which was only read and unit-tested). Three don't happen: Settings alone after a start, closing the viewer with Settings open, and the audio engine after the last song, which rests after 3 s. The ones about two displays are #357."
+      },
+      {
+        "id": 355,
+        "title": "Mac: a change to the photo library that never gets an answer keeps Blaze from quitting",
+        "description": "If Photos never answers a saved rotation, a second one that waits behind it has no time limit of its own. With the window closed, nobody can ask to quit again, and Blaze stays without a window until it's force quit.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "Found by Fabio in the core's test rig while fixing 48c9537a (#347): after 600 s it still waits. With a window, a second Quit gives up. To decide: how long a closing Blaze waits, and how it says that an edit wasn't saved. It has never been seen with a real Photos library.\n\nOn main since 2026-12-28 for 0.11.2 (by Fabio, a3c418c2 on Fabio's branch). The owner's decision: close in a few seconds. Each change gets five from the moment quitting was asked, sent or not. One that never reached the library is said to be unsaved, one that did is to be checked in Photos. Deleting isn't waited for, as before, because macOS may be asking about it. Not tried with a real library."
       }
     ]
   }

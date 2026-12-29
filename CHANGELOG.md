@@ -25,6 +25,7 @@ with any pre-release suffix carried only by the tag.
 - Mac: A text field keeps the keyboard when you come back to Blaze from another app or Spotlight. The next keys you typed could act on the photo instead.
 - Mac: A key typed into a password prompt is no longer saved as a shortcut while Settings waits for one.
 - Mac: Closing the window while a second rotation of a photo in your Photos library was waiting no longer keeps Blaze running without a window.
+- Mac: Quitting waits at most five seconds for changes to your Photos library. If a rotation was still waiting, Blaze says that it wasn't saved, or that Photos hasn't confirmed it yet.
 - Mac: The file you started Blaze with from a terminal opens from Finder the first time you ask for it again.
 - Mac: Previous, Next and Random work from the toolbar's overflow menu in a narrow window.
 - Mac: Show in Finder in the toolbar is greyed out when there's nothing to show, and a button you add with Customize Toolbar shows the current state right away.
