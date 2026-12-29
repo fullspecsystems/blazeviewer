@@ -1909,6 +1909,7 @@ impl NativePane {
 
     /// The rows' names and icons, for a new version. Dates, sizes and pictures come for the rows in view.
     fn rows(&mut self, core: &AppCore, count: usize, version: u64) {
+        let many = browse_pane::many_folders(core);
         let mut rows = Vec::with_capacity(count);
         let mut arrows = false;
         for row in 0..count {
@@ -1918,11 +1919,7 @@ impl NativePane {
             };
             let key = kind_key(&r.name, r.is_folder);
             let (icon, kind) = self.kind(&key, r.is_folder);
-            let name = if r.folder.is_empty() || r.depth > 0 {
-                wide(&r.name)
-            } else {
-                wide(&format!("{}  \u{b7}  {}", r.name, r.folder))
-            };
+            let name = wide(&browse_pane::listed_name(core, row, &r, many));
             arrows |= r.is_folder;
             rows.push(RowText {
                 file_name: r.name.clone(),

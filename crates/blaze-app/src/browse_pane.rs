@@ -206,6 +206,37 @@ pub fn group(n: usize) -> String {
     out
 }
 
+/// The name a row is listed under. In "Viewing", with files from more than one folder, each says its own folder, by the
+/// last part of its name (the core's `Row::folder` says too little for some and too much for others there). Elsewhere,
+/// the folder the core gives, after the name.
+pub fn listed_name(
+    core: &AppCore,
+    row: usize,
+    r: &blaze_app_core::browse::Row,
+    many_folders: bool,
+) -> String {
+    let own = || {
+        let path = core.browse_path(row)?;
+        let folder = path.parent()?.file_name()?;
+        Some(folder.to_string_lossy().into_owned())
+    };
+    match (many_folders, r.depth) {
+        (true, 0) => match own() {
+            Some(folder) => format!("{}  \u{b7}  {}", r.name, folder),
+            None => r.name.clone(),
+        },
+        (true, _) => r.name.clone(),
+        (false, _) if r.folder.is_empty() || r.depth > 0 => r.name.clone(),
+        (false, _) => format!("{}  \u{b7}  {}", r.name, r.folder),
+    }
+}
+
+/// In "Viewing", with files from more than one folder: each row says its own.
+pub fn many_folders(core: &AppCore) -> bool {
+    core.browse_viewing()
+        .is_some_and(|v| v.here && v.folders > 1)
+}
+
 /// How a column's first click sorts, as in Explorer: names from A, dates and sizes from the newest and largest.
 pub fn sort_after(now: Sort, by: SortBy) -> Sort {
     let same = now.by == by || (by == SortBy::Name && now.by == SortBy::Folder);

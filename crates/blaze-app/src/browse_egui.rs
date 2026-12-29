@@ -50,6 +50,8 @@ pub struct EguiBrowse {
     kinds: HashMap<String, String>,
     /// The rows' version last drawn, so that a new list starts where the core says it was scrolled to.
     shown: Option<u64>,
+    /// Whether the rows of this version each say their own folder ("Viewing", from several folders).
+    many_folders: Option<(u64, bool)>,
     /// The sidebar's width once somebody has dragged its edge, in points.
     side_w: Option<f32>,
     /// The places above the folders, and when they were read.
@@ -936,6 +938,15 @@ fn rows(
 ) {
     let count = view.rows;
     let version = view.version;
+    // Asked once for each version of the rows: it goes over the files being viewed.
+    let many = match state.many_folders {
+        Some((v, many)) if v == version => many,
+        _ => {
+            let many = browse_pane::many_folders(core);
+            state.many_folders = Some((version, many));
+            many
+        }
+    };
     // The list's size: how large each row's picture is, and the row's height with it.
     let icon_pt = view.list_size.clamp(16.0, 64.0);
     let row_h = ROW_H.max(icon_pt + 8.0);
@@ -1111,11 +1122,7 @@ fn rows(
             }
             let painter = ui.painter();
             let font = FontId::proportional(TEXT);
-            let name = if r.folder.is_empty() {
-                r.name.clone()
-            } else {
-                format!("{}  ·  {}", r.name, r.folder)
-            };
+            let name = browse_pane::listed_name(core, row, &r, many);
             let name_rect = Rect::from_min_max(
                 egui::pos2(icon_rect.right() + 6.0, cell.top()),
                 egui::pos2(cell.left() + name_w - 4.0, cell.bottom()),
