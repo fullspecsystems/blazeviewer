@@ -187,6 +187,9 @@ final class BrowseFolderCell: NSTableCellView {
     /// Only the row for the files viewed together has an x.
     private func closes(_ how: (() -> Void)?, help: String = "") {
         closed = how
+        // A view that's shown again was told of a pointer that may be long gone, or never of one that's there.
+        let under = window.map { $0.isVisible && bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) }
+        pointed = how != nil && under == true
         nameEnd?.constant = how == nil ? -4 : -28
         close.toolTip = help
         close.setAccessibilityLabel(help)
