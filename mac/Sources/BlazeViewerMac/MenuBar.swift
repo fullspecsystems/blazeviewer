@@ -423,6 +423,20 @@ final class MenuBar: NSObject {
     private var pickChecked: NSMenuItem?
     @objc private func pickCheckedFiles() { model?.browse.pickChecked() }
 
+    /// View > Hide Sidebar with Finder's key: Browse's column with Favorites, pins, drives and folders goes, and the list
+    /// gets its room (the owner, 2026-12-29). The model keeps the title, and whether there's a Browse to have a sidebar.
+    private func sidebarItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
+        item.keyEquivalentModifierMask = [.control, .command]
+        item.target = self
+        item.isHidden = !BrowseModel.isOn
+        item.isEnabled = false
+        model?.browse.sidebarItem = item
+        return item
+    }
+
+    @objc private func toggleSidebar() { model?.browse.toggleSidebar() }
+
     /// A folder in the one Browse lists, with the field for its name open on it (task #360). No key yet.
     private func newFolderItem() -> NSMenuItem {
         let item = NSMenuItem(title: "New Folder", action: #selector(makeNewFolder), keyEquivalent: "")
@@ -771,6 +785,7 @@ final class MenuBar: NSObject {
             // toolbar (⌥⌘T is the system-wide chord). `runToolbarCustomizationPalette:`
             // opens the drag-to-customize sheet. Both route through the responder chain to
             // whichever window is key, so they're system(...) items with no Action id.
+            sidebarItem(),
             {
                 let hide = system(
                     "Hide Toolbar", #selector(NSWindow.toggleToolbarShown(_:)), key: "t"

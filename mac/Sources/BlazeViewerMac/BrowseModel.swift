@@ -141,6 +141,10 @@ final class BrowseModel {
     @ObservationIgnored private let on: Bool
     /// Its line in the View menu, which has a check while Browse is open.
     @ObservationIgnored weak var menuItem: NSMenuItem?
+    /// Browse's column with Favorites, pins, drives and folders. View > Hide Sidebar takes it away, and the core remembers.
+    private(set) var sidebar = true
+    @ObservationIgnored weak var sidebarItem: NSMenuItem?
+    func toggleSidebar() { self.do { core.browse_set_sidebar(!core.browse_sidebar()) } }
 
     /// `on`: for tests, which don't need the switch.
     init(
@@ -167,13 +171,18 @@ final class BrowseModel {
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked), away: v.away)
         if new.visible != state.visible { willShow?(new.visible) }
-        if !new.visible {
-            pictures.removeAll()
+        if !new.visible { pictures.removeAll() }
+        // The Mac's favorites and drives are only asked for while the sidebar that lists them is there.
+        let side = core.browse_sidebar()
+        if !(new.visible && side) {
             places?.rest()
-        } else if !state.visible {
+        } else if !(state.visible && sidebar) {
             places?.read()
         }
+        if sidebar != side { sidebar = side }
         menuItem?.state = new.visible ? .on : .off
+        sidebarItem?.title = side ? "Hide Sidebar" : "Show Sidebar"
+        sidebarItem?.isEnabled = new.visible
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }
         if isShown != new.visible { isShown = new.visible }
@@ -382,6 +391,22 @@ final class BrowseModel {
         let trouble = core.browse_name_trouble(name).toString()
         return trouble.isEmpty ? nil : trouble
     }
+    /// Rename in a row's right-click menu. That row becomes the selection, as it does in Finder, and the rest is as after
+    /// F2: the core says whose name is to be typed. A menu may be open for seconds while the rows are read again under
+    /// it. The row it was opened on is nobody's then, and Rename did nothing (seen once, 2026-12-29). So the file is
+    /// looked for by its path, as the field itself looks for it.
+    func name(path: String, near row: Int) {
+        guard let at = at(path: path, near: row) else { return }
+        pickRows(at.version, [at.row], keep: false)
+        namePicked()
+    }
+
+    /// The row a file or folder has by now, for a menu that was opened on it a while ago. `nil`: it isn't listed any more.
+    func at(path: String, near row: Int) -> BrowseAt? {
+        refresh()
+        return self.row(ofPath: path, near: row).map { BrowseAt(row: $0, version: state.version) }
+    }
+
     /// Somebody chose Rename for what's selected. The answer is in `nameNow`, like after F2 and after New Folder.
     func namePicked() { self.do { core.browse_name_picked() } }
     /// The row whose name somebody wants to type, once. For a new folder that's as soon as its row is there. Ask after each refresh.

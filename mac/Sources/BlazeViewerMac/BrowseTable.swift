@@ -8,6 +8,23 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// How the photo in the viewer is marked in Browse.
+///
+/// The eye is a try (the owner, 2026-12-29): "the eye on the left, in the little reserved margin there", where a
+/// folder has its triangle, so no name moves. It's always there for the photo on screen, so there's no rule to
+/// explain. In the grid it's a badge on the picture. The outline, which goes by what's selected, stays until the owner
+/// has seen the eye in a build: `BLAZE_BROWSE_MARK=outline` in the environment, or `BrowseMark` in the defaults.
+enum BrowseMark: String {
+    case eye, outline
+
+    @MainActor static var now: BrowseMark = {
+        let asked = ProcessInfo.processInfo.environment["BLAZE_BROWSE_MARK"] ?? UserDefaults.standard.string(forKey: "BrowseMark")
+        return asked.flatMap(BrowseMark.init(rawValue:)) ?? .eye
+    }()
+
+    static let eyeID = NSUserInterfaceItemIdentifier("BrowseEye")
+}
+
 /// A box drawn from an empty place selects what it touches, as in Finder (task #361). AppKit's table has none of its own,
 /// so the list and the grid each say what a box means for them.
 struct BrowseBox {
@@ -264,12 +281,18 @@ final class BrowseMenu: NSObject {
         // With other rows by now, what's under the pointer isn't what the core has there: nothing to offer.
         guard let r = model.row(at) else { return }
         func add(_ title: String, _ what: @escaping () -> Void) { menu.addItem(item(title, what)) }
-        add("Open") { model.open(at) }
-        if r.isFolder { add("View Folder") { model.viewFolder(at) } }
+        // A menu may be open for seconds, and the rows may be read again under it, as they are when Blaze comes to the
+        // front. Every item is about the file the menu was opened on: by the time one is chosen the file is looked for
+        // by its path, and if it isn't listed any more, nothing happens. What has no path, like a photo in an archive,
+        // goes by its row, and a row of other rows is nobody's.
+        let path = model.path(at)
+        let now = { path.map { model.at(path: $0, near: at.row) } ?? at }
+        add("Open") { now().map(model.open) }
+        if r.isFolder { add("View Folder") { now().map(model.viewFolder) } }
         guard let url = model.url(at, isFolder: r.isFolder) else { return }
         menu.addItem(.separator())
         // The field opens on the name, as in Finder (the owner, 2026-12-29).
-        add("Rename") { model.beginName(at) }
+        add("Rename") { model.name(path: url.path, near: at.row) }
         place(menu, url, isFolder: r.isFolder, model)
     }
 
@@ -382,6 +405,8 @@ private final class BrowseNameCell: NSTableCellView {
     /// The check's size in points. It has to be readable on a picture of 16 points, and not cover one of 64.
     private var badge: CGFloat = 12
     private let arrow = NSButton()
+    /// The photo in the viewer has an eye where a folder has its triangle (`BrowseMark`).
+    private let eye = NSImageView()
     private var indent: NSLayoutConstraint?
     /// How far the check hangs below the picture.
     private var drop: NSLayoutConstraint?
@@ -403,8 +428,9 @@ private final class BrowseNameCell: NSTableCellView {
         arrow.target = self
         arrow.action = #selector(press)
         arrow.refusesFirstResponder = true
-        for v in [image, check, arrow] { v.translatesAutoresizingMaskIntoConstraints = false }
-        for v in [arrow, image, name, check] { addSubview(v) }
+        eye.identifier = BrowseMark.eyeID
+        for v in [image, check, arrow, eye] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for v in [arrow, eye, image, name, check] { addSubview(v) }
         textField = name
         let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
         self.indent = indent
@@ -416,6 +442,9 @@ private final class BrowseNameCell: NSTableCellView {
             arrow.widthAnchor.constraint(equalToConstant: 14),
             arrow.heightAnchor.constraint(equalTo: heightAnchor),
             arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // In the triangle's room, so it's in front of its own picture at any depth and takes none from the name.
+            eye.centerXAnchor.constraint(equalTo: arrow.centerXAnchor),
+            eye.centerYAnchor.constraint(equalTo: centerYAnchor),
             image.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 1),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
             name.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 9),
@@ -442,6 +471,7 @@ private final class BrowseNameCell: NSTableCellView {
         name.stringValue = row.name
         toolTip = row.folder.isEmpty ? row.name : "\(row.folder)/\(row.name)"
         check.isHidden = !row.checked
+        eye.isHidden = !(row.here && !row.isFolder && BrowseMark.now == .eye)
         badge = size < 24 ? 10 : size < 40 ? 12 : 14
         // In a low row there's no room below the picture, and the outline of the photo in the viewer runs there.
         drop?.constant = size < 24 ? 0 : 2
@@ -456,6 +486,8 @@ private final class BrowseNameCell: NSTableCellView {
     private func paint() {
         let strong = backgroundStyle == .emphasized
         arrow.image = browseSymbol(isOpen ? "chevron.down" : "chevron.right", size: 9, strong ? .white : .secondaryLabelColor)
+        // In the colour of the name beside it.
+        eye.image = browseSymbol("eye.fill", size: 9, strong ? .white : .labelColor)
         let colours: [NSColor] = strong ? [.controlAccentColor, .white] : [.white, .controlAccentColor]
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
             .withSymbolConfiguration(.init(pointSize: badge, weight: .regular).applying(.init(paletteColors: colours)))
@@ -768,7 +800,7 @@ struct BrowseList: NSViewRepresentable {
         private func outlined(_ row: Int) -> Bool {
             guard let now = shown, row < now.rows else { return false }
             let r = model.row(row)
-            return r.here && now.outlines(selected: r.selected)
+            return BrowseMark.now == .outline && r.here && now.outlines(selected: r.selected)
         }
 
         /// The table's blue rows are the core's selection. A press may show a row at once, and whatever came of it, this is

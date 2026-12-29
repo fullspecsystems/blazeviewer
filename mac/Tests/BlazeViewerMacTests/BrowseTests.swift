@@ -13,6 +13,8 @@ final class BrowseTests: XCTestCase {
     private var browse: BrowseModel!
 
     override func setUp() async throws {
+        // The eye is what a build shows. The tests of the outline ask for the outline.
+        BrowseMark.now = .eye
         root = FileManager.default.temporaryDirectory.appending(path: "browse-\(UUID().uuidString)/Pictures")
             .resolvingSymlinksInPath()
         for folder in ["Iceland/Day 2", "Rome"] {
@@ -869,7 +871,9 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(inViewer(), [], "a double-click")
         menu.performActionForItem(at: 0)
         settle()
-        XCTAssertEqual(inViewer(), [], "Open, in a menu that was made before")
+        // A menu may be open for seconds. It's about the file it was opened on, and never about the one that has its row
+        // by the time something is chosen.
+        XCTAssertEqual(inViewer(), ["Geyser.jpg"], "Open, in a menu that was made before: the file it was made for")
         let late = NSMenu()
         list.rowMenu(late, row: 2)
         XCTAssertEqual(late.items.map(\.title), [], "a menu for a row that isn't drawn as it is")
@@ -955,7 +959,9 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(inViewer(), [], "VoiceOver's press on it")
         menu.performActionForItem(at: 0)
         settle()
-        XCTAssertEqual(inViewer(), [], "Open, in a menu that was made before")
+        // A menu may be open for seconds. It's about the file it was opened on, and never about the one that has its row
+        // by the time something is chosen.
+        XCTAssertEqual(inViewer(), ["Geyser.jpg"], "Open, in a menu that was made before: the file it was made for")
         // Drawn again, a whole click means the file it shows.
         show()
         let now = try XCTUnwrap(try tile(1) as? BrowseTile)
@@ -995,6 +1001,7 @@ final class BrowseTests: XCTestCase {
     /// The photo in the viewer has an outline over its row, and a check lies on the small picture. Neither takes room: the
     /// name stays where it is and as long as it was. The outline is left out while that photo is the only thing selected.
     func testThePhotoInTheViewerIsOutlinedInTheList() throws {
+        BrowseMark.now = .outline
         let long = "A photograph with a very long name of a waterfall in the north of Iceland in the rain.jpg"
         try picture(2).write(to: root.appending(path: "Iceland/\(long)"))
         open("Iceland")
@@ -1065,6 +1072,7 @@ final class BrowseTests: XCTestCase {
 
     /// In the grid the outline is around the picture, by the same rule.
     func testThePhotoInTheViewerIsOutlinedInTheGrid() throws {
+        BrowseMark.now = .outline
         open("Iceland")
         browse.setGrid(true, columns: 3)
         let grid = BrowseGrid.Coordinator(browse)
@@ -1120,6 +1128,7 @@ final class BrowseTests: XCTestCase {
     /// Pictures of the signs on a row and a tile: selected, checked and in the viewer, each way round, at the smallest and
     /// the largest size, light and dark. For somebody to look at.
     func testPicturesOfTheMarks() throws {
+        BrowseMark.now = .outline
         // Its own switch: forty pictures take a while, and whoever wants the pane's pictures doesn't want to wait for these.
         guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_MARKS"] else {
             throw XCTSkip("only on request")
@@ -1480,6 +1489,7 @@ final class BrowseTests: XCTestCase {
 
     /// The outline's rule with several rows: none while the photo's row is the only one selected, otherwise there is one.
     func testTheOutlineWithSeveralSelected() throws {
+        BrowseMark.now = .outline
         open("Iceland")
         let (list, table, show) = try aList()
         func line(_ row: Int) -> NSView? { table.rowView(atRow: row, makeIfNecessary: true) }
@@ -1502,6 +1512,7 @@ final class BrowseTests: XCTestCase {
 
     /// The grid's tiles show the same selection, and take the same clicks.
     func testTheGridShowsWhatsSelected() throws {
+        BrowseMark.now = .outline
         open("Iceland")
         browse.setGrid(true, columns: 3)
         let grid = BrowseGrid.Coordinator(browse)
@@ -1621,6 +1632,227 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(first.subviews.map { $0.isAccessibilitySelected() }, [false, true, true])
         box.clicked()
         XCTAssertEqual(browse.selectedRows, [])
+    }
+
+    // MARK: View > Hide Sidebar
+
+    /// The core remembers whether the sidebar is there. The menu item says which way it goes, and is only there to
+    /// choose while Browse is on screen. The Mac's favorites and drives aren't asked for while nobody sees them.
+    func testTheSidebarCanBeHidden() throws {
+        let reads = Reads()
+        let places = BrowsePlaces(reading: { reads.one() }, { reads.one() })
+        let model = BrowseModel(core: core, on: true, places: places) { [weak self] in self?.work() }
+        func settle(_ seconds: TimeInterval = 0.15) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                work()
+                model.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+        }
+        func until(_ count: Int, _ what: String) {
+            let end = Date().addingTimeInterval(5)
+            while Date() < end, reads.count != count { settle(0.02) }
+            settle()
+            XCTAssertEqual(reads.count, count, what)
+        }
+        let front = {
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+            settle(0.03)
+        }
+        // Whoever runs this has settings of their own: the sidebar is there again afterwards.
+        defer {
+            reads.hold(false)
+            core.browse_set_sidebar(true)
+            core.browse_show(false)
+        }
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        model.sidebarItem = item
+        core.browse_set_sidebar(true)
+        model.refresh()
+        XCTAssertFalse(item.isEnabled, "no Browse on screen, no sidebar to hide")
+
+        core.browse_show(true)
+        model.refresh()
+        XCTAssertTrue(model.sidebar)
+        XCTAssertEqual(item.title, "Hide Sidebar")
+        XCTAssertTrue(item.isEnabled)
+        until(2, "Browse opens with its sidebar: Favorites and drives, once each")
+
+        model.toggleSidebar()
+        XCTAssertFalse(model.sidebar)
+        XCTAssertFalse(core.browse_sidebar(), "the core has it, to remember")
+        XCTAssertEqual(item.title, "Show Sidebar")
+        XCTAssertTrue(item.isEnabled)
+        for _ in 0..<3 { front() }
+        until(2, "hidden, nobody is asked")
+
+        model.toggleSidebar()
+        XCTAssertTrue(model.sidebar)
+        XCTAssertEqual(item.title, "Hide Sidebar")
+        until(4, "there again: asked again")
+
+        core.browse_show(false)
+        model.refresh()
+        XCTAssertFalse(item.isEnabled)
+    }
+
+    /// Hidden, the sidebar leaves its room to the list, as in Finder: the pane stays as wide as it was. That room isn't
+    /// the list's own width, which is kept for when the sidebar is back.
+    func testTheListGetsTheHiddenSidebarsRoom() {
+        let widths = { (room: CGFloat, something: Bool, sidebar: Bool) in
+            BrowsePane.widths(room: room, treeWidth: 160, listWidth: 340, something: something, sidebar: sidebar)
+        }
+        let shown = widths(800, true, true)
+        XCTAssertEqual(shown.tree, 160)
+        XCTAssertEqual(shown.list, 340)
+        XCTAssertEqual(shown.extra, 0)
+        let hidden = widths(800, true, false)
+        XCTAssertNil(hidden.tree)
+        XCTAssertEqual(hidden.list, 160 + 1 + 340, "as wide as both were, with the line between them")
+        XCTAssertEqual(hidden.list - hidden.extra, 340, "the list's own width")
+        // Where there's no room for a sidebar anyway, hiding it changes nothing.
+        let narrow = widths(300, true, false)
+        XCTAssertNil(narrow.tree)
+        XCTAssertEqual(narrow.list, 300)
+        XCTAssertEqual(narrow.extra, 0)
+        XCTAssertEqual(widths(300, true, true).list, 300)
+        // Nothing to put in one.
+        XCTAssertNil(widths(800, false, true).tree)
+        XCTAssertEqual(widths(800, false, false).list, 340)
+        // Not more than there's room for.
+        XCTAssertEqual(widths(450, true, false).list, 450)
+    }
+
+    // MARK: The eye for the photo in the viewer (a try, 2026-12-29)
+
+    /// The eye of a row or a tile, if it shows one.
+    private func eye(in view: NSView?) -> NSView? {
+        guard let view else { return nil }
+        if view.identifier == BrowseMark.eyeID { return view.isHiddenOrHasHiddenAncestor ? nil : view }
+        return view.subviews.lazy.compactMap { self.eye(in: $0) }.first
+    }
+
+    /// The picture of a row or a tile: the widest of its images.
+    private func picture(in view: NSView) throws -> NSImageView {
+        try XCTUnwrap(view.subviews.compactMap { $0 as? NSImageView }.max { $0.frame.width < $1.frame.width })
+    }
+
+    /// The photo in the viewer has an eye in front of its picture, in the room where a folder has its triangle. It's there
+    /// whatever is selected, also when its row is the only one, so there's no rule to explain. No name moves for it, at
+    /// any depth, and there's no outline.
+    func testAnEyeMarksThePhotoInTheViewerInTheList() throws {
+        try picture(4).write(to: root.appending(path: "Iceland/Day 2/Ice cave.jpg"))
+        open("Iceland")
+        let (list, table, show) = try aList()
+        func cell(_ row: Int) throws -> NSTableCellView {
+            let cell = try XCTUnwrap(table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)
+            cell.layoutSubtreeIfNeeded()
+            return cell
+        }
+        func line(_ row: Int) -> NSView? { table.rowView(atRow: row, makeIfNecessary: true) }
+        func name(_ row: Int) throws -> CGFloat { try XCTUnwrap(try cell(row).textField).frame.minX }
+        show()
+        XCTAssertNil(eye(in: try cell(1)), "nothing is in the viewer yet")
+        let before = try name(1)
+
+        list.click(row: 1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        show()
+        XCTAssertEqual(browse.selectedRows, [1])
+        let its = try XCTUnwrap(eye(in: try cell(1)), "also while it's the only row that's selected")
+        XCTAssertNil(eye(in: try cell(0)))
+        XCTAssertNil(eye(in: try cell(2)))
+        XCTAssertFalse(outlined(line(1)))
+        XCTAssertLessThanOrEqual(its.frame.maxX, try picture(in: try cell(1)).frame.minX + 0.5, "in front of the picture")
+        XCTAssertGreaterThan(its.frame.width, 6)
+        XCTAssertEqual(try name(1), before, "no name moves")
+        XCTAssertEqual(try name(1), try name(2))
+
+        // Others selected and not this one: the same eye, and no outline.
+        browse.pickRows(browse.state.version, [3, 4], keep: false)
+        show()
+        XCTAssertNotNil(eye(in: try cell(1)))
+        XCTAssertFalse(outlined(line(1)))
+        // Among several selected.
+        browse.toggle(BrowseAt(row: 1, version: browse.state.version))
+        show()
+        XCTAssertNotNil(eye(in: try cell(1)))
+        XCTAssertFalse(outlined(line(1)))
+
+        // It goes with the photo.
+        list.click(row: 3)
+        wait("another one") { inViewer() == ["Glacier walk.jpg"] }
+        show()
+        XCTAssertNil(eye(in: try cell(1)))
+        XCTAssertNotNil(eye(in: try cell(3)))
+
+        // A file of a folder that's opened in place is further in. Its eye is in front of its own picture.
+        let outer = try XCTUnwrap(eye(in: try cell(3))).frame.minX
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), true)
+        wait("opened in place") { names().contains("Ice cave.jpg") }
+        show()
+        let inner = try XCTUnwrap(names().firstIndex(of: "Ice cave.jpg"))
+        XCTAssertEqual(browse.row(inner).depth, 1)
+        list.click(row: inner)
+        wait("the one inside") { inViewer() == ["Ice cave.jpg"] }
+        show()
+        let deep = try XCTUnwrap(eye(in: try cell(inner)))
+        XCTAssertEqual(deep.frame.minX, outer + 16, accuracy: 0.5, "as far in as its row")
+        XCTAssertLessThanOrEqual(deep.frame.maxX, try picture(in: try cell(inner)).frame.minX + 0.5)
+        XCTAssertNil(eye(in: try cell(0)), "a folder has its triangle there")
+    }
+
+    /// In the grid the eye is a badge on the picture's lower left corner, opposite the check, and smaller on a small
+    /// picture. No outline there either.
+    func testAnEyeMarksThePhotoInTheViewerInTheGrid() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        browse.setSize(124)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            grid.show(browse.state, width: 470)
+            draw(table, scroll)
+        }
+        func tile(_ item: Int) throws -> NSView {
+            let across = lines(470, browse.state.size, scroll).columns
+            let line = try XCTUnwrap(table.view(atColumn: 0, row: item / across, makeIfNecessary: true))
+            line.layoutSubtreeIfNeeded()
+            let tile = line.subviews[item % across]
+            tile.layoutSubtreeIfNeeded()
+            return tile
+        }
+        show()
+        XCTAssertNil(eye(in: try tile(1)))
+        browse.click(1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        _ = core.browse_check(browse.state.version, 1, false)
+        browse.refresh()
+        show()
+        let badge = try XCTUnwrap(eye(in: try tile(1)), "also while it's the only one selected")
+        XCTAssertNil(eye(in: try tile(0)))
+        XCTAssertNil(eye(in: try tile(2)))
+        XCTAssertFalse(outlined(try tile(1)))
+        let photo = try picture(in: try tile(1)).frame
+        XCTAssertEqual(badge.frame.size, NSSize(width: 20, height: 20))
+        XCTAssertEqual(badge.frame.minX, photo.minX + 3, accuracy: 0.5)
+        XCTAssertEqual(badge.frame.maxY, photo.maxY - 3, accuracy: 0.5, "the lower left: a tile counts from the top")
+        let mark = try XCTUnwrap(check(in: try tile(1)))
+        XCTAssertFalse(mark.frame.intersects(badge.frame), "the check is in the corner opposite")
+
+        browse.setSize(48)
+        show()
+        let small = try XCTUnwrap(eye(in: try tile(1)))
+        let low = try picture(in: try tile(1)).frame
+        XCTAssertLessThan(low.height, 48)
+        XCTAssertEqual(small.frame.size, NSSize(width: 14, height: 14), "or it would cover a good part of the picture")
+        XCTAssertTrue(low.contains(small.frame))
     }
 
     // MARK: The field for a new name (task #360)
@@ -1828,6 +2060,48 @@ final class BrowseTests: XCTestCase {
         wait("the field again") { rename.isOpen }
         XCTAssertEqual(rename.field.stringValue, "Day 3")
         rename.leave()
+    }
+
+    /// A menu may be open for seconds, and the rows may be read again under it. Rename is then about the file the menu
+    /// was opened on: not about nothing, and not about the file that has its row by now. That row is the selection, as it
+    /// is after a right-click in Finder, and the photo stays.
+    func testRenameFromAMenuThatWasOpenWhileTheRowsChanged() throws {
+        _ = NSApplication.shared
+        open("Iceland")
+        let (list, _, show) = try aList()
+        let rename = list.renaming
+        list.click(row: 1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        show()
+        let menu = NSMenu()
+        list.rowMenu(menu, row: 2)
+        let item = try XCTUnwrap(menu.items.first { $0.title == "Rename" })
+        // Meanwhile a file comes that's listed above it.
+        try picture(1).write(to: root.appending(path: "Iceland/Aurora.jpg"))
+        browse.readAgain()
+        wait("read again") { names().contains("Aurora.jpg") }
+        show()
+        XCTAssertEqual(names()[2], "Black beach.jpg", "its old row is another file's")
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        wait("the field") { rename.isOpen }
+        XCTAssertEqual(rename.field.stringValue, "Geyser.jpg")
+        XCTAssertEqual(rename.row, 3)
+        XCTAssertEqual(browse.selectedRows, [3])
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"], "the photo stays")
+        rename.leave()
+
+        // And if the file is gone by then, nothing.
+        let other = NSMenu()
+        show()
+        list.rowMenu(other, row: 3)
+        let again = try XCTUnwrap(other.items.first { $0.title == "Rename" })
+        try FileManager.default.removeItem(at: root.appending(path: "Iceland/Geyser.jpg"))
+        browse.readAgain()
+        wait("read again") { !names().contains("Geyser.jpg") }
+        show()
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(again.action), to: again.target, from: again))
+        settle()
+        XCTAssertFalse(rename.isOpen)
     }
 
     /// In the grid the field is under the picture where the name is, as wide as the tile, with its letters in the middle.

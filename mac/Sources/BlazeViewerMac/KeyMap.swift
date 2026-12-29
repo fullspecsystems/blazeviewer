@@ -8,6 +8,19 @@ import AppKit
 /// chord's flags, never as the key itself); numpad digits are unmapped for now
 /// (`BlazeKey::from_name` has no spelling for them — parity with unbound winit numpad digits).
 enum KeyMap {
+    /// What the core calls the keys that the key monitor knows by name. The monitor asks the core what a press counts as
+    /// (`key_pressed`, since task #343) and goes by the answer, and the core's names for Escape and Return aren't the
+    /// ones `blazeKeyName` gives it: it takes those in and says "Esc" and "Enter". Compared with the old names, Escape
+    /// and Return in the transcript's search meant nothing to the monitor from 0.11.2 on.
+    enum Name {
+        static let escape = "Esc"
+        static let enter = "Enter"
+        static let numpadEnter = "NumpadEnter"
+        static let tab = "Tab"
+        static let up = "Up"
+        static let down = "Down"
+    }
+
     static func blazeKeyName(for keyCode: UInt16) -> String? {
         switch keyCode {
         // Letters (ANSI positions).

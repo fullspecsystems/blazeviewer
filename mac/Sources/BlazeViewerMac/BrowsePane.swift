@@ -16,9 +16,28 @@ struct BrowsePane: View {
     static let leastList: CGFloat = 190
     private static let leastTree: CGFloat = 140
 
-    private var hasTree: Bool { (browse.state.tree != 0 || browse.places != nil) && room >= Self.leastTree + Self.leastList }
-    private var tree: CGFloat { min(max(browse.treeWidth, Self.leastTree), room - Self.leastList) }
-    private var list: CGFloat { min(max(browse.listWidth, Self.leastList), room - (hasTree ? tree : 0)) }
+    /// How wide the sidebar and the list are. `tree` nil: no sidebar, because there's nothing for it or no room, or
+    /// because somebody has hidden it (View > Hide Sidebar). Hidden, it leaves its room to the list, as in Finder: the
+    /// pane stays as wide as it was. `extra` is that room, which isn't the list's own width.
+    static func widths(room: CGFloat, treeWidth: CGFloat, listWidth: CGFloat, something: Bool, sidebar: Bool)
+        -> (tree: CGFloat?, list: CGFloat, extra: CGFloat)
+    {
+        let fits = something && room >= leastTree + leastList
+        let tree = min(max(treeWidth, leastTree), room - leastList)
+        let shown = fits && sidebar
+        let extra = fits && !sidebar ? tree + 1 : 0
+        let list = min(max(listWidth + extra, leastList), room - (shown ? tree : 0))
+        return (shown ? tree : nil, list, extra)
+    }
+
+    private var widths: (tree: CGFloat?, list: CGFloat, extra: CGFloat) {
+        Self.widths(
+            room: room, treeWidth: browse.treeWidth, listWidth: browse.listWidth,
+            something: browse.state.tree != 0 || browse.places != nil, sidebar: browse.sidebar)
+    }
+    private var hasTree: Bool { widths.tree != nil }
+    private var tree: CGFloat { widths.tree ?? 0 }
+    private var list: CGFloat { widths.list }
 
     var body: some View {
         let state = browse.state
@@ -64,7 +83,8 @@ struct BrowsePane: View {
         .overlay(alignment: .trailing) {
             ResizeHandle(
                 model: model,
-                width: Binding(get: { list }, set: { browse.listWidth = $0 }),
+                // What's dragged is the list with the hidden sidebar's room in it. The list's own width is what's kept.
+                width: Binding(get: { list }, set: { browse.listWidth = $0 - widths.extra }),
                 minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1)
         }
         .arrowCursorOnHover()

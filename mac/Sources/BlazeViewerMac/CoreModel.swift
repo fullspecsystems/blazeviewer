@@ -513,11 +513,12 @@ final class CoreModel {
         /// here never reached it.
         static func kind(for name: String, composing: Bool) -> Kind? {
             if composing { return nil }
+            // By the core's names for the keys, which is what the key monitor has.
             return switch name {
-            case "Escape": .leave
-            case "Return", "NumpadEnter": .go
-            case "Down": .next
-            case "Up": .previous
+            case KeyMap.Name.escape: .leave
+            case KeyMap.Name.enter, KeyMap.Name.numpadEnter: .go
+            case KeyMap.Name.down: .next
+            case KeyMap.Name.up: .previous
             default: nil
             }
         }
@@ -802,7 +803,7 @@ final class CoreModel {
                         self.drainEffects()
                         return event
                     }
-                    if name == "Escape" {
+                    if name == KeyMap.Name.escape {
                         // Esc drops a half-typed Custom size.
                         self.exportSizeEdit = nil
                         self.exportSizeEditCancelled = true
@@ -812,7 +813,7 @@ final class CoreModel {
                     }
                     return event
                 }
-                if name == "Tab", event.type == .keyDown, !event.isARepeat,
+                if name == KeyMap.Name.tab, event.type == .keyDown, !event.isARepeat,
                     f.intersection([.control, .option, .shift]).isEmpty,
                     NSApp.isFullKeyboardAccessEnabled
                 {
@@ -842,7 +843,7 @@ final class CoreModel {
                 if editor?.delegate is NSSearchField {
                     // ⌘↩ in the filter is about what's selected in the list, as it is in the list itself. It isn't Export's
                     // here, as it is by the photo.
-                    if name == "Return", f.intersection([.command, .control, .option, .shift]) == .command {
+                    if name == KeyMap.Name.enter, f.intersection([.command, .control, .option, .shift]) == .command {
                         if !event.isARepeat { self.browse.viewPicked() }
                         return nil
                     }
@@ -851,7 +852,7 @@ final class CoreModel {
                 // A new name for a file is being typed (task #360). No key means anything to Browse or to the viewer then:
                 // Space, the arrows and ⌫ are the text's. ⌘↩ takes the name as Return does, and exports nothing.
                 if let field = editor?.delegate as? BrowseRenameField {
-                    if name == "Return" || name == "NumpadEnter", f.contains(.command) {
+                    if name == KeyMap.Name.enter || name == KeyMap.Name.numpadEnter, f.contains(.command) {
                         if !event.isARepeat { (field.delegate as? BrowseRename)?.take() }
                         return nil
                     }

@@ -309,7 +309,9 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         case .slideshow:
             return slideshowControl(id)
         case .browse:
-            let item = toggle(id, action: "browse", symbol: "sidebar.left", label: "Browse", priority: .high)
+            // Not `sidebar.left`: Browse has a sidebar of its own now, which View > Hide Sidebar is about (the owner,
+            // 2026-12-29).
+            let item = toggle(id, action: "browse", symbol: "list.bullet.rectangle", label: "Browse", priority: .high)
             item.toolTip = "Browse (⌘B)"
             return item
         case .folderTree:
