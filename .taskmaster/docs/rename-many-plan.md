@@ -22,6 +22,10 @@ the dialog "Rename 12 Files", which every host draws with its own controls. Four
 | Number | A name and a counter |
 | From Metadata | A pattern of fields, text and folders |
 
+**What's special about a file is a sign and one word** at the end of its row (the owner: "more concise messaging … maybe just like an icon or a single word"):
+"Duplicate" and "Shortened" in blue, whose names were made to fit, "No title" in orange, which stay as they are. An added number is blue in the name itself. The
+sentence for it is the tooltip, and what VoiceOver says. A box shows only the marked ones.
+
 Below is always the same list: the current name, the new one with its new folders, and a word where something is special. It's worked out anew with
 every letter. The button says how many files it's about, and is grey when there are none.
 
@@ -63,7 +67,9 @@ the text opens the same list. So nobody has to look anything up, which was the o
 - Nothing leads out of the folder it's about: no `..`, no path from the root, no name that begins with a dot or that Windows keeps for itself.
 - Too long is shortened at a word, never in the number or the ending, and the list says so. The limits are 255 for a name (UTF-16 units on APFS and NTFS,
   bytes on Linux) and the whole path's on Windows.
-- A name that's taken, by another of these files or by one that's there already, gets a number, and the list says so. Nothing is ever replaced.
+- **Nothing is ever replaced.** A name that's taken, by another of these files or by one that's there already, is known before anything is renamed. So it's
+  shown in the list, and one choice is for all of them: Duplicate names, Add a number or Skip. *Suggested:* a number to begin with, since two photos from one
+  second are nothing special. Nobody is asked file by file, and Cancel is the way to call it all off.
 - The ending stays, unless somebody asks for another spelling of it. Case-only changes work (`respelled`).
 - **What belongs together stays together:** a Live Photo and its film, RAW and JPEG, sidecars. They get the same name, also when it needs a number. And two
   that don't belong together never come to look as if they did: a photo and another one's film with one name would become a Live Photo.
@@ -78,7 +84,8 @@ Each step is a rename that refuses to replace anything (`rename_no_replace`).
 
 1. The plan is made in RAM from what the list showed. Right before the start the files are looked at once more; what has changed since then is left out and said.
 2. New folders are made as they're needed. To another drive nothing is renamed: the new folders are inside the folder it's about.
-3. An error stops it. What's done is done, the message says how many, and Undo takes those back.
+3. **An error asks** (the owner: "ask the user if they want to skip that file or abort the whole rename job"): what's wrong with which file, how many are done, and
+   Skip This File, Try Again or Stop Renaming, with a box for all others with the same problem. After a stop one Undo takes back what was done.
 4. **Undo** is one step for all of it: names back, and the folders this has made, as long as they're empty. It's in RAM, like every other Undo.
 5. A long one shows how far it is, and can be stopped.
 

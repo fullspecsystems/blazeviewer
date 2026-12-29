@@ -2585,12 +2585,21 @@
           260
         ],
         "subtasks": []
+      },
+      {
+        "id": 373,
+        "title": "Windows: a first start on a monitor of the board's graphics is white, too",
+        "description": "Ember, 2026-12-29 (a3272880, testing-pitfalls): a Vulkan window that's made on a monitor of another adapter than the one Blaze draws with never shows anything. Fixed for a window that comes back at its saved place. Left: a start without a saved place, and fullscreen at launch, when the primary monitor is on the board's graphics and the card drives another one. Rare, and nobody has a PC like that to look at. `render_monitor::start_for` could take the primary's place then.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 123,
+      "taskCount": 124,
       "completedCount": 3,
       "tags": [
         "master"
