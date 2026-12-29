@@ -498,6 +498,9 @@ pub struct Settings {
     /// ("name", "size", "modified", "kind"; anything else is the usual order, folder by folder). Which folder Browse was
     /// in, and what was selected or filtered there, is never kept.
     pub browse_grid: bool,
+    /// Whether Browse was open when somebody last opened or closed it. Then it comes back with the first folder that's opened after a
+    /// start, and never for a single photo (the owner, 2026-12-29).
+    pub browse_open: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub browse_sort: String,
     pub browse_sort_reversed: bool,
@@ -596,6 +599,7 @@ impl Default for Settings {
             browse_grid_size: None,
             browse_sidebar: true,
             browse_grid: false,
+            browse_open: false,
             browse_sort: String::new(),
             browse_sort_reversed: false,
             export: crate::export_panel::ExportPrefs::default(),

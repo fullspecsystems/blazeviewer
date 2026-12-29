@@ -170,6 +170,52 @@ mod tests {
             .contains("browse_sort ="));
     }
 
+    /// Left open, it comes back with the first folder, and not for a photo somebody double-clicked.
+    #[test]
+    fn it_comes_back_with_a_folder() {
+        use crate::browse::Browse;
+        use blaze_core::open::{Cursor, Source};
+        let start = |settings: &Settings| {
+            let mut core = test_core();
+            core.settings = toml::from_str(&toml::to_string(settings).unwrap()).unwrap();
+            core.browse = Browse::kept(&core.settings);
+            core
+        };
+        let open = |core: &mut AppCore, photo: Option<&str>| {
+            let source = Source::Scan {
+                roots: vec!["/photos".into()],
+                recursive: false,
+            };
+            core.open_plan(
+                source,
+                photo.map_or(Cursor::First, |p| Cursor::At(p.into())),
+            );
+            core.browse_visible()
+        };
+        let mut core = start(&Settings::default());
+        assert!(!open(&mut core, None), "it was never open");
+        core.toggle_browse();
+        assert!(core.settings.browse_open && core.geometry_save_at.is_some());
+
+        let mut core = start(&core.settings);
+        assert!(!core.browse_visible(), "nothing is open yet");
+        assert!(!open(&mut core, Some("/photos/a.jpg")));
+        assert!(core.settings.browse_open, "nobody has closed it");
+        assert!(open(&mut core, None));
+        assert!(!core.browse.has_keys, "the arrows are the viewer's");
+        assert_eq!(core.geometry_save_at, None, "nothing new to write");
+        // Closed is closed, also for the next folder and after the next start.
+        core.toggle_browse();
+        assert!(!open(&mut core, None));
+        assert!(!open(&mut start(&core.settings), None));
+        // Somebody was quicker than the folder.
+        core.toggle_browse();
+        let mut core = start(&core.settings);
+        core.toggle_browse();
+        core.toggle_browse();
+        assert!(!open(&mut core, None));
+    }
+
     #[test]
     fn sizes_are_kept_and_a_broken_one_isnt() {
         let read = |text: &str| {
