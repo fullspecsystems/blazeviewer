@@ -93,6 +93,7 @@ pub mod fs_tree;
 pub mod opening;
 mod pdf;
 pub use pdf::pdf_bytes;
+pub use rename::name_trouble;
 // AI generation metadata (task #137): ComfyUI / Automatic1111 recipes read out of
 // PNG text chunks. Pure parsing — its safety invariant is "a fact is emitted only
 // when every viable candidate agrees, else omitted."

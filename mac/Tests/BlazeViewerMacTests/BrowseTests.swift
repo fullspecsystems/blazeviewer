@@ -442,6 +442,22 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 3)
     }
 
+    /// A new folder, and another name for it and for a file. In a folder of the test's own.
+    func testRenameAndNewFolder() throws {
+        open("Rome")
+        XCTAssertNil(browse.newFolder())
+        let named = { self.browse.state.focus.map { self.browse.row($0).name } }
+        wait("the new folder is selected") { named() == "untitled folder" && !self.browse.state.pending }
+        let at = { BrowseAt(row: self.browse.state.focus ?? 0, version: self.browse.state.version) }
+        XCTAssertEqual(browse.rename(at(), to: "a/b"), browse.trouble(with: "a/b"))
+        XCTAssertNotNil(browse.trouble(with: ""))
+        XCTAssertNil(browse.rename(at(), to: "Best"))
+        wait("it has its name") { named() == "Best" && !self.browse.state.pending }
+        var there: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "Rome/Best").path, isDirectory: &there))
+        XCTAssertTrue(there.boolValue)
+    }
+
     /// The core knows what's selected, and this only carries it over.
     func testSeveralRowsSelected() throws {
         open("Iceland")

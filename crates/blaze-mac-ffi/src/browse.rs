@@ -401,6 +401,22 @@ impl AppCoreHandle {
         self.core.browse_view_picked()
     }
 
+    pub(crate) fn browse_rename(&mut self, version: u64, row: usize, name: &str) -> String {
+        self.core.now = Instant::now();
+        let done = self.core.browse_rename(At { version, row }, name);
+        done.err().unwrap_or_default()
+    }
+
+    pub(crate) fn browse_new_folder(&mut self) -> String {
+        self.core.now = Instant::now();
+        self.core.browse_new_folder().err().unwrap_or_default()
+    }
+
+    pub(crate) fn browse_name_trouble(&self, name: &str) -> String {
+        let trouble = blaze_app_core::name_trouble(name);
+        trouble.unwrap_or_default().to_string()
+    }
+
     pub(crate) fn browse_focus(&mut self, version: u64, row: usize) -> bool {
         self.core.browse_focus(At { version, row })
     }

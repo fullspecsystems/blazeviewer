@@ -366,6 +366,27 @@ final class BrowseModel {
     /// Show the selected folder or files in the viewer, or the folder that's listed.
     func viewPicked() { self.do { _ = core.browse_view_picked() } }
 
+    // MARK: Rename and New Folder (task #360)
+
+    /// Why the file or folder can't have that name, in words for the person, to say beside the field. `nil`: it's being renamed,
+    /// and stays selected. If the name turns out to be taken, a message says so and nothing has happened.
+    func rename(_ at: BrowseAt, to name: String) -> String? {
+        var trouble = ""
+        self.do { trouble = core.browse_rename(at.version, UInt(at.row), name).toString() }
+        return trouble.isEmpty ? nil : trouble
+    }
+    /// The same while somebody is still typing.
+    func trouble(with name: String) -> String? {
+        let trouble = core.browse_name_trouble(name).toString()
+        return trouble.isEmpty ? nil : trouble
+    }
+    /// A new folder in the one that's listed. It's selected as soon as it's there. `nil`: it's on its way.
+    func newFolder() -> String? {
+        var trouble = ""
+        self.do { trouble = core.browse_new_folder().toString() }
+        return trouble.isEmpty ? nil : trouble
+    }
+
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }
     func viewFolder(_ at: BrowseAt) { self.do { _ = core.browse_view_folder(at.version, Int64(at.row)) } }

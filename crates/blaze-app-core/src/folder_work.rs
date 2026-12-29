@@ -178,8 +178,8 @@ mod tests {
             assert_eq!(to(other), None, "{other}");
         }
         assert_eq!(
-            m.id("/trips/Rome/b.pdf\05").unwrap(),
-            "/trips/Roma/b.pdf\05"
+            m.id("/trips/Rome/b.pdf\u{0}5").unwrap(),
+            "/trips/Roma/b.pdf\u{0}5"
         );
         assert_eq!(m.id("cloud-photo-17"), None);
     }

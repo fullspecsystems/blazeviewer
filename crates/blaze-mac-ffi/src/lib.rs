@@ -7666,6 +7666,11 @@ mod ffi {
         fn browse_picked(&self) -> String;
         fn browse_pick_checked(&mut self);
         fn browse_view_picked(&mut self) -> bool;
+        // Rename and New Folder (task #360). Empty: it's begun. Otherwise why not, in words for the person.
+        fn browse_rename(&mut self, version: u64, row: usize, name: &str) -> String;
+        fn browse_new_folder(&mut self) -> String;
+        // Why nothing can be called that, or empty. Whether the name is taken turns out later.
+        fn browse_name_trouble(&self, name: &str) -> String;
         fn browse_focus(&mut self, version: u64, row: usize) -> bool;
         fn browse_scrolled(&mut self, version: u64, row: usize);
         fn browse_check(&mut self, version: u64, row: usize, through: bool) -> bool;
