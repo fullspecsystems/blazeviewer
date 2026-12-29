@@ -28,7 +28,7 @@ final class CoreModel {
     /// The Rust engine. All calls happen on the main actor.
     private let core: AppCoreHandle
     /// The file browser beside the photo, a trial behind a switch (task #260).
-    @ObservationIgnored private(set) lazy var browse = BrowseModel(core: core) { [weak self] in
+    @ObservationIgnored private(set) lazy var browse = BrowseModel(core: core, places: BrowsePlaces()) { [weak self] in
         self?.kick()
         self?.drainEffects()
     }

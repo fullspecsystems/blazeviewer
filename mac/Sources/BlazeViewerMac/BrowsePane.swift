@@ -16,7 +16,7 @@ struct BrowsePane: View {
     static let leastList: CGFloat = 190
     private static let leastTree: CGFloat = 140
 
-    private var hasTree: Bool { browse.state.tree != 0 && room >= Self.leastTree + Self.leastList }
+    private var hasTree: Bool { (browse.state.tree != 0 || browse.places != nil) && room >= Self.leastTree + Self.leastList }
     private var tree: CGFloat { min(max(browse.treeWidth, Self.leastTree), room - Self.leastList) }
     private var list: CGFloat { min(max(browse.listWidth, Self.leastList), room - (hasTree ? tree : 0)) }
 
@@ -27,7 +27,7 @@ struct BrowsePane: View {
             Divider()
             HStack(spacing: 0) {
                 if hasTree {
-                    BrowseTree(model: browse)
+                    BrowseSidebar(model: browse)
                         .frame(width: tree)
                         .overlay(alignment: .trailing) {
                             ResizeHandle(

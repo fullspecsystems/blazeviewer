@@ -485,6 +485,9 @@ pub struct Settings {
     /// The albums the same keys add to in the Mac's Photos library (task #258), by the library's own
     /// ids. Empty = none. Their names stay in the library.
     pub album_slots: Vec<String>,
+    /// Folders somebody has pinned to the sidebar of Browse (task #260), in their order. Only what was pinned on
+    /// purpose, and nothing about when it was opened (ADR-026).
+    pub pinned_folders: Vec<PathBuf>,
     /// **Export mode's preferences** (task #89, rung 2): format, JPEG quality, PNG
     /// compression, size. Preferences only (privacy #2) — never what was exported or where;
     /// *Strip metadata* is deliberately absent (it starts checked at every entry).
@@ -575,6 +578,7 @@ impl Default for Settings {
             // folder, so the digit keys stay inert on a fresh install (task #136).
             quick_sort: crate::quick_sort::cleared_slots(),
             album_slots: vec![String::new(); crate::quick_sort::SLOT_COUNT],
+            pinned_folders: Vec::new(),
             export: crate::export_panel::ExportPrefs::default(),
             load_notice: false,
         }
@@ -637,6 +641,9 @@ impl Settings {
         if self.picker_dir.is_some() {
             self.last_folder = None;
         }
+        let mut pinned = std::collections::HashSet::new();
+        self.pinned_folders
+            .retain(|p| p.is_absolute() && pinned.insert(p.clone()));
         let d = Settings::default();
         if !self.start_speed.is_finite() {
             self.start_speed = d.start_speed;

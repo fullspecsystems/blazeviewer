@@ -1,4 +1,4 @@
-// Browse's list and its tree (task #260), as the Mac's own tables: what's in sight is all that's made, however many
+// Browse's list (task #260), as the Mac's own table: what's in sight is all that's made, however many
 // files there are, the columns can be sorted and resized, and a row can be dragged to the photo, to Finder or anywhere else.
 //
 // The tables never have the keyboard. Keys go through the app's one monitor to the core, which knows what each of them
@@ -30,22 +30,13 @@ private final class BrowseRowView: NSTableRowView {
     }
 }
 
-/// The folder that's listed, as a sidebar marks it: grey, because the arrows aren't in the tree.
-private final class BrowseFolderRowView: NSTableRowView {
-    override var isEmphasized: Bool { get { false } set {} }
-    override func drawSelection(in dirty: NSRect) {
-        NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
-    }
-}
-
-@MainActor private func symbol(_ name: String, size: CGFloat, _ color: NSColor) -> NSImage? {
+@MainActor func browseSymbol(_ name: String, size: CGFloat, _ color: NSColor) -> NSImage? {
     let how = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
         .applying(NSImage.SymbolConfiguration(hierarchicalColor: color))
     return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(how)
 }
 
-@MainActor private func label(_ size: CGFloat = NSFont.systemFontSize) -> NSTextField {
+@MainActor func browseLabel(_ size: CGFloat = NSFont.systemFontSize) -> NSTextField {
     let text = NSTextField(labelWithString: "")
     text.font = .systemFont(ofSize: size)
     text.lineBreakMode = .byTruncatingMiddle
@@ -100,22 +91,37 @@ final class BrowseMenu: NSObject {
 
     static func fill(_ menu: NSMenu, _ row: Int, _ model: BrowseModel) {
         let r = model.row(row)
-        func add(_ title: String, _ what: @escaping () -> Void) {
-            let target = BrowseMenu(what)
-            let item = NSMenuItem(title: title, action: #selector(choose), keyEquivalent: "")
-            item.target = target
-            item.representedObject = target // a menu item doesn't hold on to its target
-            menu.addItem(item)
-        }
+        func add(_ title: String, _ what: @escaping () -> Void) { menu.addItem(item(title, what)) }
         add("Open") { model.open(row) }
         if r.isFolder { add("View Folder") { model.viewFolder(row) } }
         guard let url = model.url(row, isFolder: r.isFolder) else { return }
+        place(menu, url, isFolder: r.isFolder, model)
+    }
+
+    /// What can be done with a file or folder wherever it's listed.
+    static func place(_ menu: NSMenu, _ url: URL, isFolder: Bool, _ model: BrowseModel) {
+        func add(_ title: String, _ what: @escaping () -> Void) { menu.addItem(item(title, what)) }
         menu.addItem(.separator())
+        if isFolder {
+            if model.pins.contains(url.path) {
+                add("Unpin from Sidebar") { model.unpin(url.path) }
+            } else {
+                add("Pin to Sidebar") { model.pin(url.path) }
+            }
+        }
         add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         add("Copy Path") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.path, forType: .string)
         }
+    }
+
+    static func item(_ title: String, _ what: @escaping () -> Void) -> NSMenuItem {
+        let target = BrowseMenu(what)
+        let item = NSMenuItem(title: title, action: #selector(choose), keyEquivalent: "")
+        item.target = target
+        item.representedObject = target // a menu item doesn't hold on to its target
+        return item
     }
 }
 
@@ -125,7 +131,7 @@ final class BrowseMenu: NSObject {
 private final class BrowseNameCell: NSTableCellView {
     static let picture = NSSize(width: 44, height: 30)
     private let image = NSImageView()
-    private let name = label()
+    private let name = browseLabel()
     private let dot = NSView()
     private let check = NSImageView()
     private var file = ""
@@ -184,7 +190,7 @@ private final class BrowseNameCell: NSTableCellView {
 }
 
 private final class BrowseTextCell: NSTableCellView {
-    private let text = label()
+    private let text = browseLabel()
 
     init(right: Bool) {
         super.init(frame: .zero)
@@ -530,160 +536,6 @@ struct BrowseList: NSViewRepresentable {
             menu.removeAllItems()
             if menu === columnMenu { return fillColumnMenu() }
             if table.clickedRow >= 0 { BrowseMenu.fill(menu, table.clickedRow, model) }
-        }
-    }
-}
-
-// MARK: - The tree
-
-private final class BrowseFolderCell: NSTableCellView {
-    private let arrow = NSButton()
-    private let busy = NSProgressIndicator()
-    private let icon = NSImageView()
-    private let name = label()
-    private var indent: NSLayoutConstraint?
-    private var toggled: (() -> Void)?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        arrow.isBordered = false
-        arrow.imagePosition = .imageOnly
-        arrow.target = self
-        arrow.action = #selector(press)
-        arrow.refusesFirstResponder = true
-        busy.style = .spinning
-        busy.controlSize = .small
-        busy.isDisplayedWhenStopped = false
-        for v in [arrow, busy, icon] { v.translatesAutoresizingMaskIntoConstraints = false }
-        for v in [arrow, busy, icon, name] { addSubview(v) }
-        textField = name
-        let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
-        self.indent = indent
-        NSLayoutConstraint.activate([
-            indent,
-            arrow.widthAnchor.constraint(equalToConstant: 16),
-            arrow.heightAnchor.constraint(equalToConstant: 20),
-            arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
-            busy.centerXAnchor.constraint(equalTo: arrow.centerXAnchor),
-            busy.centerYAnchor.constraint(equalTo: centerYAnchor),
-            busy.widthAnchor.constraint(equalToConstant: 12),
-            busy.heightAnchor.constraint(equalToConstant: 12),
-            icon.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 2),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            icon.heightAnchor.constraint(equalToConstant: 18),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
-            name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            name.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not from a nib") }
-
-    func show(_ row: BrowseTreeRow, toggled: @escaping () -> Void) {
-        self.toggled = toggled
-        name.stringValue = row.name
-        name.textColor = row.isUp ? .secondaryLabelColor : .labelColor
-        // Deep down there'd be no room left for the names.
-        indent?.constant = 8 + CGFloat(min(row.depth, 8)) * 13
-        toolTip = row.isUp ? "Show \(row.name) in the tree" : row.path
-        icon.image = row.isUp ? symbol("arrow.up.left", size: 13, .secondaryLabelColor) : BrowseIcon.folder
-        let opens = row.hasChildren && !row.loading
-        arrow.isHidden = !opens
-        arrow.image = symbol(row.expanded ? "chevron.down" : "chevron.right", size: 9, .secondaryLabelColor)
-        arrow.setAccessibilityLabel(row.expanded ? "Collapse \(row.name)" : "Expand \(row.name)")
-        if row.loading { busy.startAnimation(nil) } else { busy.stopAnimation(nil) }
-    }
-
-    @objc private func press() { toggled?() }
-}
-
-struct BrowseTree: NSViewRepresentable {
-    let model: BrowseModel
-
-    func makeCoordinator() -> Coordinator { Coordinator(model) }
-    func makeNSView(context: Context) -> NSScrollView { context.coordinator.make() }
-    func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.show(model.state) }
-
-    @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        private let model: BrowseModel
-        private let table = BrowseNSTable()
-        private var version: UInt64?
-        private var folder: String?
-
-        init(_ model: BrowseModel) { self.model = model }
-
-        func make() -> NSScrollView {
-            table.addTableColumn(NSTableColumn(identifier: .init("folder")))
-            table.headerView = nil
-            table.style = .plain
-            table.rowHeight = 26
-            table.intercellSpacing = .zero
-            table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-            table.allowsTypeSelect = false
-            table.focusRingType = .none
-            table.backgroundColor = .clear
-            table.dataSource = self
-            table.delegate = self
-            table.target = self
-            table.action = #selector(clicked)
-            table.doubleAction = #selector(doubleClicked)
-            table.setDraggingSourceOperationMask(.copy, forLocal: true)
-            table.setDraggingSourceOperationMask(.copy, forLocal: false)
-            table.setAccessibilityLabel("Folders")
-            let scroll = NSScrollView()
-            scroll.documentView = table
-            scroll.drawsBackground = false
-            scroll.hasVerticalScroller = true
-            scroll.autohidesScrollers = true
-            return scroll
-        }
-
-        func show(_ now: BrowseState) {
-            guard version != now.tree else { return }
-            version = now.tree
-            table.reloadData()
-            let here = (0..<model.treeCount).first { model.treeRow($0).here }
-            table.selectRowIndexes(here.map { IndexSet(integer: $0) } ?? IndexSet(), byExtendingSelection: false)
-            // Its row can come later than the folder itself, because those above it are read first.
-            if let here, folder != now.folder {
-                folder = now.folder
-                table.scrollRowToVisible(here)
-            }
-        }
-
-        func numberOfRows(in tableView: NSTableView) -> Int { model.treeCount }
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { BrowseFolderRowView() }
-
-        func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-            let id = NSUserInterfaceItemIdentifier("folder")
-            let cell = tableView.makeView(withIdentifier: id, owner: nil) as? BrowseFolderCell ?? BrowseFolderCell()
-            cell.identifier = id
-            let r = model.treeRow(row)
-            cell.show(r) { [model] in model.toggleTree(r) }
-            return cell
-        }
-
-        /// The folder that's listed is the one that's marked, and the core says when it's another.
-        func tableView(
-            _ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet
-        ) -> IndexSet { tableView.selectedRowIndexes }
-
-        @objc private func clicked() {
-            guard table.clickedRow >= 0 else { return model.takeKeys() }
-            model.clickTree(model.treeRow(table.clickedRow))
-        }
-
-        @objc private func doubleClicked() {
-            guard table.clickedRow >= 0 else { return }
-            model.openTree(model.treeRow(table.clickedRow))
-        }
-
-        func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-            let r = model.treeRow(row)
-            return r.path.isEmpty ? nil : URL(fileURLWithPath: r.path, isDirectory: true) as NSURL
         }
     }
 }

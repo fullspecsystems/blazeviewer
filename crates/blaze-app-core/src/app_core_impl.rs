@@ -21,6 +21,7 @@ mod background;
 mod batch;
 mod browse;
 mod browse_keys;
+mod browse_pins;
 mod browse_tiles;
 pub(crate) mod browse_tree;
 mod bursts;

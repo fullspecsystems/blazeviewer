@@ -84,6 +84,10 @@ final class BrowseModel {
 
     private(set) var state = BrowseState()
     private(set) var types: [BrowseType] = []
+    /// The folders pinned in Blaze.
+    private(set) var pins: [String] = []
+    /// What the Mac adds to the sidebar. `nil` in a test: nobody's own folders belong in there.
+    let places: BrowsePlaces?
     /// Goes up when somebody asks for the filter with ⌘F.
     private(set) var filterAsked = 0
     /// The last of those that the field has answered. It may not have been there yet when it was asked for.
@@ -105,8 +109,11 @@ final class BrowseModel {
     @ObservationIgnored weak var menuItem: NSMenuItem?
 
     /// `on`: for tests, which don't need the switch.
-    init(core: AppCoreHandle, on: Bool = BrowseModel.isOn, pump: @escaping () -> Void) {
+    init(
+        core: AppCoreHandle, on: Bool = BrowseModel.isOn, places: BrowsePlaces? = nil, pump: @escaping () -> Void
+    ) {
         self.core = core
+        self.places = places
         self.on = on
         self.pump = pump
     }
@@ -122,7 +129,7 @@ final class BrowseModel {
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked), away: v.away)
-        if !new.visible { pictures.removeAll() }
+        if !new.visible { pictures.removeAll() } else if !state.visible { places?.read() }
         menuItem?.state = new.visible ? .on : .off
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }
@@ -132,6 +139,8 @@ final class BrowseModel {
                 on: v.types >> UInt32(i) & 1 == 1)
         }
         if types != self.types { self.types = types }
+        let pins = (0..<Int(core.browse_pin_count())).map { core.browse_pin_at(UInt($0)).toString() }
+        if pins != self.pins { self.pins = pins }
     }
 
     // MARK: - Rows
@@ -263,6 +272,26 @@ final class BrowseModel {
             if row.isUp { core.browse_tree_up() } else if !row.here { core.browse_to(row.path) }
         }
     }
+
+    /// A folder of the sidebar that isn't in the tree. What's listed already stays as it is.
+    func goTo(_ path: String) {
+        self.do {
+            core.browse_take_keys(true)
+            if path != state.folder { core.browse_to(path) }
+        }
+    }
+
+    /// The same, and load it into the viewer. The first click of a double-click has listed it.
+    func openPlace(_ path: String) {
+        self.do {
+            if path != state.folder { core.browse_to(path) }
+            _ = core.browse_view_folder(state.version, -1)
+        }
+    }
+
+    /// `at`: before that one, or after all of them.
+    func pin(_ path: String, at: Int? = nil) { self.do { _ = core.browse_pin(path, Int64(at ?? -1)) } }
+    func unpin(_ path: String) { self.do { _ = core.browse_unpin(path) } }
 
     func toggleTree(_ row: BrowseTreeRow) { self.do { core.browse_tree_toggle(row.path) } }
 

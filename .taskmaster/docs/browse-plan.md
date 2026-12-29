@@ -125,7 +125,12 @@ Not measured: a real window, and the time to the photo on the display.
 14. **⌘F opens Browse with the cursor in the filter** (the owner's idea). With a transcript open it's the transcript's, unless somebody is at work in
     Browse. A search will come to the same field.
 15. **The sidebar has Finder's Favorites and the drives, and folders pinned in Blaze.** Pins are only in Blaze and only when somebody pins, so they
-    fit the privacy rule. Not built yet. Favorites come from `LSSharedFileList`, deprecated without a replacement, so there's a fallback.
+    fit the privacy rule (ADR-026). Built, not looked at in a real window yet. Favorites come from `LSSharedFileList`, deprecated without a replacement, so there's a fallback.
+
+16. **→ opens a folder in the list without going into it, ← closes it**, as in Finder, if it can be done. In the list only, with a triangle before each
+    folder. It's a step of its own: rows get a depth, and sorting, the filter, checks and following the viewer have to go by it. **It has to work
+    in archives, albums and discs too** (the owner), so it's built on `Listing` and not on folders on disk.
+17. The bar's buttons are **the system's own** (glass, one capsule for back and forward), not drawn by hand.
 
 **Suggested, not confirmed yet**
 

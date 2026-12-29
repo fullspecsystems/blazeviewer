@@ -24,7 +24,14 @@ final class BrowseTests: XCTestCase {
             try picture(i).write(to: root.appending(path: "Iceland/\(name).jpg"))
         }
         core = AppCoreHandle(800, 600, 2)
-        browse = BrowseModel(core: core, on: true) { [weak self] in self?.work() }
+        // Made up: a test shows nobody's own favorites and drives.
+        let place = { [root] (name: String, symbol: String) in
+            BrowsePlace(name: name, path: root.appending(path: name).path, symbol: symbol)
+        }
+        let places = BrowsePlaces(
+            favorites: [place("Rome", "folder"), BrowsePlace(name: "Pictures", path: root.path, symbol: "photo")],
+            drives: [BrowsePlace(name: "Macintosh HD", path: "/", symbol: "internaldrive")])
+        browse = BrowseModel(core: core, on: true, places: places) { [weak self] in self?.work() }
     }
 
     override func tearDown() async throws {
@@ -181,6 +188,70 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowsePane.empty("", [videos, photos]), "Nothing of these types here")
         XCTAssertEqual(BrowsePane.empty("lake", [videos]), "Nothing here matches “lake”")
         XCTAssertEqual(BrowsePane.empty("", []), "No photos, videos or folders here")
+    }
+
+    /// Finder's, those pinned in Blaze, the drives, and the folders around this one, in that order.
+    func testTheSidebar() throws {
+        open("Iceland")
+        wait("the tree") { browse.treeCount > 2 }
+        let side = BrowseSidebar.Coordinator(browse)
+        let table = try XCTUnwrap(side.make().documentView as? NSTableView)
+        side.show(browse.state)
+        let said = {
+            side.rows.map { row in
+                switch row {
+                case .head(let title): "[\(title)]"
+                case .pins: "[Pinned]"
+                case .place(let place, let pinned): place.name + (pinned ? "*" : "")
+                case .folder(let i): "/" + self.browse.treeRow(i).name
+                }
+            }
+        }
+        let marked = { table.selectedRowIndexes.map { said()[$0] } }
+        XCTAssertEqual(Array(said().prefix(6)), ["[Favorites]", "Rome", "Pictures", "[Pinned]", "[Locations]", "Macintosh HD"])
+        XCTAssertEqual(said()[6], "[Folders]")
+        XCTAssertEqual(marked(), ["/Iceland"])
+
+        // A pin, and another one before it.
+        let iceland = root.appending(path: "Iceland").path
+        browse.pin(iceland)
+        browse.pin(root.path, at: 0)
+        side.show(browse.state)
+        XCTAssertEqual(Array(said()[3...6]), ["[Pinned]", "Pictures*", "Iceland*", "[Locations]"])
+        XCTAssertEqual(marked(), ["Iceland*", "/Iceland"], "wherever it is")
+        // Where a folder that's dropped lands: among the pins, never in the tree.
+        XCTAssertEqual(side.pinPlace(0), 0)
+        XCTAssertEqual(side.pinPlace(5), 1)
+        XCTAssertEqual(side.pinPlace(6), 2)
+        XCTAssertEqual(side.pinPlace(8), 2)
+        XCTAssertNil(side.pinPlace(9), "a drag that ends where it began")
+
+        // A favorite is listed with a click, and the viewer hears of it with a double-click.
+        browse.goTo(root.appending(path: "Rome").path)
+        wait("Rome is listed") { browse.state.folder.hasSuffix("/Rome") && browse.state.rows == 1 }
+        side.show(browse.state)
+        XCTAssertEqual(marked(), ["Rome", "/Rome"])
+        XCTAssertEqual(browse.state.onScreen, -1, "nothing is loaded by it")
+        browse.openPlace(root.appending(path: "Rome").path)
+        wait("Rome is viewed") { !browse.state.away && browse.state.onScreen >= 0 }
+
+        browse.unpin(iceland)
+        browse.unpin(root.path)
+        side.show(browse.state)
+        XCTAssertEqual(Array(said()[3...4]), ["[Pinned]", "[Locations]"])
+    }
+
+    /// By the address alone, for a drive may be asleep.
+    func testWhatOfFindersListIsShown() {
+        let folder = URL(fileURLWithPath: "/Volumes/Away/Photos", isDirectory: true)
+        XCTAssertTrue(BrowsePlaces.shows(folder))
+        XCTAssertEqual(BrowsePlaces.symbol(folder), "folder")
+        XCTAssertFalse(BrowsePlaces.shows(URL(fileURLWithPath: "/Applications", isDirectory: true)))
+        XCTAssertFalse(BrowsePlaces.shows(URL(fileURLWithPath: "/Applications/Blaze Viewer.app", isDirectory: true)))
+        XCTAssertFalse(BrowsePlaces.shows(URL(fileURLWithPath: "/a/Recents.cannedSearch", isDirectory: true)))
+        XCTAssertFalse(BrowsePlaces.shows(URL(string: "nwnode://domain-AirDrop")!))
+        XCTAssertEqual(BrowsePlaces.usual().map(\.symbol).first, "menubar.dock.rectangle")
+        XCTAssertEqual(BrowsePlaces.symbol(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)), "house")
     }
 
     /// ⌘F opens Browse if it's closed, and asks for the filter either way.

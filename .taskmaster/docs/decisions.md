@@ -468,3 +468,9 @@ The app is **Blaze Viewer**. The website is `blazeviewer.app` and update feeds
 use `downloads.blazeviewer.app`. See the [rename record](rename-blazeviewer.md)
 for platform identifiers and [task #187](../plans/187-blaze-prefix.md) for
 the Rust and Swift names.
+
+### ADR-026 — Folders pinned in Browse are kept in the settings
+*Decided 2026-12-29 (owner).* A folder can be pinned to Browse's sidebar. It's in Blaze only, not in Finder or Explorer. The settings
+file holds its path (`pinned_folders`), because the person asked for exactly that, as with a Quick Sort folder: "it's the sort of thing that
+a user would be doing consciously, so I feel like it's in line with our privacy guarantee". Nothing is pinned by itself, and nothing says when
+or how often a pinned folder was opened. Finder's Favorites and the drives are shown beside them and never written down.

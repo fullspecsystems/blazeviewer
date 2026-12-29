@@ -1,0 +1,375 @@
+// Browse's sidebar (task #260): Finder's Favorites, the folders pinned in Blaze, the drives, and the folders around the one
+// that's listed. One table for all of them, as in Finder, so they scroll together.
+//
+// A click lists a folder, and a double-click loads it into the viewer. Folders can be dragged out of it, and onto the upper
+// part to be pinned.
+
+import AppKit
+import SwiftUI
+
+/// A line of the sidebar.
+enum BrowseSideRow: Equatable {
+    case head(String)
+    /// The heading over the pins has a button that pins the folder that's listed.
+    case pins
+    case place(BrowsePlace, pinned: Bool)
+    /// Its number in the tree.
+    case folder(Int)
+
+    @MainActor static func all(_ model: BrowseModel) -> [BrowseSideRow] {
+        var rows: [BrowseSideRow] = []
+        let tree = (0..<model.treeCount).map(BrowseSideRow.folder)
+        guard let places = model.places else { return tree }
+        if !places.favorites.isEmpty {
+            rows.append(.head("Favorites"))
+            rows += places.favorites.map { .place($0, pinned: false) }
+        }
+        rows.append(.pins)
+        rows += model.pins.map { path in
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            return .place(BrowsePlace(name: url.lastPathComponent, path: path, symbol: BrowsePlaces.symbol(url)), pinned: true)
+        }
+        if !places.drives.isEmpty {
+            rows.append(.head("Locations"))
+            rows += places.drives.map { .place($0, pinned: false) }
+        }
+        if !tree.isEmpty { rows.append(.head("Folders")) }
+        return rows + tree
+    }
+}
+
+/// The folder that's listed, as a sidebar marks it: grey, because the arrows aren't in here.
+private final class BrowseSideRowView: NSTableRowView {
+    override var isEmphasized: Bool { get { false } set {} }
+    override func drawSelection(in dirty: NSRect) {
+        NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
+    }
+}
+
+private final class BrowseHeadCell: NSTableCellView {
+    private let name = browseLabel(11)
+    private let add = NSButton()
+    private var pressed: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        name.font = .systemFont(ofSize: 11, weight: .semibold)
+        name.textColor = .secondaryLabelColor
+        add.isBordered = false
+        add.image = browseSymbol("plus", size: 11, .secondaryLabelColor)
+        add.target = self
+        add.action = #selector(press)
+        add.refusesFirstResponder = true
+        add.translatesAutoresizingMaskIntoConstraints = false
+        for v in [name, add] { addSubview(v) }
+        NSLayoutConstraint.activate([
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            name.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            add.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            add.centerYAnchor.constraint(equalTo: name.centerYAnchor),
+            add.widthAnchor.constraint(equalToConstant: 20),
+            add.heightAnchor.constraint(equalToConstant: 20),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// `pin`: the folder that the button would pin, and what it does then.
+    func show(_ title: String, pin: (name: String, how: () -> Void)? = nil, button: Bool = false) {
+        name.stringValue = title
+        add.isHidden = !button
+        add.isEnabled = pin != nil
+        let words = pin.map { "Pin “\($0.name)”" } ?? "This folder is pinned already"
+        add.toolTip = words
+        add.setAccessibilityLabel(words)
+        pressed = pin?.how
+    }
+
+    @objc private func press() { pressed?() }
+}
+
+private final class BrowseFolderCell: NSTableCellView {
+    private let arrow = NSButton()
+    private let busy = NSProgressIndicator()
+    private let icon = NSImageView()
+    private let name = browseLabel()
+    private var indent: NSLayoutConstraint?
+    private var toggled: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        arrow.isBordered = false
+        arrow.imagePosition = .imageOnly
+        arrow.target = self
+        arrow.action = #selector(press)
+        arrow.refusesFirstResponder = true
+        busy.style = .spinning
+        busy.controlSize = .small
+        busy.isDisplayedWhenStopped = false
+        for v in [arrow, busy, icon] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for v in [arrow, busy, icon, name] { addSubview(v) }
+        textField = name
+        let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
+        self.indent = indent
+        NSLayoutConstraint.activate([
+            indent,
+            arrow.widthAnchor.constraint(equalToConstant: 16),
+            arrow.heightAnchor.constraint(equalToConstant: 20),
+            arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
+            busy.centerXAnchor.constraint(equalTo: arrow.centerXAnchor),
+            busy.centerYAnchor.constraint(equalTo: centerYAnchor),
+            busy.widthAnchor.constraint(equalToConstant: 12),
+            busy.heightAnchor.constraint(equalToConstant: 12),
+            icon.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 2),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
+            name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            name.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    func show(_ row: BrowseTreeRow, toggled: @escaping () -> Void) {
+        self.toggled = toggled
+        name.stringValue = row.name
+        name.textColor = row.isUp ? .secondaryLabelColor : .labelColor
+        // Deep down there'd be no room left for the names.
+        indent?.constant = 8 + CGFloat(min(row.depth, 8)) * 13
+        toolTip = row.isUp ? "Show \(row.name) in the tree" : row.path
+        icon.image = row.isUp ? browseSymbol("arrow.up.left", size: 13, .secondaryLabelColor) : BrowseIcon.folder
+        let opens = row.hasChildren && !row.loading
+        arrow.isHidden = !opens
+        arrow.image = browseSymbol(row.expanded ? "chevron.down" : "chevron.right", size: 9, .secondaryLabelColor)
+        arrow.setAccessibilityLabel(row.expanded ? "Collapse \(row.name)" : "Expand \(row.name)")
+        if row.loading { busy.startAnimation(nil) } else { busy.stopAnimation(nil) }
+    }
+
+    /// One of Finder's, a pin or a drive, with a line symbol in the accent colour as in Finder.
+    func show(_ place: BrowsePlace) {
+        toggled = nil
+        name.stringValue = place.name
+        name.textColor = .labelColor
+        indent?.constant = -6
+        toolTip = place.path
+        icon.image = browseSymbol(place.symbol, size: 14, .controlAccentColor)
+        arrow.isHidden = true
+        busy.stopAnimation(nil)
+    }
+
+    @objc private func press() { toggled?() }
+}
+
+struct BrowseSidebar: NSViewRepresentable {
+    let model: BrowseModel
+    /// Read here, so that SwiftUI comes back when they change.
+    let pins: [String]
+    let places: [[BrowsePlace]]
+
+    init(model: BrowseModel) {
+        self.model = model
+        pins = model.pins
+        places = [model.places?.favorites ?? [], model.places?.drives ?? []]
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(model) }
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.make() }
+    func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.show(model.state) }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+        private let model: BrowseModel
+        private let table = BrowseNSTable()
+        private(set) var rows: [BrowseSideRow] = []
+        private var version: UInt64?
+        private var folder: String?
+
+        init(_ model: BrowseModel) { self.model = model }
+
+        func make() -> NSScrollView {
+            table.addTableColumn(NSTableColumn(identifier: .init("folder")))
+            table.headerView = nil
+            table.style = .plain
+            table.rowHeight = 26
+            table.intercellSpacing = .zero
+            table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+            table.allowsMultipleSelection = true // a folder can be a favorite and in the tree
+            table.allowsTypeSelect = false
+            table.focusRingType = .none
+            table.backgroundColor = .clear
+            table.dataSource = self
+            table.delegate = self
+            table.target = self
+            table.action = #selector(clicked)
+            table.doubleAction = #selector(doubleClicked)
+            table.setDraggingSourceOperationMask(.copy, forLocal: true)
+            table.setDraggingSourceOperationMask(.copy, forLocal: false)
+            table.registerForDraggedTypes([.fileURL])
+            table.setAccessibilityLabel("Sidebar")
+            let menu = NSMenu()
+            menu.delegate = self
+            table.menu = menu
+            let scroll = NSScrollView()
+            scroll.documentView = table
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            return scroll
+        }
+
+        func show(_ now: BrowseState) {
+            let new = BrowseSideRow.all(model)
+            guard version != now.tree || rows != new || folder != now.folder else { return }
+            (version, rows) = (now.tree, new)
+            table.reloadData()
+            let here = IndexSet(rows.indices.filter { isHere(rows[$0], now.folder) })
+            table.selectRowIndexes(here, byExtendingSelection: false)
+            // The tree's row can come later than the folder itself, because those above it are read first.
+            let inTree = here.last { if case .folder = rows[$0] { true } else { false } }
+            if let inTree, folder != now.folder {
+                // Nobody who has clicked a favorite wants the list to run away from under the pointer.
+                if here.count == 1 { table.scrollRowToVisible(inTree) }
+                folder = now.folder
+            }
+        }
+
+        private func isHere(_ row: BrowseSideRow, _ folder: String) -> Bool {
+            switch row {
+            case .folder(let i): model.treeRow(i).here
+            case .place(let place, _): place.path == folder
+            case .head, .pins: false
+            }
+        }
+
+        // MARK: Rows
+
+        func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { BrowseSideRowView() }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            switch rows[row] {
+            case .head, .pins: row == 0 ? 24 : 32
+            case .place, .folder: 26
+            }
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+            switch rows[row] {
+            case .head(let title):
+                let cell: BrowseHeadCell = made("head")
+                cell.show(title)
+                return cell
+            case .pins:
+                let cell: BrowseHeadCell = made("head")
+                let folder = model.state.folder
+                let new = !folder.isEmpty && !model.pins.contains(folder)
+                let name = (folder as NSString).lastPathComponent
+                cell.show("Pinned", pin: new ? (name, { [model] in model.pin(folder) }) : nil, button: true)
+                return cell
+            case .place(let place, _):
+                let cell: BrowseFolderCell = made("folder")
+                cell.show(place)
+                return cell
+            case .folder(let i):
+                let cell: BrowseFolderCell = made("folder")
+                let r = model.treeRow(i)
+                cell.show(r) { [model] in model.toggleTree(r) }
+                return cell
+            }
+        }
+
+        private func made<Cell: NSView>(_ id: String) -> Cell {
+            let id = NSUserInterfaceItemIdentifier(id)
+            let cell = table.makeView(withIdentifier: id, owner: nil) as? Cell ?? Cell()
+            cell.identifier = id
+            return cell
+        }
+
+        /// The folder that's listed is the one that's marked, and the core says when it's another.
+        func tableView(
+            _ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet
+        ) -> IndexSet { tableView.selectedRowIndexes }
+
+        // MARK: Clicks
+
+        private var pointedAt: BrowseSideRow? { rows.indices.contains(table.clickedRow) ? rows[table.clickedRow] : nil }
+
+        @objc private func clicked() {
+            switch pointedAt {
+            case .folder(let i): model.clickTree(model.treeRow(i))
+            case .place(let place, _): model.goTo(place.path)
+            case .head, .pins, nil: model.takeKeys()
+            }
+        }
+
+        @objc private func doubleClicked() {
+            switch pointedAt {
+            case .folder(let i): model.openTree(model.treeRow(i))
+            case .place(let place, _): model.openPlace(place.path)
+            case .head, .pins, nil: break
+            }
+        }
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            guard let row = pointedAt, let path = path(row) else { return }
+            menu.addItem(BrowseMenu.item("View Folder") { [model] in model.openPlace(path) })
+            BrowseMenu.place(menu, URL(fileURLWithPath: path, isDirectory: true), isFolder: true, model)
+        }
+
+        private func path(_ row: BrowseSideRow) -> String? {
+            let path = switch row {
+            case .folder(let i): model.treeRow(i).path
+            case .place(let place, _): place.path
+            case .head, .pins: ""
+            }
+            return path.isEmpty ? nil : path
+        }
+
+        // MARK: Dragging
+
+        func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+            path(rows[row]).map { URL(fileURLWithPath: $0, isDirectory: true) as NSURL }
+        }
+
+        /// Where a folder that's dropped above `row` would be pinned. `nil` in the tree, or a drag that ends where it began
+        /// would pin something.
+        func pinPlace(_ row: Int) -> Int? {
+            guard let head = rows.firstIndex(of: .pins) else { return nil }
+            let tree = rows.firstIndex(of: .head("Folders")) ?? rows.count
+            guard row <= tree else { return nil }
+            return min(max(row - head - 1, 0), model.pins.count)
+        }
+
+        /// Folders only, going by the address: the drive isn't asked while somebody drags.
+        private func folders(_ info: any NSDraggingInfo) -> [String] {
+            let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            return (urls as? [URL] ?? []).filter(\.hasDirectoryPath).map(\.path)
+        }
+
+        func tableView(
+            _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+            proposedDropOperation operation: NSTableView.DropOperation
+        ) -> NSDragOperation {
+            guard let place = pinPlace(row), let head = rows.firstIndex(of: .pins), !folders(info).isEmpty else { return [] }
+            tableView.setDropRow(head + 1 + place, dropOperation: .above)
+            return .copy
+        }
+
+        func tableView(
+            _ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation
+        ) -> Bool {
+            guard var place = pinPlace(row) else { return false }
+            for folder in folders(info) {
+                model.pin(folder, at: place)
+                place = (model.pins.firstIndex(of: folder) ?? place) + 1
+            }
+            return true
+        }
+    }
+}

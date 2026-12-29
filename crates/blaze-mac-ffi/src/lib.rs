@@ -7569,6 +7569,10 @@ mod ffi {
         fn browse_path(&self, row: usize) -> String;
         fn browse_tree_count(&self) -> usize;
         fn browse_tree_row(&self, row: usize) -> BrowseTreeRowFfi;
+        fn browse_pin_count(&self) -> usize;
+        fn browse_pin_at(&self, number: usize) -> String;
+        fn browse_pin(&mut self, folder: &str, at: i64) -> bool;
+        fn browse_unpin(&mut self, folder: &str) -> bool;
         fn browse_tree_toggle(&mut self, folder: &str);
         fn browse_tree_up(&mut self);
         fn browse_row(&self, row: usize) -> BrowseRowFfi;

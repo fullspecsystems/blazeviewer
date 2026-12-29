@@ -242,6 +242,27 @@ impl AppCoreHandle {
         }
     }
 
+    pub(crate) fn browse_pin_count(&self) -> usize {
+        self.core.browse_pins().len()
+    }
+
+    pub(crate) fn browse_pin_at(&self, number: usize) -> String {
+        let pin = self.core.browse_pins().get(number);
+        pin.map_or(String::new(), |p| p.to_string_lossy().into_owned())
+    }
+
+    /// Before the pin at this place, or after all of them with a negative one.
+    pub(crate) fn browse_pin(&mut self, folder: &str, at: i64) -> bool {
+        self.core.now = Instant::now();
+        let at = usize::try_from(at).ok();
+        self.core.browse_pin(std::path::Path::new(folder), at)
+    }
+
+    pub(crate) fn browse_unpin(&mut self, folder: &str) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_unpin(std::path::Path::new(folder))
+    }
+
     pub(crate) fn browse_tree_toggle(&mut self, folder: &str) {
         self.core.now = Instant::now();
         self.core.browse_tree_toggle(std::path::Path::new(folder));
