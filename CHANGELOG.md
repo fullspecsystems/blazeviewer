@@ -33,6 +33,7 @@ with any pre-release suffix carried only by the tag.
 - On the Mac, holding down Command-Delete moves one photo to the Trash, and not one after another until you let go.
 - Deleting a photo that another program has deleted already goes on to the next one and says so. Before, Blaze asked whether to delete
   it for good, and then said that it couldn't.
+- On the Mac, Esc and Return work again in the transcript's search. Esc leaves the search, and Return plays from what was found.
 - On Windows, Undo brings back a deleted photo again when the Recycle Bin holds a shortcut. Before, a single shortcut there
   meant no deleted file could be undone.
 
