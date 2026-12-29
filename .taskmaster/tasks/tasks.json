@@ -2232,16 +2232,6 @@
         "subtasks": []
       },
       {
-        "id": 345,
-        "title": "Mac: the title-bar icon asks no disk on the main thread",
-        "description": "Each photo that's stayed on for 0.2 s makes about 11 small questions to the disk on the main thread, all from setting the window's representedURL. On a share that stops answering this can hold the window.",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": [],
-        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. The calls are confirmed by a trace, the freeze itself wasn't provoked. The check that comes first runs elsewhere, but the system asks again when the icon is set. The icon can still be dragged and Command-clicked afterwards."
-      },
-      {
         "id": 346,
         "title": "Mac: F takes less of the main thread",
         "description": "Going into Blaze's F mode and out holds the main thread for 120 to 220 ms in a release build on a fast Mac: the window's style, its size and the layout in one go.",

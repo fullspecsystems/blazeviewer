@@ -22,6 +22,8 @@ with any pre-release suffix carried only by the tag.
 - Mac: You can go from Quick Full Screen straight into the Mac's own full screen. View > Enter Full Screen and Control-Command-F did nothing there.
 - Mac: In the Mac's own full screen, the View menu now says Exit Full Screen.
 - Mac: After the Mac's own full screen, the window goes back to the size and place it had. Unless Blaze had been started with a file, it came back smaller and in the middle of the screen, and stayed that way the next time.
+- Mac: Settings opens over the photo when Blaze is in the Mac's own full screen. It opened on the desktop, and the Mac switched there.
+- Mac: Browsing a network share no longer waits for the icon in the title bar. For a file there, the icon now appears when the pointer is over the title. A share that was slow or had stopped answering could hold the window.
 - Shortcuts with Ctrl, and with Command or Control on the Mac, go by the letter printed on the key, on French, German, Dvorak and other keyboards. On a French Mac keyboard, Command-Q quits again instead of selecting every photo. Select All, Undo and Settings work from their own keys, too. The digit row and the keys without Ctrl or Command stay where they are.
 - In a small window, the times under a zoomed-in waveform no longer print over the title of the chapter or track that's playing. The waveform is a little shorter instead.
 - Before a song or module plays, the bar shows the same length as its card and as while it plays. It could say a second more until then.

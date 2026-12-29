@@ -6119,6 +6119,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "For 0.11.2 (the owner, 2026-12-28). Ember writes the shared rule, a pure function in blaze-app-core with tables for French, German, Dvorak, Russian and US, and uses it in the winit shell. Fabio uses the same one on the Mac.\n\nThe rule: without Command or Ctrl a key counts by its position, as today, so that Z and X are side by side everywhere. With either of them:\n1. The digit row, the number pad and keys that print nothing keep their position. (On a French keyboard the 6 key prints \"-\", and Ctrl+6 has to stay Ctrl+6.)\n2. A key that prints a Latin letter without Shift counts as that letter.\n3. A key that prints a comma, a period, a slash, a semicolon, \"=\", \"-\" or a bracket counts as that one, and \"+\" counts as \"=\". So do \"'\", \"\\\" and \"`\" (Ember, 2026-12-28): on Dvorak the apostrophe is where US has Q, and Command+' mustn't quit.\n4. Everything else keeps its position, such as Russian letters and dead keys.\n\nShift and Option don't change which key it is. The key that was pressed stays the same until it's let go, whatever happens to Command or Ctrl meanwhile, or a held key gets stuck. The same rule goes for the Shortcuts editor (what it records is what works) and for the search field of the transcript. On a US keyboard nothing may change. A shortcut that somebody recorded on another layout may move to the key that prints its letter, which belongs in the changelog. AltGr on Windows is Ctrl and Alt together, and typing with it isn't a shortcut.\n\nOn main since 2026-12-28 for 0.11.2: the shared rule (4924f6d2) and Windows and Linux (2b0c0a73) by Ember, the Mac (39047e4f) by Fabio. Tried with real keys on macOS 27 with the French, Dvorak and Russian layouts. On Windows a real French layout is still to be tried (check 37 of the owner's list), and Linux was only tested by its unit tests."
+      },
+      {
+        "id": 345,
+        "title": "Mac: the title-bar icon asks no disk on the main thread",
+        "description": "Each photo that's stayed on for 0.2 s makes about 11 small questions to the disk on the main thread, all from setting the window's representedURL. On a share that stops answering this can hold the window.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. The calls are confirmed by a trace, the freeze itself wasn't provoked. The check that comes first runs elsewhere, but the system asks again when the icon is set. The icon can still be dragged and Command-clicked afterwards.\n\nOn main since 2026-12-28 for 0.11.2 (865e1d4e, 43fa86af, by Fabio). For a file on a share, the title bar's file is set only when the pointer is over the title and another thread has had an answer. macOS asks the disk six times on the app's own thread whenever it's set, and nothing spares it that. With the transparent toolbar off it goes the way it went before. Dragging the icon and the Command-click on a share are still to be tried by a person (check 38). Settings coming up over the viewer in the Mac's full screen is a2da1959."
       }
     ]
   }

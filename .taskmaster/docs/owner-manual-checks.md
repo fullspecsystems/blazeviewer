@@ -70,6 +70,10 @@ and paths go in `.taskmaster/local/notes.md`, never here.
   rolls. (#168.3)
 - [ ] **14. Delete and Undo.** **Delete**, then **⌘Z**, on a photo and on a Live Photo. Press
   Return on the permanent-delete warning. *Expect* the right photo back. (#168.11)
+- [ ] **38. The file in the title bar, on a network drive.** From 0.11.2 on. Open a photo on a share and move the pointer onto its name in
+  the title bar. *Expect* the small icon within a moment. Drag it into a Finder window or a mail, then **⌘-click** the name. *Expect* the
+  list of folders. Then move the pointer away and hold Space through a folder there. *Expect* no hitches. (#345. The icon was seen in a test
+  Mac, but nobody could try dragging it or the ⌘-click there.)
 
 ## Mac, with real displays or a disc folder
 
