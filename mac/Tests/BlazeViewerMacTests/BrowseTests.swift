@@ -1634,6 +1634,96 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(browse.selectedRows, [])
     }
 
+    // MARK: View > Hide Sidebar
+
+    /// The core remembers whether the sidebar is there. The menu item says which way it goes, and is only there to
+    /// choose while Browse is on screen. The Mac's favorites and drives aren't asked for while nobody sees them.
+    func testTheSidebarCanBeHidden() throws {
+        let reads = Reads()
+        let places = BrowsePlaces(reading: { reads.one() }, { reads.one() })
+        let model = BrowseModel(core: core, on: true, places: places) { [weak self] in self?.work() }
+        func settle(_ seconds: TimeInterval = 0.15) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                work()
+                model.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+        }
+        func until(_ count: Int, _ what: String) {
+            let end = Date().addingTimeInterval(5)
+            while Date() < end, reads.count != count { settle(0.02) }
+            settle()
+            XCTAssertEqual(reads.count, count, what)
+        }
+        let front = {
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+            settle(0.03)
+        }
+        // Whoever runs this has settings of their own: the sidebar is there again afterwards.
+        defer {
+            reads.hold(false)
+            core.browse_set_sidebar(true)
+            core.browse_show(false)
+        }
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        model.sidebarItem = item
+        core.browse_set_sidebar(true)
+        model.refresh()
+        XCTAssertFalse(item.isEnabled, "no Browse on screen, no sidebar to hide")
+
+        core.browse_show(true)
+        model.refresh()
+        XCTAssertTrue(model.sidebar)
+        XCTAssertEqual(item.title, "Hide Sidebar")
+        XCTAssertTrue(item.isEnabled)
+        until(2, "Browse opens with its sidebar: Favorites and drives, once each")
+
+        model.toggleSidebar()
+        XCTAssertFalse(model.sidebar)
+        XCTAssertFalse(core.browse_sidebar(), "the core has it, to remember")
+        XCTAssertEqual(item.title, "Show Sidebar")
+        XCTAssertTrue(item.isEnabled)
+        for _ in 0..<3 { front() }
+        until(2, "hidden, nobody is asked")
+
+        model.toggleSidebar()
+        XCTAssertTrue(model.sidebar)
+        XCTAssertEqual(item.title, "Hide Sidebar")
+        until(4, "there again: asked again")
+
+        core.browse_show(false)
+        model.refresh()
+        XCTAssertFalse(item.isEnabled)
+    }
+
+    /// Hidden, the sidebar leaves its room to the list, as in Finder: the pane stays as wide as it was. That room isn't
+    /// the list's own width, which is kept for when the sidebar is back.
+    func testTheListGetsTheHiddenSidebarsRoom() {
+        let widths = { (room: CGFloat, something: Bool, sidebar: Bool) in
+            BrowsePane.widths(room: room, treeWidth: 160, listWidth: 340, something: something, sidebar: sidebar)
+        }
+        let shown = widths(800, true, true)
+        XCTAssertEqual(shown.tree, 160)
+        XCTAssertEqual(shown.list, 340)
+        XCTAssertEqual(shown.extra, 0)
+        let hidden = widths(800, true, false)
+        XCTAssertNil(hidden.tree)
+        XCTAssertEqual(hidden.list, 160 + 1 + 340, "as wide as both were, with the line between them")
+        XCTAssertEqual(hidden.list - hidden.extra, 340, "the list's own width")
+        // Where there's no room for a sidebar anyway, hiding it changes nothing.
+        let narrow = widths(300, true, false)
+        XCTAssertNil(narrow.tree)
+        XCTAssertEqual(narrow.list, 300)
+        XCTAssertEqual(narrow.extra, 0)
+        XCTAssertEqual(widths(300, true, true).list, 300)
+        // Nothing to put in one.
+        XCTAssertNil(widths(800, false, true).tree)
+        XCTAssertEqual(widths(800, false, false).list, 340)
+        // Not more than there's room for.
+        XCTAssertEqual(widths(450, true, false).list, 450)
+    }
+
     // MARK: The eye for the photo in the viewer (a try, 2026-12-29)
 
     /// The eye of a row or a tile, if it shows one.

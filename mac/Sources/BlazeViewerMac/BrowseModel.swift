@@ -141,6 +141,10 @@ final class BrowseModel {
     @ObservationIgnored private let on: Bool
     /// Its line in the View menu, which has a check while Browse is open.
     @ObservationIgnored weak var menuItem: NSMenuItem?
+    /// Browse's column with Favorites, pins, drives and folders. View > Hide Sidebar takes it away, and the core remembers.
+    private(set) var sidebar = true
+    @ObservationIgnored weak var sidebarItem: NSMenuItem?
+    func toggleSidebar() { self.do { core.browse_set_sidebar(!core.browse_sidebar()) } }
 
     /// `on`: for tests, which don't need the switch.
     init(
@@ -167,13 +171,18 @@ final class BrowseModel {
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked), away: v.away)
         if new.visible != state.visible { willShow?(new.visible) }
-        if !new.visible {
-            pictures.removeAll()
+        if !new.visible { pictures.removeAll() }
+        // The Mac's favorites and drives are only asked for while the sidebar that lists them is there.
+        let side = core.browse_sidebar()
+        if !(new.visible && side) {
             places?.rest()
-        } else if !state.visible {
+        } else if !(state.visible && sidebar) {
             places?.read()
         }
+        if sidebar != side { sidebar = side }
         menuItem?.state = new.visible ? .on : .off
+        sidebarItem?.title = side ? "Hide Sidebar" : "Show Sidebar"
+        sidebarItem?.isEnabled = new.visible
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }
         if isShown != new.visible { isShown = new.visible }
