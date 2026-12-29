@@ -32,9 +32,10 @@ fn line(piece: &Piece) -> String {
             missing,
         } => {
             let missing = match missing {
-                Missing::LeaveOut => 0,
+                Missing::WithText => 0,
                 Missing::Stay => 1,
                 Missing::Name => 2,
+                Missing::LeaveOut => 3,
             };
             format!("f\t{digits}\t{missing}\t{id}")
         }
@@ -51,8 +52,9 @@ fn piece(line: &str) -> Option<Piece> {
             Piece::Field {
                 digits: parts.next()?.parse().ok()?,
                 missing: match parts.next()? {
-                    "0" => Missing::LeaveOut,
+                    "0" => Missing::WithText,
                     "2" => Missing::Name,
+                    "3" => Missing::LeaveOut,
                     _ => Missing::Stay,
                 },
                 id: parts.next()?.into(),

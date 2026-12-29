@@ -14,7 +14,7 @@ enum PatternPiece: Equatable {
     case raw(String)
     case field(id: String, digits: Int, missing: Missing)
 
-    enum Missing: Int { case leaveOut, stay, name }
+    enum Missing: Int { case withText, stay, name, leaveOut }
 
     init?(line: Substring) {
         let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)

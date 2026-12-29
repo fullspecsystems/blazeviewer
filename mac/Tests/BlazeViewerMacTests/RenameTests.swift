@@ -187,7 +187,7 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(
             editor.pieces(),
             [
-                .field(id: "country", digits: 0, missing: .stay), .text("/"), .field(id: "year", digits: 0, missing: .leaveOut), .text(" - "),
+                .field(id: "country", digits: 0, missing: .stay), .text("/"), .field(id: "year", digits: 0, missing: .withText), .text(" - "),
                 .field(id: "camera", digits: 0, missing: .name), .text(" "), .raw("$upper(%city%)"),
             ])
         // Typed fields become capsules with their second %.

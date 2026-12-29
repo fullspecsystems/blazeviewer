@@ -8,6 +8,8 @@ use crate::parse;
 pub enum Missing {
     /// `[%year% - ]`: it's left out, with the text up to the next piece.
     #[default]
+    WithText,
+    /// `[%city%]`: only the field itself.
     LeaveOut,
     /// `%title%`: the file keeps its name.
     Stay,
@@ -28,7 +30,7 @@ pub enum Piece {
     Raw(String),
 }
 
-/// The pattern that these make. Text right after a field that can be left out goes with it.
+/// The pattern that these make.
 pub fn join(pieces: &[Piece]) -> String {
     let mut all = String::new();
     let mut open = false;
@@ -52,7 +54,8 @@ pub fn join(pieces: &[Piece]) -> String {
                 match missing {
                     Missing::Stay => all += &field,
                     Missing::Name => all += &format!("$if2({field},%name%)"),
-                    Missing::LeaveOut => {
+                    Missing::LeaveOut => all += &format!("[{field}]"),
+                    Missing::WithText => {
                         all.push('[');
                         all += &field;
                         open = true;
@@ -87,9 +90,7 @@ pub fn pieces(text: &str) -> Vec<Piece> {
             .is_some_and(|p| !p.starts_with(['%', '$', '[']));
         match capsule(part) {
             // `[%year% ]x`: the x stays without a year, and as capsules nobody could see that.
-            Some(_) if part.starts_with('[') && before_text => {
-                all.push(Piece::Raw(part.to_string()))
-            }
+            Some(own) if own.len() > 1 && before_text => all.push(Piece::Raw(part.to_string())),
             Some(own) => all.extend(own),
             None if part.starts_with(['%', '$', '[']) => all.push(Piece::Raw(part.to_string())),
             None => all.push(Piece::Text(part.to_string())),
@@ -229,7 +230,7 @@ fn capsule(part: &str) -> Option<Vec<Piece>> {
     match parts(inside)[..] {
         [own] => Some(vec![one(field(own)?, Missing::LeaveOut)]),
         [own, text] if !text.starts_with(['%', '$', '[']) => Some(vec![
-            one(field(own)?, Missing::LeaveOut),
+            one(field(own)?, Missing::WithText),
             Piece::Text(text.into()),
         ]),
         _ => None,
@@ -256,7 +257,8 @@ mod tests {
                     String::new()
                 };
                 let sign = match missing {
-                    Missing::LeaveOut => "?",
+                    Missing::WithText => "?",
+                    Missing::LeaveOut => "??",
                     Missing::Stay => "",
                     Missing::Name => "|name",
                 };
@@ -277,14 +279,15 @@ mod tests {
                 "[$num(%track%,2) ]$if2(%title%,%name%)",
                 "track2? \" \" title|name",
             ),
-            ("$if2($num(%track%,3),%name%)[%year%]", "track3|name year?"),
+            ("$if2($num(%track%,3),%name%)[%year%]", "track3|name year??"),
             (
                 "%year%/$upper(%month name%)[ %city%]/x",
                 "year \"/\" <$upper(%month name%)> <[ %city%]> \"/x\"",
             ),
             // The x is there without a year.
             ("[%year% ]x", "<[%year% ]> \"x\""),
-            ("[%year%]%title%", "year? title"),
+            ("[%year%]%title%", "year?? title"),
+            ("a [%city%]/x", "\"a \" city?? \"/x\""),
             ("100'%' '['%a%']'", "\"100'%' '['\" a \"']'\""),
             (
                 "$1-${12}$replace(%title%,'(', )",
@@ -310,18 +313,20 @@ mod tests {
         };
         let text = |t: &str| Piece::Text(t.into());
         let all = [
-            field("year", 0, Missing::LeaveOut),
+            field("year", 0, Missing::WithText),
             text(" - "),
             field("album", 0, Missing::LeaveOut),
-            field("track", 2, Missing::LeaveOut),
+            text("/"),
+            field("track", 2, Missing::WithText),
             text(" "),
             text("x"),
             field("title", 0, Missing::Name),
-            field("disc", 0, Missing::LeaveOut),
+            // Nothing has been typed after it yet.
+            field("disc", 0, Missing::WithText),
         ];
         assert_eq!(
             join(&all),
-            "[%year% - ][%album%][$num(%track%,2) x]$if2(%title%,%name%)[%disc%]"
+            "[%year% - ][%album%]/[$num(%track%,2) x]$if2(%title%,%name%)[%disc%]"
         );
     }
 

@@ -7816,7 +7816,7 @@ mod ffi {
         fn rename_fields(&self, text: &str) -> String;
         fn rename_presets(&self) -> String;
         // A pattern as pieces, and back: lines of a kind (t, f or r), and then the text, or a field's digits, what to do without it (0 leave
-        // it out, 1 the file stays, 2 its name now) and its id.
+        // it out with the text after it, 1 the file stays, 2 its name now, 3 leave out only the field) and its id.
         fn rename_pieces(&self, text: &str) -> String;
         fn rename_join(&self, pieces: &str) -> String;
         fn rename_go(&mut self);

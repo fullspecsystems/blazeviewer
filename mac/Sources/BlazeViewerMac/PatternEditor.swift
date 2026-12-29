@@ -192,7 +192,7 @@ final class PatternTextView: NSTextView {
     func insert(field id: String) {
         window?.makeFirstResponder(self)
         // One that's missing is left out, with the text up to the next one. As text it's what people expect to read.
-        let piece = PatternPiece.field(id: id, digits: 0, missing: .leaveOut)
+        let piece = PatternPiece.field(id: id, digits: 0, missing: .withText)
         replace(selectedRange(), with: capsules ? capsule(piece) : NSAttributedString(string: "%\(id)%", attributes: look))
     }
 
@@ -342,7 +342,7 @@ final class CapsuleCell: NSTextAttachmentCell {
     }
 
     private var optional: Bool {
-        if case .field(_, _, .leaveOut) = piece { true } else { false }
+        if case .field(_, _, let missing) = piece { missing == .leaveOut || missing == .withText } else { false }
     }
 
     nonisolated override func cellSize() -> NSSize {
@@ -404,7 +404,11 @@ final class CapsuleCell: NSTextAttachmentCell {
         // Every file has these.
         if !["name", "folder", "counter", "ending", "date modified"].contains(id) {
             menu.addItem(.sectionHeader(title: "If a File Has No \(Self.name(id))"))
-            for (title, to) in [("Leave It Out", PatternPiece.Missing.leaveOut), ("Don’t Rename That File", .stay), ("Use the Current Name", .name)] {
+            let ways: [(String, PatternPiece.Missing)] = [
+                ("Leave It Out", .leaveOut), ("Leave It Out, with the Text After It", .withText), ("Don’t Rename That File", .stay),
+                ("Use the Current Name", .name),
+            ]
+            for (title, to) in ways {
                 add(title, on: missing == to, .field(id: id, digits: digits, missing: to))
             }
             menu.addItem(.separator())
