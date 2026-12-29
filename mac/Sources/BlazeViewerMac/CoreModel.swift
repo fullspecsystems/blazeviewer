@@ -518,6 +518,14 @@ final class CoreModel {
     /// 3 Transcript, which has a view of its own and no rows (task #351). A tool's rows are its own: they're
     /// laid out again only when the core has others for it, and another tool's stay as they are.
     private(set) var toolRows: [[InspectorRow]] = Array(repeating: [], count: 4)
+    /// Whether a tool can be shown alongside the Inspector's tabs: a trial behind a switch, off for everybody
+    /// (task #351, `ToolsTrial.swift`). The trial copy says so in its Info.plist, and a test sets it.
+    @ObservationIgnored var toolsTrial = ProcessInfo.processInfo.environment["BLAZE_TOOLS"] == "1"
+        || Bundle.main.object(forInfoDictionaryKey: "BlazeTools") as? Bool == true
+    /// The tool that somebody asked to see alongside the tabs, for as long as the app runs.
+    private(set) var toolAlongside: Int?
+    /// The tools that the core was last told are on screen, as bits. 0: the Inspector's one tab, as ever.
+    @ObservationIgnored private var toolsSaid: UInt8 = 0
     /// Export mode's panel (task #89, rung 2) — it takes the Inspector's slot. Visibility and
     /// the model, refreshed on `PanelsChanged` (`refreshExportPanel`).
     private(set) var exportVisible = false
@@ -1514,18 +1522,72 @@ final class CoreModel {
             // fades out. Emptying them here collapses the content to one line mid-fade —
             // the "info hides before the header" jank on Tab. They're repopulated below on
             // the next open (synchronously, before it paints), so there's no stale flash.
+            sayTools()
             return
         }
         inspectorTab = Int(core.inspector_tab())
         let tabs = core.inspector_tabs().map(Int.init)
         if tabs != inspectorTabs { inspectorTabs = tabs }
+        // Somebody opened the tab of the tool that was alongside: it's among the tabs again.
+        if toolAlongside == inspectorTab { toolAlongside = nil }
+        sayTools()
         refreshTranscript()
         refreshTool(inspectorTab)
+        if let beside = alongsideShown { refreshTool(beside) }
     }
 
-    /// Whether a tool is on screen: it's the Inspector's open tab (task #351).
+    /// Whether a tool is on screen: it's the Inspector's open tab, or the one alongside (task #351).
     func toolOnScreen(_ tool: Int) -> Bool {
-        inspectorVisible && inspectorTab == tool
+        toolsLayout.shows(tool)
+    }
+
+    /// What's on screen of the tools, worked out in one place (`ToolsLayout`).
+    private var toolsLayout: ToolsLayout {
+        ToolsLayout(
+            trial: toolsTrial, visible: inspectorVisible, tab: inspectorTab, tabs: inspectorTabs,
+            asked: toolAlongside)
+    }
+
+    /// The tool that's alongside the tabs right now.
+    var alongsideShown: Int? { toolsLayout.alongside }
+    /// The tabs in the Inspector's bar: the file's tools without the one that's alongside.
+    var tabsInBar: [Int] { toolsLayout.tabsInBar }
+    /// What the header's button offers: the other tools, while none is alongside.
+    var toolsToShowAlongside: [Int] { toolsLayout.offered }
+
+    /// Show a tool below the Inspector's tabs, with the open tab left as it is. Asked for the open tab itself,
+    /// another tab takes its place there.
+    func showAlongside(_ tool: Int) {
+        guard toolsTrial, inspectorVisible, inspectorTabs.contains(tool) else { return }
+        if tool == inspectorTab {
+            guard let other = inspectorTabs.first(where: { $0 != tool }) else { return }
+            core.inspector_show_tab(UInt8(other))
+        }
+        toolAlongside = tool
+        refreshInspector()
+        kick()
+    }
+
+    /// The tool that's alongside is a tab again.
+    func rejoinTabs() {
+        guard toolAlongside != nil else { return }
+        toolAlongside = nil
+        refreshInspector()
+        kick()
+    }
+
+    /// Tell the core which tools are on screen when it's more than the one tab. Somebody chose each of them. It
+    /// takes effect with the core's next tick, so the core is only told when it's another set.
+    private func sayTools() {
+        let bits = toolsLayout.bits
+        guard bits != toolsSaid else { return }
+        toolsSaid = bits
+        if bits == 0 {
+            core.tools_present_one_panel()
+        } else {
+            core.tools_present(bits, bits)
+        }
+        kick()
     }
 
     /// One tool's rows, when the core has others for it than the ones here (task #351). The core keeps what
@@ -1764,12 +1826,13 @@ final class CoreModel {
 
     /// The transcript's text when it's another one, and its line about how far it is.
     private func refreshTranscript() {
-        guard inspectorTab == InspectorTool.transcript else {
+        guard inspectorTab == InspectorTool.transcript || alongsideShown == InspectorTool.transcript else {
             if !transcript.paragraphs.isEmpty { transcript = Transcript() }
             if transcriptHere != nil { transcriptHere = nil }
             return
         }
-        let version = core.transcript_version()
+        // Asked of the Transcript tool, wherever it is: the Inspector's open tab may be another (task #351).
+        let version = core.tool_transcript_version()
         if version != transcript.version {
             let headings = core.transcript_headings().map { $0.as_str().toString() }
             let texts = core.transcript_paragraphs().map { $0.as_str().toString() }
@@ -1795,7 +1858,7 @@ final class CoreModel {
         let percent = core.speakers_heard()
         let heard = percent < 0 ? nil : Double(percent) / 100
         if heard != speakersHeard { speakersHeard = heard }
-        let trouble = core.transcript_trouble()
+        let trouble = core.tool_transcript_trouble()
         if trouble != transcriptTrouble { transcriptTrouble = trouble }
         let language = core.transcription_language().toString()
         if language != speechLanguage { speechLanguage = language }

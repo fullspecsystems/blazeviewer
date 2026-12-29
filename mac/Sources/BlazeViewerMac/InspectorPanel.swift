@@ -75,12 +75,12 @@ struct InspectorPanelView: View {
     /// icon+label starts to clip.)
     private var compactTabs: Bool {
         // Four need the room of their icons for their words (task #293).
-        min(model.inspectorWidth, maxWidth) < (model.inspectorTabs.count > 3 ? 440 : 300)
+        min(model.inspectorWidth, maxWidth) < (model.tabsInBar.count > 3 ? 440 : 300)
     }
 
     /// Narrower still, four words don't fit either: icons, and the open tab says its name.
     private var iconTabs: Bool {
-        model.inspectorTabs.count > 3 && min(model.inspectorWidth, maxWidth) < 325
+        model.tabsInBar.count > 3 && min(model.inspectorWidth, maxWidth) < 325
     }
 
     /// The segmented control is inset from the header's top, bottom, and leading edges by one
@@ -102,7 +102,7 @@ struct InspectorPanelView: View {
                 // selected one filled solid-accent with white text (the idiomatic macOS
                 // selected-segment look — high contrast, and the fill can't wash out).
                 HStack(spacing: 2) {
-                    ForEach(model.inspectorTabs, id: \.self) { which in
+                    ForEach(model.tabsInBar, id: \.self) { which in
                         switch which {
                         case 0: tab(0, "Details", "info.circle")
                         case 1: tab(1, "Text", "text.viewfinder")
@@ -120,6 +120,9 @@ struct InspectorPanelView: View {
                 // action across all three, so you never have to hand-select the text. It
                 // swaps to a checkmark for ~1s so you can see the copy landed (a clearer,
                 // in-place confirmation than the HUD toast).
+                if !model.toolsToShowAlongside.isEmpty {
+                    ShowAlongsideMenu(model: model)
+                }
                 Button(action: { copyTab() }) {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .foregroundStyle(copied ? Color.green : Color.panelSecondary)
@@ -141,12 +144,19 @@ struct InspectorPanelView: View {
 
             PanelDivider()
 
+            // With a tool alongside, the two share the room (task #351, a trial).
+            let beside = model.alongsideShown
+            let all = maxHeight - chromeHeight
+            let room = beside == nil ? all : (all - ToolAlongsideView.chrome) / 2
             if model.inspectorTab == InspectorTool.transcript {
-                TranscriptView(model: model, height: max(140, maxHeight - chromeHeight))
+                TranscriptView(model: model, height: max(140, room))
             } else {
                 ToolRowsView(
-                    model: model, tool: model.inspectorTab, maxHeight: maxHeight - chromeHeight,
+                    model: model, tool: model.inspectorTab, maxHeight: room,
                     contentHeight: $contentHeight)
+            }
+            if let beside {
+                ToolAlongsideView(model: model, tool: beside, height: max(140, room))
             }
         }
         .frame(width: min(model.inspectorWidth, maxWidth))
@@ -182,7 +192,7 @@ struct InspectorPanelView: View {
             .foregroundStyle(selected ? Color.white : Color.panelSecondary)
             // Fill the track (its fixed height sizes the segments now), so the selected pill
             // fills it; the pill radius is concentric with the track.
-            .padding(.horizontal, model.inspectorTabs.count > 3 ? 7 : 0)
+            .padding(.horizontal, model.tabsInBar.count > 3 ? 7 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if selected {
@@ -194,6 +204,7 @@ struct InspectorPanelView: View {
         .buttonStyle(.plain)
         .help(iconTabs ? label : "")
         .accessibilityLabel(label)
+        .modifier(ShowAlongsideOnTab(model: model, tool: index))
     }
 
     /// Copy the active tab, then briefly flip the button to a checkmark as confirmation.
