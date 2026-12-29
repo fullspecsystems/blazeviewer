@@ -2399,6 +2399,40 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(rename.isOpen)
     }
 
+    /// One name at a time. On one of several selected rows Rename is gray, as in Finder: it used to rename only the row
+    /// that was clicked (the owner, 2026-12-29). On a row outside the selection it means that row alone.
+    func testRenameIsGrayOnOneOfSeveralSelected() throws {
+        _ = NSApplication.shared
+        open("Iceland")
+        let (list, _, show) = try aList()
+        list.click(row: 1)
+        list.click(row: 3, with: .shift)
+        show()
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3))
+        func rename(_ row: Int) throws -> NSMenuItem {
+            let menu = NSMenu()
+            list.rowMenu(menu, row: row)
+            menu.update()
+            return try XCTUnwrap(menu.items.first { $0.title == "Rename" })
+        }
+        let among = try rename(2)
+        XCTAssertFalse(among.isEnabled, "one of the three")
+        XCTAssertNil(among.action)
+        XCTAssertFalse(list.renaming.isOpen)
+
+        let outside = try rename(5)
+        XCTAssertTrue(outside.isEnabled)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(outside.action), to: outside.target, from: outside))
+        wait("the field") { list.renaming.isOpen }
+        XCTAssertEqual(list.renaming.field.stringValue, "Waterfall.jpg")
+        XCTAssertEqual(browse.selectedRows, [5], "that row alone")
+        list.renaming.leave()
+
+        // And with one row selected it's that row's.
+        show()
+        XCTAssertTrue(try rename(5).isEnabled)
+    }
+
     /// In the grid the field is under the picture where the name is, as wide as the tile, with its letters in the middle.
     func testTheFieldInTheGrid() throws {
         open("Iceland")

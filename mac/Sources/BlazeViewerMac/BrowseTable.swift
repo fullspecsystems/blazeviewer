@@ -312,8 +312,14 @@ final class BrowseMenu: NSObject {
         if r.isFolder { add("View Folder") { now().map(model.viewFolder) } }
         guard let url = model.url(at, isFolder: r.isFolder) else { return }
         menu.addItem(.separator())
-        // The field opens on the name, as in Finder (the owner, 2026-12-29).
-        add("Rename") { model.name(path: url.path, near: at.row) }
+        // The field opens on the name, as in Finder (the owner, 2026-12-29). One name at a time: on one of several
+        // selected rows it's gray, as it is in Finder, where it renamed only the row that was clicked ("it just renames
+        // the first thing selected"). A row outside the selection still means that row alone.
+        if r.selected && model.state.selected > 1 {
+            menu.addItem(NSMenuItem(title: "Rename", action: nil, keyEquivalent: ""))
+        } else {
+            add("Rename") { model.name(path: url.path, near: at.row) }
+        }
         place(menu, url, isFolder: r.isFolder, model)
     }
 
