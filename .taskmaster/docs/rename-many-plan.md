@@ -12,7 +12,7 @@ file's metadata is not: "we can kind of already do that in the viewer".
 
 ## What somebody sees
 
-Select files, or a folder, and choose Rename (F2, on the Mac also Shift-Return). With one it's the field in the list, as today. With more it's
+Select files and choose Rename (F2, on the Mac also Shift-Return). With one it's the field in the list, as today. With more it's
 the dialog "Rename 12 Files", which every host draws with its own controls. Four ways, the first three in Finder's words:
 
 | Way | What it does |
@@ -76,6 +76,24 @@ the text opens the same list. So nobody has to look anything up, which was the o
 - When music goes into new folders, covers and other files of an album can go along if all of its songs go to one place. Folders that end up empty can go
   to the Trash. Both are choices, and both are part of the one Undo.
 
+## Subfolders come later
+
+The owner, 2026-12-29: "a checkbox somewhere to toggle recursive naming, but I'm not sure if that should be out of scope for the first version, because you could
+make a giant disaster of a file system if you do that wrong." *Suggested:* not in the first version, and the first thing after it, since a whole music collection
+needs it.
+
+**First version: only what's selected gets a new name.** Several selected folders get new names themselves, as in Finder, and nothing in them is touched. Files of
+several folders can be selected together where those are open in the list.
+
+**Include Subfolders, later,** needs all of this:
+- Off every time the dialog opens, and never remembered.
+- Only files that Blaze lists, so photos, films, music and the like. Never the names of folders, and never what's hidden, in an app or another package, in a
+  library, or behind a link.
+- New folders are made in the folder that was selected, and not in each one below it. Otherwise "Artist / Album" would appear again in every album.
+- The list shows how many files from how many folders it is before anything happens, and Rename waits until all of them have been read.
+- Refused for a whole drive, the home folder, and folders of the system.
+- One Undo, the question about errors, and the list for a crash, as for any other. They have to have proved themselves on real files first.
+
 ## Doing it safely
 
 **The order makes most in-between names unnecessary.** If a becomes b and b becomes c, b goes first. Only a circle (a and b change places) needs an
@@ -116,7 +134,8 @@ metadata that could be privacy compromising"):
 1. **The pattern crate and the steps,** with all tests. Nothing to see yet.
 2. **The dialog with Replace Text, Add Text and Number,** on the Mac, then Windows and Linux. Useful by itself, and as much as Finder has.
 3. **From Metadata,** with chips, text, folders and ready-made patterns.
-4. Saved patterns, files that go along, fields from the current name.
+4. **Include Subfolders.**
+5. Saved patterns, files that go along, fields from the current name.
 
 *Suggested:* begin now and let 0.12 go out when Browse is ready. What's finished by then goes in.
 
