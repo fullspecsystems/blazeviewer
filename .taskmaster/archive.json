@@ -6139,6 +6139,16 @@
         "dependencies": [],
         "subtasks": [],
         "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Measure first what takes the time. If there's no cheap gain, it stays as it is.\n\nOn main since 2026-12-28 for 0.11.2 (402142ab, by Fabio). It was Blaze itself: on the way out, the menu bar's return counted as a change of the screen, and Blaze's fit to the screen animated the window for 0.3 s on the app's own thread. Release build in a test Mac: out of F mode 86 to 122 ms (was 381 to 439), F mode into the Mac's full screen 101 to 147 ms (was about 490). The fit after a real change of the screens is instant now, too. What a playing film still does through a change is #215."
+      },
+      {
+        "id": 347,
+        "title": "Mac: try the reports of the 0.11.1 review that nobody has run",
+        "description": "Some reports about the Mac window, two displays, focus and the end of playback were only read out of the code. Each is tried in the running app, and fixed or crossed off.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "details": "For 0.11.2 (the owner, 2026-12-28). Fabio has it, on the branch fabio/0.11.2. Last in the order. Also: whether the audio engine rests once the last song of a folder has ended. First batch, 2026-12-28: five happened and are fixed (160c922e, 428ee14b, b2749efb, 89a1f0cd, 48c9537a), two don't happen (a start that brings back only Settings, and closing the viewer with Settings open). Those about two displays of different density wait for a time when the owner's displays may be used.\n\nDone 2026-12-28 for 0.11.2 (by Fabio). Tried in the running app: nine happened and are fixed (text fields and the keyboard, a password letter as a shortcut, --start-at for later files, the start's own file from Finder, a waiting library save at closing, and in the toolbar Show in Finder, new items and the overflow menu, and input methods in the transcript's search, which was only read and unit-tested). Three don't happen: Settings alone after a start, closing the viewer with Settings open, and the audio engine after the last song, which rests after 3 s. The ones about two displays are #357."
       }
     ]
   }

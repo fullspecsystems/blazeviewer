@@ -26,6 +26,9 @@ with any pre-release suffix carried only by the tag.
 - Mac: A key typed into a password prompt is no longer saved as a shortcut while Settings waits for one.
 - Mac: Closing the window while a second rotation of a photo in your Photos library was waiting no longer keeps Blaze running without a window.
 - Mac: The file you started Blaze with from a terminal opens from Finder the first time you ask for it again.
+- Mac: Previous, Next and Random work from the toolbar's overflow menu in a narrow window.
+- Mac: Show in Finder in the toolbar is greyed out when there's nothing to show, and a button you add with Customize Toolbar shows the current state right away.
+- Mac: With a Japanese, Chinese or Korean input method, Return, Esc and the arrow keys stay with the word you're composing in the transcript's search field.
 - `--start-at`, `--shuffle` and `--reverse` only apply to what opens first, not to files you open later.
 - Mac: Leaving Quick Full Screen is about four times faster, and the window no longer slides on the way. A playing video keeps running more smoothly through it.
 - Mac: Settings opens over the photo when Blaze is in the Mac's own full screen. It opened on the desktop, and the Mac switched there.

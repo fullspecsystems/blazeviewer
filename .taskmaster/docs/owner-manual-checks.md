@@ -150,6 +150,8 @@ and paths go in `.taskmaster/local/notes.md`, never here.
 
 ## Low priority
 
+- [ ] **39. Japanese input, Mac.** Only if you have a Japanese, Chinese or Korean input method and a transcript open: type a word in the search
+  field, Space, Return. *Expect* Return to confirm the word, and the search not to jump. (#347. Tested without a real input method.)
 - [ ] **28. AI-generated images.** Details on a PNG and a JPEG with generation data. (#168.8)
 - [ ] **29. Shortcut hints.** They match your key bindings in menus and context menus on both
   systems. (#168.9)
