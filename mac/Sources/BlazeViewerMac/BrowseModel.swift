@@ -428,6 +428,20 @@ final class BrowseModel {
         return Follow(version: f.version, here: row(f.here), focus: row(f.focus))
     }
 
+    /// With every frame while Browse is on screen, from the app's pump. While a key is held the photo changes and no
+    /// refresh comes until the key is let go, so nothing else says where it is. The list or the grid hears of it only
+    /// when a number is another.
+    func followTick() {
+        guard state.visible, let follower else { return }
+        let now = follow
+        guard now != followed else { return }
+        followed = now
+        follower(now)
+    }
+    @ObservationIgnored private var followed = Follow()
+    /// The list or the grid, whichever is showing the rows.
+    @ObservationIgnored var follower: ((Follow) -> Void)?
+
     // MARK: Files put into a folder (task #360)
 
     /// How somebody wants it: as usual, which moves on the same drive and copies from another, or with a key held.

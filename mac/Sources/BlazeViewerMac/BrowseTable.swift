@@ -341,6 +341,20 @@ final class BrowseHold {
         var isFocus: Bool
     }
 
+    /// A row or a line of tiles is to be in sight. One step away it's brought in by as little as it takes, so the list
+    /// moves a row at a time under a held key. From further off than a page, as after Shuffle or End, it's put in the
+    /// middle, where what's around it can be seen. `near`: how the table brings one in from close by.
+    static func bring(_ rect: NSRect, intoSightOf scroll: NSScrollView, near: () -> Void) {
+        let sight = sight(scroll)
+        guard !sight.contains(rect) else { return }
+        guard rect.maxY < sight.minY - sight.height || rect.minY > sight.maxY + sight.height else { return near() }
+        let clip = scroll.contentView
+        let most = max((scroll.documentView?.frame.height ?? 0) - clip.bounds.height + clip.contentInsets.bottom, -clip.contentInsets.top)
+        let y = min(max(rect.midY - sight.height / 2 - clip.contentInsets.top, -clip.contentInsets.top), most)
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scroll.reflectScrolledClipView(clip)
+    }
+
     private var spot: Spot?
     /// Where the view was after that. Somewhere else means that somebody has scrolled.
     private var left: CGFloat?
@@ -482,6 +496,12 @@ private final class BrowseNameCell: NSTableCellView {
 
     private var isOpen = false
     @objc private func press() { toggled?() }
+
+    /// While a key is held only this changes, and the core isn't asked for the row: whether its photo is in the viewer.
+    func mark(here: Bool) {
+        let hidden = !(here && arrow.isHidden && BrowseMark.now == .eye)
+        if eye.isHidden != hidden { eye.isHidden = hidden }
+    }
 
     private func paint() {
         let strong = backgroundStyle == .emphasized
@@ -663,6 +683,9 @@ struct BrowseList: NSViewRepresentable {
             // The grid has been chosen and this is on its way out: its rows aren't laid out as high as the grid's pictures.
             guard !now.grid else { return renaming.close() }
             model.namer = { [weak self] at in self?.rename(at) ?? false }
+            model.follower = { [weak self] numbers in self?.follow(numbers) }
+            // The refresh that comes when a held key is let go: from here on everything is drawn from the rows again.
+            following = false
             defer {
                 renaming.follow()
                 // A new folder's row has just been drawn, and its name is to be typed. Not in the middle of SwiftUI's update.
@@ -762,6 +785,36 @@ struct BrowseList: NSViewRepresentable {
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 
+        // MARK: Following while a key is held
+
+        /// Between the first step of a held key and the refresh that comes when it's let go.
+        private var following = false
+
+        /// The photo on screen is another, and so is the selected row, while a key is held: the model says so in the
+        /// frame it happens, and nothing is refreshed until the key is let go. Three things move and the core isn't asked
+        /// for a row: the eye, the blue row, and what's in sight. The core isn't told what's in sight either, or it would
+        /// read pictures for rows that fly past. Rows that come into sight are filled as always, and the core has them
+        /// right by then.
+        func follow(_ numbers: BrowseModel.Follow) {
+            guard let now = shown, !now.grid, numbers.version == now.version else { return }
+            following = true
+            let name = table.column(withIdentifier: Column.name.id)
+            let rows = table.rows(in: table.visibleRect)
+            if rows.length > 0, name >= 0 {
+                let alone = numbers.focus == numbers.here
+                for row in rows.location..<min(rows.location + rows.length, table.numberOfRows) {
+                    let here = row == numbers.here
+                    (table.view(atColumn: name, row: row, makeIfNecessary: false) as? BrowseNameCell)?.mark(here: here)
+                    if BrowseMark.now == .outline {
+                        (table.rowView(atRow: row, makeIfNecessary: false) as? BrowseRowView)?.inViewer = here && !alone
+                    }
+                }
+            }
+            showSelection()
+            guard let row = numbers.focus ?? numbers.here, row < table.numberOfRows else { return }
+            BrowseHold.bring(table.rect(ofRow: row), intoSightOf: scroll) { table.scrollRowToVisible(row) }
+        }
+
         private func tellOrder(_ now: BrowseState) {
             let by = Column.allCases.first { $0.order == now.sortBy }
             // By folder and by name are the same in one folder, so its arrow says so.
@@ -815,7 +868,8 @@ struct BrowseList: NSViewRepresentable {
         }
 
         @objc private func scrolled() {
-            guard let now = shown, now.rows > 0 else { return }
+            // While a key is held the rows fly past. What's in sight is said once, when it's let go.
+            guard let now = shown, now.rows > 0, !following else { return }
             let rows = table.rows(in: BrowseHold.sight(scroll))
             guard rows.length > 0 else { return }
             let (first, last) = (rows.location, min(rows.location + rows.length, now.rows) - 1)
