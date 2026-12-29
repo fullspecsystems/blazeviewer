@@ -27,6 +27,8 @@ with any pre-release suffix carried only by the tag.
 - The Describe tab names the key you've given to Describe, not always D.
 - If a drive is unplugged when you press Undo, Blaze says so and tries once more the next time, instead of giving up on the photo.
 - When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once.
+- On Windows, Undo brings back a deleted photo again when the Recycle Bin holds a shortcut. Before, a single shortcut there
+  meant no deleted file could be undone.
 
 ## [0.11.2] - 2026-12-29
 

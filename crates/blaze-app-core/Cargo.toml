@@ -131,6 +131,9 @@ tar = { version = "0.4.46", default-features = false }
 # The WinRT features (Media_Ocr + SoftwareBitmap plumbing) drive the on-device OCR backend
 # (image_text.rs, task #45) — the same OS-codec posture as WIC: no model shipped, no network.
 [target.'cfg(windows)'.dependencies]
+# `#[implement]` (the Recycle Bin's progress sink, task #360) expands to `::windows_core` paths, so the crate must be a
+# direct dependency, as in blaze-app and blaze-decode. Already in the build.
+windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_SystemInformation",
@@ -143,6 +146,9 @@ windows = { version = "0.62", features = [
     # the permanent-delete confirmation instead of silently nuking with no undo.
     "Win32_Storage_FileSystem",
     "Win32_System_Registry",
+    # The Recycle Bin (task #360): IFileOperation says which item it made there, for Undo. Already in the build
+    # through blaze-app.
+    "Win32_UI_Shell",
     "Foundation",
     "Foundation_Collections",
     "Globalization",
