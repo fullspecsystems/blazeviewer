@@ -422,16 +422,12 @@ final class MenuBar: NSObject {
         return item
     }
 
-    /// A trial (task #260), so it isn't one of the core's commands yet.
+    /// The file browser beside the picture (task #260). The model checks it while that's open.
     private func browseItem() -> NSMenuItem {
-        let item = NSMenuItem(title: "Browse", action: #selector(toggleBrowse), keyEquivalent: "b")
-        item.keyEquivalentModifierMask = [.command]
-        item.target = self
+        let item = item("browse", "Browse")
         model?.browse.menuItem = item
         return item
     }
-
-    @objc private func toggleBrowse() { model?.browse.toggle() }
 
     /// In Browse the checked files are one thing and the selected rows another, which the commands are about (task #361).
     private func pickCheckedItem() -> NSMenuItem {

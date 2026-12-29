@@ -126,6 +126,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                 (item as? NSToolbarItemGroup)?.selectedIndex = Int(s.scale)
             case .browse:
                 toggleState(item, model?.browse.state.visible == true)
+                if let tip = model?.toolbarTip("Browse", "browse"), item.toolTip != tip { item.toolTip = tip }
             case .folderTree:
                 toggleState(item, treeVisible)
             case .reveal:
@@ -312,7 +313,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             // Not `sidebar.left`: Browse has a sidebar of its own now, which View > Hide Sidebar is about (the owner,
             // 2026-12-29).
             let item = toggle(id, action: "browse", symbol: BrowseModel.symbol, label: "Browse", priority: .high)
-            item.toolTip = "Browse (\(BrowseModel.key))"
+            item.toolTip = model?.toolbarTip("Browse", "browse") ?? "Browse"
             return item
         case .folderTree:
             return toggle(id, action: "folder_tree", symbol: "folder.circle", label: "Folders")

@@ -13,6 +13,14 @@ final class EmptyStateTests: XCTestCase {
         XCTAssertEqual(EmptyStateView.buttons(browse: false, isOpen: false), [.file, .folder, .library], "without Browse as before")
     }
 
+    /// The key is the keymap's, so the button shows the one that somebody has chosen, and so do the menu and the toolbar.
+    func testBrowseShowsItsKey() {
+        let model = CoreModel()
+        XCTAssertEqual(model.shortcut("browse"), "⌘\u{2009}B")
+        XCTAssertTrue(model.toolbarTip("Browse", "browse").contains("⌘\u{2009}B"), model.toolbarTip("Browse", "browse"))
+        XCTAssertTrue(BrowseModel.isOn)
+    }
+
     /// For looking at it without a screen: BLAZE_BROWSE_SHOTS=a folder.
     func testPictures() throws {
         guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else { throw XCTSkip("only on request") }

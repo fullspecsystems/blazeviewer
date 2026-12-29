@@ -1022,3 +1022,29 @@ fn opening_a_folder_reads_nothing_twice() {
         ["a.jpg", "b.mp4", "c.jpg", "d.jpg", "e.jpg"]
     );
 }
+
+/// Its key opens it and closes it, whoever has the keys, and only once while it's held. In Settings it can be another one.
+#[test]
+fn browse_has_a_key_that_can_be_changed() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.show_browse(false);
+    let usual = match cfg!(target_os = "macos") {
+        true => "Cmd+B",
+        false => "Ctrl+B",
+    };
+    press(&mut core, usual);
+    settle(&mut core);
+    assert!(core.browse_on_screen() && core.browse_view().has_keys);
+    press(&mut core, usual);
+    assert!(!core.browse_on_screen());
+    let troubles = core.keymap.merge_toml("[keys]\nbrowse = [\"F6\"]");
+    assert!(troubles.is_empty(), "{troubles:?}");
+    press(&mut core, usual);
+    assert!(!core.browse_on_screen());
+    let (key, mods) = (BlazeKey::F6, contract::Modifiers::default());
+    for repeat in [false, true, true] {
+        core.handle(CoreEvent::KeyDown { key, mods, repeat });
+        assert!(core.browse_on_screen());
+    }
+}
