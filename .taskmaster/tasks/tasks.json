@@ -2448,7 +2448,7 @@
       {
         "id": 360,
         "title": "Browse: act on files and folders (new folder, rename, move, copy, delete)",
-        "description": "The owner, 2026-12-29: Browse can't launch without these, and they have to be tested very hard. On a row and on what's checked, also in a folder the viewer isn't in. Undo for each (it reaches into other folders since 2026-12-29). A batch goes by places in the viewer's deck so far and has to take files that have none. Keys and menu items as Finder and Explorer have them, worked out with the owner first. Files first, whole folders after that. A checked file that the filter hides is counted on the button (\"Move 5 to Trash\", \"3 not listed\").",
+        "description": "The owner, 2026-12-29: Browse can't launch without these, and they have to be tested very hard. On a row and on what's checked, also in a folder the viewer isn't in. Undo for each (it reaches into other folders since 2026-12-29). A batch goes by places in the viewer's deck so far and has to take files that have none. Keys and menu items as Finder and Explorer have them, worked out with the owner first. Files first, whole folders after that. A checked file that the filter hides is counted on the button (\"Move 5 to Trash\", \"3 not listed\"). || The owner, 2026-12-29: Cmd+Delete moves everything that's checked to the Trash, or the selected file when nothing is checked. With more than one checked it asks first and says how many.",
         "status": "pending",
         "priority": "high",
         "dependencies": [
