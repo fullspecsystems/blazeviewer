@@ -51,14 +51,16 @@ final class TextFocusTests: XCTestCase {
         XCTAssertFalse(TextFocus.isComposing(nil))
 
         typealias Key = CoreModel.TranscriptKey
-        for name in ["Return", "NumpadEnter", "Escape", "Up", "Down"] {
+        // The keys by the names the key monitor has for them: `KeyNameTests` asks the core what those are.
+        typealias Name = KeyMap.Name
+        for name in [Name.enter, Name.numpadEnter, Name.escape, Name.up, Name.down] {
             XCTAssertNil(Key.kind(for: name, composing: true), name)
         }
-        XCTAssertEqual(Key.kind(for: "Return", composing: false), .go)
-        XCTAssertEqual(Key.kind(for: "NumpadEnter", composing: false), .go)
-        XCTAssertEqual(Key.kind(for: "Escape", composing: false), .leave)
-        XCTAssertEqual(Key.kind(for: "Down", composing: false), .next)
-        XCTAssertEqual(Key.kind(for: "Up", composing: false), .previous)
+        XCTAssertEqual(Key.kind(for: Name.enter, composing: false), .go)
+        XCTAssertEqual(Key.kind(for: Name.numpadEnter, composing: false), .go)
+        XCTAssertEqual(Key.kind(for: Name.escape, composing: false), .leave)
+        XCTAssertEqual(Key.kind(for: Name.down, composing: false), .next)
+        XCTAssertEqual(Key.kind(for: Name.up, composing: false), .previous)
         XCTAssertNil(Key.kind(for: "A", composing: false))
     }
 

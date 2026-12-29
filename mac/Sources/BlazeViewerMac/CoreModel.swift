@@ -513,11 +513,12 @@ final class CoreModel {
         /// here never reached it.
         static func kind(for name: String, composing: Bool) -> Kind? {
             if composing { return nil }
+            // By the core's names for the keys, which is what the key monitor has.
             return switch name {
-            case "Escape": .leave
-            case "Return", "NumpadEnter": .go
-            case "Down": .next
-            case "Up": .previous
+            case KeyMap.Name.escape: .leave
+            case KeyMap.Name.enter, KeyMap.Name.numpadEnter: .go
+            case KeyMap.Name.down: .next
+            case KeyMap.Name.up: .previous
             default: nil
             }
         }
@@ -802,7 +803,7 @@ final class CoreModel {
                         self.drainEffects()
                         return event
                     }
-                    if name == "Escape" {
+                    if name == KeyMap.Name.escape {
                         // Esc drops a half-typed Custom size.
                         self.exportSizeEdit = nil
                         self.exportSizeEditCancelled = true
@@ -812,7 +813,7 @@ final class CoreModel {
                     }
                     return event
                 }
-                if name == "Tab", event.type == .keyDown, !event.isARepeat,
+                if name == KeyMap.Name.tab, event.type == .keyDown, !event.isARepeat,
                     f.intersection([.control, .option, .shift]).isEmpty,
                     NSApp.isFullKeyboardAccessEnabled
                 {
