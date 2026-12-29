@@ -22,8 +22,12 @@ fuzz_target!(|input: (&str, &str)| {
     let Ok(pattern) = parse(input.0) else { return };
     for part in pattern.fill(&File(input.1)).parts {
         for rules in [Rules::MAC, Rules::LINUX, Rules::WINDOWS, Rules::EVERYWHERE] {
-            let Some(name) = tidy(&part, rules) else { continue };
-            let Some((name, _)) = fit(&name, ".jpg", rules) else { continue };
+            let Some(name) = tidy(&part, rules) else {
+                continue;
+            };
+            let Some((name, _)) = fit(&name, ".jpg", rules) else {
+                continue;
+            };
             assert!(!name.contains(['/', '\0']) && !name.starts_with('.') && name.len() <= 1024);
         }
     }
