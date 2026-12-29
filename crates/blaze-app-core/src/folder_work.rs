@@ -363,12 +363,26 @@ fn copy_into(from: &Path, to: &Path, stop: &AtomicBool) -> Result<(), String> {
     }
     // Last, because what's written into it changes its date, and it may not be writable at all.
     if let Ok(about) = std::fs::metadata(from) {
-        let date = about.modified().ok();
-        let dir = date.and_then(|d| Some((d, std::fs::File::open(to).ok()?)));
-        dir.map(|(date, dir)| _ = dir.set_modified(date));
+        if let (Ok(date), Ok(dir)) = (about.modified(), open_for_its_date(to)) {
+            let _ = dir.set_modified(date);
+        }
         let _ = std::fs::set_permissions(to, about.permissions());
     }
     Ok(())
+}
+
+fn open_for_its_date(folder: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const WRITE_ATTRIBUTES: u32 = 0x0100;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000; // or it's no folder that can be opened
+        let mut how = std::fs::File::options();
+        let how = how.access_mode(WRITE_ATTRIBUTES);
+        how.custom_flags(BACKUP_SEMANTICS).open(folder)
+    }
+    #[cfg(not(windows))]
+    std::fs::File::open(folder)
 }
 
 /// The first one stays, at least in the Trash, so nobody waits for the disk to have written each of them.
