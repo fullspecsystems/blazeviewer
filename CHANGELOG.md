@@ -28,6 +28,8 @@ with any pre-release suffix carried only by the tag.
 - When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once. Photos that are still
   on their way when you open that folder show up in it.
 - On the Mac, holding down Command-Delete moves one photo to the Trash, and not one after another until you let go.
+- On Windows, Undo brings back a deleted photo again when the Recycle Bin holds a shortcut. Before, a single shortcut there
+  meant no deleted file could be undone.
 
 ## [0.11.2] - 2026-12-29
 

@@ -1709,7 +1709,10 @@ fn confirm_dialog(ctx: &egui::Context, message: &str, undoable: bool) -> Option<
             result = Some(false);
         }
         let resp = match undoable {
-            true => pbui::primary_button(ui, &p, "Delete"),
+            // The button says what the question asks: "Move to Recycle Bin", or "Move to Trash" on Linux.
+            true => {
+                pbui::primary_button(ui, &p, &format!("Move to {}", blaze_app_core::batch::TRASH))
+            }
             false => pbui::danger_button(ui, &p, "Delete"),
         };
         if resp.clicked() {

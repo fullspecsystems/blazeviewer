@@ -26,6 +26,7 @@
 
 use std::path::Path;
 #[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(windows), test))]
 use std::path::PathBuf;
 
 /// Why nothing in a photo library is deleted, moved or changed (task #256). US English.
@@ -123,21 +124,237 @@ pub struct RestoreHandle(trash::TrashItem);
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
     not_in_a_photo_library(path)?;
+    // Windows says which item it made in the bin: that's the one to restore, with nothing to search for.
     #[cfg(windows)]
-    let started = unix_now();
-    // Before the delete: a link may not resolve once the file is gone.
-    let places = recorded_places(path);
-    trash::delete(path).map_err(|e| e.to_string())?;
-    // Confirm the file actually reached a restorable bin: a bypass-the-bin volume that slipped
-    // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
-    #[cfg(windows)]
-    let found = find_trashed(&places, started);
+    return windows_bin::recycle(path);
     #[cfg(not(windows))]
-    let found = find_trashed(&places);
-    Ok(match found {
-        Some(item) => RecycleOutcome::Recycled(RestoreHandle(item)),
-        None => RecycleOutcome::Permanent,
-    })
+    {
+        // Before the delete: a link may not resolve once the file is gone.
+        let places = recorded_places(path);
+        trash::delete(path).map_err(|e| e.to_string())?;
+        // Confirm the file actually reached a restorable bin: a bypass-the-bin volume that slipped
+        // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
+        Ok(match find_trashed(&places) {
+            Some(item) => RecycleOutcome::Recycled(RestoreHandle(item)),
+            None => RecycleOutcome::Permanent,
+        })
+    }
+}
+
+/// The Recycle Bin on Windows (task #360): the shell's own file operation moves the file there and, in its progress
+/// sink's `PostDeleteItem`, names the item it made in the bin. That item is what Undo restores. Before, the bin was
+/// listed afterwards and the file looked for by name and folder, which failed for every file once the bin held one
+/// entry listed without its extension (a shortcut always is), and couldn't tell two files of one name apart for sure.
+#[cfg(windows)]
+mod windows_bin {
+    use super::{RecycleOutcome, RestoreHandle};
+    use std::cell::RefCell;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows::core::{implement, Interface, Ref, HRESULT, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOperation, IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl,
+        IShellItem, SHCreateItemFromParsingName, FOF_ALLOWUNDO, FOF_NO_UI, FOF_WANTNUKEWARNING,
+        SIGDN_DESKTOPABSOLUTEPARSING,
+    };
+
+    /// What the shell said about the one item deleted.
+    #[derive(Default)]
+    struct Told {
+        result: Option<HRESULT>,
+        /// The item's parsing name in the bin, when it went there.
+        binned: Option<OsString>,
+    }
+
+    #[implement(IFileOperationProgressSink)]
+    struct Sink(RefCell<Told>);
+
+    #[allow(non_snake_case)]
+    impl IFileOperationProgressSink_Impl for Sink_Impl {
+        fn StartOperations(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn FinishOperations(&self, _: HRESULT) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreRenameItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostRenameItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreMoveItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostMoveItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreCopyItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostCopyItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostDeleteItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            result: HRESULT,
+            created: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            let mut told = self.0.borrow_mut();
+            told.result = Some(result);
+            if let Some(item) = created.as_ref() {
+                // SAFETY: a name the shell allocates for us, read and freed here.
+                unsafe {
+                    if let Ok(name) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) {
+                        told.binned =
+                            Some(OsString::from(String::from_utf16_lossy(name.as_wide())));
+                        CoTaskMemFree(Some(name.0 as *const _));
+                    }
+                }
+            }
+            Ok(())
+        }
+        fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PostNewItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: &PCWSTR,
+            _: u32,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn UpdateProgress(&self, _: u32, _: u32) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn ResetTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn PauseTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn ResumeTimer(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+    }
+
+    thread_local! {
+        /// COM on this thread, once, as the `trash` crate has it: apartment-threaded, and never let go.
+        static COM: () = {
+            // SAFETY: initialising COM for the calling thread; a thread that has it already in another mode is fine.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        };
+    }
+
+    pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+        COM.with(|_| {});
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // The shell doesn't take a `\\?\` path.
+        let start = if wide.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16]) {
+            4
+        } else {
+            0
+        };
+        let sink: IFileOperationProgressSink = Sink(RefCell::new(Told::default())).into();
+        // SAFETY: COM calls on this thread with a path and a sink that outlive them.
+        let told = unsafe {
+            let op: IFileOperation =
+                CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
+            op.SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)
+                .map_err(|e| e.to_string())?;
+            let item: IShellItem =
+                SHCreateItemFromParsingName(PCWSTR(wide[start..].as_ptr()), None)
+                    .map_err(|e| e.to_string())?;
+            op.DeleteItem(&item, &sink).map_err(|e| e.to_string())?;
+            op.PerformOperations().map_err(|e| e.to_string())?;
+            if op
+                .GetAnyOperationsAborted()
+                .map_err(|e| e.to_string())?
+                .as_bool()
+            {
+                return Err("the delete was stopped".into());
+            }
+            let sink = sink.cast_object_ref::<Sink>().map_err(|e| e.to_string())?;
+            std::mem::take(&mut *sink.0.borrow_mut())
+        };
+        if let Some(result) = told.result.filter(|r| r.is_err()) {
+            return Err(windows::core::Error::from(result).to_string());
+        }
+        let Some(id) = told.binned else {
+            // Deleted, and not into the bin: a drive without one. The reason only, never the name.
+            eprintln!(
+                "delete: the shell put no item in the Recycle Bin ({:?}); it's gone for good",
+                told.result
+            );
+            return Ok(RecycleOutcome::Permanent);
+        };
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Ok(RecycleOutcome::Permanent);
+        };
+        let deleted = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        Ok(RecycleOutcome::Recycled(RestoreHandle(trash::TrashItem {
+            id,
+            name: name.to_os_string(),
+            original_parent: parent.to_path_buf(),
+            time_deleted: deleted,
+        })))
+    }
 }
 
 /// Restore a recycled file to its original location (Edit ▸ Undo). Errors if something now
@@ -150,7 +367,7 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
 /// The paths the bin may record for `path`: as opened, and with its folder resolved the way
 /// `trash::delete` resolves it (a junction, symlink, `subst` drive or 8.3 name becomes the real
 /// folder, without the `\\?\` prefix). The file itself is never followed if it is a link.
-#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn recorded_places(path: &Path) -> Vec<PathBuf> {
     let mut places = vec![path.to_path_buf()];
     let folder = match path.parent() {
@@ -189,118 +406,6 @@ fn pick_trashed(entries: &[(PathBuf, i64)], places: &[PathBuf]) -> Option<usize>
     let newest = hits().map(|i| entries[i].1).max()?;
     let mut last = hits().filter(|&i| entries[i].1 == newest);
     last.next().filter(|_| last.next().is_none())
-}
-
-/// The Recycle Bin entry for the file that was at `places`, deleted no earlier than `started`
-/// (Unix seconds).
-/// The entry comes back under the file's real name: `restore_all` moves the file to
-/// `TrashItem::name`, which the shell gives without its extension when Explorer hides those.
-#[cfg(windows)]
-fn find_trashed(places: &[PathBuf], started: i64) -> Option<trash::TrashItem> {
-    let mut items = trash::os_limited::list().ok()?;
-    let texts: Vec<[String; 3]> = items
-        .iter()
-        .map(|it| {
-            [
-                it.id.to_string_lossy().into_owned(),
-                it.name.to_string_lossy().into_owned(),
-                it.original_parent.to_string_lossy().into_owned(),
-            ]
-        })
-        .collect();
-    let entries: Vec<BinEntry> = texts
-        .iter()
-        .zip(&items)
-        .map(|([id, name, parent], it)| BinEntry {
-            id,
-            name,
-            parent,
-            deleted: it.time_deleted,
-        })
-        .collect();
-    let texts: Vec<_> = places.iter().map(|p| p.to_string_lossy()).collect();
-    let texts: Vec<&str> = texts.iter().map(|p| p.as_ref()).collect();
-    let hit = pick_binned(&entries, &texts, started)?;
-    let mut item = items.swap_remove(hit);
-    item.name = places.first()?.file_name()?.to_os_string();
-    Some(item)
-}
-
-#[cfg(windows)]
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
-/// One Recycle Bin entry as the shell lists it, as text so the matching runs on every platform.
-#[cfg(any(windows, test))]
-struct BinEntry<'a> {
-    id: &'a str,
-    name: &'a str,
-    parent: &'a str,
-    deleted: i64,
-}
-
-/// Which entry is the file that was at `places` until a delete that began at `started`?
-/// `places` are paths to the same file, through different names for its folder.
-///
-/// The listed name is a display name: Explorer's "hide extensions" setting (on by default)
-/// drops the extension, so `x.jpg` is listed as `x`, and `x.jpg.mov` as `x.jpg`. The bin's own
-/// file name keeps the real extension (`$R1A2B3C.jpg`), so both have to agree. `None` when
-/// nothing fits or two entries fit equally well: no Undo is better than the wrong file.
-#[cfg(any(windows, test))]
-fn pick_binned(entries: &[BinEntry], places: &[&str], started: i64) -> Option<usize> {
-    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
-    let (_, file) = places.last()?.rsplit_once(['\\', '/'])?;
-    let (stem, ext) = split_ext(file);
-    let fits = |e: &BinEntry, listed: &str| {
-        let stored = e.id.rsplit(['\\', '/']).next().unwrap_or_default();
-        // The two clocks are read separately, so allow for a second ticking over between them.
-        e.deleted >= started - 1
-            && stored.starts_with("$R")
-            && same(split_ext(stored).1, ext)
-            && same(e.name, listed)
-            && places
-                .iter()
-                .filter_map(|p| p.rsplit_once(['\\', '/']))
-                .any(|(folder, _)| {
-                    // A drive's root is listed as `D:\`.
-                    same(e.parent.trim_end_matches(['\\', '/']), folder)
-                })
-    };
-    // `None` when nothing is listed as `listed`, else the one newest entry, if only one is.
-    let by = |listed: &str| {
-        let hits = || (0..entries.len()).filter(|&i| fits(&entries[i], listed));
-        let newest = hits().map(|i| entries[i].deleted).max()?;
-        let mut last = hits().filter(|&i| entries[i].deleted == newest);
-        Some(last.next().filter(|_| last.next().is_none()))
-    };
-    if stem == file {
-        return by(file)?;
-    }
-    // Explorer lists every entry the same way. One listed without its extension shows that
-    // extensions are hidden: an entry listed as our stem is then ours, and one listed as our whole
-    // name is `x.jpg.jpg.jpg`'s. Without that, an entry listed by our stem may be another file
-    // whose whole name it is (`x.jpg` beside our `x.jpg.jpg`).
-    let hidden = entries.iter().any(|e| {
-        let stored = e.id.rsplit(['\\', '/']).next().unwrap_or_default();
-        let ext = split_ext(stored).1.to_lowercase();
-        !ext.is_empty() && !e.name.to_lowercase().ends_with(&ext)
-    });
-    match (by(stem), by(file)) {
-        (Some(ours), _) if hidden => ours,
-        (None, Some(_)) if hidden => None,
-        (Some(ours), None) | (None, Some(ours)) => ours,
-        // Both fit, and nothing says which is which: no Undo rather than the wrong file.
-        (Some(_), Some(_)) | (None, None) => None,
-    }
-}
-
-/// Split a file name before its last dot, as the shell does: `.jpg` is all extension.
-#[cfg(any(windows, test))]
-fn split_ext(name: &str) -> (&str, &str) {
-    name.split_at(name.rfind('.').unwrap_or(name.len()))
 }
 
 /// Where tests put what they trash: a folder beside the file. The real Trash is not for tests. A file
@@ -500,9 +605,9 @@ mod win {
 
 #[cfg(test)]
 mod tests {
+    use super::pick_trashed;
     #[cfg(windows)]
     use super::recycle_decision;
-    use super::{pick_binned, pick_trashed, BinEntry};
 
     /// Whatever has the photo's old name stays, even a link that leads nowhere.
     #[cfg(target_os = "macos")]
@@ -626,68 +731,6 @@ mod tests {
         assert_eq!(fs::read_dir(dir).unwrap().count(), names.len());
     }
 
-    const BIN: &str = r"C:\$Recycle.Bin\S-1-5-21-1";
-
-    /// Match `original` against `(stored file, listed name, original folder, deleted)` rows,
-    /// for a delete that started at 100. Returns the stored file that would be restored.
-    fn pick(original: &str, rows: &[(&str, &str, &str, i64)]) -> Option<String> {
-        pick_at(&[original], rows)
-    }
-
-    fn pick_at(places: &[&str], rows: &[(&str, &str, &str, i64)]) -> Option<String> {
-        let ids: Vec<String> = rows.iter().map(|r| format!(r"{BIN}\{}", r.0)).collect();
-        let entries: Vec<BinEntry> = rows
-            .iter()
-            .zip(&ids)
-            .map(|(&(_, name, parent, deleted), id)| BinEntry {
-                id,
-                name,
-                parent,
-                deleted,
-            })
-            .collect();
-        pick_binned(&entries, places, 100).map(|i| rows[i].0.to_string())
-    }
-
-    #[test]
-    fn a_binned_file_is_found_whether_or_not_extensions_are_hidden() {
-        for listed in ["x.jpg", "x"] {
-            let rows = [("$RAAAAAA.jpg", listed, r"C:\p", 100)];
-            assert_eq!(pick(r"C:\p\x.jpg", &rows).as_deref(), Some("$RAAAAAA.jpg"));
-        }
-        // Several dots, and a file at the root of a drive.
-        let rows = [("$RAAAAAA.jpg", "a.b.c", r"D:\", 100)];
-        assert_eq!(
-            pick(r"D:\a.b.c.jpg", &rows).as_deref(),
-            Some("$RAAAAAA.jpg")
-        );
-        // No extension at all.
-        let rows = [("$RAAAAAA", "x", r"C:\p", 100)];
-        assert_eq!(pick(r"C:\p\x", &rows).as_deref(), Some("$RAAAAAA"));
-    }
-
-    #[test]
-    fn a_file_opened_through_a_link_is_found_in_the_real_folder() {
-        let places = [r"C:\link\x.jpg", r"D:\real\x.jpg"];
-        let real = ("$RAAAAAA.jpg", "x", r"D:\real", 100);
-        let opened = ("$RBBBBBB.jpg", "x", r"C:\link", 100);
-        let other = ("$RCCCCCC.jpg", "x", r"D:\other", 100);
-        assert_eq!(
-            pick_at(&places, &[other, real]).as_deref(),
-            Some("$RAAAAAA.jpg")
-        );
-        assert_eq!(pick_at(&places, &[opened]).as_deref(), Some("$RBBBBBB.jpg"));
-        // One in each folder, deleted in the same second: either could be the file.
-        assert_eq!(pick_at(&places, &[real, opened]), None);
-        assert_eq!(pick_at(&places, &[other]), None);
-        // The link points at the root of a drive.
-        let root = ("$RAAAAAA.jpg", "x", r"D:\", 100);
-        assert_eq!(
-            pick_at(&[r"C:\link\x.jpg", r"D:\x.jpg"], &[root]).as_deref(),
-            Some("$RAAAAAA.jpg")
-        );
-    }
-
     /// Linux compares whole paths exactly, as opened or as resolved.
     #[test]
     fn a_trashed_file_is_matched_exactly_as_opened_or_resolved() {
@@ -710,87 +753,6 @@ mod tests {
         // Both deleted in the same second: either could be the file.
         assert_eq!(pick(&["/link/y.jpg", "/real/y.jpg"]), None);
         assert_eq!(pick(&[]), None);
-    }
-
-    #[test]
-    fn a_live_photo_pair_listed_under_one_name_is_told_apart() {
-        let rows = [
-            ("$RAAAAAA.JPG", "IMG_1", r"C:\p", 100),
-            ("$RBBBBBB.MOV", "IMG_1", r"C:\p", 100),
-        ];
-        assert_eq!(
-            pick(r"C:\p\IMG_1.JPG", &rows).as_deref(),
-            Some("$RAAAAAA.JPG")
-        );
-        assert_eq!(
-            pick(r"C:\p\IMG_1.MOV", &rows).as_deref(),
-            Some("$RBBBBBB.MOV")
-        );
-        assert_eq!(pick(r"C:\p\IMG_1.HEIC", &rows), None);
-    }
-
-    #[test]
-    fn folder_and_case_are_compared_the_windows_way() {
-        let rows = [
-            ("$RAAAAAA.jpg", "x", r"C:\other", 105),
-            ("$RBBBBBB.JPG", "X", r"c:\P\Été", 100),
-        ];
-        assert_eq!(
-            pick(r"C:\p\été\x.jpg", &rows).as_deref(),
-            Some("$RBBBBBB.JPG")
-        );
-        assert_eq!(pick(r"C:\p\x.jpg", &rows), None);
-    }
-
-    /// With extensions hidden `x.jpg.mov` is listed as `x.jpg`: the right name on the wrong file.
-    #[test]
-    fn a_listed_name_alone_never_restores_another_file() {
-        let mov = ("$RAAAAAA.mov", "x.jpg", r"C:\p", 101);
-        assert_eq!(pick(r"C:\p\x.jpg", &[mov]), None);
-        // `x.jpg.jpg` is listed as `x.jpg` beside the real one, listed as `x`.
-        let double = ("$RBBBBBB.jpg", "x.jpg", r"C:\p", 101);
-        let real = ("$RCCCCCC.jpg", "x", r"C:\p", 100);
-        assert_eq!(
-            pick(r"C:\p\x.jpg", &[mov, double, real]).as_deref(),
-            Some("$RCCCCCC.jpg")
-        );
-        assert_eq!(
-            pick(r"C:\p\x.jpg.jpg", &[mov, double, real]).as_deref(),
-            Some("$RBBBBBB.jpg")
-        );
-        // A stored name that isn't the bin's own `$R` form proves nothing.
-        assert_eq!(pick(r"C:\p\x.jpg", &[("x.jpg", "x", r"C:\p", 100)]), None);
-    }
-
-    /// With extensions shown, `x.jpg` and then `x.jpg.jpg` deleted in the same second: the stem of
-    /// the second is the first's whole name. Nothing in the names says which entry is which.
-    #[test]
-    fn two_names_that_could_be_each_other_offer_no_undo() {
-        let first = ("$RAAAAAA.jpg", "x.jpg", r"C:\p", 100);
-        let second = ("$RBBBBBB.jpg", "x.jpg.jpg", r"C:\p", 100);
-        assert_eq!(pick(r"C:\p\x.jpg.jpg", &[first, second]), None);
-        // An entry listed without its extension shows that extensions are hidden, for every entry:
-        // `x.jpg` is then the double one, and a full name is another file's.
-        let hidden = ("$RCCCCCC.png", "y", r"C:\q", 10);
-        assert_eq!(
-            pick(r"C:\p\x.jpg.jpg", &[first, second, hidden]).as_deref(),
-            Some("$RAAAAAA.jpg")
-        );
-        assert_eq!(pick(r"C:\p\x.jpg.jpg", &[second, hidden]), None);
-    }
-
-    #[test]
-    fn only_this_delete_counts_and_a_tie_offers_no_undo() {
-        let old = ("$RAAAAAA.jpg", "x", r"C:\p", 50);
-        let new = ("$RBBBBBB.jpg", "x", r"C:\p", 100);
-        let twin = ("$RCCCCCC.jpg", "x", r"C:\p", 100);
-        assert_eq!(
-            pick(r"C:\p\x.jpg", &[old, new]).as_deref(),
-            Some("$RBBBBBB.jpg")
-        );
-        // The bin was bypassed, and an older photo of the same name is still in it.
-        assert_eq!(pick(r"C:\p\x.jpg", &[old]), None);
-        assert_eq!(pick(r"C:\p\x.jpg", &[new, twin]), None);
     }
 
     /// The pure decision: recycle unless a policy or the volume explicitly nukes.
