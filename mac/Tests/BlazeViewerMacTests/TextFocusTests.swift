@@ -35,6 +35,33 @@ final class TextFocusTests: XCTestCase {
         XCTAssertFalse(TextFocus.keepsKeyboard(nil))
     }
 
+    /// With a Japanese or Korean input method, Return confirms the word being composed, the arrows choose among the
+    /// candidates and Esc gives the word up. In the transcript's search field Blaze took all four for itself: Return
+    /// jumped to a result and left the word unconfirmed.
+    func testAWordBeingComposedKeepsItsKeys() {
+        let search = field("")
+        XCTAssertFalse(TextFocus.isComposing(search))
+        search.setMarkedText(
+            "かんじ", selectedRange: NSRange(location: 3, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(TextFocus.isComposing(search))
+        search.unmarkText()
+        XCTAssertFalse(TextFocus.isComposing(search))
+        XCTAssertFalse(TextFocus.isComposing(NSButton()))
+        XCTAssertFalse(TextFocus.isComposing(nil))
+
+        typealias Key = CoreModel.TranscriptKey
+        for name in ["Return", "NumpadEnter", "Escape", "Up", "Down"] {
+            XCTAssertNil(Key.kind(for: name, composing: true), name)
+        }
+        XCTAssertEqual(Key.kind(for: "Return", composing: false), .go)
+        XCTAssertEqual(Key.kind(for: "NumpadEnter", composing: false), .go)
+        XCTAssertEqual(Key.kind(for: "Escape", composing: false), .leave)
+        XCTAssertEqual(Key.kind(for: "Down", composing: false), .next)
+        XCTAssertEqual(Key.kind(for: "Up", composing: false), .previous)
+        XCTAssertNil(Key.kind(for: "A", composing: false))
+    }
+
     /// Typing "hello" and pressing ⌘⌫ clears the line. It used to trash the photo behind it.
     func testEditingKeysStayInAField() {
         let ask = field("hello")

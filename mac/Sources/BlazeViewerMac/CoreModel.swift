@@ -487,6 +487,21 @@ final class CoreModel {
         enum Kind { case next, previous, go, leave }
         let kind: Kind
         let number: Int
+
+        /// What a key does while the search field is typed in. `nil`: it's the field's own. While an input method is
+        /// in the middle of a word (`composing`), all of them are: Return confirms the word, the arrows choose among
+        /// the candidates and Esc gives the word up. The key monitor comes before the input method, so a key taken
+        /// here never reached it.
+        static func kind(for name: String, composing: Bool) -> Kind? {
+            if composing { return nil }
+            return switch name {
+            case "Escape": .leave
+            case "Return", "NumpadEnter": .go
+            case "Down": .next
+            case "Up": .previous
+            default: nil
+            }
+        }
     }
 
     /// The time over the paragraph that's heard.
@@ -785,15 +800,8 @@ final class CoreModel {
             if self.speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }
             // Typing in the transcript's search field.
             if self.transcriptTyping, event.type == .keyDown, !f.contains(.command) {
-                let kind: TranscriptKey.Kind? =
-                    switch name {
-                    case "Escape": .leave
-                    case "Return", "NumpadEnter": .go
-                    case "Down": .next
-                    case "Up": .previous
-                    default: nil
-                    }
-                guard let kind else { return event }
+                let composing = TextFocus.isComposing(host.firstResponder)
+                guard let kind = TranscriptKey.kind(for: name, composing: composing) else { return event }
                 self.transcriptKey = TranscriptKey(kind: kind, number: (self.transcriptKey?.number ?? 0) + 1)
                 return nil
             }

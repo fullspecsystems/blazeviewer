@@ -38,6 +38,12 @@ enum TextFocus {
         responder is NSText
     }
 
+    /// Whether an input method is in the middle of a word there: Japanese, Chinese or Korean being typed, with the
+    /// letters so far underlined. Return, Esc and the arrows are the input method's then.
+    static func isComposing(_ responder: NSResponder?) -> Bool {
+        (responder as? NSTextInputClient)?.hasMarkedText() ?? false
+    }
+
     /// Backspace, Forward Delete and the arrows.
     nonisolated static func isEditingKey(_ code: UInt16) -> Bool {
         [0x33, 0x75, 0x7B, 0x7C, 0x7D, 0x7E].contains(code)
