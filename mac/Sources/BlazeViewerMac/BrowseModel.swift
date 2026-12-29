@@ -467,6 +467,10 @@ final class BrowseModel {
         self.do { core.browse_trash_picked() }
     }
 
+    /// How many files and folders the selection's Move to Trash would move, as the core's question counts them: a
+    /// folder and what's selected inside it are one.
+    var trashCount: Int { Int(core.browse_trash_count()) }
+
     /// The row a file or folder has by now, for a menu that was opened on it a while ago. `nil`: it isn't listed any more.
     func at(path: String, near row: Int) -> BrowseAt? {
         refresh()

@@ -3230,6 +3230,20 @@ final class BrowseTests: XCTestCase {
         show()
         XCTAssertEqual(browse.state.rows, 6, "nothing has gone")
 
+        // The number is the core's, the one its question has: a folder and a file inside it are one, with a third file two.
+        try picture(1).write(to: root.appending(path: "Iceland/Day 2/Ferry.jpg"))
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), true)
+        wait("the folder is open") { names().prefix(3) == ["Day 2", "Ferry.jpg", "Black beach.jpg"] }
+        show()
+        list.click(row: 0)
+        list.click(row: 2, with: .shift)
+        show()
+        XCTAssertEqual(browse.selectedRows, IndexSet(0...2))
+        XCTAssertTrue(titles(menu(1)).contains("Move 2 Items to Trash"), "\(titles(menu(1)))")
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), false)
+        wait("closed again") { browse.state.rows == 6 }
+        show()
+
         // Chosen on a row outside: that row alone, and no question about the Trash. A test's core leaves the real Trash
         // alone, so the file doesn't go. Blaze then asks what it asks when a Trash refuses: whether to delete for good.
         let waterfall = root.appending(path: "Iceland/Waterfall.jpg")

@@ -412,9 +412,11 @@ final class BrowseMenu: NSObject {
             add("Rename") { model.name(path: url.path, near: at.row) }
         }
         // As in Finder, and as Command-Delete: one of several selected rows means all of them, and the core asks first
-        // and says how many. Any other row means that row alone.
+        // and says how many. Any other row means that row alone. The number is the core's, the one in its question:
+        // a folder and what's selected inside it are one.
+        let count = several ? model.trashCount : 1
         menu.addItem(.separator())
-        add(several ? "Move \(model.state.selected) Items to Trash" : "Move to Trash") {
+        add(count > 1 ? "Move \(count) Items to Trash" : "Move to Trash") {
             model.trash(path: url.path, near: at.row)
         }
         place(menu, url, isFolder: r.isFolder, model)

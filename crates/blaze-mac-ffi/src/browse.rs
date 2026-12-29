@@ -474,6 +474,10 @@ impl AppCoreHandle {
         self.core.browse_trash_picked();
     }
 
+    pub(crate) fn browse_trash_count(&self) -> usize {
+        self.core.browse_trash_count()
+    }
+
     pub(crate) fn browse_name_now(&mut self) -> ffi::BrowseAtFfi {
         let at = self.core.browse_name_now();
         ffi::BrowseAtFfi {
