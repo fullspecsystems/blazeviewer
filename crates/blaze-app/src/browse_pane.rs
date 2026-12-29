@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use std::path::PathBuf;
 
 use blaze_app_core::browse::{At, Layout, Sort, SortBy};
+use blaze_app_core::browse_picks::Pick;
 use blaze_app_core::media::Types;
 use blaze_app_core::AppCore;
 
@@ -68,11 +69,24 @@ pub enum Event {
         last: At,
         pixels: u32,
     },
-    /// Ctrl+click checks a file or unchecks it, Shift+click everything from the focus to it.
-    Check {
+    /// Ctrl+click selects a row as well, or no more; Shift+click everything from the last one clicked to it, and
+    /// Ctrl+Shift+click that too, keeping what was selected. As in Explorer.
+    Pick {
         at: At,
-        through: bool,
+        how: Pick,
     },
+    /// A box drawn from beside the rows begins, with what's selected now kept for `keep` below.
+    BeginBox,
+    /// The rows inside the box, as runs. `keep`: with what was selected when it began (Ctrl or Shift held).
+    PickRows {
+        version: u64,
+        rows: Vec<std::ops::Range<usize>>,
+        keep: bool,
+    },
+    /// A click beside the rows: nothing is selected.
+    PickNone,
+    /// View: the selected folder or files, or the folder that's listed, as the button says (`View::opens`).
+    ViewPicked,
     /// Load a folder into the viewer: the row's, or with `None` the one that's listed.
     ViewFolder(Option<At>),
     /// To the photo in the viewer: its folder and its row.
@@ -118,6 +132,47 @@ pub fn heading_text(view: &blaze_app_core::browse::View) -> String {
     }
 }
 
+/// The line at the foot, as Explorer's status bar has it: how many are listed, of how many, and how many are selected.
+/// Nothing while a folder is read or can't be.
+pub fn foot_text(view: &blaze_app_core::browse::View) -> String {
+    if view.reading || view.trouble.is_some() {
+        return String::new();
+    }
+    let items = |n: usize| match n {
+        1 => "1 item".to_string(),
+        n => format!("{} items", group(n)),
+    };
+    let listed = if view.rows == view.of {
+        items(view.of)
+    } else {
+        format!("{} of {}", group(view.rows), items(view.of))
+    };
+    // As Explorer counts them: "1 item selected" too. Checks are said apart from the selection.
+    let selected = match view.selected {
+        0 => String::new(),
+        1 => "    1 item selected".to_string(),
+        n => format!("    {} items selected", group(n)),
+    };
+    let checked = match view.checked {
+        0 => String::new(),
+        n => format!("    {} checked", group(n)),
+    };
+    format!("{listed}{selected}{checked}")
+}
+
+/// A number with commas between its thousands.
+pub fn group(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// How a column's first click sorts, as in Explorer: names from A, dates and sizes from the newest and largest.
 pub fn sort_after(now: Sort, by: SortBy) -> Sort {
     let same = now.by == by || (by == SortBy::Name && now.by == SortBy::Folder);
@@ -155,9 +210,20 @@ pub fn apply(core: &mut AppCore, event: Event) {
             core.browse_scrolled(first);
             core.browse_in_view(first, last, pixels);
         }
-        Event::Check { at, through } => {
+        Event::Pick { at, how } => _ = core.browse_pick(at, how),
+        Event::BeginBox => core.browse_begin_box(),
+        Event::PickRows {
+            version,
+            rows,
+            keep,
+        } => _ = core.browse_pick_rows(version, &rows, keep),
+        Event::PickNone => {
             core.browse_take_keys(true);
-            core.browse_check(at, through);
+            core.browse_pick_none();
+        }
+        Event::ViewPicked => {
+            core.browse_take_keys(true);
+            _ = core.browse_view_picked();
         }
         Event::ViewFolder(at) => _ = core.browse_view_folder(at),
         Event::ShowCurrent => {

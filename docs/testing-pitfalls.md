@@ -40,6 +40,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   of where it sits looks like it should, but winit takes the character from the scan code through the layout that's
   active, and ignores the virtual-key code for letters. The window sees a US key, and a fix for other layouts looks
   as if it does nothing. Test the decision with tables in a unit test, and the real thing with the layout installed.
+- **A posted press and move over something that can be dragged starts a real drag**, and a real drag follows the real
+  mouse: Windows' drag loop reads the actual button and pointer, not the posted messages, and may end at once as a
+  drop on whatever is under the pointer. Never post a press followed by moves over rows that can be dragged out.
+  For a box selection, filter the list first so that there's blank space, and hit-test the starting point
+  (`LVM_HITTEST` returns -1) before pressing there. A list that's full has no blank space below its last row.
+  (Hit 2026-12-29: no drop target was there, as the desk was locked.)
 - **Clean up test copies by their path, not their name.** `Get-Process blazeviewer | Stop-Process` also ends the
   owner's own Blaze. Filter on `$_.Path` under the test's folder.
 - **A menu's check mark moves when the item is chosen**, before the player has done anything. To see whether a

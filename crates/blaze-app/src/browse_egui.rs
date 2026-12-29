@@ -14,8 +14,11 @@ use blaze_ui::Palette;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke};
 
 use crate::browse_pane::{self, Event};
+use blaze_app_core::browse_picks::Pick;
 
 const ROW_H: f32 = 24.0;
+/// The line at the foot: the count, Show current photo, and the size.
+const FOOT_H: f32 = 30.0;
 const HEADER_H: f32 = 26.0;
 const PAD: f32 = 8.0;
 const DATE_W: f32 = 128.0;
@@ -44,6 +47,8 @@ pub struct EguiBrowse {
     kinds: HashMap<String, String>,
     /// The rows' version last drawn, so that a new list starts where the core says it was scrolled to.
     shown: Option<u64>,
+    /// The rows' height as last drawn, so that the row somebody is at stays in sight when it changes.
+    row_h: Option<f32>,
     /// The row clicked last, and when: a double-click is two clicks on the same one, close together.
     last_click: Option<(u64, usize, std::time::Instant)>,
 }
@@ -104,6 +109,7 @@ pub fn pane(
                 filter(ui, &p, state, events);
                 header(ui, &p, view.sort, view.list_size.clamp(16.0, 64.0), events);
                 rows(ui, &p, core, state, &view, events);
+                foot(ui, &p, &view, events);
             });
             // A click anywhere in the pane gives Browse the keys.
             if ui.input(|i| i.pointer.primary_pressed())
@@ -166,12 +172,46 @@ fn bar(
             ui.add_space(2.0);
         }
         ui.add_space(6.0);
+        // View, at the right: what the button says it opens (the selected folder or files, or the folder listed).
+        let opens = if view.opens.is_empty() {
+            "View folder".to_string()
+        } else {
+            view.opens.clone()
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(opens.clone(), FontId::proportional(TEXT), p.text);
+        let view_w = (galley.size().x + 24.0).clamp(80.0, 220.0);
         let text = browse_pane::heading_text(view);
-        let width = ui.available_width() - PAD;
+        let width = (ui.available_width() - PAD - view_w - 8.0).max(0.0);
         ui.add_sized(
             egui::vec2(width, 32.0),
             egui::Label::new(egui::RichText::new(text).size(TEXT).color(p.text)).truncate(),
         );
+        ui.add_space(8.0);
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(view_w, 32.0), Sense::click());
+        let on = view.can_view;
+        if on && resp.hovered() {
+            ui.painter().rect_filled(r, 4.0, p.control_hover);
+        }
+        let tint = if on {
+            p.text
+        } else {
+            p.text_secondary.gamma_multiply(0.5)
+        };
+        let label = ui
+            .painter()
+            .layout(opens, FontId::proportional(TEXT), tint, view_w - 12.0);
+        let at = egui::pos2(
+            r.center().x - label.size().x.min(view_w - 12.0) / 2.0,
+            r.center().y - label.size().y / 2.0,
+        );
+        ui.painter()
+            .with_clip_rect(r.shrink(6.0))
+            .galley(at, label, tint);
+        if on && resp.on_hover_text("View (Ctrl+Enter)").clicked() {
+            events.push(Event::ViewPicked);
+        }
     });
 }
 
@@ -199,8 +239,14 @@ fn filter(ui: &mut egui::Ui, p: &Palette, state: &mut EguiBrowse, events: &mut V
                     i.key_pressed(egui::Key::Escape),
                 )
             });
+            let ctrl = ui.input(|i| i.modifiers.command);
             if enter {
-                events.push(Event::OpenFound);
+                // Ctrl+Enter is View, as everywhere in Browse; Return opens what was found.
+                events.push(if ctrl {
+                    Event::ViewPicked
+                } else {
+                    Event::OpenFound
+                });
                 resp.surrender_focus();
                 state.filter_focused = false;
             } else if down {
@@ -300,6 +346,120 @@ fn header(
     ui.painter().hline(r.x_range(), r.bottom(), line);
 }
 
+/// The foot, as on Windows: how many there are, Show current photo while the viewer is elsewhere, and a slider for the
+/// size of the layout in view.
+fn foot(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    view: &blaze_app_core::browse::View,
+    events: &mut Vec<Event>,
+) {
+    use blaze_app_core::browse::Layout;
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), FOOT_H), Sense::hover());
+    ui.painter()
+        .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, p.card_stroke));
+    let slider_w = 96.0;
+    let slider = Rect::from_min_max(
+        egui::pos2(r.right() - PAD - slider_w, r.top() + 4.0),
+        egui::pos2(r.right() - PAD, r.bottom() - 4.0),
+    );
+    let (layout, now) = match view.layout {
+        Layout::Grid => (Layout::Grid, view.grid_size),
+        Layout::List => (Layout::List, view.list_size),
+    };
+    // Drawn as the Windows pane draws its own: a thin track, the accent up to a round knob. Clicked or dragged
+    // anywhere along it.
+    let range = layout.sizes();
+    let (lo, hi) = (*range.start(), *range.end());
+    let resp = ui.interact(slider, ui.id().with("browse_size"), Sense::click_and_drag());
+    if let Some(at) = resp
+        .interact_pointer_pos()
+        .filter(|_| resp.dragged() || resp.clicked())
+    {
+        let f = ((at.x - slider.left()) / slider.width()).clamp(0.0, 1.0);
+        let size = (lo + f * (hi - lo)).round();
+        if (size - now).abs() >= 0.5 {
+            events.push(Event::Size {
+                layout,
+                points: size,
+            });
+        }
+    }
+    let f = if hi > lo {
+        ((now - lo) / (hi - lo)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let knob_x = slider.left() + f * slider.width();
+    let y = slider.center().y;
+    let painter = ui.painter();
+    let track = |from: f32, to: f32, color: Color32| {
+        painter.rect_filled(
+            Rect::from_min_max(egui::pos2(from, y - 2.0), egui::pos2(to, y + 2.0)),
+            2.0,
+            color,
+        );
+    };
+    track(slider.left(), slider.right(), p.card_stroke);
+    track(slider.left(), knob_x, p.accent);
+    let back = if p.dark {
+        Color32::from_gray(0x2b)
+    } else {
+        Color32::WHITE
+    };
+    painter.circle(
+        egui::pos2(knob_x, y),
+        7.0,
+        back,
+        Stroke::new(1.0_f32, p.card_stroke),
+    );
+    let dot = if resp.hovered() || resp.dragged() {
+        4.5
+    } else {
+        3.5
+    };
+    painter.circle_filled(egui::pos2(knob_x, y), dot, p.accent);
+    let mut text_right = slider.left() - 12.0;
+    if view.viewer_is_elsewhere {
+        let words = "Show current photo";
+        let galley =
+            ui.painter()
+                .layout_no_wrap(words.to_string(), FontId::proportional(TEXT), p.accent);
+        let link = Rect::from_min_size(
+            egui::pos2(
+                text_right - galley.size().x,
+                r.center().y - galley.size().y / 2.0,
+            ),
+            galley.size(),
+        );
+        let resp = ui.interact(link, ui.id().with("browse_show_current"), Sense::click());
+        ui.painter().galley(link.min, galley, p.accent);
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            ui.painter().hline(
+                link.x_range(),
+                link.bottom(),
+                Stroke::new(1.0_f32, p.accent),
+            );
+        }
+        if resp.clicked() {
+            events.push(Event::ShowCurrent);
+        }
+        text_right = link.left() - 12.0;
+    }
+    let count = Rect::from_min_max(
+        egui::pos2(r.left() + PAD + 4.0, r.top()),
+        egui::pos2(text_right, r.bottom()),
+    );
+    ui.painter().with_clip_rect(count).text(
+        egui::pos2(count.left(), r.center().y),
+        Align2::LEFT_CENTER,
+        browse_pane::foot_text(view),
+        FontId::proportional(TEXT),
+        p.text_secondary,
+    );
+}
+
 fn rows(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -313,7 +473,7 @@ fn rows(
     // The list's size: how large each row's picture is, and the row's height with it.
     let icon_pt = view.list_size.clamp(16.0, 64.0);
     let row_h = ROW_H.max(icon_pt + 8.0);
-    let height = ui.available_height();
+    let height = ui.available_height() - FOOT_H;
     let width = ui.available_width();
     let (date_w, kind_w, size_w) = columns(width, icon_pt);
     let name_w = width - date_w - kind_w - size_w - 12.0;
@@ -330,6 +490,16 @@ fn rows(
         // The focus came with the list, it didn't move: it's no reason to scroll away from there.
         state.focus = view.focus.map(|f| (version, f));
     }
+    // Another size of row (Ctrl+= or the slider): the row somebody is at stays where it was on the screen.
+    if state.row_h.is_some_and(|h| (h - row_h).abs() > 0.1) {
+        let old = state.row_h.unwrap_or(row_h);
+        let anchor = view.focus.unwrap_or_else(|| (state.offset / old) as usize);
+        let on_screen = (anchor as f32 * old - state.offset).clamp(0.0, (height - row_h).max(0.0));
+        let top = (anchor as f32 * row_h - on_screen).max(0.0);
+        area = area.vertical_scroll_offset(top);
+        state.offset = top;
+    }
+    state.row_h = Some(row_h);
     // A focus that moved is scrolled to, as far as needed to see it.
     let focus = view.focus.map(|f| (version, f));
     if focus != state.focus {
@@ -361,31 +531,29 @@ fn rows(
                 Sense::click(),
             );
             let at = At { version, row };
-            let selected = view.focus == Some(row);
+            let selected = r.selected;
             let painter = ui.painter();
             // A checked row looks selected too; the photo on screen has a thin outline in the accent, drawn last and
             // over the row so that the name keeps its room, unless it's all that's selected (the owner, 2026-12-29).
-            let all_selected = match view.checked {
-                0 => selected,
-                1 => r.checked && (view.focus.is_none() || selected),
-                _ => false,
-            };
+            let all_selected = selected && view.selected == 1;
             let outline = r.here && !all_selected;
-            if selected || r.checked {
-                let fill = if view.has_keys {
-                    p.accent.gamma_multiply(if p.dark { 0.45 } else { 0.25 })
-                } else if p.dark {
-                    Color32::from_gray(0x3a)
-                } else {
-                    Color32::from_gray(0xe5)
+            // As Explorer has them: the selection in the accent while Browse has the keys and in grey without, and the
+            // row under the pointer fainter than either, so that it never looks like the one selected.
+            if selected {
+                let fill = match (view.has_keys, p.dark) {
+                    (true, true) => p.accent.gamma_multiply(0.45),
+                    (true, false) => p.accent.gamma_multiply(0.30),
+                    (false, true) => Color32::from_gray(0x3a),
+                    (false, false) => Color32::from_gray(0xd9),
                 };
                 painter.rect_filled(cell.shrink2(egui::vec2(2.0, 1.0)), 4.0, fill);
             } else if resp.hovered() {
-                painter.rect_filled(
-                    cell.shrink2(egui::vec2(2.0, 1.0)),
-                    4.0,
-                    p.control.gamma_multiply(0.6),
-                );
+                let hover = if p.dark {
+                    Color32::from_gray(0x2a)
+                } else {
+                    Color32::from_gray(0xf0)
+                };
+                painter.rect_filled(cell.shrink2(egui::vec2(2.0, 1.0)), 4.0, hover);
             }
             // Folders opened in the list: what's in them is indented, and a folder has its arrow in the room before it.
             let nests = view.folders > 0 && view.layout == blaze_app_core::browse::Layout::List;
@@ -437,8 +605,29 @@ fn rows(
                     Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
+            } else if r.is_archive {
+                icon::paint_tinted(
+                    ui,
+                    icon_rect.shrink(1.0),
+                    Icon::Archive,
+                    Color32::from_rgb(0xF2, 0xB8, 0x3C),
+                );
             } else {
                 icon::paint_tinted(ui, icon_rect.shrink(2.0), Icon::File, p.text_secondary);
+            }
+            // A check, as Explorer badges an icon: on it, so that the name keeps its room.
+            if r.checked {
+                let side = (icon_pt * 0.6).clamp(9.0, 14.0);
+                let badge = Rect::from_min_size(
+                    egui::pos2(
+                        icon_rect.right() - side * 0.8,
+                        icon_rect.bottom() - side * 0.8,
+                    ),
+                    egui::Vec2::splat(side),
+                );
+                ui.painter()
+                    .circle_filled(badge.center(), side / 2.0, p.accent);
+                icon::paint_tinted(ui, badge.shrink(side * 0.22), Icon::Check, Color32::WHITE);
             }
             let painter = ui.painter();
             let font = FontId::proportional(TEXT);
@@ -535,7 +724,20 @@ fn rows(
                 events.push(Event::Open(at));
             } else if resp.clicked() {
                 state.last_click = Some((version, row, std::time::Instant::now()));
-                events.push(Event::Click(at));
+                // As in Explorer: Ctrl adds a row or takes it away, Shift reaches from the last one clicked, and
+                // Ctrl+Shift keeps what was selected too.
+                let m = ui.input(|i| i.modifiers);
+                events.push(match (m.command, m.shift) {
+                    (_, true) => Event::Pick {
+                        at,
+                        how: Pick::Through { keep: m.command },
+                    },
+                    (true, false) => Event::Pick {
+                        at,
+                        how: Pick::Toggle,
+                    },
+                    (false, false) => Event::Click(at),
+                });
             }
         }
     });

@@ -254,7 +254,7 @@ pub(super) unsafe extern "system" fn tree_proc(
                         // A folder that can be dragged is gone into when the button comes up, if it wasn't a drag.
                         Some(path) => {
                             push(Event::TakeKeys(true));
-                            super::press(h, x, y, vec![path.to_path_buf()], click);
+                            super::press(h, x, y, vec![path.to_path_buf()], click, None);
                             let _ = SetCapture(h);
                         }
                         None => click.into_iter().for_each(push),

@@ -70,7 +70,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_CLIPSIBLINGS, WS_TABSTOP, WS_VISIBLE,
 };
 
-use crate::browse_pane::{self, Event};
+use crate::browse_pane::{self, group, Event};
+use blaze_app_core::browse_picks::Pick;
 use tree::{Node, Tree};
 use win::*;
 
@@ -216,6 +217,18 @@ struct RowText {
     open: bool,
     /// Its cell in the grid, or in the list when that has pictures, once it's been in sight there.
     cell: Option<i32>,
+    /// It's one of the selected rows, which a drag from it takes.
+    selected: bool,
+}
+
+/// A box being drawn over the rows.
+#[derive(Clone, Copy)]
+struct Boxing {
+    from: POINT,
+    to: POINT,
+    keep: bool,
+    /// The pointer has gone far enough for it to be a box, not a click beside the rows.
+    drawn: bool,
 }
 
 /// A button that went down on something that can be dragged.
@@ -225,8 +238,10 @@ pub(super) struct Press {
     y: i32,
     paths: Vec<PathBuf>,
     /// What the button's coming up does if it wasn't a drag: a row is chosen on the way up, as Explorer chooses one
-    /// that's checked, so that dragging neither shows a photo nor loses what's checked.
+    /// that's selected, so that dragging never loses the selection.
     click: Option<Event>,
+    /// What a drag that begins does first: a row that wasn't selected is the selection then, as in Explorer.
+    on_drag: Option<Event>,
 }
 
 /// One of the edges being dragged.
@@ -292,15 +307,22 @@ struct Shared {
     size_range: (f32, f32),
     /// What's left of the wheel's last steps, less than a point.
     wheel_rest: f32,
+    /// The grid's columns, and its first cell's left and top in content pixels with each cell's width and height, for a
+    /// box drawn over it.
+    grid_columns: usize,
+    grid_cell: (i32, i32, i32, i32),
+    /// What the View button says.
+    view_label: String,
     /// The list's size, in points, for the room its names need.
     list_points: f32,
 
     /// The row the button last went down on, for its double-click.
     pressed: Option<At>,
-    /// The row that's selected, and how many are checked: the photo on screen has no outline when it's all that's
-    /// selected.
-    focus: Option<usize>,
-    checked_count: usize,
+    /// How many rows are selected: the photo on screen has no outline when its row is the only one.
+    selected_count: usize,
+    /// A box being drawn from beside the rows: where it began, in the list's content (scrolled) pixels, the corner
+    /// the pointer is at, in the list's client pixels, and whether it keeps what was selected.
+    boxing: Option<Boxing>,
     /// The folder of the tree it last went down on.
     tree_pressed: Option<PathBuf>,
     /// Some folder can be opened in the list, so rows leave room for its arrow.
@@ -455,7 +477,14 @@ fn knob_x(r: RECT, size: f32, (lo, hi): (f32, f32)) -> i32 {
 }
 
 /// A button went down on these files: they're dragged if the pointer goes far enough before it comes up.
-pub(super) fn press(from: HWND, x: i32, y: i32, paths: Vec<PathBuf>, click: Option<Event>) {
+pub(super) fn press(
+    from: HWND,
+    x: i32,
+    y: i32,
+    paths: Vec<PathBuf>,
+    click: Option<Event>,
+    on_drag: Option<Event>,
+) {
     SHARED.with(|s| {
         s.borrow_mut().press = Some(Press {
             from: from.0 as isize,
@@ -463,6 +492,7 @@ pub(super) fn press(from: HWND, x: i32, y: i32, paths: Vec<PathBuf>, click: Opti
             y,
             paths,
             click,
+            on_drag,
         })
     });
 }
@@ -498,6 +528,9 @@ pub(super) fn maybe_drag(h: HWND, x: i32, y: i32, buttons: usize) {
     // SAFETY: the capture was ours; the drag has its own from here on.
     unsafe {
         let _ = ReleaseCapture();
+    }
+    if let Some(event) = p.on_drag {
+        push(event);
     }
     // Nothing is borrowed now: while the drag goes on, the app runs, the drop included.
     drag::files(h, POINT { x, y }, &p.paths);
@@ -658,8 +691,12 @@ pub struct NativePane {
     grid: Option<bool>,
     columns_in_grid: usize,
     marks: Option<(u64, usize, Option<usize>)>,
-    /// The version and the core's number for the checks that every row's check was last read for.
+    /// The version and the core's number for the checks the rows in sight were last marked for.
     checks: Option<(u64, u64)>,
+    /// The version, the core's number for the selection, and the focus, as the control was last told them.
+    selection: Option<(u64, u64, Option<usize>)>,
+    /// The View button's width, in pixels, for what it says.
+    view_w: i32,
     in_view: Option<(u64, usize, usize)>,
     facts_version: u64,
     /// The folder listed and its name, as the heading was last written for them.
@@ -753,11 +790,7 @@ impl NativePane {
             let tree = child(w!("SysTreeView32"), PCWSTR::null(), tree_style, ID_TREE);
             let ex = TVS_EX_DOUBLEBUFFER | TVS_EX_FADEINOUTEXPANDOS;
             send(tree, TVM_SETEXTENDEDSTYLE, ex, ex as isize);
-            let list_style = LVS_REPORT
-                | LVS_OWNERDATA
-                | LVS_SINGLESEL
-                | LVS_SHOWSELALWAYS
-                | LVS_SHAREIMAGELISTS;
+            let list_style = LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS;
             let list = child(w!("SysListView32"), PCWSTR::null(), list_style, ID_LIST);
             let ex = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
             send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, ex, ex as isize);
@@ -813,6 +846,8 @@ impl NativePane {
                 columns_in_grid: 0,
                 marks: None,
                 checks: None,
+                selection: None,
+                view_w: 0,
                 in_view: None,
                 facts_version: u64::MAX,
                 folder: None,
@@ -1014,7 +1049,7 @@ impl NativePane {
                 button,
             );
         }
-        let view_w = self.px(108.0);
+        let view_w = self.view_w.max(self.px(108.0));
         Self::place(
             self.button(ID_VIEW_FOLDER),
             right - view_w,
@@ -1370,8 +1405,10 @@ impl NativePane {
             );
             SHARED.with(|s| s.borrow_mut().pretending = false);
         }
-        if self.focus != view.focus {
-            self.select(view.focus);
+        let selection = (view.version, view.selection, view.focus);
+        if self.selection != Some(selection) {
+            self.select(core, &view, self.focus != view.focus);
+            self.selection = Some(selection);
         }
         if self.sort != Some(view.sort) {
             self.sort = Some(view.sort);
@@ -1384,11 +1421,30 @@ impl NativePane {
             self.folder = Some(heading);
             self.repaint_pane();
         }
+        let label = if view.opens.is_empty() {
+            "View folder".to_string()
+        } else {
+            view.opens.clone()
+        };
+        if SHARED.with(|s| s.borrow().view_label != label) {
+            let w = self.text_width(&label);
+            SHARED.with(|s| s.borrow_mut().view_label = label);
+            // Room for what it says, as far as the bar has it: a long name is cut off with an ellipsis.
+            let view_w = (w + self.px(44.0)).clamp(self.px(108.0), self.px(240.0));
+            if view_w != self.view_w {
+                self.view_w = view_w;
+                self.layout_key = None;
+            }
+            // SAFETY: repaint our own button.
+            unsafe {
+                let _ = InvalidateRect(Some(self.button(ID_VIEW_FOLDER)), None, true);
+            }
+        }
         let can = [
             view.can_go_back,
             view.can_go_forward,
             view.can_go_up,
-            view.folder.is_some() && view.trouble.is_none(),
+            view.can_view,
         ];
         if can != self.can {
             self.can = can;
@@ -1437,6 +1493,37 @@ impl NativePane {
             self.in_view = None;
             core.browse_set_columns(columns);
         }
+        if grid {
+            let edge = self.cells.as_ref().map_or(1, |c| c.edge());
+            let (w, h) = (edge + self.px(20.0), edge + self.px(44.0));
+            let mut first = RECT {
+                left: LVIR_BOUNDS,
+                ..Default::default()
+            };
+            let mut origin = POINT::default();
+            send(self.list, LVM_GETITEMRECT, 0, &mut first as *mut _ as isize);
+            send(self.list, LVM_GETORIGIN, 0, &mut origin as *mut _ as isize);
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.grid_columns = columns;
+                s.grid_cell = (first.left + origin.x, first.top + origin.y, w, h);
+            });
+        }
+    }
+
+    /// How wide some words are in the pane's font, in pixels.
+    fn text_width(&self, words: &str) -> i32 {
+        let w: Vec<u16> = words.encode_utf16().collect();
+        // SAFETY: the pane's own DC, given back at once.
+        unsafe {
+            let dc = windows::Win32::Graphics::Gdi::GetDC(Some(self.pane));
+            let old = SelectObject(dc, HGDIOBJ(self.font.0));
+            let mut size = SIZE::default();
+            let _ = GetTextExtentPoint32W(dc, &w, &mut size);
+            SelectObject(dc, old);
+            windows::Win32::Graphics::Gdi::ReleaseDC(Some(self.pane), dc);
+            size.cx
+        }
     }
 
     /// The types for the menu, and whether only some are listed.
@@ -1481,26 +1568,7 @@ impl NativePane {
         } else {
             String::new()
         };
-        let items = |n: usize| {
-            if n == 1 {
-                "1 item".to_string()
-            } else {
-                format!("{} items", group(n))
-            }
-        };
-        let foot = if view.reading || view.trouble.is_some() {
-            String::new()
-        } else {
-            let listed = if view.rows == view.of {
-                items(view.of)
-            } else {
-                format!("{} of {}", group(view.rows), items(view.of))
-            };
-            match view.checked {
-                0 => listed,
-                n => format!("{listed}    {} selected", group(n)),
-            }
-        };
+        let foot = browse_pane::foot_text(view);
         let (empty, foot) = (wide(&empty), wide(&foot));
         let (empty_changed, foot_changed) = SHARED.with(|s| {
             let mut s = s.borrow_mut();
@@ -1603,9 +1671,10 @@ impl NativePane {
         send(self.list, LVM_ENSUREVISIBLE, row, 0);
     }
 
-    fn select(&mut self, focus: Option<usize>) {
-        let state = |row: isize, on: bool| {
-            let bits = LVIS_SELECTED | LVIS_FOCUSED;
+    /// The selected rows as the core has them, as runs, and the focus among them, which is brought into sight when it
+    /// moved. A run of every row is said to the control at once.
+    fn select(&mut self, core: &AppCore, view: &blaze_app_core::browse::View, moved: bool) {
+        let state = |row: isize, bits: u32, on: bool| {
             let item = LVITEMW {
                 mask: windows::Win32::UI::Controls::LIST_VIEW_ITEM_FLAGS(LVIF_STATE),
                 state: windows::Win32::UI::Controls::LIST_VIEW_ITEM_STATE_FLAGS(if on {
@@ -1623,13 +1692,42 @@ impl NativePane {
                 &item as *const _ as isize,
             );
         };
-        state(-1, false);
-        if let Some(row) = focus {
-            state(row as isize, true);
-            send(self.list, LVM_ENSUREVISIBLE, row, 0);
+        let count = view.rows;
+        let runs: Vec<std::ops::Range<usize>> = core
+            .browse_selected_rows()
+            .into_iter()
+            .map(|r| r.start.min(count)..r.end.min(count))
+            .filter(|r| !r.is_empty())
+            .collect();
+        state(-1, LVIS_SELECTED | LVIS_FOCUSED, false);
+        if runs.len() == 1 && runs[0] == (0..count) {
+            state(-1, LVIS_SELECTED, true);
+        } else {
+            for row in runs.iter().flat_map(|r| r.clone()) {
+                state(row as isize, LVIS_SELECTED, true);
+            }
         }
-        self.focus = focus;
-        SHARED.with(|s| s.borrow_mut().focus = focus);
+        if let Some(row) = view.focus {
+            state(row as isize, LVIS_FOCUSED, true);
+            if moved {
+                send(self.list, LVM_ENSUREVISIBLE, row, 0);
+            }
+        }
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.rows.iter_mut().for_each(|r| r.selected = false);
+            for row in runs.iter().flat_map(|r| r.clone()) {
+                if let Some(r) = s.rows.get_mut(row) {
+                    r.selected = true;
+                }
+            }
+            s.selected_count = view.selected;
+        });
+        self.focus = view.focus;
+        // SAFETY: repaint our own control: the outline at the photo on screen goes by the selection.
+        unsafe {
+            let _ = InvalidateRect(Some(self.list), None, false);
+        }
     }
 
     fn arrows(&self, sort: Sort) {
@@ -1694,30 +1792,12 @@ impl NativePane {
         let facts = core.browse_tiles_version();
         let marks = (version, checked, core.displayed_item);
         let moved = self.in_view != Some((version, first, last));
-        // The core's number moves whenever a check may have come or gone, so every row's are read again only then.
+        // The core's number moves whenever a check may have come or gone: the rows in sight are marked again then.
         let checks = (version, checks_changed);
-        if self.checks != Some(checks) {
-            // Every row's checks, not only those in sight: a drag takes whatever is checked, out of sight too. Only when
-            // the checks change, never for a photo that comes on screen, and without asking the core when none are.
-            self.checks = Some(checks);
-            SHARED.with(|s| s.borrow_mut().checked_count = checked);
-            let all: Vec<bool> = if checked == 0 {
-                vec![false; count]
-            } else {
-                (0..count)
-                    .map(|row| core.browse_row(row).is_some_and(|r| r.checked))
-                    .collect()
-            };
-            SHARED.with(|s| {
-                for (r, on) in s.borrow_mut().rows.iter_mut().zip(all) {
-                    r.checked = on;
-                }
-            });
-            // SAFETY: repaint our own control.
-            unsafe {
-                let _ = InvalidateRect(Some(self.list), None, false);
-            }
-        } else if !moved && facts == self.facts_version && self.marks == Some(marks) {
+        let checks_moved = self.checks != Some(checks);
+        self.checks = Some(checks);
+        let _ = checked;
+        if !moved && !checks_moved && facts == self.facts_version && self.marks == Some(marks) {
             return;
         }
         if moved {
@@ -1860,19 +1940,6 @@ fn text_of(h: HWND) -> String {
         let got = GetWindowTextW(h, &mut buf).max(0) as usize;
         String::from_utf16_lossy(&buf[..got])
     }
-}
-
-/// 12,345, as Explorer's count has it.
-fn group(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// What a file's icon and type name are looked up by: its extension in lower case, or a backslash for a folder.
@@ -2151,7 +2218,7 @@ fn button_clicked(h: HWND, id: usize) {
         ID_BACK => push(Event::Back),
         ID_FORWARD => push(Event::Forward),
         ID_UP => push(Event::Up),
-        ID_VIEW_FOLDER => push(Event::ViewFolder(None)),
+        ID_VIEW_FOLDER => push(Event::ViewPicked),
         ID_AS_LIST => push(Event::Layout(Layout::List)),
         ID_AS_GRID => push(Event::Layout(Layout::Grid)),
         ID_SHOW_CURRENT => push(Event::ShowCurrent),
@@ -2299,7 +2366,11 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
         )
     });
     match cd.nmcd.dwDrawStage.0 {
-        CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW,
+        CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT,
+        CDDS_POSTPAINT => {
+            paint_box(hwnd(list), cd.nmcd.hdc, dark);
+            CDRF_DODEFAULT
+        }
         CDDS_ITEMPREPAINT if marked || (folder && arrows && !grid) => CDRF_NOTIFYPOSTPAINT,
         CDDS_ITEMPOSTPAINT => {
             let mut icon = RECT {
@@ -2420,14 +2491,205 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
     }
 }
 
-/// Whether a row is all that's selected: the one with the focus and nothing checked, or the only one checked.
+/// Whether a row is the only one selected, when the photo on screen needs no outline.
 fn all_selected(s: &Shared, row: usize) -> bool {
-    let checked = s.rows.get(row).is_some_and(|r| r.checked);
-    match s.checked_count {
-        0 => s.focus == Some(row),
-        1 => checked && s.focus.is_none_or(|f| f == row),
-        _ => false,
+    s.selected_count == 1 && s.rows.get(row).is_some_and(|r| r.selected)
+}
+
+/// A point of the list in its content's pixels: where it would be with nothing scrolled.
+fn to_content(list: HWND, p: POINT) -> POINT {
+    let grid = SHARED.with(|s| s.borrow().grid);
+    if grid {
+        let mut origin = POINT::default();
+        send(list, LVM_GETORIGIN, 0, &mut origin as *mut _ as isize);
+        return POINT {
+            x: p.x + origin.x,
+            y: p.y + origin.y,
+        };
     }
+    let (top, height, y0) = list_lines(list);
+    POINT {
+        x: p.x,
+        y: p.y - y0 + top as i32 * height,
+    }
+}
+
+/// The list's first row in sight, the rows' height, and where that row begins in the client.
+fn list_lines(list: HWND) -> (usize, i32, i32) {
+    let top = send(list, LVM_GETTOPINDEX, 0, 0).max(0) as usize;
+    let mut r = RECT {
+        left: LVIR_BOUNDS,
+        ..Default::default()
+    };
+    send(list, LVM_GETITEMRECT, top, &mut r as *mut _ as isize);
+    (top, (r.bottom - r.top).max(1), r.top)
+}
+
+/// The pointer moved while a box is drawn: the rows inside it are selected, and the box is drawn anew.
+fn draw_box(list: HWND, at: POINT) {
+    let Some(mut b) = SHARED.with(|s| s.borrow().boxing) else {
+        return;
+    };
+    // SAFETY: system metrics.
+    let (dx, dy) = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+    let here = to_content(list, at);
+    b.drawn |= (here.x - b.from.x).abs() > dx || (here.y - b.from.y).abs() > dy;
+    b.to = at;
+    SHARED.with(|s| s.borrow_mut().boxing = Some(b));
+    if !b.drawn {
+        return;
+    }
+    let (version, count, grid, columns, cell) = SHARED.with(|s| {
+        let s = s.borrow();
+        (
+            s.version,
+            s.rows.len(),
+            s.grid,
+            s.grid_columns.max(1),
+            s.grid_cell,
+        )
+    });
+    let (lo, hi) = (
+        POINT {
+            x: b.from.x.min(here.x),
+            y: b.from.y.min(here.y),
+        },
+        POINT {
+            x: b.from.x.max(here.x),
+            y: b.from.y.max(here.y),
+        },
+    );
+    let rows = if grid {
+        box_cells(lo, hi, cell, columns, count)
+    } else {
+        let (_, height, _) = list_lines(list);
+        let first = (lo.y.max(0) / height) as usize;
+        let last = (hi.y.max(0) / height) as usize;
+        if count == 0 || first >= count {
+            Vec::new()
+        } else {
+            std::iter::once(first..(last + 1).min(count)).collect()
+        }
+    };
+    push(Event::PickRows {
+        version,
+        rows,
+        keep: b.keep,
+    });
+    // SAFETY: repaint our own control.
+    unsafe {
+        let _ = InvalidateRect(Some(list), None, false);
+    }
+}
+
+/// The box being drawn over the rows, as Explorer draws it: the accent, faint inside and solid at its edge.
+unsafe fn paint_box(list: HWND, hdc: HDC, dark: bool) {
+    let Some(b) = SHARED.with(|s| s.borrow().boxing).filter(|b| b.drawn) else {
+        return;
+    };
+    // Where it began, back in the list's client pixels as it's scrolled now.
+    let start = {
+        let here = to_content(list, POINT::default());
+        POINT {
+            x: b.from.x - here.x,
+            y: b.from.y - here.y,
+        }
+    };
+    let r = RECT {
+        left: start.x.min(b.to.x),
+        top: start.y.min(b.to.y),
+        right: start.x.max(b.to.x) + 1,
+        bottom: start.y.max(b.to.y) + 1,
+    };
+    let color = accent();
+    // A pixel of the accent, a quarter covering, stretched over the box.
+    let alpha: u32 = if dark { 0x50 } else { 0x40 };
+    let premultiplied = |c: u32| c * alpha / 255;
+    let (red, green, blue) = ((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
+    let pixel = (alpha << 24)
+        | (premultiplied(red) << 16)
+        | (premultiplied(green) << 8)
+        | premultiplied(blue);
+    let info = windows::Win32::Graphics::Gdi::BITMAPINFO {
+        bmiHeader: windows::Win32::Graphics::Gdi::BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::BITMAPINFOHEADER>() as u32,
+            biWidth: 1,
+            biHeight: 1,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let Ok(dot) = windows::Win32::Graphics::Gdi::CreateDIBSection(
+        Some(hdc),
+        &info,
+        windows::Win32::Graphics::Gdi::DIB_RGB_COLORS,
+        &mut bits,
+        None,
+        0,
+    ) else {
+        return;
+    };
+    *(bits as *mut u32) = pixel;
+    let mem = windows::Win32::Graphics::Gdi::CreateCompatibleDC(Some(hdc));
+    let old = SelectObject(mem, HGDIOBJ(dot.0));
+    let blend = windows::Win32::Graphics::Gdi::BLENDFUNCTION {
+        BlendOp: 0, // AC_SRC_OVER
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: 1, // AC_SRC_ALPHA
+    };
+    let _ = windows::Win32::Graphics::Gdi::AlphaBlend(
+        hdc,
+        r.left,
+        r.top,
+        r.right - r.left,
+        r.bottom - r.top,
+        mem,
+        0,
+        0,
+        1,
+        1,
+        blend,
+    );
+    SelectObject(mem, old);
+    let _ = windows::Win32::Graphics::Gdi::DeleteDC(mem);
+    let _ = DeleteObject(HGDIOBJ(dot.0));
+    let edge = CreateSolidBrush(rgb(color));
+    let _ = windows::Win32::Graphics::Gdi::FrameRect(hdc, &r, edge);
+    let _ = DeleteObject(HGDIOBJ(edge.0));
+}
+
+/// The grid's cells that a box from `lo` to `hi` (content pixels) touches, as a run for each line: cells of `cell`
+/// (first's left and top, then width and height), `columns` to a line.
+fn box_cells(
+    lo: POINT,
+    hi: POINT,
+    cell: (i32, i32, i32, i32),
+    columns: usize,
+    count: usize,
+) -> Vec<std::ops::Range<usize>> {
+    let (x0, y0, w, h) = cell;
+    if w <= 0 || h <= 0 || count == 0 || hi.x < x0 || hi.y < y0 {
+        return Vec::new();
+    }
+    let col = |x: i32| (((x - x0).max(0) / w) as usize).min(columns - 1);
+    let line = |y: i32| ((y - y0).max(0) / h) as usize;
+    let (c0, c1) = (col(lo.x), col(hi.x));
+    if lo.x - x0 >= w * columns as i32 {
+        return Vec::new(); // right of every column
+    }
+    let mut runs = Vec::new();
+    for l in line(lo.y)..=line(hi.y) {
+        let start = l * columns + c0;
+        if start >= count {
+            break;
+        }
+        runs.push(start..(l * columns + c1 + 1).min(count));
+    }
+    runs
 }
 
 /// The row under a point of the list, and whether it was the arrow of a folder.
@@ -2488,41 +2750,58 @@ unsafe extern "system" fn list_proc(
                         version: version(),
                         row,
                     };
-                    let click = if wp.0 & MK_CONTROL != 0 {
-                        Event::Check { at, through: false }
-                    } else if wp.0 & MK_SHIFT != 0 {
-                        Event::Check { at, through: true }
-                    } else {
-                        Event::Click(at)
+                    let (ctrl, shift) = (wp.0 & MK_CONTROL != 0, wp.0 & MK_SHIFT != 0);
+                    let click = match (ctrl, shift) {
+                        (_, true) => Event::Pick {
+                            at,
+                            how: Pick::Through { keep: ctrl },
+                        },
+                        (true, false) => Event::Pick {
+                            at,
+                            how: Pick::Toggle,
+                        },
+                        (false, false) => Event::Click(at),
                     };
-                    // What's dragged from a checked row is everything that's checked, as Explorer drags a selection.
-                    let paths = SHARED.with(|s| {
+                    // As Explorer drags: from a selected row everything that's selected, from another only that one,
+                    // which is then the selection.
+                    let (selected, paths) = SHARED.with(|s| {
                         let s = s.borrow();
                         let this = s.rows.get(row);
-                        if this.is_some_and(|r| r.checked) {
-                            s.rows
-                                .iter()
-                                .filter(|r| r.checked)
-                                .filter_map(|r| r.path.clone())
-                                .collect()
+                        if this.is_some_and(|r| r.selected) {
+                            let all = s.rows.iter().filter(|r| r.selected);
+                            (true, all.filter_map(|r| r.path.clone()).collect())
                         } else {
-                            this.and_then(|r| r.path.clone())
-                                .into_iter()
-                                .collect::<Vec<_>>()
+                            let one = this.and_then(|r| r.path.clone());
+                            (false, one.into_iter().collect::<Vec<_>>())
                         }
                     });
                     SHARED.with(|s| s.borrow_mut().pressed = Some(at));
-                    if paths.is_empty() {
+                    if paths.is_empty() || ctrl || shift {
                         push(click);
                     } else {
-                        // A click or a check waits to see whether it's a drag: what's dragged is what was checked when
-                        // the button went down, and stays checked.
+                        // A click waits to see whether it's a drag.
                         push(Event::TakeKeys(true));
-                        press(h, x, y, paths, Some(click));
+                        let on_drag = (!selected).then_some(Event::Click(at));
+                        press(h, x, y, paths, Some(click), on_drag);
                         let _ = SetCapture(h);
                     }
                 }
-                None => push(Event::TakeKeys(true)),
+                None => {
+                    // Beside the rows: a box, or with no more than a click, nothing selected.
+                    let keep = wp.0 & (MK_CONTROL | MK_SHIFT) != 0;
+                    push(Event::TakeKeys(true));
+                    push(Event::BeginBox);
+                    let from = to_content(h, POINT { x, y });
+                    SHARED.with(|s| {
+                        s.borrow_mut().boxing = Some(Boxing {
+                            from,
+                            to: POINT { x, y },
+                            keep,
+                            drawn: false,
+                        })
+                    });
+                    let _ = SetCapture(h);
+                }
             }
             give_back_keyboard();
             return LRESULT(0);
@@ -2552,12 +2831,30 @@ unsafe extern "system" fn list_proc(
             }
             return LRESULT(0);
         }
-        WM_MOUSEMOVE => maybe_drag(h, x, y, wp.0),
+        WM_MOUSEMOVE => {
+            if SHARED.with(|s| s.borrow().boxing.is_some()) {
+                draw_box(h, POINT { x, y });
+                return LRESULT(0);
+            }
+            maybe_drag(h, x, y, wp.0);
+        }
         WM_LBUTTONUP => {
+            if let Some(b) = SHARED.with(|s| s.borrow_mut().boxing.take()) {
+                if !b.drawn && !b.keep {
+                    push(Event::PickNone);
+                }
+                let _ = InvalidateRect(Some(h), None, false);
+            }
             release();
             let _ = ReleaseCapture();
         }
-        WM_CAPTURECHANGED => SHARED.with(|s| s.borrow_mut().press = None),
+        WM_CAPTURECHANGED => SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.press = None;
+            if s.boxing.take().is_some() {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+        }),
         WM_RBUTTONDOWN => {
             give_back_keyboard();
             return LRESULT(0);
@@ -2688,7 +2985,13 @@ unsafe extern "system" fn filter_proc(
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
     match (msg, wp.0) {
         (WM_KEYDOWN, VK_RETURN) => {
-            push(Event::OpenFound);
+            // Ctrl+Enter is View, as everywhere in Browse; Return opens what was found.
+            let ctrl = windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0;
+            push(if ctrl {
+                Event::ViewPicked
+            } else {
+                Event::OpenFound
+            });
             let _ = SetFocus(Some(root()));
             return LRESULT(0);
         }
@@ -2751,7 +3054,7 @@ unsafe extern "system" fn button_proc(
 
 /// The bar's buttons, flat as in Explorer: a glyph, words, or both.
 unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
-    let (dark, hover, font, icon_font, label, grid) = SHARED.with(|s| {
+    let (dark, hover, font, icon_font, label, grid, view_label) = SHARED.with(|s| {
         let s = s.borrow();
         (
             s.dark,
@@ -2760,6 +3063,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
             s.icon_font,
             s.types_label.clone(),
             s.grid,
+            s.view_label.clone(),
         )
     });
     let c = colors(dark);
@@ -2803,7 +3107,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         ID_BACK => ("\u{E72B}", String::new()),
         ID_FORWARD => ("\u{E72A}", String::new()),
         ID_UP => ("\u{E74A}", String::new()),
-        ID_VIEW_FOLDER => ("\u{E91B}", "View folder".to_string()),
+        ID_VIEW_FOLDER => ("\u{E91B}", view_label),
         ID_TYPES => ("\u{E71C}", label),
         ID_AS_LIST => ("\u{E8FD}", String::new()),
         ID_AS_GRID => ("\u{F0E2}", String::new()),
@@ -2837,6 +3141,8 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     };
     let total = measure(icon_font, &g) + space + measure(font, &t);
     let mut x = d.rcItem.left + ((d.rcItem.right - d.rcItem.left) - total).max(0) / 2;
+    // What doesn't fit ends in an ellipsis, a little in from the edge.
+    let end = d.rcItem.right - (d.rcItem.bottom - d.rcItem.top) / 4;
     for (f, s) in [(icon_font, g), (font, t)] {
         if s.is_empty() {
             continue;
@@ -2845,7 +3151,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
         let old = SelectObject(d.hDC, HGDIOBJ(f as *mut core::ffi::c_void));
         let mut r = RECT {
             left: x,
-            right: x + w + 1,
+            right: (x + w + 1).min(end),
             ..d.rcItem
         };
         let mut s = s;
@@ -2853,7 +3159,11 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
             d.hDC,
             &mut s,
             &mut r,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            DT_LEFT
+                | DT_VCENTER
+                | DT_SINGLELINE
+                | DT_NOPREFIX
+                | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
         );
         SelectObject(d.hDC, old);
         x += w + space;
@@ -2998,4 +3308,40 @@ unsafe fn paint_pane(h: HWND) {
     }
     SelectObject(hdc, old_font);
     let _ = EndPaint(h, &ps);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CELL: (i32, i32, i32, i32) = (10, 0, 100, 150);
+
+    #[test]
+    fn a_box_selects_the_cells_it_touches_line_by_line() {
+        let at = |x, y| POINT { x, y };
+        // Four columns of 100 from x=10: a box over the second and third column of the first two lines.
+        let runs = box_cells(at(150, 20), at(250, 200), CELL, 4, 50);
+        assert_eq!(runs, vec![1..3, 5..7]);
+    }
+
+    #[test]
+    fn a_box_stops_at_the_last_cell_and_past_the_columns() {
+        let at = |x, y| POINT { x, y };
+        assert_eq!(
+            box_cells(at(10, 0), at(900, 1000), CELL, 4, 10),
+            vec![0..4, 4..8, 8..10]
+        );
+        assert!(
+            box_cells(at(500, 0), at(600, 100), CELL, 4, 10).is_empty(),
+            "right of every column"
+        );
+        assert!(
+            box_cells(at(0, 0), at(5, 100), CELL, 4, 10).is_empty(),
+            "left of the first"
+        );
+        assert!(
+            box_cells(at(10, 0), at(50, 50), CELL, 4, 0).is_empty(),
+            "no rows"
+        );
+    }
 }
