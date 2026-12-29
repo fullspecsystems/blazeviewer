@@ -341,19 +341,33 @@ final class BrowseHold {
         var isFocus: Bool
     }
 
-    /// A row or a line of tiles is to be in sight. One step away it's brought in by as little as it takes, so the list
-    /// moves a row at a time under a held key. From further off than a page, as after Shuffle or End, it's put in the
-    /// middle, where what's around it can be seen. `near`: how the table brings one in from close by.
-    static func bring(_ rect: NSRect, intoSightOf scroll: NSScrollView, near: () -> Void) {
+    /// A row or a line of tiles is to be in sight, as the photo goes on.
+    ///
+    /// One step away it's brought in by as little as it takes, so the list moves a row at a time. From further off
+    /// than a page, as after Shuffle or Home, it's put in the middle, where what's around it can be seen.
+    ///
+    /// `fast`: the photo is changing many times a second, under a held key. Then the list turns a page instead: the row
+    /// goes to the far edge and runs through what's in sight before the next page comes. A row at a time would be a
+    /// blur at that pace, and it costs: every row that comes into sight is made and laid out, and AppKit lays the
+    /// window out once for each scroll. In the test Mac that took a sixth of the photos per second from the viewer.
+    ///
+    /// `near`: how the table brings one in from close by.
+    static func bring(_ rect: NSRect, intoSightOf scroll: NSScrollView, fast: Bool = false, near: () -> Void) {
         let sight = sight(scroll)
         guard !sight.contains(rect) else { return }
-        guard rect.maxY < sight.minY - sight.height || rect.minY > sight.maxY + sight.height else { return near() }
+        let far = rect.maxY < sight.minY - sight.height || rect.minY > sight.maxY + sight.height
+        guard far || fast else { return near() }
         let clip = scroll.contentView
-        let most = max((scroll.documentView?.frame.height ?? 0) - clip.bounds.height + clip.contentInsets.bottom, -clip.contentInsets.top)
-        let y = min(max(rect.midY - sight.height / 2 - clip.contentInsets.top, -clip.contentInsets.top), most)
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        let (top, bottom) = (clip.contentInsets.top, clip.contentInsets.bottom)
+        let most = max((scroll.documentView?.frame.height ?? 0) - clip.bounds.height + bottom, -top)
+        // The middle; or, turning a page, the first row of the next one, or the last of the one before.
+        let wanted = far ? rect.midY - sight.height / 2 : rect.minY >= sight.minY ? rect.minY : rect.maxY - sight.height
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(wanted - top, -top), most)))
         scroll.reflectScrolledClipView(clip)
     }
+
+    /// Whether the photo is changing so fast that the list turns pages: two changes within this time.
+    static let fastWithin: TimeInterval = 0.15
 
     private var spot: Spot?
     /// Where the view was after that. Somewhere else means that somebody has scrolled.
@@ -686,6 +700,7 @@ struct BrowseList: NSViewRepresentable {
             model.follower = { [weak self] numbers in self?.follow(numbers) }
             // The refresh that comes when a held key is let go: from here on everything is drawn from the rows again.
             following = false
+            if followed?.version != now.version { followed = nil }
             defer {
                 renaming.follow()
                 // A new folder's row has just been drawn, and its name is to be typed. Not in the middle of SwiftUI's update.
@@ -789,30 +804,45 @@ struct BrowseList: NSViewRepresentable {
 
         /// Between the first step of a held key and the refresh that comes when it's let go.
         private var following = false
+        /// The numbers that were followed last, and when the list was last scrolled for them.
+        private var followed: BrowseModel.Follow?
+        private var turned: TimeInterval = 0
+        /// The time, for telling a held key from single steps. A test has its own.
+        var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
-        /// The photo on screen is another, and so is the selected row, while a key is held: the model says so in the
-        /// frame it happens, and nothing is refreshed until the key is let go. Three things move and the core isn't asked
-        /// for a row: the eye, the blue row, and what's in sight. The core isn't told what's in sight either, or it would
-        /// read pictures for rows that fly past. Rows that come into sight are filled as always, and the core has them
-        /// right by then.
+        /// The photo on screen is another, or the selected row is. The model says so in the frame it happens: with every
+        /// single step, and while a key is held, when nothing is refreshed until it's let go. Three things move and the
+        /// core isn't asked for a row: the eye, the blue rows, and what's in sight. The core isn't told what's in sight
+        /// either, or it would read pictures for rows that fly past. Rows that come into sight are filled as always, and
+        /// the core has them right by then.
+        ///
+        /// What's kept in sight (the owner, 2026-12-29: "the item we're viewing doesn't scroll into view; in my opinion,
+        /// it should"): while the photo has the keys, the photo's row, whatever is selected. While Browse has them, the
+        /// selected row as before: a slideshow mustn't take the list away from somebody who is working in it. Only when
+        /// that row is another one. So nothing scrolls because the keys changed sides, and nothing pulls the list back
+        /// from where somebody has scrolled it with the wheel until the next photo comes.
         func follow(_ numbers: BrowseModel.Follow) {
             guard let now = shown, !now.grid, numbers.version == now.version else { return }
+            let before = followed
+            followed = numbers
             following = true
+            // Every row the table has made, not only those in sight: it keeps some beyond either end, and one of them
+            // would come back into sight with the eye it had.
             let name = table.column(withIdentifier: Column.name.id)
-            let rows = table.rows(in: table.visibleRect)
-            if rows.length > 0, name >= 0 {
-                let alone = numbers.focus == numbers.here
-                for row in rows.location..<min(rows.location + rows.length, table.numberOfRows) {
-                    let here = row == numbers.here
-                    (table.view(atColumn: name, row: row, makeIfNecessary: false) as? BrowseNameCell)?.mark(here: here)
-                    if BrowseMark.now == .outline {
-                        (table.rowView(atRow: row, makeIfNecessary: false) as? BrowseRowView)?.inViewer = here && !alone
-                    }
-                }
+            let alone = numbers.focus == numbers.here
+            table.enumerateAvailableRowViews { line, row in
+                let here = row == numbers.here
+                if name >= 0 { (line.view(atColumn: name) as? BrowseNameCell)?.mark(here: here) }
+                if BrowseMark.now == .outline { (line as? BrowseRowView)?.inViewer = here && !alone }
             }
             showSelection()
-            guard let row = numbers.focus ?? numbers.here, row < table.numberOfRows else { return }
-            BrowseHold.bring(table.rect(ofRow: row), intoSightOf: scroll) { table.scrollRowToVisible(row) }
+            let (row, was) = now.hasKeys ? (numbers.focus, before?.focus) : (numbers.here, before?.here)
+            guard let row, row != was, row < table.numberOfRows else { return }
+            let (time, last) = (clock(), turned)
+            turned = time
+            BrowseHold.bring(table.rect(ofRow: row), intoSightOf: scroll, fast: time - last < BrowseHold.fastWithin) {
+                table.scrollRowToVisible(row)
+            }
         }
 
         private func tellOrder(_ now: BrowseState) {

@@ -1643,8 +1643,9 @@ final class BrowseTests: XCTestCase {
 
     /// The photo moves on by a key by the photo, and nobody refreshes Browse: as while a key is held, when no refresh
     /// comes until it's let go. Only the pump's call tells the list or the grid.
-    private func step(_ key: String, _ times: Int = 1) {
+    private func step(_ key: String, _ times: Int = 1, _ meanwhile: () -> Void = {}) {
         for _ in 0..<times {
+            meanwhile()
             let before = browse.follow
             core.key_down(key, false, false, false, false, false)
             core.key_up(key)
@@ -1680,8 +1681,12 @@ final class BrowseTests: XCTestCase {
         let stale = browse.state
         XCTAssertEqual(browse.follow, .init(version: stale.version, here: 0, focus: 0))
         XCTAssertEqual(eyes(), [0])
+        // The list tells a held key from single steps by the time between them.
+        var time: TimeInterval = 100
+        list.clock = { time }
 
-        step("Right", 12)
+        // Step by step, slowly: a row at a time.
+        step("Right", 12) { time += 1 }
         XCTAssertEqual(browse.state, stale, "nothing was refreshed")
         XCTAssertEqual(browse.follow.here, 12)
         XCTAssertEqual(eyes(), [12], "the eye goes with the photo")
@@ -1689,14 +1694,30 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(sight().contains(table.rect(ofRow: 12)))
         XCTAssertEqual(table.rect(ofRow: 12).maxY, sight().maxY, accuracy: 1, "a row at a time: it's the last one in sight")
 
-        // Far away: on for a while, and back to the first in one jump.
-        step("Right", 18)
+        // Under a held key the list turns pages: the row that left the sight is the first of the next page, and it runs
+        // through that page with nothing scrolling.
+        step("Right", 1) { time += 0.02 }
+        XCTAssertEqual(table.rect(ofRow: 13).minY, sight().minY, accuracy: 1, "the first row of the next page")
+        let page = table.visibleRect
+        step("Right", 5) { time += 0.02 }
+        XCTAssertEqual(table.visibleRect, page, "nothing scrolls while it's in sight")
+        XCTAssertEqual(eyes(), [18])
+        XCTAssertEqual(table.selectedRowIndexes, [18])
+        step("Right", 12) { time += 0.02 }
         XCTAssertEqual(eyes(), [30])
-        step("Home")
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 30)))
+        // And back up the same way: the row that left at the top is the last of the page before.
+        step("Left", 12) { time += 0.02 }
+        XCTAssertEqual(eyes(), [18])
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 18)))
+
+        // Far away in one jump: back to the first.
+        step("Home") { time += 1 }
         XCTAssertEqual(browse.follow.here, 0)
         XCTAssertEqual(eyes(), [0])
         XCTAssertTrue(sight().contains(table.rect(ofRow: 0)))
         // A far jump to somewhere that isn't an end lands in the middle. (The numbers alone: no key goes there.)
+        time += 1
         list.follow(.init(version: stale.version, here: 20, focus: 20))
         XCTAssertEqual(table.rect(ofRow: 20).midY, sight().midY, accuracy: table.rowHeight, "in the middle after a far jump")
 
@@ -1706,7 +1727,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.visibleRect, before)
 
         // The key is let go: the refresh comes, and finds the list where the hold has left it.
-        step("Right", 15)
+        step("Right", 15) { time += 1 }
         XCTAssertEqual(browse.follow.here, 15)
         XCTAssertEqual(eyes(), [15])
         let left = table.visibleRect
@@ -1717,6 +1738,78 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(eyes(), [15])
         XCTAssertEqual(table.selectedRowIndexes, [15])
         XCTAssertEqual(inViewer(), ["p15.jpg"])
+    }
+
+    /// What's kept in sight goes by who has the keys (the owner, 2026-12-29: "the item we're viewing doesn't scroll into
+    /// view; in my opinion, it should"). While the photo has them it's the photo's row, whatever is selected, and what's
+    /// selected stays selected. While Browse has them it's the selected row, and the photo may go where it likes: a
+    /// slideshow mustn't take the list away from somebody who is working in it. Nothing scrolls because the keys changed
+    /// sides, and nothing pulls the list back from where somebody scrolled it until the next photo comes.
+    func testWhatsKeptInSightGoesByWhoHasTheKeys() throws {
+        try aLongFolder()
+        open("Rome")
+        let (list, table, show) = try aList()
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        func sight() -> NSRect { BrowseHold.sight(scroll) }
+        func eyes() -> [Int] {
+            let rows = table.rows(in: table.visibleRect)
+            return (rows.location..<rows.location + rows.length).filter {
+                eye(in: table.view(atColumn: 0, row: $0, makeIfNecessary: false)) != nil
+            }
+        }
+        var time: TimeInterval = 100
+        list.clock = { time }
+        list.click(row: 0)
+        wait("in the viewer") { inViewer() == ["Fountain.jpg"] }
+        // Three far down are selected, and then somebody clicks the photo.
+        browse.pickRows(browse.state.version, [30, 31, 32], keep: false)
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        table.scrollRowToVisible(32)
+        XCTAssertFalse(sight().intersects(table.rect(ofRow: 1)))
+        let version = browse.state.version
+
+        step("Right") { time += 1 }
+        XCTAssertEqual(browse.follow.here, 1)
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 1)), "the photo's row comes into sight")
+        XCTAssertEqual(eyes(), [1])
+        XCTAssertEqual(browse.selectedRows, [30, 31, 32], "the three stay selected")
+        step("Right", 9) { time += 1 }
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 10)), "with every step")
+        step("Right", 20) { time += 0.02 }
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 30)), "and under a held key")
+        XCTAssertEqual(eyes(), [30])
+        XCTAssertEqual(table.selectedRowIndexes, [30, 31, 32])
+
+        // Somebody scrolls away with the wheel. Nothing pulls the list back until the next photo comes.
+        table.scrollRowToVisible(0)
+        let wheel = table.visibleRect
+        browse.followTick()
+        list.follow(browse.follow)
+        XCTAssertEqual(table.visibleRect, wheel)
+        step("Right") { time += 1 }
+        XCTAssertTrue(sight().contains(table.rect(ofRow: 31)), "the next photo")
+
+        // The keys change sides: nothing scrolls for that.
+        table.scrollRowToVisible(0)
+        let mine = table.visibleRect
+        core.browse_take_keys(true)
+        browse.refresh()
+        show()
+        XCTAssertTrue(browse.state.hasKeys)
+        XCTAssertEqual(table.visibleRect, mine)
+        // Browse has them, and the photo goes on by itself, as in a slideshow: the list stays where its owner is.
+        time += 1
+        list.follow(.init(version: version, here: 35, focus: browse.follow.focus))
+        XCTAssertEqual(table.visibleRect, mine, "the list stays with whoever works in it")
+        // The photo isn't listed: nothing scrolls.
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        time += 1
+        list.follow(.init(version: version, here: nil, focus: browse.follow.focus))
+        XCTAssertEqual(table.visibleRect, mine)
     }
 
     /// The grid goes along the same way: the badge and the selected tile, and the line with them in sight.
@@ -1759,8 +1852,10 @@ final class BrowseTests: XCTestCase {
         show()
         let stale = browse.state
         XCTAssertEqual(marks().eyes, [0])
+        var time: TimeInterval = 100
+        grid.clock = { time }
 
-        step("Right", 16)
+        step("Right", 16) { time += 1 }
         XCTAssertEqual(browse.state, stale, "nothing was refreshed")
         XCTAssertEqual(browse.follow.here, 16)
         XCTAssertEqual(marks().eyes, [16])

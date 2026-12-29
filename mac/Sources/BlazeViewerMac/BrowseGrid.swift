@@ -402,6 +402,7 @@ struct BrowseGrid: NSViewRepresentable {
             model.follower = { [weak self] numbers in self?.follow(numbers) }
             // The refresh that comes when a held key is let go: from here on everything is drawn from the rows again.
             following = false
+            if followed?.version != now.version { followed = nil }
             defer {
                 renaming.follow()
                 // A new folder's row has just been drawn, and its name is to be typed. Not in the middle of SwiftUI's update.
@@ -450,25 +451,37 @@ struct BrowseGrid: NSViewRepresentable {
 
         /// Between the first step of a held key and the refresh that comes when it's let go.
         private var following = false
+        /// The numbers that were followed last, and when the grid was last scrolled for them.
+        private var followed: BrowseModel.Follow?
+        private var turned: TimeInterval = 0
+        /// The time, for telling a held key from single steps. A test has its own.
+        var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
         /// As the list does it (`BrowseList.Coordinator.follow`): only what's painted on the tiles in sight changes, the
-        /// line with the photo is brought into sight, and the core is asked for no row and told nothing.
+        /// line with the photo, or with the selected tile while Browse has the keys, is brought into sight when it's
+        /// another one, and the core is asked for no row and told nothing.
         func follow(_ numbers: BrowseModel.Follow) {
             guard let now = shown, now.grid, numbers.version == now.version, columns > 0 else { return }
+            let before = followed
+            followed = numbers
             following = true
             let selected = model.selectedRows
-            let lines = table.rows(in: table.visibleRect)
-            if lines.length > 0 {
-                for line in lines.location..<min(lines.location + lines.length, table.numberOfRows) {
-                    guard let cell = table.view(atColumn: 0, row: line, makeIfNecessary: false) as? BrowseLine else { continue }
-                    for (i, tile) in cell.tiles.enumerated() where line * columns + i < now.rows {
-                        let item = line * columns + i
-                        tile.follow(here: item == numbers.here, selected: selected.contains(item), alone: selected.count == 1)
-                    }
+            // Every line the table has made, not only those in sight: it keeps some beyond either end.
+            let (across, alone) = (columns, selected.count == 1)
+            table.enumerateAvailableRowViews { view, line in
+                guard let cell = view.view(atColumn: 0) as? BrowseLine else { return }
+                for (i, tile) in cell.tiles.enumerated() where line * across + i < now.rows {
+                    let item = line * across + i
+                    tile.follow(here: item == numbers.here, selected: selected.contains(item), alone: alone)
                 }
             }
-            guard let item = numbers.focus ?? numbers.here, item / columns < table.numberOfRows else { return }
-            BrowseHold.bring(table.rect(ofRow: item / columns), intoSightOf: scroll) { table.scrollRowToVisible(item / columns) }
+            let (item, was) = now.hasKeys ? (numbers.focus, before?.focus) : (numbers.here, before?.here)
+            guard let item, item != was, item / columns < table.numberOfRows else { return }
+            let (time, last) = (clock(), turned)
+            turned = time
+            BrowseHold.bring(table.rect(ofRow: item / columns), intoSightOf: scroll, fast: time - last < BrowseHold.fastWithin) {
+                table.scrollRowToVisible(item / columns)
+            }
         }
 
         @objc private func scrolled() {
