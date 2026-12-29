@@ -53,6 +53,12 @@ pub enum Meaning {
     /// Somebody types another name for the selected file or folder.
     Rename,
     NewFolder,
+    /// The selected files, for Paste.
+    Copy,
+    Cut,
+    Paste {
+        moving: bool,
+    },
     Refresh,
     /// Larger pictures, or smaller ones.
     Larger,
@@ -117,6 +123,12 @@ pub fn of_key(
         Enter | NumpadEnter if command => Meaning::View,
         // Explorer's key everywhere, and one without Fn on the Mac (the owner, 2026-12-29).
         F2 if plain => Meaning::Rename,
+        KeyV if command => Meaning::Paste { moving: false },
+        // Finder's Move Item Here. It has no Cut.
+        KeyV if mac && mods.logo && mods.alt && !mods.ctrl && !mods.shift => {
+            Meaning::Paste { moving: true }
+        }
+        KeyX if command && !mac => Meaning::Cut,
         // Finder's, and Explorer's (the owner, 2026-12-29).
         KeyN if mods.shift && !mods.alt && mods.logo == mac && mods.ctrl != mac => {
             Meaning::NewFolder
@@ -175,6 +187,7 @@ pub fn of_command(action: Action) -> Meaning {
         Action::Refresh => Meaning::Refresh,
         // But not `DeleteSelected`, which is about the checked files in the viewer.
         Action::Delete => Meaning::Trash,
+        Action::Copy => Meaning::Copy,
         // The keys to go through photos. Here they'd leave somebody with another photo than they had.
         Action::Next | Action::Prev | Action::Random | Action::RandomPrev | Action::SkipNext => {
             Meaning::Nothing

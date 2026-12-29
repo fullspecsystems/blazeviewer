@@ -82,6 +82,27 @@ pub fn name_trouble(name: &str) -> Option<&'static str> {
     None
 }
 
+/// What the system calls a copy beside the first one: "a copy" and "a copy 2" in Finder, "a - Copy" and "a - Copy (2)" in Explorer.
+pub(crate) fn twin_name(stem: &str, n: u32) -> String {
+    if cfg!(target_os = "macos") {
+        // A copy of a copy is the next one.
+        let without = |s: &str| s.strip_suffix(" copy").map(str::to_string);
+        let number = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+        let first = without(stem).or_else(|| without(number.strip_suffix(' ')?));
+        let first = first.unwrap_or_else(|| stem.to_string());
+        return match n {
+            1 => format!("{first} copy"),
+            n => format!("{first} copy {n}"),
+        };
+    }
+    match (cfg!(target_os = "windows"), n) {
+        (true, 1) => format!("{stem} - Copy"),
+        (true, n) => format!("{stem} - Copy ({n})"),
+        (false, 1) => format!("{stem} (copy)"),
+        (false, n) => format!("{stem} (copy {n})"),
+    }
+}
+
 /// Names that mean a device on Windows, with any ending.
 fn reserved(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end();

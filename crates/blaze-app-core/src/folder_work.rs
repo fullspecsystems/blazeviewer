@@ -10,7 +10,7 @@ use crate::app_core_impl::compare::path_id;
 use crate::delete::not_in_a_photo_library;
 use crate::delete::RestoreHandle;
 use crate::quick_sort::{io_text, trash_one, GONE, TAKEN};
-use crate::rename::{rename_no_replace, respelled};
+use crate::rename::{rename_no_replace, respelled, twin_name};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -147,7 +147,12 @@ impl FolderWork {
             }
             Self::Copy { from, to } => {
                 into_another(from, to)?;
-                let (at, ()) = first_free(to, |at| copy_tree(from, at, stop))?;
+                let beside = from.parent() == to.parent();
+                let called = |name: &str, n: usize| match beside {
+                    true => twin_name(name, n as u32),
+                    false => numbered(name, n),
+                };
+                let (at, ()) = first_free_of(to, called, |at| copy_tree(from, at, stop))?;
                 Ok(Done::at(at))
             }
             Self::Move { from, to } => {
@@ -311,11 +316,19 @@ fn into_another(from: &Path, to: &Path) -> Result<(), String> {
 /// Do it with that name, or with the next one that's free. `Err(TAKEN)` asks for the next.
 fn first_free<T>(
     to: &Path,
+    work: impl FnMut(&Path) -> Result<T, String>,
+) -> Result<(PathBuf, T), String> {
+    first_free_of(to, numbered, work)
+}
+
+fn first_free_of<T>(
+    to: &Path,
+    called: impl Fn(&str, usize) -> String,
     mut work: impl FnMut(&Path) -> Result<T, String>,
 ) -> Result<(PathBuf, T), String> {
     let name = crate::fs_tree::display_name(to);
     for n in 1..10_000 {
-        let at = to.with_file_name(numbered(&name, n));
+        let at = to.with_file_name(called(&name, n));
         if std::fs::symlink_metadata(&at).is_ok() {
             continue;
         }

@@ -82,6 +82,8 @@ pub struct Selection {
     pub(crate) recycle_after: Vec<std::path::PathBuf>,
     /// The command being given, or asked about, is for rows of Browse and not for the selection.
     pub(crate) for_rows: bool,
+    /// It's a Paste, so a file that's copied into its own folder gets a second one beside it.
+    pub(crate) twins: bool,
 }
 
 impl Selection {

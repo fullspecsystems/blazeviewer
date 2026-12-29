@@ -325,6 +325,7 @@ fn unique_name_for_group(
     name: &str,
     sidecars: &[SidecarCandidate],
     is_taken: impl Fn(&str) -> bool,
+    numbered: impl Fn(&str, u32) -> String,
 ) -> String {
     let group_free =
         |image: &str| !is_taken(image) && !sidecars.iter().any(|s| is_taken(&s.renamed_for(image)));
@@ -333,7 +334,7 @@ fn unique_name_for_group(
     }
     let (stem, ext) = split_name(name);
     (1u32..)
-        .map(|n| format!("{stem}-{n}{ext}"))
+        .map(|n| format!("{}{ext}", numbered(stem, n)))
         .find(|candidate| group_free(candidate))
         .expect("the range is unbounded")
 }
@@ -767,7 +768,11 @@ pub(crate) fn file_photo(
 
     let taken = |name: &str| dest_dir.join(name).try_exists().unwrap_or(false);
     let dest_name = match name {
-        None => unique_name_for_group(src_name, &present, taken),
+        // Beside the first one it's a copy of that, and is called so. Elsewhere it's another file of that name.
+        None if src_dir == dest_dir => {
+            unique_name_for_group(src_name, &present, taken, crate::rename::twin_name)
+        }
+        None => unique_name_for_group(src_name, &present, taken, |stem, n| format!("{stem}-{n}")),
         Some(name) => {
             // Its own name in other letters is on the disk already, on most of them.
             let taken = |old: &str, new: &str| {

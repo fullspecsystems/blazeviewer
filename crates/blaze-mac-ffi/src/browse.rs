@@ -73,6 +73,12 @@ impl AppCoreHandle {
         self.core.browse_put(files, Path::new(folder), put(how))
     }
 
+    pub(crate) fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool {
+        self.core.now = Instant::now();
+        let files = files.into_iter().map(PathBuf::from).collect();
+        self.core.browse_paste(files, moving)
+    }
+
     pub(crate) fn browse_sidebar(&self) -> bool {
         self.core.browse_sidebar()
     }

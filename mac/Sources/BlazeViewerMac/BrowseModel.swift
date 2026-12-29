@@ -475,6 +475,13 @@ final class BrowseModel {
         return begun
     }
 
+    /// The clipboard's files into the listed folder. Whether that has begun. What can't be done is said in a message.
+    @discardableResult func paste(_ files: [String], moving: Bool) -> Bool {
+        var begun = false
+        self.do { begun = core.browse_paste(list(files), moving) }
+        return begun
+    }
+
     /// A new folder in the one that's listed. It's selected as soon as it's there. `nil`: it's on its way.
     func newFolder() -> String? {
         var trouble = ""

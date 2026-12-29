@@ -4672,6 +4672,8 @@ impl App {
                     }
                 }
             }
+            // Files from Browse, for Paste (task #360). Owed: CF_HDROP with a Preferred DropEffect, and text/uri-list.
+            contract::ClipboardPayload::Files { .. } => self.core.copy_failed(),
             contract::ClipboardPayload::Text { text, toast } => {
                 // The core supplies the toast when it knows better (recognized text:
                 // "Copied 214 characters" / "+ 1 QR code"). Otherwise: a single-line
@@ -4844,6 +4846,10 @@ impl App {
                     }
                     contract::CoreEffect::WriteClipboard(payload) => {
                         self.write_clipboard(payload);
+                    }
+                    // Owed: the clipboard's files (task #360). With none, the core says that there's nothing to paste.
+                    contract::CoreEffect::PasteFiles { moving } => {
+                        self.core.browse_paste(Vec::new(), moving);
                     }
                     // Speak descriptions (task #159). Windows: SAPI, on its own thread
                     // (`speech.rs`). Linux has no speech, and its Settings hides the toggle, so

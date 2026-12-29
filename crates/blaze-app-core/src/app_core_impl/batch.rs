@@ -212,7 +212,12 @@ impl AppCore {
             }
             return;
         }
-        if let (Some(folder), What::File { to, .. }) = (&folder, &what) {
+        let copies = |what: &What| {
+            let copy = SortMode::Copy;
+            matches!(what, What::File { mode, .. } if *mode == copy)
+        };
+        let twins = self.selection.twins && copies(&what);
+        if let (Some(folder), What::File { to, .. }, false) = (&folder, &what, twins) {
             files.retain(|(_, path)| path.parent() != Some(folder));
             folders.retain(|path| path.parent() != Some(folder));
             if files.is_empty() && folders.is_empty() {

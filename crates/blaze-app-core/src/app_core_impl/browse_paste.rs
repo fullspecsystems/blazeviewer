@@ -1,0 +1,86 @@
+//! Copy and Paste for files and folders in Browse (task #360), as in Finder and Explorer: what's copied here can be pasted there, and the other
+//! way round. The core says which files and what happens to them. The host has the clipboard, and nobody reads that before somebody pastes.
+
+use super::*;
+use crate::browse::Place;
+use crate::quick_sort::SortMode;
+
+impl AppCore {
+    /// The selected files and folders, for Paste. `cut`: Explorer's Cut, so that Paste moves them. Until then nothing happens to them.
+    pub fn browse_copy_picked(&mut self, cut: bool) {
+        if !self.browse.rows_match() {
+            return; // nobody has seen yet what's selected now
+        }
+        let files = self.browse_picked();
+        if files.is_empty() {
+            let some = self.browse_view().selected > 0;
+            return self.show_toast(match some {
+                true => "What's in an archive or a library can't be copied from here yet",
+                false => "Nothing is selected",
+            });
+        }
+        let what = match &files[..] {
+            [one] => crate::browse_picks::short(&crate::fs_tree::display_name(one)),
+            all => crate::batch::count(all.len(), all.iter().all(|f| crate::batch::is_picture(f))),
+        };
+        // A folder has no ending, so it would pass for a picture.
+        let folders = files.iter().any(|f| self.is_listed_folder(f));
+        let what = match folders && files.len() > 1 {
+            true => crate::batch::count(files.len(), false),
+            false => what,
+        };
+        // Whoever pastes them, here or elsewhere, knows a folder by the slash at its end.
+        let marked = |f: PathBuf| match self.is_listed_folder(&f) {
+            true => f.join(""),
+            false => f,
+        };
+        let files = files.into_iter().map(marked).collect();
+        let toast = format!("{} {what}", if cut { "Cut" } else { "Copied" });
+        self.effects.push(contract::CoreEffect::WriteClipboard(
+            contract::ClipboardPayload::Files { files, cut, toast },
+        ));
+    }
+
+    /// Somebody wants to paste. The host has the files, and brings them to [`browse_paste`](Self::browse_paste).
+    pub(super) fn browse_wants_paste(&mut self, moving: bool) {
+        self.effects
+            .push(contract::CoreEffect::PasteFiles { moving });
+    }
+
+    /// The clipboard's files go into the listed folder. A folder has a slash at its end. `moving`: they were cut, or somebody wants them to
+    /// leave where they are (Option-Command-V). A copy into the folder they're in is a second one beside the first.
+    pub fn browse_paste(&mut self, files: Vec<PathBuf>, moving: bool) -> bool {
+        if self.dialog_open || self.quitting() {
+            return false;
+        }
+        let Place::Folder(folder) = self.browse.place.clone() else {
+            self.show_toast("Go to a folder to paste files there");
+            return false;
+        };
+        let (mut files, mut folders) = self.sort_out_folders(files);
+        let library = |p: &PathBuf| blaze_source::photo_library_of(p).is_some();
+        if blaze_source::photo_library_of(&folder).is_some() {
+            self.show_toast("What's in a photo library can't be changed.");
+            return false;
+        }
+        files.retain(|f| !library(f));
+        folders.retain(|f| !library(f) && !folder.starts_with(f));
+        if files.is_empty() && folders.is_empty() {
+            self.show_toast("There are no files to paste here");
+            return false;
+        }
+        let mode = match moving {
+            true => SortMode::Move,
+            false => SortMode::Copy,
+        };
+        let before = self.selection.batches.len();
+        self.selection.twins = true;
+        self.sort_all(files, folders, folder, mode);
+        self.selection.twins = false;
+        self.selection.batches.len() > before
+    }
+}
+
+#[cfg(test)]
+#[path = "browse_paste_tests.rs"]
+mod tests;

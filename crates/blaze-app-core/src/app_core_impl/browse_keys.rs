@@ -156,6 +156,9 @@ impl AppCore {
             Meaning::View => _ = self.browse_view_picked(),
             Meaning::Trash => self.browse_trash_picked(),
             Meaning::Rename => self.browse_name_picked(),
+            Meaning::Copy => self.browse_copy_picked(false),
+            Meaning::Cut => self.browse_copy_picked(true),
+            Meaning::Paste { moving } => self.browse_wants_paste(moving),
             Meaning::NewFolder => {
                 if let Err(why) = self.browse_new_folder() {
                     self.show_toast(&why);
