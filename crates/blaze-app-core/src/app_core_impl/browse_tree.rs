@@ -153,6 +153,7 @@ impl AppCore {
             let inside = listing.folders.iter().map(|f| f.path.clone());
             let inside = inside.map(DiskTarget::Directory).collect();
             t.tree.set_sorted_children(folder, inside);
+            t.tree.put_folder(folder);
         }
         if let Some(archive) = &t.archive {
             t.tree.put_archive(archive, true);

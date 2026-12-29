@@ -62,6 +62,7 @@ pub mod batch;
 pub mod browse;
 pub mod browse_folder;
 pub mod browse_keys;
+pub mod browse_picks;
 pub mod browse_tiles;
 pub mod bursts;
 pub mod config;

@@ -1,0 +1,113 @@
+//! Several rows of Browse selected at once, as in Finder and in Explorer (task #361).
+//!
+//! **One selected row is the focus**, and most of Browse knows nothing else. Only when somebody has selected more than that is
+//! there a set of them here ([`Picks::many`]). Any step that's about one row ends it.
+//!
+//! These aren't the checked files. A check stays until somebody takes it away, whatever they do in between. This is about the
+//! next command (the owner, 2026-12-29).
+
+use crate::browse::{Rows, Spot};
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+
+/// How a click on a row counts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick {
+    /// With Command, or Ctrl: this one, too, or not any more.
+    Toggle,
+    /// With Shift: from the last one that was clicked to this one. `keep`: what else was selected stays, as in Finder, and in
+    /// Explorer with Ctrl held as well.
+    Through { keep: bool },
+}
+
+/// Entries of the listing that the rows are from.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Many {
+    pub set: BTreeSet<usize>,
+    /// How many of them are folders.
+    pub folders: usize,
+}
+
+impl Many {
+    pub fn of(set: BTreeSet<usize>, rows: &Rows) -> Self {
+        let first_file = rows.listing().map_or(0, |l| l.folders.len());
+        let folders = set.range(..first_file).count();
+        Many { set, folders }
+    }
+
+    pub fn files(&self) -> usize {
+        self.set.len() - self.folders
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Picks {
+    /// More than one, or `None`: then it's the focus, if there's one.
+    pub many: Option<Arc<Many>>,
+    /// The row that Shift goes on from, and what was selected before it did.
+    pub anchor: Option<Spot>,
+    pub base: BTreeSet<usize>,
+    /// Another number with every change.
+    pub changes: u64,
+    /// Somebody has seen to it that nothing is selected. Otherwise the photo on screen is, to begin with.
+    pub none: bool,
+}
+
+impl Picks {
+    /// Only this row, or none.
+    pub fn one(&mut self, spot: Option<Spot>) {
+        self.changes += u64::from(self.many.is_some() || self.anchor != spot);
+        self.none = false;
+        (self.many, self.anchor) = (None, spot);
+        self.base.clear();
+    }
+
+    pub fn count(&self, focus: bool) -> usize {
+        self.many
+            .as_ref()
+            .map_or(usize::from(focus), |m| m.set.len())
+    }
+}
+
+/// The same files and folders among other rows. One that isn't listed any more isn't selected, so no command is ever about
+/// something that nobody sees.
+pub(crate) fn carry(
+    set: &BTreeSet<usize>,
+    before: Option<&Rows>,
+    rows: &Rows,
+    fits: impl Fn(usize) -> bool,
+) -> BTreeSet<usize> {
+    let Some((before, listing)) = before.zip(rows.listing()) else {
+        return BTreeSet::new();
+    };
+    if before.from(&listing.files) {
+        let there = set.iter().copied().filter(|&e| rows.has(e) && fits(e));
+        return there.collect();
+    }
+    let Some(was) = before.listing() else {
+        return BTreeSet::new();
+    };
+    let ids: HashSet<String> = set.iter().map(|&e| was.id(e)).collect();
+    let there = rows.entries.iter().copied().filter(|&e| fits(e));
+    let same =
+        |e: &usize| Some(listing.id(*e)).is_some_and(|id| !id.is_empty() && ids.contains(&id));
+    there.filter(same).collect()
+}
+
+/// A name for a button that shouldn't get too wide.
+pub(crate) fn short(name: &str) -> String {
+    const MOST: usize = 24;
+    let letters: Vec<char> = name.chars().collect();
+    if letters.len() <= MOST {
+        return name.to_string();
+    }
+    let (start, end) = (
+        &letters[..MOST / 2],
+        &letters[letters.len() - MOST / 2 + 1..],
+    );
+    format!(
+        "{}…{}",
+        start.iter().collect::<String>(),
+        end.iter().collect::<String>()
+    )
+}

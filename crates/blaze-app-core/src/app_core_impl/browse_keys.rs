@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::browse::At;
-use crate::browse_keys::{line_from, of_command, of_key, Meaning};
+use crate::browse_keys::{line_from, of_command, of_key, Meaning, Step};
 
 impl AppCore {
     /// The keys are Browse's from now on, or the viewer's again. A host says so when somebody clicks in Browse, and when
@@ -58,6 +58,7 @@ impl AppCore {
             Meaning::Move(_)
                 | Meaning::Line(_)
                 | Meaning::Page(_)
+                | Meaning::Reach(_)
                 | Meaning::Larger
                 | Meaning::Smaller
         );
@@ -121,15 +122,22 @@ impl AppCore {
             Meaning::Up => _ = self.browse_up(),
             Meaning::Back => _ = self.browse_back(),
             Meaning::Forward => _ = self.browse_forward(),
-            Meaning::Check => {
-                // Right after a letter was typed, the rows are still the old ones.
-                let row = focus.filter(|_| self.browse.rows_match());
-                if let Some(row) = row {
-                    self.browse_check(to(row), false);
-                }
+            Meaning::Reach(step) => {
+                let last = view.rows.saturating_sub(1);
+                let row = focus.unwrap_or(0);
+                let on = |by: isize| row.saturating_add_signed(by).min(last);
+                self.browse_reach(match step {
+                    Step::Rows(by) => on(by),
+                    Step::Lines(by) => line_from(row, by, self.browse.columns, view.rows),
+                    Step::Pages(by) => on(by * page),
+                    Step::First => 0,
+                    Step::Last => last,
+                });
             }
-            Meaning::CheckAll => _ = self.browse_check_all(version),
-            Meaning::UncheckAll => self.browse_uncheck_all(),
+            Meaning::Check => self.browse_check_picked(),
+            Meaning::PickAll => _ = self.browse_pick_all(),
+            Meaning::PickNone => self.browse_pick_none(),
+            Meaning::View => _ = self.browse_view_picked(),
             Meaning::Refresh => self.browse_refresh(),
             Meaning::Larger | Meaning::Smaller => {
                 let (layout, now) = (view.layout, self.browse_size(view.layout));
@@ -161,4 +169,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "browse_keys_tests.rs"]
-mod tests;
+pub(super) mod tests;

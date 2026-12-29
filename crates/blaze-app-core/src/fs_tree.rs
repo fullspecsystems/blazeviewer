@@ -418,22 +418,39 @@ impl FsTree {
     /// An archive in a folder that has been read, for a tree that otherwise has folders only. `there`: it is, or it's not any
     /// more. Whether that changed anything.
     pub fn put_archive(&mut self, archive: &Path, there: bool) -> bool {
-        let Some(folder) = archive.parent() else {
+        self.put(DiskTarget::Archive(archive.to_path_buf()), there)
+    }
+
+    /// Somebody is in this folder, so it's there, and so are those above it: one that was made after the folder it's in had been
+    /// read has no row yet.
+    pub fn put_folder(&mut self, folder: &Path) {
+        let root = self.root.clone();
+        for folder in folder
+            .ancestors()
+            .take_while(|f| *f != root && f.starts_with(&root))
+        {
+            self.put(DiskTarget::Directory(folder.to_path_buf()), true);
+        }
+    }
+
+    fn put(&mut self, target: DiskTarget, there: bool) -> bool {
+        let Some(folder) = target.path().parent() else {
             return false;
         };
         let children = self.nodes.get(folder).and_then(|n| n.children.as_ref());
         let Some(children) = children else {
             return false;
         };
-        let is = |c: &DiskTarget| matches!(c, DiskTarget::Archive(p) if p == archive);
+        let is = |c: &DiskTarget| *c == target;
         if children.iter().any(is) == there {
             return false;
         }
         let mut children: Vec<_> = children.iter().filter(|c| !is(c)).cloned().collect();
+        let folder = folder.to_path_buf();
         if there {
-            children.push(DiskTarget::Archive(archive.to_path_buf()));
+            children.push(target);
         }
-        self.set_children(folder, children);
+        self.set_children(&folder, children);
         true
     }
 

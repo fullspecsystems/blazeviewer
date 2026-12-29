@@ -135,3 +135,32 @@ fn a_closed_browser_leaves_its_tree_alone() {
     wait(&mut core);
     assert_eq!(drawn(&core)[1..3], ["  other", "    more"]);
 }
+
+/// Somebody makes folders in the Finder and goes there (Fabio, 2026-12-29). The tree had read the folder above before that.
+#[test]
+fn a_folder_made_later_has_a_row_once_somebody_is_in_it() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    wait(&mut core);
+    let new = root.join("home/far/deeper");
+    std::fs::create_dir_all(new.join("deepest")).unwrap();
+    core.browse_to(new.clone());
+    wait(&mut core);
+    let there = [
+        "home",
+        "  far",
+        "    deeper*",
+        "      deepest",
+        "  other",
+        "  trip",
+    ];
+    assert_eq!(drawn(&core), there);
+    // One that isn't there gets none.
+    core.browse_to(root.join("home/nowhere"));
+    wait(&mut core);
+    assert!(
+        !drawn(&core).iter().any(|l| l.contains("nowhere")),
+        "{:?}",
+        drawn(&core)
+    );
+}

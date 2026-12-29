@@ -1,0 +1,527 @@
+use super::super::browse::folder_tests::{tree, viewing};
+use super::super::browse::tests::{filter, focused, rows, settle, shown};
+use super::super::browse_keys::tests::press;
+use super::*;
+use crate::browse::Layout;
+use crate::contract::CoreEffect;
+
+const FILES: [&str; 8] = [
+    "trip/a.jpg",
+    "trip/b.jpg",
+    "trip/c.jpg",
+    "trip/d.jpg",
+    "trip/lake.jpg",
+    "trip/in/x.jpg",
+    "trip/out/y.jpg",
+    "other/z.jpg",
+];
+
+fn at(core: &AppCore, name: &str) -> At {
+    let row = rows(core).iter().position(|n| n == name);
+    At {
+        version: core.browse_view().version,
+        row: row.unwrap_or_else(|| panic!("{name} isn't listed")),
+    }
+}
+
+fn selected(core: &AppCore) -> Vec<String> {
+    let rows = (0..core.browse_view().rows).filter_map(|r| core.browse_row(r));
+    let names: Vec<String> = rows.filter(|r| r.selected).map(|r| r.name).collect();
+    assert_eq!(names.len(), core.browse_view().selected);
+    names
+}
+
+fn toggle(core: &mut AppCore, name: &str) {
+    assert!(core.browse_pick(at(core, name), Pick::Toggle));
+}
+
+fn through(core: &mut AppCore, name: &str, keep: bool) {
+    assert!(core.browse_pick(at(core, name), Pick::Through { keep }));
+}
+
+/// What was asked to be opened.
+fn opened(core: &mut AppCore) -> Option<Vec<PathBuf>> {
+    let effects = std::mem::take(&mut core.effects);
+    effects.into_iter().find_map(|e| match e {
+        CoreEffect::BeginDirScan { source, .. } => Some(match source {
+            blaze_core::open::Source::Scan { roots, .. } => roots,
+            other => panic!("{other:?}"),
+        }),
+        _ => None,
+    })
+}
+
+/// The viewer has another folder.
+fn view_folder(core: &mut AppCore, folder: &Path) {
+    let files = std::fs::read_dir(folder).unwrap();
+    let files = files.map(|e| e.unwrap().path()).collect();
+    let deck = Arc::new(FsSource::new(files));
+    core.browse.strayed = true;
+    core.rebuild_playlist(
+        deck,
+        folder.to_path_buf(),
+        Some(folder.to_path_buf()),
+        false,
+        0,
+    );
+    core.displayed_item = core.playlist.current();
+    settle(core);
+}
+
+/// Command-click takes one in or out, Shift-click everything on the way, and a plain click is about one row. Only that one
+/// changes what the viewer shows.
+#[test]
+fn clicks_select_as_in_finder() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    assert_eq!(
+        rows(&core),
+        ["in", "out", "a.jpg", "b.jpg", "c.jpg", "d.jpg", "lake.jpg"]
+    );
+    core.browse_click(at(&core, "a.jpg"));
+    let (target, deck) = (core.target_item, core.source.clone());
+    toggle(&mut core, "c.jpg");
+    assert_eq!(selected(&core), ["a.jpg", "c.jpg"]);
+    toggle(&mut core, "out");
+    assert_eq!(selected(&core), ["out", "a.jpg", "c.jpg"]);
+    toggle(&mut core, "a.jpg");
+    assert_eq!(selected(&core), ["out", "c.jpg"]);
+    // From the last one that was clicked, though it isn't selected any more. What else is selected stays.
+    through(&mut core, "b.jpg", true);
+    assert_eq!(selected(&core), ["out", "a.jpg", "b.jpg", "c.jpg"]);
+    // The range ends somewhere else now, and what it had taken in is let go of.
+    through(&mut core, "in", true);
+    assert_eq!(selected(&core), ["in", "out", "a.jpg", "c.jpg"]);
+    // In Explorer nothing else stays.
+    through(&mut core, "b.jpg", false);
+    assert_eq!(selected(&core), ["a.jpg", "b.jpg"]);
+    assert_eq!(core.target_item, target, "the viewer hasn't moved");
+    assert!(Arc::ptr_eq(&core.source, &deck) && opened(&mut core).is_none());
+    // Down to one, that's where the arrows go on from. Down to none, nothing is selected.
+    toggle(&mut core, "b.jpg");
+    assert_eq!(
+        (selected(&core), focused(&core).as_deref()),
+        (vec!["a.jpg".into()], Some("a.jpg"))
+    );
+    toggle(&mut core, "a.jpg");
+    assert_eq!((selected(&core), focused(&core)), (vec![], None));
+    core.browse_click(at(&core, "d.jpg"));
+    assert_eq!(selected(&core), ["d.jpg"]);
+}
+
+#[test]
+fn shift_with_the_arrows_selects_and_shows_nothing() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_click(at(&core, "b.jpg"));
+    let target = core.target_item;
+    for _ in 0..2 {
+        press(&mut core, "Shift+Down");
+    }
+    assert_eq!(selected(&core), ["b.jpg", "c.jpg", "d.jpg"]);
+    for _ in 0..3 {
+        press(&mut core, "Shift+Up");
+    }
+    assert_eq!(
+        selected(&core),
+        ["a.jpg", "b.jpg"],
+        "back, and on the other side"
+    );
+    press(&mut core, "Shift+End");
+    assert_eq!(selected(&core), ["b.jpg", "c.jpg", "d.jpg", "lake.jpg"]);
+    press(&mut core, "Shift+Down");
+    assert_eq!(selected(&core).len(), 4, "there's no row below");
+    assert_eq!(core.target_item, target);
+    // A step without Shift is about one row again, from where the range had ended.
+    press(&mut core, "Up");
+    assert_eq!(selected(&core), ["d.jpg"]);
+    // In the grid the rows are lines.
+    core.browse_set_layout(Layout::Grid);
+    core.browse_set_columns(3);
+    settle(&mut core);
+    core.browse_click(at(&core, "out"));
+    press(&mut core, "Shift+Down");
+    assert_eq!(selected(&core), ["out", "a.jpg", "b.jpg", "c.jpg"]);
+    press(&mut core, "Shift+Left");
+    assert_eq!(selected(&core), ["out", "a.jpg", "b.jpg"]);
+}
+
+/// The viewer goes on to another photo: a slideshow, or Space. That's no reason to lose twelve selected files.
+#[test]
+fn the_viewer_moves_and_the_selection_stays() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_click(at(&core, "a.jpg"));
+    toggle(&mut core, "c.jpg");
+    for _ in 0..2 {
+        toggle(&mut core, "a.jpg"); // now the arrows go on from the photo on screen
+    }
+    core.playlist.jump_to(1);
+    core.displayed_item = core.playlist.current();
+    core.target_item = core.displayed_item;
+    core.tick();
+    assert_eq!(selected(&core), ["a.jpg", "c.jpg"]);
+}
+
+/// What isn't listed isn't selected, so no command is ever about a file that nobody sees. The others stay, in any order, and
+/// when the folder is read again.
+#[test]
+fn only_what_is_listed_is_selected() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_click(at(&core, "a.jpg"));
+    for name in ["c.jpg", "d.jpg", "lake.jpg", "out"] {
+        toggle(&mut core, name);
+    }
+    use crate::browse::{Sort, SortBy};
+    let (by, reversed) = (SortBy::Name, true);
+    core.browse_set_sort(Sort { by, reversed });
+    settle(&mut core);
+    assert_eq!(
+        selected(&core),
+        ["out", "lake.jpg", "d.jpg", "c.jpg", "a.jpg"]
+    );
+    // One is gone, another one new: the numbers of the others aren't what they were.
+    std::fs::remove_file(root.join("trip/c.jpg")).unwrap();
+    std::fs::write(root.join("trip/aa.jpg"), "x").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(selected(&core), ["out", "lake.jpg", "d.jpg", "a.jpg"]);
+    filter(&mut core, "a");
+    assert_eq!(selected(&core), ["lake.jpg", "a.jpg"]);
+    filter(&mut core, "");
+    assert_eq!(
+        selected(&core),
+        ["lake.jpg", "a.jpg"],
+        "nothing comes back by itself"
+    );
+    filter(&mut core, "lak");
+    assert_eq!(
+        (selected(&core), focused(&core).as_deref()),
+        (vec!["lake.jpg".into()], Some("lake.jpg"))
+    );
+    assert_eq!(
+        core.browse_view().opens,
+        "View Folder",
+        "it's one photo, and on screen"
+    );
+    // Another folder begins with none of them.
+    filter(&mut core, "");
+    toggle(&mut core, "a.jpg");
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    assert!(selected(&core).len() <= 1);
+}
+
+/// Somebody clicks while the rows are being made anew.
+#[test]
+fn a_click_while_the_rows_are_made_counts() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_click(at(&core, "a.jpg"));
+    toggle(&mut core, "b.jpg");
+    core.browse_set_filter(".jpg");
+    toggle(&mut core, "d.jpg");
+    toggle(&mut core, "a.jpg");
+    settle(&mut core);
+    assert_eq!(selected(&core), ["b.jpg", "d.jpg"]);
+}
+
+/// Checks and selected rows are two things, and each can become the other when somebody says so.
+#[test]
+fn checks_become_a_selection_and_back() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.native_toast = true;
+    let said = |core: &AppCore| {
+        core.toast_native
+            .as_ref()
+            .map_or(String::new(), |t| t.message.clone())
+    };
+    core.browse_pick_checked();
+    assert_eq!(said(&core), "No checked files are listed here");
+    core.browse_click(at(&core, "a.jpg"));
+    toggle(&mut core, "c.jpg");
+    toggle(&mut core, "in");
+    press(&mut core, "V");
+    let checked = |core: &AppCore| -> Vec<String> {
+        let rows = (0..core.browse_view().rows).filter_map(|r| core.browse_row(r));
+        rows.filter(|r| r.checked).map(|r| r.name).collect()
+    };
+    assert_eq!(checked(&core), ["a.jpg", "c.jpg"], "no folder");
+    press(&mut core, "V");
+    assert_eq!(checked(&core), [""; 0], "all that can be checked were");
+    press(&mut core, "V");
+    core.browse_click(at(&core, "d.jpg"));
+    assert_eq!(
+        checked(&core),
+        ["a.jpg", "c.jpg"],
+        "a click takes no check away"
+    );
+    core.browse_pick_checked();
+    assert_eq!(selected(&core), ["a.jpg", "c.jpg"]);
+    // One of them is in another folder, or hidden: that can't be selected here.
+    filter(&mut core, "c");
+    core.browse_pick_checked();
+    assert_eq!(selected(&core), ["c.jpg"]);
+    assert_eq!(said(&core), "1 checked file isn't listed here");
+}
+
+/// The button says what it opens. The owner, 2026-12-29: "When I clicked on a folder I wanted to load it into the viewer, so I
+/// clicked "View Folder", thinking that's what would happen."
+#[test]
+fn view_opens_what_is_selected() {
+    let (_dir, root) = tree(&FILES);
+    let trip = root.join("trip");
+    let mut core = viewing(&root, "trip", 0);
+    let says = |core: &AppCore| core.browse_view().opens;
+    core.browse_click(at(&core, "a.jpg"));
+    opened(&mut core);
+    assert_eq!(says(&core), "View Folder");
+    press(
+        &mut core,
+        if cfg!(target_os = "macos") {
+            "Cmd+Enter"
+        } else {
+            "Ctrl+Enter"
+        },
+    );
+    assert_eq!(opened(&mut core), Some(vec![trip.clone()]));
+    core.browse_focus(at(&core, "out"));
+    assert_eq!(says(&core), "View “out”");
+    assert!(core.browse_view_picked());
+    assert_eq!(opened(&mut core), Some(vec![trip.join("out")]));
+    core.browse_click(at(&core, "d.jpg"));
+    opened(&mut core);
+    toggle(&mut core, "a.jpg");
+    assert_eq!(says(&core), "View 2 Files");
+    let files = vec![trip.join("a.jpg"), trip.join("d.jpg")];
+    assert_eq!(core.browse_picked(), files, "in the order they're listed");
+    // Return does the same with several of them. Browse stays in the folder, with the files still selected.
+    let view = [AppCore::browse_view_picked, AppCore::browse_open_focus];
+    for view in view {
+        view_folder(&mut core, &root.join("other"));
+        core.browse.strayed = false;
+        assert!(view(&mut core));
+        let deck = (0..core.source.len()).map(|i| core.source.path(i).unwrap().to_path_buf());
+        assert_eq!(deck.collect::<Vec<_>>(), files);
+        shown(&mut core);
+        settle(&mut core);
+        assert_eq!(core.browse_view().folder.as_ref(), Some(&trip));
+        assert_eq!(selected(&core), ["a.jpg", "d.jpg"]);
+        assert!(
+            !core.browse_view().viewer_is_elsewhere,
+            "the photo on screen is marked there"
+        );
+    }
+    toggle(&mut core, "in");
+    assert_eq!(says(&core), "View 3 Items");
+    core.browse_focus(at(&core, "in"));
+    toggle(&mut core, "out");
+    assert_eq!(says(&core), "View 2 Folders");
+    // Right after a letter was typed, nobody has seen what that leaves.
+    core.browse_set_filter("y");
+    assert!(!core.browse_view_picked());
+    core.browse_set_filter("");
+    settle(&mut core);
+    // With nothing selected it's the folder that's listed. That stays so in another order, too.
+    core.browse_pick_none();
+    core.browse_set_sort(crate::browse::Sort {
+        by: crate::browse::SortBy::Name,
+        reversed: true,
+    });
+    settle(&mut core);
+    assert!(selected(&core).is_empty());
+    assert_eq!(
+        (says(&core), core.browse_view().can_view),
+        ("View Folder".into(), true)
+    );
+}
+
+/// Everything was selected in the viewer while it was still finding more. Whoever takes all the checks away here doesn't want
+/// the later ones, either.
+#[test]
+fn no_checks_means_none_later() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.scanning = true;
+    core.select_all();
+    let had = core.selection.len();
+    core.browse_take_keys(true);
+    core.browse_pick_all();
+    core.browse_check_picked();
+    assert_eq!(core.selection.len(), 0);
+    core.selection
+        .grow(had, || std::iter::once("later.jpg".to_string()));
+    assert_eq!(core.selection.len(), 0);
+}
+
+#[test]
+fn a_box_selects_what_is_in_it() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_click(at(&core, "lake.jpg"));
+    core.browse_begin_box();
+    let version = core.browse_view().version;
+    assert!(core.browse_pick_rows(version, &[2..5], true));
+    assert_eq!(selected(&core), ["a.jpg", "b.jpg", "c.jpg", "lake.jpg"]);
+    assert!(
+        core.browse_pick_rows(version, &[3..4], true),
+        "it gets smaller again"
+    );
+    assert_eq!(selected(&core), ["b.jpg", "lake.jpg"]);
+    assert!(core.browse_pick_rows(version, &[3..4, 4..5], false));
+    assert_eq!(selected(&core), ["b.jpg", "c.jpg"]);
+    assert!(core.browse_pick_rows(version, &[], false));
+    assert!(selected(&core).is_empty());
+    assert!(
+        !core.browse_pick_rows(version + 1, &[1..2], false),
+        "of other rows"
+    );
+    assert!(
+        core.browse_pick_rows(version, &[99..120], false),
+        "and none that isn't there"
+    );
+    assert!(selected(&core).is_empty());
+}
+
+/// Long names don't make the button any wider.
+#[test]
+fn a_long_name_is_cut_in_the_middle() {
+    assert_eq!(short("Iceland 2025"), "Iceland 2025");
+    let long = short("Photographs from the long way around Iceland");
+    assert_eq!(long, "Photographs …und Iceland");
+    assert_eq!(long.chars().count(), 24);
+}
+
+/// Whatever somebody does, in whatever order, against the simplest way to say what's selected: a list of names.
+#[test]
+fn nothing_random_selects_another_file() {
+    let runs = std::env::var("BLAZE_PICKS_RUNS").ok();
+    for seed in 0..runs.and_then(|n| n.parse().ok()).unwrap_or(40) {
+        random_picks(seed);
+    }
+}
+
+fn random_picks(seed: u64) {
+    let mut rng = blaze_core::SplitMix64::new(seed);
+    let mut pick = |n: usize| (rng.next_u64() % n as u64) as usize;
+    let names = ["a1", "a2", "b1", "b2", "ab", "c1", "c2", "ca", "d"];
+    let files: Vec<String> = names.iter().map(|n| format!("trip/{n}.jpg")).collect();
+    let mut files: Vec<&str> = files.iter().map(String::as_str).collect();
+    files.extend(["trip/fa/x.jpg", "trip/fb/y.jpg"]);
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    let first = focused(&core);
+    let mut set: BTreeSet<String> = first.iter().cloned().collect();
+    let mut anchor = first;
+    let mut base: BTreeSet<String> = BTreeSet::new();
+    let mut typed = "";
+    let mut log = Vec::new();
+    for _ in 0..60 {
+        let listed = rows(&core);
+        let what = pick(11);
+        let name = (!listed.is_empty()).then(|| listed[pick(listed.len())].clone());
+        log.push((what, name.clone()));
+        match (what, name) {
+            (0 | 1, Some(name)) => {
+                core.browse_focus(at(&core, &name));
+                set = [name.clone()].into();
+                (anchor, base) = (Some(name), BTreeSet::new());
+            }
+            (2..=4, Some(name)) => {
+                toggle(&mut core, &name);
+                if !set.remove(&name) {
+                    set.insert(name.clone());
+                }
+                (anchor, base) = (Some(name), set.clone());
+            }
+            (5 | 6, Some(name)) => {
+                let keep = what == 5;
+                through(&mut core, &name, keep);
+                let place = |n: &String| listed.iter().position(|l| l == n);
+                let to = place(&name).unwrap();
+                match anchor.as_ref().and_then(place) {
+                    Some(from) => {
+                        set = listed[from.min(to)..=from.max(to)]
+                            .iter()
+                            .cloned()
+                            .collect();
+                        if keep {
+                            set.extend(base.iter().cloned());
+                        }
+                    }
+                    None => {
+                        // Nothing to go on from. What the arrows would go on from is as good.
+                        set = selected(&core).into_iter().collect();
+                        assert!(set.contains(&name), "{seed}: {log:?}");
+                        core.browse_focus(at(&core, &name));
+                        set = [name.clone()].into();
+                        (anchor, base) = (Some(name), BTreeSet::new());
+                    }
+                }
+            }
+            (7, _) => {
+                core.browse_pick_all();
+                set = listed.into_iter().collect();
+            }
+            (8, _) => {
+                let text = ["", "a", "1", "f", "zz"][pick(5)];
+                filter(&mut core, text);
+                let now = rows(&core);
+                if text != "zz" {
+                    set.retain(|n| now.contains(n));
+                }
+                anchor = anchor.filter(|a| now.contains(a));
+                if now.is_empty() || set.is_empty() {
+                    // One that's selected by the rule for a single row, or the one to come back to.
+                    filter(&mut core, "");
+                    core.browse_pick_none();
+                    (set, anchor) = (BTreeSet::new(), None);
+                }
+                if text != typed || now.is_empty() {
+                    base = set.clone();
+                }
+                typed = if core.browse_view().filter.is_empty() {
+                    ""
+                } else {
+                    text
+                };
+                if set.len() == 1 {
+                    let one = set.first().unwrap().clone();
+                    core.browse_focus(at(&core, &one));
+                    (anchor, base) = (Some(one), BTreeSet::new());
+                }
+            }
+            (9, _) => {
+                use crate::browse::{Sort, SortBy};
+                let (by, reversed) = (SortBy::Name, pick(2) == 0);
+                let was = core.browse_view().sort;
+                core.browse_set_sort(Sort { by, reversed });
+                settle(&mut core);
+                if was != core.browse_view().sort {
+                    base = if set.len() > 1 {
+                        set.clone()
+                    } else {
+                        BTreeSet::new()
+                    };
+                }
+            }
+            _ => {
+                core.browse_pick_none();
+                (set, anchor, base) = Default::default();
+            }
+        }
+        let now: BTreeSet<String> = selected(&core).into_iter().collect();
+        assert_eq!(now, set, "{seed}: {log:?}");
+        let listed = rows(&core);
+        let runs = core.browse_selected_rows();
+        assert!(runs.windows(2).all(|w| w[0].end < w[1].start), "{runs:?}");
+        let in_runs = runs.into_iter().flatten().map(|r| listed[r].clone());
+        assert_eq!(in_runs.collect::<BTreeSet<_>>(), set, "{seed}: {log:?}");
+        let paths: BTreeSet<String> = (core.browse_picked().iter())
+            .map(|p| crate::fs_tree::display_name(p))
+            .collect();
+        assert_eq!(paths, set, "{seed}: {log:?}");
+    }
+}

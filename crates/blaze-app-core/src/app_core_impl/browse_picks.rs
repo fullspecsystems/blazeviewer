@@ -1,0 +1,302 @@
+//! Several selected rows in Browse (task #361): the `AppCore` half of [`crate::browse_picks`].
+//!
+//! Nothing here changes what the viewer shows, except [`AppCore::browse_view_picked`], which is for that.
+
+use super::*;
+use crate::browse::{At, Place, Spot};
+use crate::browse_picks::{short, Many, Pick};
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+/// What View would open.
+enum Opens {
+    Nothing,
+    /// The folder that's listed.
+    Listed,
+    Picked,
+}
+
+impl AppCore {
+    /// A click with Command or Shift on a row.
+    pub fn browse_pick(&mut self, at: At, how: Pick) -> bool {
+        self.browse_take_keys(true);
+        let Some(spot) = self.browse_spot(at) else {
+            return false;
+        };
+        match how {
+            Pick::Toggle => {
+                let mut set = self.picked_entries();
+                if !set.remove(&spot.entry) {
+                    set.insert(spot.entry);
+                }
+                let picks = &mut self.browse.picks;
+                (picks.anchor, picks.base) = (Some(spot.clone()), set.clone());
+                self.select_entries(set, Some(spot));
+            }
+            Pick::Through { keep } => self.pick_through(spot, keep),
+        }
+        true
+    }
+
+    /// Shift with an arrow: the end of the range goes so many rows on, or back.
+    pub(super) fn browse_reach(&mut self, to: usize) {
+        let version = self.browse.version;
+        if let Some(spot) = self.browse_spot(At { version, row: to }) {
+            self.pick_through(spot, true);
+        }
+    }
+
+    fn pick_through(&mut self, spot: Spot, keep: bool) {
+        let Some(rows) = self.browse_rows() else {
+            return;
+        };
+        let from = self.browse.picks.anchor.as_ref();
+        let from = from.or(self.browse.focus.as_ref());
+        let from = from.and_then(|a| rows.row_of(a.entry));
+        let (Some(from), Some(to)) = (from, rows.row_of(spot.entry)) else {
+            self.browse_focus_spot(Some(spot)); // there's nothing to go on from
+            return;
+        };
+        let range = rows.entries[from.min(to)..=from.max(to)].iter().copied();
+        let mut set: BTreeSet<usize> = range.collect();
+        if keep {
+            set.extend(self.browse.picks.base.iter().filter(|&&e| rows.has(e)));
+        }
+        if self.browse.picks.anchor.is_none() {
+            self.browse.picks.anchor = self.browse.focus.clone();
+        }
+        self.select_entries(set, Some(spot));
+    }
+
+    /// Everything that's listed, folders as well.
+    pub fn browse_pick_all(&mut self) -> bool {
+        let Some(rows) = self.browse_rows().filter(|_| self.browse.rows_match()) else {
+            return false;
+        };
+        let set: BTreeSet<usize> = rows.entries.iter().copied().collect();
+        let focus = self.browse.focus.clone();
+        self.select_entries(set, focus);
+        true
+    }
+
+    /// No row at all.
+    pub fn browse_pick_none(&mut self) {
+        self.browse_focus_spot(None);
+        self.browse.picks.none = true;
+    }
+
+    /// The rows in a box that somebody draws, as runs of them. `keep`: together with what was selected when they began (Command or
+    /// Shift held).
+    pub fn browse_pick_rows(&mut self, version: u64, rows: &[Range<usize>], keep: bool) -> bool {
+        let Some(all) = self.browse_rows() else {
+            return false;
+        };
+        if version != self.browse.version {
+            return false;
+        }
+        let count = all.entries.len();
+        let rows = rows
+            .iter()
+            .flat_map(|r| r.start.min(count)..r.end.min(count));
+        let mut set: BTreeSet<usize> = rows.map(|r| all.entries[r]).collect();
+        if keep {
+            set.extend(self.browse.picks.base.iter().filter(|&&e| all.has(e)));
+        }
+        let focus = self.browse.focus.clone();
+        self.select_entries(set, focus);
+        true
+    }
+
+    /// Somebody begins to draw a box: what's selected now is what's kept with it.
+    pub fn browse_begin_box(&mut self) {
+        self.browse.picks.base = self.picked_entries();
+    }
+
+    /// Edit > Select Checked Files: the checked files that are listed here. Those in other folders can't be, and it says so.
+    pub fn browse_pick_checked(&mut self) {
+        let Some(rows) = self.browse_rows().filter(|_| self.browse.rows_match()) else {
+            return;
+        };
+        let checked = (0..rows.entries.len()).filter(|&row| self.is_row_checked(row));
+        let set: BTreeSet<usize> = checked.map(|row| rows.entries[row]).collect();
+        let (here, elsewhere) = self.selection.at_stake();
+        let others = (here + elsewhere).saturating_sub(set.len());
+        if set.is_empty() {
+            self.show_toast("No checked files are listed here");
+            return;
+        }
+        let focus = self.browse.focus.clone();
+        self.select_entries(set, focus);
+        if others > 0 {
+            let files = if others == 1 {
+                "file isn't"
+            } else {
+                "files aren't"
+            };
+            self.show_toast(&format!("{others} checked {files} listed here"));
+        }
+    }
+
+    /// The selected rows, as runs of them: with everything selected in a huge folder that's one.
+    pub fn browse_selected_rows(&self) -> Vec<Range<usize>> {
+        let Some(rows) = self.browse_rows() else {
+            return Vec::new();
+        };
+        let Some(many) = &self.browse.picks.many else {
+            let one = self
+                .browse
+                .focus
+                .as_ref()
+                .and_then(|f| rows.row_of(f.entry));
+            return one.map(|r| r..r + 1).into_iter().collect();
+        };
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        for (row, _) in (rows.entries.iter().enumerate()).filter(|(_, e)| many.set.contains(e)) {
+            match runs.last_mut().filter(|r| r.end == row) {
+                Some(run) => run.end += 1,
+                None => runs.push(row..row + 1),
+            }
+        }
+        runs
+    }
+
+    /// Whether a row is selected.
+    pub(super) fn is_picked(&self, entry: usize) -> bool {
+        match &self.browse.picks.many {
+            Some(many) => many.set.contains(&entry),
+            None => self.browse.focus.as_ref().is_some_and(|f| f.entry == entry),
+        }
+    }
+
+    fn picked_entries(&self) -> BTreeSet<usize> {
+        if let Some(many) = &self.browse.picks.many {
+            return many.set.clone();
+        }
+        let listed = |e: &usize| self.browse_rows().is_some_and(|r| r.has(*e));
+        let focus = self.browse.focus.as_ref().map(|f| f.entry);
+        focus.filter(listed).into_iter().collect()
+    }
+
+    /// `focus`: where the arrows go on from, whether it's one of them or not.
+    fn select_entries(&mut self, set: BTreeSet<usize>, focus: Option<Spot>) {
+        let Some(rows) = self.browse_rows() else {
+            return;
+        };
+        let one = set.first().copied().filter(|_| set.len() == 1);
+        let one = one.and_then(|entry| {
+            let id = rows.listing()?.id(entry);
+            Some(Spot { entry, id })
+        });
+        let many = (set.len() > 1).then(|| Arc::new(Many::of(set, rows)));
+        let focus = match many {
+            Some(_) => focus,
+            None => one,
+        };
+        if many == self.browse.picks.many && focus == self.browse.focus {
+            return;
+        }
+        self.browse.picks.none = many.is_none() && focus.is_none();
+        self.browse.picks.many = many;
+        self.browse.picks.changes += 1;
+        self.browse.focus = focus;
+        self.browse.waits_at = None;
+        self.emit_panels_changed();
+    }
+
+    /// The selected files and folders on disk, in the order they're listed. What's in an archive or a library has no path.
+    pub fn browse_picked(&self) -> Vec<PathBuf> {
+        let Some((rows, listing)) = self.browse_rows().and_then(|r| Some((r, r.listing()?))) else {
+            return Vec::new();
+        };
+        let path = |e: usize| {
+            let folder = listing.folder(e).map(|f| f.path.as_path());
+            folder.or_else(|| listing.path(e)).map(Path::to_path_buf)
+        };
+        match &self.browse.picks.many {
+            Some(many) => {
+                let picked = rows.entries.iter().filter(|e| many.set.contains(e));
+                picked.filter_map(|&e| path(e)).collect()
+            }
+            None => {
+                let one = self.browse.focus.as_ref().map(|f| f.entry);
+                one.filter(|&e| rows.has(e))
+                    .and_then(path)
+                    .into_iter()
+                    .collect()
+            }
+        }
+    }
+
+    // ── View ──
+
+    fn browse_opens(&self) -> Opens {
+        let listed = match &self.browse.place {
+            Place::Folder(_) => Opens::Listed,
+            Place::Deck => Opens::Nothing,
+        };
+        let Some(listing) = self.browse_rows().and_then(|r| r.listing()) else {
+            return listed;
+        };
+        let on_disk = |e: usize| listing.folder(e).is_some() || listing.path(e).is_some();
+        match (&self.browse.picks.many, &self.browse.focus) {
+            (Some(many), _) if many.set.first().is_some_and(|&e| on_disk(e)) => Opens::Picked,
+            (Some(_), _) => Opens::Nothing,
+            // A photo that's selected is on screen already. Its folder is what else there is to open.
+            (None, Some(f)) if listing.folder(f.entry).is_some() && self.is_listed(f) => {
+                Opens::Picked
+            }
+            _ => listed,
+        }
+    }
+
+    fn is_listed(&self, spot: &Spot) -> bool {
+        self.browse_rows().is_some_and(|r| r.has(spot.entry))
+    }
+
+    /// What the button for [`browse_view_picked`](Self::browse_view_picked) says: what it opens, and whether there's anything.
+    pub(super) fn browse_opens_words(&self) -> (String, bool) {
+        let words = match (self.browse_opens(), &self.browse.picks.many) {
+            (Opens::Nothing, _) => return ("View Folder".into(), false),
+            (Opens::Listed, _) => "View Folder".into(),
+            (Opens::Picked, Some(many)) => {
+                let (n, what) = match (many.files(), many.folders) {
+                    (n, 0) => (n, "Files"),
+                    (0, n) => (n, "Folders"),
+                    (a, b) => (a + b, "Items"),
+                };
+                format!("View {n} {what}")
+            }
+            (Opens::Picked, None) => {
+                let name = self.browse.focus.as_ref().map(|f| PathBuf::from(&f.id));
+                let name = name.map(|p| crate::fs_tree::display_name(&p));
+                format!("View “{}”", short(&name.unwrap_or_default()))
+            }
+        };
+        (words, true)
+    }
+
+    /// Show the selected folder in the viewer, or all the selected files, or the folder that's listed. It's an Open, so it ends
+    /// what's playing.
+    pub fn browse_view_picked(&mut self) -> bool {
+        // Right after a letter was typed, nobody has seen yet what's selected now.
+        if !self.browse.rows_match() {
+            return false;
+        }
+        match self.browse_opens() {
+            Opens::Nothing => false,
+            Opens::Listed => self.browse_view_folder(None),
+            Opens::Picked => {
+                let picked = self.browse_picked();
+                let some = !picked.is_empty();
+                // Whoever picks files goes on from here. A folder is somewhere to go to.
+                self.browse.strayed |= self.browse.picks.many.is_some();
+                self.open_paths(picked, None);
+                some
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "browse_picks_tests.rs"]
+mod tests;

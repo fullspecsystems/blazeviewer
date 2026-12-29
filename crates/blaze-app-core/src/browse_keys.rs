@@ -15,6 +15,15 @@ use crate::browse::Layout;
 use crate::contract::Modifiers;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Rows(isize),
+    Lines(isize),
+    Pages(isize),
+    First,
+    Last,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Meaning {
     /// So many rows on, or back.
     Move(isize),
@@ -31,9 +40,14 @@ pub enum Meaning {
     Up,
     Back,
     Forward,
+    /// The same steps with Shift: what's on the way is selected, too.
+    Reach(Step),
+    /// Check what's selected, or take the checks away.
     Check,
-    CheckAll,
-    UncheckAll,
+    PickAll,
+    PickNone,
+    /// Show the selected folder or files in the viewer, or the listed folder.
+    View,
     Refresh,
     /// Larger pictures, or smaller ones.
     Larger,
@@ -79,7 +93,33 @@ pub fn of_key(
         true => mods.logo && !mods.ctrl && !mods.alt,
         false => mods.ctrl && !mods.logo && !mods.alt,
     };
+    // Command-Return is Export's by the photo. Nobody exports from in here (the owner, 2026-12-29).
+    let command = match mac {
+        true => chord,
+        false => {
+            mods == Modifiers {
+                ctrl: true,
+                ..Modifiers::NONE
+            }
+        }
+    };
+    let shift = mods
+        == Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
     match key {
+        Enter | NumpadEnter if command => Meaning::View,
+        ArrowUp if shift && grid => Meaning::Reach(Step::Lines(-1)),
+        ArrowDown if shift && grid => Meaning::Reach(Step::Lines(1)),
+        ArrowLeft if shift && grid => Meaning::Reach(Step::Rows(-1)),
+        ArrowRight if shift && grid => Meaning::Reach(Step::Rows(1)),
+        ArrowUp if shift => Meaning::Reach(Step::Rows(-1)),
+        ArrowDown if shift => Meaning::Reach(Step::Rows(1)),
+        PageUp if shift => Meaning::Reach(Step::Pages(-1)),
+        PageDown if shift => Meaning::Reach(Step::Pages(1)),
+        Home if shift => Meaning::Reach(Step::First),
+        End if shift => Meaning::Reach(Step::Last),
         // With Shift as well: that's how a + is typed on many keyboards.
         Equal | NumpadAdd if sizes => Meaning::Larger,
         Minus | NumpadSubtract if sizes && !mods.shift => Meaning::Smaller,
@@ -118,8 +158,8 @@ pub fn of_command(action: Action) -> Meaning {
     match action {
         Action::OpenParent => Meaning::Up,
         Action::ToggleSelected => Meaning::Check,
-        Action::SelectAll => Meaning::CheckAll,
-        Action::DeselectAll => Meaning::UncheckAll,
+        Action::SelectAll => Meaning::PickAll,
+        Action::DeselectAll => Meaning::PickNone,
         Action::Refresh => Meaning::Refresh,
         // The keys to go through photos. Here they'd leave somebody with another photo than they had.
         Action::Next | Action::Prev | Action::Random | Action::RandomPrev | Action::SkipNext => {
@@ -280,7 +320,7 @@ mod tests {
             (pc(ArrowLeft), pc(ArrowRight)),
             (Meaning::Back, Meaning::Forward)
         );
-        for mods in ["ctrl", "shift", "alt"] {
+        for mods in ["ctrl", "alt"] {
             for key in [ArrowUp, ArrowDown, ArrowLeft, ArrowRight] {
                 let next = Some(Action::NextFolder);
                 assert_eq!(
@@ -289,6 +329,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn shift_selects_what_is_on_the_way() {
+        use BlazeKey::*;
+        let of = |key, layout| of_key(key, with("shift"), None, layout, true);
+        for (key, list, grid) in [
+            (ArrowDown, Meaning::Reach(Step::Rows(1)), Step::Lines(1)),
+            (ArrowUp, Meaning::Reach(Step::Rows(-1)), Step::Lines(-1)),
+            (ArrowRight, Meaning::Nothing, Step::Rows(1)),
+            (ArrowLeft, Meaning::Nothing, Step::Rows(-1)),
+            (End, Meaning::Reach(Step::Last), Step::Last),
+            (PageUp, Meaning::Reach(Step::Pages(-1)), Step::Pages(-1)),
+        ] {
+            assert_eq!(of(key, Layout::List), list);
+            assert_eq!(of(key, Layout::Grid), Meaning::Reach(grid));
+        }
+        let view = |mods, mac| of_key(Enter, with(mods), Some(Action::Export), Layout::List, mac);
+        assert_eq!(
+            (view("logo", true), view("ctrl", false)),
+            (Meaning::View, Meaning::View)
+        );
+        assert_ne!(view("ctrl", true), Meaning::View);
     }
 
     /// Whatever gets through to the viewer is written down here once more, by its name. So a command that's added to

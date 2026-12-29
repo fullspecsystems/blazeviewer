@@ -17,7 +17,7 @@ const FILES: [&str; 8] = [
     "other/z.jpg",
 ];
 
-fn press(core: &mut AppCore, chord: &str) {
+pub(in crate::app_core_impl) fn press(core: &mut AppCore, chord: &str) {
     let chord = crate::keymap::KeyChord::parse(chord).unwrap();
     let mods = contract::Modifiers {
         ctrl: chord.ctrl,
@@ -124,6 +124,15 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
             {
                 continue;
             }
+            // Command-Return is View in here (the owner, 2026-12-29), and Export's by the photo.
+            if action == Action::Export {
+                let keys = Enter == chord.code || NumpadEnter == chord.code;
+                assert!(
+                    keys && (chord.logo || chord.ctrl),
+                    "another key of Export's"
+                );
+                continue;
+            }
             press(&mut core, &chord.to_string());
         }
         for _ in 0..3 {
@@ -198,11 +207,17 @@ fn checking_by_key_is_about_the_rows() {
     press(&mut core, "Down");
     press(&mut core, "V");
     assert_eq!(checked_names(&core), ["y.jpg"]);
+    // All of them are selected, and one of two is checked: now both are, and then none.
     core.handle(CoreEvent::MenuAction(Action::SelectAll));
+    assert_eq!(checked_names(&core), ["y.jpg"], "selecting isn't checking");
+    press(&mut core, "V");
     assert_eq!(checked_names(&core), ["x.jpg", "y.jpg"]);
     assert!(core.selection.is_empty(), "none of the viewer's folder");
-    core.handle(CoreEvent::MenuAction(Action::DeselectAll));
+    press(&mut core, "V");
     assert_eq!(checked_names(&core), [""; 0]);
+    core.handle(CoreEvent::MenuAction(Action::DeselectAll));
+    press(&mut core, "V");
+    assert_eq!(checked_names(&core), [""; 0], "nothing is selected");
     // A folder can't be checked.
     core.browse_up();
     settle(&mut core);

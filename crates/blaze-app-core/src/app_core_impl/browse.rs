@@ -643,6 +643,7 @@ impl AppCore {
         let (b, rows) = (&self.browse, self.browse_rows());
         let row = |spot: &Option<Spot>| rows?.row_of(spot.as_ref()?.entry);
         let checked = rows.map_or(Checked::default(), |r| self.checked_in_browse(r));
+        let (opens, can_view) = self.browse_opens_words();
         View {
             version: b.version,
             filter: b.filter.clone(),
@@ -669,6 +670,10 @@ impl AppCore {
             can_go_up: self.above_browse().is_some(),
             pending: b.pending(),
             focus: row(&b.focus),
+            selected: b.picks.count(row(&b.focus).is_some()),
+            selection: b.picks.changes,
+            opens,
+            can_view,
             has_keys: b.has_keys,
             top: row(&b.top),
             checked: checked.rows,
@@ -760,6 +765,7 @@ impl AppCore {
             let open = |f: &crate::browse_folder::Folder| self.browse.open.contains(&f.path);
             return Some(Row {
                 name,
+                selected: self.is_picked(entry),
                 is_folder: true,
                 folder: String::new(),
                 checked: false,
@@ -775,6 +781,7 @@ impl AppCore {
             let on_screen = self.displayed_item.and_then(|i| self.source.path(i));
             return Some(Row {
                 name,
+                selected: self.is_picked(entry),
                 is_folder: false,
                 folder: String::new(),
                 checked: self.checked_in(folder, listing, entry),
@@ -798,6 +805,7 @@ impl AppCore {
         let now = self.same_item_now(deck, item);
         Some(Row {
             name,
+            selected: self.is_picked(entry),
             is_folder: false,
             folder,
             checked: now.is_some_and(|i| self.selection.contains(i)),
@@ -816,7 +824,7 @@ impl AppCore {
     }
 
     /// What a row was drawn for.
-    fn browse_spot(&self, at: At) -> Option<Spot> {
+    pub(super) fn browse_spot(&self, at: At) -> Option<Spot> {
         let rows = self
             .browse_rows()
             .filter(|_| at.version == self.browse.version)?;
@@ -831,11 +839,20 @@ impl AppCore {
     pub fn browse_focus(&mut self, at: At) -> bool {
         let spot = self.browse_spot(at);
         let there = spot.is_some();
-        if there && spot != self.browse.focus {
+        if there {
+            self.browse_focus_spot(spot);
+        }
+        there
+    }
+
+    /// Only this row is selected, or none.
+    pub(super) fn browse_focus_spot(&mut self, spot: Option<Spot>) {
+        let same = spot == self.browse.focus && self.browse.picks.many.is_none();
+        self.browse.picks.one(spot.clone());
+        if !same {
             self.browse.focus = spot;
             self.emit_panels_changed();
         }
-        there
     }
 
     /// Another photo is on screen. **The focus goes along if it was on the one before**, whatever moved the viewer.
@@ -847,6 +864,9 @@ impl AppCore {
         let Some(focus) = self.browse.focus.as_ref().map(|f| f.id.clone()) else {
             return false;
         };
+        if self.browse.picks.many.is_some() {
+            return false; // somebody is selecting files, whatever the viewer shows
+        }
         let focus = Some(focus);
         let together = focus == was || focus == self.browse.waits_at;
         let row = |rows: &Rows| {
@@ -862,6 +882,7 @@ impl AppCore {
         };
         self.browse.waits_at = None;
         if together {
+            self.browse.picks.one(Some(spot.clone()));
             self.browse.focus = Some(spot);
         }
         together
@@ -869,7 +890,8 @@ impl AppCore {
 
     /// Whether there's something on screen that isn't among the rows: it's in another folder, or the filter hides it.
     fn viewer_is_elsewhere(&self) -> bool {
-        let now = (self.browse.version, self.displayed_item);
+        // The first photo of another deck has the same number.
+        let now = (self.browse.version, self.content_gen, self.displayed_item);
         if let Some((_, away)) = self.browse.away.get().filter(|(at, _)| *at == now) {
             return away;
         }
@@ -1103,6 +1125,9 @@ impl AppCore {
     /// Open the row that the focus is at. `false` when there's none, and in the moment after a letter was typed, while
     /// the rows are still those from before it.
     pub fn browse_open_focus(&mut self) -> bool {
+        if self.browse.picks.many.is_some() {
+            return self.browse_view_picked();
+        }
         let view = self.browse_view();
         let focus = view.focus.filter(|_| self.browse.rows_match());
         let at = focus.map(|row| At {
@@ -1166,6 +1191,35 @@ impl AppCore {
         true
     }
 
+    /// Check the selected files, or take their checks away if all of them have one. Folders can't be checked.
+    pub(super) fn browse_check_picked(&mut self) {
+        let Some(rows) = self.browse_rows().filter(|_| self.browse.rows_match()) else {
+            return;
+        };
+        let picked = (0..rows.entries.len()).filter(|&r| self.is_picked(rows.entries[r]));
+        let files: Vec<usize> = picked
+            .filter(|&r| rows.entries[r] >= self.browse_folders())
+            .collect();
+        let on = !files.iter().all(|&r| self.is_row_checked(r));
+        if !on
+            && !files.is_empty()
+            && files.len() == rows.listing().map_or(0, |l| l.len()) - self.browse_folders()
+        {
+            // All there is. The viewer may still be finding more that somebody had selected with everything else.
+            return self.browse_uncheck_all();
+        }
+        self.check_rows(files.into_iter(), on);
+    }
+
+    fn browse_folders(&self) -> usize {
+        let listing = self.browse_rows().and_then(|r| r.listing());
+        listing.map_or(0, |l| l.folders.len())
+    }
+
+    pub(super) fn is_row_checked(&self, row: usize) -> bool {
+        self.browse_row(row).is_some_and(|r| r.checked)
+    }
+
     /// Check all files there are in the rows at this moment. One that turns up later doesn't join them.
     pub fn browse_check_all(&mut self, version: u64) -> bool {
         let these = version == self.browse.version && self.browse.rows_match();
@@ -1208,12 +1262,12 @@ impl AppCore {
         self.selection_changed();
     }
 
-    fn check_rows(&mut self, which: std::ops::Range<usize>, on: bool) {
+    fn check_rows(&mut self, which: impl Iterator<Item = usize>, on: bool) {
         let Some((rows, listing)) = self.browse_rows().and_then(|r| Some((r, r.listing()?))) else {
             return;
         };
         // Folders can't be checked.
-        let files = rows.entries[which].iter().copied();
+        let files = which.filter_map(|row| rows.entries.get(row).copied());
         let files: Vec<usize> = files.filter(|&e| listing.item(e).is_some()).collect();
         let items: Vec<_> = files.iter().filter_map(|&e| listing.item(e)).collect();
         let here = self.items_now(rows, &items);

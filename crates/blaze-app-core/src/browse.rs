@@ -28,6 +28,7 @@ use blaze_source::ItemSource;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::browse_folder::{Listing, Parts, Reading, Trouble};
+use crate::browse_picks::{carry, Many};
 use crate::media::{Counts, Media, Types};
 
 /// How the rows are ordered. By size and by date need to know about every file, which macOS and Windows say together with
@@ -152,8 +153,14 @@ pub struct View {
     pub can_go_up: bool,
     /// The rows are still those from before the last change.
     pub pending: bool,
-    /// The row the arrow keys are at. `None` when nothing matches.
+    /// The row the arrow keys are at. `None` when nothing matches. It's the one that's selected, unless there are several.
     pub focus: Option<usize>,
+    /// How many rows are selected, and another number with every change of which ([`Row::selected`]).
+    pub selected: usize,
+    pub selection: u64,
+    /// What the button says that opens the selected folder or files, or the listed folder, and whether it can.
+    pub opens: String,
+    pub can_view: bool,
     /// The row at the top of the view, for coming back to it.
     pub top: Option<usize>,
     /// The keys are Browse's: the arrows move the focus, and Return opens it.
@@ -173,6 +180,8 @@ pub struct Row {
     pub is_folder: bool,
     /// The folder it's in, from the open one on. Empty for a file right in it. Two files can have the same name.
     pub folder: String,
+    /// It's what the next command is about. There can be several.
+    pub selected: bool,
     pub checked: bool,
     /// It's the one on screen, or the one playing.
     pub here: bool,
@@ -277,7 +286,7 @@ fn same_deck(one: *const dyn ItemSource, other: &Arc<dyn ItemSource>) -> bool {
 }
 
 /// Which rows there were, and which item was on screen.
-pub(crate) type Seen = (u64, Option<usize>);
+pub(crate) type Seen = (u64, u64, Option<usize>);
 
 /// The files of a listing, and what's known about each of its entries.
 pub(crate) type Known = (Weak<dyn ItemSource>, Arc<[crate::browse_tiles::Facts]>);
@@ -335,6 +344,7 @@ pub struct Browse {
     pub(crate) version: u64,
     /// The row the arrow keys are at. Kept while nothing matches, to come back to.
     pub(crate) focus: Option<Spot>,
+    pub(crate) picks: crate::browse_picks::Picks,
     /// An arrow was pressed while the rows were still those from before the last letter. The file it leads to is shown when
     /// the new ones are there.
     pub(crate) looks_soon: bool,
@@ -436,6 +446,7 @@ impl Browse {
         self.place = stop.place;
         self.filter = stop.filter;
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
+        self.picks.one(None);
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
         (self.known, self.asking, self.waits_at) = (None, None, None);
         (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
@@ -496,7 +507,9 @@ impl Browse {
             sort: self.sort,
             before: self.rows.clone(),
             spots: Spots {
-                focus: self.focus.clone().or_else(start),
+                many: self.picks.many.clone(),
+                picks: self.picks.changes,
+                focus: (self.focus.clone()).or_else(|| start().filter(|_| !self.picks.none)),
                 top: self.top.clone(),
                 check_from: self.check_from.clone(),
             },
@@ -549,6 +562,33 @@ impl Browse {
             answer.asked.check_from,
             answer.found.check_from,
         );
+        // Somebody may have selected others meanwhile.
+        let many = match self.picks.changes == answer.asked.picks {
+            true => answer.found.many,
+            false => (self.picks.many.as_ref()).map(|m| {
+                let set = carry(&m.set, self.rows.as_ref(), rows, |_| true);
+                Arc::new(Many::of(set, rows))
+            }),
+        };
+        self.picks.anchor = self.picks.anchor.take().and_then(|a| rows.find(&a));
+        self.picks.base = many.as_ref().map(|m| m.set.clone()).unwrap_or_default();
+        if let Some(many) = &many {
+            let is = |e: usize| many.set.contains(&e);
+            if !self.focus.as_ref().is_some_and(|f| is(f.entry)) {
+                let first = rows.entries.iter().copied().find(|&e| is(e));
+                let id = |entry| Some(rows.held.as_ref()?.id(entry));
+                let first = first.and_then(|entry| {
+                    Some(Spot {
+                        entry,
+                        id: id(entry)?,
+                    })
+                });
+                self.focus = first.or(self.focus.take());
+            }
+        }
+        // Down to one, that's the focus.
+        self.picks.many = many.filter(|m| m.set.len() > 1);
+        self.picks.changes += 1;
         self.rows = Some(answer.rows);
         self.version += 1;
         true
@@ -660,6 +700,9 @@ struct Ask {
 /// Where somebody is, which has to be found again among other rows.
 #[derive(Clone, Default)]
 pub(crate) struct Spots {
+    /// The selected rows, if there are several, and which change of them that was.
+    many: Option<Arc<Many>>,
+    picks: u64,
     focus: Option<Spot>,
     top: Option<Spot>,
     check_from: Option<Spot>,
@@ -856,6 +899,9 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     let found = Spots {
         top: near(&spots.top).filter(|_| first.is_none()),
         focus: first.or_else(|| near(&spots.focus)),
+        many: (spots.many.as_ref())
+            .map(|m| Arc::new(Many::of(carry(&m.set, before, &rows, fits), &rows))),
+        picks: spots.picks,
         // With Shift that's the end of a range, so only the very file will do.
         check_from: spots.check_from.as_ref().and_then(|c| rows.find(c)),
     };

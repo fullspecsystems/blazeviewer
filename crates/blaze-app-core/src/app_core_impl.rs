@@ -21,6 +21,7 @@ mod background;
 mod batch;
 mod browse;
 mod browse_keys;
+mod browse_picks;
 mod browse_pins;
 mod browse_size;
 mod browse_tiles;
