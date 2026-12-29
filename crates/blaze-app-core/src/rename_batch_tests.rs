@@ -965,3 +965,119 @@ fn a_rename_that_went_through_and_said_it_didnt() {
         );
     }
 }
+
+/// On a disk that tells capitals apart, `IMG.jpg` and `img.jpg` are two files, and the plan's names (`leaves`, `takes`) are the same
+/// for both, since they're made as most disks compare them. Whatever the order makes of that, no file is replaced or lost, and each
+/// one is at its old or its new name. Needs such a disk in `BLAZE_RENAME_TEST_DIR`; elsewhere the two names are one file.
+#[test]
+fn names_that_differ_only_in_capitals() {
+    let f = Folder::new();
+    std::fs::write(f.1.join("probe.txt"), "p").unwrap();
+    if f.1.join("PROBE.txt").exists() {
+        return; // capitals don't count here
+    }
+    std::fs::remove_file(f.1.join("probe.txt")).unwrap();
+    let cases: &[&[(&str, &str)]] = &[
+        // Both go elsewhere.
+        &[("a", "b"), ("A", "c")],
+        // One takes the other's place, which the other leaves.
+        &[("a", "x"), ("A", "a")],
+        // They change places.
+        &[("a", "A"), ("A", "a")],
+        // One becomes the other's spelling while the other stays: its name is taken.
+        &[("a", "A")],
+        // A third takes a name that only one of them leaves.
+        &[("a", "y"), ("z", "A")],
+        &[("z", "a"), ("A", "y")],
+    ];
+    for case in cases {
+        for name in ["a", "A", "z"] {
+            std::fs::write(f.1.join(format!("{name}.jpg")), format!("{name}.jpg")).unwrap();
+        }
+        let names: Vec<(String, String, &[&str])> = case
+            .iter()
+            .map(|(from, to)| (s(from), s(to), ONE))
+            .collect();
+        let units = f.units(&names);
+        let mut asked = Vec::new();
+        let out = go(&mut Real, &units, |q| {
+            asked.push(q.why);
+            Answer::Skip
+        });
+        let all = f.all();
+        // Each of the three is there once, with what was in it.
+        let mut was: Vec<&str> = all.values().map(String::as_str).collect();
+        was.sort_unstable();
+        assert_eq!(was, ["A.jpg", "a.jpg", "z.jpg"], "{case:?}: {all:?}");
+        // And whoever is said to be renamed is.
+        for unit in &out.renamed {
+            for m in &unit.files {
+                let text = std::fs::read_to_string(&m.to).unwrap_or_default();
+                assert_eq!(
+                    text,
+                    m.from.file_name().unwrap().to_str().unwrap(),
+                    "{case:?}: {all:?}"
+                );
+            }
+        }
+        // Nobody is left out without a word: renamed or skipped.
+        assert_eq!(
+            out.renamed.len() + out.skipped.len(),
+            units.len(),
+            "{case:?}: {out:?} {asked:?}"
+        );
+        eprintln!(
+            "CAPITALS {case:?}: {:?}  asked {asked:?}",
+            all.iter()
+                .map(|(n, w)| format!("{n}={w}"))
+                .collect::<Vec<_>>()
+        );
+        for name in all.keys() {
+            std::fs::remove_file(f.1.join(name)).unwrap();
+        }
+    }
+}
+
+/// Two at once want the same free name: two Blazes, or Blaze and another program. Where the disk has a rename that refuses, one of
+/// them is refused. Where it hasn't (a memory card's file system, a share: the Mac says "not supported" there for a free name), Blaze
+/// looks and then renames, and in between the other one can take the name. Then one file replaces the other, which is gone.
+/// `BLAZE_RENAME_RACES=N` tries it N times on the disk in `BLAZE_RENAME_TEST_DIR` and counts.
+#[test]
+fn two_at_once_want_the_same_name() {
+    let rounds: usize = match std::env::var("BLAZE_RENAME_RACES") {
+        Ok(n) => n.parse().unwrap(),
+        Err(_) => return,
+    };
+    let f = Folder::new();
+    let (one, two, to) = (
+        f.1.join("one.jpg"),
+        f.1.join("two.jpg"),
+        f.1.join("wanted.jpg"),
+    );
+    let mut lost = 0;
+    for _ in 0..rounds {
+        std::fs::write(&one, "one").unwrap();
+        std::fs::write(&two, "two").unwrap();
+        let start = std::sync::Barrier::new(2);
+        let (first, second) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                start.wait();
+                crate::rename::rename_no_replace(&one, &to)
+            });
+            let b = scope.spawn(|| {
+                start.wait();
+                crate::rename::rename_no_replace(&two, &to)
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        // Both said yes: two files went to one name, and there's one file.
+        if first.is_ok() && second.is_ok() {
+            lost += 1;
+        }
+        for path in [&one, &two, &to] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    eprintln!("RACES {lost} of {rounds} times both were told yes, and one file was gone");
+    assert_eq!(lost, 0, "of {rounds}");
+}
