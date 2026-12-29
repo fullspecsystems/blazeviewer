@@ -171,6 +171,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   `RUSTUP_HOME` to the real ones, too. (Hit 2026-12-26: 2 GB, and it looked like a test that hangs.)
 - **Tests and test runs use disposable profiles.** Point `APPDATA` and `LOCALAPPDATA` at a scratch folder; a test that
   reached the real settings once wiped them.
+- **A Windows build from task #338 on takes the installed release's speech models with it.** At its first start it moves
+  `%LOCALAPPDATA%\BlazeViewer\models` and `\components` to `%LOCALAPPDATA%\BlazeViewer Data`, and the older installed Blaze
+  then can't find them and offers to download them again. On a PC with a release installed, start such a build only with
+  `LOCALAPPDATA` pointed at a scratch folder; copy a model into the scratch `BlazeViewer\models` to see the move too.
 - **`cargo check | tail` succeeds when the check fails,** since the shell reports the last command of a pipe. A second run is
   quiet too, because nothing is compiled again. Look for `error` in the output, or use `set -o pipefail`. (Hit 2026-07-14.)
 - **A test break can stay on `main` unseen:** the winit app doesn't build on a Mac, and `cargo check` without `--tests` leaves tests out.
