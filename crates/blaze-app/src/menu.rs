@@ -54,6 +54,8 @@ pub mod ids {
     pub const COPY_PDF_TEXT: &str = "copy_pdf_text";
     /// Context menu only (task #182): copy the picture even when text is selected.
     pub const COPY_PAGE_IMAGE: &str = "copy_page_image";
+    /// Edit ▸ Select Checked Files (task #361): the checked files Browse lists, selected.
+    pub const SELECT_CHECKED: &str = "select_checked";
     // AI generation metadata (task #137) — ids match the corresponding `Action::*.id()`.
     pub const COPY_GEN_PROMPT: &str = "copy_gen_prompt";
     pub const COPY_GEN_DATA: &str = "copy_gen_data";
@@ -354,6 +356,8 @@ pub enum MenuAction {
     Settings,
     /// Configure Slots…: Settings, opened on its Quick Sort tab.
     QuickSortSettings,
+    /// Edit ▸ Select Checked Files: the checked files that Browse lists become its selection (task #361).
+    SelectChecked,
     Exit,
     Undo,
     Copy,
@@ -442,6 +446,8 @@ impl MenuAction {
             MenuAction::Settings => Action::Settings,
             // `App::dispatch_menu` opens Settings on its Quick Sort tab itself.
             MenuAction::QuickSortSettings => Action::Settings,
+            // The shell does it (`dispatch_menu`); this is only what it's nearest to.
+            MenuAction::SelectChecked => Action::SelectAll,
             MenuAction::Exit => Action::Quit,
             MenuAction::Undo => Action::Undo,
             MenuAction::Copy => Action::Copy,
@@ -530,6 +536,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         DELETE_PERMANENTLY => MenuAction::DeletePermanently,
         SETTINGS => MenuAction::Settings,
         QUICK_SORT_SETTINGS => MenuAction::QuickSortSettings,
+        SELECT_CHECKED => MenuAction::SelectChecked,
         EXIT => MenuAction::Exit,
         UNDO => MenuAction::Undo,
         COPY => MenuAction::Copy,
@@ -974,6 +981,8 @@ pub struct SelectionItems {
     toggle: MenuItem,
     show: CheckMenuItem,
     all: MenuItem,
+    /// Select Checked Files, while Browse has the keys.
+    checked: MenuItem,
     deselect: MenuItem,
     delete: MenuItem,
     /// File ▸ Move Selected To.
@@ -991,6 +1000,7 @@ impl SelectionItems {
             toggle: new(Action::ToggleSelected, "Select"),
             show: check_item(show.id(), &labeled(keymap, "Show Selected", show)),
             all: new(Action::SelectAll, "Select All"),
+            checked: MenuItem::with_id(ids::SELECT_CHECKED, "Select Checked Files", false, None),
             deselect: new(Action::DeselectAll, "Deselect All"),
             delete: new(Action::DeleteSelected, "Delete Selected"),
             sort: Submenu::new("Move Selected To", true),
@@ -1007,6 +1017,13 @@ impl SelectionItems {
         self.deselect.set_enabled(s.selection.count > 0);
         self.delete.set_enabled(s.selection.files);
         enable_sort_selected(&self.sort, s.selection.files);
+    }
+}
+
+impl SelectionItems {
+    /// Select Checked Files is there to be chosen while Browse has the keys (task #361).
+    pub fn browse_has_keys(&self, keys: bool) {
+        self.checked.set_enabled(keys);
     }
 }
 
@@ -1079,6 +1096,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &selection.toggle,
         &selection.show,
         &selection.all,
+        &selection.checked,
         &selection.deselect,
         &sep(),
         &item(ids::COPY, "Copy\tCtrl+C"),
@@ -1430,6 +1448,7 @@ pub fn menu_bar_spec(
     s: &crate::contract::MenuState,
     chapter_steps: [bool; 2],
     has_titles: bool,
+    browse_keys: bool,
 ) -> Vec<MenuGroup> {
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
@@ -1539,6 +1558,12 @@ pub fn menu_bar_spec(
                     MenuAction::Selection(Action::SelectAll),
                     &l("Select All", Action::SelectAll),
                     s.compare_pin_enabled,
+                ),
+                // While Browse has the keys: the checked files it lists become its selection (task #361).
+                item(
+                    MenuAction::SelectChecked,
+                    "Select Checked Files",
+                    browse_keys,
                 ),
                 item(
                     MenuAction::Selection(Action::DeselectAll),

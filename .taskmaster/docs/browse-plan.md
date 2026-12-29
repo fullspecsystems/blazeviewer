@@ -210,6 +210,25 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29 · Ember · Windows and egui: several selected rows, View, and Fabio's list** (on 0fdbdf97; the owner's decisions of today).
+  - **Native**: the list has several selected rows now (no `LVS_SINGLESEL`), told to the control from `browse_selected_rows()` when
+    `View.selection` moves, a run of all of them at once. Ctrl+click `Pick::Toggle`, Shift+click `Through { keep: false }`, Ctrl+Shift
+    `Through { keep: true }`. A box from beside the rows (`browse_begin_box`, then `browse_pick_rows` as the pointer moves), drawn
+    in the accent, faint inside, and a click beside the rows selects nothing. A drag from a selected row takes all selected rows, from
+    another only that one, which is the selection then. The outline at the photo on screen is gone only when its row is the only one
+    selected. The View button says `View.opens`, is enabled by `can_view`, does `browse_view_picked()`, and is as wide as its words
+    (up to 240 points, then an ellipsis). Ctrl+Enter in the filter is View too. Edit ▸ Select Checked Files below Select All
+    (`browse_pick_checked`), enabled while Browse has the keys, in the muda menu and the Linux bar.
+  - **egui** (Fabio's points): the selection from `Row.selected` with Ctrl and Shift clicks; light mode's selection in the accent,
+    grey without the keys, and the row under the pointer fainter than either; the row somebody is at stays put on the screen when the
+    size changes; the foot with the count (as Explorer counts: "3 items selected"), Show current photo, and a slider drawn as the
+    Windows pane's; Explorer-like archive icons; the check as a badge on the icon; the View button in the bar.
+  - **Seen on Gremlin at 175 %**: one, Ctrl and Shift selections and Ctrl+A with "View 2 Files", "View 4 Files", "View 37 Items"; a box
+    selecting two rows and a click beside them selecting none; Ctrl+Enter on a folder viewing it; the egui pane in light with three
+    selected and Ctrl+= keeping the row in sight.
+  - **Owed**: Select Checked Files chosen from the menu (a test can't post a muda item); a box in the grid by hand (the unit tests cover
+    its cells); egui's box selection and drags; the sidebar (Fabio's point 6), for which I'll tell Rowan before beginning.
+
 - **2026-12-29 · Rowan · several selected rows and commands for any file, in the core.** `browse_picks.rs` has the rule: one selected row is the focus, as
   before, and only more than one is a set. What isn't listed isn't selected. `batch.rs` takes files by their paths, with or without a place in the viewer.
   Owed: the drawing on the Mac (Fabio) and on Windows and in egui (Ember), the question before several files are deleted, menus. Windows and Linux: seen

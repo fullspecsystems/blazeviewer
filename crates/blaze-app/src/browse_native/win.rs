@@ -45,7 +45,6 @@ pub const ODS_DISABLED: u32 = 0x0004;
 
 // The list.
 pub const LVS_REPORT: u32 = 0x0001;
-pub const LVS_SINGLESEL: u32 = 0x0004;
 pub const LVS_SHOWSELALWAYS: u32 = 0x0008;
 pub const LVS_SHAREIMAGELISTS: u32 = 0x0040;
 pub const LVS_OWNERDATA: u32 = 0x1000;
@@ -103,6 +102,7 @@ pub const EMF_CENTERED: u32 = 1;
 pub const CDDS_PREPAINT: u32 = 0x0001;
 pub const CDDS_ITEMPREPAINT: u32 = 0x0001_0001;
 pub const CDDS_ITEMPOSTPAINT: u32 = 0x0001_0002;
+pub const CDDS_POSTPAINT: u32 = 0x0002;
 pub const CDRF_DODEFAULT: isize = 0;
 pub const CDRF_NOTIFYPOSTPAINT: isize = 0x10;
 pub const CDRF_NOTIFYITEMDRAW: isize = 0x20;

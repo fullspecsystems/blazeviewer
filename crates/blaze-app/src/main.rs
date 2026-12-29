@@ -600,6 +600,9 @@ struct App {
     /// the undo stack at runtime.
     undo_item: Option<muda::MenuItem>,
     selection_items: Option<menu::SelectionItems>,
+    /// Whether Browse had the keys when Select Checked Files was last enabled or not (task #361).
+    #[cfg(windows)]
+    browse_menu_keys: Option<bool>,
     /// Image ▸ Next + Playback ▸ Play/Pause, whose shortcut hints swap while a live video
     /// owns Space (task #142).
     context_hint_items: Option<menu::ContextHints>,
@@ -1443,6 +1446,8 @@ impl App {
             cancel_scan_item: None,
             undo_item: None,
             selection_items: None,
+            #[cfg(windows)]
+            browse_menu_keys: None,
             context_hint_items: None,
             key_hints: None,
             view_checks: None,
@@ -1860,6 +1865,13 @@ impl App {
         }
     }
 
+    /// Whether Browse is on screen with the keys, for what the menus offer while it has them (task #361).
+    fn browse_keys(&self) -> bool {
+        browse_pane::kind().is_some()
+            && self.core.browse_on_screen()
+            && self.core.browse_view().has_keys
+    }
+
     /// Whether the keys are being typed into Browse's egui filter: only while it's on screen, as a field that's gone
     /// keeps nothing, however it went (task #260).
     fn browse_filter_typing(&self) -> bool {
@@ -1921,6 +1933,14 @@ impl App {
             let width = self.browse_width_px();
             if let Some(pane) = self.browse_native.as_mut() {
                 pane.sync(&mut self.core, (size.width, size.height), top, width, scale);
+            }
+            // Edit ▸ Select Checked Files goes by whether Browse has the keys, which isn't in the menu's state.
+            let keys = self.browse_keys();
+            if self.browse_menu_keys != Some(keys) {
+                if let Some(items) = &self.selection_items {
+                    items.browse_has_keys(keys);
+                    self.browse_menu_keys = Some(keys);
+                }
             }
         }
     }
@@ -2229,6 +2249,7 @@ impl App {
                     &self.current_menu_state(),
                     [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                     self.core.disc_menu_id() != 0,
+                    self.browse_keys(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -2640,6 +2661,7 @@ impl App {
                 &self.current_menu_state(),
                 [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
                 self.core.disc_menu_id() != 0,
+                self.browse_keys(),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -4001,6 +4023,11 @@ impl App {
             MenuAction::CopyPageImage => self.core.copy_image(),
             MenuAction::SortSelected(slot) => self.core.sort_selected(slot),
             MenuAction::QuickSortSettings => self.open_quick_sort_settings(),
+            // Browse's (task #361): the checked files it lists become its selection.
+            MenuAction::SelectChecked => {
+                self.core.browse_pick_checked();
+                self.sync_browse();
+            }
             #[cfg(all(unix, not(target_os = "macos")))]
             MenuAction::DiscTitles => {
                 self.movie_picker = None;
