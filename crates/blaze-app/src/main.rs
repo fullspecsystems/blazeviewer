@@ -68,6 +68,8 @@ mod display_awake;
 mod egui_overlay;
 mod egui_shot;
 mod hud_gallery;
+#[cfg(windows)]
+mod keyboard_layout;
 mod live_audio;
 mod md;
 mod menu;
@@ -803,6 +805,9 @@ struct App {
     pressed_keys: blaze_app_core::PressedKeys,
     /// The window is minimized: its last `Resized` was 0×0 (task #348).
     minimized: bool,
+    /// The keyboard layout the core was last told about (task #353); 0 before the first time.
+    #[cfg(windows)]
+    keyboard_layout: isize,
     /// The input method is on for the search field (a window allows it only while someone types there).
     ime_allowed: bool,
     /// What the Transcript tab shows: how many paragraphs, sentences in the last, and the heard sentence.
@@ -1479,6 +1484,8 @@ impl App {
             search: Default::default(),
             pressed_keys: Default::default(),
             minimized: false,
+            #[cfg(windows)]
+            keyboard_layout: 0,
             ime_allowed: false,
             transcript_sig: None,
             notes_sig: None,
@@ -2089,6 +2096,28 @@ impl App {
 
     /// Recreate the overlay's offscreen target for a new surface size and force a
     /// re-render (the panels re-lay-out; the renderer is re-handed the new texture).
+    /// Tell the core what the keyboard prints (task #353), when the layout is new: the names in menus, tooltips,
+    /// Help and the Shortcuts editor follow it. Presses go by what the key prints anyway; this is only the names.
+    #[cfg(windows)]
+    fn tell_keyboard(&mut self) {
+        let layout = keyboard_layout::layout();
+        if layout == self.keyboard_layout {
+            return;
+        }
+        self.keyboard_layout = layout;
+        self.core.set_keyboard(&keyboard_layout::printed_keys());
+        // The menus' hints are the shell's own: spelled anew, and the state re-asserted so the items that label
+        // themselves (Select, Next, Play/Pause) are too. The toolbar's tips and the editor read the keymap live.
+        if let Some((hints, _)) = self.key_hints.as_ref() {
+            hints.refresh(&self.core.keymap);
+        }
+        self.menu_state = None;
+        self.overlay_dirty = true;
+        if let Some(w) = self.window.as_ref() {
+            w.request_redraw();
+        }
+    }
+
     fn resize_overlay(&mut self, w: u32, h: u32) {
         if let Some(dev) = self.core.renderer.as_ref().map(|r| r.device()) {
             if let Some(ov) = self.egui_overlay.as_mut() {
@@ -4934,6 +4963,8 @@ impl ApplicationHandler for App {
                 darkmode::allow_for_window(hwnd);
                 darkmode::keep_menu_bar_line(hwnd);
             }
+            // What the keyboard prints, for the shortcuts' names (task #353), before anything shows one.
+            self.tell_keyboard();
             self.ensure_menu();
             if self.core.windowed {
                 if let (Some(menu), Some(hwnd)) = (self.menu.as_ref(), hwnd_of(&window)) {
@@ -5142,6 +5173,14 @@ impl ApplicationHandler for App {
                 self.drain_effects(event_loop);
                 return;
             }
+        }
+        // A layout changed meanwhile (Win+Space) is noticed before the next key counts, or when the window comes back.
+        #[cfg(windows)]
+        if matches!(
+            event,
+            WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(true)
+        ) {
+            self.tell_keyboard();
         }
         // The key a press or release counts as, decided once (task #343): with Ctrl, the letter
         // the key prints, so Ctrl + the French A is Select All. AltGr typing a character in the

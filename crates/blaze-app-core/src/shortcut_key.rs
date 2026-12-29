@@ -55,6 +55,13 @@ pub fn shortcut_key(position: BlazeKey, printed: Option<char>, _command: bool) -
 
 /// The letter and punctuation keys. The digit row, the number pad, the function keys and the
 /// keys that move or edit keep their place whatever they print.
+/// The 37 letter and punctuation keys a shell tells [`AppCore::set_keyboard`](crate::AppCore::set_keyboard) about.
+pub fn printed_places() -> impl Iterator<Item = BlazeKey> {
+    BlazeKey::ALL
+        .into_iter()
+        .filter(|&k| may_follow_its_print(k))
+}
+
 pub(crate) fn may_follow_its_print(position: BlazeKey) -> bool {
     use BlazeKey::*;
     matches!(

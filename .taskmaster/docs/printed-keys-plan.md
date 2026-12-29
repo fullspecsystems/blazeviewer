@@ -113,3 +113,22 @@ An empty list, or no call at all, means the names of a US keyboard.
   those keyboards is the Latin letter's own place. And AltGr, which arrives as Ctrl and Alt together.
 - **Still owed everywhere:** the changelog line and the website handoff, with the two points under "What it costs"
   that people on other keyboards will notice.
+
+### Ember · 2026-12-29 · Windows
+
+- **Done:** `src/keyboard_layout.rs` reads the layout in use with `ToUnicodeEx` (flag 4, so an accent asked about doesn't land
+  on the next real key) for each of the 37 places (`shortcut_key::printed_places`, new in the core), from winit's scan code
+  for that place. `prints` is what a press passes: one character, `None` for an accent or more than one character. `shown`
+  is the capital of a letter or the sign; the accent itself for a key that starts one; empty for a letter that isn't Latin,
+  so a Russian or Greek keyboard keeps the Latin names, as on the Mac. `App::tell_keyboard` calls `set_keyboard` at the
+  start and, when `GetKeyboardLayout` differs, before the next key event or when the window gets the focus back, then
+  spells the menu hints anew (`KeyHints::refresh`) and re-asserts the menu state. Toolbar tips and the Shortcuts editor
+  read the keymap live.
+- **Checks:** clippy with `-D warnings`, the core's and `blaze-app`'s tests, and four of `keyboard_layout`'s own: the names
+  (capitals, signs, none for Cyrillic and Greek), a Russian table renaming nothing and keeping places, all 37 told on the
+  layout in use, and on a US layout every key printing its US name, so nothing visible changes there.
+- **Not tried:** a real French or German layout on Windows (that's owner check 37, which needs the layout added for a
+  minute). AltGr: the right Alt key arrives without Ctrl or Alt on a layout that has AltGr (winit leaves them out), and
+  the table is read with no modifier held, so AltGr changes neither the names nor which key a press counts as.
+- **Still owed:** Linux. winit has no layout table on X11 or Wayland; that needs xkb's keymap, so Linux shows the US
+  names (presses already go by print there).

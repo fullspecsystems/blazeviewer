@@ -6,6 +6,16 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Fabio, Ember · Keys by what they print (all platforms)**
+
+- Every shortcut is the key that prints its letter or sign, on every keyboard, with or without Ctrl or Command: on a French keyboard M
+  mutes from the key marked M. Before, a key without Ctrl or Command went by its place on a US keyboard.
+- Menus, tooltips, Help and Settings call each key what's printed on it on Windows and the Mac (Ù, ^, Ü); Linux shows the US names.
+- Two things people on other keyboards will notice: a key that their keyboard doesn't print and whose place prints another shortcut's
+  sign can't be pressed (French: Keyboard Shortcuts, /; German: also Slideshow Slower, ]), so use the menu or give it another key;
+  and a single-key shortcut they recorded before may have moved to the key that prints its letter.
+- Guides: Keyboard shortcuts (a line for other keyboards). No pictures.
+
 **0.11.2 · Rowan · Which program saved a picture (all platforms)**
 
 - Details has a row "Last saved with" for a PNG or JPEG whose file keeps a history of its saves, as Photoshop, Affinity and GIMP write it.
