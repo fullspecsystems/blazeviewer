@@ -75,7 +75,8 @@ the text opens the same list. So nobody has to look anything up, which was the o
   shown in the list, and one choice is for all of them: Duplicate names, Add a number or Skip. *Suggested:* a number to begin with, since two photos from one
   second are nothing special. Nobody is asked file by file, and Cancel is the way to call it all off.
 - The ending stays, unless somebody asks for another spelling of it. Case-only changes work (`respelled`).
-- **What belongs together stays together:** a Live Photo and its film, RAW and JPEG, sidecars. They get the same name, also when it needs a number. And two
+- **What belongs together stays together:** a Live Photo and its film, RAW and JPEG, sidecars. **On by default** (the owner, 2026-12-29). They get the same name, also when it needs a number, count as one
+  for `%counter%`, and share what they have: the film of a Live Photo has no date of its own that Blaze reads. And two
   that don't belong together never come to look as if they did: a photo and another one's film with one name would become a Live Photo.
 - When music goes into new folders, covers and other files of an album can go along if all of its songs go to one place. Folders that end up empty can go
   to the Trash. Both are choices, and both are part of the one Undo.

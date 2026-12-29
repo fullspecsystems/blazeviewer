@@ -6,6 +6,7 @@ fn file(name: &str, has: &[(&'static str, &str)]) -> File {
         folder: "/Music".into(),
         name: name.into(),
         has: has.iter().map(|(k, v)| (*k, v.to_string())).collect(),
+        unread: None,
     }
 }
 
@@ -290,6 +291,78 @@ fn what_belongs_together_keeps_one_name() {
         show(&files, &way, Duplicates::Skip)[1..3],
         ["IMG_2.HEIC | Duplicate", "IMG_2.MOV | Duplicate"]
     );
+}
+
+/// The film doesn't know when the photo was taken, and counts as one with it. A long name is cut for both at the same place.
+#[test]
+fn a_film_goes_by_its_photo() {
+    let files = [
+        file("IMG_1.MOV", &[]),
+        file("IMG_1.HEIC", &[("date", "2026-06-14")]),
+        file("IMG_2.HEIC", &[("date", "2026-06-15")]),
+    ];
+    let names = |text: &str| show(&files, &Way::Pattern(text.into()), Duplicates::Number);
+    assert_eq!(
+        names("%date% %counter%"),
+        ["2026-06-14 1.MOV", "2026-06-14 1.HEIC", "2026-06-15 2.HEIC"]
+    );
+    let long = |name: &str| file(name, &[("title", &"x".repeat(400))]);
+    for pattern in ["%title%", "%title%%title%"] {
+        let files = [long("a.HEIC"), long("a.MOV"), long("b.HEIC"), long("b.MOV")];
+        let rows = new_names(
+            &files,
+            &Way::Pattern(pattern.into()),
+            Duplicates::Number,
+            Rules::MAC,
+            &nobody,
+        )
+        .unwrap();
+        let stems: Vec<&str> = rows.iter().map(|r| split(&r.name).0).collect();
+        assert!(
+            stems[0] == stems[1] && stems[2] == stems[3] && stems[0] != stems[2],
+            "{stems:?}"
+        );
+        assert_eq!(rows.iter().map(|r| r.name.len()).max(), Some(255));
+    }
+}
+
+/// Nothing is missing in a file that nobody could look into, and it gets no name from half of what it has.
+#[test]
+fn a_file_that_nobody_has_read_stays() {
+    let mut files = music()[..1].to_vec();
+    for (why, word) in [
+        (Unread::Reading, "Reading"),
+        (Unread::Cloud, "In the cloud"),
+        (Unread::Failed, "Can't be read"),
+    ] {
+        files[0].unread = Some(why);
+        let one = |way: Way| show(&files, &way, Duplicates::Number)[0].clone();
+        assert_eq!(
+            one(Way::Pattern("[%disc%-]x".into())),
+            format!("01 track 1 (final).mp3 | {word}")
+        );
+        assert_eq!(
+            one(regex("track", "[%artist%]")),
+            format!("01 track 1 (final).mp3 | {word}")
+        );
+        assert_eq!(
+            one(text("%artist%", "x")),
+            format!("01 track 1 (final).mp3 | {word}")
+        );
+        assert_eq!(
+            one(Way::Pattern("x %name%".into())),
+            "x 01 track 1 (final).mp3",
+            "nobody has to look into it"
+        );
+    }
+    let asks = |way: Way| way.fields().join(",");
+    assert_eq!(
+        asks(Way::Pattern(
+            "[%Artist%/]$if(%year%,%title%,%artist%)".into()
+        )),
+        "artist,year,title"
+    );
+    assert_eq!(asks(text("100% of %album% ", "%title%")), "title,album");
 }
 
 /// Names of files that aren't among these are taken. One of these files' own is free if that file gets another.

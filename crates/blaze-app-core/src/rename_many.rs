@@ -57,6 +57,18 @@ pub struct File {
     pub name: String,
     /// What it has, by [`FIELDS`]. One that isn't there is missing.
     pub has: HashMap<&'static str, String>,
+    /// Nobody knows what it has, so nothing can be said to be missing.
+    pub unread: Option<Unread>,
+}
+
+/// Why nobody knows what a file has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// Not yet.
+    Reading,
+    /// It isn't on this computer, and looking into it would download it.
+    Cloud,
+    Failed,
 }
 
 /// The four ways of the dialog.
@@ -100,6 +112,7 @@ pub enum Mark {
     /// It doesn't have this field, so it stays as it is.
     Missing(String),
     NoField(String),
+    Unread(Unread),
     /// Nothing is left for a name.
     Empty,
 }
@@ -116,6 +129,9 @@ impl Mark {
             Mark::Shortened => "Shortened".into(),
             Mark::Missing(field) => format!("No {field}"),
             Mark::NoField(_) => "No such field".into(),
+            Mark::Unread(Unread::Reading) => "Reading".into(),
+            Mark::Unread(Unread::Cloud) => "In the cloud".into(),
+            Mark::Unread(Unread::Failed) => "Can't be read".into(),
             Mark::Empty => "Empty".into(),
         }
     }
@@ -133,6 +149,11 @@ impl Mark {
             Mark::NoField(field) => {
                 format!("There's no field %{field}%, so this file stays as it is.")
             }
+            Mark::Unread(Unread::Reading) => "Blaze is still reading this file.".into(),
+            Mark::Unread(Unread::Cloud) => {
+                "This file hasn't been downloaded, so it stays as it is.".into()
+            }
+            Mark::Unread(Unread::Failed) => "This file can't be read, so it stays as it is.".into(),
             Mark::Empty => "Nothing is left for a name, so this file stays as it is.".into(),
         }
     }
@@ -175,7 +196,7 @@ fn split(name: &str) -> (&str, &str) {
 
 /// One file for a pattern: its own fields, its place among the others, and what was found in its name.
 struct Filling<'a> {
-    file: &'a File,
+    has: &'a HashMap<&'static str, String>,
     stem: &'a str,
     counter: String,
     found: Vec<Option<&'a str>>,
@@ -191,7 +212,7 @@ impl Fields for Filling<'_> {
         match id {
             "name" => Value::Has(self.stem.into()),
             "counter" => Value::Has(Cow::Borrowed(&self.counter)),
-            _ => match self.file.has.get(id) {
+            _ => match self.has.get(id) {
                 Some(text) => Value::Has(text.into()),
                 None if FIELDS.contains(&id) => Value::Missing,
                 None => Value::Unknown,
@@ -201,6 +222,33 @@ impl Fields for Filling<'_> {
 
     fn found(&self, n: usize) -> Option<&str> {
         self.found.get(n).copied().flatten()
+    }
+}
+
+/// Fields that need nobody to look into the file.
+pub const KNOWN: [&str; 5] = ["name", "folder", "counter", "date modified", "ending"];
+
+impl Way {
+    /// The fields it asks for, each once.
+    pub fn fields(&self) -> Vec<String> {
+        let (pattern, find) = match self {
+            Way::Pattern(text) => (text.as_str(), ""),
+            Way::Replace { find, with, .. } => (with.as_str(), find.as_str()),
+            Way::Add { .. } | Way::Number { .. } => return Vec::new(),
+        };
+        let parsed = parse(pattern).ok();
+        let mut all: Vec<String> = parsed
+            .iter()
+            .flat_map(Pattern::fields)
+            .map(String::from)
+            .collect();
+        let looked_for = find.split('%').map(|t| t.trim().to_lowercase());
+        for id in looked_for.filter(|id| FIELDS.contains(&id.as_str())) {
+            if !all.contains(&id) {
+                all.push(id);
+            }
+        }
+        all
     }
 }
 
@@ -324,35 +372,49 @@ pub fn new_names(
         Way::Number { start, .. } => *start,
         _ => 1,
     };
-    let mut rows = Vec::with_capacity(files.len());
-    for (n, file) in files.iter().enumerate() {
-        let (stem, ending) = split(&file.name);
-        let filling = Filling {
-            file,
-            stem,
-            counter: (start + n as u64).to_string(),
-            found: Vec::new(),
-            named: Vec::new(),
-        };
-        rows.push(match &doing {
-            Doing::Same => Row::stays(file, None),
-            Doing::Pattern(pattern) => row(file, pattern.fill(&filling), ending, rules),
-            Doing::Replace { find, regex, with } => {
-                let wrong = |_| "That isn't a regular expression yet.".to_string();
-                match expression(find, *regex, &filling).map_err(wrong)? {
-                    Some(re) if re.is_match(stem) => {
-                        row(file, replace(&re, with, &filling), ending, rules)
-                    }
-                    _ => Row::stays(file, None),
-                }
+    let together = together(files);
+    let looks = way.fields().iter().any(|id| !KNOWN.contains(&id.as_str()));
+    let mut rows = vec![Row::default(); files.len()];
+    for (count, group) in together.iter().enumerate() {
+        let has = in_common(files, group);
+        let unread = group
+            .iter()
+            .find_map(|&n| files[n].unread)
+            .filter(|_| looks);
+        let longest = longest_ending(files, group);
+        for &n in group {
+            let file = &files[n];
+            let (stem, ending) = split(&file.name);
+            if let Some(why) = unread {
+                rows[n] = Row::stays(file, Some(Mark::Unread(why)));
+                continue;
             }
-        });
+            let filling = Filling {
+                has: &has,
+                stem,
+                counter: (start + count as u64).to_string(),
+                found: Vec::new(),
+                named: Vec::new(),
+            };
+            let row = |filled| row(file, filled, ending, longest, rules);
+            rows[n] = match &doing {
+                Doing::Same => Row::stays(file, None),
+                Doing::Pattern(pattern) => row(pattern.fill(&filling)),
+                Doing::Replace { find, regex, with } => {
+                    let wrong = |_| "That isn't a regular expression yet.".to_string();
+                    match expression(find, *regex, &filling).map_err(wrong)? {
+                        Some(re) if re.is_match(stem) => row(replace(&re, with, &filling)),
+                        _ => Row::stays(file, None),
+                    }
+                }
+            };
+        }
     }
     // Whoever stays keeps their name, and then somebody who was to have that needs another one, or stays as well. So it's decided anew until nobody
     // is left out any more. Each time there are fewer files to decide about.
     let mut stays: Vec<bool> = rows.iter().zip(files).map(|(r, f)| !r.changes(f)).collect();
     loop {
-        let left_out = match give(files, &rows, &stays, duplicates, rules, there) {
+        let left_out = match give(files, &together, &rows, &stays, duplicates, rules, there) {
             Ok(names) => {
                 for (n, name, number) in names {
                     if number.is_some() {
@@ -371,6 +433,49 @@ pub fn new_names(
     }
 }
 
+/// What has one name now keeps one: a photo with its film, RAW with JPEG. They count as one, too.
+fn together(files: &[File]) -> Vec<Vec<usize>> {
+    let mut together: Vec<Vec<usize>> = Vec::new();
+    let mut whose: HashMap<String, usize> = HashMap::new();
+    for (n, file) in files.iter().enumerate() {
+        let stem = id(&file.folder, &[], split(&file.name).0);
+        let at = *whose.entry(stem).or_insert(together.len());
+        if at == together.len() {
+            together.push(Vec::new());
+        }
+        together[at].push(n);
+    }
+    together
+}
+
+/// What these files have for each field: what the first one says that has it. The film of a Live Photo doesn't know when that was taken, and
+/// would stay behind without it.
+fn in_common<'a>(files: &'a [File], group: &[usize]) -> Cow<'a, HashMap<&'static str, String>> {
+    let (&first, others) = group.split_first().expect("nobody makes an empty one");
+    let mut has = Cow::Borrowed(&files[first].has);
+    for &n in others {
+        for (id, text) in &files[n].has {
+            if !has.contains_key(id) {
+                has.to_mut().insert(id, text.clone());
+            }
+        }
+    }
+    has
+}
+
+/// Names are cut for the longest one, so that they're still the same afterwards.
+fn longest_ending<'a>(files: &'a [File], group: &[usize]) -> &'a str {
+    let endings = group.iter().map(|&n| split(&files[n].name).1);
+    endings.max_by_key(|e| e.len()).unwrap_or_default()
+}
+
+/// A name with `added` and without its ending, that has room for the `longest` one.
+fn fit_together(stem: &str, added: &str, longest: &str, rules: Rules) -> Option<(String, bool)> {
+    let (mut name, short) = fit(stem, &format!("{added}{longest}"), rules)?;
+    name.truncate(name.len() - longest.len());
+    Some((name, short))
+}
+
 /// What the disk takes for one and the same name: where it is, in small letters.
 fn id(folder: &str, below: &[String], name: &str) -> String {
     let mut all = folder.to_lowercase();
@@ -387,6 +492,7 @@ type Given = (usize, String, Option<Range<usize>>);
 /// A name for everybody who gets one, each only once. `Err`: these can't have theirs, so they stay as they are.
 fn give(
     files: &[File],
+    together: &[Vec<usize>],
     rows: &[Row],
     stays: &[bool],
     duplicates: Duplicates,
@@ -396,32 +502,25 @@ fn give(
     let own = |n: usize| id(&files[n].folder, &[], &files[n].name);
     let (kept, leaving): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&n| stays[n]);
     let mut taken: HashSet<String> = kept.into_iter().map(own).collect();
-    // What has one name now keeps one: a photo with its film, RAW with JPEG. They get the same number.
-    let mut together: Vec<Vec<usize>> = Vec::new();
-    let mut whose: HashMap<String, usize> = HashMap::new();
-    for &n in &leaving {
-        let stem = id(&files[n].folder, &[], split(&files[n].name).0);
-        let at = *whose.entry(stem).or_insert(together.len());
-        if at == together.len() {
-            together.push(Vec::new());
-        }
-        together[at].push(n);
-    }
     // A name that one of these has now will be free.
     let free_soon: HashSet<String> = leaving.into_iter().map(own).collect();
     // For a thousand files that all want one name: the number to go on with.
     let mut next: HashMap<String, usize> = HashMap::new();
     let (mut given, mut left_out) = (Vec::with_capacity(files.len()), Vec::new());
-    for group in together {
+    let going = |group: &Vec<usize>| -> Vec<usize> {
+        group.iter().copied().filter(|&n| !stays[n]).collect()
+    };
+    for group in together.iter().map(going).filter(|g| !g.is_empty()) {
+        let longest = longest_ending(files, &group);
         let named = |n: usize, number: usize| -> Option<Given> {
             let (stem, ending) = split(&rows[n].name);
             if number < 2 {
                 return Some((n, rows[n].name.clone(), None));
             }
             let added = format!(" {number}");
-            let (name, _) = fit(stem, &format!("{added}{ending}"), rules)?;
-            let end = name.len() - ending.len();
-            Some((n, name, Some(end - added.len()..end)))
+            let (stem, _) = fit_together(stem, &added, longest, rules)?;
+            let number = stem.len() - added.len()..stem.len();
+            Some((n, stem + ending, Some(number)))
         };
         let is_free = |(n, name, _): &Given| {
             let id = id(&files[*n].folder, &rows[*n].folders, name);
@@ -481,7 +580,7 @@ fn replace(re: &Regex, with: &Pattern, file: &Filling) -> blaze_pattern::Filled 
         push(&mut all, &file.stem[at..whole.start()]);
         at = whole.end();
         let one = Filling {
-            file: file.file,
+            has: file.has,
             stem: file.stem,
             counter: file.counter.clone(),
             found: found.iter().map(|m| m.map(|m| m.as_str())).collect(),
@@ -503,7 +602,13 @@ fn replace(re: &Regex, with: &Pattern, file: &Filling) -> blaze_pattern::Filled 
 }
 
 /// A row for what a pattern made of a file, before anybody has looked whether the name is taken.
-fn row(file: &File, mut filled: blaze_pattern::Filled, ending: &str, rules: Rules) -> Row {
+fn row(
+    file: &File,
+    mut filled: blaze_pattern::Filled,
+    ending: &str,
+    longest: &str,
+    rules: Rules,
+) -> Row {
     if let Some(field) = filled.unknown.first() {
         return Row::stays(file, Some(Mark::NoField(field.clone())));
     }
@@ -511,14 +616,14 @@ fn row(file: &File, mut filled: blaze_pattern::Filled, ending: &str, rules: Rule
         return Row::stays(file, Some(Mark::Missing(field.clone())));
     }
     let name = filled.parts.pop().and_then(|n| tidy(&n, rules));
-    let Some((name, short)) = name.and_then(|n| fit(&n, ending, rules)) else {
+    let Some((name, short)) = name.and_then(|n| fit_together(&n, "", longest, rules)) else {
         return Row::stays(file, Some(Mark::Empty));
     };
     let folders = filled.parts.iter().filter_map(|f| tidy(f, rules));
     let folders = folders.filter_map(|f| Some(fit(&f, "", rules)?.0));
     Row {
         folders: folders.collect(),
-        name,
+        name: name + ending,
         number: None,
         mark: short.then_some(Mark::Shortened),
     }
