@@ -254,7 +254,7 @@ struct RenameList: View {
             }
             .width(min: 120, ideal: 220)
             TableColumn("New name") { row in RenameNewName(row: rename.row(row.id)).id(version) }
-                .width(min: 200, ideal: 500)
+                .width(min: 200, ideal: 460)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
