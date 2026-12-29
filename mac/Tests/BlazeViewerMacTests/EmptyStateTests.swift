@@ -18,7 +18,7 @@ final class EmptyStateTests: XCTestCase {
         let model = CoreModel()
         XCTAssertEqual(model.shortcut("browse"), "⌘\u{2009}B")
         XCTAssertTrue(model.toolbarTip("Browse", "browse").contains("⌘\u{2009}B"), model.toolbarTip("Browse", "browse"))
-        XCTAssertTrue(BrowseModel.isOn)
+        XCTAssertEqual(BrowseModel.isOn, ProcessInfo.processInfo.environment["BLAZE_BROWSE"] != "0", "there unless it's turned off")
     }
 
     /// For looking at it without a screen: BLAZE_BROWSE_SHOTS=a folder.
