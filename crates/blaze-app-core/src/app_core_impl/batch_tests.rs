@@ -1120,6 +1120,43 @@ fn files_here_and_beside_go_with_one_command() {
     assert!(r.selected().is_empty(), "none of them was checked");
 }
 
+/// Somebody deletes other files in Browse and brings them back: the photo on screen stays (Fabio, 2026-12-29). Only if that one had
+/// been among them, the viewer goes back to it.
+#[test]
+#[cfg(target_os = "macos")]
+fn an_undo_from_browse_leaves_the_photo_on_screen() {
+    let mut r = rig("undo_quietly", &ABCDE);
+    r.core.playlist.jump_to(2);
+    r.shown();
+    let path = |r: &Rig, name: &str| r.dir.0.join("photos").join(name);
+    for files in [&["d.jpg", "e.jpg"][..], &["a.jpg"], &["a.jpg", "e.jpg"]] {
+        r.core
+            .trash_files(files.iter().map(|f| path(&r, f)).collect());
+        r.settle();
+        assert_eq!(r.here().unwrap(), "c.jpg");
+        r.core.undo();
+        r.settle();
+        assert_eq!(
+            (r.here().unwrap(), r.deck()),
+            ("c.jpg".into(), ABCDE.map(String::from).to_vec())
+        );
+    }
+    r.core
+        .trash_files(vec![path(&r, "a.jpg"), path(&r, "c.jpg")]);
+    r.settle();
+    assert_eq!(r.here().unwrap(), "d.jpg");
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.here().unwrap(), "c.jpg", "not the first of them");
+    // From the viewer it's as it was.
+    r.select(&["a.jpg", "e.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.here().unwrap(), "a.jpg");
+}
+
 /// A check goes with its file, and is there again with it. Files that had none don't get one.
 #[test]
 #[cfg(target_os = "macos")]

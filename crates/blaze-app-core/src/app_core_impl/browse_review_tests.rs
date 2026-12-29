@@ -856,6 +856,41 @@ fn a_folder_that_is_only_there_for_a_find_isnt_it() {
     assert_eq!(focused(&core).as_deref(), Some("y.jpg"));
 }
 
+/// The viewer shows what's in an archive, and somebody deletes that in its folder. The row in the tree goes with it, and an undo
+/// brings it back.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_deleted_archive_has_no_row_in_the_tree() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/all.zip", "trip/in/x.jpg", "other/z.jpg"]);
+    let zip = root.join("trip/all.zip");
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    in_an_archive(&mut core, &zip);
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    let there = |core: &AppCore| tree_rows(core).contains(&"[all.zip]".to_string());
+    assert!(there(&core));
+    core.browse_focus(row_of(&core, "all.zip"));
+    core.browse_trash_picked();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    for undone in [false, true] {
+        if undone {
+            core.undo();
+        }
+        while core.batch_running() {
+            core.poll_quick_sort();
+            assert!(std::time::Instant::now() < end);
+        }
+        settle(&mut core);
+        assert_eq!(
+            (zip.is_file(), there(&core)),
+            (undone, undone),
+            "{:?}",
+            tree_rows(&core)
+        );
+    }
+}
+
 /// The same however somebody gets into the archive, also in a folder that the tree doesn't list by itself.
 #[test]
 fn the_open_archive_is_an_archive_in_the_tree() {

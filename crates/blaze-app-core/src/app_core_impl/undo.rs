@@ -37,16 +37,17 @@ impl AppCore {
             return;
         };
         if let UndoAction::Again(action) = action {
-            let (photos, checked, entries) = match *action {
+            let (photos, checked, show, entries) = match *action {
                 UndoAction::Batch {
                     photos,
                     checked,
+                    show,
                     entries,
                     ..
-                } => (photos, checked, entries),
-                one => (false, Default::default(), vec![one]),
+                } => (photos, checked, show, entries),
+                one => (false, Default::default(), Default::default(), vec![one]),
             };
-            return self.undo_batch(photos, checked, entries, true);
+            return self.undo_batch(photos, checked, show, entries, true);
         }
         match action {
             UndoAction::SaveRotation {
@@ -132,7 +133,13 @@ impl AppCore {
             }
             // Another folder is open. This one's drive may be asleep or gone by now, so it's asked on the worker.
             elsewhere @ UndoAction::Deletion { index: None, .. } => {
-                self.undo_batch(false, Default::default(), vec![elsewhere], false);
+                self.undo_batch(
+                    false,
+                    Default::default(),
+                    Default::default(),
+                    vec![elsewhere],
+                    false,
+                );
             }
             // Undo a delete: restore the file from the Recycle Bin and re-insert it into the
             // playlist at its old position, navigating to it so the "Restored …" toast lands on
@@ -200,9 +207,10 @@ impl AppCore {
             UndoAction::Batch {
                 photos,
                 checked,
+                show,
                 entries,
                 ..
-            } => self.undo_batch(photos, checked, entries, false),
+            } => self.undo_batch(photos, checked, show, entries, false),
             UndoAction::Again(_) => unreachable!("it's been taken out"),
             UndoAction::Deselected { place, ids, words } => self.select_again(place, ids, &words),
             UndoAction::LibraryDelete(photos) => {

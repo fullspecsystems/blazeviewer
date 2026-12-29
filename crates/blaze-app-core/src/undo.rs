@@ -169,6 +169,7 @@ pub enum UndoAction {
         photos: bool,
         /// The ones that were checked when the command was given, and are again once they're back.
         checked: std::collections::HashSet<PathBuf>,
+        show: crate::batch::Show,
         entries: Vec<UndoAction>,
     },
     /// Undo a change to a photo library (task #258), by asking it for the opposite.

@@ -101,6 +101,7 @@ impl AppCore {
     /// Let it have the folder that's listed, and say that this is the one.
     fn place_browse_tree(&mut self) {
         let archive = self.archive_on_disk().map(Path::to_path_buf);
+        let archive = archive.filter(|a| self.browse.lost_archive.as_ref() != Some(a));
         // Inside an archive, that's what somebody is at, and the tree is about the folder that it's in.
         let place = match &self.browse.place {
             Place::Folder(folder) => Some((folder.clone(), folder.clone())),

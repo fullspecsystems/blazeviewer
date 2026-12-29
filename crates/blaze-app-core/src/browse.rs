@@ -345,6 +345,8 @@ pub struct Browse {
     /// The row the arrow keys are at. Kept while nothing matches, to come back to.
     pub(crate) focus: Option<Spot>,
     pub(crate) picks: crate::browse_picks::Picks,
+    /// The viewer still shows what's in this archive, and it has been deleted from here. It has no row in the tree any more.
+    pub(crate) lost_archive: Option<PathBuf>,
     /// The question on screen is whether these files go to the Trash.
     pub(crate) to_trash: Option<Vec<PathBuf>>,
     /// An arrow was pressed while the rows were still those from before the last letter. The file it leads to is shown when

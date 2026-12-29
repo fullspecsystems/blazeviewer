@@ -7,7 +7,7 @@
 
 use super::compare::{item_id, path_id};
 use super::*;
-use crate::batch::{count, is_picture, Batch, Placed, Refused, What};
+use crate::batch::{count, is_picture, Batch, Placed, Refused, Show, What};
 use crate::file_stamp::FileStamp;
 use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRASH};
 use std::collections::{HashMap, HashSet};
@@ -36,6 +36,7 @@ impl AppCore {
 
     /// Everything that's selected goes to the Trash.
     pub fn trash_selected(&mut self) {
+        self.selection.for_rows = false;
         self.flush_pending_delete();
         self.trash_these(self.selected_files());
     }
@@ -43,12 +44,14 @@ impl AppCore {
     /// These files go to the Trash (task #360): the ones somebody has picked in Browse, whether the viewer has them or not.
     /// Whoever calls this has asked, if there was anything to ask.
     pub fn trash_files(&mut self, files: Vec<PathBuf>) {
+        self.selection.for_rows = true;
         self.flush_pending_delete();
         self.trash_these(self.placed(files));
     }
 
     /// These files are moved or copied to a folder.
     pub fn sort_files(&mut self, files: Vec<PathBuf>, folder: PathBuf, mode: SortMode) {
+        self.selection.for_rows = true;
         self.flush_pending_delete();
         let to = crate::fs_tree::display_name(&folder);
         let files = self.placed(files);
@@ -136,6 +139,7 @@ impl AppCore {
             ));
             return;
         };
+        self.selection.for_rows = false;
         let (to, mode) = slot;
         self.flush_pending_delete();
         let files = self.selected_files();
@@ -197,7 +201,14 @@ impl AppCore {
         self.open_batch(id, what.clone(), files.len(), photos);
         let checked = files.iter().map(|(_, path)| path);
         let checked = checked.filter(|p| self.is_checked(p)).cloned().collect();
+        let on_screen = self.playlist.current().and_then(|i| self.source.path(i));
+        let on_screen = on_screen.filter(|p| files.iter().any(|f| f.1 == *p));
+        let show = match self.selection.for_rows {
+            true => Show::OnScreen(on_screen.map(Path::to_path_buf)),
+            false => Show::First,
+        };
         if let Some(b) = self.selection.batches.last_mut() {
+            b.show = show;
             b.checked = checked;
             if leaves {
                 b.taken = files.iter().filter_map(|&(i, _)| i).collect();
@@ -278,6 +289,7 @@ impl AppCore {
     pub(super) fn open_batch(&mut self, id: u64, what: What, total: usize, photos: bool) {
         self.selection.batches.push(Batch {
             id,
+            show: Show::First,
             names: what == What::Rename,
             what,
             total,
@@ -496,6 +508,7 @@ impl AppCore {
             title: b.title(),
             photos: b.photos,
             checked: b.checked.clone(),
+            show: b.show.clone(),
             entries: std::mem::take(&mut b.undo),
         });
         undo = undo.or_else(|| b.take_later());
@@ -522,6 +535,14 @@ impl AppCore {
         let (kept, kept_elsewhere): (Vec<Placed>, Vec<Placed>) = kept.into_iter().partition(here);
         // The viewer may have come to their folder since, and read it before they were gone.
         self.take_out_paths(&b.gone);
+        let archive = self.archive_on_disk().map(Path::to_path_buf);
+        if archive.as_ref().is_some_and(|a| b.gone.contains(a)) {
+            self.browse.lost_archive = archive;
+        } else if (back.iter().chain(&others))
+            .any(|f| self.browse.lost_archive.as_ref() == Some(&f.1))
+        {
+            self.browse.lost_archive = None;
+        }
         if !b.elsewhere && matches!(b.what, What::File { shown: false, .. }) {
             b.arrived.clear();
         }
@@ -567,8 +588,12 @@ impl AppCore {
                     .into_iter()
                     .filter_map(|(at, p)| Some((at?, p)))
                     .collect();
-                let first = back.iter().min().map(|(_, p)| p.clone());
-                self.reinsert(back, first.as_deref().filter(|_| undoing));
+                let first = || back.iter().min().map(|(_, p)| p.clone());
+                let show = match b.show.clone() {
+                    Show::First => first(),
+                    Show::OnScreen(photo) => photo.filter(|p| back.iter().any(|b| b.1 == *p)),
+                };
+                self.reinsert(back, show.as_deref().filter(|_| undoing));
             }
             self.selection_arrives();
             self.selection_changed();
@@ -662,6 +687,7 @@ impl AppCore {
         &mut self,
         photos: bool,
         checked: HashSet<PathBuf>,
+        show: Show,
         entries: Vec<UndoAction>,
         again: bool,
     ) {
@@ -717,6 +743,7 @@ impl AppCore {
         self.open_batch(id, What::Undo, work.len(), photos);
         if let Some(b) = self.selection.batches.last_mut() {
             b.names = names;
+            b.show = show;
             b.again = again;
             b.checked = checked;
             b.one = again && one;

@@ -80,6 +80,8 @@ pub struct Selection {
     /// With that question asked before anything left (a drive that deletes for good, known
     /// beforehand): the others, which go to the Trash only if the answer is yes.
     pub(crate) recycle_after: Vec<std::path::PathBuf>,
+    /// The command being given, or asked about, is for rows of Browse and not for the selection.
+    pub(crate) for_rows: bool,
 }
 
 impl Selection {

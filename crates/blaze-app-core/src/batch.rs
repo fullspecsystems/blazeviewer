@@ -42,8 +42,20 @@ pub(crate) struct Refused {
 /// have it.
 pub(crate) type Placed = (Option<usize>, PathBuf);
 
+/// Which photo the viewer goes to when an undo brings files back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Show {
+    /// The first of them: they had been selected in the viewer.
+    #[default]
+    First,
+    /// The one that was on screen, if it was among them. For a command from Browse: whoever deletes other files there and brings
+    /// them back still has the photo that they had.
+    OnScreen(Option<PathBuf>),
+}
+
 pub(crate) struct Batch {
     pub id: u64,
+    pub show: Show,
     /// A file gets another name by it.
     pub names: bool,
     pub what: What,
@@ -210,6 +222,7 @@ impl Batch {
                 title: format!("{what} {n}"),
                 photos: self.photos,
                 checked: std::mem::take(&mut self.checked),
+                show: self.show.clone(),
                 entries,
             },
         };
@@ -302,6 +315,7 @@ mod tests {
     fn batch(what: What, total: usize, failed: &[&str]) -> Batch {
         Batch {
             id: 1,
+            show: Show::First,
             names: false,
             what,
             total,

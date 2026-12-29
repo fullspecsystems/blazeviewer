@@ -370,7 +370,7 @@ final class BrowseModel {
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }
     func viewFolder(_ at: BrowseAt) { self.do { _ = core.browse_view_folder(at.version, Int64(at.row)) } }
 
-    /// Look again, after somebody has been in the settings.
+    /// Look again: Blaze comes to the front, and somebody may have changed the folder, or what Blaze may look into.
     func readAgain() { self.do { core.browse_refresh() } }
 
     func clickTree(_ row: BrowseTreeRow) {

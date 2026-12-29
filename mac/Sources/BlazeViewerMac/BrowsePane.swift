@@ -68,6 +68,10 @@ struct BrowsePane: View {
                 minWidth: Self.leastList, maxWidth: max(Self.leastList, room - (hasTree ? tree : 0)), sign: 1)
         }
         .arrowCursorOnHover()
+        // Somebody comes back from the Finder, where they've put something into this folder, or from the settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            browse.readAgain()
+        }
     }
 
     // MARK: - The bar
@@ -170,9 +174,6 @@ struct BrowsePane: View {
                     if let url = URL(string: page) { NSWorkspace.shared.open(url) }
                 }
                 .help("Allow it under Privacy & Security, Files & Folders")
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                browse.readAgain()
             }
         } else if !state.trouble.isEmpty {
             words(state.trouble)
