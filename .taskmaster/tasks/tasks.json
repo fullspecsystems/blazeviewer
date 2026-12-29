@@ -1891,9 +1891,27 @@
             "status": "done"
           },
           {
+            "id": 5,
+            "title": "Browse has its own folder",
+            "description": "The owner, 2026-12-28: browsing never changes what's in the viewer. A listing of its own, with folders among the rows, read off the app's thread. Into a folder, out of it, and opening a file from there.",
+            "status": "in-progress"
+          },
+          {
             "id": 2,
-            "title": "Thumbnails for the rows",
+            "title": "Thumbnails, sizes and dates for the rows",
             "description": "ThumbDemand knows one list in rising order. Browse needs its rows in any order, beside the strip, within the one budget.",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Keys by context",
+            "description": "Browse, a text field and the viewer each say what a key means there. Arrows move the active file or folder, as in Finder.",
+            "status": "pending"
+          },
+          {
+            "id": 7,
+            "title": "The picture in part of the window",
+            "description": "A divider that can be dragged without a new decode for every step. On the Mac first.",
             "status": "pending"
           },
           {
@@ -2359,7 +2377,7 @@
         "id": 351,
         "title": "Let Details and Transcript stay open together without slowing down viewing",
         "description": "Proposed for 0.12.0. Separate the tools on screen from keyboard focus, the item they describe and the work they can request. Start with one playing recording and two live tools. Preserve the current single-panel experience and the fast path with all panels closed.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [],
         "details": "See .taskmaster/docs/panel-architecture-plan.md and .taskmaster/docs/viewer-workflows.md. The first Mac layout trial showed why people want several tools at once. Viewer currently ties the selected tab to one snapshot, one Mac row and action buffer, Copy, Find and whether speech work covers the whole recording. A placement change by itself must never request analysis. Retain explicit commands, authorized automatic behaviour, existing Help and Export rules, and the source and privacy guarantees. Coordinate with #339 on model reuse and #260 on Folders and Thumbnails. No dependency on Search or the final window layout.",

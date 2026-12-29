@@ -111,6 +111,27 @@ library. The owner hasn't chosen yet.
 - What a command took away is out of the selection, and only its undo selects it again. A new file with the same
   name isn't selected.
 
+## What the owner decided for 0.12 (2026-12-28)
+
+1. **Browsing never changes what's in the viewer.** Going from folder to folder must not reload it, also when nothing is playing:
+   "it'd be insane to reload the viewer multiple times while we work towards digging deeply into a tree and know we aren't at our
+   destination yet." Only opening a file does. So Browse has a folder of its own.
+2. **Arrow keys do the most useful thing in their context.** In Browse they move the active file or folder, "somewhat like what
+   Finder does".
+3. **The first round is groundwork.** No significant visual changes yet. It's for "an actually competent, powerful file browser
+   and search UI", and later for panels that can be moved, rearranged and shown all at once.
+
+The groundwork, in this order. The first four are Browse's, the last two are #351's and can go on at the same time.
+
+| | Today | Needed |
+|---|---|---|
+| Browse's own folder | One deck. Opening another folder replaces it and stops what plays | Its own listing, folders included, read off the app's thread |
+| Thumbnails and facts for many rows | One strip, in the deck's order. No sizes or dates | Rows in any order, beside the strip, within one budget. Size and date for the rows in view |
+| Who gets the keys | One monitor, nearly everything goes to the photo | Browse, a text field and the viewer each say what a key means there |
+| The picture in part of the window | It has the whole window. The renderer knows an inset at the top only | A divider that can be dragged without a new decode for every step |
+| Several tools at once | One open tab decides what's shown, computed and copied | Each tool knows whether it's visible, what it's about and what it may compute |
+| Updates for what changed | The inspector's snapshot is built on every tick, to be compared | A version for each tool |
+
 ## Browse: the open folder, filtered (first slice, 2026-12-28)
 
 The owner's order after the first Mac trial: filter the open folder by name, as a grid or a list, with the viewer as the
