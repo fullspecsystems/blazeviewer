@@ -214,7 +214,10 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
   real one, so read shares, not milliseconds), release builds, a flat folder of 400 photos, the smallest rows in a tall window: 40 in sight.
   - **The ruler:** a helper in the app scrolls the list by a page 60 times and times each turn's scroll (rows out and in), layout and
     display. Three runs agree within half a millisecond. Before: 32.5 to 33.0 ms a turn. With the row views used again (89762b83):
-    10.2 to 10.9 ms. With the triangle and the eye painted only in sight (7c736403): 10.4 to 10.8 against 11.1 to 11.7 in the same hour.
+    10.2 to 10.9 ms. The triangle and the eye painted only in sight (7c736403) is less work for each row, and **its gain isn't measured
+    safely**: the 11.1 to 11.7 ms "before" and 10.4 to 10.8 "after" in its commit message were taken half an hour apart with other
+    work on the machine in between, and the same "before" had measured 10.2 to 10.9 earlier. A sample puts that painting at about 4%
+    of a turn. Time both copies alternately in one sitting before quoting a number.
   - **What a turn is made of now** (`sample` while the helper turns pages): layers drawn again 40%, of which text 13% and views that
     set their layer's contents 12%; rows put in and filled 30%, of which our filling 13%; layout 19%; constraints 5%. The pictures and
     the core's rows don't show.
