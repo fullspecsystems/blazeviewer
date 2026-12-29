@@ -352,6 +352,7 @@ impl AppCoreHandle {
             core.persist_prefs = false;
             core.settings = blaze_app_core::settings::Settings::default();
             core.browse = Default::default(); // nor how whoever runs this left Browse
+            blaze_app_core::delete::leave_the_trash_alone(); // nor their Trash
         }
         // This host presents the Help panel + the empty-state Open panel natively
         // (task #54, mac-first): the core suppresses their HUD rasterization and signals
