@@ -1237,6 +1237,62 @@ final class BrowseTests: XCTestCase {
         model.refresh()
     }
 
+    /// A picture that arrives in the list changes nothing in the sidebar, so the sidebar makes nothing for it: not its rows,
+    /// and not its table again, also while the folder that's listed has no row in the tree yet.
+    func testTheSidebarMakesNothingForAPicture() throws {
+        let far = root.appending(path: "Far/Deeper/Deepest")
+        try FileManager.default.createDirectory(at: far, withIntermediateDirectories: true)
+        open("Iceland")
+        let side = BrowseSidebar.Coordinator(browse)
+        let scroll = side.make()
+        scroll.frame = NSRect(x: 0, y: 0, width: 200, height: 400)
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        side.show(browse.state)
+        XCTAssertGreaterThan(table.numberOfRows, 3)
+        let here = table.selectedRowIndexes
+        XCTAssertFalse(here.isEmpty, "Iceland is marked")
+
+        // Pictures come: the state is another one, with the same tree, pins, places and folder.
+        var state = browse.state
+        /// The view of the first row, once the table has laid itself out: another one after the table was made again.
+        func top() -> NSView? {
+            scroll.layoutSubtreeIfNeeded()
+            return table.rowView(atRow: 0, makeIfNecessary: true)
+        }
+        var (made, first) = (BrowseSideRow.made, top())
+        for _ in 0..<5 {
+            state.tiles += 1
+            side.show(state)
+        }
+        XCTAssertEqual(BrowseSideRow.made, made, "rows made for a picture")
+        XCTAssertTrue(top() === first, "the table made again for a picture")
+
+        // A folder far away is listed. Its row in the tree comes later, because the folders above it are read first, and
+        // until the core has gone on there's none. Meanwhile pictures come.
+        browse.goTo(far.path)
+        XCTAssertFalse((0..<browse.treeCount).contains { browse.treeRow($0).here }, "the tree has its row already")
+        side.show(browse.state)
+        state = browse.state
+        (made, first) = (BrowseSideRow.made, top())
+        for _ in 0..<5 {
+            state.tiles += 1
+            side.show(state)
+        }
+        XCTAssertEqual(BrowseSideRow.made, made, "rows made while the folder's row is awaited")
+        XCTAssertTrue(top() === first, "the table made again while it's awaited")
+
+        // The tree has it: the rows are others, the folder is marked, and it's in sight.
+        wait("the tree has it") { (0..<browse.treeCount).contains { browse.treeRow($0).here } }
+        side.show(browse.state)
+        XCTAssertGreaterThan(BrowseSideRow.made, made)
+        let marked = table.selectedRowIndexes.filter { if case .folder = side.rows[$0] { true } else { false } }
+        XCTAssertEqual(marked.map { row -> String in
+            if case .folder(let i) = side.rows[row] { browse.treeRow(i).name } else { "" }
+        }, ["Deepest"])
+        scroll.layoutSubtreeIfNeeded()
+        XCTAssertTrue(NSLocationInRange(marked.first ?? -1, table.rows(in: table.visibleRect)), "it's scrolled to")
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")

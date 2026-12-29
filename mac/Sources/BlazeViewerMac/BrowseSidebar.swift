@@ -16,7 +16,11 @@ enum BrowseSideRow: Equatable {
     /// Its number in the tree.
     case folder(Int)
 
+    /// How often the rows were made. A test counts on it: a picture that arrives in the list makes none.
+    @MainActor static var made = 0
+
     @MainActor static func all(_ model: BrowseModel) -> [BrowseSideRow] {
+        made += 1
         var rows: [BrowseSideRow] = []
         let tree = (0..<model.treeCount).map(BrowseSideRow.folder)
         guard let places = model.places else { return tree }
@@ -187,8 +191,18 @@ struct BrowseSidebar: NSViewRepresentable {
         private let model: BrowseModel
         private let table = BrowseNSTable()
         private(set) var rows: [BrowseSideRow] = []
-        private var version: UInt64?
+        /// What the rows are made from. It's compared before anything is made: a picture that arrives in the list changes
+        /// none of it, and pictures arrive by the hundred.
+        private struct From: Equatable {
+            var tree: UInt64
+            var above: String
+            var pins: [String]
+            var places: [[BrowsePlace]]
+        }
+        private var from: From?
         private var folder: String?
+        /// The folder that's listed has no row in the tree yet. When it has one, it's scrolled to.
+        private var awaited = false
 
         init(_ model: BrowseModel) { self.model = model }
 
@@ -224,18 +238,23 @@ struct BrowseSidebar: NSViewRepresentable {
         }
 
         func show(_ now: BrowseState) {
-            let new = BrowseSideRow.all(model)
-            guard version != now.tree || rows != new || folder != now.folder else { return }
-            (version, rows) = (now.tree, new)
+            let new = From(
+                tree: now.tree, above: now.above, pins: model.pins,
+                places: [model.places?.favorites ?? [], model.places?.drives ?? []])
+            let (other, moved) = (new != from, folder != now.folder)
+            guard other || moved else { return }
+            if other { (from, rows) = (new, BrowseSideRow.all(model)) }
+            if moved { (folder, awaited) = (now.folder, true) }
             table.reloadData()
             let here = IndexSet(rows.indices.filter { isHere(rows[$0], now.folder) })
             table.selectRowIndexes(here, byExtendingSelection: false)
-            // The tree's row can come later than the folder itself, because those above it are read first.
+            // The tree's row can come later than the folder itself, because those above it are read first. The tree says
+            // when it has it, with another version.
             let inTree = here.last { if case .folder = rows[$0] { true } else { false } }
-            if let inTree, folder != now.folder {
+            if awaited, let inTree {
                 // Nobody who has clicked a favorite wants the list to run away from under the pointer.
                 if here.count == 1 { table.scrollRowToVisible(inTree) }
-                folder = now.folder
+                awaited = false
             }
         }
 

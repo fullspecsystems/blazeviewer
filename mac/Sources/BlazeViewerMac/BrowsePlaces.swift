@@ -136,10 +136,13 @@ final class BrowsePlaces {
         }
     }
 
+    /// Where those are for this user. Asked once: every pin is compared with all of them.
+    nonisolated private static let knownPaths: [(path: String, symbol: String)] = known.compactMap { which, symbol in
+        FileManager.default.urls(for: which, in: .userDomainMask).first.map { ($0.path, symbol) }
+    }
+
     nonisolated static func symbol(_ url: URL) -> String {
-        for (which, symbol) in known where FileManager.default.urls(for: which, in: .userDomainMask).first?.path == url.path {
-            return symbol
-        }
+        if let known = knownPaths.first(where: { $0.path == url.path }) { return known.symbol }
         if url.path == NSHomeDirectory() { return "house" }
         return url.path.contains("/Library/Mobile Documents") ? "icloud" : "folder"
     }
