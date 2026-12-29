@@ -2234,6 +2234,32 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.selectedRowIndexes, [36])
     }
 
+    /// A row's triangle and eye are given their pictures only while they're in sight, since giving one again has it
+    /// measured and drawn again, for every row of a page. So an eye that comes into sight under a held key, on a row
+    /// that was filled without it, gets its picture then.
+    func testAnEyeThatComesUnderAHeldKeyHasItsPicture() throws {
+        open("Iceland")
+        let cell = BrowseNameCell()
+        let file = browse.row(2)
+        XCTAssertFalse(file.isFolder || file.here)
+        cell.show(file, nil, size: 24)
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let eye = try XCTUnwrap(all(cell).first { $0.identifier == BrowseMark.eyeID } as? NSImageView)
+        let triangle = try XCTUnwrap(all(cell).compactMap { $0 as? NSButton }.first)
+        XCTAssertTrue(eye.isHidden && triangle.isHidden)
+        XCTAssertNil(eye.image, "nobody sees it")
+        cell.mark(here: true)
+        XCTAssertFalse(eye.isHidden)
+        XCTAssertNotNil(eye.image, "the eye that came has its picture")
+        // And the same cell for a folder: its triangle is there, with its picture.
+        let folder = browse.row(0)
+        XCTAssertTrue(folder.isFolder)
+        cell.show(folder, nil, size: 24)
+        XCTAssertFalse(triangle.isHidden)
+        XCTAssertNotNil(triangle.image)
+        XCTAssertTrue(eye.isHidden)
+    }
+
     /// What's kept in sight goes by who has the keys (the owner, 2026-12-29: "the item we're viewing doesn't scroll into
     /// view; in my opinion, it should"). While the photo has them it's the photo's row, whatever is selected, and what's
     /// selected stays selected. While Browse has them it's the selected row, and the photo may go where it likes: a
