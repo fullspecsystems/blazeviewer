@@ -1035,6 +1035,77 @@ fn a_rename_that_went_through_and_said_it_didnt() {
     }
 }
 
+/// The disk has gone in the middle of a rename, so nobody can see what came of it: here its folder has another name meanwhile.
+struct Gone {
+    n: usize,
+    at: usize,
+    does_it: bool,
+    files: PathBuf,
+}
+
+impl Disk for Gone {
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        let n = self.n;
+        self.n += 1;
+        if n < self.at {
+            return Real.rename(from, to);
+        }
+        if n == self.at {
+            if self.does_it {
+                Real.rename(from, to)?;
+            }
+            std::fs::rename(&self.files, self.files.with_extension("away")).unwrap();
+        }
+        Err(io::Error::from_raw_os_error(6))
+    }
+}
+
+/// When it's back, Undo puts everything where it was, and so does the next Blaze with the list, which is kept for that.
+#[test]
+fn a_disk_that_goes_away_in_the_middle_of_a_rename() {
+    for (at, does_it, undo) in (0..6).flat_map(|at| {
+        [(true, true), (true, false), (false, true), (false, false)].map(|(d, u)| (at, d, u))
+    }) {
+        let f = Folder::new();
+        let units = f.units(&[
+            (s("f0"), s("f9"), ONE),
+            (s("f1"), s("f2"), PAIR),
+            (s("f2"), s("f1"), ONE),
+        ]);
+        f.make(&units);
+        let before = f.all();
+        let lists = f.0.join("lists");
+        let mut list = List::begin(&lists, &units, None).unwrap();
+        let mut disk = Gone {
+            n: 0,
+            at,
+            does_it,
+            files: f.1.clone(),
+        };
+        let stop = AtomicBool::new(false);
+        let mut talk = Talk {
+            stop: &stop,
+            progress: &mut |_| {},
+            ask: &mut never,
+        };
+        let out = run_on(&mut disk, &units, &mut talk, Some(&mut list));
+        drop(list);
+        std::fs::rename(f.1.with_extension("away"), &f.1).unwrap();
+        let state = format!("{at}, {does_it}, {undo}: {}", names(&f));
+        assert!(out.stopped, "{state}");
+        assert_eq!(out.renamed.last().unwrap().counts, 0, "{state}");
+        if undo {
+            go(&mut Real, &back(&out.renamed), |q| panic!("{state}: {q:?}"));
+        } else {
+            let left = Left::find(&lists).remove(0);
+            go(&mut Real, &back(&left.renamed), |q| {
+                panic!("{state}: {q:?}")
+            });
+        }
+        assert_eq!(f.all(), before, "{state}");
+    }
+}
+
 /// On a disk that tells capitals apart, `IMG.jpg` and `img.jpg` are two files, and the plan's names (`leaves`, `takes`) are the same
 /// for both, since they're made as most disks compare them. Whatever the order makes of that, no file is replaced or lost, and each
 /// one is at its old or its new name. Needs such a disk in `BLAZE_RENAME_TEST_DIR`; elsewhere the two names are one file.
@@ -1151,75 +1222,23 @@ fn two_at_once_want_the_same_name() {
     assert_eq!(lost, 0, "of {rounds}");
 }
 
-/// The disk has gone in the middle of a rename, so nobody can see what came of it: here its folder has another name meanwhile.
-struct Gone {
-    n: usize,
-    at: usize,
-    does_it: bool,
-    files: PathBuf,
-}
-
-impl Disk for Gone {
-    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        let n = self.n;
-        self.n += 1;
-        if n < self.at {
-            return Real.rename(from, to);
-        }
-        if n == self.at {
-            if self.does_it {
-                Real.rename(from, to)?;
-            }
-            std::fs::rename(&self.files, self.files.with_extension("away")).unwrap();
-        }
-        Err(io::Error::from_raw_os_error(6))
-    }
-}
-
-/// When it's back, Undo puts everything where it was, and so does the next Blaze with the list, which is kept for that.
+/// The folder is gone before anybody's turn: one question, and not one for every file.
 #[test]
-fn a_disk_that_goes_away_in_the_middle_of_a_rename() {
-    for (at, does_it, undo) in (0..6).flat_map(|at| {
-        [(true, true), (true, false), (false, true), (false, false)].map(|(d, u)| (at, d, u))
-    }) {
-        let f = Folder::new();
-        let units = f.units(&[
-            (s("f0"), s("f9"), ONE),
-            (s("f1"), s("f2"), PAIR),
-            (s("f2"), s("f1"), ONE),
-        ]);
-        f.make(&units);
-        let before = f.all();
-        let lists = f.0.join("lists");
-        let mut list = List::begin(&lists, &units, None).unwrap();
-        let mut disk = Gone {
-            n: 0,
-            at,
-            does_it,
-            files: f.1.clone(),
-        };
-        let stop = AtomicBool::new(false);
-        let mut talk = Talk {
-            stop: &stop,
-            progress: &mut |_| {},
-            ask: &mut never,
-        };
-        let out = run_on(&mut disk, &units, &mut talk, Some(&mut list));
-        drop(list);
-        std::fs::rename(f.1.with_extension("away"), &f.1).unwrap();
-        let state = format!("{at}, {does_it}, {undo}: {}", names(&f));
-        assert!(out.stopped, "{state}");
-        assert_eq!(out.renamed.last().unwrap().counts, 0, "{state}");
-        if undo {
-            go(&mut Real, &back(&out.renamed), |q| panic!("{state}: {q:?}"));
-        } else {
-            let left = Left::find(&lists).remove(0);
-            go(&mut Real, &back(&left.renamed), |q| {
-                panic!("{state}: {q:?}")
-            });
-        }
-        assert_eq!(f.all(), before, "{state}");
-    }
+fn a_folder_that_is_gone_is_asked_about_once() {
+    let f = Folder::new();
+    let units = f.units(&["a", "b", "c"].map(|n| (s(n), format!("{n}{n}"), ONE)));
+    f.make(&units);
+    let away = f.1.with_extension("away");
+    std::fs::rename(&f.1, &away).unwrap();
+    let mut asked = Vec::new();
+    let out = go(&mut Real, &units, |q| {
+        asked.push(q.why);
+        Answer::Skip
+    });
+    assert!(!f.1.exists(), "nobody makes a folder where a drive was");
+    std::fs::rename(&away, &f.1).unwrap();
+    assert_eq!(asked, [FOLDER_GONE]);
+    assert_eq!((out.count(), out.skipped.len()), (0, 3));
 }
 
 /// Links. A link that's renamed is renamed itself, and what it points to stays. A link at the new name is in the way like any file,
@@ -1231,7 +1250,8 @@ fn links() {
     use std::os::unix::fs::symlink;
     let f = Folder::new();
     let at = f.1.clone();
-    let outside = f.0.join("outside");
+    // On the same disk as the files: to another disk nothing is renamed, link or not.
+    let outside = f.1.with_extension("outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("real.jpg"), "real").unwrap();
     symlink(outside.join("real.jpg"), at.join("link.jpg")).unwrap();
@@ -1294,4 +1314,5 @@ fn links() {
         .file_type()
         .is_symlink());
     assert!(!outside.join("b.jpg").exists());
+    std::fs::remove_dir_all(&outside).unwrap();
 }

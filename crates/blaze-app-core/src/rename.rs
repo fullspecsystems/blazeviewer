@@ -11,14 +11,35 @@ use std::path::Path;
 /// are on different disks, as with a plain rename.
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     match exclusive(from, to) {
-        // A network or memory-card file system without it: look, then rename.
+        // A network or memory-card file system without it: look, then rename. Two that do so at once can both find the name free, and on a
+        // memory card nearly always do (Fabio, 2026-12-29), so Blaze does it one at a time. What's left is another program, or a computer
+        // elsewhere, that takes the same name in the same instant. Reserving it with an empty file would close that, too, but the empty file
+        // would stay beside the photo when the card is pulled out, which happens far more often.
         Err(e) if unsupported(&e) => {
+            let _turn = turn();
             if std::fs::symlink_metadata(to).is_ok() {
                 return Err(io::ErrorKind::AlreadyExists.into());
             }
             std::fs::rename(from, to)
         }
         result => result,
+    }
+}
+
+/// Wait until no other thread and no other Blaze of this person looks and renames. It's the home folder that's locked, so nothing is left anywhere.
+/// `None`: somebody has it for longer than a rename takes, or it can't be locked. Then it goes without.
+fn turn() -> Option<std::fs::File> {
+    use std::time::{Duration, Instant};
+    let home = std::fs::File::open(std::env::home_dir()?).ok()?;
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        match home.try_lock() {
+            Ok(()) => return Some(home),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            Err(_) => return None,
+        }
     }
 }
 

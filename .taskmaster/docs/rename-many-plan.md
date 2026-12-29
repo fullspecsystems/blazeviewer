@@ -158,7 +158,19 @@ metadata that could be privacy compromising"):
   **By hand in the macOS 27 test Mac, the same evening:** photos and songs with the first preset, a field added from the list, a capsule's menu, Undo (names back,
   new folders gone), a locked file (`chflags uchg`) with its question, `kill -9` while that question was open, the question at the next start (twice, since
   nobody had answered the first time), and Put Old Names Back. All of it did what it should.
-  **Owed:** Fabio tries to break it on other disks (`fabio/rename-break`); many folders at once are followed one by one in the viewer.
+  **Fabio's first round** (seven kinds of disks, 1,130 real kills): no file lost by a crash, and four finds, all fixed the same evening:
+  1. After a crash in the middle of a circle, a file whose number, size or time had changed counted as not renamed, because its old name was taken again. Now
+     every single rename is noted, and all names on the disk are compared with every point the renaming could have reached (`how_far`). On a share the Mac
+     reads the time of a new file differently a moment later, so that isn't rare there. Two whole circles look alike before and after, and only then does the
+     file's number decide.
+  2. A second Blaze could delete a list that was just being made.
+  3. A memory card that's pulled out can say no to a rename that it did. Blaze looks now, and when neither name can be seen it stops, keeps the list, and Undo
+     takes either state. It also no longer makes the folder of a drive that's gone.
+  4. Memory cards and shares have no rename that refuses a taken name, so two at once could both find it free, and one file was gone. All Blazes of a person
+     take turns there now (a lock on the home folder). **Still open, and known:** another program or another computer that takes the same name in the same
+     instant. An empty file to reserve the name would close it, but it stays behind when a card is pulled out, which happens far more often.
+  **Windows** compiles and passes (Ember, x64). Her dialog is on `ember/rename-many`: Fields is a row of pieces there, since egui's text field has no capsules.
+  **Owed:** Fabio's second round; many folders at once are followed one by one in the viewer.
 
 - 2026-12-29, night · Rowan · `rename-many`: `rename_fields.rs` reads songs' tags, photos and films (`blaze_tags::shot`: the date by the clock of the
   place, else the index in UTC) on four workers. A film has no width and height yet. The owner asked for "a hell of a test suite": every script and

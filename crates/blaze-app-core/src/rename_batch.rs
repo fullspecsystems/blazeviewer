@@ -105,6 +105,8 @@ pub struct Talk<'a> {
 }
 
 const STILL_THERE: &str = "Another file still has that name.";
+/// As when a drive is pulled out. Then it's the same with all the others.
+const FOLDER_GONE: &str = "Its folder isn't there any more.";
 
 /// Why something couldn't be done, in words for the person.
 fn words(e: &io::Error) -> String {
@@ -277,8 +279,8 @@ pub(crate) fn run_on(
             };
             match (talk.ask)(question) {
                 Answer::Again => {}
-                Answer::Skip => break Some((who, why)),
-                Answer::SkipAlike => {
+                Answer::Skip if why != FOLDER_GONE => break Some((who, why)),
+                Answer::Skip | Answer::SkipAlike => {
                     skip_alike.insert(why.clone());
                     break Some((who, why));
                 }
@@ -342,7 +344,8 @@ fn one_go(
             if odd && !is_there(&one.from) && is_there(&one.to) {
                 continue;
             }
-            let result = match make_folder(folder, made) {
+            // Before a folder is made: where a drive was, there mustn't be one of ours.
+            let result = match look_for(&one.from).and_then(|()| make_folder(folder, made)) {
                 Ok(()) => rename_and_look(disk, &one),
                 Err(e) => Err((e, false)),
             };
@@ -379,9 +382,21 @@ fn rename_and_look(disk: &mut dyn Disk, one: &Move) -> Result<(), (io::Error, bo
         return Ok(());
     }
     // Somebody has deleted it at this very moment, and its folder is there.
-    let folder = one.from.parent().unwrap_or(Path::new(""));
-    let gone = e.kind() == io::ErrorKind::NotFound && std::fs::metadata(folder).is_ok();
+    let gone = e.kind() == io::ErrorKind::NotFound && is_folder_there(&one.from);
     Err((e, !gone))
+}
+
+fn is_folder_there(file: &Path) -> bool {
+    std::fs::metadata(file.parent().unwrap_or(Path::new(""))).is_ok()
+}
+
+/// Whether it's there at all, and if it isn't, whether anything of it is.
+fn look_for(file: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(file) {
+        Ok(_) => Ok(()),
+        Err(e) if is_folder_there(file) => Err(e),
+        Err(_) => Err(io::Error::other(FOLDER_GONE)),
+    }
 }
 
 fn make_folder(folder: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
