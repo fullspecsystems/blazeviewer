@@ -663,7 +663,7 @@ impl AppCore {
         if let ([(_, file)], [], true) = (&others[..], &back[..], undoing) {
             one = Some(format!("Restored {}", crate::undo::back_in(file)));
         }
-        if let ([(_, new)], false) = (&b.renamed[..], undoing) {
+        if let [(_, new)] = &b.renamed[..] {
             let name = crate::engine::file_name_of(&new.to_string_lossy());
             one = Some(format!("Renamed to {name}"));
         }
