@@ -14,6 +14,11 @@ type Made = Arc<Mutex<Vec<String>>>;
 /// The viewer has `trip` open, Browse shows it, and every file is a picture as large as it's asked for. One that's called
 /// "broken" isn't.
 fn browsing(root: &Path) -> (AppCore, Made) {
+    browsing_where(root, true)
+}
+
+/// `facts_come_along`: the system says sizes and dates together with the names, as macOS and Windows do.
+fn browsing_where(root: &Path, facts_come_along: bool) -> (AppCore, Made) {
     let mut core = test_core();
     core.persist_prefs = false;
     let made = Made::default();
@@ -41,6 +46,13 @@ fn browsing(root: &Path) -> (AppCore, Made) {
     let files = crate::browse_folder::read(&trip, core.settings.shown(), &AtomicBool::new(false));
     let files = files.ok().unwrap().files;
     core.rebuild_playlist(files, trip.clone(), Some(trip), false, 0);
+    core.browse.read = Some(Arc::new(move |folder, shown, off| {
+        let mut listing = crate::browse_folder::read(folder, shown, off)?;
+        if !facts_come_along {
+            listing.facts = None;
+        }
+        Ok(listing)
+    }));
     shown(&mut core);
     core.show_browse(true);
     settle(&mut core);
@@ -120,7 +132,7 @@ fn has_tile(core: &AppCore) -> Vec<bool> {
 #[test]
 fn only_whats_near_the_view_is_asked_for() {
     let (_dir, root) = many(1000);
-    let (mut core, made) = browsing(&root);
+    let (mut core, made) = browsing_where(&root, false);
     assert!(made.lock().unwrap().is_empty(), "nothing is in view yet");
     look(&mut core, 500..=509, 256);
     let mut log = made.lock().unwrap().clone();
@@ -217,8 +229,13 @@ fn larger_tiles_are_made_when_theyre_drawn_larger() {
 /// tried again then.
 #[test]
 fn a_changed_file_gets_another_tile() {
+    a_changed_file(true);
+    a_changed_file(false);
+}
+
+fn a_changed_file(facts_come_along: bool) {
     let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/broken.jpg"]);
-    let (mut core, made) = browsing(&root);
+    let (mut core, made) = browsing_where(&root, facts_come_along);
     look(&mut core, 0..=2, 128);
     assert_eq!(has_tile(&core), [true, true, false]);
     let count = |name: &str| made.lock().unwrap().iter().filter(|n| *n == name).count();

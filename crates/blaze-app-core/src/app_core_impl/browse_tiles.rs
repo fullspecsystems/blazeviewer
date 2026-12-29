@@ -70,9 +70,13 @@ impl AppCore {
     /// The size and date of a row's file, or the date of a folder, once the drive has said so.
     pub fn browse_facts(&self, row: usize) -> Option<Facts> {
         let rows = self.browse_rows()?;
-        let id = rows.listing()?.id(*rows.entries.get(row)?);
-        let tiles = &self.browse.tiles;
-        tiles.facts.get(&tiles.known(&id)?).map(|(_, facts)| *facts)
+        let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
+        let asked = || {
+            let tiles = &self.browse.tiles;
+            let (_, facts) = tiles.facts.get(&tiles.known(&listing.id(entry))?)?;
+            Some(*facts)
+        };
+        listing.facts_of(entry).or_else(asked)
     }
 
     /// Where the strip has this file, if it's easy to say: in the viewer's own deck, or at the same place in its folder.
@@ -192,8 +196,9 @@ impl AppCore {
             }
             new = true;
         }
-        self.order_browse_tiles(&rows, view, &demand);
+        // The facts first: a file that was changed gets another tile.
         self.ask_browse_facts(&rows, &demand);
+        self.order_browse_tiles(&rows, view, &demand);
         let now = plan(&self.browse.tiles, self.browse.version);
         self.browse.tiles.planned = Some(now);
         new
@@ -280,20 +285,17 @@ impl AppCore {
         let (from, to) = demand.overscan;
         let mut about = Vec::new();
         for &entry in &rows.entries[from..=to] {
-            let path = match listing.item(entry) {
-                Some(item) => listing.files.path(item),
-                None => listing.folder(entry).map(|f| f.path.as_path()),
-            };
-            let Some(path) = path else {
+            let Some(path) = listing.path(entry) else {
                 continue; // in an archive or a library
             };
             let number = tiles.number(listing.id(entry));
-            if tiles
-                .facts
-                .get(&number)
-                .is_none_or(|(when, _)| *when != tiles.listing)
-            {
-                about.push((number, path.to_path_buf()));
+            let old = tiles.facts.get(&number);
+            if old.is_some_and(|(when, _)| *when == tiles.listing) {
+                continue;
+            }
+            match listing.facts_of(entry) {
+                Some(facts) => tiles.learn(number, facts),
+                None => about.push((number, path.to_path_buf())),
             }
         }
         let Some((_, first)) = about.first() else {
@@ -332,11 +334,8 @@ impl AppCore {
         tiles.asking = None;
         let nothing = vec![Facts::default(); about.len().saturating_sub(facts.len())];
         for (number, facts) in about.into_iter().zip(facts.into_iter().chain(nothing)) {
-            let before = tiles.facts.insert(number, (listing, facts));
-            // The file has been changed since: another picture, and perhaps one that can be read now.
-            if before.is_some_and(|(_, before)| before != facts) {
-                tiles.cache.mark_stale(number);
-                tiles.failed.remove(&number);
+            if listing == tiles.listing {
+                tiles.learn(number, facts);
             }
         }
         tiles.told += 1;

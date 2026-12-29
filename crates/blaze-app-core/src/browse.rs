@@ -29,7 +29,8 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::browse_folder::{Listing, Reading, Trouble};
 
-/// How the rows are ordered. Only what the names say: a size or a date would ask the disk about each file (#243).
+/// How the rows are ordered. By size and by date need to know about every file, which macOS and Windows say together with
+/// the names. Elsewhere the rows stay as they were until all of them have been asked about.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Sort {
     pub by: SortBy,
@@ -43,6 +44,16 @@ pub enum SortBy {
     Folder,
     /// By the file's own name, whatever folder it's in.
     Name,
+    /// The smallest first, or the largest with `reversed`. Folders go by name: their size isn't known.
+    Size,
+    /// The oldest first, or the newest with `reversed`.
+    Modified,
+}
+
+impl SortBy {
+    pub(crate) fn needs_facts(self) -> bool {
+        matches!(self, SortBy::Size | SortBy::Modified)
+    }
 }
 
 /// How the host draws the rows.
@@ -212,6 +223,10 @@ pub struct Browse {
     pub(crate) listing: Option<Listing>,
     pub(crate) reading: Option<Reading>,
     pub(crate) trouble: Option<Trouble>,
+    /// Sizes and dates of all files of a listing that came without them, and which that is.
+    pub(crate) known: Option<(Weak<dyn ItemSource>, Arc<[crate::browse_tiles::Facts]>)>,
+    /// Those on their way.
+    pub(crate) asking: Option<crate::browse_tiles::Asking>,
     /// The folder may have changed since it was read.
     pub(crate) stale: bool,
     /// The viewer is still reading the folder that Browse went to together with it. What it finds isn't news.
@@ -258,7 +273,7 @@ pub(crate) struct Checked {
 
 impl Browse {
     pub fn pending(&self) -> bool {
-        self.arranging() || self.reading.is_some()
+        self.arranging() || self.reading.is_some() || self.asking.is_some()
     }
 
     /// Whether the rows are being made.
@@ -270,6 +285,15 @@ impl Browse {
     /// nothing may be done to all of them, or to one that nobody has pointed at.
     pub(crate) fn rows_match(&self) -> bool {
         self.rows.as_ref().is_some_and(|r| r.filter == self.filter)
+    }
+
+    /// The sizes and dates that were asked for, if they're about these files.
+    pub(crate) fn known_about(
+        &self,
+        files: &Arc<dyn ItemSource>,
+    ) -> Option<Arc<[crate::browse_tiles::Facts]>> {
+        let (of, facts) = self.known.as_ref()?;
+        same_deck(of.as_ptr(), files).then(|| facts.clone())
     }
 
     /// Whether nobody has asked about these files yet.
@@ -294,6 +318,7 @@ impl Browse {
         self.filter = stop.filter;
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
+        (self.known, self.asking) = (None, None);
         self.stale = matches!(self.place, Place::Folder(_));
         self.version += 1;
         // Nobody wants the rows of the last place any more.
@@ -407,7 +432,7 @@ impl Browse {
     /// Closed: the thread ends, and the deck may go. What was on screen stays for coming back.
     pub(crate) fn rest(&mut self) {
         self.desk = None;
-        self.reading = None;
+        (self.reading, self.asking) = (None, None);
         if let Some(rows) = &mut self.rows {
             rows.held = None;
         }
@@ -616,16 +641,26 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     let matches = |e: &usize| has[e / 64] >> (e % 64) & 1 == 1;
     let mut entries: Vec<usize> = match ask.sort.by {
         SortBy::Folder => (0..count).filter(matches).collect(),
-        SortBy::Name => {
+        _ => {
             names.sort(listing);
             names.by_name.iter().copied().filter(matches).collect()
         }
     };
     // Folders stay on top, whichever way the names go.
     let folders = entries.partition_point(|&e| e < listing.folders.len());
-    if ask.sort.reversed {
-        entries[..folders].reverse();
-        entries[folders..].reverse();
+    let (of_folders, of_files) = entries.split_at_mut(folders);
+    let known = |e: usize| listing.facts_of(e).unwrap_or_default();
+    match ask.sort.by {
+        SortBy::Folder | SortBy::Name if ask.sort.reversed => {
+            of_folders.reverse();
+            of_files.reverse();
+        }
+        SortBy::Folder | SortBy::Name => {}
+        SortBy::Size => by_fact(of_files, ask.sort.reversed, |e| known(e).size),
+        SortBy::Modified => {
+            by_fact(of_folders, ask.sort.reversed, |e| known(e).modified);
+            by_fact(of_files, ask.sort.reversed, |e| known(e).modified);
+        }
     }
     let rows = Rows {
         entries: entries.into(),
@@ -652,6 +687,23 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
         found,
         rows,
     })
+}
+
+/// Put what's in the order of names in the order of something else. The same size or date leaves two in the order of their
+/// names, either way round, and those that nothing is known about come last.
+fn by_fact<T: Ord>(entries: &mut [usize], reversed: bool, fact: impl Fn(usize) -> Option<T>) {
+    use std::cmp::Ordering;
+    let mut known: Vec<_> = entries.iter().map(|&e| (fact(e), e)).collect();
+    known.sort_by(|(a, _), (b, _)| match (a, b) {
+        (Some(a), Some(b)) if reversed => b.cmp(a),
+        (Some(a), Some(b)) => a.cmp(b),
+        (None, None) => Ordering::Equal,
+        (None, _) => Ordering::Greater,
+        (_, None) => Ordering::Less,
+    });
+    for (entry, (_, there)) in entries.iter_mut().zip(known) {
+        *entry = there;
+    }
 }
 
 /// Where somebody is after the rows have changed: at the same file or folder, or at the nearest one that's still there.

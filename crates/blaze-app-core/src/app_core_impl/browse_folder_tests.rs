@@ -559,7 +559,7 @@ fn nothing_random_in_folders_reaches_the_viewer() {
         match random(12) {
             0 | 1 => core.browse_set_filter(["", "lake", "1", "o", "img", "zzz"][random(6)]),
             2 => core.browse_set_sort(Sort {
-                by: [SortBy::Name, SortBy::Folder][random(2)],
+                by: [SortBy::Name, SortBy::Folder, SortBy::Size, SortBy::Modified][random(4)],
                 reversed: random(2) == 0,
             }),
             3 => {
@@ -623,8 +623,20 @@ fn nothing_random_in_folders_reaches_the_viewer() {
                 .filter(|n| n.to_lowercase().contains(&view.filter))
                 .collect();
             names.sort_by(|a, b| blaze_source::order::name_cmp(a, b));
-            if view.sort.reversed {
-                names.reverse();
+            let about = |name: &String| std::fs::metadata(folder.join(name)).unwrap();
+            let reversed = view.sort.reversed;
+            match view.sort.by {
+                SortBy::Name | SortBy::Folder if reversed => names.reverse(),
+                // Every file is as large as the others, and the size of a folder isn't known.
+                SortBy::Name | SortBy::Folder | SortBy::Size => {}
+                SortBy::Modified => names.sort_by(|a, b| {
+                    let (a, b) = (about(a).modified().unwrap(), about(b).modified().unwrap());
+                    if reversed {
+                        b.cmp(&a)
+                    } else {
+                        a.cmp(&b)
+                    }
+                }),
             }
             names
         };
@@ -660,4 +672,105 @@ fn nothing_random_in_folders_reaches_the_viewer() {
             "{step}"
         );
     }
+}
+
+/// By size and by date, whether the system says those together with the names or has to be asked about every file. Without
+/// that, a share would be asked in the app's own time.
+#[test]
+fn files_can_be_sorted_by_size_and_date() {
+    let (_dir, root) = tree(&["trip/in/x.jpg", "trip/out/x.jpg", "trip/no/x.jpg"]);
+    let about = [("a", 30, 5), ("b", 10, 9), ("c", 20, 1), ("d", 10, 9)];
+    let day = |d: u64| std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + d * 86_400);
+    let dated = |path: PathBuf, d| {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(day(d)).unwrap();
+    };
+    for (name, size, date) in about {
+        let path = root.join(format!("trip/{name}.jpg"));
+        std::fs::write(&path, vec![0; size]).unwrap();
+        dated(path, date);
+    }
+    for comes_along in [true, false] {
+        let mut core = viewing(&root, "trip", 0);
+        if !comes_along {
+            core.browse.read = Some(Arc::new(|folder, shown, off| {
+                let mut listing = crate::browse_folder::read(folder, shown, off)?;
+                listing.facts = None;
+                Ok(listing)
+            }));
+            core.browse_refresh();
+            settle(&mut core);
+        }
+        let mut sorted = |by, reversed| {
+            core.browse_set_sort(Sort { by, reversed });
+            settle(&mut core);
+            let files = rows(&core).split_off(3);
+            files.iter().map(|n| &n[..1]).collect::<String>()
+        };
+        assert_eq!(sorted(SortBy::Size, false), "bdca");
+        assert_eq!(
+            sorted(SortBy::Size, true),
+            "acbd",
+            "the same size leaves them by name"
+        );
+        assert_eq!(sorted(SortBy::Modified, false), "cabd");
+        assert_eq!(sorted(SortBy::Modified, true), "bdac");
+        assert_eq!(sorted(SortBy::Name, true), "dcba");
+        // The next folder is in the same order, and folders stay on top.
+        core.browse_set_sort(Sort {
+            by: SortBy::Size,
+            reversed: true,
+        });
+        settle(&mut core);
+        assert_eq!(
+            rows(&core)[..3],
+            ["in", "no", "out"],
+            "their size isn't known"
+        );
+        filter(&mut core, "o");
+        assert_eq!(rows(&core), ["no", "out"]);
+        core.browse_to(root.join("trip/in"));
+        settle(&mut core);
+        assert_eq!(
+            (rows(&core), core.browse_view().sort.by),
+            (vec!["x.jpg".to_string()], SortBy::Size)
+        );
+    }
+}
+
+/// Until every file has been asked about, the rows stay as they were. Whoever goes somewhere else meanwhile isn't held up.
+#[test]
+fn an_order_that_takes_long_leaves_the_rows_alone() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse.read = Some(Arc::new(|folder, shown, off| {
+        let mut listing = crate::browse_folder::read(folder, shown, off)?;
+        listing.facts = None;
+        Ok(listing)
+    }));
+    core.browse_refresh();
+    settle(&mut core);
+    let before = rows(&core);
+    let (go, gate) = std::sync::mpsc::channel::<()>();
+    // Both threads that a drive may have are busy.
+    let gate = Arc::new(std::sync::Mutex::new(gate));
+    for _ in 0..crate::readers::Readers::IN_ONE_PLACE {
+        let gate = gate.clone();
+        let place = crate::readers::Place::of(&root);
+        core.tree_readers.run(place, Default::default(), move || {
+            let _ = gate.lock().unwrap().recv();
+        });
+    }
+    core.browse_set_sort(Sort {
+        by: SortBy::Modified,
+        reversed: false,
+    });
+    for _ in 0..5 {
+        core.tick();
+    }
+    assert!(core.browse_view().pending);
+    assert_eq!(rows(&core), before);
+    drop(go);
+    settle(&mut core);
+    assert_eq!(rows(&core).len(), before.len());
 }

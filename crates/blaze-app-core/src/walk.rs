@@ -27,10 +27,14 @@ pub struct Entry {
 }
 
 impl Entry {
-    fn new(path: PathBuf, depth: usize, file_type: std::fs::FileType) -> Self {
-        let kind = if file_type.is_file() {
+    pub(crate) fn new(path: PathBuf, depth: usize, file_type: std::fs::FileType) -> Self {
+        Entry::of(path, depth, file_type.is_file(), file_type.is_dir())
+    }
+
+    pub(crate) fn of(path: PathBuf, depth: usize, is_file: bool, is_folder: bool) -> Self {
+        let kind = if is_file {
             Kind::File
-        } else if !file_type.is_dir() {
+        } else if !is_folder {
             Kind::Other
         } else if blaze_source::is_photo_library(&path) {
             Kind::Library
@@ -103,19 +107,16 @@ impl Walk {
     fn read(&self, folder: &Path, depth: usize) -> Vec<Entry> {
         #[cfg(test)]
         OPENED.with(|o| o.borrow_mut().push(folder.to_owned()));
-        let mut entries: Vec<Entry> = entries(folder, depth).map_or(Vec::new(), Iterator::collect);
+        let Ok(dir) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let mut entries: Vec<Entry> = dir
+            .flatten()
+            .filter_map(|e| Some(Entry::new(e.path(), depth, e.file_type().ok()?)))
+            .collect();
         entries.sort_by(|a, b| (self.order)(b, a));
         entries
     }
-}
-
-/// What's in a folder, in no order, or why it can't be read.
-pub(crate) fn entries(
-    folder: &Path,
-    depth: usize,
-) -> std::io::Result<impl Iterator<Item = Entry> + use<>> {
-    let entry = move |e: std::fs::DirEntry| Some(Entry::new(e.path(), depth, e.file_type().ok()?));
-    Ok(std::fs::read_dir(folder)?.flatten().filter_map(entry))
 }
 
 #[cfg(test)]

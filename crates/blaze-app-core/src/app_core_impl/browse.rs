@@ -9,7 +9,7 @@
 //! [`browse_open`](AppCore::browse_open) with a file, and [`browse_view_folder`](AppCore::browse_view_folder). As long
 //! as nobody has gone anywhere, Browse is where the viewer is and goes along with it.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
 
 use super::compare::{item_id, path_id};
@@ -19,6 +19,7 @@ use crate::browse::{
     Viewing,
 };
 use crate::browse_folder::{Listing, Reading, Trouble};
+use crate::browse_tiles::{Asking, Facts};
 
 impl AppCore {
     /// Open it, or put it away. The folder, the filter, the order, the focus and where it was scrolled to are still there
@@ -191,16 +192,28 @@ impl AppCore {
 
     /// What there is in the place that Browse is in. `None`: that's still being read.
     fn browse_listing(&self) -> Option<Listing> {
-        match self.browse.place {
-            Place::Deck => Some(Listing::of_deck(&self.source)),
-            Place::Folder(_) => self.browse.listing.clone(),
+        let mut listing = match self.browse.place {
+            Place::Deck => Listing::of_deck(&self.source),
+            Place::Folder(_) => self.browse.listing.clone()?,
+        };
+        if listing.facts.is_none() {
+            listing.facts = self.browse.known_about(&listing.files);
         }
+        Some(listing)
     }
 
     fn ask_browse(&mut self) {
         let Some(listing) = self.browse_listing() else {
             return; // it's asked when it's here
         };
+        if self.browse.visible && self.browse.sort.by.needs_facts() && listing.facts.is_none() {
+            let shown = (self.browse_rows())
+                .is_some_and(|r| r.from(&listing.files) && self.browse.rows_match());
+            self.ask_about_all(&listing);
+            if shown {
+                return; // they stay as they are until it's known
+            }
+        }
         if self.browse.visible {
             let begin = self.browse.focus.is_none();
             let here = begin.then(|| self.on_screen_in(&listing)).flatten();
@@ -209,6 +222,62 @@ impl AppCore {
         } else {
             self.browse.outdated();
         }
+    }
+
+    /// Ask for the sizes and dates of everything in `listing`, for an order that goes by them. Where the system says them
+    /// together with the names, nobody ever gets here.
+    fn ask_about_all(&mut self, listing: &Listing) {
+        if self.browse.asking.is_some() {
+            return;
+        }
+        let (tell, answer) = std::sync::mpsc::channel();
+        let off = Arc::<AtomicBool>::default();
+        self.browse.asking = Some(Asking {
+            about: Vec::new(),
+            listing: self.browse.version,
+            off: off.clone(),
+            answer,
+            asked: self.now,
+        });
+        let first = (0..listing.len()).find_map(|e| listing.path(e));
+        let drive = first.map_or(crate::readers::Place::Here, crate::readers::Place::of);
+        let (listing, stop) = (listing.clone(), off.clone());
+        self.tree_readers.run(drive, off, move || {
+            let about = |entry: usize| match listing.path(entry) {
+                Some(path) => Facts::of(path),
+                // An archive says how large what's in it is.
+                None => Facts {
+                    size: (listing.item(entry)).and_then(|i| listing.files.size_hint(i)),
+                    modified: None,
+                },
+            };
+            let all = (0..listing.len()).take_while(|_| !stop.load(Ordering::Relaxed));
+            let _ = tell.send(all.map(about).collect());
+        });
+    }
+
+    /// Take them in, and put the rows in order. Whether they've come.
+    fn poll_all_facts(&mut self) -> bool {
+        let Some(asking) = &self.browse.asking else {
+            return false;
+        };
+        let facts = match asking.answer.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            facts => facts.unwrap_or_default(),
+        };
+        self.browse.asking = None;
+        let Some(listing) = self.browse_listing() else {
+            return false;
+        };
+        // One for each, or it's an answer about another listing. Then nothing is known, and nobody asks again for these.
+        let whole = facts.len() == listing.len();
+        let facts = match whole {
+            true => facts,
+            false => vec![Facts::default(); listing.len()],
+        };
+        self.browse.known = Some((Arc::downgrade(&listing.files), facts.into()));
+        self.ask_browse();
+        true
     }
 
     /// Where the file on screen is in `listing`.
@@ -353,6 +422,7 @@ impl AppCore {
         self.follow_in_browse();
         self.browse.arriving &= self.scanning;
         let mut new = self.poll_browse_folder();
+        new |= self.poll_all_facts();
         new |= self.browse.poll();
         new |= self.tick_browse_tiles();
         if new {
@@ -363,6 +433,7 @@ impl AppCore {
         let drives = [
             b.reading.as_ref().map(|r| r.asked),
             tiles.asking.as_ref().map(|a| a.asked),
+            b.asking.as_ref().map(|a| a.asked),
         ];
         let soon = b.arranging() || tiles.working();
         let soon = soon || drives.iter().flatten().any(|&asked| now < asked + SOON);

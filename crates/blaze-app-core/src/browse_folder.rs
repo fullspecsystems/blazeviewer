@@ -14,6 +14,7 @@ use std::time::Instant;
 use blaze_source::{FsSource, ItemSource};
 
 use crate::app_core_impl::compare::{has_id, item_id, path_id};
+use crate::browse_tiles::Facts;
 use crate::scan::Shown;
 
 /// A folder in the folder that's listed.
@@ -29,12 +30,17 @@ pub struct Folder {
 pub(crate) struct Listing {
     pub files: Arc<dyn ItemSource>,
     pub folders: Arc<[Folder]>,
+    /// Sizes and dates of all entries, if the system said them together with the names, or somebody has asked.
+    pub facts: Option<Arc<[Facts]>>,
 }
 
 impl Listing {
     pub fn of_deck(deck: &Arc<dyn ItemSource>) -> Self {
-        let (files, folders) = (deck.clone(), Vec::new().into());
-        Listing { files, folders }
+        Listing {
+            files: deck.clone(),
+            folders: Vec::new().into(),
+            facts: None,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -70,6 +76,18 @@ impl Listing {
             Some(item) => has_id(self.files.as_ref(), item, id),
             None => path_id(&self.folders[entry].path) == id,
         }
+    }
+
+    /// The file on disk, or the folder. `None` in an archive or a library.
+    pub fn path(&self, entry: usize) -> Option<&Path> {
+        match self.item(entry) {
+            Some(item) => self.files.path(item),
+            None => Some(&self.folders[entry].path),
+        }
+    }
+
+    pub fn facts_of(&self, entry: usize) -> Option<Facts> {
+        self.facts.as_ref()?.get(entry).copied()
     }
 
     /// Where the file at `path` is, or the folder.
@@ -111,33 +129,30 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     if blaze_source::is_photo_library(folder) {
         return Err(Trouble::Unreadable);
     }
-    let entries = crate::walk::entries(folder, 1).map_err(|e| match e.kind() {
+    let entries = crate::folder_list::list(folder, off).map_err(|e| match e.kind() {
         ErrorKind::NotFound | ErrorKind::NotADirectory => Trouble::Gone,
         ErrorKind::PermissionDenied => Trouble::NotAllowed,
         _ => Trouble::Unreadable,
     })?;
     let (mut folders, mut files, mut songs) = (Vec::new(), Vec::new(), Vec::new());
-    for entry in entries {
-        if off.load(Ordering::Relaxed) {
-            break;
-        }
+    for (entry, facts) in entries {
         if entry.is_folder() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !crate::folder_tree::hidden(&name, entry.path()) {
                 let path = entry.into_path();
-                folders.push(Folder { path, name });
+                folders.push((Folder { path, name }, facts));
             }
         } else if entry.is_item() {
             if crate::scan::admits_library_file(entry.path(), shown) {
-                files.push(entry.into_path());
+                files.push((entry.into_path(), facts));
             } else if crate::scan::admits_library_file(entry.path(), Shown::ALL) {
-                songs.push(entry.into_path());
+                songs.push((entry.into_path(), facts));
             }
         }
     }
     if files.is_empty() && !shown.audio {
         // Songs are hidden, unless there's nothing else. An archive that's hidden stays hidden.
-        songs.retain(|p| {
+        songs.retain(|(p, _)| {
             crate::scan::admits_library_file(
                 p,
                 Shown {
@@ -152,12 +167,22 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     fn name(path: &Path) -> &std::ffi::OsStr {
         path.file_name().unwrap_or_default()
     }
-    folders.sort_unstable_by(|a, b| crate::scan::os_name_cmp(name(&a.path), name(&b.path)));
-    files.sort_unstable_by(|a, b| crate::scan::os_name_cmp(name(a), name(b)));
-    let files = crate::scan::dedup_companions(files, None);
+    let order = |a: &Path, b: &Path| crate::scan::os_name_cmp(name(a), name(b));
+    folders.sort_unstable_by(|a, b| order(&a.0.path, &b.0.path));
+    files.sort_unstable_by(|a, b| order(&a.0, &b.0));
+    let (paths, facts): (Vec<_>, Vec<_>) = files.into_iter().unzip();
+    // The films of Live Photos go. What's left is in the same order, and keeps what's known about it.
+    let all = paths.clone();
+    let paths = crate::scan::dedup_companions(paths, None);
+    let mut left = paths.iter().peekable();
+    let stays = |(path, facts)| left.next_if(|p| **p == path).map(|_| facts);
+    let of_files: Vec<_> = all.into_iter().zip(facts).filter_map(stays).collect();
+    let (folders, of_folders): (Vec<_>, Vec<_>) = folders.into_iter().unzip();
+    let facts: Option<Vec<Facts>> = of_folders.into_iter().chain(of_files).collect();
     Ok(Listing {
-        files: Arc::new(FsSource::new(files)),
+        files: Arc::new(FsSource::new(paths)),
         folders: folders.into(),
+        facts: facts.map(Into::into),
     })
 }
 

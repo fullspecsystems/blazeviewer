@@ -11,6 +11,9 @@ use blaze_app_core::browse::{At, Layout, Sort, SortBy};
 
 use crate::{ffi, AppCoreHandle};
 
+/// The orders by their number on the bridge.
+const ORDERS: [SortBy; 4] = [SortBy::Folder, SortBy::Name, SortBy::Size, SortBy::Modified];
+
 impl AppCoreHandle {
     pub(crate) fn browse_show(&mut self, on: bool) {
         self.core.now = Instant::now();
@@ -25,7 +28,10 @@ impl AppCoreHandle {
             version: view.version,
             tiles: self.core.browse_tiles_version(),
             filter: view.filter,
-            by_name: view.sort.by == SortBy::Name,
+            sort_by: ORDERS
+                .iter()
+                .position(|&by| by == view.sort.by)
+                .unwrap_or(0) as u8,
             reversed: view.sort.reversed,
             grid: view.layout == Layout::Grid,
             rows: view.rows,
@@ -107,12 +113,8 @@ impl AppCoreHandle {
         self.core.browse_set_filter(text);
     }
 
-    pub(crate) fn browse_set_sort(&mut self, by_name: bool, reversed: bool) {
-        let by = if by_name {
-            SortBy::Name
-        } else {
-            SortBy::Folder
-        };
+    pub(crate) fn browse_set_sort(&mut self, by: u8, reversed: bool) {
+        let by = ORDERS.get(usize::from(by)).copied().unwrap_or_default();
         self.core.now = Instant::now();
         self.core.browse_set_sort(Sort { by, reversed });
     }

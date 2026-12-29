@@ -64,9 +64,12 @@ pub struct Facts {
 impl Facts {
     /// It asks the drive, so never on the app's own thread.
     pub(crate) fn of(path: &std::path::Path) -> Self {
-        let Ok(about) = std::fs::metadata(path) else {
-            return Facts::default();
-        };
+        std::fs::metadata(path).map_or(Facts::default(), |m| Facts::from(&m))
+    }
+}
+
+impl From<&std::fs::Metadata> for Facts {
+    fn from(about: &std::fs::Metadata) -> Self {
         // A photo library is a folder, whatever it looks like.
         let size = about.is_file().then_some(about.len());
         let modified = about.modified().ok();
@@ -211,6 +214,16 @@ impl Tiles {
             warm: 0,
             cells: Cells::Near(Near::new(from, items, count)),
         })
+    }
+
+    /// What's true about a file now, as far as the folder was read last.
+    pub fn learn(&mut self, number: usize, facts: Facts) {
+        let before = self.facts.insert(number, (self.listing, facts));
+        // The file has been changed since: another picture, and perhaps one that can be read now.
+        if before.is_some_and(|(_, before)| before != facts) {
+            self.cache.mark_stale(number);
+            self.failed.remove(&number);
+        }
     }
 
     /// How much memory the strip may have beside this. Nothing is set aside before Browse has been open.

@@ -23,7 +23,8 @@ look around in. Search (#352's neighbour, and later Blaze Search) can use the sa
 |---|---|---|
 | Rows | `browse.rs`, `app_core_impl/browse.rs` | Folders first, then files, filtered by name, in an order, made by a thread of its own |
 | A folder of its own | `browse_folder.rs` | Reads a folder for Browse alone, on one of the tree's threads. Into, up, back, forward, refresh |
-| Tiles, sizes and dates | `browse_tiles.rs` | For the rows in view and as many again on either side. Shares the strip's memory |
+| Tiles | `browse_tiles.rs` | For the rows in view and as many again on either side. Shares the strip's memory |
+| Sizes and dates | `folder_list.rs` | Listed together with the names. Sorting by size and by date, folders on top |
 | Keys | `browse_keys.rs` | What a key or a command means while Browse has the keys |
 | The picture's area | `blaze_render::Insets` | A pane at any edge, for Windows and Linux, where the window is one surface |
 
@@ -61,8 +62,13 @@ is in, the rows, the focus, and what's checked. Each file is found by its identi
 
 | Files in the folder | Rows after, first time | Again | App's own thread, longest |
 |---|---|---|---|
-| 5,000 | 17 ms | 7 ms | 0.05 ms |
-| 100,000 | 0.17 to 0.32 s | 0.16 s | 0.07 ms |
+| 5,000 | 35 ms | 13 ms | 0.05 ms |
+| 100,000 | 0.23 s | 0.23 s | 0.07 ms |
+
+That's with the sizes and dates of all files (`folder_list.rs`), which cost 70 ms of it at 100,000. macOS and Windows say them together with
+the names. One after another, a share takes a trip for each: 1,500 files on one, never listed before, took 15.7 s that way, 2.0 s in
+one go, and 2.1 s for the names alone. On exFAT, FAT32, HFS+, APFS and SMB the listing says what each file says about itself. Linux has nothing like
+it, so there the rows in view are asked about, and all of them only for an order that needs it.
 
 | Files listed | Rows after a letter (p50, p99) | Own thread (p99) |
 |---|---|---|
@@ -105,11 +111,9 @@ Not measured: a real window, and the time to the photo on the display.
 1. The Mac bridge and a first interface behind a switch, once the points above are talked through.
 2. Commands for the rows and for what's checked in a folder the viewer isn't in ([`batch`](../../crates/blaze-app-core/src/batch.rs)
    goes by the viewer's deck).
-3. Sorting by date and size. The facts are there for the rows in view. An order needs them for all, which on a network drive takes
-   long, so it has to say that it's still at it.
-4. Archives, albums and discs folder by folder. Now they're listed as a whole.
-5. On Windows and Linux: subtitles and messages are placed by the whole window, and have to go by the picture's area.
-6. On Windows: the drives above `C:\`, and a film's tile through the poster selection (#114).
+3. Archives, albums and discs folder by folder. Now they're listed as a whole.
+4. On Windows and Linux: subtitles and messages are placed by the whole window, and have to go by the picture's area.
+5. On Windows: the drives above `C:\`, and a film's tile through the poster selection (#114).
 
 ## Handoff
 

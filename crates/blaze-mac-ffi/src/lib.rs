@@ -6922,7 +6922,8 @@ mod ffi {
         version: u64,
         tiles: u64,
         filter: String,
-        by_name: bool,
+        // 0 as in the folder, 1 by name, 2 by size, 3 by date.
+        sort_by: u8,
         reversed: bool,
         grid: bool,
         // How many there are, how many of them are folders, and how many without the filter.
@@ -7621,7 +7622,7 @@ mod ffi {
         fn browse_tile_rgba(&self, row: usize) -> Vec<u8>;
         fn browse_in_view(&mut self, version: u64, first: usize, last: usize, pixels: u32);
         fn browse_set_filter(&mut self, text: &str);
-        fn browse_set_sort(&mut self, by_name: bool, reversed: bool);
+        fn browse_set_sort(&mut self, by: u8, reversed: bool);
         fn browse_set_grid(&mut self, grid: bool, columns: usize);
         fn browse_to(&mut self, folder: &str);
         fn browse_all_open(&mut self);
