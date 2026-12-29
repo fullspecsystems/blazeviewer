@@ -15,13 +15,19 @@ final class KeyPrintTests: XCTestCase {
         return KeyPrint.printed(keyCode: UInt16(keyCode), command: command, layout: layout, keyboardType: ansi)
     }
 
-    /// What a key is called for people on a layout (task #353), by its place.
+    /// What a key is called for people on a layout (task #353), if it's called by what's on it.
     private func shown(_ id: String, _ keyCode: Int) throws -> String {
         let layout = try XCTUnwrap(KeyPrint.layout("com.apple.keylayout." + id), "macOS has no \(id) layout")
         return KeyPrint.shown(keyCode: UInt16(keyCode), layout: layout, keyboardType: ansi)
     }
 
-    /// The names follow 37 keys: the letters and the punctuation.
+    /// What a key goes by for a press without ⌘.
+    private func goesBy(_ id: String, _ keyCode: Int) throws -> String {
+        let layout = try XCTUnwrap(KeyPrint.layout("com.apple.keylayout." + id), "macOS has no \(id) layout")
+        return KeyPrint.goesBy(keyCode: UInt16(keyCode), layout: layout, keyboardType: ansi)
+    }
+
+    /// The keys that count as what they print: the letters and the punctuation.
     func testTheNamedKeysAreTheLettersAndThePunctuation() {
         XCTAssertEqual(KeyPrint.named.count, 37)
         XCTAssertTrue(KeyPrint.named.contains(UInt16(kVK_ANSI_Z)))
@@ -31,57 +37,59 @@ final class KeyPrintTests: XCTestCase {
         XCTAssertFalse(KeyPrint.named.contains(UInt16(kVK_Space)))
     }
 
-    /// On a US keyboard every key is called what it was called before.
-    func testOnAUSKeyboardTheNamesAreTheUSNames() throws {
+    /// On a US keyboard every key goes by its own letter or sign, and is called that.
+    func testOnAUSKeyboardEveryKeyGoesByItsOwnName() throws {
         let layout = try XCTUnwrap(KeyPrint.layout("com.apple.keylayout.US"))
         let lines = KeyPrint.table(layout: layout, keyboardType: ansi).split(separator: "\n")
         XCTAssertEqual(lines.count, 37)
         for line in lines {
             let parts = line.split(separator: "\t").map(String.init)
+            XCTAssertEqual(parts.count, 3, String(line))
             let us = [
                 "Equal": "=", "Minus": "-", "Comma": ",", "Period": ".", "Slash": "/", "Backslash": "\\",
                 "Semicolon": ";", "Quote": "'",
             ]
-            XCTAssertEqual(parts[1], us[parts[0]] ?? parts[0], String(line))
+            XCTAssertEqual(parts[2], us[parts[0]] ?? parts[0], String(line))
+            XCTAssertEqual(parts[1], parts[2].lowercased(), String(line))
         }
     }
 
-    /// The French keyboard: the key that's called Z prints W, and the two that are called [ and ] print ^ and $.
-    func testOnAppleFrenchAKeyIsCalledWhatItPrints() throws {
-        XCTAssertEqual(try shown("French", kVK_ANSI_Z), "W")
-        XCTAssertEqual(try shown("French", kVK_ANSI_W), "Z")
-        XCTAssertEqual(try shown("French", kVK_ANSI_A), "Q")
-        XCTAssertEqual(try shown("French", kVK_ANSI_Q), "A")
-        XCTAssertEqual(try shown("French", kVK_ANSI_X), "X")
-        XCTAssertEqual(try shown("French", kVK_ANSI_M), ",")
-        XCTAssertEqual(try shown("French", kVK_ANSI_Semicolon), "M")
+    /// Most of Blaze's keys are initials. On a French keyboard M has to be the key that says M, which is where US
+    /// has the semicolon, and = and - the keys that say so.
+    func testOnAppleFrenchAKeyGoesByWhatItPrints() throws {
+        XCTAssertEqual(try goesBy("French", kVK_ANSI_Semicolon), "m")
+        XCTAssertEqual(try goesBy("French", kVK_ANSI_M), ",")
+        XCTAssertEqual(try goesBy("French", kVK_ANSI_Q), "a")
+        XCTAssertEqual(try goesBy("French", kVK_ANSI_Z), "w")
+        XCTAssertEqual(try goesBy("French", kVK_ANSI_Slash), "=")
+        XCTAssertEqual(try goesBy("French", kVK_ANSI_Equal), "-")
+        XCTAssertEqual(try goesBy("French", kVK_ANSI_LeftBracket), "", "an accent key goes by its place")
+        // And what its keys are called, for those that go by their place.
         XCTAssertEqual(try shown("French", kVK_ANSI_LeftBracket), "^", "the key that starts a circumflex")
         XCTAssertEqual(try shown("French", kVK_ANSI_RightBracket), "$")
-        XCTAssertEqual(try shown("French", kVK_ANSI_Comma), ";")
-        XCTAssertEqual(try shown("French", kVK_ANSI_Equal), "-")
+        XCTAssertEqual(try shown("French", kVK_ANSI_Z), "W")
     }
 
     func testOnGermanTheUmlautsAreCapitals() throws {
-        XCTAssertEqual(try shown("German", kVK_ANSI_Z), "Y")
-        XCTAssertEqual(try shown("German", kVK_ANSI_Y), "Z")
+        XCTAssertEqual(try goesBy("German", kVK_ANSI_Y), "z")
+        XCTAssertEqual(try goesBy("German", kVK_ANSI_RightBracket), "+", "which zooms in")
         XCTAssertEqual(try shown("German", kVK_ANSI_Semicolon), "Ö")
         XCTAssertEqual(try shown("German", kVK_ANSI_Quote), "Ä")
         XCTAssertEqual(try shown("German", kVK_ANSI_LeftBracket), "Ü")
         XCTAssertEqual(try shown("German", kVK_ANSI_Minus), "ß", "which has no capital of one letter")
-        XCTAssertEqual(try shown("German", kVK_ANSI_RightBracket), "+")
     }
 
-    /// Dvorak prints other letters, and that's what the key is called. Also with QWERTY for ⌘: these are the keys
-    /// without ⌘.
-    func testOnDvorakAKeyIsCalledWhatItTypes() throws {
-        XCTAssertEqual(try shown("Dvorak", kVK_ANSI_Z), ";")
-        XCTAssertEqual(try shown("Dvorak", kVK_ANSI_X), "Q")
-        XCTAssertEqual(try shown("DVORAK-QWERTYCMD", kVK_ANSI_X), "Q")
+    /// Dvorak prints other letters, and a key goes by those. Also with QWERTY for ⌘: this is without ⌘.
+    func testOnDvorakAKeyGoesByWhatItTypes() throws {
+        XCTAssertEqual(try goesBy("Dvorak", kVK_ANSI_Z), ";")
+        XCTAssertEqual(try goesBy("Dvorak", kVK_ANSI_X), "q")
+        XCTAssertEqual(try goesBy("DVORAK-QWERTYCMD", kVK_ANSI_X), "q")
     }
 
-    /// A Russian keyboard has both letters on its keys. macOS shows the Latin one in its menus, and so does Blaze.
-    func testOnRussianAKeyIsCalledByItsLatinLetter() throws {
-        XCTAssertEqual(try shown("Russian", kVK_ANSI_Z), "Z")
+    /// A Russian keyboard has both letters on its keys. A key goes by the Latin one, so M still mutes.
+    func testOnRussianAKeyGoesByItsLatinLetter() throws {
+        XCTAssertEqual(try goesBy("Russian", kVK_ANSI_M), "m")
+        XCTAssertEqual(try goesBy("Russian", kVK_ANSI_Z), "z")
         XCTAssertEqual(try shown("Russian", kVK_ANSI_A), "A")
     }
 

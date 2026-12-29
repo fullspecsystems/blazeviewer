@@ -1,39 +1,51 @@
-//! Which key a press counts as for the shortcuts (task #343). There's one rule, and both shells use it.
+//! Which key a press counts as for the shortcuts (tasks #343 and #353). There's one rule, and both shells use it.
 //!
-//! Keys are named by their position ([`BlazeKey`]) so that Z and X sit side by side on every keyboard.
-//! With Command or Ctrl held, though, people go by what is printed on the key: on a French keyboard
-//! Ctrl+A is the key printed A, which is where Q is on a US one. So with Command or Ctrl:
+//! People go by what is printed on a key. Most of Blaze's keys are initials, M to mute and S for the slideshow, and
+//! on a French keyboard Ctrl+A is the key printed A, which is where Q is on a US one. So a key counts as what it
+//! prints, with Command or Ctrl and without:
 //!
 //! 1. The digit row, the number pad and keys that print nothing keep their position. On a French
 //!    keyboard the 6 key prints "-", and Ctrl+6 stays Ctrl+6.
 //! 2. A key that prints an ASCII letter (without Shift) counts as that letter.
 //! 3. A key that prints `,` `.` `/` `;` `=` `-` `[` `]` `'` `\` or `` ` `` counts as that one, and `+`
 //!    counts as `=` (the German + key).
-//! 4. Everything else keeps its position: Russian, Greek and Hebrew letters, dead keys.
+//! 4. Everything else keeps its position: Russian, Greek and Hebrew letters, accented ones, dead keys. That
+//!    keeps the two keys right of P a pair on every keyboard, where a US one prints `[` and `]`.
 //!
-//! Without Command or Ctrl, every key keeps its position, as before.
+//! Until task #353 the rule held only with Command or Ctrl, and every other key went by its position, so that
+//! Z and X would sit side by side on every keyboard. The owner, 2026-12-28, once the names showed what that
+//! meant: single-letter shortcuts go by what the key prints, on every keyboard.
+//!
+//! What it costs: a key that a keyboard doesn't print, and whose place prints another key's sign, can't be
+//! reached there at all. On Apple's French keyboard that's `/`, on a German one `]` and `/`. Their commands are
+//! in the menus, and somebody can give them another key.
+//!
+//! A key that still goes by its position is shown to people by what's on it there ([`names`]): `^` and `$`
+//! for that pair on a French keyboard.
 //!
 //! The shell passes the character the key prints without Shift, or `None` for a dead key or a key
 //! that prints nothing. On Windows and Linux that's winit's `key_without_modifiers`. On the Mac the
 //! host reads the keyboard layout's own table (`KeyPrint.swift`), with Command held when it is:
 //! AppKit's `charactersIgnoringModifiers` keeps Shift, and a layout may print something else with
-//! Command, as "Dvorak - QWERTY ⌘" and the Russian one do. There both Command and Control count.
+//! Command, as "Dvorak - QWERTY ⌘" does. For a letter that isn't Latin the Mac passes the Latin one that
+//! the layout prints with Command, so that M still mutes on a Russian keyboard.
 //! On Windows, AltGr arrives as Ctrl and Alt together. Typing with it is the text field's business,
 //! decided by the shell before a key gets here.
 //!
 //! A key keeps the name it was pressed with until it's let go, whatever happens to Command or Ctrl
-//! in between, or the core would be told to let go of a key it never held. [`PressedKeys`] keeps
-//! that record.
+//! or the keyboard layout in between, or the core would be told to let go of a key it never held.
+//! [`PressedKeys`] keeps that record.
 //!
 //! The Windows virtual-key codes behave the same way, which is what Windows programs go by.
 //! On a US keyboard nothing changes.
 
 use crate::blaze_key::BlazeKey;
 
-/// The key a press counts as: `position` is where the key is, `printed` what it prints without
-/// Shift, and `command` whether Command or Control (Mac) or Ctrl (Windows, Linux) is held.
-pub fn shortcut_key(position: BlazeKey, printed: Option<char>, command: bool) -> BlazeKey {
-    if !command || !may_follow_its_print(position) {
+/// The key a press counts as: `position` is where the key is, and `printed` what it prints without
+/// Shift. `_command`, whether Command or Ctrl is held, was what the rule depended on until task #353.
+/// It decides nothing any more, and stays only until both shells have stopped saying it.
+pub fn shortcut_key(position: BlazeKey, printed: Option<char>, _command: bool) -> BlazeKey {
+    if !may_follow_its_print(position) {
         return position;
     }
     printed
@@ -106,6 +118,43 @@ fn by_print(c: char) -> Option<BlazeKey> {
         '`' => Backquote,
         _ => return None,
     })
+}
+
+/// What one key prints, as a shell reads it off the keyboard in use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Printed {
+    /// Where the key is.
+    pub place: BlazeKey,
+    /// What it prints without Shift, as the shell says it for a press: `None` for a key that starts an accent,
+    /// and for one that prints nothing.
+    pub prints: Option<char>,
+    /// What to call the key for people, if it has to be called by what's on it: its letter as a capital, its
+    /// sign, or the accent it starts. Empty if the shell can't say.
+    pub shown: String,
+}
+
+/// The names people see for the keys of the keyboard in use, for
+/// [`set_printed_keys`](crate::keymap::set_printed_keys), from what every key prints.
+///
+/// A key that's reached by what it prints is called that already: on a French keyboard the key that prints M
+/// is "M". Only a key that still goes by its position (rule 4) needs the name that's on it there, and only if
+/// no other key prints its sign: `^` for the key a US keyboard calls `[`.
+pub fn names(keys: &[Printed]) -> Vec<(BlazeKey, String)> {
+    // Rules 2 and 3. Not for the digit row: its 4 prints an apostrophe on a French keyboard and stays the 4.
+    let print = |key: &Printed| {
+        let follows = may_follow_its_print(key.place);
+        let printed = key.prints.filter(|_| follows);
+        printed.and_then(|c| by_print(c.to_ascii_lowercase()))
+    };
+    let by_its_print = |key: BlazeKey| keys.iter().any(|k| print(k) == Some(key));
+    let by_its_place = |key: &&Printed| {
+        may_follow_its_print(key.place)
+            && shortcut_key(key.place, key.prints, false) == key.place
+            && !by_its_print(key.place)
+            && !key.shown.is_empty()
+    };
+    let named = |key: &Printed| (key.place, key.shown.clone());
+    keys.iter().filter(by_its_place).map(named).collect()
 }
 
 /// The name each held key was pressed with, so its release and its repeats carry the same one.
@@ -424,13 +473,99 @@ mod tests {
         shortcut_key(position, printed(layout, position), true)
     }
 
+    /// What the key at `position` on `layout` counts as with nothing else held.
+    fn plain(layout: Layout, position: BlazeKey) -> BlazeKey {
+        shortcut_key(position, printed(layout, position), false)
+    }
+
+    /// Most of Blaze's keys are initials: M mutes, S starts the slideshow. By their place they lost that on another
+    /// keyboard. On a French one Mute was the key that prints a comma, and Zoom In the one that prints "-" (task
+    /// #353, seen once the names were truthful). The owner, 2026-12-28: single-letter shortcuts go by what the key
+    /// prints, on every keyboard. So there's one rule, with Command or Ctrl and without.
     #[test]
-    fn without_command_or_ctrl_every_key_keeps_its_position() {
-        for layout in [US, FRENCH, GERMAN, DVORAK, RUSSIAN] {
+    fn a_key_counts_as_what_it_prints_with_command_or_without() {
+        for layout in [US, FRENCH, APPLE_FRENCH, GERMAN, DVORAK, RUSSIAN] {
             for &(position, printed) in layout {
-                assert_eq!(shortcut_key(position, printed, false), position);
+                let with = shortcut_key(position, printed, true);
+                assert_eq!(shortcut_key(position, printed, false), with, "{position:?}");
             }
         }
+        // M mutes on the key that says M, and A, Q, Z and W are the keys that say so.
+        assert_eq!(plain(APPLE_FRENCH, Semicolon), KeyM);
+        assert_eq!(plain(APPLE_FRENCH, KeyM), Comma);
+        assert_eq!(plain(APPLE_FRENCH, KeyQ), KeyA);
+        assert_eq!(plain(APPLE_FRENCH, KeyZ), KeyW);
+        // Zoom is on the keys that say = and -.
+        assert_eq!(plain(APPLE_FRENCH, Slash), Equal);
+        assert_eq!(plain(APPLE_FRENCH, Equal), Minus);
+        assert_eq!(plain(GERMAN, BracketRight), Equal, "the + key");
+        assert_eq!(plain(GERMAN, Slash), Minus);
+        // A key that prints nothing the rule counts keeps its place: the two right of P, which are [ and ] on a
+        // US keyboard and a pair on every one.
+        assert_eq!(plain(APPLE_FRENCH, BracketLeft), BracketLeft);
+        assert_eq!(plain(APPLE_FRENCH, BracketRight), BracketRight);
+        assert_eq!(plain(GERMAN, BracketLeft), BracketLeft);
+        // The digit row keeps its place, whatever it prints.
+        assert_eq!(plain(APPLE_FRENCH, Digit6), Digit6);
+    }
+
+    /// What people are shown for each key of a layout: its capital, or `accent` for a key that starts one.
+    fn keys(layout: Layout, accent: &[(BlazeKey, &str)]) -> Vec<Printed> {
+        let shown = |place: BlazeKey, prints: Option<char>| match prints {
+            Some(c) => c.to_uppercase().to_string(),
+            None => accent
+                .iter()
+                .find(|(at, _)| *at == place)
+                .map_or(String::new(), |(_, a)| a.to_string()),
+        };
+        let key = |&(place, prints): &(BlazeKey, Option<char>)| Printed {
+            place,
+            prints,
+            shown: shown(place, prints),
+        };
+        layout.iter().map(key).collect()
+    }
+
+    /// The names people see. A key that's reached by what it prints is called that, which is its US name, so
+    /// there's nothing to say about it. Only a key that still goes by its place needs the name that's on it there.
+    #[test]
+    fn only_a_key_that_goes_by_its_place_needs_another_name() {
+        assert_eq!(names(&keys(US, &[])), []);
+        assert_eq!(names(&keys(DVORAK, &[])), []);
+        let named = |layout, accent: &[(BlazeKey, &str)]| {
+            let mut names = names(&keys(layout, accent));
+            names.sort_by_key(|(key, _)| key.as_str());
+            let name = |(key, name): &(BlazeKey, String)| format!("{} {name}", key.as_str());
+            names.iter().map(name).collect::<Vec<_>>().join(", ")
+        };
+        // French: the pair right of P, the colon's key, and those that print an accent, an accented letter or "<".
+        let french = named(APPLE_FRENCH, &[(BracketLeft, "^"), (Backslash, "`")]);
+        assert_eq!(french, "' Ù, . :, [ ^, \\ `, ] $, ` <");
+        // German: the umlauts and their neighbors. Not "-" and "=": the keys that print - and + are those.
+        let german = named(GERMAN, &[(Backquote, "^"), (Equal, "\u{b4}")]);
+        assert_eq!(german, "' Ä, ; Ö, [ Ü, \\ #, ` ^");
+    }
+
+    /// What it costs: a key that the keyboard doesn't print, and whose place prints another key's sign, has no key
+    /// at all there. Its command is still in the menus, and somebody can give it another key.
+    #[test]
+    fn a_key_whose_place_prints_another_keys_sign_cant_be_reached() {
+        let lost = |layout: Layout| {
+            let reach = |key: BlazeKey| {
+                layout
+                    .iter()
+                    .any(|&(at, c)| shortcut_key(at, c, false) == key)
+            };
+            let all = layout.iter().map(|&(at, _)| at);
+            let mut lost: Vec<_> = all.filter(|&k| !reach(k)).map(BlazeKey::as_str).collect();
+            lost.sort_unstable();
+            lost.join(" ")
+        };
+        assert_eq!(lost(US), "");
+        // Apple's French: "/" is Shift and ":" there, and its place prints "=".
+        assert_eq!(lost(APPLE_FRENCH), "/");
+        // German: the place of "]" prints "+", which zooms in, and the place of "/" prints "-".
+        assert_eq!(lost(GERMAN), "/ ]");
     }
 
     #[test]
@@ -511,10 +646,6 @@ mod tests {
         ] {
             assert_eq!(cmd(same), same);
         }
-        // Without Command nothing moves.
-        for &(position, printed) in APPLE_FRENCH {
-            assert_eq!(shortcut_key(position, printed, false), position);
-        }
     }
 
     #[test]
@@ -590,15 +721,17 @@ mod tests {
         assert_eq!(keys.press(KeyQ, Some('a'), true, false), KeyA);
         assert_eq!(keys.press(KeyQ, Some('a'), false, true), KeyA);
         assert_eq!(keys.release(KeyQ), KeyA);
-        // Pressed without Ctrl, then Ctrl comes down: still the key's own place.
-        assert_eq!(keys.press(KeyQ, Some('a'), false, false), KeyQ);
-        assert_eq!(keys.press(KeyQ, Some('a'), true, true), KeyQ);
-        assert_eq!(keys.release(KeyQ), KeyQ);
+        // Held while somebody changes the keyboard layout: the same physical key prints "q" now, and its
+        // repeats and its release are still the key it was pressed as. Otherwise the core would be told to let
+        // go of a key it never held, and the one it holds would blaze on.
+        assert_eq!(keys.press(KeyQ, Some('a'), false, false), KeyA);
+        assert_eq!(keys.press(KeyQ, Some('q'), false, true), KeyA);
+        assert_eq!(keys.release(KeyQ), KeyA);
         // A release whose press went elsewhere is the key's position.
         assert_eq!(keys.release(KeyW), KeyW);
         // A fresh press decides again, even if a release was missed.
-        keys.press(KeyQ, Some('a'), true, false);
-        assert_eq!(keys.press(KeyQ, Some('a'), false, false), KeyQ);
+        keys.press(KeyQ, Some('a'), false, false);
+        assert_eq!(keys.press(KeyQ, Some('q'), false, false), KeyQ);
         assert_eq!(keys.release(KeyQ), KeyQ);
         keys.press(KeyQ, Some('a'), true, false);
         keys.clear();

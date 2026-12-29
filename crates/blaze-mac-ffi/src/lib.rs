@@ -2949,16 +2949,24 @@ impl AppCoreHandle {
     // data (native_toast suppresses the HUD raster); the host polls these each pump and draws
     // a SwiftUI pill. `toast_seq` re-triggers the entrance even for a repeated message. ──
 
-    /// What the keys print on the keyboard in use, for the names people see (task #353): a line for each key,
-    /// its place as `KeyMap.swift` calls it, a tab, and the name. The host sends this at the start and when the
-    /// keyboard layout changes, and spells its menus' hints and its tips anew afterwards. Nothing: US names.
-    fn set_printed_keys(&mut self, table: &str) {
-        let line = |line: &str| {
-            let (place, name) = line.split_once('\t')?;
-            Some((BlazeKey::from_name(place)?, name.to_string()))
+    /// What the keys of the keyboard in use print (task #353): a line for each letter and punctuation key, with
+    /// its place as `KeyMap.swift` calls it, what it prints without Shift (nothing for an accent key), and what to
+    /// call it for people, with tabs between. The host sends this at the start and when the keyboard layout
+    /// changes, and spells its menus' hints and its tips anew afterwards. Nothing: a US keyboard.
+    fn set_keyboard(&mut self, table: &str) {
+        let key = |line: &str| {
+            let mut parts = line.split('\t');
+            let place = BlazeKey::from_name(parts.next()?)?;
+            let prints = one_char(parts.next()?);
+            let shown = parts.next().unwrap_or_default().to_string();
+            Some(blaze_app_core::shortcut_key::Printed {
+                place,
+                prints,
+                shown,
+            })
         };
-        self.core
-            .set_printed_keys(table.lines().filter_map(line).collect());
+        let keys: Vec<_> = table.lines().filter_map(key).collect();
+        self.core.set_keyboard(&keys);
     }
 
     /// Whether a toast is currently live.
@@ -7670,7 +7678,7 @@ mod ffi {
         fn settings_closed(&mut self);
         fn dialog_progress(&self) -> DialogProgressFfi;
         fn panel_opacity(&self) -> u8;
-        fn set_printed_keys(&mut self, table: &str);
+        fn set_keyboard(&mut self, table: &str);
         fn toast_visible(&self) -> bool;
         fn take_quit_failures(&mut self) -> String;
         fn library_changes_unsaved(&mut self) -> String;
@@ -8210,9 +8218,9 @@ mod tests {
             "and ⌘A is the keymap's"
         );
         assert_eq!(h.key_released("A"), "Q");
-        // Without ⌘ or ⌃ the key keeps its place, so that Z and X stay side by side.
-        assert_eq!(h.key_pressed("A", "q", false, false), "A");
-        assert_eq!(h.key_released("A"), "A");
+        // Without ⌘ or ⌃ it's the same key (task #353): Q is the key that says Q on every keyboard.
+        assert_eq!(h.key_pressed("A", "q", false, false), "Q");
+        assert_eq!(h.key_released("A"), "Q");
         // The digits keep their place whatever they print, and a dead key prints nothing.
         assert_eq!(h.key_pressed("6", "§", true, false), "6");
         assert_eq!(h.key_pressed("[", "", true, false), "[");
@@ -8239,8 +8247,13 @@ mod tests {
         assert_eq!(h.key_released("A"), "Q");
         assert_eq!(h.key_pressed("A", "q", true, false), "Q");
         h.focus_lost();
-        assert_eq!(h.key_pressed("A", "q", false, true), "A");
+        // What comes next is decided anew: the keyboard layout was changed meanwhile, and the key prints "a".
+        assert_eq!(h.key_pressed("A", "a", false, true), "A");
         assert_eq!(h.key_released("A"), "A");
+        // Without that, a held key keeps its name through a change of the layout as well.
+        assert_eq!(h.key_pressed("A", "q", false, false), "Q");
+        assert_eq!(h.key_pressed("A", "a", false, true), "Q");
+        assert_eq!(h.key_released("A"), "Q");
     }
 
     /// The Shortcuts editor asks the same rule without holding anything, so what it records is
@@ -8248,7 +8261,7 @@ mod tests {
     #[test]
     fn the_shortcuts_editor_names_a_key_by_the_same_rule() {
         assert_eq!(shortcut_key_name("A", "q", true), "Q");
-        assert_eq!(shortcut_key_name("A", "q", false), "A");
+        assert_eq!(shortcut_key_name("A", "q", false), "Q", "with ⌘ or without");
         assert_eq!(shortcut_key_name("W", "z", true), "Z");
         assert_eq!(shortcut_key_name("Slash", "=", true), "=");
         assert_eq!(shortcut_key_name("Down", "", true), "Down");

@@ -39,6 +39,16 @@ mod printed {
         NAMES.with(|n| *n.borrow_mut() = names);
     }
 
+    /// No key has another name: the keyboard prints what a US one does, as far as anybody has said.
+    pub(super) fn none() -> bool {
+        #[cfg(not(test))]
+        {
+            NAMES.read().unwrap_or_else(|e| e.into_inner()).is_empty()
+        }
+        #[cfg(test)]
+        NAMES.with(|n| n.borrow().is_empty())
+    }
+
     pub(super) fn of(key: BlazeKey) -> Option<String> {
         let find = |names: &Names| {
             names
@@ -55,11 +65,12 @@ mod printed {
     }
 }
 
-/// Tell what the keys print on the keyboard in use, each by its place: `(KeyZ, "W")` on a French keyboard. From
-/// then on that's the name people see for a key without Ctrl or Command, which goes by its place
-/// ([`shortcut_key`](crate::shortcut_key)). A shell calls this through
-/// [`AppCore::set_printed_keys`](crate::app_core::AppCore::set_printed_keys) when it starts and when the keyboard
-/// layout changes. Until it does, and for a key it leaves out, the US name stays.
+/// Say what a key is called for people where that isn't its US name, each by its place: `(BracketLeft, "^")` on a
+/// French keyboard, which has no key that prints `[` and keeps Slideshow Faster where a US keyboard has it. From
+/// then on that's the name people see for the key, in a chord without Ctrl or Command. Which keys need one follows
+/// from what the keyboard prints ([`names`](crate::shortcut_key::names)), and a shell says that through
+/// [`AppCore::set_keyboard`](crate::app_core::AppCore::set_keyboard) when it starts and when the keyboard layout
+/// changes. Until it does, and for a key that's left out, the US name stays.
 ///
 /// Only the letter and punctuation keys take a name. The digit row, the number pad and the keys that print nothing
 /// keep theirs, as they keep their place for a press. The keymap file always has the US names.
@@ -153,9 +164,10 @@ impl KeyChord {
         format!("{}{}", self.modifier_words(), self.key_name(key))
     }
 
-    /// The key's name for people. `us` is what it's called on a US keyboard. Without Ctrl or Command a key goes
-    /// by its place, so it's named by what it prints there, when the shell has said ([`set_printed_keys`]). With
-    /// them a press goes by what the key prints already, and `us` is that.
+    /// The key's name for people. `us` is what it's called on a US keyboard, and on every other for a key that's
+    /// reached by what it prints. One that the keyboard in use doesn't print goes by its place, and is called by
+    /// what's on it there ([`set_printed_keys`]). Not with Ctrl or Command: a keyboard may print something else
+    /// with them, and the shell says only what the keys print by themselves.
     fn key_name(&self, us: &str) -> String {
         let by_place = !(self.ctrl || self.logo);
         let printed = by_place.then(|| printed::of(self.code)).flatten();
@@ -199,12 +211,12 @@ impl KeyChord {
 
     #[cfg(target_os = "macos")]
     fn mac_symbol_styled(&self, editor: bool) -> String {
-        // What the key types says more than "Shift and a comma". Where that key prints a comma, that is.
-        if self.shift && !(self.ctrl || self.alt || self.logo) {
-            let prints = |us: &str| printed::of(self.code).is_none_or(|p| p == us);
+        // What the key types says more than "Shift and a comma". That's "<" on a keyboard whose signs are a US
+        // one's. A French comma types "?" with Shift, so where any key has a name of its own the keys are named.
+        if self.shift && !(self.ctrl || self.alt || self.logo) && printed::none() {
             match self.code {
-                BlazeKey::Comma if prints(",") => return "<".into(),
-                BlazeKey::Period if prints(".") => return ">".into(),
+                BlazeKey::Comma => return "<".into(),
+                BlazeKey::Period => return ">".into(),
                 _ => {}
             }
         }
@@ -1797,9 +1809,10 @@ mod tests {
             assert_eq!(p("Shift+Z").mac_symbol(), "\u{21e7}\u{2009}W");
             assert_eq!(p("Z").mac_symbol_editor(), "W");
             assert_eq!(p("Cmd+Z").mac_symbol(), "\u{2318}\u{2009}Z");
-            // "<" stood for Shift and the comma key. Where that key prints something else, it's named.
+            // "<" and ">" stand for Shift with the comma and the period on a US keyboard. On another one those
+            // keys type something else with Shift, so there the keys are named.
             assert_eq!(p("Shift+,").mac_symbol(), "\u{21e7}\u{2009};");
-            assert_eq!(p("Shift+.").mac_symbol(), ">");
+            assert_eq!(p("Shift+.").mac_symbol(), "\u{21e7}\u{2009}.");
         }
         // Another keyboard layout, and then none.
         set_printed_keys(vec![(BlazeKey::KeyZ, "Y".into())]);
@@ -1807,6 +1820,8 @@ mod tests {
         assert_eq!(label("["), "[");
         set_printed_keys(Vec::new());
         assert_eq!(label("Z"), "Z");
+        #[cfg(target_os = "macos")]
+        assert_eq!(p("Shift+,").mac_symbol(), "<");
     }
 
     /// Every number pad key shows as a short `Num x` label (the owner's request: "NumpadSubtract"

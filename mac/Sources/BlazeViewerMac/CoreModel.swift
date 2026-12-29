@@ -747,9 +747,10 @@ final class CoreModel {
                 return event
             }
             let f = event.modifierFlags
-            // Which key this counts as (task #343): its place, but with ⌘ or ⌃ held the letter printed on it, so that
-            // ⌘Q on a French keyboard is ⌘Q and not ⌘A. The core keeps the name until the key is let go, whatever
-            // happens to ⌘ meanwhile, and everything below goes by it.
+            // Which key this counts as (tasks #343 and #353): the letter or sign printed on it, so that M mutes and
+            // ⌘Q quits on a French keyboard too, and its place for a key that prints neither. The core keeps the
+            // name until the key is let go, whatever happens to ⌘ or the keyboard layout meanwhile, and everything
+            // below goes by it.
             let name: String
             if event.type == .keyDown {
                 let (printed, command) = KeyPrint.printed(for: event)
@@ -1050,15 +1051,15 @@ final class CoreModel {
     private(set) var printedKeys = ""
     @ObservationIgnored private var keyboardLayoutObserver: NSObjectProtocol?
 
-    /// Tell the core what the keys print (task #353): a key without ⌘ or ⌃ goes by its place, and is called by
-    /// what's on it there. On a French keyboard that's W for the key that US calls Z. Then everything that shows a
-    /// key's name and isn't the core's own is spelled anew: the menus' hints and the toolbar's tips. Nothing here
-    /// keeps a finished name.
+    /// Read the keyboard in use and tell the core what its keys print (task #353). A key counts as what it prints,
+    /// and one that the keyboard doesn't print goes by its place and is called by what's on it there: ^ on a
+    /// French keyboard for the key that US calls [. Then everything that shows a key's name and isn't the core's
+    /// own is spelled anew: the menus' hints and the toolbar's tips. Nothing here keeps a finished name.
     func tellWhatKeysPrint() {
-        let table = KeyPrint.table()
+        let table = KeyPrint.read()
         guard table != printedKeys else { return }
         printedKeys = table
-        core.set_printed_keys(table)
+        core.set_keyboard(table)
         menuBar?.refreshShortcutBadges()
         syncToolbar()
         drainEffects()

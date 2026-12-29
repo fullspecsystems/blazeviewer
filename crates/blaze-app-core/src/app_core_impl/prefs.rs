@@ -28,15 +28,15 @@ impl AppCore {
         }
     }
 
-    /// The shell says what the keys print on the keyboard in use, each letter and punctuation key by its place
-    /// (task #353), when it starts and whenever the keyboard layout changes. From then on that's the name people
-    /// see for a key without Ctrl or Command: [`set_printed_keys`](crate::keymap::set_printed_keys) has the rule.
-    /// An empty list brings the US names back.
+    /// The shell says what the keys of the keyboard in use print (task #353), when it starts and whenever the
+    /// keyboard layout changes: every letter and punctuation key, by its place. A press goes by that
+    /// ([`shortcut_key`](crate::shortcut_key)), and a key that still goes by its place is called by what's on it
+    /// there ([`names`](crate::shortcut_key::names)). Nothing said: the names of a US keyboard.
     ///
     /// Help is spelled anew here. Menus, their hints and the toolbar's tips are the shell's own, and it's the
     /// shell that knows the layout changed, so it spells those anew itself after this call.
-    pub fn set_printed_keys(&mut self, names: Vec<(crate::blaze_key::BlazeKey, String)>) {
-        crate::keymap::set_printed_keys(names);
+    pub fn set_keyboard(&mut self, keys: &[crate::shortcut_key::Printed]) {
+        crate::keymap::set_printed_keys(crate::shortcut_key::names(keys));
         if self.overlay_shown && self.slot_content() == Some(SlotContent::Help) {
             self.show_overlay();
         }
@@ -269,23 +269,38 @@ mod tests {
     use crate::app_core_impl::test_support::test_core;
     use crate::contract::CoreEvent;
 
-    /// A French keyboard: the key that's called Z prints W. Previous Random is on that key, and Help said "Z".
+    /// A French keyboard has no key that prints "[". Slideshow Faster is on the key where a US keyboard has it,
+    /// which prints "^" there, and Help said "[".
     #[test]
-    fn help_names_a_key_by_what_it_prints_once_the_shell_has_said() {
+    fn help_names_a_key_that_goes_by_its_place_by_what_it_prints() {
         use crate::blaze_key::BlazeKey;
+        use crate::shortcut_key::Printed;
+        let key = |place, prints: Option<char>, shown: &str| Printed {
+            place,
+            prints,
+            shown: shown.into(),
+        };
+        let french = [
+            key(BlazeKey::BracketLeft, None, "^"),
+            key(BlazeKey::KeyZ, Some('w'), "W"),
+            key(BlazeKey::KeyW, Some('z'), "Z"),
+        ];
         let mut core = test_core();
+        assert_eq!(core.keymap_shortcut(Action::SlideshowFaster), "[");
         assert_eq!(core.keymap_shortcut(Action::RandomPrev), "Z");
         // The Mac's own Help panel is on screen.
         core.native_help = true;
         core.toggle_help();
         core.effects.clear();
-        core.set_printed_keys(vec![(BlazeKey::KeyZ, "W".into())]);
-        assert_eq!(core.keymap_shortcut(Action::RandomPrev), "W");
+        core.set_keyboard(&french);
+        assert_eq!(core.keymap_shortcut(Action::SlideshowFaster), "^");
+        // Previous Random is on the key that prints Z, wherever that is, and is called Z.
+        assert_eq!(core.keymap_shortcut(Action::RandomPrev), "Z");
         let panels = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
         assert!(core.effects.iter().any(panels), "Help is spelled anew");
         // Back on a US keyboard.
-        core.set_printed_keys(Vec::new());
-        assert_eq!(core.keymap_shortcut(Action::RandomPrev), "Z");
+        core.set_keyboard(&[]);
+        assert_eq!(core.keymap_shortcut(Action::SlideshowFaster), "[");
     }
 
     #[test]
