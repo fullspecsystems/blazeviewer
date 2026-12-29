@@ -4544,13 +4544,13 @@ final class CoreModel {
     }
 
     private func clampToScreenNow() {
-        // Not in the Mac's own full screen either: AppKit sizes that window, taller than what the screen calls visible
-        // there, and a clamp shrank it by the menu bar's height for a moment each time the window went in.
-        guard !speedModeFullscreen, !inNativeFullScreen, let window = hostWindow, let screen = window.screen
-        else { return }
+        guard let window = hostWindow, let screen = window.screen else { return }
         let visible = screen.visibleFrame
         let frame = window.frame
-        guard frame.width > visible.width || frame.height > visible.height else { return }
+        let state: ScreenFit.State =
+            switchingWindowMode ? .switchingMode
+            : speedModeFullscreen ? .fMode : inNativeFullScreen ? .macFullScreen : .window
+        guard ScreenFit.isNeeded(for: frame, in: visible, state: state) else { return }
         let fitted = Self.shrunkToFit(frame, in: visible)
         window.setFrame(fitted, display: true, animate: true)
         log("clamped oversized window to \(Int(fitted.width))×\(Int(fitted.height)) after screen change")
@@ -5638,6 +5638,12 @@ final class CoreModel {
         guard let window = hostWindow else { return }
         blazeTrace("setWindowMode fullscreen=\(fullscreen) frame=\(window.frame)")
         startupFullscreenPending = false
+        // Letting the menu bar and the Dock back is a change of the screen to AppKit, and Blaze's own fit to the
+        // screen answered it in the middle of the way out: it animated the window, still as large as the screen, into
+        // the screen's visible part, eight steps on the app's own thread, before the window got its own frame
+        // (task #346). The frame set here fits already.
+        switchingWindowMode = true
+        defer { switchingWindowMode = false }
         speedModeFullscreen = fullscreen
         refreshProxyIcon() // no title bar in the speed mode → clear; restore on exit
         if fullscreen {
@@ -5722,6 +5728,8 @@ final class CoreModel {
     }
 
     @ObservationIgnored private var savedFrame: NSRect?
+    /// On the way into Blaze's F mode or out of it (see `setWindowMode`).
+    @ObservationIgnored private var switchingWindowMode = false
     /// The windowed-mode style mask, captured entering F mode and restored on exit.
     @ObservationIgnored private var savedStyleMask: NSWindow.StyleMask?
     /// F mode achieved true borderless (vs the titled fallback) — assertWindowChrome
