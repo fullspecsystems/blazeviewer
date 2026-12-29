@@ -29,6 +29,7 @@ with any pre-release suffix carried only by the tag.
 - On Windows, when the window grows, a long Details panel is drawn down to its new bottom at once. The new part stayed blank until the pointer was over it.
 - On Windows, the edge under the menu bar keeps the menu bar's color. After the window was moved and resized at once, it could show a slice of the menu's labels, and in dark mode at 175% it was a light line.
 - In a narrow Details panel, the Copy prompt and Copy parameters buttons of a generated picture go on a line under their heading instead of over its end.
+- On Windows, running Setup again over an install keeps the downloaded speech models and engine. They had to be downloaded again. They are kept in `%LOCALAPPDATA%\BlazeViewer Data` now, are moved there by themselves, and uninstalling removes them.
 - On Windows and Linux, going through recordings with the Transcript tab open no longer loads the speech model again for each one, which took hundreds of MB and the graphics card each time. A recording that isn't playing is transcribed once it has been on screen for half a second, and the model is freed a minute after nothing needs it.
 
 ## [0.11.1] - 2026-12-28

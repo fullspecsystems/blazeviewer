@@ -491,12 +491,25 @@ mod win {
             match arg.to_ascii_lowercase().as_str() {
                 // Fresh install or in-place update: (re)write associations → the current exe.
                 "--veloapp-install" | "--veloapp-updated" => {
+                    // The speech models and components (task #338). Setup over an install has set the old
+                    // install folder aside and deletes it once this hook returns: take them from there first.
+                    // Otherwise they're moved from the install folder, as at any start.
+                    if let Some(local) = blaze_app_core::data_folders::local() {
+                        if arg.eq_ignore_ascii_case("--veloapp-install") {
+                            blaze_app_core::data_folders::rescue(&local);
+                        }
+                        blaze_app_core::data_folders::move_in(&local);
+                    }
                     crate::default_app::register_shell_integration();
                     std::process::exit(0);
                 }
-                // Uninstall: remove the HKCU keys we added (leave other apps' entries intact).
+                // Uninstall: remove the HKCU keys we added (leave other apps' entries intact), and the speech
+                // models and components, which are kept beside the install folder (task #338).
                 "--veloapp-uninstall" => {
                     crate::default_app::unregister_shell_integration();
+                    if let Some(local) = blaze_app_core::data_folders::local() {
+                        blaze_app_core::data_folders::remove(&local);
+                    }
                     std::process::exit(0);
                 }
                 // A superseded version being cleaned up: nothing app-specific to do.

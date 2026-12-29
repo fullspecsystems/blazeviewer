@@ -64,6 +64,8 @@ pub mod config;
 pub mod console;
 pub mod contract;
 pub mod cues;
+// Where the speech models and components are kept on Windows, beside Velopack's install folder (task #338).
+pub mod data_folders;
 pub mod dates;
 pub mod decode_pool;
 pub mod delete;

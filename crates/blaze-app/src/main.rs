@@ -6797,6 +6797,11 @@ fn main() {
     // exits. `start_background_check` kicks off a self-gating background update check (a no-op
     // for a dev run / not-yet-installed build); a downloaded update installs on quit.
     update::velopack_startup();
+    // The speech models and components out of Velopack's install folder (task #338), before anything looks for them.
+    #[cfg(windows)]
+    if let Some(local) = blaze_app_core::data_folders::local() {
+        blaze_app_core::data_folders::move_in(&local);
+    }
     update::start_background_check();
 
     // A panic in the PDF text reader (#182) is a hostile file's doing and is caught there, but the

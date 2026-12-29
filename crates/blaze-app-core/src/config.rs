@@ -38,12 +38,13 @@ pub fn config_dir() -> Option<PathBuf> {
 
 /// Where speech models are kept (task #305): a `models` folder in the app's **local** data folder,
 /// since they're large and belong to this computer (`%LOCALAPPDATA%` on Windows, not the roaming
-/// `%APPDATA%` that [`config_dir`] uses). Nothing is put there without being asked.
+/// `%APPDATA%` that [`config_dir`] uses). Nothing is put there without being asked. On Windows that's
+/// `%LOCALAPPDATA%\BlazeViewer Data`, beside Velopack's install folder, which Setup run again replaces
+/// whole ([`crate::data_folders`], task #338).
 pub fn models_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        std::env::var_os("LOCALAPPDATA")
-            .map(|a| PathBuf::from(a).join(crate::APP_IDENT).join("models"))
+        windows_places().map(|(models, _)| models.clone())
     }
     #[cfg(target_os = "macos")]
     {
@@ -62,7 +63,29 @@ pub fn models_dir() -> Option<PathBuf> {
 /// heavy features come when first wanted): a `components` folder beside [`models_dir`], one folder each,
 /// named for its version and architecture (`speech-1.9.6-x64`).
 pub fn components_dir() -> Option<PathBuf> {
-    models_dir()?.parent().map(|p| p.join("components"))
+    #[cfg(windows)]
+    {
+        windows_places().map(|(_, components)| components.clone())
+    }
+    #[cfg(not(windows))]
+    {
+        models_dir()?.parent().map(|p| p.join("components"))
+    }
+}
+
+/// On Windows, where the models and the components are this run (task #338): beside Velopack's install folder,
+/// unless one couldn't be moved there yet. Each decided on its own, once, after [`crate::data_folders::move_in`] has
+/// run at start, so a download never starts in one place and ends in the other.
+#[cfg(windows)]
+fn windows_places() -> Option<&'static (PathBuf, PathBuf)> {
+    use crate::data_folders::{local, place, COMPONENTS, MODELS};
+    static PLACES: std::sync::OnceLock<Option<(PathBuf, PathBuf)>> = std::sync::OnceLock::new();
+    PLACES
+        .get_or_init(|| {
+            let local = local()?;
+            Some((place(&local, MODELS), place(&local, COMPONENTS)))
+        })
+        .as_ref()
 }
 
 /// Merge `fresh` (a whole config as the app would write it) into `existing` (the file on disk),

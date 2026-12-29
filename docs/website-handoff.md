@@ -22,6 +22,12 @@ the published manual. Use the Git history of this file for earlier releases.
   the transcript do the same.
 - Guides: Audio (Chapters, Audiobooks, and Albums in One File; Read a Song's Details). A picture of Details with chapters would show it.
 
+**Unreleased · Ember · Where the speech models are kept (Windows)**
+
+- The downloaded speech models and the speech engine are in `%LOCALAPPDATA%\BlazeViewer Data` (`models`, `components`), no longer in
+  `%LOCALAPPDATA%\BlazeViewer`. They're moved there by themselves at the first start, and running Setup again keeps them.
+  Uninstalling removes them. Guides: Transcripts, if it says where models are kept or how to free the space.
+
 **Unreleased · Ember and Fabio · Shortcuts on other keyboards (all platforms)**
 
 - With Ctrl (Command or Control on the Mac), a shortcut goes by the letter or punctuation printed on the key: Ctrl+A is the key marked A on a French keyboard. Without

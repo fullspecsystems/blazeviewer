@@ -406,7 +406,7 @@ Desert Ant Labs' Ear, which he uses for this, is under a licence of its own with
   stretch was never done again. Now a cancelled piece gets no answer (test: `a_jump_cancels…`, failed first). `PB_TRANSCRIBE_DIAG=1`
   logs each piece's place, word count and time, never the words.
 - **Windows host** (`blaze-app/src/transcribe.rs`, feature `speech`, off in every build script for now): `GgmlSpeech` lists the model
-  files in `models_dir()` (`%LOCALAPPDATA%\BlazeViewer\models`; `PB_SPEECH_MODELS` for tests), Parakeet suggested first.
+  files in `models_dir()` (`%LOCALAPPDATA%\BlazeViewer Data\models` since #338; `PB_SPEECH_MODELS` for tests), Parakeet suggested first.
 - **Seen in the app** (synthetic film and the Alice WAV, disposable profile, muted; a Windows CI job was running, so times are rough):
   Parakeet's first words 0.4–0.7 s after Play with the model loading, then a minute ahead in ~1.5 s pieces; captions in time on the film
   and on the song. Turbo on the CPU: first words after 8.5 s, and one 28 s piece took 36 s, so it needs a graphics card (slice 4).

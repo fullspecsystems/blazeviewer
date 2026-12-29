@@ -51,8 +51,11 @@ Components can share files. A file goes when the last one that needs it is remov
   - Smart App Control (Windows 11) refuses unsigned DLLs outright, so our code components must be signed whatever the check does.
   - Loaded by full path with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`, so no other folder can supply a DLL.
   - A development build finds the engine beside its exe, unsigned; only that place skips the signature, never `components/`.
-  - `%LOCALAPPDATA%\BlazeViewer` is also Velopack's root: it replaces `current` and `packages` on an update and leaves `components` and
-    `models` alone, and an uninstall removes them all.
+  - `components` and `models` are in `%LOCALAPPDATA%\BlazeViewer Data`, beside Velopack's root `%LOCALAPPDATA%\BlazeViewer` (task #338).
+    In the root they lived through an update, which replaces only `current` and `packages`, but not Setup run again over an install:
+    that renames the whole root aside, installs afresh, runs the install hook and deletes the renamed root (Velopack 1.2.161,
+    `install.rs`). Each start moves them out of the root if they're still there; the install hook takes them from a root set aside
+    (`BlazeViewer.<16 letters and digits>`) first; the uninstall hook removes the two folders by name (`data_folders.rs`).
 
 ## 4. Staying up to date
 
