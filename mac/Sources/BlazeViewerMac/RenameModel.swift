@@ -82,6 +82,9 @@ final class RenameModel {
     var asText = false
     var onlyMarked = false
 
+    /// Somebody is in the middle of typing a field, so there's nothing wrong yet with one that has no end.
+    var isInAField = false
+
     /// Where Add Field puts a field: the editor somebody was in last.
     @ObservationIgnored weak var editor: PatternTextView?
 
@@ -96,6 +99,7 @@ final class RenameModel {
     /// The sheet comes up, for other files than the last time.
     func begin() {
         onlyMarked = false
+        isInAField = false
         refresh()
         presets = lines(core.rename_presets().toString()).map { ($0[0], $0.count > 1 ? $0[1] : "") }
         if !presets.contains(where: { $0.pattern == pattern }), pattern.isEmpty || !typedPattern {

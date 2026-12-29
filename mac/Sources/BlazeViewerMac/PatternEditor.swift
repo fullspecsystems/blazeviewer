@@ -209,6 +209,7 @@ final class PatternTextView: NSTextView {
         super.didChangeText()
         if capsules { makeCapsule() }
         paint()
+        model?.isInAField = begun != nil
         changed?(pattern)
         suggest()
     }
@@ -264,7 +265,10 @@ final class PatternTextView: NSTextView {
     override func completions(forPartialWordRange range: NSRange, indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String]? {
         guard range.location != NSNotFound, let model else { return nil }
         index.pointee = -1
-        return model.fields((string as NSString).substring(with: range)).map(\.id)
+        let typed = (string as NSString).substring(with: range).lowercased()
+        let ids = model.fields(typed).map(\.id)
+        // Those that are called so, before those that only have to do with it.
+        return ids.filter { $0.hasPrefix(typed) } + ids.filter { !$0.hasPrefix(typed) }
     }
 
     override func insertCompletion(_ word: String, forPartialWordRange range: NSRange, movement: Int, isFinal: Bool) {

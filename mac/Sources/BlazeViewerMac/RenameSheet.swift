@@ -58,7 +58,7 @@ struct RenameSheet: View {
 
     /// What can be typed here, or what's wrong with what was typed.
     private var hint: some View {
-        let trouble = rename.state.trouble
+        let trouble = rename.isInAField ? "" : rename.state.trouble
         let help =
             switch rename.way {
             case .replace where rename.regex: "In Replace with, $1 is what the first ( ) found."

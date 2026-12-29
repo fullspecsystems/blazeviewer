@@ -210,6 +210,27 @@ final class RenameTests: XCTestCase {
         _ = window
     }
 
+    /// The list after a %: what's called so comes first. Going through it changes nothing, and choosing makes a capsule.
+    func testAPercentSignListsTheFields() throws {
+        open()
+        let (editor, window) = try editor("x ")
+        for sign in "%da" { editor.insertText(String(sign), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        XCTAssertTrue(rename.isInAField)
+        let range = editor.rangeForUserCompletion
+        XCTAssertEqual(range, NSRange(location: 3, length: 2))
+        var chosen = 0
+        let all = try XCTUnwrap(editor.completions(forPartialWordRange: range, indexOfSelectedItem: &chosen))
+        XCTAssertEqual(all.prefix(3), ["date", "day", "date modified"])
+        editor.insertCompletion("day", forPartialWordRange: range, movement: NSTextMovement.down.rawValue, isFinal: false)
+        editor.insertCompletion("day", forPartialWordRange: range, movement: NSTextMovement.cancel.rawValue, isFinal: true)
+        XCTAssertEqual(editor.pattern, "x %da")
+        editor.insertCompletion("day", forPartialWordRange: range, movement: NSTextMovement.return.rawValue, isFinal: true)
+        XCTAssertEqual(editor.pattern, "x %day%")
+        XCTAssertEqual(editor.pieces(), [.text("x "), .field(id: "day", digits: 0, missing: .stay)])
+        XCTAssertFalse(rename.isInAField)
+        _ = window
+    }
+
     func testACapsuleHasAMenu() throws {
         open()
         let (editor, window) = try editor("%counter% %date%")

@@ -151,6 +151,25 @@ fn it_looks_where_the_files_go() {
     );
 }
 
+/// The dialog comes up with its title and the right presets, before anybody has looked at a disk.
+#[test]
+fn what_the_paths_say_is_known_at_once() {
+    let at = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| Path::new("/nowhere/Trip").join(n))
+            .collect()
+    };
+    let (files, folders) = (at(&["a.jpg", "b.txt"]), at(&["c"]));
+    let desk = Desk::open(files, folders, Arc::new(|_| 0), Arc::new(|| {})).unwrap();
+    let (version, plan) = desk.plan();
+    assert!(version > 0 && plan.kinds.pictures && !plan.kinds.songs && plan.folders);
+    assert_eq!(
+        (plan.names.len(), plan.place.as_str()),
+        (3, "in \u{201c}Trip\u{201d}")
+    );
+}
+
 /// While somebody is in the middle of a word, the list stays as it was.
 #[test]
 fn half_a_pattern_changes_nothing() {
