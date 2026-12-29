@@ -4,8 +4,11 @@ The owner, 2026-12-29: "a feature I'm a little personally excited about". What t
 format changed, and then everything renamed from its tags, with folders for artist and album. The same for photos, by year and month, or by
 place. This is the plan before anything is built. The mock-ups can be typed in and run on the rules below (the link is in the private notes).
 
-**Not decided until the owner has answered:** which of the three layouts, what happens to a file whose field is missing, and whether 0.12 waits
-for it. Suggestions are marked.
+**Decided on 2026-12-29:** layout A with B's text as another view of the same pattern, "because I definitely want to be able to see the raw expression so I
+can manipulate it or paste something in from Claude Code or whatever". A list of the fields to search and pick from is wanted, a panel with the
+file's metadata is not: "we can kind of already do that in the viewer".
+
+**Not decided yet:** what happens to a file whose field is missing, and whether 0.12 waits for it. Suggestions are marked.
 
 ## What somebody sees
 
@@ -22,11 +25,13 @@ the dialog "Rename 12 Files", which every host draws with its own controls. Four
 Below is always the same list: the current name, the new one with its new folders, and a word where something is special. It's worked out anew with
 every letter. The button says how many files it's about, and is grey when there are none.
 
-**Suggested: layout A, with B's text field as another view of the same pattern.** Chips are for everybody, text is for whoever knows foobar2000,
-and each can be turned into the other. C, in Browse's own list, looks good and is too narrow for folders and long names.
+**A switch, Fields or Text,** over the same pattern. Changing from one to the other never changes a name, and what has no chip of its own (a function around
+a field, text before one in `[ ]`) stays one chip with that text in it. The text can be copied and pasted as a whole. What's wrong with it is said below it,
+and until it makes sense the list shows the last names that did, with Rename grey.
 
-A field is found by searching, also by words that aren't its name ("band", "lens"), and shows what the selected file has for it. So nobody has to
-look anything up, which was the owner's trouble with foobar2000.
+**Add Field lists all fields.** It's searched, also by words that aren't a field's name ("band", "lens"). Beside each is, in gray, what the first
+file has for it: only as an example, so that somebody sees whether they want Artist or Album artist, and that there's no disc number. Typing a `%` in
+the text opens the same list. So nobody has to look anything up, which was the owner's trouble with foobar2000.
 
 ## The pattern
 
@@ -60,7 +65,8 @@ look anything up, which was the owner's trouble with foobar2000.
   bytes on Linux) and the whole path's on Windows.
 - A name that's taken, by another of these files or by one that's there already, gets a number, and the list says so. Nothing is ever replaced.
 - The ending stays, unless somebody asks for another spelling of it. Case-only changes work (`respelled`).
-- **What belongs together stays together:** a Live Photo and its film, RAW and JPEG, sidecars. They get the same name, also when it needs a number.
+- **What belongs together stays together:** a Live Photo and its film, RAW and JPEG, sidecars. They get the same name, also when it needs a number. And two
+  that don't belong together never come to look as if they did: a photo and another one's film with one name would become a Live Photo.
 - When music goes into new folders, covers and other files of an album can go along if all of its songs go to one place. Folders that end up empty can go
   to the Trash. Both are choices, and both are part of the one Undo.
 
