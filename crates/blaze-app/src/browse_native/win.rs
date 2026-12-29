@@ -27,6 +27,7 @@ pub const WM_APP_BOUNCE: u32 = 0x8000 + 0x260;
 
 pub const MK_SHIFT: usize = 0x0004;
 pub const MK_CONTROL: usize = 0x0008;
+pub const WM_MOUSEWHEEL: u32 = 0x020A;
 
 pub const VK_TAB: usize = 0x09;
 pub const VK_RETURN: usize = 0x0D;

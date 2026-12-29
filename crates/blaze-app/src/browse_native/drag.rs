@@ -9,6 +9,7 @@
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 
+use windows::Win32::Foundation::GlobalFree;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::System::Com::{
     CoCreateInstance, IDataObject, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
@@ -66,6 +67,7 @@ pub fn files(from: HWND, at: POINT, paths: &[PathBuf]) {
         };
         let to = GlobalLock(memory) as *mut u8;
         if to.is_null() {
+            let _ = GlobalFree(Some(memory));
             return;
         }
         std::ptr::copy_nonoverlapping(blob.as_ptr(), to, blob.len());
@@ -83,6 +85,8 @@ pub fn files(from: HWND, at: POINT, paths: &[PathBuf]) {
             pUnkForRelease: std::mem::ManuallyDrop::new(None),
         };
         if data.SetData(&format, &medium, true).is_err() {
+            // It's the data object's only once SetData has taken it.
+            let _ = GlobalFree(Some(memory));
             return;
         }
         if let Ok(helper) = CoCreateInstance::<_, IDragSourceHelper>(

@@ -99,6 +99,11 @@ pub enum Event {
     Unpin(PathBuf),
     /// The pane's right edge was dragged to this width, in points. The window's, not the core's.
     Width(f32),
+    /// How large a layout draws its pictures, in points: the slider, a preset or Ctrl and the wheel.
+    Size {
+        layout: Layout,
+        points: f32,
+    },
 }
 
 /// How a column's first click sorts, as in Explorer: names from A, dates and sizes from the newest and largest.
@@ -172,6 +177,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::TreeToggle(path) => core.browse_tree_toggle(&path),
         Event::Pin(path) => _ = core.browse_pin(&path, None),
         Event::Unpin(path) => _ = core.browse_unpin(&path),
+        Event::Size { layout, points } => core.browse_set_size(layout, points),
         Event::Width(_) => {}
     }
 }

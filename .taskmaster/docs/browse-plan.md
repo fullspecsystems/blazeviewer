@@ -180,6 +180,29 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 
 ## Handoff
 
+- **2026-12-29 · Ember · Windows: a size for each layout, and two reviews** (the owner asked for a size control like each system's file
+  browser, one size for the list and one for the grid, and for a review of the Windows pane). On the core's `browse_size` and `Layout::sizes()`.
+  - **Controls**: a slider at the pane's foot, drawn as Windows 11 draws its own (Explorer has none; the owner asked for a slider, so it's
+    like the one in Photos and Paint); Explorer's View choices on a right-click beside the rows (Extra large, Large and Medium icons, Details);
+    Ctrl and the wheel over the pane, in whole points, a touchpad's fractions adding up. Each layout keeps its own size.
+  - **List**: at 16 points the system's small icons, as in Explorer's Details; above that the rows use their own image list with the core's
+    pictures, as tall as them. Columns give way sooner, as a larger picture and its indent leave the name less room. The egui pane's rows follow
+    the list's size too, indented by a fixed step.
+  - **Grid**: cells of the size chosen, 48 to 256 points. The image list grows by a few cells at a time and holds at most 64 MiB of them.
+  - **Folder tree**: 150 points wide at first, 110 at least.
+  - **Codex (gpt-6.3-astra), twice**: 21 findings in the first pass over bb48605f..bec6bee2, 16 in the second over the size work and the fixes;
+    all fixed in blaze-app. Among them: a panic at a few pane widths (the line between tree and list wasn't counted), a click on mouse-down
+    that a drag then couldn't take back (now on the way up, also in the tree, as on the Mac), the checks of rows out of sight that a drag
+    took stale, a notification borrowed twice, image lists destroyed while the list held them, Folders and Thumbnails behind native Browse
+    (now beside it, `PanelFrame::left_inset`), the photo not fitted again when a resize changed Browse's width, Ctrl+F going to the transcript,
+    the filter keeping the keyboard after a click elsewhere, egui rows clicked across a new version, and work for every row when the photo
+    changed. The core's findings went to Rowan.
+  - **Seen on Gremlin at 175 %, dark and light**: the list at 16, 52 and 40 points by slider and wheel, the grid at 128, 48 and 256 and Medium
+    icons from the menu, the list back at its own size, the view buttons, Folders beside Browse, and resizing through the widths that panicked.
+  - **Owed**: the Linux container for the shared blaze-app changes (Rowan); by hand, a real Ctrl+wheel and the slider dragged with the mouse,
+    a touchpad, drags. A drag still reads every row's check when the checks change; a core list of checked rows would make that cheap.
+    In the list, an indent is as wide as a row's picture, as the control measures indents in pictures.
+
 - **2026-12-29 · Ember · the Windows pane, built out** (the owner asked for the Windows counterpart of the Mac pane, on the native
   controls). `blaze-app/src/browse_native/`: `mod.rs` (pane, bar, list, menus), `tree.rs`, `grid.rs` (the grid's cells), `drag.rs`, `win.rs`
   (the controls' numbers). Still behind `BLAZE_BROWSE=native`.
