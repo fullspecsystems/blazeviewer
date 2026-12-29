@@ -210,6 +210,12 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29, evening · Rowan · whole folders, Copy and Paste, Viewing.** All in the core with tests and random days, and in the Mac's bridge.
+  `folder_work.rs` is the worker's side of folders: nothing is deleted for good, merged or replaced, and a copy appears only when it's complete.
+  `browse_put.rs` takes files and folders that are dropped, `browse_paste.rs` those from the clipboard; **a folder is marked by a slash at its end**, so no
+  drive is asked. `browse_viewing.rs` is the place for files that are viewed together: it's the viewer's own deck (`Place::Deck`), so it needs no list of its
+  own. `browse_follow()` is for every frame while a key is held, `browse_name_now()` says once which name is to be typed. For the switch
+  `BLAZE_BROWSE` to go before 0.12: drops and Viewing seen in all three hosts, the changelog, the website. JD has decided against a 0.11.3.
 - **2026-12-29 · Ember · Windows and egui: Rename begins, New Folder, Show Sidebar, following, Esc** (on bc702ff8 and 7b9f8c5c).
   - **Rename**: the field opens when `browse_name_now()` says so, asked after each turn of the core, once the rows of that version
     are shown (F2 and the menu's Rename go through the core; no key handling here). A right-click selects what it's on first, as in

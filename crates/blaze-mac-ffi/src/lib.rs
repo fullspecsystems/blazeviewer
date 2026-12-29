@@ -6952,6 +6952,16 @@ mod ffi {
         row: i64,
     }
 
+    // The files that are viewed together. name "": there are none.
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseViewingFfi {
+        name: String,
+        here: bool,
+        folders: usize,
+        says: String,
+        from: String,
+    }
+
     #[swift_bridge(swift_repr = "struct")]
     struct BrowseFollowFfi {
         version: u64,
@@ -7726,6 +7736,9 @@ mod ffi {
         // each PanelsChanged. row -1: none.
         fn browse_name_picked(&mut self);
         fn browse_name_now(&mut self) -> BrowseAtFfi;
+        // The section Viewing at the top of the sidebar: its row, and the row's x. A click on the row is browse_all_open.
+        fn browse_viewing(&self) -> BrowseViewingFfi;
+        fn browse_close_viewing(&mut self);
         // Where the photo on screen is, and the selected row. For every frame, also while a key is held. -1: none.
         fn browse_follow(&self) -> BrowseFollowFfi;
         // Why nothing can be called that, or empty. Whether the name is taken turns out later.

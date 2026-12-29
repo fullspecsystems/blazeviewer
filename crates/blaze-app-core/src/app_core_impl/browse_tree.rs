@@ -134,6 +134,17 @@ impl AppCore {
                 at.and_then(|at| Some((at.parent()?.to_path_buf(), at)))
             }
         };
+        // Files that are viewed together aren't in one folder of the tree. It stays as it was, and none of it is where somebody is.
+        if place.is_none() && self.browse_viewing().is_some() {
+            if self.browse.tree.is_none() {
+                let folder = self.source.path(0).and_then(Path::parent);
+                self.browse.tree = folder.map(BrowseTree::around);
+            }
+            if let Some(t) = &mut self.browse.tree {
+                t.tree.nobody_is_here();
+            }
+            return;
+        }
         let Some((folder, at)) = place.filter(|(f, _)| !f.as_os_str().is_empty()) else {
             self.browse.tree = None;
             return;

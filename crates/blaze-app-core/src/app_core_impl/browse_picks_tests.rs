@@ -27,14 +27,14 @@ fn at(core: &AppCore, name: &str) -> At {
     }
 }
 
-fn selected(core: &AppCore) -> Vec<String> {
+pub(in crate::app_core_impl) fn selected(core: &AppCore) -> Vec<String> {
     let rows = (0..core.browse_view().rows).filter_map(|r| core.browse_row(r));
     let names: Vec<String> = rows.filter(|r| r.selected).map(|r| r.name).collect();
     assert_eq!(names.len(), core.browse_view().selected);
     names
 }
 
-fn toggle(core: &mut AppCore, name: &str) {
+pub(in crate::app_core_impl) fn toggle(core: &mut AppCore, name: &str) {
     assert!(core.browse_pick(at(core, name), Pick::Toggle));
 }
 
@@ -43,7 +43,7 @@ fn through(core: &mut AppCore, name: &str, keep: bool) {
 }
 
 /// What was asked to be opened.
-fn opened(core: &mut AppCore) -> Option<Vec<PathBuf>> {
+pub(in crate::app_core_impl) fn opened(core: &mut AppCore) -> Option<Vec<PathBuf>> {
     let effects = std::mem::take(&mut core.effects);
     effects.into_iter().find_map(|e| match e {
         CoreEffect::BeginDirScan { source, .. } => Some(match source {
@@ -55,7 +55,7 @@ fn opened(core: &mut AppCore) -> Option<Vec<PathBuf>> {
 }
 
 /// The viewer has another folder.
-fn view_folder(core: &mut AppCore, folder: &Path) {
+pub(in crate::app_core_impl) fn view_folder(core: &mut AppCore, folder: &Path) {
     let files = std::fs::read_dir(folder).unwrap();
     let files = files.map(|e| e.unwrap().path()).collect();
     let deck = Arc::new(FsSource::new(files));
@@ -296,15 +296,18 @@ fn view_opens_what_is_selected() {
     assert_eq!(says(&core), "View 2 Files");
     let files = vec![trip.join("a.jpg"), trip.join("d.jpg")];
     assert_eq!(core.browse_picked(), files, "in the order they're listed");
-    // Return does the same with several of them. Browse stays in the folder, with the files still selected.
+    // Return does the same with several of them. Browse lists those, and Back leads to the folder with them still selected.
     let view = [AppCore::browse_view_picked, AppCore::browse_open_focus];
     for view in view {
         view_folder(&mut core, &root.join("other"));
-        core.browse.strayed = false;
         assert!(view(&mut core));
         let deck = (0..core.source.len()).map(|i| core.source.path(i).unwrap().to_path_buf());
         assert_eq!(deck.collect::<Vec<_>>(), files);
         shown(&mut core);
+        settle(&mut core);
+        assert_eq!(core.browse_view().folder, None);
+        assert_eq!(rows(&core), ["a.jpg", "d.jpg"]);
+        assert!(core.browse_back());
         settle(&mut core);
         assert_eq!(core.browse_view().folder.as_ref(), Some(&trip));
         assert_eq!(selected(&core), ["a.jpg", "d.jpg"]);
@@ -340,6 +343,12 @@ fn view_opens_what_is_selected() {
         deck.collect::<Vec<_>>(),
         [trip.join("a.jpg"), trip.join("lake.jpg")]
     );
+    shown(&mut core);
+    settle(&mut core);
+    assert_eq!(rows(&core), ["a.jpg", "lake.jpg"]);
+    assert!(core.browse_back());
+    settle(&mut core);
+    assert_eq!(&*core.browse_view().filter, "a", "as it was left");
     // Nothing but a folder is found: then it's this folder, as without a filter.
     filter(&mut core, "out");
     core.browse_pick_none();

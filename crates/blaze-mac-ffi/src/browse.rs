@@ -473,6 +473,23 @@ impl AppCoreHandle {
         }
     }
 
+    pub(crate) fn browse_viewing(&self) -> ffi::BrowseViewingFfi {
+        let row = self.core.browse_viewing();
+        let from = row.as_ref().and_then(|v| v.from.clone());
+        ffi::BrowseViewingFfi {
+            here: row.as_ref().is_some_and(|v| v.here),
+            folders: row.as_ref().map_or(0, |v| v.folders),
+            says: row.as_ref().map_or(String::new(), |v| v.says.clone()),
+            name: row.map_or(String::new(), |v| v.name),
+            from: from.unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn browse_close_viewing(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_close_viewing();
+    }
+
     pub(crate) fn browse_follow(&self) -> ffi::BrowseFollowFfi {
         let follow = self.core.browse_follow();
         let row = |row: Option<usize>| row.map_or(-1, |r| r as i64);
