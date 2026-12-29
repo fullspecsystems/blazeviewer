@@ -210,6 +210,12 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29 · Rowan, Fabio, Ember · the file commands.** Delete is in all three panes, with a question for several files; seen in a window on the Mac and
+  on Windows. Rename and New Folder are in the core (`rename.rs`, `folder_work.rs`) and in the Mac's bridge, without a field or a trigger. The rule for
+  whoever adds the next command: it goes through `batch`, takes paths, and nothing else starts while a name is being changed (`renaming`). `Moved` is the
+  one place that says what follows a folder. New things that remember a path belong in `folder_was_renamed`. Random days (`BLAZE_BATCH_RUNS`) have all
+  of it in them, and have found something with every command so far. Owed: Move and Copy from Browse, whole folders for Delete, Move and Copy, and
+  Windows' word on renaming a folder that's being read.
 - **2026-12-29 · Ember · the sidebar for egui, and places on Windows too** (Fabio's point 6). `browse_places.rs`: the user's own
   folders and the drives, read from the system's settings, never from the drives: on Windows the shell's known folders
   (`KF_FLAG_DONT_VERIFY`) and the drive letters with their kinds; on Linux `$HOME`, `user-dirs.dirs` and `/proc/self/mounts`
