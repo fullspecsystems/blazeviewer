@@ -46,6 +46,7 @@ struct BrowseState: Equatable {
     var filter = ""
     var sortBy = 0
     var reversed = false
+    var grid = false
     var rows = 0
     var of = 0
     /// Empty: everything the viewer has open is listed.
@@ -79,26 +80,34 @@ final class BrowseModel {
     @ObservationIgnored private let core: AppCoreHandle
     /// Have the core go on, and take in what it says.
     @ObservationIgnored private let pump: () -> Void
+    @ObservationIgnored private var columns = 1
     @ObservationIgnored private var pictures: [Int: (key: UInt64, image: NSImage)] = [:]
     @ObservationIgnored private var picturesOf: UInt64 = 0
 
-    init(core: AppCoreHandle, pump: @escaping () -> Void) {
+    @ObservationIgnored private let on: Bool
+    /// Its line in the View menu, which has a check while Browse is open.
+    @ObservationIgnored weak var menuItem: NSMenuItem?
+
+    /// `on`: for tests, which don't need the switch.
+    init(core: AppCoreHandle, on: Bool = BrowseModel.isOn, pump: @escaping () -> Void) {
         self.core = core
+        self.on = on
         self.pump = pump
     }
 
     /// Something about a panel has changed.
     func refresh() {
-        guard Self.isOn else { return }
+        guard on else { return }
         let v = core.browse_view()
         let new = BrowseState(
             visible: v.visible, version: v.version, tiles: v.tiles, tree: v.tree, above: v.above.toString(),
-            filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, rows: Int(v.rows), of: Int(v.of),
+            filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid, rows: Int(v.rows), of: Int(v.of),
             folder: v.folder.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), hasKeys: v.has_keys,
             checked: Int(v.checked))
         if !new.visible { pictures.removeAll() }
+        menuItem?.state = new.visible ? .on : .off
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }
     }
@@ -179,7 +188,7 @@ final class BrowseModel {
 
     /// Somebody clicked the photo or a button for it, so the keys are the viewer's again.
     func leave() {
-        guard Self.isOn, state.hasKeys else { return }
+        guard on, state.hasKeys else { return }
         self.do { core.browse_take_keys(false) }
     }
 
@@ -188,6 +197,14 @@ final class BrowseModel {
     func open(_ row: Int) { self.do { _ = core.browse_open(state.version, UInt(row)) } }
     func setFilter(_ text: String) { self.do { core.browse_set_filter(text) } }
     func setSort(_ by: Int, reversed: Bool) { self.do { core.browse_set_sort(UInt8(by), reversed) } }
+
+    /// The list or the pictures, with how many of those go side by side.
+    func setGrid(_ on: Bool, columns: Int? = nil) {
+        if let columns { self.columns = columns }
+        core.browse_set_grid(on, UInt(self.columns))
+        if state.grid != on { self.do {} }
+    }
+
     func back() { self.do { _ = core.browse_back() } }
     func forward() { self.do { _ = core.browse_forward() } }
     func up() { self.do { _ = core.browse_up() } }

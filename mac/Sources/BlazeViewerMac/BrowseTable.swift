@@ -55,6 +55,55 @@ private final class BrowseFolderRowView: NSTableRowView {
     return text
 }
 
+/// What Finder shows for a file whose picture isn't there, by its name alone. Kept, because AppKit looks it up each time.
+@MainActor
+enum BrowseIcon {
+    private static var kept: [String: NSImage] = [:]
+
+    static func of(_ row: BrowseRow) -> NSImage {
+        let ending = row.isFolder ? "/" : (row.name as NSString).pathExtension.lowercased()
+        if let had = kept[ending] { return had }
+        let type = row.isFolder ? .folder : UTType(filenameExtension: ending) ?? .data
+        let icon = NSWorkspace.shared.icon(for: type)
+        kept[ending] = icon
+        return icon
+    }
+}
+
+/// What a right-click on a row offers.
+@MainActor
+final class BrowseMenu: NSObject {
+    private let what: () -> Void
+    private init(_ what: @escaping () -> Void) { self.what = what }
+    @objc private func choose() { what() }
+
+    static func of(_ row: Int, _ model: BrowseModel) -> NSMenu {
+        let menu = NSMenu()
+        fill(menu, row, model)
+        return menu
+    }
+
+    static func fill(_ menu: NSMenu, _ row: Int, _ model: BrowseModel) {
+        let r = model.row(row)
+        func add(_ title: String, _ what: @escaping () -> Void) {
+            let target = BrowseMenu(what)
+            let item = NSMenuItem(title: title, action: #selector(choose), keyEquivalent: "")
+            item.target = target
+            item.representedObject = target // a menu item doesn't hold on to its target
+            menu.addItem(item)
+        }
+        add("Open") { model.open(row) }
+        if r.isFolder { add("View This Folder") { model.viewFolder(row) } }
+        guard let url = model.url(row, isFolder: r.isFolder) else { return }
+        menu.addItem(.separator())
+        add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        add("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.path, forType: .string)
+        }
+    }
+}
+
 // MARK: - The list
 
 /// The first column: the small picture, the name, a dot at the one on screen, and a check.
@@ -104,13 +153,7 @@ private final class BrowseNameCell: NSTableCellView {
         dot.isHidden = !row.here
         check.isHidden = !row.checked
         setAccessibilityLabel(row.here ? "\(row.name), in the viewer" : row.name)
-        if let picture {
-            image.image = picture
-        } else if row.isFolder {
-            image.image = NSWorkspace.shared.icon(for: .folder)
-        } else {
-            image.image = Self.icon(row.name)
-        }
+        image.image = picture ?? BrowseIcon.of(row)
         paint()
     }
 
@@ -123,16 +166,6 @@ private final class BrowseNameCell: NSTableCellView {
     }
 
     override var backgroundStyle: NSView.BackgroundStyle { didSet { paint() } }
-
-    /// What Finder shows for such a file, by its name alone. Kept, because AppKit looks it up each time.
-    private static var icons: [String: NSImage] = [:]
-    private static func icon(_ name: String) -> NSImage {
-        let ending = (name as NSString).pathExtension.lowercased()
-        if let had = icons[ending] { return had }
-        let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: ending) ?? .data)
-        icons[ending] = icon
-        return icon
-    }
 }
 
 private final class BrowseTextCell: NSTableCellView {
@@ -398,28 +431,8 @@ struct BrowseList: NSViewRepresentable {
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
-            let row = table.clickedRow
-            guard row >= 0 else { return }
-            let r = model.row(row)
-            func add(_ title: String, _ what: @escaping () -> Void) {
-                let item = NSMenuItem(title: title, action: #selector(chosen(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = Chosen(what)
-                menu.addItem(item)
-            }
-            add("Open") { [model] in model.open(row) }
-            if r.isFolder { add("View This Folder") { [model] in model.viewFolder(row) } }
-            guard let url = model.url(row, isFolder: r.isFolder) else { return }
-            menu.addItem(.separator())
-            add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            add("Copy Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(url.path, forType: .string)
-            }
+            if table.clickedRow >= 0 { BrowseMenu.fill(menu, table.clickedRow, model) }
         }
-
-        private final class Chosen { let what: () -> Void; init(_ what: @escaping () -> Void) { self.what = what } }
-        @objc private func chosen(_ item: NSMenuItem) { (item.representedObject as? Chosen)?.what() }
     }
 }
 

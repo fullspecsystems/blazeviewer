@@ -110,7 +110,7 @@ Not measured: a real window, and the time to the photo on the display.
 
 **Suggested, not confirmed yet**
 
-- For point 7: a double-click in the tree, dragging a folder from Browse onto the picture, and a "View this folder" button. In the list a
+- For point 7: a double-click in the tree, dragging a folder from Browse onto the picture, and a "View This Folder" button. In the list a
   double-click goes into the folder, as in Finder and Explorer. A second click on the active folder does nothing, since that happens by
   accident too easily and would end a film.
 - **⌘B on the Mac and Ctrl+B elsewhere** shows and hides Browse. The owner asked for a modifier: a plain letter does nothing while somebody
@@ -119,11 +119,28 @@ Not measured: a real window, and the time to the photo on the display.
 
 **Still open**
 
-- Commands for a row (delete, rename, copy, move, reveal) aren't built. Until then they say so and do nothing.
+- Commands for a row (delete, rename, copy, move) aren't built. Until then they say so and do nothing.
+
+## The Mac pane (2026-12-29, behind a switch that's off)
+
+`BLAZE_BROWSE=1` in the environment or `BlazeBrowse` = true in the Info.plist turns it on. Without that nothing about the window or the menus
+is different: `ContentView` builds the photo as before, and there's no Browse item.
+
+- **Beside the photo**: `BrowsePane` and the canvas share an `HStack`. The photo's view is really narrower, so its panels, messages, subtitles and
+  the waveform go by the room it has, and none of them had to change. That's why the Mac doesn't use the insets for this.
+- **AppKit tables** for the list and the tree (`BrowseTable.swift`), and one more for the grid with a line of pictures in each row
+  (`BrowseGrid.swift`). They make only what's in sight, columns sort and resize, and rows are dragged as file URLs, which the photo
+  takes like a drop from Finder.
+- **The tables never have the keyboard.** Keys go through the app's one monitor to the core as before. The tables draw the row the core is at,
+  in the accent colour while Browse has the keys, else in grey. Only the filter is a real text field. ⌘F goes there, ↓, Tab and Return lead into the
+  list, and Esc clears it first and leaves it second.
+- **The tree is the core's** (`app_core_impl/browse_tree.rs`), a second one of the kind in the Folders panel, with Browse's folder as the current one.
+- `BrowseTests` runs all of it against a real folder without a window on screen. `BLAZE_BROWSE_SHOTS=<folder>` makes it write pictures of the
+  pane, light and dark.
 
 ## Next
 
-1. A first interface on the Mac behind a switch. The calls for it are there (`blaze-mac-ffi/src/browse.rs`).
+1. The owner tries the Mac pane. Then a toolbar button for it, its key as a command that can be changed in Settings, and Windows and Linux.
 2. Commands for the rows and for what's checked in a folder the viewer isn't in ([`batch`](../../crates/blaze-app-core/src/batch.rs)
    goes by the viewer's deck).
 3. Archives, albums and discs folder by folder. Now they're listed as a whole.

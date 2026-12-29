@@ -398,6 +398,7 @@ final class MenuBar: NSObject {
         let item = NSMenuItem(title: "Browse", action: #selector(toggleBrowse), keyEquivalent: "b")
         item.keyEquivalentModifierMask = [.command]
         item.target = self
+        model?.browse.menuItem = item
         return item
     }
 

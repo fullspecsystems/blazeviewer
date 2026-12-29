@@ -37,8 +37,14 @@ struct BrowsePane: View {
                     Divider()
                 }
                 VStack(spacing: 0) {
-                    BrowseList(model: browse, width: list)
-                        .overlay { nothing(state) }
+                    ZStack {
+                        if state.grid {
+                            BrowseGrid(model: browse, width: list)
+                        } else {
+                            BrowseList(model: browse, width: list)
+                        }
+                    }
+                    .overlay { nothing(state) }
                     Divider()
                     foot(state)
                 }
@@ -79,7 +85,16 @@ struct BrowsePane: View {
                     view(state) { Image(systemName: "photo") }
                 }
             }
-            BrowseFilterField(browse: browse, asked: browse.filterAsked)
+            HStack(spacing: 8) {
+                BrowseFilterField(browse: browse, asked: browse.filterAsked)
+                Picker("View", selection: Binding(get: { state.grid }, set: { browse.setGrid($0) })) {
+                    Image(systemName: "list.bullet").tag(false).help("As a list").accessibilityLabel("List")
+                    Image(systemName: "square.grid.2x2").tag(true).help("As pictures").accessibilityLabel("Grid")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)

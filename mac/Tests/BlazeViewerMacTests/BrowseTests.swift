@@ -23,7 +23,7 @@ final class BrowseTests: XCTestCase {
             try picture(i).write(to: root.appending(path: "Iceland/\(name).jpg"))
         }
         core = AppCoreHandle(800, 600, 2)
-        browse = BrowseModel(core: core) { [weak self] in self?.core.tick() }
+        browse = BrowseModel(core: core, on: true) { [weak self] in self?.core.tick() }
     }
 
     override func tearDown() async throws {
@@ -72,7 +72,6 @@ final class BrowseTests: XCTestCase {
     }
 
     func testTheRowsAreWhatsInTheFolder() throws {
-        try XCTSkipUnless(BrowseModel.isOn, "BLAZE_BROWSE=1 turns it on")
         open("Iceland")
         XCTAssertEqual(
             names(), ["Day 2", "Black beach.jpg", "Geyser.jpg", "Glacier walk.jpg", "Northern lights.jpg", "Waterfall.jpg"])
@@ -93,7 +92,6 @@ final class BrowseTests: XCTestCase {
     /// What the tables do with it: the row the core is at is selected, a click on a header sorts, a narrow list has fewer
     /// columns, and rows are dragged as files.
     func testTheListFollowsTheCore() throws {
-        try XCTSkipUnless(BrowseModel.isOn, "BLAZE_BROWSE=1 turns it on")
         open("Iceland")
         let list = BrowseList.Coordinator(browse)
         let scroll = list.make()
@@ -121,9 +119,31 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(dragged?.path, root.appending(path: "Iceland/Day 2").path)
     }
 
+    /// The pictures: as many side by side as fit, and the arrows go by those lines.
+    func testTheGridHasLines() throws {
+        XCTAssertEqual([100, 230, 345, 455].map { BrowseGrid.columns($0) }, [1, 2, 3, 4])
+        for width in stride(from: CGFloat(190), to: 700, by: 7) {
+            let (n, tile) = (CGFloat(BrowseGrid.columns(width)), BrowseGrid.tile(width))
+            XCTAssertLessThanOrEqual(n * tile.width + (n - 1) * BrowseGrid.gap + 2 * BrowseGrid.edge, width)
+        }
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        scroll.frame = NSRect(x: 0, y: 0, width: 345, height: 300)
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        grid.show(browse.state, width: 345)
+        XCTAssertEqual(table.numberOfRows, 2)
+        browse.click(0)
+        core.key_down("Down", false, false, false, false, false)
+        browse.refresh()
+        XCTAssertEqual(browse.state.focus, 3)
+        grid.show(browse.state, width: 230)
+        XCTAssertEqual(table.numberOfRows, 3)
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
-        try XCTSkipUnless(BrowseModel.isOn, "BLAZE_BROWSE=1 turns it on")
         open("Iceland")
         func row(_ name: String) throws -> BrowseTreeRow {
             try XCTUnwrap((0..<browse.treeCount).map { browse.treeRow($0) }.first { $0.name == name })
@@ -144,14 +164,15 @@ final class BrowseTests: XCTestCase {
 
     /// Pictures of the pane, for looking at it without a screen: BLAZE_BROWSE_SHOTS=a folder.
     func testPictures() throws {
-        guard BrowseModel.isOn, let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else {
+        guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else {
             throw XCTSkip("only on request")
         }
         open("Iceland")
         let model = CoreModel()
         let views: [(String, CGFloat, () -> Void)] = [
             ("wide", 560, { self.browse.click(2) }), ("checked", 700, { _ = self.core.browse_check(self.browse.state.version, 3, false); self.browse.listWidth = 480 }), ("least", 180, {}),
-            ("nothing", 560, { self.browse.listWidth = 340;  self.browse.setFilter("xyz") }),
+            ("grid", 560, { self.browse.setGrid(true) }), ("gridleast", 180, {}),
+            ("nothing", 560, { self.browse.setGrid(false); self.browse.listWidth = 340; self.browse.setFilter("xyz") }),
         ]
         for dark in [true, false] {
             browse.setFilter("")
