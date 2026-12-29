@@ -16,6 +16,9 @@ pub(crate) struct BrowseTree {
     io: FsTreeIo,
     /// The archive that the viewer has open. It's the only one in the tree, and a click on it leads back into it.
     archive: Option<PathBuf>,
+    /// The folder that somebody is in, once it's known to be there. It keeps its row, even if it's hidden, or was made after the
+    /// one above it had been read.
+    there: Option<PathBuf>,
 }
 
 impl BrowseTree {
@@ -26,6 +29,16 @@ impl BrowseTree {
             tree: FsTree::new(above.unwrap_or(folder).to_path_buf()),
             io: FsTreeIo::default(),
             archive: None,
+            there: None,
+        }
+    }
+
+    fn keep_in_sight(&mut self) {
+        if let Some(folder) = &self.there {
+            self.tree.put_folder(folder);
+        }
+        if let Some(archive) = &self.archive {
+            self.tree.put_archive(archive, true);
         }
     }
 }
@@ -69,21 +82,17 @@ impl AppCore {
         let before = self.browse_tree_version();
         self.place_browse_tree();
         let show_archives = false; // they're among the files
-        if let Some(BrowseTree { tree, io, archive }) = &mut self.browse.tree {
+        if let Some(t) = &mut self.browse.tree {
             let mut news = false;
-            for (folder, inside) in io.rx.try_iter() {
-                io.pending.remove(&folder);
-                tree.set_sorted_children(&folder, inside);
+            for (folder, inside) in t.io.rx.try_iter() {
+                t.io.pending.remove(&folder);
+                t.tree.set_sorted_children(&folder, inside);
                 news = true;
             }
-            // Again after its folder was read anew. That, or one above it, may be hidden.
-            if let Some(archive) = archive.as_ref().filter(|_| news) {
-                archive
-                    .parent()
-                    .into_iter()
-                    .for_each(|f| tree.put_folder(f));
-                tree.put_archive(archive, true);
+            if news {
+                t.keep_in_sight();
             }
+            let BrowseTree { tree, io, .. } = t;
             super::tree::read_open_folders(tree, io, &self.tree_readers, self.now, show_archives);
         }
         self.browse_tree_version() != before
@@ -127,14 +136,19 @@ impl AppCore {
         let Some(t) = &mut self.browse.tree else {
             return;
         };
+        // The folder of an open archive is there. About another one, that's known when it has been read.
+        let was = t.there.take();
+        let known = at != *folder || was.as_ref() == Some(folder);
+        t.there = known.then(|| folder.clone());
+        if t.there != was {
+            t.keep_in_sight();
+        }
         if t.archive != archive {
             if let Some(last) = &t.archive {
                 t.tree.put_archive(last, false);
             }
-            if let Some(archive) = &archive {
-                t.tree.put_archive(archive, true);
-            }
             t.archive = archive;
+            t.keep_in_sight();
         }
         if t.tree.current() != Some(&at) {
             match t.archive.as_ref() == Some(&at) {
@@ -159,11 +173,12 @@ impl AppCore {
             let inside = listing.folders.iter().map(|f| f.path.clone());
             let inside = inside.map(DiskTarget::Directory).collect();
             t.tree.set_sorted_children(folder, inside);
-            t.tree.put_folder(folder);
         }
-        if let Some(archive) = &t.archive {
-            t.tree.put_archive(archive, true);
+        if let Place::Folder(folder) = &self.browse.place {
+            let read = self.browse.parts.iter().any(|(f, _)| f == folder);
+            t.there = read.then(|| folder.clone());
         }
+        t.keep_in_sight();
     }
 
     /// Whether folders are still being read for it, and since when.

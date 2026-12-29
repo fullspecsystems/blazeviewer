@@ -444,7 +444,7 @@ final class BrowseTests: XCTestCase {
 
     /// The core knows what's selected, and this only carries it over.
     func testSeveralRowsSelected() throws {
-        open("Iceland 2025")
+        open("Iceland")
         let at = { BrowseAt(row: $0, version: self.browse.state.version) }
         browse.click(at(1))
         browse.pickThrough(at(3))
