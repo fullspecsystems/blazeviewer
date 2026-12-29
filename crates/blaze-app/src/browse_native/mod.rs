@@ -183,6 +183,19 @@ impl Column {
             Column::Size => 72.0,
         }
     }
+
+    /// Its name in the settings (`browse_columns`).
+    fn id(self) -> &'static str {
+        match self {
+            Column::Modified => "modified",
+            Column::Kind => "kind",
+            Column::Size => "size",
+        }
+    }
+
+    fn of(id: &str) -> Option<Column> {
+        Column::ALL.into_iter().find(|c| c.id() == id)
+    }
 }
 
 /// How large a layout's pictures can be, in points, as the core has it: the grid from Explorer's Medium icons to its
@@ -354,6 +367,8 @@ struct Shared {
     browse_chords: Vec<blaze_app_core::KeyChord>,
     /// The filter took a key down for Browse: the character it makes isn't typed.
     ate_char: bool,
+    /// The sidebar's split has been let go: its width is kept once it's laid out.
+    keep_split: bool,
     /// The folder of the tree with the eye: where the viewer is; or "Viewing", while the viewer has those files.
     tree_eye: Option<PathBuf>,
     viewing_eye: bool,
@@ -1482,6 +1497,23 @@ impl NativePane {
 
     /// Bring the pane up to date with the core. Cheap when nothing changed. `top` is the window's chrome above the
     /// picture, and `width` the pane's, in pixels.
+    /// The sidebar's width, in points, and the columns beside the name, by their names, as somebody left them (kept in
+    /// the settings). `None`: the usual ones. A name this version doesn't know is passed over.
+    pub fn kept(&mut self, sidebar: Option<f32>, columns: Option<&[String]>) {
+        if let Some(points) = sidebar.filter(|w| w.is_finite() && *w > 0.0) {
+            self.tree_width = self.px(f64::from(points));
+            self.layout_key = None;
+        }
+        if let Some(ids) = columns {
+            let chosen: Vec<Column> = ids.iter().filter_map(|id| Column::of(id)).collect();
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.chosen = chosen;
+                s.columns_changed = true;
+            });
+        }
+    }
+
     pub fn sync(&mut self, core: &mut AppCore, size: (u32, u32), top: u32, width: u32, scale: f64) {
         let on = core.browse_on_screen();
         if on != self.shown {
@@ -1551,6 +1583,12 @@ impl NativePane {
                 current_w,
                 core.browse_sidebar(),
             );
+        }
+        if SHARED.with(|s| std::mem::take(&mut s.borrow_mut().keep_split)) {
+            push(Event::KeepWidths {
+                pane: None,
+                sidebar: Some((f64::from(self.tree_width) / self.scale.max(0.1)) as f32),
+            });
         }
         self.theme(core.hud_dark);
         let grid = view.layout == Layout::Grid;
@@ -2528,6 +2566,21 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             return LRESULT(0);
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            // A drag of the edge or the split has ended: the width it left is kept.
+            let (resize, scale) = SHARED.with(|s| (s.borrow().resize, s.borrow().scale.max(0.1)));
+            if msg == WM_LBUTTONUP {
+                let (x, _) = point_of(lp);
+                let points = |w: i32| (f64::from(w) / scale) as f32;
+                match resize {
+                    Some(Resize::Edge { x: from, width }) => push(Event::KeepWidths {
+                        pane: Some(points(width + x - from).max(browse_pane::LEAST)),
+                        sidebar: None,
+                    }),
+                    // What the pane leaves the list decides how wide the sidebar is: it's kept as it's laid out.
+                    Some(Resize::Split { .. }) => SHARED.with(|s| s.borrow_mut().keep_split = true),
+                    _ => {}
+                }
+            }
             SHARED.with(|s| s.borrow_mut().resize = None);
             if msg == WM_LBUTTONUP {
                 let _ = ReleaseCapture();
@@ -3641,6 +3694,8 @@ fn columns_menu(list: HWND) {
             s.chosen.insert(0, column);
         }
         s.columns_changed = true;
+        let kept = s.chosen.iter().map(|c| c.id().to_string()).collect();
+        s.events.push(Event::KeepColumns(kept));
     });
     push(Event::TakeKeys(true));
 }

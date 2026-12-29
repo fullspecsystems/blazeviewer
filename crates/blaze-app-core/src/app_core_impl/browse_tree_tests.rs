@@ -224,3 +224,37 @@ fn the_eye_in_the_tree_is_where_the_viewer_is() {
     wait(&mut core);
     assert_eq!(core.browse_viewer_name().as_deref(), Some("x.jpg"));
 }
+
+/// A dragged width is kept in whole points, nothing that isn't a number changes it, and the columns chosen are kept in
+/// their order. All of it comes back from the settings file.
+#[test]
+fn dragged_widths_and_shown_columns_are_kept() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip", 0);
+    core.persist_prefs = false;
+    assert_eq!(
+        (
+            core.settings.browse_width,
+            core.settings.browse_sidebar_width
+        ),
+        (None, None),
+        "nobody has dragged them yet"
+    );
+    core.browse_keep_widths(Some(412.6), None);
+    core.browse_keep_widths(None, Some(180.2));
+    core.browse_keep_widths(Some(f32::NAN), Some(f32::INFINITY));
+    assert_eq!(core.settings.browse_width, Some(413.0));
+    assert_eq!(core.settings.browse_sidebar_width, Some(180.0));
+    let columns = vec!["size".to_string(), "modified".to_string()];
+    core.browse_keep_columns(columns.clone());
+    let text = toml::to_string_pretty(&core.settings).unwrap();
+    let back: crate::settings::Settings = toml::from_str(&text).unwrap();
+    assert_eq!(
+        (
+            back.browse_width,
+            back.browse_sidebar_width,
+            back.browse_columns
+        ),
+        (Some(413.0), Some(180.0), Some(columns))
+    );
+}

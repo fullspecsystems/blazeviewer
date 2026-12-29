@@ -127,6 +127,13 @@ pub enum Event {
     Escape,
     /// Browse's own key from the keymap, pressed in the native filter, which has the keys then (task #260).
     ToggleBrowse,
+    /// A drag of Browse's edge (`pane`) or of its sidebar's has ended: the width it left, in points, to be kept.
+    KeepWidths {
+        pane: Option<f32>,
+        sidebar: Option<f32>,
+    },
+    /// The columns shown beside the name, in their order, by their names in the settings: to be kept.
+    KeepColumns(Vec<String>),
     /// View: the selected folder or files, or the folder that's listed, as the button says (`View::opens`).
     ViewPicked,
     /// Load a folder into the viewer: the row's, or with `None` the one that's listed.
@@ -299,6 +306,8 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::NamePicked => core.browse_name_picked(),
         Event::Escape => core.browse_escape(),
         Event::ToggleBrowse => core.toggle_browse(),
+        Event::KeepWidths { pane, sidebar } => core.browse_keep_widths(pane, sidebar),
+        Event::KeepColumns(columns) => core.browse_keep_columns(columns),
         Event::AllOpen => {
             core.browse_take_keys(true);
             core.browse_all_open();

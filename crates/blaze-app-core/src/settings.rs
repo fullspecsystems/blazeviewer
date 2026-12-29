@@ -494,6 +494,13 @@ pub struct Settings {
     pub browse_grid_size: Option<f32>,
     /// Whether Browse has its column with favorites, pins, drives and folders beside the list (the owner, 2026-12-29).
     pub browse_sidebar: bool,
+    /// How wide somebody dragged Browse, and its sidebar within it, in points (Windows and Linux; the Mac keeps its own
+    /// beside its columns, as a width on one system says nothing about another). `None`: nobody has, so the usual width.
+    pub browse_width: Option<f32>,
+    pub browse_sidebar_width: Option<f32>,
+    /// Which columns the list shows beside the name, in their order: "modified", "kind" and "size" (Windows). `None`:
+    /// nobody has chosen, so the usual ones.
+    pub browse_columns: Option<Vec<String>>,
     /// How somebody left Browse, for every folder (task #260): tiles and not a list, and the order of the rows by its name
     /// ("name", "size", "modified", "kind"; anything else is the usual order, folder by folder). Which folder Browse was
     /// in, and what was selected or filtered there, is never kept.
@@ -595,6 +602,9 @@ impl Default for Settings {
             browse_list_size: None,
             browse_grid_size: None,
             browse_sidebar: true,
+            browse_width: None,
+            browse_sidebar_width: None,
+            browse_columns: None,
             browse_grid: false,
             browse_sort: String::new(),
             browse_sort_reversed: false,
