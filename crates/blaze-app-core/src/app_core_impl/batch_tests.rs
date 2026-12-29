@@ -1261,6 +1261,26 @@ fn a_folder_still_being_read_doesnt_bring_them_in() {
     assert_eq!(left, [&files[0]], "the one that stayed may be found");
 }
 
+/// What a command calls the files it's about.
+#[test]
+fn only_pictures_are_called_photos() {
+    for (name, picture) in [
+        ("a.JPG", true),
+        ("a.cr2", true),
+        ("film.mkv", false),
+        ("song.flac", !crate::audio::enabled()),
+        ("mod.axel f", !crate::audio::enabled()),
+        ("book.cbz", false),
+        ("Old.photoslibrary", false),
+    ] {
+        assert_eq!(
+            is_picture(&Path::new("/mod/some").join(name)),
+            picture,
+            "{name}"
+        );
+    }
+}
+
 /// Random commands on real files. Whatever happens, no file is ever lost or changed, the deck is
 /// what's in the folder, and undoing everything brings it all back.
 #[test]

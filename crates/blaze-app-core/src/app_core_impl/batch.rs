@@ -711,7 +711,8 @@ mod tests;
 
 /// By its name: whether the words can say "photo".
 fn is_picture(path: &Path) -> bool {
-    let name = path.to_string_lossy();
+    // Not the whole path: an Amiga module says what it is at the start of its name.
+    let name = crate::fs_tree::display_name(path);
     let ending = path.extension().and_then(|e| e.to_str());
     ending
         .and_then(crate::video::VideoContainer::from_extension)
