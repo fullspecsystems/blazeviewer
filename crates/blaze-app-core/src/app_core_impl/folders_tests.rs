@@ -153,7 +153,9 @@ fn a_folder_moves_with_everybody_in_it() {
     settle(&mut core);
     core.settings.pinned_folders = vec![root.join("trip/in/deep")];
     let to = root.join("other");
-    assert!(core.browse_put(vec![root.join("trip/in/")], &to, Put::Usual));
+    // With a slash at its end, which a join with one in it doesn't always leave there on Windows.
+    let folder = root.join("trip/in").join("");
+    assert!(core.browse_put(vec![folder], &to, Put::Usual));
     assert!(core.renaming(), "nothing else starts meanwhile");
     done(&mut core);
     // There's another "in" over there, and it stays as it is.

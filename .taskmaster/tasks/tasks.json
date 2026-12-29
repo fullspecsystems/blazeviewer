@@ -2574,12 +2574,23 @@
           361
         ],
         "subtasks": []
+      },
+      {
+        "id": 372,
+        "title": "Browse: thumbnails while blazing, from what's decoded anyway",
+        "description": "The owner, 2026-12-29, low priority ('Not worth losing sleep over'): while blazing, rows and tiles that fly by show the file type's icon, though the viewer decodes those photos anyway. Thumbs::offer (thumbs.rs) already makes the strip's tiles from photos that were decoded for the viewer, on a thread of its own and without waiting when its queue is full, once `capture` is on. If an open Browse turned that on and took its tiles from there first (`strips_item` looks already), the photos ahead would mostly have a picture before their page turns. Nothing may be decoded twice, and the photos per second have to stay: Giz's six runs on the MacBook Air held 60 at 60 Hz with the list following (fab56357, 2 late frames of 537 in a flat list, longest tick 7.9 ms). That tick is also worth a look on a 120 Hz screen.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          260
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 122,
+      "taskCount": 123,
       "completedCount": 3,
       "tags": [
         "master"

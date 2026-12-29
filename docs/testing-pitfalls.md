@@ -217,6 +217,12 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   finishes in under a second after a C change is the sign. Look for a string of the change in the built DLL, and touch the file
   (`(Get-Item f).LastWriteTime = Get-Date`) before building. (Hit 2026-12-28 with the speech engine's shim.)
 
+- **A folder's date is wrong on Windows, though nobody has touched the folder:** `DirEntry::metadata()` there comes from the listing of the
+  folder above, which NTFS brings up to date some time later. Two looks at the same folder a moment apart differ. Ask the folder itself
+  (`std::fs::symlink_metadata(path)`). (Hit 2026-12-29: a copy looked as if it hadn't kept its dates.)
+- **A path loses the slash at its end on Windows:** a temporary folder's canonical path begins with `\\?\`, and joining `"trip/in/"` to such a
+  one takes the text apart and drops the last slash. Join the name, and then an empty one: `root.join("in").join("")`. (Hit 2026-12-29.)
+
 ## Comparing pictures with a reference
 
 - **Nearly every picture matches its reference, and real files still come out wrong.** Three things together hid that most labels were

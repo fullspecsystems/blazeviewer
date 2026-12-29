@@ -605,7 +605,13 @@ impl AppCore {
         self.browse.arriving &= self.scanning;
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
-        new |= self.browse.poll();
+        if self.browse.poll() {
+            new = true;
+            // The photo on screen may have come back a moment ago, before its row did.
+            if self.browse.waits_at.is_some() {
+                self.go_along();
+            }
+        }
         if self.browse.rows_match() {
             if self.browse.opens_soon {
                 self.browse_open_found();

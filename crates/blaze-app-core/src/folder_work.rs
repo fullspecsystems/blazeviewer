@@ -585,7 +585,9 @@ mod tests {
             for e in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap()) {
                 let path = e.path();
                 let name = path.strip_prefix(root).unwrap().display().to_string();
-                let (kind, about) = (e.file_type().unwrap(), e.metadata().unwrap());
+                // Not the entry's own: Windows brings a folder's date there up to date some time later.
+                let about = std::fs::symlink_metadata(&path).unwrap();
+                let kind = about.file_type();
                 let date = about.modified().unwrap();
                 if kind.is_dir() {
                     all.push(format!("{name}/ {date:?}"));
