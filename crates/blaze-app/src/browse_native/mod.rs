@@ -294,8 +294,7 @@ struct Shared {
     wheel_rest: f32,
     /// The list's size, in points, for the room its names need.
     list_points: f32,
-    /// Somebody checked a row: the checks are read again, even if as many are checked as before.
-    marks_stale: bool,
+
     /// The row the button last went down on, for its double-click.
     pressed: Option<At>,
     /// The row that's selected, and how many are checked: the photo on screen has no outline when it's all that's
@@ -345,9 +344,7 @@ pub(super) fn push(event: Event) {
         if matches!(event, Event::Size { .. }) {
             s.events.retain(|e| !matches!(e, Event::Size { .. }));
         }
-        if matches!(event, Event::Check { .. }) {
-            s.marks_stale = true;
-        }
+
         s.events.push(event);
     });
 }
@@ -661,11 +658,12 @@ pub struct NativePane {
     grid: Option<bool>,
     columns_in_grid: usize,
     marks: Option<(u64, usize, Option<usize>)>,
-    /// The version and count of checks that every row's check was last read for.
-    checks: Option<(u64, usize)>,
+    /// The version and the core's number for the checks that every row's check was last read for.
+    checks: Option<(u64, u64)>,
     in_view: Option<(u64, usize, usize)>,
     facts_version: u64,
-    folder: Option<Option<PathBuf>>,
+    /// The folder listed and its name, as the heading was last written for them.
+    folder: Option<(Option<PathBuf>, String)>,
     can: [bool; 4],
     away: Option<bool>,
     tree_width: i32,
@@ -1379,13 +1377,11 @@ impl NativePane {
             self.sort = Some(view.sort);
             self.arrows(view.sort);
         }
-        if self.folder.as_ref() != Some(&view.folder) {
-            let text = match &view.folder {
-                Some(folder) => folder.display().to_string(),
-                None => "Everything open".to_string(),
-            };
+        let heading = (view.folder.clone(), view.title.clone());
+        if self.folder.as_ref() != Some(&heading) {
+            let text = browse_pane::heading_text(&view);
             SHARED.with(|s| s.borrow_mut().title = wide(&text));
-            self.folder = Some(view.folder.clone());
+            self.folder = Some(heading);
             self.repaint_pane();
         }
         let can = [
@@ -1419,7 +1415,7 @@ impl NativePane {
             self.away = Some(away);
             self.repaint_pane();
         }
-        self.rows_in_view(core, view.version, view.rows, view.checked);
+        self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
     }
 
     /// How many pictures a line of the grid has, for Up and Down. Measured every turn, after the rows are in: a scroll
@@ -1662,7 +1658,13 @@ impl NativePane {
     }
 
     /// The rows in view: which they are, for the core, and their dates, sizes, pictures and marks.
-    fn rows_in_view(&mut self, core: &mut AppCore, version: u64, count: usize, checked: usize) {
+    fn rows_in_view(
+        &mut self,
+        core: &mut AppCore,
+        version: u64,
+        count: usize,
+        (checked, checks_changed): (usize, u64),
+    ) {
         if count == 0 {
             return;
         }
@@ -1692,9 +1694,9 @@ impl NativePane {
         let facts = core.browse_tiles_version();
         let marks = (version, checked, core.displayed_item);
         let moved = self.in_view != Some((version, first, last));
-        let checks = (version, checked);
-        let stale = SHARED.with(|s| std::mem::take(&mut s.borrow_mut().marks_stale));
-        if self.checks != Some(checks) || stale {
+        // The core's number moves whenever a check may have come or gone, so every row's are read again only then.
+        let checks = (version, checks_changed);
+        if self.checks != Some(checks) {
             // Every row's checks, not only those in sight: a drag takes whatever is checked, out of sight too. Only when
             // the checks change, never for a photo that comes on screen, and without asking the core when none are.
             self.checks = Some(checks);

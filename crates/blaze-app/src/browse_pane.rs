@@ -108,6 +108,16 @@ pub enum Event {
     },
 }
 
+/// The heading over the rows: the folder's path as Explorer's address bar has it, or else what's listed by its name (an
+/// archive, an album), or everything the viewer has open.
+pub fn heading_text(view: &blaze_app_core::browse::View) -> String {
+    match &view.folder {
+        Some(folder) => folder.display().to_string(),
+        None if !view.title.is_empty() => view.title.clone(),
+        None => "Everything open".to_string(),
+    }
+}
+
 /// How a column's first click sorts, as in Explorer: names from A, dates and sizes from the newest and largest.
 pub fn sort_after(now: Sort, by: SortBy) -> Sort {
     let same = now.by == by || (by == SortBy::Name && now.by == SortBy::Folder);
@@ -242,6 +252,24 @@ pub fn explorer_kb(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_heading_is_the_path_or_else_the_name() {
+        use blaze_app_core::browse::View;
+        let folder = std::path::PathBuf::from("photos").join("2026");
+        let in_folder = View {
+            folder: Some(folder.clone()),
+            title: "2026".into(),
+            ..View::default()
+        };
+        assert_eq!(heading_text(&in_folder), folder.display().to_string());
+        let archive = View {
+            title: "trip.zip".into(),
+            ..View::default()
+        };
+        assert_eq!(heading_text(&archive), "trip.zip");
+        assert_eq!(heading_text(&View::default()), "Everything open");
+    }
+
     use super::*;
 
     #[test]

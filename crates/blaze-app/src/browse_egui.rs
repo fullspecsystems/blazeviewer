@@ -166,10 +166,7 @@ fn bar(
             ui.add_space(2.0);
         }
         ui.add_space(6.0);
-        let text = match &view.folder {
-            Some(folder) => folder.display().to_string(),
-            None => "Everything open".to_string(),
-        };
+        let text = browse_pane::heading_text(view);
         let width = ui.available_width() - PAD;
         ui.add_sized(
             egui::vec2(width, 32.0),
