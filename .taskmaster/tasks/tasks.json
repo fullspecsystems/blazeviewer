@@ -1893,26 +1893,32 @@
           {
             "id": 5,
             "title": "Browse has its own folder",
-            "description": "The owner, 2026-12-28: browsing never changes what's in the viewer. A listing of its own, with folders among the rows, read off the app's thread. Into a folder, out of it, and opening a file from there.",
-            "status": "in-progress"
+            "description": "The owner, 2026-12-28: browsing never changes what's in the viewer. A listing of its own, with folders among the rows, read off the app's thread. Into a folder, out of it, and opening a file from there. Done 2026-12-28 in the shared core: browse_folder.rs.",
+            "status": "done"
           },
           {
             "id": 2,
             "title": "Thumbnails, sizes and dates for the rows",
-            "description": "ThumbDemand knows one list in rising order. Browse needs its rows in any order, beside the strip, within the one budget.",
-            "status": "pending"
+            "description": "ThumbDemand knows one list in rising order. Browse needs its rows in any order, beside the strip, within the one budget. Done 2026-12-28 in the shared core: browse_tiles.rs. Albums of a photo library still go without Browse's own tiles.",
+            "status": "done"
           },
           {
             "id": 6,
             "title": "Keys by context",
-            "description": "Browse, a text field and the viewer each say what a key means there. Arrows move the active file or folder, as in Finder.",
+            "description": "Browse, a text field and the viewer each say what a key means there. Arrows move the active file or folder, as in Finder. Done 2026-12-28 in the shared core: browse_keys.rs. No host passes keys to it yet.",
+            "status": "done"
+          },
+          {
+            "id": 8,
+            "title": "Work out the interface with the owner",
+            "description": "What Finder and Explorer do, what's open, and something to try: see browse-plan.md. Nothing visible is built in before that.",
             "status": "pending"
           },
           {
             "id": 7,
             "title": "The picture in part of the window",
-            "description": "A divider that can be dragged without a new decode for every step. On the Mac first.",
-            "status": "pending"
+            "description": "A divider that can be dragged without a new decode for every step. On the Mac first. The renderer and the core know insets at every edge (Windows and Linux need them). On the Mac the picture's own view gets smaller instead. The divider itself comes with the interface.",
+            "status": "done"
           },
           {
             "id": 3,
@@ -1926,7 +1932,8 @@
             "description": "With blaze-ui, after the Mac trial.",
             "status": "pending"
           }
-        ]
+        ],
+        "details": " || Plan since 2026-12-28: .taskmaster/docs/browse-plan.md"
       },
       {
         "id": 262,
