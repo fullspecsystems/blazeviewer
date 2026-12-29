@@ -200,6 +200,9 @@ fn same_deck(one: *const dyn ItemSource, other: &Arc<dyn ItemSource>) -> bool {
     std::ptr::addr_eq(one, Arc::as_ptr(other))
 }
 
+/// The files of a listing, and what's known about each of its entries.
+pub(crate) type Known = (Weak<dyn ItemSource>, Arc<[crate::browse_tiles::Facts]>);
+
 #[cfg(test)]
 pub(crate) type ReadFolder = Arc<
     dyn Fn(
@@ -224,7 +227,7 @@ pub struct Browse {
     pub(crate) reading: Option<Reading>,
     pub(crate) trouble: Option<Trouble>,
     /// Sizes and dates of all files of a listing that came without them, and which that is.
-    pub(crate) known: Option<(Weak<dyn ItemSource>, Arc<[crate::browse_tiles::Facts]>)>,
+    pub(crate) known: Option<Known>,
     /// Those on their way.
     pub(crate) asking: Option<crate::browse_tiles::Asking>,
     /// The folder may have changed since it was read.

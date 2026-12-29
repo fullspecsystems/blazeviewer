@@ -245,7 +245,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let locked = dir.path().join("locked");
             std::fs::create_dir(&locked).unwrap();
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
             // Whoever is root may look anywhere.
             if std::fs::read_dir(&locked).is_err() {
                 assert_eq!(kind(&locked), Err(io::ErrorKind::PermissionDenied));

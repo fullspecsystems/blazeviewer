@@ -918,7 +918,23 @@ fn decode_for_purpose(
             crate::video::item_kind(source, item),
             crate::video::LibraryItemKind::Image
         ) {
-            if let Ok(bytes) = source.bytes(item) {
+            // A JPEG has its small picture right at the beginning. Of a photo on a share that's a small part of what
+            // reading all of it would take, and most photos from a camera or a phone have one.
+            let mut whole = None;
+            if is_jpeg_name(source.name(item)) {
+                if let Ok(start) = source.bytes_prefix(item, PREVIEW_PREFIX_BYTES) {
+                    has_read_photo(source, item, cancel)?;
+                    if let Some(img) = blaze_decode::exif_thumbnail(&start) {
+                        return Ok(img);
+                    }
+                    if start.len() < PREVIEW_PREFIX_BYTES {
+                        whole = Some(start); // that was all of it
+                    } else {
+                        crate::decode_pool::reads_again();
+                    }
+                }
+            }
+            if let Ok(bytes) = whole.map_or_else(|| source.bytes(item), Ok) {
                 has_read_photo(source, item, cancel)?;
                 if let Some(img) = blaze_decode::exif_thumbnail(&bytes) {
                     return Ok(img);
@@ -2540,6 +2556,84 @@ mod tests {
             vec![0, 0, 0, 0],
             "fully transparent — draws nothing"
         );
+    }
+
+    /// A folder of one photo that counts what's read of it.
+    struct Counting(Vec<u8>, std::sync::atomic::AtomicUsize);
+
+    impl blaze_source::ItemSource for Counting {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _i: usize) -> &str {
+            "photo.jpg"
+        }
+        fn bytes(&self, i: usize) -> std::io::Result<Vec<u8>> {
+            self.bytes_prefix(i, usize::MAX)
+        }
+        fn bytes_prefix(&self, _i: usize, max: usize) -> std::io::Result<Vec<u8>> {
+            let part = self.0[..self.0.len().min(max)].to_vec();
+            self.1
+                .fetch_add(part.len(), std::sync::atomic::Ordering::Relaxed);
+            Ok(part)
+        }
+    }
+
+    /// A photo of 640 x 480, with a small picture of `small` pixels in front if there's to be one, and `more` bytes behind it
+    /// that make the file as large as a camera's.
+    fn photo_with(small: Option<(u32, u32)>, more: usize) -> Vec<u8> {
+        let picture = |w: u32, h: u32, grey: u8| {
+            let pixels = vec![grey; (w * h * 4) as usize];
+            blaze_encode::encode_jpeg_rgba8(&pixels, w, h, 80).unwrap()
+        };
+        let mut photo = picture(640, 480, 90);
+        if let Some((w, h)) = small {
+            let thumb = picture(w, h, 200);
+            // Two directories: one without anything, and one that says where the small picture is.
+            let mut exif = b"Exif\0\0MM\0*\0\0\0\x08\0\0\0\0\0\x0e\0\x02".to_vec();
+            for (tag, value) in [(0x0201u16, 44u32), (0x0202, thumb.len() as u32)] {
+                exif.extend(tag.to_be_bytes());
+                exif.extend([0, 4, 0, 0, 0, 1]);
+                exif.extend(value.to_be_bytes());
+            }
+            exif.extend([0; 4]);
+            assert_eq!(exif.len() - 6, 44);
+            exif.extend(thumb);
+            let mut segment = vec![0xFF, 0xE1];
+            segment.extend((exif.len() as u16 + 2).to_be_bytes());
+            segment.extend(exif);
+            photo.splice(2..2, segment);
+        }
+        photo.extend(vec![0; more]);
+        photo
+    }
+
+    /// The small picture of a photo from a camera is right at the beginning of its file, and the whole file was read for
+    /// it: 10 MB and more for every thumbnail of a folder on a share.
+    #[test]
+    fn a_thumbnail_reads_only_the_beginning_of_a_photo() {
+        use crate::decode_pool::Purpose;
+        let cancel = AtomicBool::new(false);
+        let fit = Some(FitBox {
+            max_width: 512,
+            max_height: 512,
+        });
+        let tile = |photo: Vec<u8>| {
+            let source = Counting(photo, Default::default());
+            let img = decode_item_for(&source, 0, fit, true, Purpose::Thumb, &cancel).unwrap();
+            let read = source.1.into_inner();
+            ((img.width, img.height), img.pixels[0], source.0.len(), read)
+        };
+        let large = 8 << 20;
+        let (size, grey, _, read) = tile(photo_with(Some((160, 120)), large));
+        assert_eq!((size, read), ((160, 120), PREVIEW_PREFIX_BYTES));
+        assert!(grey.abs_diff(200) < 4, "it's the small one");
+        // Without one, all of it is needed. A small file isn't read twice.
+        let (size, grey, all, read) = tile(photo_with(None, large));
+        assert_eq!((size, read), ((512, 384), all + PREVIEW_PREFIX_BYTES));
+        assert!(grey.abs_diff(90) < 4);
+        let (size, _, all, read) = tile(photo_with(None, 100));
+        assert_eq!((size, read), ((512, 384), all));
     }
 
     /// **The feature's central promise.** Both leaks Phase 0 fixed lived in entry
