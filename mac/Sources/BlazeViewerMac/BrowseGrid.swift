@@ -274,6 +274,10 @@ struct BrowseGrid: NSViewRepresentable {
         }
 
         func show(_ now: BrowseState, width: CGFloat) {
+            // Somebody has chosen the list, and this is shown once more before it goes. A list's state has the list's own
+            // size: counted by that, the columns would be others, the core would be told, and that would turn the grid on
+            // again. A view that's leaving says nothing and lays nothing out.
+            guard now.grid else { return }
             let was = shown
             shown = now
             // Scroll bars that are always there take their room from the pictures.

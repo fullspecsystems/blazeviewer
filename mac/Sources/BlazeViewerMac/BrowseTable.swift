@@ -514,6 +514,8 @@ struct BrowseList: NSViewRepresentable {
         }
 
         func show(_ now: BrowseState, width: CGFloat) {
+            // The grid has been chosen and this is on its way out: its rows aren't laid out as high as the grid's pictures.
+            guard !now.grid else { return }
             let was = shown
             shown = now
             table.strong = now.hasKeys

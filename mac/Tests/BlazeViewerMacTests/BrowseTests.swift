@@ -1084,6 +1084,44 @@ final class BrowseTests: XCTestCase {
         browse.setGrid(false)
     }
 
+    /// When somebody presses List, the grid is shown once more before it goes, with the state of a list. That state has the
+    /// list's own size. The grid counted other columns for it, told the core how many, and by that turned itself on again:
+    /// the button did nothing (2026-12-29). A view that's leaving says nothing and lays nothing out.
+    func testTheViewThatsLeavingSaysNothing() throws {
+        open("Iceland")
+        browse.setGrid(false)
+        browse.setSize(16)
+        browse.setGrid(true, columns: 1)
+        browse.setSize(160)
+        let grid = BrowseGrid.Coordinator(browse)
+        let around = grid.make()
+        around.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        grid.show(browse.state, width: 400)
+        XCTAssertEqual([browse.state.grid ? 1 : 0, Int(browse.state.size)], [1, 160])
+        let tiles = try XCTUnwrap(around.documentView as? NSTableView)
+        let high = tiles.rowHeight
+
+        browse.setGrid(false)
+        XCTAssertEqual([browse.state.grid ? 1 : 0, Int(browse.state.size)], [0, 16], "the list, with its own size")
+        grid.show(browse.state, width: 400)
+        XCTAssertFalse(browse.state.grid, "the list it is")
+        XCTAssertEqual(tiles.rowHeight, high, "nothing is laid out for a size that isn't the grid's")
+
+        // The other way round: the list that's leaving doesn't lay its rows out as high as the grid's pictures.
+        let list = BrowseList.Coordinator(browse)
+        let scroll = list.make()
+        scroll.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(table.rowHeight, 20)
+        browse.setGrid(true)
+        XCTAssertEqual([browse.state.grid ? 1 : 0, Int(browse.state.size)], [1, 160])
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(table.rowHeight, 20)
+        XCTAssertTrue(browse.state.grid)
+        browse.setGrid(false)
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")
