@@ -68,10 +68,10 @@ impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match &self.what {
             What::HalfAField => write!(f, "A field needs a % on both sides, like %title%."),
-            What::NoEnd => write!(f, "There’s a [ without its ]."),
-            What::NoBeginning => write!(f, "There’s a ] without its [."),
+            What::NoEnd => write!(f, "There's a [ without its ]."),
+            What::NoBeginning => write!(f, "There's a ] without its [."),
             What::CallWithoutEnd(name) => write!(f, "${name}( needs a ) at its end."),
-            What::NoSuchFunction(name) => write!(f, "Blaze doesn’t know ${name}."),
+            What::NoSuchFunction(name) => write!(f, "Blaze doesn't know ${name}."),
             What::WrongCount(name, 1) => write!(f, "${name} takes one thing in its brackets."),
             What::WrongCount(name, n) => write!(
                 f,
@@ -248,10 +248,10 @@ mod tests {
                 2,
                 "A field needs a % on both sides, like %title%.",
             ),
-            ("x[%disc%-", 1, "There’s a [ without its ]."),
-            ("%disc%] ", 6, "There’s a ] without its [."),
+            ("x[%disc%-", 1, "There's a [ without its ]."),
+            ("%disc%] ", 6, "There's a ] without its [."),
             ("é$num(%track%,2", 2, "$num( needs a ) at its end."),
-            ("$nmu(%track%,2)", 0, "Blaze doesn’t know $nmu."),
+            ("$nmu(%track%,2)", 0, "Blaze doesn't know $nmu."),
             ("$lower(a,b)", 0, "$lower takes one thing in its brackets."),
             (
                 "$Num(%track%)",

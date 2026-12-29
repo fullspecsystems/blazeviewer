@@ -1081,6 +1081,8 @@ name = "blaze-pattern"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]

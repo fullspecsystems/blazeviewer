@@ -271,6 +271,13 @@ fn tags_at_the_end_are_read_and_hidden() {
     assert_eq!(shown(&file).unwrap(), audio());
 }
 
+/// FFmpeg has a name of its own for the year in these.
+#[test]
+fn the_year_as_ffmpeg_writes_it() {
+    let file = [audio(), ape(&[("date", 0, b"2009")])].concat();
+    assert_eq!(first(&read_tags(&file), Field::Date), "2009");
+}
+
 /// The version makes FFmpeg skip the tag by its size, and a footer counts.
 #[test]
 fn an_id3_tag_is_one_thing_to_skip() {

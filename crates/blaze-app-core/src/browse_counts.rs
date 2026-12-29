@@ -142,14 +142,14 @@ fn stays_closed(folder: &Path) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn in_the_cloud(about: &std::fs::Metadata) -> bool {
+pub(crate) fn in_the_cloud(about: &std::fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
     const SF_DATALESS: u32 = 0x4000_0000;
     about.st_flags() & SF_DATALESS != 0
 }
 
 #[cfg(windows)]
-fn in_the_cloud(about: &std::fs::Metadata) -> bool {
+pub(crate) fn in_the_cloud(about: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
@@ -158,7 +158,7 @@ fn in_the_cloud(about: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn in_the_cloud(_: &std::fs::Metadata) -> bool {
+pub(crate) fn in_the_cloud(_: &std::fs::Metadata) -> bool {
     false
 }
 

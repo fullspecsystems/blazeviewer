@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
 
 [dev-dependencies]
 proptest = "1"

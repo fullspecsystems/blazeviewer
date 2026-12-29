@@ -191,7 +191,7 @@ fn split_name(name: &str) -> (Option<String>, Option<String>) {
 }
 
 /// First matching tag's value (case-insensitive on the tag name), trimmed and non-empty.
-fn field<'a>(exif: &'a [(String, String)], tag: &str) -> Option<&'a str> {
+pub(crate) fn field<'a>(exif: &'a [(String, String)], tag: &str) -> Option<&'a str> {
     exif.iter()
         .find(|(t, _)| t.eq_ignore_ascii_case(tag))
         .map(|(_, v)| v.trim())
@@ -213,7 +213,7 @@ fn salient_datetime(exif: &[(String, String)], now: Option<(i32, u32, u32)>) -> 
 /// Parse an EXIF datetime (`"YYYY:MM:DD HH:MM:SS"`, the standard form) into its
 /// components. Tolerant of a missing time (`"YYYY:MM:DD"` → midnight). `None` if the
 /// date part doesn't parse.
-fn parse_exif_datetime(raw: &str) -> Option<(i32, u32, u32, u32, u32, u32)> {
+pub(crate) fn parse_exif_datetime(raw: &str) -> Option<(i32, u32, u32, u32, u32, u32)> {
     let mut halves = raw.trim().splitn(2, [' ', 'T']);
     let date = halves.next()?;
     let time = halves.next().unwrap_or("00:00:00");
@@ -235,7 +235,10 @@ fn parse_exif_datetime(raw: &str) -> Option<(i32, u32, u32, u32, u32, u32)> {
 /// A capture time worth dropping: the camera/scanner epoch-default stamps (1970/1980/2000
 /// -01-01 at midnight) that mean "clock never set", or a date in the future relative to
 /// `now` (a mis-set clock — a photo can't be taken after today).
-fn is_junk_datetime(dt: (i32, u32, u32, u32, u32, u32), now: Option<(i32, u32, u32)>) -> bool {
+pub(crate) fn is_junk_datetime(
+    dt: (i32, u32, u32, u32, u32, u32),
+    now: Option<(i32, u32, u32)>,
+) -> bool {
     let (y, mo, d, h, mi, s) = dt;
     let epoch_default = (mo, d, h, mi, s) == (1, 1, 0, 0, 0) && matches!(y, 1970 | 1980 | 2000);
     let future = now.is_some_and(|n| (y, mo, d) > n);
@@ -294,6 +297,17 @@ fn salient_location(exif: &[(String, String)]) -> Option<String> {
             lon_ref
         )),
     }
+}
+
+/// Where a photo was taken, in degrees.
+pub(crate) fn coordinates(exif: &[(String, String)]) -> Option<(f64, f64)> {
+    let of = |tag: &str, side: &str| {
+        coord_to_decimal(field(exif, tag)?, field(exif, side).unwrap_or(""))
+    };
+    Some((
+        of("GPSLatitude", "GPSLatitudeRef")?,
+        of("GPSLongitude", "GPSLongitudeRef")?,
+    ))
 }
 
 /// Parse a GPS coordinate value into signed decimal degrees. Accepts decimal degrees

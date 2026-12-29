@@ -174,18 +174,21 @@ impl Places {
         Some(self.line(self.places + self.regions + self.countries + zone))
     }
 
+    /// The town and the country, for a folder's name: Vancouver also in Coal Harbour. No town far from any.
+    pub fn town(&self, lat: f64, lon: f64) -> Option<(Option<&str>, &str)> {
+        let near = self.near(lat, lon, AROUND);
+        let nearest = near.iter().min_by(closest)?;
+        let place = town_of(&near).or((nearest.km <= 20.0).then_some(nearest));
+        let country = self.region(place.unwrap_or(nearest).at).1;
+        Some((place.map(|p| self.line(p.at)), country))
+    }
+
     /// "Coal Harbour, Vancouver" in a large town, "Banff, Alberta" or "Venice, Italy" elsewhere,
     /// "Møre og Romsdal, Norway" far from any place, and nothing at sea.
     pub fn name(&self, lat: f64, lon: f64) -> Option<String> {
         let near = self.near(lat, lon, AROUND);
         let nearest = near.iter().min_by(closest)?;
-        // A large town reaches further than a small one, and right beside a small one it doesn't.
-        let reaches = |n: &&Near| n.km <= 2.0 + (0.015 * n.people.sqrt()).min(25.0);
-        let pull = |n: &Near| n.km / n.people.powf(0.4);
-        let town = near
-            .iter()
-            .filter(|n| !n.part && n.people > 0.0 && reaches(n))
-            .min_by(|a, b| pull(a).total_cmp(&pull(b)));
+        let town = town_of(&near);
         let part = near.iter().filter(|n| n.part && n.km <= 2.5);
         if let (Some(town), Some(part)) =
             (town.filter(|t| t.people >= 50_000.0), part.min_by(closest))
@@ -205,6 +208,17 @@ impl Places {
     }
 }
 
+/// The town that somebody there would say they're in.
+fn town_of(near: &[Near]) -> Option<&Near> {
+    // A large town reaches further than a small one, and right beside a small one it doesn't.
+    let reaches = |n: &&Near| n.km <= 2.0 + (0.015 * n.people.sqrt()).min(25.0);
+    let pull = |n: &Near| n.km / n.people.powf(0.4);
+    let towns = near
+        .iter()
+        .filter(|n| !n.part && n.people > 0.0 && reaches(n));
+    towns.min_by(|a, b| pull(a).total_cmp(&pull(b)))
+}
+
 /// "Monaco", not "Monaco, Monaco".
 fn both(narrow: &str, wide: &str) -> String {
     if narrow.is_empty() || narrow == wide {
@@ -216,6 +230,21 @@ fn both(narrow: &str, wide: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// For a folder: never a part of a town, and the country beside it.
+    #[test]
+    fn a_town_and_its_country() {
+        let places = load();
+        for (lat, lon, town, country) in [
+            (49.3017, -123.1417, Some("Vancouver"), "Canada"),
+            (48.8584, 2.2945, Some("Paris"), "France"),
+            (51.3217, -116.1860, Some("Lake Louise"), "Canada"),
+        ] {
+            assert_eq!(places.town(lat, lon), Some((town, country)), "{town:?}");
+        }
+        assert_eq!(places.town(0.0, 0.0), None);
+        assert_eq!(places.town(40.0, -40.0), None, "at sea");
+    }
 
     #[test]
     fn well_known_sights_get_the_name_people_use() {

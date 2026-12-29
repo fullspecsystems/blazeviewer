@@ -103,7 +103,8 @@ fn one(cur: &mut Cur, key: &str, at: u64, len: u64, out: &mut Tags) -> Res<()> {
         "album" => Field::Album,
         "track" => Field::Track,
         "disc" => Field::Disc,
-        "year" => Field::Date,
+        // The second one is FFmpeg's.
+        "year" | "date" => Field::Date,
         "genre" => Field::Genre,
         "composer" => Field::Composer,
         "comment" => Field::Comment,

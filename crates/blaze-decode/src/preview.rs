@@ -279,6 +279,21 @@ fn page_dims(ext: &str, bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// How wide and how high a picture is, as it's shown, from the beginning of its file. `None` also for RAW, whose header can mean the preview in it.
+pub fn shown_size(ext: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    if crate::raw::is_raw_extension(ext) {
+        return None;
+    }
+    let (w, h) = match bytes.starts_with(b"\xff\xd8") {
+        true => crate::jpeg_sof_dims(bytes)?,
+        false => page_dims(ext, bytes)?,
+    };
+    match crate::exif_orientation(bytes) {
+        5..=8 => Some((h, w)),
+        _ => Some((w, h)),
+    }
+}
+
 /// Refuse a raster over the pixel cap, or one whose size can't be read: the cap is checked
 /// before every decode, never skipped (a reader that can't say how big a picture is would
 /// decode it whole).

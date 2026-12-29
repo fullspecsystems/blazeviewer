@@ -176,7 +176,8 @@ fn attribute(
         "WM/AlbumArtist" => Some(Field::AlbumArtist),
         "WM/TrackNumber" => Some(Field::Track),
         "WM/PartOfSet" => Some(Field::Disc),
-        "WM/Year" => Some(Field::Date),
+        // The second one is FFmpeg's.
+        "WM/Year" | "date" => Some(Field::Date),
         "WM/Genre" => Some(Field::Genre),
         "WM/Composer" => Some(Field::Composer),
         "WM/Lyrics" => Some(Field::Lyrics),

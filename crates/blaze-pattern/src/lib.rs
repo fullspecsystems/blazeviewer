@@ -10,7 +10,7 @@
 //! | `/` or `\` | A folder. Only one that's typed, never one in a value |
 //! | `$num(%track%,2)` | A function, see [`Function`] |
 //! | `$1`, `${12}` | What a ( ) of a regular expression found |
-//! | `'%'` | That sign itself. The same for `[`, `]`, `$`, `/`, `(`, `)` and `,` |
+//! | `'%'` | That sign itself. The same for `[`, `]`, `$`, `(`, `)` and `,`. A `/` or `\\` becomes a hyphen, since no name can have one |
 
 mod eval;
 mod names;
@@ -18,7 +18,7 @@ mod order;
 mod parse;
 
 pub use eval::{Fields, Filled, Value};
-pub use names::{fit, tidy, Limit, Rules};
+pub use names::{composed, fit, tidy, Limit, Rules};
 pub use order::{order, Step};
 pub use parse::{parse, Function, Trouble, What};
 
