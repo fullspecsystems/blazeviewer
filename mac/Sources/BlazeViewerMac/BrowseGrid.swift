@@ -89,6 +89,8 @@ final class BrowseTile: NSView, NSDraggingSource {
     /// photo, in the corner opposite the check.
     private let eye = NSImageView()
     private let ground = NSView()
+    /// How much is in a folder, on its icon (task #365).
+    private let count = BrowseCount.onIcon()
     /// How large the eye's ground is. Smaller on a small picture.
     private var eyeSide: CGFloat = 0
     /// The row this shows, of the rows it was drawn from.
@@ -129,7 +131,8 @@ final class BrowseTile: NSView, NSDraggingSource {
         ground.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
         ground.identifier = BrowseMark.eyeID
         eye.imageScaling = .scaleNone
-        for v in [back, pill, image, text, ring, check, ground, eye] { addSubview(v) }
+        count.isHidden = true
+        for v in [back, pill, image, text, ring, check, ground, eye, count] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         // A press shows or selects, as a click does. Opening is a step of its own, as a double-click is: into a folder, or a
@@ -179,6 +182,14 @@ final class BrowseTile: NSView, NSDraggingSource {
             eyeSide = side
             eye.image = browseSymbol("eye.fill", size: side < 20 ? 7 : 10, .white)
         }
+        if !count.isHidden {
+            // On the folder's front, which begins below its tab.
+            count.font = BrowseCount.font(count.stringValue, icon: image.frame.size)
+            let high = (count.font?.pointSize ?? 10) * 1.3
+            count.frame = NSRect(
+                x: image.frame.minX, y: (image.frame.midY + image.frame.height * 0.09 - high / 2).rounded(),
+                width: image.frame.width, height: high.rounded(.up))
+        }
     }
 
     /// `outlined`: this is the photo in the viewer, and it isn't the selection that says so.
@@ -197,10 +208,14 @@ final class BrowseTile: NSView, NSDraggingSource {
         let marked = r.here && !r.isFolder && BrowseMark.now == .eye
         (eye.isHidden, ground.isHidden) = (!marked, !marked)
         check.isHidden = !r.checked
+        // A number that isn't known draws nothing, and 0 is a number.
+        let words = r.isFolder ? BrowseCount.words(r.count) : nil
+        count.isHidden = words == nil
+        count.stringValue = words ?? ""
         (self.selected, self.strong) = (selected, strong)
         paint()
         needsLayout = true
-        setAccessibilityLabel(r.here ? "\(r.name), in the viewer" : r.name)
+        setAccessibilityLabel(r.here ? "\(r.name), in the viewer" : BrowseCount.said(r.name, r.isFolder ? r.count : nil))
         // What's painted is said, too: where somebody is, and what's checked.
         setAccessibilitySelected(selected)
         setAccessibilityValue(r.checked ? "Checked" : nil)
