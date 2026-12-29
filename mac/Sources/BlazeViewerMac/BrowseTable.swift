@@ -417,6 +417,9 @@ struct BrowseList: NSViewRepresentable {
             let stays = resized ? place.hold(scroll, table, focus: now.focus) : nil
             if resized {
                 size = now.size
+                // How many rows first, then how high, as in the grid: the table lays out the rows it knows as soon as it
+                // hears of their height. Here a row past the end is only empty, but nobody needs it laid out.
+                table.noteNumberOfRowsChanged()
                 table.rowHeight = BrowseNameCell.row(size)
             }
             if was?.version != now.version || resized {

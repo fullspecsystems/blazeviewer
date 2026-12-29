@@ -551,6 +551,19 @@ final class BrowseTests: XCTestCase {
         return BrowseGrid.Lines(width - bar, size)
     }
 
+    /// Ask for what the table could ask for itself: the lines in sight, its first and last ones, and a few past the end.
+    private static func ask(_ table: NSTableView) {
+        let (known, sight) = (table.numberOfRows, table.rows(in: table.visibleRect))
+        var lines = Set(sight.location..<sight.location + sight.length)
+        lines.formUnion(0..<min(2, known))
+        lines.formUnion(max(0, known - 2)..<known + 2)
+        for line in lines.sorted() {
+            for column in table.tableColumns where !column.isHidden {
+                _ = table.delegate?.tableView?(table, viewFor: column, row: line)
+            }
+        }
+    }
+
     /// A table on screen lays out the lines it knows as soon as it hears of their new height, which one in a test doesn't.
     /// So by then it has to know how many there are (`count`), and this asks for each of them as it would.
     private func watchHeight(_ table: NSTableView, count: @escaping @MainActor () -> Int) -> NSKeyValueObservation {
@@ -560,9 +573,7 @@ final class BrowseTests: XCTestCase {
                 let known = table.numberOfRows
                 XCTAssertEqual(known, count(), "the table hears how high its lines are before it knows how many there are")
                 guard known == count() else { return }
-                for line in 0..<known {
-                    _ = table.delegate?.tableView?(table, viewFor: table.tableColumns.first, row: line)
-                }
+                BrowseTests.ask(table)
             }
         }
     }
@@ -624,6 +635,93 @@ final class BrowseTests: XCTestCase {
             XCTAssertEqual(line(past)?.subviews.count, 0, "\(past)")
         }
         _ = window
+    }
+
+    /// The same numbers every time, so that a failure can be had again.
+    private struct Dice {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        mutating func upTo(_ n: Int) -> Int { Int(next() % UInt64(max(1, n))) }
+        mutating func between(_ range: ClosedRange<CGFloat>) -> CGFloat {
+            (range.lowerBound + CGFloat(next() % 10_001) / 10_000 * (range.upperBound - range.lowerBound)).rounded()
+        }
+    }
+
+    /// Sizes, widths, places and filters at random, in the grid and in the list. The table knows how many lines there are
+    /// before it hears how high they are, whatever it could ask for is there, and a row that somebody is at and that's in
+    /// sight stays in sight when the pictures or the pane get another size.
+    func testSizesWidthsAndPlacesAtRandom() throws {
+        for i in 0..<70 { try picture(i % 5).write(to: root.appending(path: "Rome/Many \(i + 10).jpg")) }
+        open("Rome")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 320), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let filters = ["", "", "Many 1", "Many 3", "Fountain", "nothing like it"]
+        /// Whether all of this row or line can be seen.
+        func inSight(_ line: Int, _ table: NSTableView, _ scroll: NSScrollView) -> Bool {
+            guard line < table.numberOfRows else { return false }
+            let (row, sight) = (table.rect(ofRow: line), BrowseHold.sight(scroll))
+            return row.minY >= sight.minY - 1 && row.maxY <= sight.maxY + 1
+        }
+        for seed in 1...2 as ClosedRange<UInt64> {
+            for inGrid in [true, false] {
+                var dice = Dice(state: seed)
+                browse.setFilter("")
+                wait("everything is listed") { browse.state.rows == 71 }
+                browse.setGrid(inGrid, columns: 1)
+                let (grid, list) = (BrowseGrid.Coordinator(browse), BrowseList.Coordinator(browse))
+                let scroll = inGrid ? grid.make() : list.make()
+                window.contentView = scroll
+                let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+                var width: CGFloat = 400
+                /// How many items a line has.
+                func across() -> Int { inGrid ? lines(width, browse.state.size, scroll).columns : 1 }
+                func show() {
+                    if inGrid { grid.show(browse.state, width: width) } else { list.show(browse.state, width: width) }
+                    draw(table, scroll)
+                }
+                let watch = watchHeight(table) { [unowned self] in (browse.state.rows + across() - 1) / across() }
+                show()
+                for step in 0..<100 {
+                    let what = dice.upTo(7)
+                    let note = "seed \(seed), \(inGrid ? "grid" : "list"), step \(step), \(what)"
+                    let at = browse.state.focus
+                    let seen = at.map { inSight($0 / across(), table, scroll) } ?? false
+                    switch what {
+                    case 0, 1: browse.setSize(dice.between(browse.sizes))
+                    case 2:
+                        width = dice.between(150...900)
+                        window.setContentSize(NSSize(width: width, height: 320))
+                    case 3: if table.numberOfRows > 0 { table.scrollRowToVisible(dice.upTo(table.numberOfRows)) }
+                    case 4: if browse.state.rows > 0 { browse.click(dice.upTo(browse.state.rows)) }
+                    default:
+                        browse.setFilter(filters[dice.upTo(filters.count)])
+                        wait("the filter") { true }
+                        // Other rows and another size at once, as with a key held while a folder is still being read.
+                        if what == 6 { browse.setSize(dice.between(browse.sizes)) }
+                    }
+                    show()
+                    XCTAssertEqual(table.numberOfRows, (browse.state.rows + across() - 1) / across(), note)
+                    let height = inGrid
+                        ? lines(width, browse.state.size, scroll).tile.height
+                        : browse.state.size + max(4, (browse.state.size / 5).rounded())
+                    XCTAssertEqual(table.rowHeight, height, note)
+                    Self.ask(table)
+                    if what < 3, seen, let at, browse.state.focus == at {
+                        XCTAssertTrue(inSight(at / across(), table, scroll), note)
+                    }
+                }
+                watch.invalidate()
+            }
+        }
+        browse.setFilter("")
+        browse.setGrid(false)
     }
 
     /// The names of the rows that are in the viewer.
