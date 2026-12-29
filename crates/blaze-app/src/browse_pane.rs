@@ -56,8 +56,10 @@ pub enum Event {
     Up,
     /// What's typed in the filter.
     Filter(String),
-    /// Return in the filter: open what the focus is at.
-    OpenFocus,
+    /// Return in the filter: open what was found, once the rows match what was typed.
+    OpenFound,
+    /// Down or Tab in the filter: into the list, at its first row if none is selected, once the rows match.
+    EnterRows,
     /// The keys are Browse's, or the viewer's again.
     TakeKeys(bool),
     /// These rows are in view.
@@ -132,10 +134,8 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::Forward => _ = core.browse_forward(),
         Event::Up => _ = core.browse_up(),
         Event::Filter(text) => core.browse_set_filter(&text),
-        Event::OpenFocus => {
-            core.browse_take_keys(true);
-            core.browse_open_focus();
-        }
+        Event::OpenFound => core.browse_open_found(),
+        Event::EnterRows => core.browse_enter_rows(),
         Event::TakeKeys(take) => core.browse_take_keys(take),
         Event::InView {
             first,

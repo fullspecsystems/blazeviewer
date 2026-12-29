@@ -203,11 +203,11 @@ fn filter(ui: &mut egui::Ui, p: &Palette, state: &mut EguiBrowse, events: &mut V
                 )
             });
             if enter {
-                events.push(Event::OpenFocus);
+                events.push(Event::OpenFound);
                 resp.surrender_focus();
                 state.filter_focused = false;
             } else if down {
-                events.push(Event::TakeKeys(true));
+                events.push(Event::EnterRows);
                 resp.surrender_focus();
                 state.filter_focused = false;
             } else if esc {
@@ -366,7 +366,15 @@ fn rows(
             let at = At { version, row };
             let selected = view.focus == Some(row);
             let painter = ui.painter();
-            if selected {
+            // A checked row looks selected too; the photo on screen has a thin outline in the accent, drawn last and
+            // over the row so that the name keeps its room, unless it's all that's selected (the owner, 2026-12-29).
+            let all_selected = match view.checked {
+                0 => selected,
+                1 => r.checked && (view.focus.is_none() || selected),
+                _ => false,
+            };
+            let outline = r.here && !all_selected;
+            if selected || r.checked {
                 let fill = if view.has_keys {
                     p.accent.gamma_multiply(if p.dark { 0.45 } else { 0.25 })
                 } else if p.dark {
@@ -503,6 +511,13 @@ fn rows(
                         p.text_secondary,
                     );
                 }
+            }
+            if outline {
+                ui.painter().rect_stroke(
+                    cell.shrink2(egui::vec2(2.0, 1.0)),
+                    4.0,
+                    Stroke::new(1.5_f32, p.accent),
+                );
             }
             let on_arrow = nests
                 && r.is_folder
