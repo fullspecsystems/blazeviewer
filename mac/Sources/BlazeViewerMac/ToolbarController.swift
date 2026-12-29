@@ -191,7 +191,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
     @objc private func itemFired(_ sender: NSToolbarItem) {
         guard let id = actionForItem[sender.itemIdentifier] else { return }
-        model?.menuAction(id)
+        model?.toolbarAction(id)
     }
 
     /// Toggle buttons + slideshow carry their Action id on the button's `identifier` (the
@@ -199,29 +199,29 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// the core owns the real toggle and the next `sync` sets the authoritative state.
     @objc private func toggleFired(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
-        if id == "browse" { model?.browse.toggle() } else { model?.menuAction(id) }
+        if id == "browse" { model?.browse.toggle() } else { model?.toolbarAction(id) }
     }
 
     // Group actions fire with the group as sender; `selectedIndex` is the clicked segment.
     // (nav + random are hold-capable instead — see `holdNav` / `HoldSegmentedControl` — so
     // press-and-hold blazes; the other groups stay plain click.)
     @objc private func folderNavFired(_ g: NSToolbarItemGroup) {
-        model?.menuAction(g.selectedIndex == 0 ? "prev_folder" : "next_folder")
+        model?.toolbarAction(g.selectedIndex == 0 ? "prev_folder" : "next_folder")
     }
 
     @objc private func rotateFired(_ g: NSToolbarItemGroup) {
-        model?.menuAction(g.selectedIndex == 0 ? "rotate_ccw" : "rotate_cw")
+        model?.toolbarAction(g.selectedIndex == 0 ? "rotate_ccw" : "rotate_cw")
     }
 
     @objc private func zoomFired(_ g: NSToolbarItemGroup) {
-        model?.menuAction(g.selectedIndex == 0 ? "zoom_out" : "zoom_in")
+        model?.toolbarAction(g.selectedIndex == 0 ? "zoom_out" : "zoom_in")
     }
 
     @objc private func scaleFired(_ g: NSToolbarItemGroup) {
         switch g.selectedIndex {
-        case 0: model?.menuAction("scale_fit")
-        case 1: model?.menuAction("scale_fill")
-        default: model?.menuAction("scale_original")
+        case 0: model?.toolbarAction("scale_fit")
+        case 1: model?.toolbarAction("scale_fill")
+        default: model?.toolbarAction("scale_original")
         }
     }
 
@@ -439,7 +439,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// One step, as from the Go menu. Holding is for the buttons.
     @objc private func overflowFired(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        model?.menuAction(id)
+        model?.toolbarAction(id)
     }
 
     /// A native title group (text segments — Fit/Fill/1:1).

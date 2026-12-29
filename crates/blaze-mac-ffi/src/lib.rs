@@ -7601,6 +7601,10 @@ mod ffi {
         fn browse_set_sort(&mut self, by: u8, reversed: bool);
         fn browse_set_grid(&mut self, grid: bool, columns: usize);
         fn browse_set_size(&mut self, size: f32);
+        fn browse_open_found(&mut self);
+        fn browse_enter_rows(&mut self);
+        fn browse_took_key(&self) -> bool;
+        fn browse_gives_way_to(&mut self, id: &str);
         fn browse_least_size(&self, grid: bool) -> f32;
         fn browse_most_size(&self, grid: bool) -> f32;
         fn browse_to(&mut self, folder: &str);

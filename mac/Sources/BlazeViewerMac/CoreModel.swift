@@ -884,7 +884,8 @@ final class CoreModel {
             guard f.contains(.command) else { return nil }
             let mine = self.core.key_is_bound(
                 name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
-            return mine ? nil : event
+            // The Go menu has ⌘↑ for the viewer, and Browse has just used it.
+            return mine || self.core.browse_took_key() ? nil : event
         }
 
         // The focus-loss release net: held keys are cleared so nothing keeps blazing —
@@ -1248,6 +1249,13 @@ final class CoreModel {
         dispatchMenuAction(id)
     }
 
+    /// A button of the toolbar. It's beside the photo, so one that's about the photo works while Browse has the keys, too, and
+    /// they go back to the photo with it.
+    func toolbarAction(_ id: String) {
+        core.browse_gives_way_to(id)
+        menuAction(id)
+    }
+
     @ObservationIgnored private var nativeFullScreen = NativeFullScreen()
     private var inNativeFullScreen: Bool {
         hostWindow.map { nativeFullScreen.isOn($0.styleMask) } ?? false
@@ -1311,6 +1319,7 @@ final class CoreModel {
     /// (the tick's `held_nav()` sees the pointer hold) until `endPointerNav`. Same machinery a
     /// held Space key uses.
     func beginPointerNav(_ actionId: String) {
+        browse.leave()
         core.begin_pointer_nav(actionId)
         kick()
         drainEffects()
@@ -2348,6 +2357,7 @@ final class CoreModel {
 
     /// A cell click: absolute jump + the instant thumb-preview present.
     func thumbClick(_ i: Int) {
+        browse.leave()
         core.thumb_click(UInt(i))
         kick()
     }

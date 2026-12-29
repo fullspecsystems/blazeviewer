@@ -275,6 +275,7 @@ final class MetalCanvasNSView: NSView {
         // Track the position first (the core builds the menu from live state at the cursor),
         // then let the model pop the menu the ShowContextMenu effect describes.
         let (x, y) = corePoint(for: event)
+        model?.browse.leave() // the menu is about the photo
         model?.pointerMoved(x: x, y: y)
         model?.contextMenu(at: event, in: self)
     }

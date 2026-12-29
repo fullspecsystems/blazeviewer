@@ -173,6 +173,30 @@ impl AppCoreHandle {
         self.core.browse_set_sort(Sort { by, reversed });
     }
 
+    /// Return in the filter, and Down or Tab.
+    pub(crate) fn browse_open_found(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_open_found();
+    }
+
+    pub(crate) fn browse_enter_rows(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_enter_rows();
+    }
+
+    /// Whether the last key press meant something in Browse, so that it isn't the menu bar's as well.
+    pub(crate) fn browse_took_key(&self) -> bool {
+        self.core.browse_took_key()
+    }
+
+    /// A button beside the photo was clicked, for this command.
+    pub(crate) fn browse_gives_way_to(&mut self, id: &str) {
+        self.core.now = Instant::now();
+        if let Some(action) = blaze_app_core::Action::from_id(id) {
+            self.core.browse_gives_way_to(action);
+        }
+    }
+
     /// The size of the pictures in the layout there is, in points, and how small and large they can be.
     pub(crate) fn browse_set_size(&mut self, size: f32) {
         self.core.now = Instant::now();

@@ -225,6 +225,15 @@ final class BrowseModel {
         refresh()
     }
 
+    /// The same with a click on something of Browse's own. Somebody who does that is at work here, so the keys are Browse's
+    /// from then on, and Command-Delete isn't about the photo.
+    private func atWork(_ what: () -> Void) {
+        self.do {
+            core.browse_take_keys(true)
+            what()
+        }
+    }
+
     func toggle() { self.do { core.browse_toggle() } }
 
     /// Somebody clicked the photo or a button for it, so the keys are the viewer's again.
@@ -240,28 +249,28 @@ final class BrowseModel {
     func open(_ row: Int) { self.do { _ = core.browse_open(state.version, UInt(row)) } }
     /// Only these types, or everything for none.
     func setTypes(_ types: [BrowseType]) {
-        self.do { core.browse_set_types(types.reduce(0) { $0 | 1 << UInt32($1.id) }) }
+        atWork { core.browse_set_types(types.reduce(0) { $0 | 1 << UInt32($1.id) }) }
     }
     func setFilter(_ text: String) { self.do { core.browse_set_filter(text) } }
-    func setSort(_ by: Int, reversed: Bool) { self.do { core.browse_set_sort(UInt8(by), reversed) } }
+    func setSort(_ by: Int, reversed: Bool) { atWork { core.browse_set_sort(UInt8(by), reversed) } }
 
     /// The list or the pictures, with how many of those go side by side.
     func setGrid(_ on: Bool, columns: Int? = nil) {
-        if let columns { self.columns = columns }
+        if let columns { self.columns = columns } else { core.browse_take_keys(true) }
         core.browse_set_grid(on, UInt(self.columns))
         if state.grid != on { self.do {} }
     }
 
     /// Every step of the slider. The core rounds it and writes it down once somebody has stopped.
-    func setSize(_ size: CGFloat) { self.do { core.browse_set_size(Float(size)) } }
+    func setSize(_ size: CGFloat) { atWork { core.browse_set_size(Float(size)) } }
 
     var sizes: ClosedRange<CGFloat> {
         CGFloat(core.browse_least_size(state.grid))...CGFloat(core.browse_most_size(state.grid))
     }
 
-    func back() { self.do { _ = core.browse_back() } }
-    func forward() { self.do { _ = core.browse_forward() } }
-    func up() { self.do { _ = core.browse_up() } }
+    func back() { atWork { _ = core.browse_back() } }
+    func forward() { atWork { _ = core.browse_forward() } }
+    func up() { atWork { _ = core.browse_up() } }
     /// To the photo in the viewer: its folder, and its row.
     func showCurrent() { self.do { core.browse_show_current() } }
     func askForFilter() {
@@ -270,16 +279,11 @@ final class BrowseModel {
     }
 
     /// From the filter into the list, where the arrows go on.
-    func enterList() {
-        if state.focus == nil, state.rows > 0 { click(0) } else { takeKeys() }
-    }
+    func enterList() { self.do { core.browse_enter_rows() } }
 
-    /// Return in the filter: what it has found, which is the row that's selected.
-    func openFound() {
-        guard state.rows > 0 else { return takeKeys() }
-        takeKeys()
-        open(state.focus ?? 0)
-    }
+    /// Return in the filter: what it has found, which is the row that's selected. Whoever types fast is done before that's
+    /// there, and the core waits for it.
+    func openFound() { self.do { core.browse_open_found() } }
 
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }

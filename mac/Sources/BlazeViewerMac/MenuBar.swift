@@ -945,7 +945,9 @@ extension MenuBar: NSMenuDelegate {
                     title: row.title, action: #selector(sortSelected(_:)), keyEquivalent: "")
                 item.target = self
                 item.tag = row.slot
-                item.isEnabled = canSortSelected || (canChangeAlbums && selectedCount > 0)
+                // What's selected in the viewer isn't what somebody looks at in Browse.
+                let browsing = model.browse.state.hasKeys
+                item.isEnabled = !browsing && (canSortSelected || (canChangeAlbums && selectedCount > 0))
                 menu.addItem(item)
             }
             menu.addItem(.separator())

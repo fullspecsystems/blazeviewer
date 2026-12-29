@@ -403,6 +403,49 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 3)
     }
 
+    /// The keys are where somebody is at work: in Browse after a click on one of its buttons, and by the photo after one on
+    /// the toolbar that's about the photo.
+    func testTheKeysGoWhereSomebodyIs() {
+        open("Iceland")
+        browse.click(1)
+        for (name, act) in [
+            ("up", { self.browse.up() }), ("back", { self.browse.back() }), ("size", { self.browse.setSize(40) }),
+            ("order", { self.browse.setSort(2, reversed: false) }), ("grid", { self.browse.setGrid(true) }),
+            ("types", { self.browse.setTypes([]) }),
+        ] as [(String, () -> Void)] {
+            browse.leave()
+            XCTAssertFalse(browse.state.hasKeys)
+            act()
+            browse.refresh()
+            XCTAssertTrue(browse.state.hasKeys, name)
+        }
+        core.browse_gives_way_to("info")
+        browse.refresh()
+        XCTAssertTrue(browse.state.hasKeys, "Details may be beside it")
+        core.browse_gives_way_to("rotate_cw")
+        browse.refresh()
+        XCTAssertFalse(browse.state.hasKeys)
+    }
+
+    /// ⌘= and ⌘−, and ⌘↑ only once.
+    func testCommandKeysInBrowse() {
+        open("Iceland/Day 2")
+        browse.takeKeys()
+        let size = browse.state.size
+        core.key_down("Equal", false, false, false, true, false)
+        XCTAssertTrue(core.browse_took_key())
+        browse.refresh()
+        XCTAssertGreaterThan(browse.state.size, size)
+        core.key_down("Minus", false, false, false, true, false)
+        browse.refresh()
+        XCTAssertEqual(browse.state.size, size)
+        core.key_down("Up", false, false, false, true, false)
+        XCTAssertTrue(core.browse_took_key(), "or the Go menu goes up as well")
+        wait("up") { BrowsePane.title(browse.state) == "Iceland" }
+        core.key_down("Q", false, false, false, true, false)
+        XCTAssertFalse(core.browse_took_key())
+    }
+
     /// The slider: the rows and the tiles get as large as it says, each layout has its own size, and what somebody looks at
     /// stays where it is.
     func testTheSizeOfThePictures() throws {
