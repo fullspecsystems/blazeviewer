@@ -27,6 +27,7 @@
 
 #[cfg(feature = "ffvideo")]
 mod apple_speech;
+mod browse;
 #[cfg(feature = "ffvideo")]
 mod library_sound;
 mod on_device;
@@ -6913,6 +6914,51 @@ mod ffi {
         h: u32,
     }
 
+    // Browse (task #260, `browse.rs`), but for the rows themselves.
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseViewFfi {
+        visible: bool,
+        // Another number whenever the rows are others, and whenever a tile, a size or a date has come.
+        version: u64,
+        tiles: u64,
+        filter: String,
+        by_name: bool,
+        reversed: bool,
+        grid: bool,
+        // How many there are, how many of them are folders, and how many without the filter.
+        rows: usize,
+        folders: usize,
+        of: usize,
+        // Empty: everything the viewer has open is listed.
+        folder: String,
+        // Nothing to show yet, or the rows are still the old ones.
+        reading: bool,
+        pending: bool,
+        trouble: String,
+        can_go_back: bool,
+        can_go_forward: bool,
+        can_go_up: bool,
+        // -1: none.
+        focus: i64,
+        top: i64,
+        has_keys: bool,
+        checked: usize,
+        checked_hidden: usize,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseRowFfi {
+        name: String,
+        is_folder: bool,
+        folder: String,
+        checked: bool,
+        here: bool,
+        // -1: not known, or a folder.
+        size: i64,
+        // Seconds since 1970, or 0.
+        modified: f64,
+    }
+
     // What the host draws over the letterbox when an archive **door** is presented
     // (task #105) — a mirror of `blaze_app_core::app_core::DoorCard`, plus the `visible` flag
     // its `Option` can't cross as. Semantic fields only: the artwork is a static asset the
@@ -7565,6 +7611,30 @@ mod ffi {
         fn tree_row_is_archive(&self, i: usize) -> bool;
         fn tree_row_expanded(&self, i: usize) -> bool;
         fn tree_row_loading(&self, i: usize) -> bool;
+        // Browse (task #260).
+        fn browse_show(&mut self, on: bool);
+        fn browse_view(&self) -> BrowseViewFfi;
+        fn browse_row(&self, row: usize) -> BrowseRowFfi;
+        fn browse_tile_key(&self, row: usize) -> u64;
+        fn browse_tile_width(&self, row: usize) -> u32;
+        fn browse_tile_height(&self, row: usize) -> u32;
+        fn browse_tile_rgba(&self, row: usize) -> Vec<u8>;
+        fn browse_in_view(&mut self, version: u64, first: usize, last: usize, pixels: u32);
+        fn browse_set_filter(&mut self, text: &str);
+        fn browse_set_sort(&mut self, by_name: bool, reversed: bool);
+        fn browse_set_grid(&mut self, grid: bool, columns: usize);
+        fn browse_to(&mut self, folder: &str);
+        fn browse_all_open(&mut self);
+        fn browse_up(&mut self) -> bool;
+        fn browse_back(&mut self) -> bool;
+        fn browse_forward(&mut self) -> bool;
+        fn browse_refresh(&mut self);
+        fn browse_open(&mut self, version: u64, row: usize) -> bool;
+        fn browse_view_folder(&mut self, version: u64, row: i64) -> bool;
+        fn browse_focus(&mut self, version: u64, row: usize) -> bool;
+        fn browse_scrolled(&mut self, version: u64, row: usize);
+        fn browse_check(&mut self, version: u64, row: usize, through: bool) -> bool;
+        fn browse_take_keys(&mut self, take: bool);
         // The Thumbnails strip (task #83).
         fn thumbs_visible(&self) -> bool;
         fn left_tab(&self) -> u8;
@@ -7999,7 +8069,7 @@ mod tests {
     /// host (`persist_prefs = true`), so a test that opens a deck would write the
     /// developer's actual settings.toml (`last_folder`). Every test constructs through
     /// here instead.
-    fn test_handle(width: u32, height: u32, scale: f32) -> AppCoreHandle {
+    pub(crate) fn test_handle(width: u32, height: u32, scale: f32) -> AppCoreHandle {
         let mut h = AppCoreHandle::new(width, height, scale);
         h.core.persist_prefs = false;
         // Whoever runs this has settings of their own, and these tests aren't about those.

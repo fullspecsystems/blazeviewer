@@ -1,0 +1,238 @@
+//! Browse for the Mac (task #260): the calls of `blaze_app_core::browse`, one by one. What they mean is in
+//! `.taskmaster/docs/browse-plan.md`. The app doesn't call any of them yet.
+//!
+//! A row is named by the version of the rows and its number, as it was drawn. One from before the last change does
+//! nothing.
+
+use std::path::PathBuf;
+use std::time::{Instant, UNIX_EPOCH};
+
+use blaze_app_core::browse::{At, Layout, Sort, SortBy};
+
+use crate::{ffi, AppCoreHandle};
+
+impl AppCoreHandle {
+    pub(crate) fn browse_show(&mut self, on: bool) {
+        self.core.now = Instant::now();
+        self.core.show_browse(on);
+    }
+
+    pub(crate) fn browse_view(&self) -> ffi::BrowseViewFfi {
+        let view = self.core.browse_view();
+        let row = |row: Option<usize>| row.map_or(-1, |r| r as i64);
+        ffi::BrowseViewFfi {
+            visible: self.core.browse_visible(),
+            version: view.version,
+            tiles: self.core.browse_tiles_version(),
+            filter: view.filter,
+            by_name: view.sort.by == SortBy::Name,
+            reversed: view.sort.reversed,
+            grid: view.layout == Layout::Grid,
+            rows: view.rows,
+            folders: view.folders,
+            of: view.of,
+            folder: view
+                .folder
+                .map_or(String::new(), |f| f.display().to_string()),
+            reading: view.reading,
+            pending: view.pending,
+            trouble: view.trouble.unwrap_or_default(),
+            can_go_back: view.can_go_back,
+            can_go_forward: view.can_go_forward,
+            can_go_up: view.can_go_up,
+            focus: row(view.focus),
+            top: row(view.top),
+            has_keys: view.has_keys,
+            checked: view.checked,
+            checked_hidden: view.checked_hidden,
+        }
+    }
+
+    pub(crate) fn browse_row(&self, row: usize) -> ffi::BrowseRowFfi {
+        let facts = self.core.browse_facts(row).unwrap_or_default();
+        let modified = facts
+            .modified
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+        let size = facts
+            .size
+            .map_or(-1, |s| i64::try_from(s).unwrap_or(i64::MAX));
+        let modified = modified.map_or(0.0, |t| t.as_secs_f64());
+        match self.core.browse_row(row) {
+            Some(row) => ffi::BrowseRowFfi {
+                name: row.name,
+                is_folder: row.is_folder,
+                folder: row.folder,
+                checked: row.checked,
+                here: row.here,
+                size,
+                modified,
+            },
+            None => ffi::BrowseRowFfi {
+                name: String::new(),
+                is_folder: false,
+                folder: String::new(),
+                checked: false,
+                here: false,
+                size: -1,
+                modified: 0.0,
+            },
+        }
+    }
+
+    /// Another number for every picture, or 0 while there's none. The host asks for the pixels only when it's new.
+    pub(crate) fn browse_tile_key(&self, row: usize) -> u64 {
+        self.core.browse_tile(row).map_or(0, |t| t.key)
+    }
+
+    pub(crate) fn browse_tile_width(&self, row: usize) -> u32 {
+        self.core.browse_tile(row).map_or(0, |t| t.width)
+    }
+
+    pub(crate) fn browse_tile_height(&self, row: usize) -> u32 {
+        self.core.browse_tile(row).map_or(0, |t| t.height)
+    }
+
+    pub(crate) fn browse_tile_rgba(&self, row: usize) -> Vec<u8> {
+        let tile = self.core.browse_tile(row);
+        tile.map_or(Vec::new(), |t| t.rgba.to_vec())
+    }
+
+    pub(crate) fn browse_in_view(&mut self, version: u64, first: usize, last: usize, pixels: u32) {
+        let at = |row| At { version, row };
+        self.core.browse_in_view(at(first), at(last), pixels);
+    }
+
+    pub(crate) fn browse_set_filter(&mut self, text: &str) {
+        self.core.now = Instant::now();
+        self.core.browse_set_filter(text);
+    }
+
+    pub(crate) fn browse_set_sort(&mut self, by_name: bool, reversed: bool) {
+        let by = if by_name {
+            SortBy::Name
+        } else {
+            SortBy::Folder
+        };
+        self.core.now = Instant::now();
+        self.core.browse_set_sort(Sort { by, reversed });
+    }
+
+    pub(crate) fn browse_set_grid(&mut self, grid: bool, columns: usize) {
+        let layout = if grid { Layout::Grid } else { Layout::List };
+        self.core.browse_set_columns(columns);
+        self.core.browse_set_layout(layout);
+    }
+
+    pub(crate) fn browse_to(&mut self, folder: &str) {
+        self.core.now = Instant::now();
+        self.core.browse_to(PathBuf::from(folder));
+    }
+
+    pub(crate) fn browse_all_open(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_all_open();
+    }
+
+    pub(crate) fn browse_up(&mut self) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_up()
+    }
+
+    pub(crate) fn browse_back(&mut self) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_back()
+    }
+
+    pub(crate) fn browse_forward(&mut self) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_forward()
+    }
+
+    pub(crate) fn browse_refresh(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_refresh();
+    }
+
+    pub(crate) fn browse_open(&mut self, version: u64, row: usize) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_open(At { version, row })
+    }
+
+    /// Show a folder in the viewer: the row's, or with a negative one the folder that's listed.
+    pub(crate) fn browse_view_folder(&mut self, version: u64, row: i64) -> bool {
+        self.core.now = Instant::now();
+        let row = usize::try_from(row).ok();
+        self.core
+            .browse_view_folder(row.map(|row| At { version, row }))
+    }
+
+    pub(crate) fn browse_focus(&mut self, version: u64, row: usize) -> bool {
+        self.core.browse_focus(At { version, row })
+    }
+
+    pub(crate) fn browse_scrolled(&mut self, version: u64, row: usize) {
+        self.core.browse_scrolled(At { version, row });
+    }
+
+    pub(crate) fn browse_check(&mut self, version: u64, row: usize, through: bool) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_check(At { version, row }, through)
+    }
+
+    pub(crate) fn browse_take_keys(&mut self, take: bool) {
+        self.core.browse_take_keys(take);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Once through everything, with a folder on disk, as the app would: what comes out of the core arrives as it is.
+    #[test]
+    fn a_folder_goes_over_the_bridge() {
+        let dir = std::env::temp_dir().join(format!("blaze_ffi_browse_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::fs::write(dir.join("a.jpg"), b"abc").unwrap();
+        std::fs::write(dir.join("b.jpg"), b"abcd").unwrap();
+        let mut h = crate::tests::test_handle(800, 600, 1.0);
+        h.browse_show(true);
+        h.browse_to(&dir.display().to_string());
+        let settle = |h: &mut AppCoreHandle| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                h.core.now = Instant::now();
+                h.core.tick();
+                let view = h.browse_view();
+                let known = view.rows == 0 || h.browse_row(0).modified > 0.0;
+                if !view.pending && known {
+                    return view;
+                }
+                assert!(Instant::now() < end, "no answer");
+                std::thread::sleep(Duration::from_millis(1));
+                h.browse_in_view(view.version, 0, 9, 128);
+            }
+        };
+        let view = settle(&mut h);
+        assert!(view.visible && view.can_go_up && !view.reading && view.trouble.is_empty());
+        assert_eq!((view.rows, view.folders, view.focus), (3, 1, -1));
+        assert_eq!(view.folder, dir.display().to_string());
+        let (folder, file) = (h.browse_row(0), h.browse_row(2));
+        assert!(folder.is_folder && folder.name == "in" && folder.size == -1);
+        assert_eq!(
+            (&*file.name, file.size, file.is_folder),
+            ("b.jpg", 4, false)
+        );
+        assert!(h.browse_check(view.version, 2, false) && h.browse_row(2).checked);
+        assert!(!h.browse_check(view.version, 0, false), "a folder");
+        assert!(!h.browse_open(view.version - 1, 2), "it was drawn before");
+        assert!(h.browse_row(99).name.is_empty() && h.browse_tile_key(99) == 0);
+        h.browse_set_filter("B");
+        assert_eq!(settle(&mut h).rows, 1);
+        assert!(h.browse_back());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
