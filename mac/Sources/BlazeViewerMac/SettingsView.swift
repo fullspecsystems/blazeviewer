@@ -124,6 +124,8 @@ struct SettingsView: View {
                 .opacity(0)
                 .accessibilityHidden(true)
         }
+        // Over the viewer when that's in the Mac's own full screen, and not on the desktop.
+        .background { JoinsFullScreen().frame(width: 0, height: 0).accessibilityHidden(true) }
         .onDisappear {
             // ⌘W / traffic light / Esc: flush any edit still sitting in the debounce
             // window (a no-op when clean), then tell the core the window is gone (it
