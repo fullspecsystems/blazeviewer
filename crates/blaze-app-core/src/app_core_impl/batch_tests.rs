@@ -1070,7 +1070,8 @@ fn files_beside_the_viewer_go_and_come_back() {
         assert_eq!(r.files("album"), ["x.jpg", "y.jpg", "z.jpg"]);
     }
     assert_eq!((r.deck().len(), r.core.content_gen), (5, deck));
-    // Moved and copied, by the same rules.
+    // Moved and copied, by the same rules. Where the Trash can't be stood in for, they're made anew.
+    let files = beside(&r, "album", &["x.jpg", "y.jpg", "z.jpg"]);
     let to = r.dir.0.join("chosen");
     r.core
         .sort_files(files[1..].to_vec(), to.clone(), SortMode::Move);
