@@ -65,6 +65,8 @@ is in, the rows, the focus, and what's checked. Each file is found by its identi
 | 5,000 | 35 ms | 13 ms | 0.05 ms |
 | 100,000 | 0.23 s | 0.23 s | 0.07 ms |
 
+When the viewer goes on to another photo, marking its row and taking the selection along costs 0.2 ms at 100,000 files.
+
 That's with the sizes and dates of all files (`folder_list.rs`), which cost 70 ms of it at 100,000. macOS and Windows say them together with
 the names. One after another, a share takes a trip for each: 1,500 files on one, never listed before, took 15.7 s that way, 2.0 s in
 one go, and 2.1 s for the names alone. On exFAT, FAT32, HFS+, APFS and SMB the listing says what each file says about itself. Linux has nothing like
@@ -147,8 +149,11 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 ## Next
 
 1. The owner tries the Mac pane. Then a toolbar button for it, its key as a command that can be changed in Settings, and Windows and Linux.
-2. Commands for the rows and for what's checked in a folder the viewer isn't in ([`batch`](../../crates/blaze-app-core/src/batch.rs)
-   goes by the viewer's deck).
+2. Commands for the rows and for what's checked in a folder the viewer isn't in. **Undo comes first.** It's cleared when the viewer opens
+   another folder (`nav.rs`, `!same_root`), so a file deleted from the list couldn't be brought back after the next click on a photo
+   somewhere else. The entries go by path already. What's left: keep them, put a file back into the deck only when its folder is open,
+   and say which folder it went back to. That changes what ⌘Z does for everybody, so it's the owner's call (suggested: as in Finder, which
+   remembers). Then [`batch`](../../crates/blaze-app-core/src/batch.rs), which goes by places in the viewer's deck, has to take files that have none.
 3. Archives, albums and discs folder by folder. Now they're listed as a whole.
 4. On Windows and Linux: subtitles and messages are placed by the whole window, and have to go by the picture's area.
 5. On Windows: the drives above `C:\`, and a film's tile through the poster selection (#114).

@@ -158,6 +158,36 @@ fn look_into(folder: PathBuf) {
     report("again: rows after", &mut again);
     report("own thread, longest", &mut own);
     report("sizes and dates of 40", &mut facts);
+    go_through(folder);
+}
+
+/// The viewer goes from photo to photo in the same folder, and Browse's mark and its selected row go along.
+fn go_through(folder: PathBuf) {
+    let scan = blaze_core::open::Source::Scan {
+        roots: vec![folder.clone()],
+        recursive: false,
+    };
+    let mut core = open(10);
+    let first = blaze_core::open::Cursor::First;
+    let found = blaze_app_core::scan::resolve_scan(&scan, &first, core.settings.shown(), None);
+    core.rebuild_playlist(found.source, folder.clone(), Some(folder), false, 0);
+    core.show_browse(true);
+    wait(&mut core);
+    let files = core.source.len();
+    let (mut own, mut draws) = (Vec::new(), Vec::new());
+    for i in 0..200 {
+        core.displayed_item = Some(i * 7919 % files);
+        core.now = Instant::now();
+        let t = Instant::now();
+        core.tick_browse(core.now);
+        own.push(t.elapsed());
+        let t = Instant::now();
+        std::hint::black_box(core.browse_view());
+        draws.push(t.elapsed());
+        core.effects.clear();
+    }
+    report("viewer goes on: own thread", &mut own);
+    report("viewer goes on: asking the state", &mut draws);
 }
 
 fn open(files: usize) -> AppCore {

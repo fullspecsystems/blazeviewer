@@ -454,7 +454,7 @@ impl AppCore {
     }
 
     /// When to look again. Nothing to do and nobody to wake while Browse is closed, or its rows are up to date.
-    pub(super) fn tick_browse(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick_browse(&mut self, now: Instant) -> Option<Instant> {
         const SOON: Duration = Duration::from_millis(250);
         const LATER: Duration = Duration::from_millis(100);
         if !self.browse.visible {
