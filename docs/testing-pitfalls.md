@@ -242,6 +242,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **A path loses the slash at its end on Windows:** a temporary folder's canonical path begins with `\\?\`, and joining `"trip/in/"` to such a
   one takes the text apart and drops the last slash. Join the name, and then an empty one: `root.join("in").join("")`. (Hit 2026-12-29.)
 
+- **Tests that have nothing to do with each other time out together, and each passes alone:** several whole test runs at once. All of them make
+  and remove their files in the same temporary folder, and with some 60,000 leftovers in there (`ls -f "$TMPDIR" | wc -l`) a listing that takes
+  0.1 s took 8. Run one whole suite at a time beside a build, or two with few files. (Hit 2026-12-29: three Rust sets and the Swift tests at once.)
+
 ## Comparing pictures with a reference
 
 - **Nearly every picture matches its reference, and real files still come out wrong.** Three things together hid that most labels were
