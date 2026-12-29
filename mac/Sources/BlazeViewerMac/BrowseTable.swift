@@ -58,17 +58,16 @@ final class BrowseNSTable: NSTableView {
         return view
     }()
 
-    /// When the theme changes, everything of the table is drawn again, also what's out of sight at that moment. On
-    /// macOS 15 the table's own view for the room below the last row kept the light theme's stripe when it wasn't in
-    /// sight at the change, and showed it as a white strip under the last row in the dark one.
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        Self.drawAgain(self)
-    }
-
-    private static func drawAgain(_ view: NSView) {
-        view.needsDisplay = true
-        view.subviews.forEach(drawAgain)
+    /// When the table gets wider or narrower, what it draws by itself around the rows is drawn again: the stripe in
+    /// the room below the last row. AppKit only draws that when it's told to, and otherwise shows what it drew last
+    /// for the part that comes into sight. So a list that was narrow when the theme changed to dark, and was made
+    /// wider then, had a white strip under its last row, on macOS 15 and on macOS 27 (light, tiles, a list, a narrow
+    /// window, dark, a wide window).
+    override func setFrameSize(_ newSize: NSSize) {
+        let was = frame.width
+        super.setFrameSize(newSize)
+        guard newSize.width != was else { return }
+        for view in subviews where !(view is NSTableRowView) { view.needsDisplay = true }
     }
 
     // MARK: Files dragged over it
