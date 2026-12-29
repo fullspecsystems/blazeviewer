@@ -48,7 +48,7 @@ impl AppCore {
     /// All there is in the open folder, archive or album. What's still being read joins them.
     pub fn select_all(&mut self) {
         // With a filter in Browse, that's all that match. Nobody has said anything about the others.
-        if self.browse_filters() {
+        if self.browse_filters() && !self.browse.strayed {
             if self.browse_check_all(self.browse.version) {
                 self.say_all_selected();
             }

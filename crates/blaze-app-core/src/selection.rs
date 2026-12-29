@@ -91,6 +91,44 @@ impl Selection {
         self.place_at(now);
     }
 
+    /// Whether a file of `place` is selected, be it in the deck or in a place the viewer isn't in.
+    pub(crate) fn knows(&self, place: &Path, id: &str) -> bool {
+        self.ids.contains(id) || (self.elsewhere.get(place)).is_some_and(|ids| ids.contains(id))
+    }
+
+    /// Whether anything can be selected in `place` at all, before asking about each file.
+    pub(crate) fn knows_any(&self, place: &Path) -> bool {
+        !self.ids.is_empty() || self.elsewhere.contains_key(place)
+    }
+
+    /// Select files of a place the viewer isn't in, or take them out. They're selected when it comes there.
+    pub(crate) fn set_elsewhere(
+        &mut self,
+        place: &Path,
+        ids: impl Iterator<Item = String>,
+        on: bool,
+    ) {
+        self.changes += 1;
+        // Here, but not in the deck: the folder has more than when the viewer read it.
+        let here = self.place == place;
+        let there = match here {
+            true => &mut self.ids,
+            false => self.elsewhere.entry(place.to_path_buf()).or_default(),
+        };
+        if on {
+            there.extend(ids);
+        } else {
+            ids.for_each(|id| {
+                there.remove(&id);
+            });
+        }
+        if here {
+            self.missing = self.items.len() < self.ids.len();
+        } else if there.is_empty() {
+            self.elsewhere.remove(place);
+        }
+    }
+
     /// Select what will be in the deck in a moment.
     pub(crate) fn expect(&mut self, ids: impl Iterator<Item = String>) {
         self.ids.extend(ids);

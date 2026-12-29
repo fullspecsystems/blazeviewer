@@ -10,7 +10,7 @@
 use super::*;
 
 /// [`item_id`] of a file.
-pub(super) fn path_id(path: &Path) -> String {
+pub(crate) fn path_id(path: &Path) -> String {
     // Linux allows names that aren't text. Those have to stay apart too.
     path.to_str()
         .map_or_else(|| format!("{path:?}"), str::to_string)
@@ -38,6 +38,15 @@ pub(crate) fn item_id(source: &dyn ItemSource, item: usize) -> String {
             }
             None => source.name(item).to_string(),
         },
+    }
+}
+
+/// Whether [`item_id`] says `id`. For looking through many: a file on disk is compared as it is.
+pub(crate) fn has_id(source: &dyn ItemSource, item: usize, id: &str) -> bool {
+    let named = source.page(item).is_some() || source.stable_id(item).is_some() || source.remote();
+    match source.path(item).filter(|_| !named).and_then(Path::to_str) {
+        Some(path) => path == id,
+        None => item_id(source, item) == id,
     }
 }
 

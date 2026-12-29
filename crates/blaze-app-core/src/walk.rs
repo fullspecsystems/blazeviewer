@@ -103,16 +103,19 @@ impl Walk {
     fn read(&self, folder: &Path, depth: usize) -> Vec<Entry> {
         #[cfg(test)]
         OPENED.with(|o| o.borrow_mut().push(folder.to_owned()));
-        let Ok(dir) = std::fs::read_dir(folder) else {
-            return Vec::new();
-        };
-        let mut entries: Vec<Entry> = dir
-            .flatten()
-            .filter_map(|e| Some(Entry::new(e.path(), depth, e.file_type().ok()?)))
-            .collect();
+        let mut entries: Vec<Entry> = entries(folder, depth).map_or(Vec::new(), Iterator::collect);
         entries.sort_by(|a, b| (self.order)(b, a));
         entries
     }
+}
+
+/// What's in a folder, in no order, or why it can't be read.
+pub(crate) fn entries(
+    folder: &Path,
+    depth: usize,
+) -> std::io::Result<impl Iterator<Item = Entry> + use<>> {
+    let entry = move |e: std::fs::DirEntry| Some(Entry::new(e.path(), depth, e.file_type().ok()?));
+    Ok(std::fs::read_dir(folder)?.flatten().filter_map(entry))
 }
 
 #[cfg(test)]

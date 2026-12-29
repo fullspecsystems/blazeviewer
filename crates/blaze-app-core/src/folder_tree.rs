@@ -401,6 +401,28 @@ pub(crate) fn dir_children(dir: &Path, show_archives: bool) -> Vec<DiskTarget> {
     items.into_iter().map(|(_, t)| t).collect()
 }
 
+/// Whether nobody expects to see this folder: `name` begins with a dot, or Windows calls it hidden.
+pub(crate) fn hidden(name: &str, path: &Path) -> bool {
+    name.starts_with('.') || attribute_hidden(path)
+}
+
+#[cfg(windows)]
+fn attribute_hidden(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    let hidden = |m: std::fs::Metadata| m.file_attributes() & (HIDDEN | SYSTEM) != 0;
+    std::fs::symlink_metadata(path).is_ok_and(hidden)
+}
+
+#[cfg(not(windows))]
+fn attribute_hidden(_: &Path) -> bool {
+    false
+}
+
+#[cfg(windows)]
+const HIDDEN: u32 = 0x2; // FILE_ATTRIBUTE_HIDDEN
+#[cfg(windows)]
+const SYSTEM: u32 = 0x4; // FILE_ATTRIBUTE_SYSTEM
+
 /// Windows hides folders by *attribute*, not by name — `$RECYCLE.BIN`, `System
 /// Volume Information`, `found.000` all carry FILE_ATTRIBUTE_HIDDEN/SYSTEM and
 /// never appear in Explorer, so they mustn't appear in the tree either (the
@@ -408,8 +430,6 @@ pub(crate) fn dir_children(dir: &Path, show_archives: bool) -> Vec<DiskTarget> {
 #[cfg(windows)]
 fn entry_hidden(e: &std::fs::DirEntry) -> bool {
     use std::os::windows::fs::MetadataExt;
-    const HIDDEN: u32 = 0x2; // FILE_ATTRIBUTE_HIDDEN
-    const SYSTEM: u32 = 0x4; // FILE_ATTRIBUTE_SYSTEM
     e.metadata()
         .map(|m| m.file_attributes() & (HIDDEN | SYSTEM) != 0)
         .unwrap_or(false)

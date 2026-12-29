@@ -4,22 +4,36 @@
 //! view. Whatever is about a row names it by [`At`], as it was drawn, and goes by which file that is. So a click that
 //! comes late never means another file.
 //!
-//! Only [`browse_open`](AppCore::browse_open) changes what's on screen.
+//! **Browse has a folder of its own** (the owner, 2026-12-28): someone can dig through a tree without anything happening
+//! to what's on screen or playing. Two commands do change that, and a host decides what leads to them:
+//! [`browse_open`](AppCore::browse_open) with a file, and [`browse_view_folder`](AppCore::browse_view_folder). As long
+//! as nobody has gone anywhere, Browse is where the viewer is and goes along with it.
 
-use super::compare::item_id;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::TryRecvError;
+
+use super::compare::{item_id, path_id};
 use super::*;
-use crate::browse::{between, file_name, find, At, Layout, Place, Row, Rows, Sort, Spot, View};
+use crate::browse::{
+    between, file_name, find, At, Checked, Layout, Place, Row, Rows, Sort, Spot, Stop, View,
+    Viewing,
+};
+use crate::browse_folder::{Listing, Reading, Trouble};
 
 impl AppCore {
-    /// Open it, or put it away. The filter, the order, the focus and where it was scrolled to are still there on coming
-    /// back, until another folder is opened. While it's away it does nothing at all.
+    /// Open it, or put it away. The folder, the filter, the order, the focus and where it was scrolled to are still there
+    /// on coming back. While it's away it does nothing at all.
     pub fn show_browse(&mut self, on: bool) {
         if std::mem::replace(&mut self.browse.visible, on) == on {
             return;
         }
         if on {
-            self.browse.wake(&self.source);
-            self.follow_deck_in_browse();
+            if let Some(listing) = self.browse_listing() {
+                self.browse.wake(&listing);
+            }
+            // Files may have come and gone meanwhile.
+            self.browse.stale = true;
+            self.follow_in_browse();
         } else {
             self.browse.rest();
         }
@@ -30,9 +44,9 @@ impl AppCore {
         self.browse.visible
     }
 
-    /// Only the files with these words in their names. Nothing is opened by it, however few are left.
+    /// Only the folders and files with these words in their names. Nothing is opened by it, however few are left.
     pub fn browse_set_filter(&mut self, text: &str) {
-        self.follow_deck_in_browse(); // so that it isn't cleared again a moment later
+        self.follow_in_browse(); // so that it isn't cleared again a moment later
         if self.browse.filter != text {
             self.browse.filter = text.to_string();
             self.ask_browse();
@@ -59,31 +73,198 @@ impl AppCore {
         }
     }
 
+    // ── Going from folder to folder ──
+
+    /// Look into this folder. The viewer isn't told.
+    pub fn browse_to(&mut self, folder: PathBuf) {
+        // A photo library is a folder on disk, and nobody looks into it that way.
+        if blaze_source::is_photo_library(&folder) {
+            return;
+        }
+        let place = Place::Folder(folder);
+        if place == self.browse.place {
+            return self.browse_refresh();
+        }
+        self.browse.leave_a_trail();
+        let filter = String::new();
+        self.go_in_browse(Stop {
+            place,
+            filter,
+            ..Default::default()
+        });
+    }
+
+    /// List everything the viewer has open, with what's in folders below, too.
+    pub fn browse_all_open(&mut self) {
+        if self.browse.place != Place::Deck {
+            self.browse.leave_a_trail();
+            self.go_in_browse(Stop::default());
+        }
+    }
+
+    /// The folder this one is in, with the focus on where one comes from. `false`: there's none.
+    pub fn browse_up(&mut self) -> bool {
+        let Some((folder, from)) = self.above_browse() else {
+            return false;
+        };
+        self.browse.leave_a_trail();
+        let id = path_id(&from);
+        self.go_in_browse(Stop {
+            place: Place::Folder(folder),
+            focus: Some(Spot { entry: 0, id }),
+            ..Default::default()
+        });
+        true
+    }
+
+    /// Where Up goes, and which row it comes from there.
+    fn above_browse(&self) -> Option<(PathBuf, PathBuf)> {
+        let from = match &self.browse.place {
+            Place::Folder(folder) => folder.as_path(),
+            Place::Deck => (self.source.container()).or(self.scan_root.as_deref())?,
+        };
+        let folder = from.parent().filter(|p| !p.as_os_str().is_empty())?;
+        Some((folder.to_path_buf(), from.to_path_buf()))
+    }
+
+    /// The place before this one, as it was left. `false`: this is where it began.
+    pub fn browse_back(&mut self) -> bool {
+        let Some(stop) = self.browse.back.pop() else {
+            return false;
+        };
+        self.browse.forward.push(self.browse.stop());
+        self.go_in_browse(stop);
+        true
+    }
+
+    pub fn browse_forward(&mut self) -> bool {
+        let Some(stop) = self.browse.forward.pop() else {
+            return false;
+        };
+        self.browse.back.push(self.browse.stop());
+        self.go_in_browse(stop);
+        true
+    }
+
+    /// Read the folder again.
+    pub fn browse_refresh(&mut self) {
+        self.browse.stale = true;
+        self.browse.trouble = None;
+        self.read_for_browse();
+        self.emit_panels_changed();
+    }
+
+    fn go_in_browse(&mut self, stop: Stop) {
+        self.browse.go(stop);
+        self.browse.strayed = self.browse.place != self.place_of_viewer();
+        self.follow_in_browse();
+        self.emit_panels_changed();
+    }
+
+    /// Show a folder in the viewer: the one in this row, or the one that Browse is in. This is Open Folder, so it ends
+    /// what's playing.
+    pub fn browse_view_folder(&mut self, at: Option<At>) -> bool {
+        let folder = match at {
+            Some(at) => self.browse_folder_at(at),
+            None => match &self.browse.place {
+                Place::Folder(folder) => Some(folder.clone()),
+                Place::Deck => None,
+            },
+        };
+        let there = folder.is_some();
+        if let Some(folder) = folder {
+            self.open_paths(vec![folder], None);
+        }
+        there
+    }
+
+    fn browse_folder_at(&self, at: At) -> Option<PathBuf> {
+        let spot = self.browse_spot(at)?;
+        let folder = self.browse_rows()?.listing()?.folder(spot.entry)?;
+        Some(folder.path.clone())
+    }
+
+    // ── What's listed ──
+
+    /// What there is in the place that Browse is in. `None`: that's still being read.
+    fn browse_listing(&self) -> Option<Listing> {
+        match self.browse.place {
+            Place::Deck => Some(Listing::of_deck(&self.source)),
+            Place::Folder(_) => self.browse.listing.clone(),
+        }
+    }
+
     fn ask_browse(&mut self) {
+        let Some(listing) = self.browse_listing() else {
+            return; // it's asked when it's here
+        };
         if self.browse.visible {
-            self.browse.ask(&self.source, self.displayed_item);
+            let begin = self.browse.focus.is_none();
+            let here = begin.then(|| self.on_screen_in(&listing)).flatten();
+            self.browse.ask(&listing, here);
             self.emit_panels_changed();
         } else {
             self.browse.outdated();
         }
     }
 
-    /// Another deck may be up: more of the same folder, the folder read anew, or another one.
-    fn follow_deck_in_browse(&mut self) {
-        if !self.browse.is_new(&self.source) {
-            return;
+    /// Where the file on screen is in `listing`.
+    fn on_screen_in(&self, listing: &Listing) -> Option<usize> {
+        let item = self.displayed_item?;
+        match &self.browse.place {
+            Place::Deck => Some(item),
+            Place::Folder(folder) => {
+                let path = self.source.path(item)?;
+                (path.parent() == Some(folder)).then(|| listing.entry_of(path))?
+            }
         }
-        let place = self.browse_place();
-        if place != self.browse.place {
-            self.browse.start_over(place);
-        }
-        self.ask_browse();
     }
 
-    fn browse_place(&self) -> Place {
+    /// The viewer may have another deck: more of the same folder, the folder read anew, or another one. And the rows may
+    /// have to be made.
+    fn follow_in_browse(&mut self) {
+        if self.browse.viewer_has_news(&self.source) {
+            self.viewer_moves_browse();
+        }
+        self.read_for_browse();
+        let files = self.browse_listing().map(|l| l.files);
+        if files.is_some_and(|f| self.browse.is_new(&f)) {
+            self.ask_browse();
+        }
+    }
+
+    fn viewer_moves_browse(&mut self) {
+        let viewing = self.viewing();
+        let another = std::mem::replace(&mut self.browse.viewing, viewing) != self.browse.viewing;
+        let folder = match &self.browse.place {
+            Place::Folder(folder) => Some(folder.as_path()),
+            Place::Deck => None,
+        };
+        if !another {
+            // Something was deleted, or added, or somebody asked for it to be read again.
+            let inside = folder.is_some_and(|f| f.starts_with(&self.root));
+            self.browse.stale |= inside && !self.browse.arriving;
+            return;
+        }
+        let place = self.place_of_viewer();
+        let same =
+            folder.is_some() && (self.browse.place == place || folder == self.scan_root.as_deref());
+        if same {
+            // The viewer comes to where Browse is.
+            self.browse.strayed = false;
+        } else if !self.browse.strayed {
+            self.browse.go(Stop {
+                place,
+                ..Default::default()
+            });
+        }
+        self.browse.arriving = self.scanning;
+    }
+
+    fn viewing(&self) -> Viewing {
         let archive = self.archive_scope.as_ref();
         let album = self.library_view.as_ref();
-        Place {
+        Viewing {
             root: self.root.clone(),
             archive: archive.map(|a| {
                 let file = a.full.container().unwrap_or(Path::new(""));
@@ -93,69 +274,209 @@ impl AppCore {
         }
     }
 
+    /// The folder of what's on screen, for a deck that's a folder on disk. Anything else is listed as a whole.
+    fn place_of_viewer(&self) -> Place {
+        let item = self.playlist.current();
+        let item = item.filter(|&i| self.scan_root.is_some() && self.source.feature(i).is_none());
+        let folder = item.and_then(|i| self.source.path(i)?.parent());
+        folder.map_or(Place::Deck, |f| Place::Folder(f.to_path_buf()))
+    }
+
+    /// Have the folder read, if it has to be. The drive is asked on one of the tree's threads.
+    fn read_for_browse(&mut self) {
+        let b = &mut self.browse;
+        let Place::Folder(folder) = &b.place else {
+            return;
+        };
+        let shown = self.settings.shown();
+        let old = b.stale || b.shown != Some(shown);
+        // While the viewer reads a folder, only what isn't there at all is worth asking for.
+        let wanted = b.listing.is_none() && b.trouble.is_none() || !self.scanning;
+        if !(b.visible && old && wanted) || b.reading.is_some() {
+            return;
+        }
+        (b.stale, b.shown) = (false, Some(shown));
+        let (tell, answer) = std::sync::mpsc::channel();
+        let (folder, off) = (folder.clone(), Arc::<AtomicBool>::default());
+        let stop = off.clone();
+        #[cfg(test)]
+        let test_read = b.read.clone();
+        let asked = self.now;
+        b.reading = Some(Reading {
+            off: off.clone(),
+            answer,
+            asked,
+        });
+        let drive = crate::readers::Place::of(&folder);
+        self.tree_readers.run(drive, off, move || {
+            #[cfg(test)]
+            if let Some(read) = test_read {
+                let _ = tell.send(read(&folder, shown, &stop));
+                return;
+            }
+            let _ = tell.send(crate::browse_folder::read(&folder, shown, &stop));
+        });
+    }
+
+    /// Take in the folder, if it has been read. Whether there's something new to show.
+    fn poll_browse_folder(&mut self) -> bool {
+        let Some(reading) = &self.browse.reading else {
+            return false;
+        };
+        let read = match reading.answer.try_recv() {
+            Ok(read) => read,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(Trouble::Unreadable),
+        };
+        self.browse.reading = None;
+        self.browse.trouble = read.as_ref().err().copied();
+        self.browse.listing = read.ok();
+        if self.browse.listing.is_some() {
+            self.ask_browse();
+        } else {
+            self.browse.rows = None;
+            self.browse.version += 1;
+        }
+        true
+    }
+
     /// When to look again. Nothing to do and nobody to wake while Browse is closed, or its rows are up to date.
     pub(super) fn tick_browse(&mut self, now: Instant) -> Option<Instant> {
+        const SOON: Duration = Duration::from_millis(250);
+        const LATER: Duration = Duration::from_millis(100);
         if !self.browse.visible {
             return None;
         }
-        self.follow_deck_in_browse();
-        if self.browse.poll() {
+        self.follow_in_browse();
+        self.browse.arriving &= self.scanning;
+        let mut new = self.poll_browse_folder();
+        new |= self.browse.poll();
+        if new {
             self.emit_panels_changed();
         }
-        self.browse.pending().then(|| now + self.frame_interval)
+        // A drive that takes long isn't asked about with every frame.
+        let slow = |r: &Reading| now >= r.asked + SOON;
+        let slow = self.browse.reading.as_ref().is_some_and(slow);
+        let next = if slow { LATER } else { self.frame_interval };
+        self.browse.pending().then(|| now + next)
     }
+
+    // ── What a host draws ──
 
     /// The rows that can be drawn.
     fn browse_rows(&self) -> Option<&Rows> {
-        self.browse.rows.as_ref().filter(|r| r.deck().is_some())
+        let rows = self.browse.rows.as_ref();
+        rows.filter(|r| r.listing().is_some())
     }
 
     pub fn browse_view(&self) -> View {
         let (b, rows) = (&self.browse, self.browse_rows());
-        let row = |spot: &Option<Spot>| rows?.row_of(spot.as_ref()?.item);
-        let checked = rows.map_or(0, |r| self.checked_in_browse(r));
+        let row = |spot: &Option<Spot>| rows?.row_of(spot.as_ref()?.entry);
+        let checked = rows.map_or(Checked::default(), |r| self.checked_in_browse(r));
         View {
             version: b.version,
             filter: b.filter.clone(),
             sort: b.sort,
             layout: b.layout,
-            rows: rows.map_or(0, |r| r.items.len()),
-            of: rows.and_then(|r| r.deck()).map_or(0, |d| d.len()),
+            rows: rows.map_or(0, |r| r.entries.len()),
+            folders: rows.map_or(0, |r| r.folders),
+            of: rows.and_then(|r| r.listing()).map_or(0, |l| l.len()),
+            folder: match &b.place {
+                Place::Folder(folder) => Some(folder.clone()),
+                Place::Deck => None,
+            },
+            reading: b.reading.is_some() && b.listing.is_none(),
+            trouble: b.trouble.map(|t| t.words().to_string()),
+            can_go_back: !b.back.is_empty(),
+            can_go_forward: !b.forward.is_empty(),
+            can_go_up: self.above_browse().is_some(),
             pending: b.pending(),
             focus: row(&b.focus),
             top: row(&b.top),
-            checked,
-            checked_hidden: self.selection.len().saturating_sub(checked),
+            checked: checked.rows,
+            checked_hidden: checked.hidden,
         }
     }
 
-    /// How many of the rows are checked. Counted once for each change.
-    fn checked_in_browse(&self, rows: &Rows) -> usize {
+    /// How many of what's listed is checked. Counted once for each change.
+    fn checked_in_browse(&self, rows: &Rows) -> Checked {
         let now = (self.browse.version, self.selection.changes());
         if let Some((_, count)) = self.browse.counted.get().filter(|(at, _)| *at == now) {
             return count;
         }
-        let items = self.selection.items();
-        let count = items.iter().filter(|&&i| rows.has(i)).count();
+        let count = match (&self.browse.place, rows.listing()) {
+            (Place::Folder(folder), Some(listing)) if self.selection.knows_any(folder) => {
+                let files = listing.folders.len()..listing.len();
+                let checked = files.filter(|&e| self.checked_in(folder, listing, e));
+                let (rows, all) = checked.fold((0, 0), |(rows_, all), e| {
+                    (rows_ + usize::from(rows.has(e)), all + 1)
+                });
+                let hidden = all - rows;
+                Checked { rows, hidden }
+            }
+            (Place::Folder(_), _) => Checked::default(),
+            (Place::Deck, _) => {
+                let items = self.selection.items();
+                let there = items.iter().filter(|&&i| rows.has(i)).count();
+                let hidden = self.selection.len().saturating_sub(there);
+                Checked {
+                    rows: there,
+                    hidden,
+                }
+            }
+        };
         self.browse.counted.set(Some((now, count)));
         count
     }
 
+    /// Whether a file of a folder on disk is checked. It's the file that is, wherever the viewer is.
+    fn checked_in(&self, folder: &Path, listing: &Listing, entry: usize) -> bool {
+        let path = listing.item(entry).and_then(|i| listing.files.path(i));
+        match path.and_then(Path::to_str) {
+            Some(id) => self.selection.knows(folder, id),
+            None => self.selection.knows(folder, &listing.id(entry)),
+        }
+    }
+
     pub fn browse_row(&self, row: usize) -> Option<Row> {
         let rows = self.browse_rows()?;
-        let (deck, item) = (rows.deck()?, *rows.items.get(row)?);
-        let name = deck.name(item);
+        let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
+        let name = file_name(listing.name(entry)).to_string();
+        let Some(item) = listing.item(entry) else {
+            return Some(Row {
+                name,
+                is_folder: true,
+                folder: String::new(),
+                checked: false,
+                here: false,
+            });
+        };
+        let deck = &listing.files;
+        if let Place::Folder(folder) = &self.browse.place {
+            let on_screen = self.displayed_item.and_then(|i| self.source.path(i));
+            return Some(Row {
+                name,
+                is_folder: false,
+                folder: String::new(),
+                checked: self.checked_in(folder, listing, entry),
+                here: on_screen.is_some() && on_screen == deck.path(item),
+            });
+        }
         let folder = match deck.path(item) {
             Some(path) => {
                 let folder = path.parent()?;
-                let inside = folder.strip_prefix(&self.browse.place.root);
+                let inside = folder.strip_prefix(&self.browse.viewing.root);
                 inside.unwrap_or(folder).display().to_string()
             }
-            None => name.rsplit_once('/').map_or("", |(f, _)| f).to_string(),
+            None => {
+                let name = deck.name(item);
+                name.rsplit_once('/').map_or("", |(f, _)| f).to_string()
+            }
         };
         let now = self.same_item_now(deck, item);
         Some(Row {
-            name: file_name(name).to_string(),
+            name,
+            is_folder: false,
             folder,
             checked: now.is_some_and(|i| self.selection.contains(i)),
             here: now.is_some() && now == self.displayed_item,
@@ -169,15 +490,17 @@ impl AppCore {
         same.then_some(item)
     }
 
-    /// The file a row was drawn for.
+    /// What a row was drawn for.
     fn browse_spot(&self, at: At) -> Option<Spot> {
         let rows = self
             .browse_rows()
             .filter(|_| at.version == self.browse.version)?;
-        let item = *rows.items.get(at.row)?;
-        let id = item_id(rows.deck()?.as_ref(), item);
-        Some(Spot { item, id })
+        let entry = *rows.entries.get(at.row)?;
+        let id = rows.listing()?.id(entry);
+        Some(Spot { entry, id })
     }
+
+    // ── What somebody does ──
 
     /// The arrow keys go on from this row. What's on screen stays.
     pub fn browse_focus(&mut self, at: At) -> bool {
@@ -190,7 +513,7 @@ impl AppCore {
         there
     }
 
-    /// The focus goes so many rows on, or back, and stops at the ends.
+    /// The focus goes so many rows on, or back, and stops at the ends. Without one it begins at the first row.
     pub fn browse_move_focus(&mut self, by: isize) {
         let view = self.browse_view();
         let Some(last) = view.rows.checked_sub(1) else {
@@ -211,24 +534,34 @@ impl AppCore {
         }
     }
 
-    /// Return, or a double-click: show this file in the viewer. `false` when it's gone, or when the row was drawn before
-    /// the rows changed.
+    /// Open a row: a file is shown in the viewer, and a folder is looked into, which the viewer doesn't notice. `false`
+    /// when the file is gone, or when the row was drawn before the rows changed.
     pub fn browse_open(&mut self, at: At) -> bool {
+        if let Some(folder) = self.browse_folder_at(at) {
+            self.browse_focus(at);
+            self.browse_to(folder);
+            return true;
+        }
         let Some(spot) = self.browse_spot(at) else {
             return false;
         };
         // One that was deleted a moment ago leaves the deck first, and then the others have moved up.
         self.flush_pending_delete();
-        let Some(item) = self.browse_item(&spot) else {
+        let item = self.browse_item(&spot);
+        let file = self.browse_file(&spot);
+        if item.is_none() && file.is_none() {
             return false;
-        };
+        }
         self.browse_focus(at);
-        self.thumb_jump(item);
+        match (item, file) {
+            (Some(item), _) => self.thumb_jump(item),
+            (None, file) => self.open_paths(file.into_iter().collect(), None),
+        }
         true
     }
 
-    /// Return: show the file the focus is at. `false` when there's none, and in the moment after a letter was typed,
-    /// while the rows are still those from before it.
+    /// Open the row that the focus is at. `false` when there's none, and in the moment after a letter was typed, while
+    /// the rows are still those from before it.
     pub fn browse_open_focus(&mut self) -> bool {
         let view = self.browse_view();
         let focus = view.focus.filter(|_| self.browse.rows_match());
@@ -239,63 +572,101 @@ impl AppCore {
         at.is_some_and(|at| self.browse_open(at))
     }
 
-    /// Where a file is in the deck there is now.
+    /// Where a file is in the viewer's deck there is now.
     fn browse_item(&self, spot: &Spot) -> Option<usize> {
-        if self.browse_rows()?.from(&self.source) {
-            return Some(spot.item);
+        let rows = self.browse_rows()?;
+        let item = rows.listing()?.item(spot.entry)?;
+        if rows.from(&self.source) {
+            return Some(item);
         }
-        find(self.source.as_ref(), spot)
+        let id = spot.id.clone();
+        find(&Listing::of_deck(&self.source), &Spot { entry: item, id })
+    }
+
+    /// The file on disk, for one in a folder of Browse's own.
+    fn browse_file(&self, spot: &Spot) -> Option<PathBuf> {
+        let listing = self.browse_rows()?.listing()?;
+        let own = matches!(self.browse.place, Place::Folder(_));
+        let path = listing.files.path(listing.item(spot.entry)?)?;
+        own.then(|| path.to_path_buf())
+    }
+
+    /// Whether a row's file is checked. `None`: it's a folder, or it isn't in the deck any more.
+    fn browse_checked(&self, spot: &Spot) -> Option<bool> {
+        let listing = self.browse_rows()?.listing()?;
+        listing.item(spot.entry)?;
+        match &self.browse.place {
+            Place::Folder(folder) => Some(self.checked_in(folder, listing, spot.entry)),
+            Place::Deck => Some(self.selection.contains(self.browse_item(spot)?)),
+        }
     }
 
     /// Check a row, or take the check away. `through`: with Shift, all rows from the last one that was clicked to this one,
-    /// as they're shown. Files the filter hides aren't among them.
+    /// as they're shown. Files the filter hides aren't among them, and folders can't be checked.
     pub fn browse_check(&mut self, at: At, through: bool) -> bool {
         let Some(spot) = self.browse_spot(at) else {
             return false;
         };
-        let Some(item) = self.browse_item(&spot) else {
+        let Some(checked) = self.browse_checked(&spot) else {
             return false;
         };
         let from = self.browse.check_from.as_ref().filter(|_| through);
-        let from =
-            from.and_then(|f| Some((self.browse_rows()?.row_of(f.item)?, self.browse_item(f)?)));
+        let from = from.and_then(|f| {
+            Some((
+                self.browse_rows()?.row_of(f.entry)?,
+                self.browse_checked(f)?,
+            ))
+        });
         let (rows, on) = match from {
-            Some((row, item)) => (between(row, at.row), self.selection.contains(item)),
-            None => (at.row..at.row + 1, !self.selection.contains(item)),
+            Some((row, checked)) => (between(row, at.row), checked),
+            None => (at.row..at.row + 1, !checked),
         };
         self.browse.check_from = Some(spot);
         self.check_rows(rows, on);
         true
     }
 
-    /// Check all rows there are at this moment. A file that turns up later doesn't join them.
+    /// Check all files there are in the rows at this moment. One that turns up later doesn't join them.
     pub fn browse_check_all(&mut self, version: u64) -> bool {
         let these = version == self.browse.version && self.browse.rows_match();
         let Some(rows) = self.browse_rows().filter(|_| these) else {
             return false;
         };
-        let all = 0..rows.items.len();
+        let all = 0..rows.entries.len();
         self.check_rows(all, true);
         true
     }
 
     fn check_rows(&mut self, which: std::ops::Range<usize>, on: bool) {
-        let Some(rows) = self.browse_rows() else {
+        let Some((rows, listing)) = self.browse_rows().and_then(|r| Some((r, r.listing()?))) else {
             return;
         };
-        let items = self.items_now(rows, &rows.items[which]);
+        let which = which.start.max(rows.folders)..which.end.max(rows.folders);
+        let entries = &rows.entries[which];
+        let items: Vec<_> = entries.iter().filter_map(|&e| listing.item(e)).collect();
+        let here = self.items_now(rows, &items);
         let id = self.ids_to_select();
-        let items: Vec<_> = items.into_iter().map(|i| (i, id(i))).collect();
-        self.selection.set(items.into_iter(), on);
+        let here: Vec<_> = here.into_iter().map(|i| (i, id(i))).collect();
+        if let Place::Folder(folder) = &self.browse.place {
+            let folder = folder.clone();
+            // Those that the viewer doesn't have wait for it to come there. Taken out, a file isn't checked anywhere.
+            let known: HashSet<&str> = here.iter().map(|(_, id)| id.as_str()).collect();
+            let ids = entries.iter().map(|&e| listing.id(e));
+            let ids: Vec<_> = ids
+                .filter(|id| !on || !known.contains(id.as_str()))
+                .collect();
+            self.selection.set_elsewhere(&folder, ids.into_iter(), on);
+        }
+        self.selection.set(here.into_iter(), on);
         self.selection_changed();
     }
 
-    /// Where these items of the rows' deck are in the deck there is now. Those that are gone aren't among them.
+    /// Where these items of the rows' listing are in the viewer's deck there is now. Those that aren't in it are left out.
     fn items_now(&self, rows: &Rows, items: &[usize]) -> Vec<usize> {
         if rows.from(&self.source) {
             return items.to_vec();
         }
-        let Some(deck) = rows.deck() else {
+        let Some(deck) = rows.listing().map(|l| &l.files) else {
             return Vec::new();
         };
         let ids = items.iter().map(|&i| item_id(deck.as_ref(), i));
@@ -308,3 +679,7 @@ impl AppCore {
 #[cfg(test)]
 #[path = "browse_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "browse_folder_tests.rs"]
+mod folder_tests;

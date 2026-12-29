@@ -25,7 +25,7 @@ fn folder(names: &[&str], at: usize) -> AppCore {
 }
 
 /// As if the photo someone went to has been drawn.
-fn shown(core: &mut AppCore) {
+pub(super) fn shown(core: &mut AppCore) {
     core.displayed_item = core.playlist.current();
     core.target_item = core.displayed_item;
     core.presented_epoch = Some(core.epoch);
@@ -34,7 +34,7 @@ fn shown(core: &mut AppCore) {
 
 /// Until the rows are those for what was typed last, and the decoder has said that it can't decode anything here, which
 /// changes the title.
-fn settle(core: &mut AppCore) {
+pub(super) fn settle(core: &mut AppCore) {
     let end = std::time::Instant::now() + Duration::from_secs(10);
     core.tick();
     while core.browse_view().pending || core.pool.has_work() {
@@ -44,18 +44,18 @@ fn settle(core: &mut AppCore) {
     }
 }
 
-fn filter(core: &mut AppCore, text: &str) {
+pub(super) fn filter(core: &mut AppCore, text: &str) {
     core.browse_set_filter(text);
     settle(core);
 }
 
-fn rows(core: &AppCore) -> Vec<String> {
+pub(super) fn rows(core: &AppCore) -> Vec<String> {
     let names = (0..core.browse_view().rows).map(|r| core.browse_row(r).unwrap().name);
     names.collect()
 }
 
 /// A film that's playing, 90 seconds in.
-fn plays(core: &mut AppCore) -> blaze_decode::VideoSessionId {
+pub(super) fn plays(core: &mut AppCore) -> blaze_decode::VideoSessionId {
     let (item, id) = (
         core.displayed_item.unwrap(),
         blaze_decode::VideoSessionId(7),
@@ -65,6 +65,63 @@ fn plays(core: &mut AppCore) -> blaze_decode::VideoSessionId {
     film.set_position(Duration::from_secs(90));
     core.video = Some(crate::video_native::ActiveVideoBackend::Native(film));
     id
+}
+
+/// The viewer as it was, with a film playing.
+pub(super) struct Undisturbed {
+    item: Option<usize>,
+    epoch: u64,
+    deck: u64,
+    source: Arc<dyn ItemSource>,
+    pub(super) checked: Arc<[usize]>,
+}
+
+impl Undisturbed {
+    pub(super) fn of(core: &AppCore) -> Self {
+        Undisturbed {
+            item: core.displayed_item,
+            epoch: core.epoch,
+            deck: core.content_gen,
+            source: core.source.clone(),
+            checked: core.selection.items(),
+        }
+    }
+}
+
+/// The film from [`plays`] still plays, and nothing else has changed, either.
+pub(super) fn looks_undisturbed(
+    core: &AppCore,
+    was: &Undisturbed,
+    film: blaze_decode::VideoSessionId,
+    after: &str,
+) {
+    let Some(crate::video_native::ActiveVideoBackend::Native(v)) = &core.video else {
+        panic!("{after}: the film was closed");
+    };
+    assert_eq!((Some(v.item), v.session_id), (was.item, film), "{after}");
+    assert_eq!(v.state(), VideoSessionState::Playing, "{after}");
+    assert_eq!(v.position(), Some(Duration::from_secs(90)), "{after}");
+    let at = (
+        core.displayed_item,
+        core.target_item,
+        core.playlist.current(),
+    );
+    assert_eq!(at, (was.item, was.item, was.item), "{after}");
+    assert_eq!(
+        (core.epoch, core.content_gen),
+        (was.epoch, was.deck),
+        "{after}"
+    );
+    assert!(
+        Arc::ptr_eq(&core.source, &was.source),
+        "{after}: another deck"
+    );
+    assert_eq!(core.selection.items(), was.checked, "{after}");
+    for effect in &core.effects {
+        use contract::CoreEffect::{PanelsChanged, SetWake};
+        let quiet = matches!(effect, PanelsChanged | SetWake(_));
+        assert!(quiet, "{after}: {effect:?}");
+    }
 }
 
 /// JD's scenario. A film is playing while someone looks for something else by name: nothing they do in Browse, short of
@@ -79,30 +136,8 @@ fn looking_for_a_file_leaves_the_film_alone() {
     settle(&mut core);
     assert_eq!(rows(&core), FILES);
     core.effects.clear();
-    let (epoch, deck, source) = (core.epoch, core.content_gen, core.source.clone());
-
-    let undisturbed = |core: &AppCore, after: &str| {
-        let Some(crate::video_native::ActiveVideoBackend::Native(v)) = &core.video else {
-            panic!("{after}: the film was closed");
-        };
-        assert_eq!((v.item, v.session_id), (2, film), "{after}");
-        assert_eq!(v.state(), VideoSessionState::Playing, "{after}");
-        assert_eq!(v.position(), Some(Duration::from_secs(90)), "{after}");
-        let at = (
-            core.displayed_item,
-            core.target_item,
-            core.playlist.current(),
-        );
-        assert_eq!(at, (Some(2), Some(2), Some(2)), "{after}");
-        assert_eq!((core.epoch, core.content_gen), (epoch, deck), "{after}");
-        assert!(Arc::ptr_eq(&core.source, &source), "{after}: another deck");
-        assert_eq!(*core.selection.items(), [0, 3], "{after}");
-        for effect in &core.effects {
-            use contract::CoreEffect::{PanelsChanged, SetWake};
-            let quiet = matches!(effect, PanelsChanged | SetWake(_));
-            assert!(quiet, "{after}: {effect:?}");
-        }
-    };
+    let before = Undisturbed::of(&core);
+    let undisturbed = |core: &AppCore, after: &str| looks_undisturbed(core, &before, film, after);
 
     for typed in ["l", "la", "lake"] {
         filter(&mut core, typed);
@@ -165,7 +200,7 @@ fn read_again(core: &mut AppCore, names: &[&str]) {
 }
 
 /// The row with this name, as it's drawn now. `nth`: there may be several.
-fn at(core: &AppCore, name: &str, nth: usize) -> At {
+pub(super) fn at(core: &AppCore, name: &str, nth: usize) -> At {
     let row = rows(core)
         .into_iter()
         .enumerate()
@@ -178,7 +213,13 @@ fn at(core: &AppCore, name: &str, nth: usize) -> At {
     }
 }
 
-fn focused(core: &AppCore) -> Option<String> {
+/// Open the row with this name.
+pub(super) fn open_at(core: &mut AppCore, name: &str) -> bool {
+    let at = at(core, name, 0);
+    core.browse_open(at)
+}
+
+pub(super) fn focused(core: &AppCore) -> Option<String> {
     Some(core.browse_row(core.browse_view().focus?)?.name)
 }
 
@@ -880,7 +921,7 @@ fn nothing_is_done_to_rows_from_before_the_last_letter() {
     let more = [&FILES[..], &["Zoo and lake.jpg"]].concat();
     core.extend_playlist(paths(&more));
     core.browse_set_layout(Layout::List);
-    core.follow_deck_in_browse();
+    core.follow_in_browse();
     assert!(core.browse_view().pending);
     core.dispatch_action(Action::SelectAll);
     assert_eq!(checked(&core), ["Lake.jpg", "Lake at night.jpg"]);
@@ -912,11 +953,11 @@ fn a_photo_without_an_identity_keeps_the_focus() {
     let mut browse = crate::browse::Browse::default();
     let answer = browse.answer_by_hand(&deck, Some(4));
     assert!(browse.take(answer));
-    assert_eq!(browse.focus.as_ref().unwrap().item, 4);
+    assert_eq!(browse.focus.as_ref().unwrap().entry, 4);
     browse.sort.reversed = true;
     let answer = browse.answer_by_hand(&deck, Some(0));
     assert!(browse.take(answer));
-    assert_eq!(browse.focus.as_ref().unwrap().item, 4);
+    assert_eq!(browse.focus.as_ref().unwrap().entry, 4);
 }
 
 /// Should the thread ever die, nobody waits for it, and typing on gets the rows.
@@ -945,11 +986,11 @@ fn a_thread_that_died_is_replaced() {
         }
         assert!(!browse.pending());
     };
-    browse.ask(&deck, None);
+    browse.ask(&Listing::of_deck(&deck), None);
     wait(&mut browse);
     assert!(browse.rows.is_none());
     browse.filter = "b".into();
-    browse.ask(&deck, None);
+    browse.ask(&Listing::of_deck(&deck), None);
     wait(&mut browse);
-    assert_eq!(*browse.rows.as_ref().unwrap().items, [1]);
+    assert_eq!(*browse.rows.as_ref().unwrap().entries, [1]);
 }

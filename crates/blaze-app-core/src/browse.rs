@@ -1,21 +1,21 @@
-//! Browse: the open folder's files by name, filtered and in an order of their own (task #260). The `AppCore` half is
-//! `app_core_impl/browse.rs`.
+//! Browse: folders and files by name, filtered and in an order of their own (task #260). The `AppCore` half is
+//! `app_core_impl/browse.rs`, and [`crate::browse_folder`] is what's listed: the viewer's deck, or a folder that Browse
+//! went to by itself.
 //!
 //! Four things that are easy to mix up are kept apart here:
 //!
-//! - **what's on screen** or playing, which is the viewer's, and only [`AppCore::browse_open`] changes it,
+//! - **what's on screen** or playing, which is the viewer's, and only opening something changes it. Going from folder
+//!   to folder doesn't (the owner, 2026-12-28),
 //! - **the focus**, the row the arrow keys are at,
-//! - **the rows**, which are the files whose name matches, in the order Browse shows them,
+//! - **the rows**, which are the folders and files whose name matches, in the order Browse shows them,
 //! - **what's checked**, which is [`crate::selection`]'s and stays checked when its row is filtered out.
 //!
 //! The deck and its order aren't touched, so Next goes where it always went. A grid and a list are two ways to draw the
-//! same rows. Only names the deck has already are looked at. In memory only, like everything about viewing.
+//! same rows. In memory only, like everything about viewing.
 //!
 //! A thread of its own does the looking ([`arrange`]), and it's only there while Browse is open. Whatever it finds for
 //! an earlier question than the last one is thrown away. Until the answer is there, the old rows stay, together with the
-//! deck they were made from: a row's number then may mean another file in the deck there is now.
-//!
-//! [`AppCore::browse_open`]: crate::AppCore::browse_open
+//! listing they were made from: a row's number then may mean another file in the one there is now.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -27,7 +27,7 @@ use std::sync::{Arc, Weak};
 use blaze_source::ItemSource;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::app_core_impl::compare::item_id;
+use crate::browse_folder::{Listing, Reading, Trouble};
 
 /// How the rows are ordered. Only what the names say: a size or a date would ask the disk about each file (#243).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -69,15 +69,26 @@ pub struct View {
     pub sort: Sort,
     pub layout: Layout,
     pub rows: usize,
-    /// How many there would be without the filter.
+    /// How many of them are folders. Those come first, in every order.
+    pub folders: usize,
+    /// How many rows there would be without the filter.
     pub of: usize,
+    /// The folder on disk that's listed. `None`: everything the viewer has open.
+    pub folder: Option<PathBuf>,
+    /// The folder hasn't been read yet, so there's nothing to show at all.
+    pub reading: bool,
+    /// Why there's nothing to show, in words for people.
+    pub trouble: Option<String>,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub can_go_up: bool,
     /// The rows are still those from before the last change.
     pub pending: bool,
     /// The row the arrow keys are at. `None` when nothing matches.
     pub focus: Option<usize>,
     /// The row at the top of the view, for coming back to it.
     pub top: Option<usize>,
-    /// How many of the rows are checked, and how many checked files the filter hides.
+    /// How many of the rows are checked, and how many checked files of what's listed the filter hides.
     pub checked: usize,
     pub checked_hidden: usize,
 }
@@ -86,6 +97,8 @@ pub struct View {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row {
     pub name: String,
+    /// A folder to go into, which can't be checked.
+    pub is_folder: bool,
     /// The folder it's in, from the open one on. Empty for a file right in it. Two files can have the same name.
     pub folder: String,
     pub checked: bool,
@@ -93,52 +106,78 @@ pub struct Row {
     pub here: bool,
 }
 
-/// What the filter is about. Another folder, archive or album starts without one: a filter that nobody remembers would
-/// hide most of it.
+/// What's listed. Another folder, archive or album starts without a filter: one that nobody remembers would hide most
+/// of it.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub(crate) struct Place {
+pub(crate) enum Place {
+    /// Everything the viewer has open: an archive, an album, a list of files, or a folder with all that's below it.
+    #[default]
+    Deck,
+    /// A folder on disk, with its subfolders.
+    Folder(PathBuf),
+}
+
+/// What the viewer has open.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Viewing {
     pub root: PathBuf,
     /// The archive, and the folder in it.
     pub archive: Option<(PathBuf, String)>,
     pub album: Option<blaze_source::library::CollectionId>,
 }
 
-/// A file somebody was at. `item` is its number in the deck the rows are from, `id` what it's found by in another one.
+/// Where somebody was: a file or a folder. `entry` is its number in the listing the rows are from, `id` what it's found
+/// by in another one.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Spot {
-    pub item: usize,
+    pub entry: usize,
     pub id: String,
 }
 
-/// The rows on screen, and which deck their numbers are about.
+/// A place somebody has been to, as they left it, for Back and Forward.
+#[derive(Clone, Default)]
+pub(crate) struct Stop {
+    pub place: Place,
+    pub filter: String,
+    pub focus: Option<Spot>,
+    pub top: Option<Spot>,
+}
+
+/// How far back Back goes.
+const STOPS: usize = 100;
+
+/// The rows on screen, and which listing their numbers are about.
 #[derive(Clone)]
 pub(crate) struct Rows {
-    pub items: Arc<[usize]>,
-    /// Which items are among them, a bit for each.
+    pub entries: Arc<[usize]>,
+    /// How many of them are folders. They're the first ones.
+    pub folders: usize,
+    /// Which entries are among them, a bit for each.
     has: Arc<[u64]>,
-    /// The deck they're from. Only held on to while Browse is open: an archive can be gigabytes.
-    held: Option<Arc<dyn ItemSource>>,
+    /// The listing they're from. Only held on to while Browse is open: an archive can be gigabytes.
+    held: Option<Listing>,
     from: Weak<dyn ItemSource>,
     /// The filter they're the answer to.
     filter: String,
 }
 
 impl Rows {
-    pub fn has(&self, item: usize) -> bool {
-        let bits = self.has.get(item / 64).copied().unwrap_or(0);
-        bits >> (item % 64) & 1 == 1
+    pub fn has(&self, entry: usize) -> bool {
+        let bits = self.has.get(entry / 64).copied().unwrap_or(0);
+        bits >> (entry % 64) & 1 == 1
     }
 
-    pub fn row_of(&self, item: usize) -> Option<usize> {
-        self.has(item)
-            .then(|| self.items.iter().position(|&i| i == item))?
+    pub fn row_of(&self, entry: usize) -> Option<usize> {
+        self.has(entry)
+            .then(|| self.entries.iter().position(|&e| e == entry))?
     }
 
-    pub fn from(&self, deck: &Arc<dyn ItemSource>) -> bool {
-        same_deck(self.from.as_ptr(), deck)
+    /// Whether they're from the listing with these files.
+    pub fn from(&self, files: &Arc<dyn ItemSource>) -> bool {
+        same_deck(self.from.as_ptr(), files)
     }
 
-    pub fn deck(&self) -> Option<&Arc<dyn ItemSource>> {
+    pub fn listing(&self) -> Option<&Listing> {
         self.held.as_ref()
     }
 }
@@ -148,10 +187,38 @@ fn same_deck(one: *const dyn ItemSource, other: &Arc<dyn ItemSource>) -> bool {
     std::ptr::addr_eq(one, Arc::as_ptr(other))
 }
 
+#[cfg(test)]
+pub(crate) type ReadFolder = Arc<
+    dyn Fn(
+            &std::path::Path,
+            crate::scan::Shown,
+            &std::sync::atomic::AtomicBool,
+        ) -> crate::browse_folder::Read
+        + Send
+        + Sync,
+>;
+
 #[derive(Default)]
 pub struct Browse {
     pub(crate) visible: bool,
+    /// What the viewer had open when Browse last looked.
+    pub(crate) viewing: Viewing,
     pub(crate) place: Place,
+    /// Somebody has gone to another folder than the viewer's. Then Browse stays there, whatever the viewer opens.
+    pub(crate) strayed: bool,
+    /// What's in `place`, for a folder on disk. Names only, so it's kept while Browse is closed.
+    pub(crate) listing: Option<Listing>,
+    pub(crate) reading: Option<Reading>,
+    pub(crate) trouble: Option<Trouble>,
+    /// The folder may have changed since it was read.
+    pub(crate) stale: bool,
+    /// The viewer is still reading the folder that Browse went to together with it. What it finds isn't news.
+    pub(crate) arriving: bool,
+    pub(crate) back: Vec<Stop>,
+    pub(crate) forward: Vec<Stop>,
+    /// How a folder is read, for a test about one that never answers.
+    #[cfg(test)]
+    pub(crate) read: Option<ReadFolder>,
     pub(crate) filter: String,
     pub(crate) sort: Sort,
     pub(crate) layout: Layout,
@@ -162,19 +229,30 @@ pub struct Browse {
     pub(crate) top: Option<Spot>,
     /// The last check that was clicked, for Shift.
     pub(crate) check_from: Option<Spot>,
-    /// How many of the rows are checked, and what that was counted for.
-    pub(crate) counted: std::cell::Cell<Option<((u64, u64), usize)>>,
+    /// How many files are checked, and what that was counted for.
+    pub(crate) counted: std::cell::Cell<Option<((u64, u64), Checked)>>,
     desk: Option<Desk>,
     asked: u64,
     /// The question that `rows` answers.
     answered: u64,
-    /// The deck that was asked about last.
+    /// The files that were asked about last.
     asked_about: Option<Weak<dyn ItemSource>>,
+    /// The viewer's deck, when Browse last looked.
+    seen: Option<Weak<dyn ItemSource>>,
+    /// What was to be listed when the folder was read, such as archives.
+    pub(crate) shown: Option<crate::scan::Shown>,
+}
+
+/// How many of the listed files are checked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Checked {
+    pub rows: usize,
+    pub hidden: usize,
 }
 
 impl Browse {
     pub fn pending(&self) -> bool {
-        self.asked != self.answered
+        self.asked != self.answered || self.reading.is_some()
     }
 
     /// Whether the rows are for the filter as it is now. In the moment after a letter was typed they aren't, and then
@@ -183,38 +261,71 @@ impl Browse {
         self.rows.as_ref().is_some_and(|r| r.filter == self.filter)
     }
 
-    /// Whether nobody has asked about this deck yet.
+    /// Whether nobody has asked about these files yet.
     pub(crate) fn is_new(&self, deck: &Arc<dyn ItemSource>) -> bool {
         let about = self.asked_about.as_ref();
         !about.is_some_and(|d| same_deck(d.as_ptr(), deck))
     }
 
-    /// Another folder: only how it's shown stays.
-    pub(crate) fn start_over(&mut self, place: Place) {
-        self.place = place;
-        self.filter.clear();
-        (self.focus, self.top, self.check_from) = (None, None, None);
-        self.rows = None;
-        self.version += 1;
+    /// Whether the viewer has another deck than the last time. Asked once for each.
+    pub(crate) fn viewer_has_news(&mut self, deck: &Arc<dyn ItemSource>) -> bool {
+        let seen = self.seen.as_ref();
+        let new = !seen.is_some_and(|d| same_deck(d.as_ptr(), deck));
+        if new {
+            self.seen = Some(Arc::downgrade(deck));
+        }
+        new
     }
 
-    /// Have the rows made anew. `here` is the item on screen, where the focus begins.
-    pub(crate) fn ask(&mut self, deck: &Arc<dyn ItemSource>, here: Option<usize>) {
-        let ask = self.question(deck, here);
+    /// Another place, as it was left or for the first time. Only how the rows are shown and ordered stays.
+    pub(crate) fn go(&mut self, stop: Stop) {
+        self.place = stop.place;
+        self.filter = stop.filter;
+        (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
+        (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
+        self.stale = matches!(self.place, Place::Folder(_));
+        self.version += 1;
+        // Nobody wants the rows of the last place any more.
+        self.asked += 1;
+        self.answered = self.asked;
+    }
+
+    /// Where somebody is now, for coming back.
+    pub(crate) fn stop(&self) -> Stop {
+        Stop {
+            place: self.place.clone(),
+            filter: self.filter.clone(),
+            focus: self.focus.clone(),
+            top: self.top.clone(),
+        }
+    }
+
+    /// Leave this place for another one. Back comes back here.
+    pub(crate) fn leave_a_trail(&mut self) {
+        if self.back.len() == STOPS {
+            self.back.remove(0);
+        }
+        self.back.push(self.stop());
+        self.forward.clear();
+    }
+
+    /// Have the rows made anew. `here` is the entry on screen, where the focus begins.
+    pub(crate) fn ask(&mut self, listing: &Listing, here: Option<usize>) {
+        let ask = self.question(listing, here);
         self.desk.get_or_insert_with(Desk::open).ask(ask);
     }
 
-    fn question(&mut self, deck: &Arc<dyn ItemSource>, here: Option<usize>) -> Ask {
+    fn question(&mut self, listing: &Listing, here: Option<usize>) -> Ask {
         self.asked += 1;
-        self.asked_about = Some(Arc::downgrade(deck));
+        self.asked_about = Some(Arc::downgrade(&listing.files));
         let start = || {
-            let item = here.filter(|&i| i < deck.len())?;
-            let id = item_id(deck.as_ref(), item);
-            Some(Spot { item, id })
+            let entry = here.filter(|&e| e < listing.len())?;
+            let id = listing.id(entry);
+            Some(Spot { entry, id })
         };
         Ask {
             number: self.asked,
-            deck: deck.clone(),
+            listing: listing.clone(),
             filter: self.filter.clone(),
             sort: self.sort,
             before: self.rows.clone(),
@@ -250,7 +361,7 @@ impl Browse {
         deck: &Arc<dyn ItemSource>,
         here: Option<usize>,
     ) -> Answer {
-        let ask = self.question(deck, here);
+        let ask = self.question(&Listing::of_deck(deck), here);
         arrange(&mut Names::default(), &ask, || false).expect("nobody stops it")
     }
 
@@ -285,6 +396,7 @@ impl Browse {
     /// Closed: the thread ends, and the deck may go. What was on screen stays for coming back.
     pub(crate) fn rest(&mut self) {
         self.desk = None;
+        self.reading = None;
         if let Some(rows) = &mut self.rows {
             rows.held = None;
         }
@@ -295,30 +407,31 @@ impl Browse {
         }
     }
 
-    /// Open again, with the same deck as before.
-    pub(crate) fn wake(&mut self, deck: &Arc<dyn ItemSource>) {
-        if let Some(rows) = self.rows.as_mut().filter(|r| r.from(deck)) {
-            rows.held = Some(deck.clone());
+    /// Open again, with the same files as before.
+    pub(crate) fn wake(&mut self, listing: &Listing) {
+        if let Some(rows) = self.rows.as_mut().filter(|r| r.from(&listing.files)) {
+            rows.held = Some(listing.clone());
         }
     }
 }
 
 impl Rows {
-    /// Somebody's file in the deck of these rows, if it's among them.
+    /// Where somebody was, in the listing of these rows, if it's among them.
     fn find(&self, spot: &Spot) -> Option<Spot> {
-        let item = find(self.held.as_deref()?, spot)?;
+        let entry = find(self.held.as_ref()?, spot)?;
         let id = spot.id.clone();
-        self.has(item).then_some(Spot { item, id })
+        self.has(entry).then_some(Spot { entry, id })
     }
 }
 
-/// Where a file is in `deck`. Mostly where it was.
-pub(crate) fn find(deck: &dyn ItemSource, spot: &Spot) -> Option<usize> {
-    let known = !spot.id.is_empty();
-    let is = |i: &usize| item_id(deck, *i) == spot.id;
-    let there = Some(spot.item).filter(|&i| i < deck.len());
-    let there = there.filter(is).filter(|_| known);
-    there.or_else(|| (0..deck.len()).find(is).filter(|_| known))
+/// Where a file or folder is in `listing`. Mostly where it was.
+pub(crate) fn find(listing: &Listing, spot: &Spot) -> Option<usize> {
+    if spot.id.is_empty() {
+        return None;
+    }
+    let is = |e: &usize| listing.has_id(*e, &spot.id);
+    let there = Some(spot.entry).filter(|&e| e < listing.len()).filter(is);
+    there.or_else(|| (0..listing.len()).find(is))
 }
 
 /// The thread that looks.
@@ -369,7 +482,7 @@ impl Drop for Desk {
 
 struct Ask {
     number: u64,
-    deck: Arc<dyn ItemSource>,
+    listing: Listing,
     filter: String,
     sort: Sort,
     /// What's on screen now, for finding the nearest one when a file is no longer there.
@@ -377,7 +490,7 @@ struct Ask {
     spots: Spots,
 }
 
-/// The files somebody is at, which have to be found again among other rows.
+/// Where somebody is, which has to be found again among other rows.
 #[derive(Clone, Default)]
 pub(crate) struct Spots {
     focus: Option<Spot>,
@@ -392,14 +505,14 @@ pub(crate) struct Answer {
     found: Spots,
 }
 
-/// The names of a deck as they're compared, one after the other, so that a letter more in the filter is a matter of
+/// The names of a listing as they're compared, one after the other, so that a letter more in the filter is a matter of
 /// looking through one piece of text.
 #[derive(Default)]
 struct Names {
     of: Option<Weak<dyn ItemSource>>,
     text: String,
     ends: Vec<usize>,
-    /// The items by name. Only made when somebody wants that order.
+    /// The entries by name, folders first. Only made when somebody wants that order.
     by_name: Vec<usize>,
 }
 
@@ -407,12 +520,12 @@ struct Names {
 const LOOK_UP: usize = 2048;
 
 impl Names {
-    /// Learn the names of `deck`, all of them again when it's another one. That's cheaper than finding out what's new.
-    fn learn(&mut self, deck: &Arc<dyn ItemSource>, stop: &impl Fn() -> bool) -> Option<()> {
+    /// Learn the names of `listing`, all of them again when it's another one. That's cheaper than finding out what's new.
+    fn learn(&mut self, listing: &Listing, stop: &impl Fn() -> bool) -> Option<()> {
         if self
             .of
             .as_ref()
-            .is_some_and(|d| same_deck(d.as_ptr(), deck))
+            .is_some_and(|d| same_deck(d.as_ptr(), &listing.files))
         {
             return Some(());
         }
@@ -420,30 +533,30 @@ impl Names {
         self.text.clear();
         self.ends.clear();
         self.by_name.clear();
-        for item in 0..deck.len() {
-            fold(file_name(deck.name(item)), &mut self.text);
+        for entry in 0..listing.len() {
+            fold(file_name(listing.name(entry)), &mut self.text);
             self.ends.push(self.text.len());
-            if item % LOOK_UP == 0 && stop() {
+            if entry % LOOK_UP == 0 && stop() {
                 return None;
             }
         }
-        self.of = Some(Arc::downgrade(deck));
+        self.of = Some(Arc::downgrade(&listing.files));
         Some(())
     }
 
-    fn name(&self, item: usize) -> &str {
-        let from = item.checked_sub(1).map_or(0, |i| self.ends[i]);
-        &self.text[from..self.ends[item]]
+    fn name(&self, entry: usize) -> &str {
+        let from = entry.checked_sub(1).map_or(0, |e| self.ends[e]);
+        &self.text[from..self.ends[entry]]
     }
 
-    fn sort(&mut self, deck: &dyn ItemSource) {
+    fn sort(&mut self, listing: &Listing) {
         if self.by_name.len() != self.ends.len() {
             self.by_name = (0..self.ends.len()).collect();
-            // Those with the same name stay in the order of their folders.
-            self.by_name.sort_by(|&a, &b| {
-                let (a, b) = (file_name(deck.name(a)), file_name(deck.name(b)));
-                blaze_source::order::name_cmp(a, b)
-            });
+            let name = |entry: usize| file_name(listing.name(entry));
+            // The folders of a listing are in this order already. Files with the same name stay in the order of their
+            // folders.
+            let files = &mut self.by_name[listing.folders.len()..];
+            files.sort_by(|&a, &b| blaze_source::order::name_cmp(name(a), name(b)));
         }
     }
 }
@@ -471,8 +584,8 @@ fn fold(name: &str, into: &mut String) {
 /// Which rows there are for a question, in which order, and where the focus is among them. `None`: nobody wants to know
 /// any more.
 fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answer> {
-    let deck = &ask.deck;
-    names.learn(deck, &stop)?;
+    let listing = &ask.listing;
+    names.learn(listing, &stop)?;
     let mut filter = String::new();
     fold(&ask.filter, &mut filter);
     // Every word has to be in the name, wherever it is.
@@ -480,31 +593,35 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
 
     let count = names.ends.len();
     let mut has = vec![0u64; count.div_ceil(64)];
-    for item in 0..count {
-        let name = names.name(item);
+    for entry in 0..count {
+        let name = names.name(entry);
         if words.iter().all(|w| name.contains(w)) {
-            has[item / 64] |= 1 << (item % 64);
+            has[entry / 64] |= 1 << (entry % 64);
         }
-        if item % LOOK_UP == 0 && stop() {
+        if entry % LOOK_UP == 0 && stop() {
             return None;
         }
     }
-    let matches = |i: &usize| has[i / 64] >> (i % 64) & 1 == 1;
-    let mut items: Vec<usize> = match ask.sort.by {
+    let matches = |e: &usize| has[e / 64] >> (e % 64) & 1 == 1;
+    let mut entries: Vec<usize> = match ask.sort.by {
         SortBy::Folder => (0..count).filter(matches).collect(),
         SortBy::Name => {
-            names.sort(deck.as_ref());
+            names.sort(listing);
             names.by_name.iter().copied().filter(matches).collect()
         }
     };
+    // Folders stay on top, whichever way the names go.
+    let folders = entries.partition_point(|&e| e < listing.folders.len());
     if ask.sort.reversed {
-        items.reverse();
+        entries[..folders].reverse();
+        entries[folders..].reverse();
     }
     let rows = Rows {
-        items: items.into(),
+        entries: entries.into(),
+        folders,
         has: has.into(),
-        held: Some(deck.clone()),
-        from: Arc::downgrade(deck),
+        held: Some(listing.clone()),
+        from: Arc::downgrade(&listing.files),
         filter: ask.filter.clone(),
     };
     if stop() {
@@ -526,51 +643,51 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     })
 }
 
-/// Where somebody is after the rows have changed: at the same file, or at the nearest one that's still there.
+/// Where somebody is after the rows have changed: at the same file or folder, or at the nearest one that's still there.
 fn settle(rows: &Rows, was: &Spot, before: Option<&Rows>) -> Option<Spot> {
-    let deck = rows.deck()?;
-    if rows.items.is_empty() {
+    let listing = rows.listing()?;
+    if rows.entries.is_empty() {
         return Some(was.clone()); // to come back to
     }
-    // In the same deck a number is enough. A photo library may not have said yet which photo that is.
-    let same = before.is_some_and(|b| b.from(deck) && b.has(was.item));
-    if same && rows.has(was.item) {
+    // In the same listing a number is enough. A photo library may not have said yet which photo that is.
+    let same = before.is_some_and(|b| b.from(&listing.files) && b.has(was.entry));
+    if same && rows.has(was.entry) {
         return Some(was.clone());
     }
     if let Some(there) = rows.find(was) {
         return Some(there);
     }
-    let item = before
+    let entry = before
         .and_then(|before| neighbour(rows, was, before))
         .unwrap_or_else(|| {
             // It isn't known what was beside it. In the folder, this one comes next.
-            let next = (was.item..deck.len()).find(|&i| rows.has(i));
-            next.or_else(|| (0..was.item).rev().find(|&i| rows.has(i)))
-                .unwrap_or(rows.items[0])
+            let next = (was.entry..listing.len()).find(|&e| rows.has(e));
+            next.or_else(|| (0..was.entry).rev().find(|&e| rows.has(e)))
+                .unwrap_or(rows.entries[0])
         });
-    let id = item_id(deck.as_ref(), item);
-    Some(Spot { item, id })
+    let id = listing.id(entry);
+    Some(Spot { entry, id })
 }
 
 /// The next row after `was`, as they were `before`, that's still there, or else the one before it.
 fn neighbour(rows: &Rows, was: &Spot, before: &Rows) -> Option<usize> {
-    let at = before.row_of(was.item)?;
+    let at = before.row_of(was.entry)?;
     let (back, on) = (
-        before.items[..at].iter().rev(),
-        before.items[at + 1..].iter(),
+        before.entries[..at].iter().rev(),
+        before.entries[at + 1..].iter(),
     );
     let mut near = on.chain(back);
-    if before.from(rows.deck()?) {
-        return near.copied().find(|&i| rows.has(i));
+    let (old, new) = (before.listing()?, rows.listing()?);
+    if before.from(&new.files) {
+        return near.copied().find(|&e| rows.has(e));
     }
-    let (old, new) = (before.deck()?, rows.deck()?);
     let ids: HashMap<String, usize> = rows
-        .items
+        .entries
         .iter()
-        .map(|&i| (item_id(new.as_ref(), i), i))
+        .map(|&e| (new.id(e), e))
         .filter(|(id, _)| !id.is_empty())
         .collect();
-    near.find_map(|&i| ids.get(&item_id(old.as_ref(), i)).copied())
+    near.find_map(|&e| ids.get(&old.id(e)).copied())
 }
 
 /// The rows from one to another, whichever comes first.
