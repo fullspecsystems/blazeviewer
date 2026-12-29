@@ -123,6 +123,9 @@ struct BrowseState: Equatable {
 
 @MainActor @Observable
 final class BrowseModel {
+    /// Its icon and its key, wherever there's a button for it.
+    nonisolated static let symbol = "list.bullet.rectangle"
+    nonisolated static let key = "⌘\u{2009}B" // spaced as the core spells the others
     /// Whether this build shows Browse at all. The trial copy says so in its Info.plist, and a test in its environment.
     nonisolated static let isOn = ProcessInfo.processInfo.environment["BLAZE_BROWSE"] == "1"
         || Bundle.main.object(forInfoDictionaryKey: "BlazeBrowse") as? Bool == true
@@ -160,7 +163,7 @@ final class BrowseModel {
     /// Before the pane comes or goes: whether it will be there.
     @ObservationIgnored var willShow: ((Bool) -> Void)?
 
-    @ObservationIgnored private let on: Bool
+    @ObservationIgnored let on: Bool
     /// Its line in the View menu, which has a check while Browse is open.
     @ObservationIgnored weak var menuItem: NSMenuItem?
     /// Browse's column with Favorites, pins, drives and folders. View > Hide Sidebar takes it away, and the core remembers.
