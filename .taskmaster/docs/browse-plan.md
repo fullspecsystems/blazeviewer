@@ -70,7 +70,11 @@ is in, the rows, the focus, and what's checked. Each file is found by its identi
 | 10,000 | 0.16 ms, 0.23 ms | 0.008 ms |
 | 100,000 | 1.6 ms, 2.2 ms | 0.014 ms |
 
-Not measured: a network drive, a real window, and the time to the photo on the display.
+A folder of 2,000 files on an SMB share over the local network: rows after 1.2 s right after the files were made, 0.2 s the next time,
+and 2 to 15 ms once macOS knows the folder. Sizes and dates of 40 rows took 160 ms at first. `scripts/fs-trace` counted 164 questions
+to that folder, and none came from the app's own thread.
+
+Not measured: a real window, and the time to the photo on the display.
 
 ## What the systems do, for the conversation about the interface
 

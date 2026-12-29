@@ -114,7 +114,16 @@ fn look_into(folder: PathBuf) {
     for round in 0..10 {
         let t = Instant::now();
         core.browse_to(folder.clone());
-        own.push(t.elapsed().max(wait(&mut core)));
+        let asked = t.elapsed();
+        let ticks = wait(&mut core);
+        if round == 0 {
+            println!(
+                "asking took {:.3} ms, the longest tick {:.3} ms",
+                ms(asked),
+                ms(ticks)
+            );
+        }
+        own.push(asked.max(ticks));
         if round == 0 {
             first.push(t.elapsed())
         } else {
