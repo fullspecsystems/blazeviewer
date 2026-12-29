@@ -16,11 +16,13 @@ mod eval;
 mod names;
 mod order;
 mod parse;
+mod pieces;
 
 pub use eval::{Fields, Filled, Value};
 pub use names::{composed, fit, tidy, Limit, Rules};
 pub use order::{order, Step};
 pub use parse::{parse, Function, Trouble, What};
+pub use pieces::{join, pieces, Missing, Piece};
 
 /// A pattern that makes sense.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]

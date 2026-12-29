@@ -198,6 +198,15 @@ pub fn rename(n: usize, folders: bool) -> String {
     }
 }
 
+/// Where they are, after the title.
+pub fn place(folders: usize, name: &str) -> String {
+    match folders {
+        0 | 1 if name.is_empty() => String::new(),
+        0 | 1 => format!("in \u{201c}{name}\u{201d}"),
+        n => format!("in {} folders", number(n)),
+    }
+}
+
 /// How many of each there are in a plan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {

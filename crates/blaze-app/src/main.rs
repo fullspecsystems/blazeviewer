@@ -7021,6 +7021,10 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         contract::DialogKind::GoToDate
         | contract::DialogKind::ChooseAlbum
         | contract::DialogKind::NameAlbum => None,
+        // Not here yet (task #369), so nobody opens it: `rename_many.has_dialog`.
+        contract::DialogKind::RenameMany
+        | contract::DialogKind::RenameQuestion
+        | contract::DialogKind::RenameInterrupted => None,
         contract::DialogKind::ExportSize => Some(dialog::DialogKind::ExportSize),
         contract::DialogKind::QuitPrompt => Some(dialog::DialogKind::QuitPrompt),
         contract::DialogKind::LoseSelection => Some(dialog::DialogKind::LoseSelection),

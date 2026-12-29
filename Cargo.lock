@@ -1044,6 +1044,7 @@ dependencies = [
  "blaze-core",
  "blaze-decode",
  "blaze-modules",
+ "blaze-pattern",
  "blaze-photos",
  "blaze-render",
  "blaze-source",

@@ -30,7 +30,11 @@ pub struct Plan {
     /// The names as they are.
     pub names: Arc<Vec<String>>,
     pub rows: Arc<Vec<Row>>,
+    /// The numbers of those with a mark.
+    pub marked: Arc<Vec<usize>>,
     pub counts: Counts,
+    /// The folder they're in, or how many.
+    pub place: String,
     /// What was typed makes no sense yet, and why. The rows are the last ones that did.
     pub trouble: Option<String>,
     /// So many files are still being read.
@@ -163,6 +167,14 @@ impl Planner {
         };
         let files: Vec<File> = paths.iter().enumerate().map(file).collect();
         let names = files.iter().map(|f| f.name.clone()).collect();
+        let places: HashSet<&str> = files.iter().map(|f| f.folder.as_str()).collect();
+        let place = crate::rename_words::place(
+            places.len(),
+            files
+                .first()
+                .and_then(|f| f.has.get("folder"))
+                .map_or("", String::as_str),
+        );
         let mut planner = Planner {
             along: vec![Vec::new(); paths.len()],
             paths,
@@ -175,6 +187,7 @@ impl Planner {
             duplicates: Duplicates::default(),
             plan: Plan {
                 names: Arc::new(names),
+                place,
                 kinds,
                 folders: has_folders,
                 ..Plan::default()
@@ -339,6 +352,8 @@ impl Planner {
             Err(trouble) => self.plan.trouble = Some(trouble),
             Ok(rows) => {
                 self.plan.trouble = None;
+                let marked = (0..rows.len()).filter(|&n| rows[n].mark.is_some());
+                self.plan.marked = Arc::new(marked.collect());
                 self.plan.counts = Counts::of(
                     &rows,
                     |n| rows[n].changes(&self.files[n]),

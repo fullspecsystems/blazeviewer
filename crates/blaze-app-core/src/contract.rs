@@ -151,6 +151,12 @@ pub enum DialogKind {
     /// After copying a photo: include the original file?
     /// ([`crate::frame_capture::COPY_PROMPT`])
     CopyPrompt,
+    /// Renaming many files (task #369): `AppCore::rename_view` and what's beside it.
+    RenameMany,
+    /// One of them can't be renamed: [`CoreEffect::ShowRenameQuestion`].
+    RenameQuestion,
+    /// [`CoreEffect::ShowRenameInterrupted`].
+    RenameInterrupted,
 }
 
 /// The selection, as menus and the Thumbnails panel need it.
