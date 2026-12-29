@@ -157,6 +157,17 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   that the process is gone before looking at the version. (Hit 2026-12-28.)
 - **Works until you look away:** on the Mac the display link is silent for a window that's hidden, covered or minimized, and a test with
   the window in front never shows it. Try anything that goes on by itself with the window hidden, too. (Hit 2026-12-28: Play Folder.)
+- **A drag can't be made in a test Mac without a person:** a program may not post pointer events there until somebody has allowed it
+  by hand, and events put into the app's own queue begin no drag, because the Mac follows the real pointer during one. Hand the
+  window's own table a made-up drag instead: an object that answers as `NSDraggingInfo`, with the files on `NSPasteboard.withUniqueName()`,
+  to `draggingEntered`, `draggingUpdated`, `performDragOperation` and `draggingEnded`, in that order. That tries the app's own code in its
+  real window. It doesn't try the sign at the pointer or what a real source allows, which stay for a person. (Hit 2026-12-29.)
+- **Tests of a drop pass, and every real drag ends in "unrecognized selector":** the tests called the table's data source, and the fault
+  was in a method only AppKit calls. A subclass of `NSTableView` had `draggingEnded` and called `super`. Swift compiles that, since every
+  view is declared to have the method, but a table has none of its own. Check `instancesRespond(to:)` before such a call, and let a test
+  go through the view's own methods to the end of a drag. (Hit 2026-12-29.)
+- **A made-up drag "leaves" the table by itself:** the target was found with `hitTest`, and the table's ring for a drop is a view over
+  the table. AppKit goes by who has registered for dragged types, not by who is on top. (Hit 2026-12-29.)
 
 ## When something only appears after a click
 
