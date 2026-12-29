@@ -49,6 +49,20 @@ private final class BrowseSideRowView: NSTableRowView {
         NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
     }
+
+    /// Files are dragged over this folder and a drop would go into it. In the accent colour, so that it isn't taken for
+    /// the grey of the folder that's listed, which the table's own sign for it was.
+    override func drawDraggingDestinationFeedback(in dirty: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 6, yRadius: 6)
+        NSColor.controlAccentColor.withAlphaComponent(0.2).setFill()
+        shape.fill()
+        NSColor.controlAccentColor.setStroke()
+        shape.lineWidth = 2
+        shape.stroke()
+    }
+    override var isTargetForDropOperation: Bool {
+        didSet { if isTargetForDropOperation != oldValue { needsDisplay = true } }
+    }
 }
 
 private final class BrowseHeadCell: NSTableCellView {
@@ -385,30 +399,62 @@ struct BrowseSidebar: NSViewRepresentable {
             return min(max(row - head - 1, 0), model.pins.count)
         }
 
-        /// Folders only, going by the address: the drive isn't asked while somebody drags.
-        private func folders(_ info: any NSDraggingInfo) -> [String] {
-            let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            return (urls as? [URL] ?? []).filter(\.hasDirectoryPath).map(\.path)
+        /// What a drop here does: the files go into the folder of a row (task #360), or a folder is pinned.
+        enum Drop: Equatable {
+            case put(folder: String, row: Int, plan: BrowseDrop.Plan)
+            case pin(Int)
+        }
+
+        /// On a row that's a folder, whatever is dragged goes into it: a folder in the tree, a pin, a favorite or a
+        /// drive. Between two rows above the tree a folder is pinned, as before, and so it is wherever it can't be put.
+        /// A drag of the sidebar's own rows only ever pins: nobody moves a folder by a slip of the hand in the tree.
+        func drop(_ info: any NSDraggingInfo, proposed row: Int, _ operation: NSTableView.DropOperation) -> Drop? {
+            let dragged = BrowseDrop.dragged(info)
+            let own = (info.draggingSource as AnyObject?) === table
+            let over = table.row(at: table.convert(info.draggingLocation, from: nil))
+            let between = operation == .above && pinPlace(row) != nil && !dragged.folders.isEmpty
+            if !own, !between, over >= 0, over < rows.count, let folder = path(rows[over]),
+                let plan = BrowseDrop.plan(
+                    model, dragged.paths, into: folder, allowed: info.draggingSourceOperationMask, keys: BrowseDrop.keys())
+            {
+                return .put(folder: folder, row: over, plan: plan)
+            }
+            guard let place = pinPlace(row), !dragged.folders.isEmpty else { return nil }
+            return .pin(place)
         }
 
         func tableView(
             _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
             proposedDropOperation operation: NSTableView.DropOperation
         ) -> NSDragOperation {
-            guard let place = pinPlace(row), let head = rows.firstIndex(of: .pins), !folders(info).isEmpty else { return [] }
-            tableView.setDropRow(head + 1 + place, dropOperation: .above)
-            return .copy
+            switch drop(info, proposed: row, operation) {
+            case .put(_, let over, let plan):
+                tableView.setDropRow(over, dropOperation: .on)
+                return plan.sign
+            case .pin(let place):
+                guard let head = rows.firstIndex(of: .pins) else { return [] }
+                tableView.setDropRow(head + 1 + place, dropOperation: .above)
+                return .copy
+            case nil:
+                return []
+            }
         }
 
         func tableView(
             _ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation
         ) -> Bool {
-            guard var place = pinPlace(row) else { return false }
-            for folder in folders(info) {
-                model.pin(folder, at: place)
-                place = (model.pins.firstIndex(of: folder) ?? place) + 1
+            switch drop(info, proposed: row, dropOperation) {
+            case .put(let folder, _, let plan):
+                return model.put(BrowseDrop.dragged(info).paths, into: folder, plan.how)
+            case .pin(var place):
+                for folder in BrowseDrop.dragged(info).folders {
+                    model.pin(folder, at: place)
+                    place = (model.pins.firstIndex(of: folder) ?? place) + 1
+                }
+                return true
+            case nil:
+                return false
             }
-            return true
         }
     }
 }

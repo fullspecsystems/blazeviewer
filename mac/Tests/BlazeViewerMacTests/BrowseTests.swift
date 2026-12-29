@@ -1950,6 +1950,302 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(rows.visibleRect.intersects(rows.rect(ofRow: marked)), "the folder that's listed is in sight")
     }
 
+    // MARK: Files dropped on folders (task #360)
+
+    private func file(_ name: String) -> URL { URL(fileURLWithPath: root.appending(path: name).path, isDirectory: false) }
+    private func folder(_ name: String) -> URL { URL(fileURLWithPath: root.appending(path: name).path, isDirectory: true) }
+    private func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: root.appending(path: name).path) }
+
+    /// A drag of these over this point of a table, as the table would be told. No key is held unless a test says so.
+    private func drag(
+        _ what: [URL], at point: NSPoint, in table: NSTableView, allowed: NSDragOperation = .every, from source: Any? = nil
+    ) -> FakeDrag {
+        let drag = FakeDrag(what, at: point, in: table, allowed: allowed, from: source)
+        let board = drag.draggingPasteboard
+        addTeardownBlock { @MainActor in
+            board.releaseGlobally()
+            BrowseDrop.keys = { NSEvent.modifierFlags }
+        }
+        return drag
+    }
+
+    /// The sign at the pointer, and letting go.
+    private func over(_ table: NSTableView, _ drag: FakeDrag, _ operation: NSTableView.DropOperation = .on) -> NSDragOperation {
+        let row = max(table.row(at: table.convert(drag.draggingLocation, from: nil)), 0)
+        return table.dataSource?.tableView?(table, validateDrop: drag, proposedRow: row, proposedDropOperation: operation) ?? []
+    }
+    private func letGo(_ table: NSTableView, _ drag: FakeDrag, _ operation: NSTableView.DropOperation = .on) -> Bool {
+        let row = max(table.row(at: table.convert(drag.draggingLocation, from: nil)), 0)
+        return table.dataSource?.tableView?(table, acceptDrop: drag, row: row, dropOperation: operation) ?? false
+    }
+
+    /// What a drop does goes by the keys and by what the drag's source allows: moved on the same drive, Option copies,
+    /// Command moves, and a source that lets its files be copied only gets a copy. Nothing for what's there already and
+    /// for a folder into itself. A drag out of Browse may move within Blaze and only copies to another program.
+    func testWhatADropDoesGoesByTheKeysAndTheSource() throws {
+        open("Iceland")
+        let (fountain, day2) = (file("Rome/Fountain.jpg").path, root.appending(path: "Iceland/Day 2").path)
+        func plan(_ allowed: NSDragOperation, _ keys: NSEvent.ModifierFlags = []) -> BrowseDrop.Plan? {
+            BrowseDrop.plan(browse, [fountain], into: day2, allowed: allowed, keys: keys)
+        }
+        XCTAssertEqual(plan(.every), .init(sign: .move, how: .usual))
+        XCTAssertEqual(plan(.copy, .option), .init(sign: .copy, how: .copy), "Option, as AppKit hands it on")
+        XCTAssertEqual(plan(.generic, .command), .init(sign: .generic, how: .move), "Command, as AppKit hands it on")
+        XCTAssertEqual(plan([.copy, .move, .generic], .command), .init(sign: .move, how: .move))
+        XCTAssertEqual(plan(.copy), .init(sign: .copy, how: .copy), "a source that lets its files be copied only")
+        XCTAssertNil(plan(.link))
+        XCTAssertNil(plan(.move, .option), "a copy is asked for and the source allows none")
+        let none: (String, String) -> BrowseDrop.Plan? = { [browse] what, into in
+            BrowseDrop.plan(browse!, [what], into: into, allowed: .every, keys: [])
+        }
+        XCTAssertNil(none(fountain, root.appending(path: "Rome").path), "it's there already")
+        XCTAssertNil(none(root.appending(path: "Iceland").path + "/", day2), "a folder into one of its own")
+        XCTAssertNil(none(day2 + "/", day2), "a folder into itself")
+        XCTAssertNil(BrowseDrop.plan(browse, [], into: day2, allowed: .every, keys: []))
+
+        XCTAssertTrue(BrowseDrop.offers(.withinApplication).isSuperset(of: [.move, .copy, .generic]))
+        XCTAssertEqual(BrowseDrop.offers(.outsideApplication), .copy, "another program gets copies")
+
+        // What a drag carries: a folder has a slash at its end, also when Finder names it by a number.
+        let (_, table, _) = try aList()
+        let numbered = try XCTUnwrap((folder("Iceland/Day 2") as NSURL).fileReferenceURL())
+        let carried = BrowseDrop.dragged(drag([file("Rome/Fountain.jpg"), folder("Rome"), numbered], at: .zero, in: table))
+        XCTAssertEqual(carried.paths.prefix(2), [fountain, root.appending(path: "Rome").path + "/"])
+        XCTAssertEqual(carried.folders.first, root.appending(path: "Rome").path)
+        // The drive spells the numbered one its own way: a temporary folder is in /private there.
+        XCTAssertEqual(carried.paths.count, 3)
+        XCTAssertTrue(carried.paths[2].hasSuffix("/Pictures/Iceland/Day 2/"), carried.paths[2])
+        XCTAssertTrue(carried.folders[1].hasSuffix("/Pictures/Iceland/Day 2"), carried.folders[1])
+    }
+
+    /// In the list: onto a folder's row the files go into that folder, and onto a file's row or beside the rows into the
+    /// folder that's listed. Its own files are there already, so the sign says no and nothing happens.
+    func testFilesDroppedInTheListGoIntoTheFolderAtThePointer() throws {
+        open("Iceland")
+        let (list, table, show) = try aList()
+        BrowseDrop.keys = { [] }
+        func middle(_ row: Int) -> NSPoint { NSPoint(x: 60, y: table.rect(ofRow: row).midY) }
+        func below() -> NSPoint { NSPoint(x: 60, y: table.rect(ofRow: table.numberOfRows - 1).maxY + 12) }
+        XCTAssertEqual(list.dropPlace(at: middle(0))?.row, 0)
+        XCTAssertEqual(list.dropPlace(at: middle(0))?.folder, root.appending(path: "Iceland/Day 2").path)
+        XCTAssertEqual(list.dropPlace(at: middle(2))?.row, -1, "a file's row: the folder that's listed")
+        XCTAssertEqual(list.dropPlace(at: below())?.folder, root.appending(path: "Iceland").path)
+
+        // A file of the list onto the folder's row. It's the same drive, so it's moved.
+        var d = drag([file("Iceland/Waterfall.jpg")], at: middle(0), in: table)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertTrue(letGo(table, d))
+        wait("moved into Day 2") { exists("Iceland/Day 2/Waterfall.jpg") && !exists("Iceland/Waterfall.jpg") }
+        wait("gone from the list") { !names().contains("Waterfall.jpg") }
+        show()
+
+        // Onto the folder that the files are in already: no sign, and nothing happens.
+        for point in [middle(2), below()] {
+            d = drag([file("Iceland/Geyser.jpg")], at: point, in: table)
+            XCTAssertEqual(over(table, d), [])
+            XCTAssertFalse(letGo(table, d))
+        }
+        settle()
+        XCTAssertTrue(exists("Iceland/Geyser.jpg"))
+
+        // From another folder, as from Finder, beside the rows: into the folder that's listed. With Option it's a copy.
+        // A ring around what's in sight shows it, as in the grid, and a folder's row has the table's own sign.
+        let ringed = { (table as? BrowseNSTable)?.ringed }
+        d = drag([file("Rome/Fountain.jpg")], at: below(), in: table)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(ringed(), true)
+        d.draggingLocation = table.convert(middle(0), to: nil)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(ringed(), false, "over a folder's row")
+        d.draggingLocation = table.convert(below(), to: nil)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(ringed(), true)
+        table.draggingEnded(d)
+        XCTAssertEqual(ringed(), false, "the drag is over")
+        BrowseDrop.keys = { .option }
+        d = drag([file("Rome/Fountain.jpg")], at: below(), in: table, allowed: .copy)
+        XCTAssertEqual(over(table, d), .copy)
+        XCTAssertEqual(ringed(), true)
+        XCTAssertTrue(letGo(table, d))
+        XCTAssertEqual(ringed(), false, "let go")
+        wait("copied") { exists("Iceland/Fountain.jpg") && names().contains("Fountain.jpg") }
+        XCTAssertTrue(exists("Rome/Fountain.jpg"), "the one it was copied from")
+        BrowseDrop.keys = { [] }
+
+        // A whole folder goes the same way, with everything in it. Not into itself.
+        show()
+        d = drag([folder("Rome")], at: middle(0), in: table)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertTrue(letGo(table, d))
+        wait("the folder moved") { exists("Iceland/Day 2/Rome/Fountain.jpg") && !exists("Rome") }
+        d = drag([folder("Iceland/Day 2")], at: middle(0), in: table)
+        XCTAssertEqual(over(table, d), [], "a folder onto itself")
+    }
+
+    /// A file that's listed inside an open folder is in that folder, so a drop on it goes there, as in Finder.
+    func testADropOnAFileInsideAnOpenFolderGoesIntoThatFolder() throws {
+        try picture(4).write(to: root.appending(path: "Iceland/Day 2/Ice cave.jpg"))
+        open("Iceland")
+        let (list, table, show) = try aList()
+        BrowseDrop.keys = { [] }
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), true)
+        wait("Day 2 is open") { names().starts(with: ["Day 2", "Ice cave.jpg"]) }
+        show()
+        let inside = NSPoint(x: 60, y: table.rect(ofRow: 1).midY)
+        XCTAssertEqual(list.dropPlace(at: inside)?.folder, root.appending(path: "Iceland/Day 2").path)
+        XCTAssertEqual(list.dropPlace(at: inside)?.row, 0, "the folder's row shows it")
+        let d = drag([file("Iceland/Geyser.jpg")], at: inside, in: table)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertTrue(letGo(table, d))
+        wait("moved into Day 2") { exists("Iceland/Day 2/Geyser.jpg") && !exists("Iceland/Geyser.jpg") }
+        // And what's in Day 2 already stays where it is.
+        show()
+        XCTAssertEqual(over(table, drag([file("Iceland/Day 2/Ice cave.jpg")], at: inside, in: table)), [])
+    }
+
+    /// In the grid: onto a folder's tile, which shows it, or anywhere else for the folder that's listed, which a ring
+    /// around everything shows. Both are gone when the drag leaves.
+    func testFilesDroppedInTheGridGoIntoTheFolderWhoseTileIsThere() throws {
+        open("Iceland")
+        browse.setGrid(true, columns: 3)
+        browse.setSize(124)
+        let grid = BrowseGrid.Coordinator(browse)
+        let scroll = grid.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? BrowseNSTable)
+        func show() {
+            grid.show(browse.state, width: 470)
+            draw(table, scroll)
+        }
+        show()
+        BrowseDrop.keys = { [] }
+        let lines = lines(470, browse.state.size, scroll)
+        func middle(_ item: Int) -> NSPoint {
+            NSPoint(
+                x: lines.x(item % lines.columns) + lines.tile.width / 2,
+                y: table.rect(ofRow: item / lines.columns).minY + lines.tile.height / 2)
+        }
+        /// The items whose tiles show that a drop would go into them.
+        func marked() -> [Int] {
+            var items: [Int] = []
+            table.enumerateAvailableRowViews { view, _ in
+                for tile in (view.view(atColumn: 0) as? NSView)?.subviews.compactMap({ $0 as? BrowseTile }) ?? []
+                where tile.dropping { items.append(tile.item) }
+            }
+            return items.sorted()
+        }
+        XCTAssertEqual(grid.item(at: middle(0)), 0)
+        XCTAssertEqual(grid.item(at: middle(4)), 4)
+        XCTAssertNil(grid.item(at: NSPoint(x: 1, y: table.rect(ofRow: 0).minY + 1)), "between the tiles")
+
+        // A file of the grid over the folder's tile, and on over a file's: that's the folder it's in already.
+        let d = drag([file("Iceland/Geyser.jpg")], at: middle(0), in: table)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(grid.aim, .tile(0))
+        XCTAssertEqual(marked(), [0])
+        XCTAssertFalse(table.ringed)
+        d.draggingLocation = table.convert(middle(3), to: nil)
+        XCTAssertEqual(over(table, d), [])
+        XCTAssertNil(grid.aim)
+        XCTAssertEqual(marked(), [])
+
+        // From another folder over a file's tile: everything, for the folder that's listed.
+        let other = drag([file("Rome/Fountain.jpg")], at: middle(3), in: table)
+        XCTAssertEqual(over(table, other), .move)
+        XCTAssertEqual(grid.aim, .all)
+        XCTAssertTrue(table.ringed)
+        XCTAssertEqual(marked(), [])
+        // It leaves.
+        table.draggingExited(other)
+        XCTAssertNil(grid.aim)
+        XCTAssertFalse(table.ringed)
+        // Or it ends, which AppKit tells the table after every drag. (The table has no method of its own for that, and
+        // calling it raised.)
+        XCTAssertEqual(over(table, other), .move)
+        XCTAssertTrue(table.ringed)
+        table.draggingEnded(other)
+        XCTAssertNil(grid.aim)
+        XCTAssertFalse(table.ringed)
+
+        // And it's let go on the folder's tile.
+        other.draggingLocation = table.convert(middle(0), to: nil)
+        XCTAssertEqual(over(table, other), .move)
+        XCTAssertEqual(marked(), [0])
+        XCTAssertTrue(letGo(table, other))
+        XCTAssertEqual(marked(), [], "nothing is shown after the drop")
+        wait("moved into Day 2") { exists("Iceland/Day 2/Fountain.jpg") && !exists("Rome/Fountain.jpg") }
+    }
+
+    /// In the sidebar: on a folder of the tree or a favorite, files go into it. A folder between two rows above the tree
+    /// is still pinned, and the sidebar's own rows only ever pin.
+    func testFilesDroppedOnAFolderInTheSidebarGoIntoIt() throws {
+        open("Iceland")
+        let side = BrowseSidebar.Coordinator(browse)
+        let scroll = side.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        side.show(browse.state)
+        scroll.layoutSubtreeIfNeeded()
+        BrowseDrop.keys = { [] }
+        func middle(_ row: Int) -> NSPoint { NSPoint(x: 60, y: table.rect(ofRow: row).midY) }
+        let inTree = { [browse] (name: String) in
+            side.rows.firstIndex { if case .folder(let i) = $0 { browse!.treeRow(i).name == name } else { false } }
+        }
+        let favorite = { (name: String) in
+            side.rows.firstIndex { if case .place(let place, _) = $0 { place.name == name } else { false } }
+        }
+        let (rome, day2) = (try XCTUnwrap(inTree("Rome")), try XCTUnwrap(inTree("Day 2")))
+        let favoriteRome = try XCTUnwrap(favorite("Rome"))
+        let pins = try XCTUnwrap(side.rows.firstIndex(of: .pins))
+
+        // A file onto a folder of the tree.
+        var d = drag([file("Iceland/Geyser.jpg")], at: middle(day2), in: table)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(
+            side.drop(d, proposed: day2, .on),
+            .put(folder: root.appending(path: "Iceland/Day 2").path, row: day2, plan: .init(sign: .move, how: .usual)))
+        XCTAssertTrue(letGo(table, d))
+        wait("moved into Day 2") { exists("Iceland/Day 2/Geyser.jpg") && !exists("Iceland/Geyser.jpg") }
+
+        // Onto a favorite, with Command held.
+        BrowseDrop.keys = { .command }
+        d = drag([file("Iceland/Waterfall.jpg")], at: middle(favoriteRome), in: table, allowed: .generic)
+        XCTAssertEqual(over(table, d), .generic)
+        XCTAssertTrue(letGo(table, d))
+        wait("moved to Rome") { exists("Rome/Waterfall.jpg") && !exists("Iceland/Waterfall.jpg") }
+        BrowseDrop.keys = { [] }
+
+        // Onto the folder it's in already: nothing, and a file can't be pinned.
+        d = drag([file("Rome/Fountain.jpg")], at: middle(rome), in: table)
+        XCTAssertEqual(over(table, d), [])
+        XCTAssertFalse(letGo(table, d))
+        // A row that's no folder: the heading.
+        d = drag([file("Rome/Fountain.jpg")], at: middle(0), in: table)
+        XCTAssertEqual(over(table, d), [])
+
+        // A folder between two rows above the tree is pinned, as before, and nothing is moved.
+        d = drag([folder("Iceland/Day 2")], at: middle(pins), in: table)
+        XCTAssertEqual(side.drop(d, proposed: pins + 1, .above), .pin(0))
+        XCTAssertEqual(over(table, d, .above), .copy)
+        // On a folder's row it goes into that folder.
+        d = drag([folder("Iceland/Day 2")], at: middle(favoriteRome), in: table)
+        XCTAssertEqual(over(table, d), .move)
+        // The sidebar's own rows only ever pin.
+        d = drag([folder("Iceland/Day 2")], at: middle(rome), in: table, from: table)
+        XCTAssertNil(side.drop(d, proposed: rome, .on), "in the tree: nothing")
+        d = drag([folder("Iceland/Day 2")], at: middle(favoriteRome), in: table, from: table)
+        XCTAssertEqual(side.drop(d, proposed: favoriteRome, .on), .pin(0))
+        settle()
+        XCTAssertTrue(exists("Iceland/Day 2/Geyser.jpg"), "nothing was moved by those")
+        XCTAssertFalse(exists("Rome/Day 2"))
+    }
+
     // MARK: View > Hide Sidebar
 
     /// The core remembers whether the sidebar is there. The menu item says which way it goes, and is only there to
@@ -2558,4 +2854,44 @@ final class BrowseTests: XCTestCase {
             }
         }
     }
+}
+
+/// A drag as a table is told about it, with what's dragged on a pasteboard of its own.
+@MainActor
+private final class FakeDrag: NSObject, @preconcurrency NSDraggingInfo {
+    private static var count = 900_000
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    let draggingSourceOperationMask: NSDragOperation
+    var draggingLocation: NSPoint
+    let draggingSource: Any?
+    let draggingSequenceNumber: Int
+    let draggingDestinationWindow: NSWindow?
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 0
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    init(_ what: [URL], at point: NSPoint, in table: NSTableView, allowed: NSDragOperation, from source: Any?) {
+        Self.count += 1
+        draggingSequenceNumber = Self.count
+        draggingSourceOperationMask = allowed
+        draggingLocation = table.convert(point, to: nil)
+        draggingSource = source
+        draggingDestinationWindow = table.window
+        super.init()
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects(what.map { $0 as NSURL })
+    }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    // NSObject has one of this name already, from the days when a drag's source was asked.
+    override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+    func enumerateDraggingItems(
+        options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+        using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
+    func resetSpringLoading() {}
 }
