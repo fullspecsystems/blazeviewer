@@ -30,7 +30,7 @@ impl AppCore {
     /// and the next decode. The rebuilt deck can already use the same index for a
     /// different file. Ignore extra commands until that file has been shown.
     pub(super) fn displayed_item_for_file_action(&self) -> Option<usize> {
-        if self.pending_delete.is_some() || self.redraw_pending {
+        if self.pending_delete.is_some() || self.redraw_pending || self.renaming() {
             return None;
         }
         // A resize or a pending navigation can leave a perfectly usable older frame visible, so

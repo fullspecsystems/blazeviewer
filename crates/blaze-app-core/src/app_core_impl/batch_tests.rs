@@ -1281,6 +1281,204 @@ fn only_pictures_are_called_photos() {
     }
 }
 
+impl Rig {
+    fn rename(&mut self, name: &str, to: &str) -> Result<(), String> {
+        let path = self.dir.0.join(name);
+        self.core.rename_file(&path, to)
+    }
+}
+
+/// The photo on screen gets another name and stays there, in its place, with its check. One Undo gives the old name back.
+#[test]
+fn a_renamed_photo_stays_where_it_is() {
+    let mut r = rig("rename", &ABCDE);
+    std::fs::write(r.dir.0.join("photos/c.xmp"), "edits").unwrap();
+    std::fs::write(r.dir.0.join("photos/c.mov"), "live").unwrap();
+    r.core.playlist.jump_to(2);
+    r.shown();
+    r.select(&["c.jpg", "d.jpg"]);
+    r.rename("photos/c.jpg", "Beach.jpg").unwrap();
+    r.settle();
+    assert_eq!(r.said(), "Renamed to Beach.jpg");
+    assert_eq!(r.deck(), ["a.jpg", "b.jpg", "Beach.jpg", "d.jpg", "e.jpg"]);
+    assert_eq!(r.here().unwrap(), "Beach.jpg");
+    assert_eq!(r.selected(), ["Beach.jpg", "d.jpg"]);
+    let there = [
+        "Beach.jpg",
+        "Beach.mov",
+        "Beach.xmp",
+        "a.jpg",
+        "b.jpg",
+        "d.jpg",
+        "e.jpg",
+    ];
+    assert_eq!(r.files("photos"), there, "what belongs to it goes along");
+    assert_eq!(r.undo_title().unwrap(), "Undo Rename");
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.said(), "Renamed to c.jpg");
+    assert_eq!(
+        (r.deck(), r.here().unwrap()),
+        (ABCDE.map(String::from).to_vec(), "c.jpg".into())
+    );
+    assert_eq!(r.selected(), ["c.jpg", "d.jpg"]);
+    assert_eq!(
+        r.files("photos"),
+        ["a.jpg", "b.jpg", "c.jpg", "c.mov", "c.xmp", "d.jpg", "e.jpg"]
+    );
+    assert_eq!(r.undo_title(), None);
+}
+
+/// No other file is ever replaced, not even one that only belongs to a photo. Then nothing happens at all.
+#[test]
+fn a_name_that_is_taken_stays_whose_it_is() {
+    let mut r = rig("taken", &ABCDE);
+    std::fs::write(r.dir.0.join("photos/a.xmp"), "a's").unwrap();
+    std::fs::write(r.dir.0.join("photos/free.xmp"), "another's").unwrap();
+    let before = r.files("photos");
+    for name in ["b.jpg", "free.jpg"] {
+        r.rename("photos/a.jpg", name).unwrap();
+        r.settle();
+        assert_eq!(
+            r.said(),
+            "1 photo couldn't be renamed. There's another file with that name."
+        );
+        assert_eq!(
+            (r.files("photos"), r.deck()),
+            (before.clone(), ABCDE.map(String::from).to_vec())
+        );
+    }
+    assert_eq!(
+        std::fs::read(r.dir.0.join("photos/free.xmp")).unwrap(),
+        b"another's"
+    );
+    assert_eq!(
+        std::fs::read(r.dir.0.join("photos/b.jpg")).unwrap(),
+        b"b.jpg"
+    );
+    assert_eq!(r.undo_title(), None, "there's nothing to undo");
+}
+
+/// Only other letters: on most disks that name is there already, and it's the file itself.
+#[test]
+fn a_name_can_change_its_letters() {
+    let mut r = rig("letters", &ABCDE);
+    std::fs::write(r.dir.0.join("photos/a.xmp"), "edits").unwrap();
+    r.rename("photos/a.jpg", "A.JPG").unwrap();
+    r.settle();
+    assert_eq!(r.said(), "Renamed to A.JPG");
+    assert_eq!(
+        r.files("photos"),
+        ["A.JPG", "A.xmp", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
+    );
+    assert_eq!(r.deck()[0], "A.JPG");
+    r.core.undo();
+    r.settle();
+    assert_eq!(
+        r.files("photos"),
+        ["a.jpg", "a.xmp", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
+    );
+    // The same name is no change, and nothing to undo.
+    r.rename("photos/a.jpg", "a.jpg").unwrap();
+    assert!(!r.core.batch_running() && r.undo_title().is_none());
+}
+
+/// In a folder that the viewer doesn't have: nothing on screen notices, and its check goes along.
+#[test]
+fn a_file_beside_the_viewer_gets_another_name() {
+    let mut r = rig("rename_beside", &ABCDE);
+    let files = beside(&r, "album", &["x.jpg", "y.jpg"]);
+    r.core.check_file(&files[0], true);
+    let deck = r.core.content_gen;
+    r.rename("album/x.jpg", "z.jpg").unwrap();
+    r.settle();
+    assert_eq!(r.files("album"), ["y.jpg", "z.jpg"]);
+    assert_eq!((r.deck().len(), r.core.content_gen), (5, deck));
+    assert!(r.core.is_checked(&r.dir.0.join("album/z.jpg")) && !r.core.is_checked(&files[0]));
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("album"), ["x.jpg", "y.jpg"]);
+    assert!(r.core.is_checked(&files[0]));
+    assert_eq!(r.core.content_gen, deck);
+}
+
+#[test]
+fn some_names_are_refused_before_anything_happens() {
+    let mut r = rig("refused_names", &ABCDE);
+    for name in [
+        "",
+        "  ",
+        "a/b.jpg",
+        ".hidden.jpg",
+        "x\u{7}.jpg",
+        &"x".repeat(300),
+    ] {
+        let why = r.rename("photos/a.jpg", name).unwrap_err();
+        assert!(why.ends_with('.'), "{name:?}: {why}");
+    }
+    if cfg!(target_os = "windows") {
+        for name in ["CON.jpg", "lpt1", "a?.jpg", "trailing. ", "a:b.jpg"] {
+            r.rename("photos/a.jpg", name).unwrap_err();
+        }
+    }
+    let library = beside(&r, "Old.photoslibrary/originals", &["x.jpg"]);
+    assert!(r.core.rename_file(&library[0], "y.jpg").is_err());
+    assert!(!r.core.batch_running() && r.files("photos") == ABCDE);
+    for name in [
+        "写真 1.jpg",
+        "a…b (1).jpg",
+        "no ending",
+        "COM10.jpg",
+        "console.jpg",
+    ] {
+        assert_eq!(crate::rename::name_trouble(name), None, "{name}");
+    }
+}
+
+/// Another command in the moment before the new name is there would go by the old one, which most disks still take if only the
+/// letters are others. The viewer was left with a photo that's gone.
+#[test]
+fn nothing_else_happens_while_a_file_gets_its_name() {
+    let mut r = rig("meanwhile", &ABCDE);
+    let file = r.dir.0.join("photos/a.jpg");
+    for undo in [false, true] {
+        match undo {
+            false => r.rename("photos/a.jpg", "A.JPG").unwrap(),
+            true => r.core.undo(),
+        }
+        assert!(r.core.renaming());
+        r.core
+            .sort_files(vec![file.clone()], r.dir.0.join("keepers"), SortMode::Move);
+        assert_eq!(r.said(), "Still working on the last command");
+        r.core.quick_sort_to_slot(0);
+        r.core.delete_to_trash();
+        assert!(r.rename("photos/a.jpg", "b2.jpg").is_err());
+        r.settle();
+        assert_eq!(
+            (
+                r.files("photos").len(),
+                r.files("keepers").len(),
+                r.deck().len()
+            ),
+            (5, 0, 5)
+        );
+    }
+    assert_eq!(r.files("photos"), ABCDE);
+}
+
+/// The folder is still being read, and the next batch of files has the old name in it.
+#[test]
+fn a_folder_still_being_read_has_the_new_name_only() {
+    let mut r = rig("rename_reading", &ABCDE);
+    r.core.scanning = true;
+    r.rename("photos/a.jpg", "z.jpg").unwrap();
+    r.settle();
+    assert!(r.core.deleted.contains(&r.dir.0.join("photos/a.jpg")));
+    r.core.undo();
+    r.settle();
+    assert!(!r.core.deleted.contains(&r.dir.0.join("photos/a.jpg")));
+}
+
 /// Random commands on real files. Whatever happens, no file is ever lost or changed, the deck is
 /// what's in the folder, and undoing everything brings it all back.
 #[test]
@@ -1310,7 +1508,7 @@ fn random_day(seed: u64) {
     r.core.effects.clear();
     let mut others = 0;
     for _ in 0..60 {
-        let what = roll(15);
+        let what = roll(17);
         log.push(what);
         match what {
             0..=3 if !r.core.source.is_empty() => {
@@ -1344,6 +1542,21 @@ fn random_day(seed: u64) {
                         }
                     }
                     _ => some.iter().for_each(|p| r.core.check_file(p, roll(2) == 0)),
+                }
+            }
+            // Another name for any file: a new one, one that's there already, or its own in other letters.
+            15 | 16 => {
+                let from = ["photos", "other", "keepers"][roll(3)];
+                let files = r.files(from);
+                if !files.is_empty() {
+                    let file = &files[roll(files.len())];
+                    let to = match roll(4) {
+                        0 => files[roll(files.len())].clone(),
+                        1 => file.to_uppercase(),
+                        _ => format!("n{:02}.jpg", roll(30)),
+                    };
+                    let path = r.dir.0.join(from).join(file);
+                    let _ = r.core.rename_file(&path, &to);
                 }
             }
             10 if r.core.root.ends_with("photos") => {
@@ -1380,9 +1593,15 @@ fn random_day(seed: u64) {
             &format!("{seed} undoing: {log:?}"),
         );
     }
+    // One that comes back takes its old number. If others have arrived or got other names since, that's a place or two away from
+    // where it belongs, until the folder is read again.
+    let mut deck = r.deck();
+    if log.iter().any(|&what| matches!(what, 13 | 15 | 16)) {
+        deck.sort();
+    }
     match r.core.root.ends_with("photos") {
-        true => assert_eq!(r.deck(), names, "{seed}: {log:?}"),
-        false => assert_eq!(r.deck(), ["x.jpg", "y.jpg"], "{seed}: {log:?}"),
+        true => assert_eq!(deck, names, "{seed}: {log:?}"),
+        false => assert_eq!(deck, ["x.jpg", "y.jpg"], "{seed}: {log:?}"),
     }
     assert_eq!(r.files("photos"), names, "{seed}: {log:?}");
 }
@@ -1403,9 +1622,11 @@ fn check(r: &Rig, count: usize, about: &str) {
         "keepers/.test-trash",
     ] {
         for name in r.files(folder) {
+            // Each file holds the name it had at first. It may have got another one since.
             let held = std::fs::read(r.dir.0.join(folder).join(&name)).unwrap();
-            assert_eq!(held, name.as_bytes(), "{about}");
-            *all.entry(name).or_default() += 1;
+            let first = String::from_utf8(held).unwrap();
+            assert!(first.ends_with(".jpg"), "{about}: {name} holds {first:?}");
+            *all.entry(first).or_default() += 1;
         }
     }
     assert_eq!(all.len(), count, "{about}: {all:?}");

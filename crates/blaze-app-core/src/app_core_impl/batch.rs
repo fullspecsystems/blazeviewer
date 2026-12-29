@@ -169,8 +169,9 @@ impl AppCore {
                 return;
             }
         }
-        if self.undoing() {
-            // The photos that are on their way back would lose their places.
+        if self.undoing() || self.renaming() {
+            // The photos that are on their way back would lose their places, and a file that gets another name would be moved
+            // by the old one: most disks take that for the same, if only the letters are others, but the viewer doesn't.
             self.show_toast("Still working on the last command");
             return;
         }
@@ -210,6 +211,7 @@ impl AppCore {
                     src: path,
                     dest_dir: folder.clone(),
                     mode: *mode,
+                    name: None,
                     slot_label: to.clone(),
                     seen: None,
                     batch: Some(id),
@@ -268,14 +270,15 @@ impl AppCore {
         }
     }
 
-    fn next_batch(&mut self) -> u64 {
+    pub(super) fn next_batch(&mut self) -> u64 {
         self.selection.next_batch += 1;
         self.selection.next_batch
     }
 
-    fn open_batch(&mut self, id: u64, what: What, total: usize, photos: bool) {
+    pub(super) fn open_batch(&mut self, id: u64, what: What, total: usize, photos: bool) {
         self.selection.batches.push(Batch {
             id,
+            names: what == What::Rename,
             what,
             total,
             left: total,
@@ -289,6 +292,7 @@ impl AppCore {
             touched: Vec::new(),
             returned: Vec::new(),
             gone: Vec::new(),
+            renamed: Vec::new(),
             arrived: Vec::new(),
             checked: HashSet::new(),
             failed: Vec::new(),
@@ -304,7 +308,7 @@ impl AppCore {
         });
     }
 
-    fn submit_for(&mut self, id: u64, work: SortWork) {
+    pub(super) fn submit_for(&mut self, id: u64, work: SortWork) {
         if !self.quick_sort_queue().submit(work) {
             // The worker is gone, which only a crash of its thread can do.
             if let Some(b) = self.selection.batches.iter_mut().find(|b| b.id == id) {
@@ -338,6 +342,11 @@ impl AppCore {
 
     pub(super) fn batch_running(&self) -> bool {
         !self.selection.batches.is_empty()
+    }
+
+    /// Whether a file is getting another name right now, or its old one back.
+    pub(super) fn renaming(&self) -> bool {
+        self.selection.batches.iter().any(|b| b.names)
     }
 
     fn undoing(&self) -> bool {
@@ -379,6 +388,8 @@ impl AppCore {
                 if job.mode == SortMode::Move && outcome.mode == SortMode::Copy {
                     let why = "copied, but the original couldn't be removed".to_string();
                     b.failed.push(((job.index, job.src.clone()), why));
+                } else if job.name.is_some() {
+                    b.renamed.push((job.src.clone(), outcome.dest.clone()));
                 } else if job.mode == SortMode::Move {
                     b.gone.push(job.src.clone());
                 }
@@ -431,6 +442,8 @@ impl AppCore {
                     b.kept.push((index, from));
                     b.withdrawn.push(to);
                 }
+                // It never left its folder: that was a Rename.
+                Ok(SortMode::Move) if from.parent() == to.parent() => b.renamed.push((to, from)),
                 Ok(how) => {
                     if how == mode {
                         b.withdrawn.push(to);
@@ -467,7 +480,7 @@ impl AppCore {
     }
 
     /// Close the books on a batch, once its last file is done.
-    fn batch_ended(&mut self, id: u64) {
+    pub(super) fn batch_ended(&mut self, id: u64) {
         let batches = &mut self.selection.batches;
         let Some(at) = batches.iter().position(|b| b.id == id && b.left == 0) else {
             return;
@@ -497,6 +510,9 @@ impl AppCore {
             true => std::mem::take(&mut b.returned),
             false => b.stayed(),
         };
+        for (old, new) in &b.renamed {
+            self.file_was_renamed(old, new);
+        }
         // The folder that's open now may be the one they had been sorted into, or have that below it.
         self.take_out_paths(&b.withdrawn);
         let kept = std::mem::take(&mut b.kept);
@@ -518,6 +534,10 @@ impl AppCore {
         if let ([(_, file)], [], true) = (&others[..], &back[..], undoing) {
             one = Some(format!("Restored {}", crate::undo::back_in(file)));
         }
+        if let [(_, new)] = &b.renamed[..] {
+            let name = crate::engine::file_name_of(&new.to_string_lossy());
+            one = Some(format!("Renamed to {name}"));
+        }
         let others: Vec<PathBuf> = others.into_iter().map(|(_, path)| path).collect();
         for path in &others {
             self.deleted.remove(path);
@@ -526,7 +546,9 @@ impl AppCore {
         let checked = others.iter().chain(kept_elsewhere);
         let checked: Vec<_> = checked.filter(|p| b.checked.contains(*p)).collect();
         checked.iter().for_each(|p| self.check_file(p, true));
-        let news: Vec<PathBuf> = others.iter().chain(&b.arrived).cloned().collect();
+        let renamed = b.renamed.iter().map(|(_, new)| new);
+        let news = others.iter().chain(&b.arrived).chain(renamed);
+        let news: Vec<PathBuf> = news.cloned().collect();
         if !news.is_empty() {
             self.files_came_back(&news);
         }
@@ -587,7 +609,7 @@ impl AppCore {
                 let icon = match b.what {
                     What::Trash => ToastIcon::Recycle,
                     What::Delete => ToastIcon::Delete,
-                    What::File { .. } => ToastIcon::Sorted,
+                    What::File { .. } | What::Rename => ToastIcon::Sorted,
                     What::Undo => ToastIcon::Undo,
                 };
                 self.show_toast_icon(&one.unwrap_or_else(|| b.finished()), icon);
@@ -686,9 +708,15 @@ impl AppCore {
             | UndoAction::Deselected { .. }
             | UndoAction::LibraryDelete(_) => None,
         };
+        let named = |e: &UndoAction| match e {
+            UndoAction::Sorted { from, to, .. } => from.parent() == to.parent(),
+            _ => false,
+        };
+        let names = entries.iter().any(named);
         let work: Vec<_> = entries.into_iter().filter_map(work).collect();
         self.open_batch(id, What::Undo, work.len(), photos);
         if let Some(b) = self.selection.batches.last_mut() {
+            b.names = names;
             b.again = again;
             b.checked = checked;
             b.one = again && one;

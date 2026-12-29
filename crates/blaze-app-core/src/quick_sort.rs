@@ -25,6 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::file_stamp::FileStamp;
+use crate::rename::respelled;
 
 use serde::{Deserialize, Serialize};
 
@@ -625,7 +626,8 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 6] = [
+const REASONS: [&str; 7] = [
+    TAKEN,
     DISK_FULL,
     CHANGED,
     GONE,
@@ -633,6 +635,7 @@ const REASONS: [&str; 6] = [
     NO_TRASH,
     IN_PHOTO_LIBRARY,
 ];
+pub(crate) const TAKEN: &str = "There's another file with that name.";
 const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
 const GONE: &str = "It's no longer there.";
@@ -659,12 +662,16 @@ fn io_text(e: std::io::Error) -> String {
 /// `seen` is the photo as it was on screen. A Move never takes away another file that has its
 /// name by now. Copying whatever is there loses nothing.
 ///
+/// `name`: what it's called there. That's Rename, with the folder it's in (task #360). What belongs to the photo gets the new
+/// name, too, and if any of those names is taken, nothing happens at all.
+///
 /// **Runs on a worker, never the event loop** (see the module doc).
 pub(crate) fn file_photo(
     src: &Path,
     dest_dir: &Path,
     mode: SortMode,
     seen: Option<FileStamp>,
+    name: Option<&str>,
 ) -> Result<SortOutcome, String> {
     if mode == SortMode::Move {
         not_in_a_photo_library(src)?;
@@ -698,9 +705,23 @@ pub(crate) fn file_photo(
         .unwrap_or_default();
     let present = companions_in(src_name, &siblings);
 
-    let dest_name = unique_name_for_group(src_name, &present, |candidate| {
-        dest_dir.join(candidate).try_exists().unwrap_or(false)
-    });
+    let taken = |name: &str| dest_dir.join(name).try_exists().unwrap_or(false);
+    let dest_name = match name {
+        None => unique_name_for_group(src_name, &present, taken),
+        Some(name) => {
+            // Its own name in other letters is on the disk already, on most of them.
+            let taken = |old: &str, new: &str| {
+                taken(new) && !respelled(&src_dir.join(old), &dest_dir.join(new))
+            };
+            let theirs = present
+                .iter()
+                .find(|s| taken(&s.name, &s.renamed_for(name)));
+            if taken(src_name, name) || theirs.is_some() {
+                return Err(format!("{TAKEN} {}", dest_dir.join(name).display()));
+            }
+            name.to_string()
+        }
+    };
     let dest = dest_dir.join(&dest_name);
 
     // Checked now, because all of the above can take a while on a slow drive or in a big folder.
@@ -747,7 +768,7 @@ pub(crate) fn file_photo(
 /// [`file_photo`] for a photo that hasn't changed.
 #[cfg(test)]
 pub(crate) fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcome, String> {
-    file_photo(src, dest_dir, mode, FileStamp::of(src))
+    file_photo(src, dest_dir, mode, FileStamp::of(src), None)
 }
 
 /// Move or copy one file, per `mode`. Returns what really happened: a Move whose original
@@ -808,6 +829,11 @@ pub(crate) fn flush_unsupported(e: &std::io::Error) -> bool {
 /// `SortMode::Copy` if the file was copied but the original couldn't be removed, or was edited
 /// while it was being copied. Never replaces a file at `to`.
 pub fn move_file(from: &Path, to: &Path) -> Result<SortMode, String> {
+    // Only other letters, such as IMG for img. There's no file in the way but itself.
+    if respelled(from, to) {
+        let done = std::fs::rename(from, to).map(|()| SortMode::Move);
+        return done.map_err(|e| e.to_string());
+    }
     // Wrapped in a closure rather than passed as `std::fs::rename`: the generic fn item binds
     // its lifetimes early, so it doesn't satisfy the `for<'a>` bound `move_file_with` needs.
     move_file_with(
@@ -865,6 +891,8 @@ pub struct SortJob {
     pub src: PathBuf,
     pub dest_dir: PathBuf,
     pub mode: SortMode,
+    /// A new name for it, in the folder it's in: a Rename.
+    pub(crate) name: Option<String>,
     /// The slot's display name, carried so the completion toast can name it without the core
     /// re-reading settings that may have changed since the press.
     pub slot_label: String,
@@ -964,7 +992,13 @@ impl SortWork {
     fn run(self) -> SortDone {
         match self {
             Self::File(job) => {
-                let result = file_photo(&job.src, &job.dest_dir, job.mode, job.seen);
+                let result = file_photo(
+                    &job.src,
+                    &job.dest_dir,
+                    job.mode,
+                    job.seen,
+                    job.name.as_deref(),
+                );
                 SortDone::Filed(job, result)
             }
             Self::Undo {
@@ -1349,7 +1383,7 @@ fn undo_move(
     for path in [from, to] {
         not_in_a_photo_library(path).map_err(UndoError::Failed)?;
     }
-    if from.try_exists().unwrap_or(false) {
+    if from.try_exists().unwrap_or(false) && !respelled(to, from) {
         return Err(UndoError::Failed(format!(
             "{} already exists",
             from.display()
@@ -1373,7 +1407,7 @@ fn undo_move(
         // silently replaced by the stale one we were returning (Codex review, 2026-08-03).
         // Leaving ours at the destination is recoverable; overwriting the user's newer file
         // is not.
-        if orig.try_exists().unwrap_or(false) {
+        if orig.try_exists().unwrap_or(false) && !respelled(moved, orig) {
             eprintln!(
                 "quick sort undo: {} reappeared — leaving the sorted copy alone",
                 crate::console::file(&orig)
@@ -2437,6 +2471,7 @@ mod tests {
                 t.write("src/a.jpg", "another photo");
             }
             let work = SortWork::File(SortJob {
+                name: None,
                 batch: None,
                 undo_place: 0,
                 index: Some(0),
@@ -2469,6 +2504,7 @@ mod tests {
             src,
             dest_dir: t.path("out"),
             mode: SortMode::Move,
+            name: None,
             slot_label: String::new(),
             seen: None,
         })));

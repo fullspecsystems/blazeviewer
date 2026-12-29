@@ -226,6 +226,20 @@ impl Selection {
         }
     }
 
+    /// A file of `folder` has another name. If it was selected, it is.
+    pub(crate) fn rename(&mut self, folder: &Path, was: &str, is: &str) {
+        let there = self.elsewhere.get_mut(folder);
+        for ids in [Some(&mut self.ids), there, Some(&mut self.left)]
+            .into_iter()
+            .flatten()
+        {
+            if ids.remove(was) {
+                ids.insert(is.to_string());
+                self.changes += 1;
+            }
+        }
+    }
+
     /// Select what will be in the deck in a moment.
     pub(crate) fn expect(&mut self, ids: impl Iterator<Item = String>) {
         self.ids.extend(ids);

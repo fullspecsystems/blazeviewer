@@ -68,6 +68,7 @@ mod playback_speed;
 mod prefs;
 mod quick_sort;
 mod quit;
+mod rename;
 mod save_rotation;
 mod scad_watch;
 mod secret;

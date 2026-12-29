@@ -526,6 +526,65 @@ fn delete_is_about_the_selected_files() {
     }
 }
 
+/// The row stays selected under its new name, wherever that is in the order now, and the photo on screen stays on screen.
+#[test]
+fn a_renamed_file_stays_selected() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.browse_click(at(&core, "a.jpg"));
+    let version = core.browse_view().version;
+    core.browse_rename(at(&core, "a.jpg"), "zebra.jpg").unwrap();
+    done(&mut core);
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(
+        rows(&core),
+        [
+            "in",
+            "out",
+            "b.jpg",
+            "c.jpg",
+            "d.jpg",
+            "lake.jpg",
+            "zebra.jpg"
+        ]
+    );
+    assert_eq!(selected(&core), ["zebra.jpg"]);
+    assert_eq!(
+        core.source.name(core.playlist.current().unwrap()),
+        "zebra.jpg"
+    );
+    // In a folder that the viewer doesn't have.
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    core.browse_rename(at(&core, "z.jpg"), "y.jpg").unwrap();
+    done(&mut core);
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(
+        (rows(&core), selected(&core)),
+        (vec!["y.jpg".into()], vec!["y.jpg".into()])
+    );
+    // What it can't do, it says, and nothing happens.
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    let row = at(&core, "b.jpg").row;
+    assert!(
+        core.browse_rename(At { version, row }, "x.jpg").is_err(),
+        "of rows from before"
+    );
+    assert!(core.browse_rename(at(&core, "in"), "within").is_err());
+    assert_eq!(
+        core.browse_rename(at(&core, "b.jpg"), "").unwrap_err(),
+        "Type a name."
+    );
+    assert_eq!(
+        there(&root, "trip"),
+        ["b.jpg", "c.jpg", "d.jpg", "lake.jpg", "zebra.jpg"]
+    );
+}
+
 /// What can't be deleted from here, and when nobody can know what they'd delete.
 #[test]
 fn delete_does_nothing_where_it_shouldnt() {

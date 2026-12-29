@@ -84,6 +84,7 @@ impl AppCore {
             src,
             dest_dir,
             mode: slot.mode,
+            name: None,
             slot_label: label.clone(),
             seen: None,
         };
@@ -430,6 +431,7 @@ mod tests {
             core.native_toast = true;
             core.source = Arc::new(FsSource::new(vec![a.clone()]));
             let job = SortJob {
+                name: None,
                 batch: None,
                 undo_place: 0,
                 index: Some(0),
@@ -448,7 +450,7 @@ mod tests {
             "Couldn't copy a.jpg to “Keepers”. That folder can't be opened."
         );
         assert_eq!(
-            said(moving, file_photo(&a, &t.path("out"), moving, None)),
+            said(moving, file_photo(&a, &t.path("out"), moving, None, None)),
             "Couldn't move a.jpg to “Keepers”. Another program has changed it."
         );
         assert_eq!(
@@ -475,6 +477,7 @@ mod tests {
         core.mark_resolved(0);
         core.pending_delete = Some((core.now, 0)); // the keypress retired it
         let job = SortJob {
+            name: None,
             batch: None,
             undo_place: 0,
             index: Some(0),

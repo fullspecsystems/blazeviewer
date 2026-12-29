@@ -24,6 +24,8 @@ pub(crate) enum What {
         /// The viewer shows them in their new place, if that's in its folder. Not after a Quick Sort: those are dealt with.
         shown: bool,
     },
+    /// Another name for one file.
+    Rename,
     Undo,
 }
 
@@ -42,6 +44,8 @@ pub(crate) type Placed = (Option<usize>, PathBuf);
 
 pub(crate) struct Batch {
     pub id: u64,
+    /// A file gets another name by it.
+    pub names: bool,
     pub what: What,
     pub total: usize,
     pub left: usize,
@@ -64,6 +68,8 @@ pub(crate) struct Batch {
     pub returned: Vec<Placed>,
     /// Files that aren't where they were any more. The viewer may have come to their folder since, and read it before that.
     pub gone: Vec<PathBuf>,
+    /// Files with another name in the same folder now: the old one, and the new one.
+    pub renamed: Vec<(PathBuf, PathBuf)>,
     /// Where files are now, with their new names.
     pub arrived: Vec<PathBuf>,
     /// Those that were checked when the command was given. They are again, if they stay or come back.
@@ -156,6 +162,7 @@ impl Batch {
                 SortMode::Move => format!("Moving {n} to {to}…"),
                 SortMode::Copy => format!("Copying {n} to {to}…"),
             },
+            What::Rename => "Renaming…".to_string(),
             What::Undo => format!("Bringing back {n}…"),
         }
     }
@@ -170,6 +177,7 @@ impl Batch {
                 SortMode::Move => format!("{n} moved to {to}"),
                 SortMode::Copy => format!("{n} copied to {to}"),
             },
+            What::Rename => "Renamed".to_string(),
             What::Undo => {
                 let was = match self.done() {
                     1 => "it was",
@@ -258,6 +266,7 @@ impl Batch {
                 SortMode::Move => format!("moved to {to}"),
                 SortMode::Copy => format!("copied to {to}"),
             },
+            What::Rename => "renamed".into(),
             What::Undo => "brought back".into(),
         };
         if !self.later.is_empty() {
@@ -280,6 +289,7 @@ impl Batch {
                 SortMode::Move => format!("Move {n}"),
                 SortMode::Copy => format!("Copy {n}"),
             },
+            What::Rename => "Rename".into(),
             What::Undo => n,
         }
     }
@@ -292,6 +302,7 @@ mod tests {
     fn batch(what: What, total: usize, failed: &[&str]) -> Batch {
         Batch {
             id: 1,
+            names: false,
             what,
             total,
             left: 0,
@@ -305,6 +316,7 @@ mod tests {
             touched: Vec::new(),
             returned: Vec::new(),
             gone: Vec::new(),
+            renamed: Vec::new(),
             arrived: Vec::new(),
             checked: HashSet::new(),
             refused: Vec::new(),

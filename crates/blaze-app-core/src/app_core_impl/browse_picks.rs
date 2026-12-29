@@ -285,6 +285,26 @@ impl AppCore {
             .collect()
     }
 
+    // ── Rename ──
+
+    /// Give the file in this row another name (task #360). `Err`: why not, in words for the person, to say beside the field. The
+    /// row stays selected. One that was drawn before the rows changed is nobody's.
+    pub fn browse_rename(&mut self, at: At, name: &str) -> Result<(), String> {
+        let path = self.browse_spot(at).and_then(|spot| {
+            let listing = self.browse_rows()?.listing()?;
+            let folder = listing.folder(spot.entry).is_some();
+            Some((folder, listing.path(spot.entry)?.to_path_buf()))
+        });
+        match path {
+            None => Err("That can't be renamed.".into()),
+            Some((true, _)) => Err("Only files can be renamed.".into()),
+            Some((false, path)) => {
+                self.browse_focus(at);
+                self.rename_file(&path, name)
+            }
+        }
+    }
+
     // ── View ──
 
     fn browse_opens(&self) -> Opens {

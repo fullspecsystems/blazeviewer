@@ -22,6 +22,77 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Whether `to` is `from` itself under other letters, on a disk that takes `IMG_1.JPG` and `img_1.jpg` for one name, or an accent
+/// for the same one written in another way. Then a rename has nothing to replace.
+pub fn respelled(from: &Path, to: &Path) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let alike = |p: &Path| {
+        let name = p.file_name()?.to_str()?;
+        Some(name.nfc().collect::<String>().to_lowercase())
+    };
+    let same_folder = from.parent() == to.parent() && from.file_name() != to.file_name();
+    same_folder && alike(from).is_some() && alike(from) == alike(to) && same_entry(from, to)
+}
+
+#[cfg(unix)]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let of = |p: &Path| {
+        std::fs::symlink_metadata(p)
+            .ok()
+            .map(|m| (m.dev(), m.ino()))
+    };
+    of(a).is_some() && of(a) == of(b)
+}
+
+#[cfg(not(unix))]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    // It answers with the name as it's on the disk.
+    let of = |p: &Path| std::fs::canonicalize(p).ok();
+    of(a).is_some() && of(a) == of(b)
+}
+
+/// Why a file can't be called that, in words for the person. Whether the name is taken is another question.
+pub fn name_trouble(name: &str) -> Option<&'static str> {
+    let windows = cfg!(target_os = "windows");
+    let bad: &[char] = match windows {
+        true => &['<', '>', ':', '"', '/', '\\', '|', '?', '*'],
+        false if cfg!(target_os = "macos") => &['/', ':'],
+        false => &['/'],
+    };
+    if name.trim().is_empty() {
+        return Some("Type a name.");
+    }
+    if name.contains(|c: char| bad.contains(&c) || c.is_control()) {
+        return Some(match windows {
+            true => "A name can't have any of these in it: < > : \" / \\ | ? *",
+            false if cfg!(target_os = "macos") => "A name can't have a slash or a colon in it.",
+            false => "A name can't have a slash in it.",
+        });
+    }
+    if name.starts_with('.') {
+        return Some("A file whose name begins with a dot is hidden.");
+    }
+    if name.len() > 255 {
+        return Some("That name is too long.");
+    }
+    if windows && (name.ends_with(['.', ' ']) || reserved(name)) {
+        return Some("Windows doesn't allow that name.");
+    }
+    None
+}
+
+/// Names that mean a device on Windows, with any ending.
+fn reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let numbered = |of: &str| {
+        let rest = stem.strip_prefix(of);
+        rest.is_some_and(|n| n.len() == 1 && ("1"..="9").contains(&n))
+    };
+    ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || numbered("COM") || numbered("LPT")
+}
+
 #[cfg(unix)]
 fn unsupported(e: &io::Error) -> bool {
     matches!(

@@ -467,6 +467,28 @@ impl Browse {
         self.asked_about = None;
     }
 
+    /// A file has another name. Whoever is at it stays at it.
+    pub(crate) fn rename(&mut self, was: &str, is: &str) {
+        let spots = [
+            &mut self.focus,
+            &mut self.top,
+            &mut self.check_from,
+            &mut self.picks.anchor,
+        ];
+        let spots = spots.into_iter().flatten().map(|s| &mut s.id);
+        let ids = [&mut self.on_screen_id, &mut self.waits_at]
+            .into_iter()
+            .flatten();
+        let stops = self.back.iter_mut().chain(&mut self.forward);
+        let stops = stops
+            .flat_map(|s| [&mut s.focus, &mut s.top])
+            .flatten()
+            .map(|s| &mut s.id);
+        for id in spots.chain(ids).chain(stops).filter(|id| *id == was) {
+            *id = is.to_string();
+        }
+    }
+
     /// Where somebody is now, for coming back.
     pub(crate) fn stop(&self) -> Stop {
         Stop {
