@@ -178,8 +178,37 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 4. On Windows and Linux: subtitles and messages are placed by the whole window, and have to go by the picture's area.
 5. On Windows: the drives above `C:\`, and a film's tile through the poster selection (#114).
 
+## Selecting several files, and the file commands (#361, #360): a proposal
+
+The owner, 2026-12-29: "currently we have no way to select multiple files like in actual finder", and file commands come before archives that open like
+folders. Nothing here is decided except where it says so.
+
+**Two things that look alike.** Finder's selection is for the moment: a click somewhere else ends it. Blaze's checkmarks (V, the Thumbnails panel) stay,
+over many folders, until somebody takes them away. If one were made of the other, either a plain click in Browse would throw away checks from an hour's
+work, or Command-Delete would be about files that aren't the blue ones.
+
+1. **Blue rows are the selection, as in Finder.** Command-click adds or takes away, Shift-click and Shift with the arrows go from the anchor, Command-A
+   takes all that's listed, a box can be drawn in the grid and from an empty place in the list. A plain click selects one file and shows it. The others
+   change nothing in the viewer. Another folder, a filter or an order starts anew, except that what's still listed stays selected.
+2. **Every command in Browse is about the blue rows**, one or many: Command-Delete, Rename, Move, Copy, dragging out, View. The menu says how many.
+3. **Checkmarks stay what they are**, and are shown in Browse. V puts one on all blue rows, or takes them away. "Select Checked Files" makes them blue.
+4. **Decided**: Command-Delete with more than one file asks first and says how many. (Said about checked files, before there were blue rows.)
+5. **A collection**: with several rows selected, View Folder is "View 12 Files", and dragging them onto the photo does the same. The viewer has a deck of
+   picked files already (`Source::Explicit`). New: a name for it ("12 Selected Files") and the way back to the folder. Blaze Search can hand over its
+   results in the same way, with a name of its own.
+6. **Folders among the selected**: for View, what's in them comes along if "Open new folders recursively" is on. Commands for files leave them out at
+   first, and say so.
+
+**The commands, in this order**, each with Undo, random days against the disk, and a look on every system before the next one: Move to Trash, Rename,
+New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and Paste as in Finder), then the same for whole folders. All go through
+`batch`, which learns to take files that have no place in the viewer's deck.
+
 ## Handoff
 
+- **2026-12-29 · Rowan, Fabio · a morning of the owner's testing.** From Gizmo: the grid crashed with much smaller pictures (Fabio, a table hears its count
+  first), a bar flashed when Browse came (the canvas keeps its frame at the right edge), the title went away for a moment (now on the whole window; never
+  reproduced here), the dot is an outline (Fabio), Command-= and Command-minus, an archive has an icon, a name, sizes and its place in the tree. A second
+  review found 13 more things, 9 of them in the core and the keys. Those are fixed, each with a test. Fabio has the last three (6, 7 and 8).
 - **2026-12-29 · Ember · Windows: a size for each layout, and two reviews** (the owner asked for a size control like each system's file
   browser, one size for the list and one for the grid, and for a review of the Windows pane). On the core's `browse_size` and `Layout::sizes()`.
   - **Controls**: a slider at the pane's foot, drawn as Windows 11 draws its own (Explorer has none; the owner asked for a slider, so it's
