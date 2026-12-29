@@ -935,11 +935,19 @@ fn rows(
         state.offset = top;
     }
     state.row_h = Some(row_h);
-    // A focus that moved is scrolled to, as far as needed to see it.
-    let focus = view.focus.map(|f| (version, f));
+    // What's kept in sight (the owner, 2026-12-29): while Browse has the keys, the selected row; while the photo has
+    // them, the photo's row, whatever is selected. Scrolled to as far as needed to see it.
+    let kept = if view.has_keys {
+        view.focus
+    } else {
+        core.browse_follow()
+            .here
+            .filter(|_| core.browse_follow().version == version)
+    };
+    let focus = kept.map(|f| (version, f));
     if focus != state.focus {
         state.focus = focus;
-        if let Some(row) = view.focus {
+        if let Some(row) = kept {
             // Only as far as needed to see it, as in Explorer.
             let top = row as f32 * row_h;
             if top < state.offset {
@@ -1160,8 +1168,9 @@ fn rows(
                 && resp
                     .interact_pointer_pos()
                     .is_some_and(|p| arrow_rect.expand(2.0).contains(p));
+            let one = !r.selected || view.selected <= 1;
             resp.context_menu(|ui| {
-                if ui.button("Rename").clicked() {
+                if ui.add_enabled(one, egui::Button::new("Rename")).clicked() {
                     if !r.selected {
                         events.push(Event::Click(at));
                     }

@@ -167,6 +167,8 @@ windows = { version = "0.62", features = [
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    # IDropTarget's key state: files dropped on Browse (task #360).
+    "Win32_System_SystemServices",
     "Win32_Graphics_Gdi",
     # GlobalMemoryStatusEx / MEMORYSTATUSEX: query available physical RAM for the
     # eager-archive (7z) memory budget (see src/archive.rs).

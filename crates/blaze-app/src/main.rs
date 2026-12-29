@@ -750,6 +750,8 @@ struct App {
     browse_egui_events: Vec<browse_pane::Event>,
     /// Browse's width in points, which its right edge can be dragged to change. For as long as the app runs.
     browse_width: f32,
+    /// Somebody has dragged Browse's edge: its width is theirs from then on, not a share of the window.
+    browse_width_set: bool,
     /// The user-resizable Inspector width (task #83), same session-only story as `tree_width`.
     inspector_width: f32,
     /// Whether the pointer is over an egui panel/area, from the **live** pointer position
@@ -1492,6 +1494,7 @@ impl App {
             browse_egui: browse_egui::EguiBrowse::default(),
             browse_egui_events: Vec::new(),
             browse_width: browse_pane::WIDTH,
+            browse_width_set: false,
             inspector_width: 360.0,
             pointer_over_panel: false,
             last_pointer: None,
@@ -1830,7 +1833,12 @@ impl App {
         let window = self.window.as_ref().map_or(0, |w| w.inner_size().width);
         let picture = (f64::from(browse_pane::PICTURE) * scale) as u32;
         let least = (f64::from(browse_pane::LEAST) * scale) as u32;
-        let wanted = (f64::from(self.browse_width) * scale).round() as u32;
+        // Until somebody drags its edge: 40 percent of the window, at most its usual width (the owner, 2026-12-29).
+        let wanted = match self.browse_width_set {
+            true => (f64::from(self.browse_width) * scale).round() as u32,
+            false => ((f64::from(window) * 0.4) as u32)
+                .min((f64::from(browse_pane::WIDTH) * scale).round() as u32),
+        };
         wanted
             .min(window.saturating_sub(picture))
             .max(least.min(window))
@@ -1916,6 +1924,7 @@ impl App {
             match event {
                 browse_pane::Event::Width(points) => {
                     self.browse_width = points.max(browse_pane::LEAST);
+                    self.browse_width_set = true;
                     self.refresh_chrome_inset();
                 }
                 // A name typed in a field (task #360): if the core can't give it, the field opens again with what was
@@ -4101,6 +4110,10 @@ impl App {
                 }
                 self.sync_browse();
             }
+            MenuAction::Browse => {
+                self.core.toggle_browse();
+                self.sync_browse();
+            }
             MenuAction::BrowseSidebar => {
                 let on = self.core.browse_sidebar();
                 self.core.browse_set_sidebar(!on);
@@ -5551,18 +5564,27 @@ impl ApplicationHandler for App {
         if matches!(event, WindowEvent::KeyboardInput { .. }) && self.browse_native.is_some() {
             self.browse_events();
         }
-        // A click in the window is outside the list control, which is a window of its own: the keys are the viewer's
-        // again (task #260).
-        #[cfg(windows)]
+        // A click on the picture gives the viewer the keys again (task #260). The native pane is a window of its own, so
+        // whatever the main window hears is outside it; the egui pane is drawn in it, so a click there is Browse's.
         if matches!(
             event,
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
             }
-        ) && self.browse_native.is_some()
-        {
-            self.core.browse_take_keys(false);
+        ) {
+            #[cfg(windows)]
+            let native = self.browse_native.is_some();
+            #[cfg(not(windows))]
+            let native = false;
+            let beside = browse_pane::kind() == Some(browse_pane::Kind::Egui)
+                && self.core.browse_on_screen()
+                && self
+                    .last_cursor_moved
+                    .is_some_and(|p| p.x >= f64::from(self.core.content_insets.left));
+            if native || beside {
+                self.core.browse_take_keys(false);
+            }
         }
         if matches!(
             event,
