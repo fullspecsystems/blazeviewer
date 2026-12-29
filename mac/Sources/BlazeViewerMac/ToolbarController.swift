@@ -110,6 +110,9 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             case .folderTree:
                 toggleState(item, treeVisible)
             case .reveal:
+                // Greyed out as in the File menu. A second `case .reveal` further down did this and was never
+                // reached: a switch takes the first case that fits.
+                item.isEnabled = s.reveal_enabled
                 if let title = model?.revealTitle, item.label != title {
                     (item.label, item.toolTip) = (title, title)
                 }
@@ -131,8 +134,6 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                 item.isEnabled = s.compare_toggle_enabled
             case .pin:
                 item.isEnabled = s.compare_pin_enabled
-            case .reveal:
-                item.isEnabled = s.reveal_enabled
             case .delete:
                 let library = model?.canChangeLibrary == true
                 item.isEnabled = s.file_actions_enabled || library
