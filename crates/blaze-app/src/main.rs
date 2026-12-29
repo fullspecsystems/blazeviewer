@@ -87,6 +87,7 @@ mod passing;
     any(feature = "livephoto", feature = "ffvideo")
 ))]
 mod pulse;
+mod render_monitor;
 mod reveal;
 mod save_dialog;
 mod sdf_rect;
@@ -5294,12 +5295,16 @@ impl ApplicationHandler for App {
         } else {
             None
         };
+        // A window made on a monitor that another graphics adapter drives than the one Blaze draws on stays white
+        // ([`render_monitor`]). So where the saved spot is on such a monitor, it's made on one of the drawing card's
+        // and moves to the saved spot below, after the renderer is made, while it's still hidden.
+        let start = restore.map(|g| render_monitor::start_for(g.x, g.y).unwrap_or((g.x, g.y)));
         attrs = if self.core.windowed {
-            match restore {
-                Some(g) => attrs
+            match (restore, start) {
+                (Some(g), Some((x, y))) => attrs
                     .with_inner_size(PhysicalSize::new(g.w, g.h))
-                    .with_position(PhysicalPosition::new(g.x, g.y)),
-                None => attrs.with_inner_size(PhysicalSize::new(1280, 800)),
+                    .with_position(PhysicalPosition::new(x, y)),
+                _ => attrs.with_inner_size(PhysicalSize::new(1280, 800)),
             }
         } else {
             // Borderless "windowed fullscreen": a decoration-less window sized to
@@ -5350,22 +5355,15 @@ impl ApplicationHandler for App {
             }
         }
 
-        // Now that the menu bar is attached, re-apply the saved client size + position
-        // so the restored window matches what was saved exactly — attaching the menu
-        // shrinks the client area, so sizing only pre-attach would lose its height
-        // each launch (#1). No-op when there's nothing to restore.
-        if let Some(g) = restore {
-            let _ = window.request_inner_size(PhysicalSize::new(g.w, g.h));
-            window.set_outer_position(PhysicalPosition::new(g.x, g.y));
-        }
-
         self.core.viewport.scale_factor = window.scale_factor() as f32;
         let isz = window.inner_size();
-        self.core.viewport.width = isz.width.max(1);
-        self.core.viewport.height = isz.height.max(1);
+        // The first photo is decoded for the size the window will have: the saved one, when it moves there below.
+        let first = restore.map_or(isz, |g| PhysicalSize::new(g.w, g.h));
+        self.core.viewport.width = first.width.max(1);
+        self.core.viewport.height = first.height.max(1);
         self.core.fit = Some(FitBox {
-            max_width: isz.width.max(1),
-            max_height: isz.height.max(1),
+            max_width: first.width.max(1),
+            max_height: first.height.max(1),
         });
 
         // Decode the first image at the display size while the window is hidden.
@@ -5393,6 +5391,14 @@ impl ApplicationHandler for App {
         self.core.os_dark = window.theme() != Some(winit::window::Theme::Light);
         renderer.set_letterbox(self.core.effective_letterbox());
         self.core.refresh_theme();
+        // The saved spot (#1), now that the renderer is made where the window was made (see above), and the saved client
+        // size with the menu bar attached (attaching it takes from the client's height). The position first: a monitor
+        // with another scale resizes the window on the way, and the saved size is put back after it.
+        if let Some(g) = restore {
+            window.set_outer_position(PhysicalPosition::new(g.x, g.y));
+            let _ = window.request_inner_size(PhysicalSize::new(g.w, g.h));
+            self.core.viewport.scale_factor = window.scale_factor() as f32;
+        }
         let now = window.inner_size();
         if now != isz {
             self.core.fit = Some(FitBox {

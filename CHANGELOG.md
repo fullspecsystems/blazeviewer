@@ -43,6 +43,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows, Blaze no longer opens as a white window when it was last closed on a monitor plugged into the computer's
+  built-in graphics while it draws on a graphics card. Before, the picture and toolbar didn't appear there until the window
+  was moved.
 - Zooming at the pointer keeps the spot under it in place when there's a toolbar or menu bar above the picture. Before, it
   slid away a little with every step.
 - The Describe tab names the key you've given to Describe, not always D.

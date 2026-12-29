@@ -16,6 +16,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   window's rectangle with `GetSystemMetrics(SM_CYSCREEN)` and `SM_CXSCREEN`, or give the test window a fixed size and place
   that fit. `PrintWindow` with `PW_RENDERFULLCONTENT` asks the window for its own pixels and isn't affected, which makes
   it a good second opinion. (Hit 2026-12-26: it looked like subtitles turning the letterbox white, in 0.8.0 too.)
+- **The picture area and toolbar white, while the menu and other window parts are drawn:** check which graphics adapter
+  drives that monitor (`EnumDisplayDevices`: each `\\.\DISPLAYn` names its adapter). A Vulkan window *made* on a monitor
+  of the board's own graphics, while Blaze draws on the card, showed nothing until the fix in `render_monitor.rs`; one made
+  on the card's monitor and moved there works. `BLAZE_GPU=dx12` drawing fine tells it apart. It looked like a scale
+  problem, as that monitor also had another scale, but a monitor on the card at the same scale was fine. (Hit 2026-12-29.)
 - **Every capture all white:** the Remote Desktop session is disconnected (`query session` says `Disc`). Use the
   headless shots (`--egui-shot`, `--settings-shot`), which render offscreen.
 - **Sizes that don't add up:** Remote Desktop replaces the physical display with a virtual one of another size and
