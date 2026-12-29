@@ -1,0 +1,183 @@
+//! Browse in the Windows and Linux app (task #260), for now a comparison behind `BLAZE_BROWSE`.
+//!
+//! `BLAZE_BROWSE=native` shows the core's rows in Windows' own list control ([`crate::browse_native`]), and
+//! `BLAZE_BROWSE=egui` draws them with egui ([`crate::browse_egui`], which Linux would use either way). Without the
+//! switch nothing about the window is different: Ctrl+B does nothing and the picture has the whole width.
+//!
+//! Either way the pane only draws what [`AppCore::browse_view`] and the rows say, and passes on what somebody did as an
+//! [`Event`]. Whatever names a row carries the version it was drawn from, so a click that comes late never means
+//! another file.
+
+use std::sync::OnceLock;
+
+use blaze_app_core::browse::{At, Sort, SortBy};
+use blaze_app_core::AppCore;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// The system's list control. Windows only; elsewhere it's egui.
+    Native,
+    Egui,
+}
+
+/// Which pane, if any. Read once.
+pub fn kind() -> Option<Kind> {
+    static KIND: OnceLock<Option<Kind>> = OnceLock::new();
+    *KIND.get_or_init(|| match std::env::var("BLAZE_BROWSE").ok()?.trim() {
+        "native" if cfg!(windows) => Some(Kind::Native),
+        "native" | "egui" | "1" => Some(Kind::Egui),
+        _ => None,
+    })
+}
+
+/// The pane's width in points.
+pub const WIDTH: f32 = 460.0;
+
+/// Its width in the window's pixels.
+pub fn width_px(scale: f64) -> u32 {
+    (f64::from(WIDTH) * scale).round() as u32
+}
+
+/// What somebody did in the pane.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// A row was clicked: it's selected, and a photo is shown at once.
+    Click(At),
+    /// A double-click: a folder is looked into, a file opened (and played).
+    Open(At),
+    /// A column's header.
+    Sort(SortBy),
+    Back,
+    Forward,
+    Up,
+    /// What's typed in the filter.
+    Filter(String),
+    /// Return in the filter: open what the focus is at.
+    OpenFocus,
+    /// The keys are Browse's, or the viewer's again.
+    TakeKeys(bool),
+    /// These rows are in view.
+    InView {
+        first: At,
+        last: At,
+        pixels: u32,
+    },
+}
+
+/// How a column's first click sorts, as in Explorer: names from A, dates and sizes from the newest and largest.
+pub fn sort_after(now: Sort, by: SortBy) -> Sort {
+    let same = now.by == by || (by == SortBy::Name && now.by == SortBy::Folder);
+    let first = matches!(by, SortBy::Modified | SortBy::Size);
+    Sort {
+        by,
+        reversed: if same { !now.reversed } else { first },
+    }
+}
+
+pub fn apply(core: &mut AppCore, event: Event) {
+    match event {
+        Event::Click(at) => _ = core.browse_click(at),
+        Event::Open(at) => {
+            core.browse_take_keys(true);
+            core.browse_open(at);
+        }
+        Event::Sort(by) => {
+            let sort = sort_after(core.browse_view().sort, by);
+            core.browse_set_sort(sort);
+        }
+        Event::Back => _ = core.browse_back(),
+        Event::Forward => _ = core.browse_forward(),
+        Event::Up => _ = core.browse_up(),
+        Event::Filter(text) => core.browse_set_filter(&text),
+        Event::OpenFocus => {
+            core.browse_take_keys(true);
+            core.browse_open_focus();
+        }
+        Event::TakeKeys(take) => core.browse_take_keys(take),
+        Event::InView {
+            first,
+            last,
+            pixels,
+        } => {
+            core.browse_scrolled(first);
+            core.browse_in_view(first, last, pixels);
+        }
+    }
+}
+
+/// A date as the system writes it: on Windows the user's short date and time, as Explorer has them.
+pub fn date_text(t: std::time::SystemTime) -> String {
+    #[cfg(windows)]
+    {
+        crate::browse_native::short_date(t)
+    }
+    #[cfg(not(windows))]
+    {
+        let secs = t
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let days = (secs / 86_400) as i64;
+        // Days to a civil date (Howard Hinnant's algorithm), in UTC: Linux has no one place for the user's format.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        let (h, min) = ((secs % 86_400) / 3600, (secs % 3600) / 60);
+        format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}")
+    }
+}
+
+/// A size as Explorer writes it in its Details view: in KB, rounded up, with the system's digit grouping.
+pub fn explorer_kb(bytes: u64) -> String {
+    let kb = bytes.div_ceil(1024);
+    let digits = kb.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out + " KB"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_sort_as_in_explorer() {
+        let names = Sort::default();
+        let by_name = sort_after(names, SortBy::Name);
+        assert!(
+            by_name.reversed,
+            "the order is by name already, so a click turns it round"
+        );
+        let by_date = sort_after(names, SortBy::Modified);
+        assert_eq!(
+            by_date,
+            Sort {
+                by: SortBy::Modified,
+                reversed: true
+            }
+        );
+        assert!(!sort_after(by_date, SortBy::Modified).reversed);
+        assert!(sort_after(by_date, SortBy::Size).reversed);
+        assert!(!sort_after(by_date, SortBy::Name).reversed);
+    }
+
+    #[test]
+    fn sizes_go_in_kb() {
+        assert_eq!(explorer_kb(0), "0 KB");
+        assert_eq!(explorer_kb(1), "1 KB");
+        assert_eq!(explorer_kb(1024), "1 KB");
+        assert_eq!(explorer_kb(1025), "2 KB");
+        assert_eq!(explorer_kb(5_000_000), "4,883 KB");
+        assert_eq!(explorer_kb(1_234_567_890), "1,205,633 KB");
+    }
+}
