@@ -14,6 +14,7 @@ use blaze_ui::Palette;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke};
 
 use crate::browse_pane::{self, Event};
+use crate::browse_places;
 use blaze_app_core::browse_picks::Pick;
 
 const ROW_H: f32 = 24.0;
@@ -47,6 +48,11 @@ pub struct EguiBrowse {
     kinds: HashMap<String, String>,
     /// The rows' version last drawn, so that a new list starts where the core says it was scrolled to.
     shown: Option<u64>,
+    /// The sidebar's width once somebody has dragged its edge, in points.
+    side_w: Option<f32>,
+    /// The places above the folders, and when they were read.
+    places: (Vec<browse_places::Place>, Vec<browse_places::Place>),
+    places_at: Option<std::time::Instant>,
     /// The rows' height as last drawn, so that the row somebody is at stays in sight when it changes.
     row_h: Option<f32>,
     /// The row clicked last, and when: a double-click is two clicks on the same one, close together.
@@ -107,9 +113,64 @@ pub fn pane(
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 bar(ui, &p, core, &view, events);
                 filter(ui, &p, state, events);
-                header(ui, &p, view.sort, view.list_size.clamp(16.0, 64.0), events);
-                rows(ui, &p, core, state, &view, events);
-                foot(ui, &p, &view, events);
+                // The sidebar beside the rows, while there's room for both; the line between them can be dragged.
+                let body_h = (ui.available_height() - FOOT_H).max(0.0);
+                let total = ui.available_width();
+                let side_w = if total >= SIDE_LEAST + SPLIT + ROWS_LEAST {
+                    state
+                        .side_w
+                        .unwrap_or(SIDE_W)
+                        .clamp(SIDE_LEAST, total - SPLIT - ROWS_LEAST)
+                } else {
+                    0.0
+                };
+                let top = ui.cursor().min;
+                if side_w > 0.0 {
+                    let side = Rect::from_min_size(top, egui::vec2(side_w, body_h));
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(side), |ui| {
+                        ui.set_clip_rect(side.intersect(rect));
+                        sidebar(ui, &p, core, state, &view, events);
+                    });
+                    let split = Rect::from_min_size(
+                        egui::pos2(side.right(), side.top()),
+                        egui::vec2(SPLIT, body_h),
+                    );
+                    let drag = ui.interact(split, ui.id().with("browse_split"), Sense::drag());
+                    if drag.hovered() || drag.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if drag.dragged() {
+                        state.side_w = Some(side_w + drag.drag_delta().x);
+                    }
+                    ui.painter().vline(
+                        split.center().x,
+                        split.y_range(),
+                        Stroke::new(1.0_f32, p.card_stroke),
+                    );
+                }
+                let list = Rect::from_min_max(
+                    egui::pos2(
+                        top.x + side_w + if side_w > 0.0 { SPLIT } else { 0.0 },
+                        top.y,
+                    ),
+                    egui::pos2(top.x + total, top.y + body_h),
+                );
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(list), |ui| {
+                    ui.set_clip_rect(list.intersect(rect));
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    header(ui, &p, view.sort, view.list_size.clamp(16.0, 64.0), events);
+                    rows(ui, &p, core, state, &view, events);
+                });
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new().max_rect(Rect::from_min_max(
+                        egui::pos2(rect.left(), top.y + body_h),
+                        rect.max,
+                    )),
+                    |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        foot(ui, &p, &view, events);
+                    },
+                );
             });
             // A click anywhere in the pane gives Browse the keys.
             if ui.input(|i| i.pointer.primary_pressed())
@@ -346,6 +407,258 @@ fn header(
     ui.painter().hline(r.x_range(), r.bottom(), line);
 }
 
+/// The sidebar's width at first and at least, in points, and the room the rows keep beside it.
+const SIDE_W: f32 = 150.0;
+const SIDE_LEAST: f32 = 110.0;
+const ROWS_LEAST: f32 = 190.0;
+/// The line between the sidebar and the rows, which can be dragged.
+const SPLIT: f32 = 6.0;
+const SIDE_ROW_H: f32 = 24.0;
+
+/// The sidebar, as the Windows pane and the Mac's have it: the pins, the user's own folders, the drives, then the
+/// folders around the one listed, from the core's tree.
+fn sidebar(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    core: &AppCore,
+    state: &mut EguiBrowse,
+    view: &blaze_app_core::browse::View,
+    events: &mut Vec<Event>,
+) {
+    // The places are read now and then, as a drive can come and go; nothing in them asks a drive anything.
+    let stale = state
+        .places_at
+        .is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(3));
+    if stale {
+        state.places = (browse_places::favorites(), browse_places::drives());
+        state.places_at = Some(std::time::Instant::now());
+    }
+    let pins = core.browse_pins().to_vec();
+    let here = view.folder.clone();
+    egui::ScrollArea::vertical()
+        .id_salt("browse_side")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            if !pins.is_empty() {
+                section(ui, p, "Pinned");
+                for pin in &pins {
+                    let name = pin.file_name().map_or_else(
+                        || pin.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    let resp = side_row(
+                        ui,
+                        p,
+                        Icon::Pin,
+                        &name,
+                        0.0,
+                        here.as_ref() == Some(pin),
+                        None,
+                    );
+                    place_clicked(&resp.row, pin, here.as_ref() == Some(pin), events);
+                    pin_menu(&resp.row, pin, true, events);
+                }
+            }
+            let (favorites, drives) = state.places.clone();
+            for (title, places) in [("Favorites", favorites), ("Drives", drives)] {
+                if places.is_empty() {
+                    continue;
+                }
+                section(ui, p, title);
+                for place in &places {
+                    let glyph = match place.kind {
+                        browse_places::Kind::Home => Icon::Home,
+                        browse_places::Kind::Folder => Icon::Folder,
+                        _ => Icon::Drive,
+                    };
+                    let on = here.as_ref() == Some(&place.path);
+                    let resp = side_row(ui, p, glyph, &place.name, 0.0, on, None);
+                    place_clicked(&resp.row, &place.path, on, events);
+                    pin_menu(&resp.row, &place.path, pins.contains(&place.path), events);
+                }
+            }
+            let rows = core.browse_tree_rows();
+            let above = core.browse_tree_above();
+            if rows.is_empty() && above.is_none() {
+                return;
+            }
+            section(ui, p, "Folders");
+            if let Some(name) = above {
+                let resp = side_row(ui, p, Icon::ChevronUp, &name, 0.0, false, None);
+                if resp.row.clicked() {
+                    events.push(Event::TreeClick {
+                        path: None,
+                        here: false,
+                    });
+                }
+            }
+            for r in rows.iter() {
+                let indent = r.depth as f32 * 12.0;
+                let arrow = r.has_children.then_some(r.expanded);
+                let glyph = if r.is_archive {
+                    Icon::Archive
+                } else {
+                    Icon::Folder
+                };
+                let resp = side_row(ui, p, glyph, &r.name, indent, r.is_current, arrow);
+                let path = r.path.to_path_buf();
+                if resp.arrow {
+                    events.push(Event::TreeToggle(path.clone()));
+                } else if resp.row.double_clicked() {
+                    events.push(Event::TreeOpen {
+                        path: path.clone(),
+                        here: r.is_current,
+                    });
+                } else if resp.row.clicked() {
+                    events.push(Event::TreeClick {
+                        path: Some(path.clone()),
+                        here: r.is_current,
+                    });
+                }
+                pin_menu(&resp.row, &path, pins.contains(&path), events);
+            }
+        });
+}
+
+/// A heading in the sidebar.
+fn section(ui: &mut egui::Ui, p: &Palette, title: &str) {
+    ui.add_space(6.0);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::hover());
+    ui.painter().text(
+        egui::pos2(r.left() + PAD, r.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(TEXT - 1.0),
+        p.text_secondary,
+    );
+}
+
+struct SideRow {
+    row: egui::Response,
+    /// Its arrow was clicked.
+    arrow: bool,
+}
+
+/// One row of the sidebar: an arrow when it can be opened (`Some(open)`), an icon and a name, cut off when long.
+fn side_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    glyph: Icon,
+    name: &str,
+    indent: f32,
+    on: bool,
+    arrow: Option<bool>,
+) -> SideRow {
+    let (cell, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), SIDE_ROW_H), Sense::hover());
+    let row = ui.interact(
+        cell,
+        ui.id().with(("side", name, indent as i32)),
+        Sense::click(),
+    );
+    if on {
+        let fill = if p.dark {
+            Color32::from_gray(0x3a)
+        } else {
+            Color32::from_gray(0xd9)
+        };
+        ui.painter()
+            .rect_filled(cell.shrink2(egui::vec2(2.0, 1.0)), 4.0, fill);
+    } else if row.hovered() {
+        let hover = if p.dark {
+            Color32::from_gray(0x2a)
+        } else {
+            Color32::from_gray(0xf0)
+        };
+        ui.painter()
+            .rect_filled(cell.shrink2(egui::vec2(2.0, 1.0)), 4.0, hover);
+    }
+    let x = cell.left() + PAD + indent;
+    let arrow_rect = Rect::from_center_size(
+        egui::pos2(x + 6.0, cell.center().y),
+        egui::Vec2::splat(12.0),
+    );
+    let mut clicked_arrow = false;
+    if let Some(open) = arrow {
+        let glyph = if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        };
+        icon::paint_tinted(ui, arrow_rect.shrink(2.0), glyph, p.text_secondary);
+        clicked_arrow = row.clicked()
+            && row
+                .interact_pointer_pos()
+                .is_some_and(|at| arrow_rect.expand(3.0).contains(at));
+    }
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(x + 22.0, cell.center().y),
+        egui::Vec2::splat(14.0),
+    );
+    let tint = match glyph {
+        Icon::Folder | Icon::Archive => Color32::from_rgb(0xF2, 0xB8, 0x3C),
+        _ => p.text_secondary,
+    };
+    icon::paint_tinted(ui, icon_rect, glyph, tint);
+    let text = Rect::from_min_max(
+        egui::pos2(icon_rect.right() + 6.0, cell.top()),
+        egui::pos2(cell.right() - 4.0, cell.bottom()),
+    );
+    if text.width() > 0.0 {
+        let galley = ui.painter().layout(
+            name.to_string(),
+            FontId::proportional(TEXT),
+            p.text,
+            f32::INFINITY,
+        );
+        ui.painter().with_clip_rect(text).galley(
+            egui::pos2(text.left(), cell.center().y - galley.size().y / 2.0),
+            galley,
+            p.text,
+        );
+    }
+    SideRow {
+        row,
+        arrow: clicked_arrow,
+    }
+}
+
+/// A click on a place lists it; a double-click views it, as in the tree.
+fn place_clicked(
+    row: &egui::Response,
+    path: &std::path::Path,
+    here: bool,
+    events: &mut Vec<Event>,
+) {
+    if row.double_clicked() {
+        events.push(Event::TreeOpen {
+            path: path.to_path_buf(),
+            here,
+        });
+    } else if row.clicked() {
+        events.push(Event::TreeClick {
+            path: Some(path.to_path_buf()),
+            here,
+        });
+    }
+}
+
+/// A right-click on a folder: pin it, or not any more.
+fn pin_menu(row: &egui::Response, path: &std::path::Path, pinned: bool, events: &mut Vec<Event>) {
+    row.context_menu(|ui| {
+        let (words, event) = if pinned {
+            ("Unpin", Event::Unpin(path.to_path_buf()))
+        } else {
+            ("Pin", Event::Pin(path.to_path_buf()))
+        };
+        if ui.button(words).clicked() {
+            events.push(event);
+            ui.close_menu();
+        }
+    });
+}
+
 /// The foot, as on Windows: how many there are, Show current photo while the viewer is elsewhere, and a slider for the
 /// size of the layout in view.
 fn foot(
@@ -473,7 +786,7 @@ fn rows(
     // The list's size: how large each row's picture is, and the row's height with it.
     let icon_pt = view.list_size.clamp(16.0, 64.0);
     let row_h = ROW_H.max(icon_pt + 8.0);
-    let height = ui.available_height() - FOOT_H;
+    let height = ui.available_height();
     let width = ui.available_width();
     let (date_w, kind_w, size_w) = columns(width, icon_pt);
     let name_w = width - date_w - kind_w - size_w - 12.0;

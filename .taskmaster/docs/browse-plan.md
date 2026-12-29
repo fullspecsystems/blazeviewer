@@ -210,6 +210,17 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29 · Ember · the sidebar for egui, and places on Windows too** (Fabio's point 6). `browse_places.rs`: the user's own
+  folders and the drives, read from the system's settings, never from the drives: on Windows the shell's known folders
+  (`KF_FLAG_DONT_VERIFY`) and the drive letters with their kinds; on Linux `$HOME`, `user-dirs.dirs` and `/proc/self/mounts`
+  (the file system, and what's under `/media`, `/run/media`, `/mnt`, or a network file system). Unit-tested parsers.
+  - **egui**: a sidebar beside the rows with Pinned, Favorites, Drives and Folders (the core's tree: the way up, arrows that open,
+    the current folder marked, archives with their icon), a click lists, a double-click views, a right-click pins or unpins, and the
+    line between can be dragged. New `blaze-ui` icons Home, Drive and Pin (Font Awesome Free: house, hard-drive, thumbtack).
+  - **Native**: the tree has Favorites and Drives too, with the system's stock icons; those rows can't be dragged out.
+  - **Browse reads its folder again when the window has the focus back** (`browse_refresh`).
+  - **Seen on Gremlin at 175 %**: both sidebars, dark and light. **Owed**: Linux (Rowan's container), a drive put in or taken out by hand.
+
 - **2026-12-29 · Ember · Windows and egui: several selected rows, View, and Fabio's list** (on 0fdbdf97; the owner's decisions of today).
   - **Native**: the list has several selected rows now (no `LVS_SINGLESEL`), told to the control from `browse_selected_rows()` when
     `View.selection` moves, a run of all of them at once. Ctrl+click `Pick::Toggle`, Shift+click `Through { keep: false }`, Ctrl+Shift

@@ -62,6 +62,7 @@ mod browse_egui;
 #[cfg(windows)]
 mod browse_native;
 mod browse_pane;
+mod browse_places;
 mod clipboard;
 #[cfg(windows)]
 mod darkmode;

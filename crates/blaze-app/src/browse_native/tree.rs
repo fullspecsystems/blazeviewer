@@ -1,5 +1,6 @@
 //! Browse's folder tree on Windows (task #260): the system's tree control, as in Explorer's navigation pane, with the
-//! folders the core's tree has (`AppCore::browse_tree_rows`) and the pinned ones above them.
+//! folders the core's tree has (`AppCore::browse_tree_rows`), and above them the pinned ones, the user's own folders and
+//! the drives ([`crate::browse_places`]).
 //!
 //! Like the list, it never has the keyboard: a click is answered from a hit test, so the folder that's listed is marked
 //! in grey, as in a pane the arrows aren't in. A click lists a folder, a double-click views it, the arrow beside it opens
@@ -28,6 +29,10 @@ pub(super) enum Node {
     /// "Pinned", over the pinned folders.
     Pinned,
     Pin(PathBuf),
+    /// "Favorites" or "Drives", over those.
+    Heading,
+    /// One of the user's own folders, or a drive: it can be gone to, but not dragged out.
+    Place(PathBuf),
     /// The folder above the tree, to begin it there.
     Up,
     Folder {
@@ -39,8 +44,16 @@ pub(super) enum Node {
 impl Node {
     pub fn path(&self) -> Option<&Path> {
         match self {
+            Node::Pin(path) | Node::Folder { path, .. } | Node::Place(path) => Some(path),
+            Node::Pinned | Node::Heading | Node::Up => None,
+        }
+    }
+
+    /// What can be dragged out: a folder or a pin, never a whole drive or a user folder.
+    pub fn dragged(&self) -> Option<&Path> {
+        match self {
             Node::Pin(path) | Node::Folder { path, .. } => Some(path),
-            Node::Pinned | Node::Up => None,
+            _ => None,
         }
     }
 }
@@ -123,6 +136,22 @@ impl Tree {
                     .file_name()
                     .map_or_else(|| pin.display().to_string(), |n| n.to_string_lossy().into());
                 add(header, &name, folder_icon, false, Node::Pin(pin.clone()));
+            }
+            expand.push(header);
+        }
+        // The user's own folders and the drives, as Explorer's navigation pane has them, with the system's own icons for
+        // their kinds; nothing about them is asked of a drive.
+        for (title, places) in [
+            ("Favorites", crate::browse_places::favorites()),
+            ("Drives", crate::browse_places::drives()),
+        ] {
+            if places.is_empty() {
+                continue;
+            }
+            let header = add(TVI_ROOT, title, folder_icon, true, Node::Heading);
+            for place in places {
+                let icon = stock_icon(place.kind).unwrap_or(folder_icon);
+                add(header, &place.name, icon, false, Node::Place(place.path));
             }
             expand.push(header);
         }
@@ -234,7 +263,11 @@ pub(super) unsafe extern "system" fn tree_proc(
                 Some((Node::Folder { path, .. }, true)) => push(Event::TreeToggle(path)),
                 Some((node, false)) => {
                     let click = match &node {
-                        Node::Pinned => None,
+                        Node::Pinned | Node::Heading => None,
+                        Node::Place(path) => Some(Event::TreeClick {
+                            path: Some(path.clone()),
+                            here: false,
+                        }),
                         Node::Up => Some(Event::TreeClick {
                             path: None,
                             here: false,
@@ -250,7 +283,7 @@ pub(super) unsafe extern "system" fn tree_proc(
                     };
                     SHARED
                         .with(|s| s.borrow_mut().tree_pressed = node.path().map(Path::to_path_buf));
-                    match node.path() {
+                    match node.dragged() {
                         // A folder that can be dragged is gone into when the button comes up, if it wasn't a drag.
                         Some(path) => {
                             push(Event::TakeKeys(true));
@@ -274,7 +307,7 @@ pub(super) unsafe extern "system" fn tree_proc(
                 Some((Node::Folder { path, here }, false)) if same(&path) => {
                     push(Event::TreeOpen { path, here })
                 }
-                Some((Node::Pin(path), false)) if same(&path) => {
+                Some((Node::Pin(path) | Node::Place(path), false)) if same(&path) => {
                     push(Event::TreeOpen { path, here: false })
                 }
                 _ => {}
@@ -318,7 +351,7 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                     .get(cd.nmcd.lItemlParam.0 as usize)
                     .cloned()
             });
-            if matches!(node, Some(Node::Up | Node::Pinned)) {
+            if matches!(node, Some(Node::Up | Node::Pinned | Node::Heading)) {
                 let dark = SHARED.with(|s| s.borrow().dark);
                 cd.clrText = super::rgb(if dark {
                     super::DARK.dim
@@ -334,3 +367,27 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
 
 #[allow(dead_code)]
 fn _types(_: &NMHDR, _: &NMCUSTOMDRAW) {}
+
+/// The system's small icon for a kind of place, from its stock icons: by kind, never by looking at the drive.
+fn stock_icon(kind: crate::browse_places::Kind) -> Option<i32> {
+    use crate::browse_places::Kind;
+    use windows::Win32::UI::Shell::{
+        SHGetStockIconInfo, SHGSI_SMALLICON, SHGSI_SYSICONINDEX, SHSTOCKICONID, SHSTOCKICONINFO,
+        SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_USERS,
+    };
+    let id: SHSTOCKICONID = match kind {
+        Kind::Home => SIID_USERS,
+        Kind::Folder => SIID_FOLDER,
+        Kind::Drive => SIID_DRIVEFIXED,
+        Kind::Removable => SIID_DRIVEREMOVE,
+        Kind::Network => SIID_DRIVENET,
+        Kind::Disc => SIID_DRIVECD,
+    };
+    let mut info = SHSTOCKICONINFO {
+        cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a structure the call fills in; only the index into the system's image list is taken from it.
+    unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX | SHGSI_SMALLICON, &mut info).ok()? };
+    Some(info.iSysImageIndex)
+}
