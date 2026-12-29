@@ -172,6 +172,9 @@ pub enum TextBody {
     NoPhoto,
     /// The OCR/QR scan is in flight (or about to start).
     Scanning,
+    /// Nothing has been read and nothing is reading: the tool came with a layout, and nobody has asked yet
+    /// (task #351). The line says how to begin.
+    Idle(String),
     /// Scan finished: QR payloads + recognized paragraphs (either may be empty).
     /// `ocr_error` carries the engine's failure line when recognition failed.
     Ready {
@@ -202,6 +205,7 @@ impl TextPanel {
         match &self.body {
             TextBody::NoPhoto => {}
             TextBody::Scanning => lines.push(("Reading text…".to_string(), false)),
+            TextBody::Idle(how) => lines.push((how.clone(), false)),
             TextBody::Ready {
                 qr,
                 paragraphs,

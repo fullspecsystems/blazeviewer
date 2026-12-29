@@ -47,6 +47,7 @@ impl ToolRows {
             InspectorSnapshot::Text(panel) => match &panel.body {
                 TextBody::NoPhoto => {}
                 TextBody::Scanning => rows.push(line(3, "Reading text…")),
+                TextBody::Idle(how) => rows.push(line(3, how)),
                 TextBody::Ready {
                     qr,
                     paragraphs,
@@ -513,6 +514,22 @@ mod tests {
         assert_eq!(chapters(&new)[1].1, "0:31");
         h.tool_go(DETAILS, chapters(&new)[1].0);
         assert_eq!(went_to(&mut h), [31]);
+    }
+
+    /// A Text tool that came with a layout has read nothing. Its row says how to begin, not "Reading text…"
+    /// (#351). Chosen, it reads.
+    #[test]
+    fn text_that_a_layout_brought_has_a_row_that_says_how_to_read_it() {
+        let (_dir, mut h) = showing(&["photo.jpg"]);
+        h.tools_present(1 << TEXT, 0);
+        h.tick();
+        assert!(h.tool_refresh(TEXT));
+        let how = [text(3, "Press T to read the text in this image.")];
+        assert_eq!(tool_rows(&h, TEXT), how);
+        h.tools_present(1 << TEXT, 1 << TEXT);
+        h.tick();
+        assert!(h.tool_refresh(TEXT));
+        assert_eq!(tool_rows(&h, TEXT), [text(3, "Reading text…")]);
     }
 
     /// A tool that leaves the screen keeps nothing, here or in the core, and Tab hides them all.

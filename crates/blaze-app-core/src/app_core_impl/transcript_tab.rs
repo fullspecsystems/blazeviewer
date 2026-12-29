@@ -41,6 +41,8 @@ pub struct Reading {
     own: Option<TrackText>,
     /// Up to where they've been read. `None`: all of them.
     own_until: Option<Duration>,
+    /// None of them has been read, nothing is reading them and nobody asked: the tool came with a layout.
+    own_waits: bool,
     /// When the page was last made, since they come in small bits.
     made: Option<Instant>,
 }
@@ -234,6 +236,7 @@ impl AppCore {
     }
 
     fn renew_transcript(&mut self) -> Option<Instant> {
+        self.reading.own_waits = false;
         if self.tool_wanted(Tool::Transcript) && !self.transcription.passing_by {
             // Without an engine, whether there's a tab at all depends on the film's subtitles.
             let film = self.displayed_item.filter(|&i| self.item_is_video(i));
@@ -328,6 +331,7 @@ impl AppCore {
         let page = (another && (all || !soon || self.reading.page.is_empty()))
             .then(|| Page::of_cues(cues, self.video_chapters()));
         let coming = own.is_some() || shared;
+        self.reading.own_waits = !asked && !all && !coming;
         self.reading.own = own;
         self.reading.own_until = (!all).then_some(until);
         if let Some(page) = page {
@@ -485,8 +489,38 @@ impl AppCore {
             return Some(models);
         }
         let panel = self.transcript_panel();
+        if self.transcript_waits_to_be_asked(&panel).is_some() {
+            return None; // nothing is on its way
+        }
         let length = panel.length.filter(|l| !l.is_zero())?;
         (!panel.all()).then(|| panel.done.as_secs_f64() / length.as_secs_f64())
+    }
+
+    /// What the line under the transcript says when the tool came with a layout, and nothing has been read or
+    /// heard and nothing is: how to begin (#351). It mustn't say "Listening…" where nothing listens. `None`
+    /// whenever somebody asked for the tool, so always in the one tab.
+    fn transcript_waits_to_be_asked(&self, panel: &TranscriptPanel) -> Option<String> {
+        let failed = matches!(panel.state, TranscriptState::Failed(_));
+        if failed || !self.tool_only_laid_out(Tool::Transcript) {
+            return None;
+        }
+        if panel.own {
+            return self.reading.own_waits.then(|| {
+                self.how_to_begin(
+                    Action::ShowTranscript,
+                    "read this video's subtitles.",
+                    "This video's subtitles haven't been read.",
+                )
+            });
+        }
+        let unheard = matches!(panel.state, TranscriptState::Listening) && panel.done.is_zero();
+        (unheard && !self.fetches_sound()).then(|| {
+            self.how_to_begin(
+                Action::ShowTranscript,
+                "make a transcript.",
+                "No transcript has been made.",
+            )
+        })
     }
 
     /// The line under the text: "46:20 of 1:17:52 transcribed".
@@ -494,6 +528,9 @@ impl AppCore {
         let panel = self.transcript_panel();
         if let (true, TranscriptState::Failed(why)) = (panel.own, &panel.state) {
             return why.clone();
+        }
+        if let Some(how) = self.transcript_waits_to_be_asked(&panel) {
+            return how;
         }
         if panel.own {
             return match (

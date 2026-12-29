@@ -10,7 +10,7 @@ use super::test_support::{test_core, text_result};
 use super::transcript_tab::tests::{film_folder, read, FILM, SAID};
 use super::transcription::tests::{playing, until, FakeHost};
 use super::*;
-use crate::panels::InspectorSnapshot;
+use crate::panels::{InspectorSnapshot, TextBody};
 use crate::tools::{Shown, Tool};
 use crate::transcription::fake::Behaviour;
 
@@ -336,6 +336,99 @@ fn a_layout_alone_reads_no_subtitles_off_the_film() {
     core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
     ticks(&mut core, 2);
     assert!(core.reads_own_subtitles() && !core.transcript_page().is_empty());
+}
+
+/// A tool that a layout brought has begun nothing. So it mustn't say that something is being read: it says
+/// how to begin. In the one tab that can't happen, since a tab is on screen because somebody chose it.
+#[test]
+fn text_that_a_layout_brought_says_how_to_read_it_and_not_that_its_being_read() {
+    let (_folder, _path, mut core) = a_photo_on_disk("Canon");
+    core.panels.inspector = None;
+    core.present_tools(&[(Tool::Text, Shown::ByLayout)]);
+    ticks(&mut core, 3);
+    assert!(core.text_scan.is_none() && core.recognized_text.is_empty());
+    let how = TextBody::Idle("Press T to read the text in this image.".into());
+    assert_eq!(core.text_panel().body, how);
+    let shown = |core: &AppCore| match core.tool_shown(Tool::Text) {
+        Some(InspectorSnapshot::Text(panel)) => panel.body.clone(),
+        other => panic!("the tool shows {other:?}"),
+    };
+    assert_eq!(shown(&core), how, "and that's what the shell was given");
+    // A read that's going on all the same is said: Copy Text began one.
+    let (_coming, rx) = std::sync::mpsc::channel();
+    core.text_scan = Some(crate::image_text::TextScan {
+        gen: core.text_gen,
+        item: 0,
+        frame: Default::default(),
+        copy_when_done: true,
+        rx,
+    });
+    assert_eq!(core.text_panel().body, TextBody::Scanning);
+    core.text_scan = None;
+    // Without a key for it, it still doesn't say that it's reading.
+    core.keymap.clear_slot(Action::ShowImageText, 0);
+    assert!(core.shortcut_for(Action::ShowImageText).is_empty());
+    let unread = TextBody::Idle("The text in this image hasn't been read.".into());
+    assert_eq!(core.text_panel().body, unread);
+    ticks(&mut core, 1);
+    assert_eq!(shown(&core), unread, "the shell has the new line");
+    // Somebody chooses the tool: now it's read, and the shell hears of it.
+    let _ = told(&mut core);
+    core.present_tools(&[(Tool::Text, Shown::ByCommand)]);
+    ticks(&mut core, 1);
+    assert!(core.text_scan.is_some() || core.recognized_text.contains_key(&0));
+    assert!(!matches!(shown(&core), TextBody::Idle(_)));
+    assert!(told(&mut core));
+}
+
+/// The same for a film's own subtitles: nobody reads them for a layout alone, so the line under the transcript
+/// doesn't say they're being read.
+#[test]
+fn subtitles_that_nobody_asked_for_arent_said_to_be_read() {
+    let files: &[(&str, &[u8])] = &[("f.mp4", FILM), ("f.en.srt", SAID)];
+    let (mut core, _host) = film_folder("tools-layout-says", false, files);
+    core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
+    read(&mut core, |c| c.transcript_open());
+    ticks(&mut core, 3);
+    assert!(!core.reads_own_subtitles());
+    let how = "Press W to read this video's subtitles.";
+    assert_eq!(core.transcript_status(), how);
+    // Somebody asks, and they're read. Then they stay, however the tool is on screen.
+    core.present_tools(&[(Tool::Transcript, Shown::ByCommand)]);
+    ticks(&mut core, 1);
+    assert_ne!(core.transcript_status(), how);
+    read(&mut core, |c| {
+        c.transcript_status() == "From the video's subtitles"
+    });
+    core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
+    ticks(&mut core, 2);
+    assert_eq!(core.transcript_status(), "From the video's subtitles");
+}
+
+/// And for a recording that would have to be heard: for a layout alone nothing listens, so it doesn't say
+/// "Listening…".
+#[test]
+fn a_recording_that_nobody_asked_to_hear_isnt_said_to_be_listened_to() {
+    let host = FakeHost::new(Behaviour::Answers);
+    let (mut core, _on, _) = playing(&host, 12.0);
+    core.native_inspector = true;
+    core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
+    ticks(&mut core, 3);
+    assert_eq!(host.sounds_held(), 0);
+    let how = "Press W to make a transcript.";
+    assert_eq!(core.transcript_status(), how);
+    assert_eq!(core.transcript_progress(), None, "and no bar for it");
+    // Somebody asks: now it listens, and says so until there are words.
+    core.present_tools(&[(Tool::Transcript, Shown::ByCommand)]);
+    ticks(&mut core, 1);
+    assert_eq!(core.transcript_status(), "Listening…");
+    let heard = |c: &AppCore| c.current_transcript().is_some_and(|t| t.version() > 0);
+    assert!(until(&mut core, heard));
+    // What's been heard is said as it is, also when the tool is only laid out again.
+    core.present_tools(&[(Tool::Transcript, Shown::ByLayout)]);
+    ticks(&mut core, 2);
+    assert_ne!(core.transcript_status(), how);
+    assert_ne!(core.transcript_status(), "Listening…");
 }
 
 /// The shell says what's on screen, and the core still knows a few things better.

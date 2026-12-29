@@ -4441,6 +4441,9 @@ fn text_body(
         TextBody::Scanning => {
             ui.label(RichText::new("Reading text…").color(panel_secondary(p)));
         }
+        TextBody::Idle(how) => {
+            ui.label(RichText::new(how).color(panel_secondary(p)));
+        }
         TextBody::Ready {
             qr,
             paragraphs,

@@ -140,6 +140,30 @@ impl AppCore {
         }
     }
 
+    /// Whether a tool is on screen only because a layout put it there, by the shell's word. Such a tool has
+    /// begun nothing, so it may not say that it's at work. Never so in the one tab: that's on screen because
+    /// somebody chose it.
+    pub(super) fn tool_only_laid_out(&self, tool: Tool) -> bool {
+        self.tools.presented_as(tool) == Some(Shown::ByLayout)
+    }
+
+    /// What such a tool says instead: how to begin, with the key that does it ("Press T to read the text in
+    /// this image."), or `otherwise` when the command has no key.
+    pub(super) fn how_to_begin(&self, action: Action, what: &str, otherwise: &str) -> String {
+        let key = self.shortcut_for(action);
+        match key.is_empty() {
+            true => otherwise.into(),
+            false => format!("Press {key} to {what}"),
+        }
+    }
+
+    /// Whether the Text tool has nothing of this picture, and nothing is reading it: the tool came with a
+    /// layout, and no read is going on that something else began (Copy Text).
+    pub(super) fn text_waits_to_be_asked(&self, item: usize) -> bool {
+        let reading = self.text_scan.as_ref().is_some_and(|s| s.item == item);
+        self.tool_only_laid_out(Tool::Text) && !reading
+    }
+
     /// What a tool's content is made from, as one number, where that can be said without making it. Text and
     /// Describe can, for a plain picture: their content is what's in a cache, or that somebody is at work.
     /// Anything else there is to say (a PDF's page, a file that failed, a download, a model on its way) is
@@ -150,10 +174,14 @@ impl AppCore {
         let no_picture = || self.current_nothing_to_show() || self.song_card().is_some();
         match tool {
             Tool::Text => {
+                // One that waits to be asked says which key reads it, and that's no version of the text.
+                let waits = self.tool_only_laid_out(Tool::Text)
+                    && !self.recognized_text.contains_key(&item);
                 let odd = no_picture()
                     || self.failure_presented()
                     || self.file_not_here(item)
-                    || self.pdf_text.key.is_some();
+                    || self.pdf_text.key.is_some()
+                    || waits;
                 (!odd).then(|| self.recognized_text.version())
             }
             Tool::Describe => {

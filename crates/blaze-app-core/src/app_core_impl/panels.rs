@@ -440,6 +440,12 @@ impl AppCore {
                     paragraphs: Vec::new(),
                     ocr_error: Some(self.no_text_yet().into()),
                 },
+                // A tool that a layout brought reads nothing, so it doesn't say that it does (#351).
+                None if self.text_waits_to_be_asked(item) => TextBody::Idle(self.how_to_begin(
+                    Action::ShowImageText,
+                    "read the text in this image.",
+                    "The text in this image hasn't been read.",
+                )),
                 None => TextBody::Scanning,
             },
         };
