@@ -181,7 +181,9 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 ## Selecting several files, and the file commands (#361, #360): a proposal
 
 The owner, 2026-12-29: "currently we have no way to select multiple files like in actual finder", and file commands come before archives that open like
-folders. Nothing here is decided except where it says so.
+folders. **Decided on the same day** (through Giz): blue rows and checks are two things, commands and drags are about the
+blue rows only, Select Checked Files turns checks into blue rows, Return stays Open, and Command-Return is View while Browse has the keys. Rename gets a
+key of its own, not chosen yet. The rest is a proposal.
 
 **Two things that look alike.** Finder's selection is for the moment: a click somewhere else ends it. Blaze's checkmarks (V, the Thumbnails panel) stay,
 over many folders, until somebody takes them away. If one were made of the other, either a plain click in Browse would throw away checks from an hour's
@@ -191,9 +193,12 @@ work, or Command-Delete would be about files that aren't the blue ones.
    takes all that's listed, a box can be drawn in the grid and from an empty place in the list. A plain click selects one file and shows it. The others
    change nothing in the viewer. Another folder, a filter or an order starts anew, except that what's still listed stays selected.
 2. **Every command in Browse is about the blue rows**, one or many: Command-Delete, Rename, Move, Copy, dragging out, View. The menu says how many.
+   Never about checked files that aren't blue: some can be in other folders, where nobody sees them.
 3. **Checkmarks stay what they are**, and are shown in Browse. V puts one on all blue rows, or takes them away. "Select Checked Files" makes them blue.
 4. **Decided**: Command-Delete with more than one file asks first and says how many. (Said about checked files, before there were blue rows.)
-5. **A collection**: with several rows selected, View Folder is "View 12 Files", and dragging them onto the photo does the same. The viewer has a deck of
+5. **A collection**: the button says what it opens: the selected folder, "View 12 Files", or the listed folder when nothing is selected. (The owner had
+   clicked a folder and expected View Folder to open that one.) Command-Return does the same while Browse has the keys (Ctrl elsewhere). With the
+   photo active it's Export's, as before. The Export menu item has it, too, and mustn't catch it first, and the filter field needs an answer to it. Return stays Open, and Rename gets a menu item and a key of its own. Dragging the rows onto the photo does the same as the button. The viewer has a deck of
    picked files already (`Source::Explicit`). New: a name for it ("12 Selected Files") and the way back to the folder. Blaze Search can hand over its
    results in the same way, with a name of its own.
 6. **Folders among the selected**: for View, what's in them comes along if "Open new folders recursively" is on. Commands for files leave them out at

@@ -37,13 +37,16 @@ impl AppCore {
             return;
         };
         if let UndoAction::Again(action) = action {
-            let (photos, entries) = match *action {
+            let (photos, checked, entries) = match *action {
                 UndoAction::Batch {
-                    photos, entries, ..
-                } => (photos, entries),
-                one => (false, vec![one]),
+                    photos,
+                    checked,
+                    entries,
+                    ..
+                } => (photos, checked, entries),
+                one => (false, Default::default(), vec![one]),
             };
-            return self.undo_batch(photos, entries, true);
+            return self.undo_batch(photos, checked, entries, true);
         }
         match action {
             UndoAction::SaveRotation {
@@ -129,7 +132,7 @@ impl AppCore {
             }
             // Another folder is open. This one's drive may be asleep or gone by now, so it's asked on the worker.
             elsewhere @ UndoAction::Deletion { index: None, .. } => {
-                self.undo_batch(false, vec![elsewhere], false);
+                self.undo_batch(false, Default::default(), vec![elsewhere], false);
             }
             // Undo a delete: restore the file from the Recycle Bin and re-insert it into the
             // playlist at its old position, navigating to it so the "Restored …" toast lands on
@@ -195,8 +198,11 @@ impl AppCore {
                 }
             }
             UndoAction::Batch {
-                photos, entries, ..
-            } => self.undo_batch(photos, entries, false),
+                photos,
+                checked,
+                entries,
+                ..
+            } => self.undo_batch(photos, checked, entries, false),
             UndoAction::Again(_) => unreachable!("it's been taken out"),
             UndoAction::Deselected { place, ids, words } => self.select_again(place, ids, &words),
             UndoAction::LibraryDelete(photos) => {

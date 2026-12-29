@@ -1068,8 +1068,7 @@ impl AppCore {
         }
         let view = self.browse_view();
         if view.focus.is_none() && view.rows > 0 {
-            let version = view.version;
-            self.browse_focus(At { version, row: 0 });
+            self.browse_focus_first(view.version);
         }
         self.browse_open_focus();
     }
@@ -1083,14 +1082,18 @@ impl AppCore {
         }
     }
 
+    fn browse_focus_first(&mut self, version: u64) {
+        let row = self.browse_rows().map_or(0, Rows::first);
+        self.browse_focus(At { version, row });
+    }
+
     /// Select the first row if none is, and show it. One that's selected already is only shown if somebody has gone there.
     fn browse_begin_at_a_row(&mut self) {
         let asked = std::mem::take(&mut self.browse.looks_soon);
         let view = self.browse_view();
         let new = view.focus.is_none() && view.rows > 0;
         if new {
-            let version = view.version;
-            self.browse_focus(At { version, row: 0 });
+            self.browse_focus_first(view.version);
         }
         if new || asked {
             self.browse_look();

@@ -389,6 +389,7 @@ fn it_says_when_a_companion_stays() {
     let what = What::File {
         to: "keepers".into(),
         mode: SortMode::Move,
+        shown: false,
     };
     r.core.open_batch(99, what, 2, true);
     let mut b = r.core.selection.batches.pop().unwrap();
@@ -909,7 +910,7 @@ fn what_took_a_files_place_stays() {
     let run = |permanent, seen| {
         let mut queue = crate::quick_sort::SortQueue::new();
         assert!(queue.submit(SortWork::Trash(TrashJob {
-            index: 0,
+            index: Some(0),
             path: path.clone(),
             permanent,
             held: false,
@@ -1029,6 +1030,236 @@ fn a_deleted_photo_is_selected_again_only_by_undo() {
     assert_eq!(r.selected(), ["c.jpg"]);
 }
 
+/// A folder that Browse lists, and the viewer doesn't have.
+fn beside(r: &Rig, folder: &str, names: &[&str]) -> Vec<PathBuf> {
+    let root = r.dir.0.join(folder);
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = names.iter().map(|n| root.join(n));
+    paths
+        .inspect(|p| std::fs::write(p, p.file_name().unwrap().as_encoded_bytes()).unwrap())
+        .collect()
+}
+
+/// Browse is in another folder than the viewer. A command there has nothing to do with what's on screen.
+#[test]
+fn files_beside_the_viewer_go_and_come_back() {
+    let mut r = rig("beside", &ABCDE);
+    r.core.playlist.jump_to(2);
+    r.shown();
+    r.select(&["b.jpg"]);
+    let files = beside(&r, "album", &["x.jpg", "y.jpg", "z.jpg"]);
+    let deck = r.core.content_gen;
+    r.core.trash_files(files[..2].to_vec());
+    r.settle();
+    assert_eq!(
+        r.said(),
+        format!("2 photos moved to the {}", crate::batch::TRASH)
+    );
+    assert_eq!(r.files("album"), ["z.jpg"]);
+    assert_eq!(
+        (r.deck(), r.here().unwrap()),
+        (ABCDE.map(String::from).to_vec(), "c.jpg".into())
+    );
+    assert_eq!(r.core.content_gen, deck, "nothing on screen starts over");
+    assert_eq!(r.selected(), ["b.jpg"], "another folder's check stays");
+    if cfg!(target_os = "macos") {
+        assert_eq!(r.undo_title().unwrap(), "Undo Delete 2 Photos");
+        r.core.undo();
+        r.settle();
+        assert_eq!(r.said(), "2 photos back where they were");
+        assert_eq!(r.files("album"), ["x.jpg", "y.jpg", "z.jpg"]);
+    }
+    assert_eq!((r.deck().len(), r.core.content_gen), (5, deck));
+    // Moved and copied, by the same rules.
+    let to = r.dir.0.join("chosen");
+    r.core
+        .sort_files(files[1..].to_vec(), to.clone(), SortMode::Move);
+    r.settle();
+    assert_eq!(r.said(), "2 photos moved to chosen");
+    assert_eq!((r.files("album").len(), r.files("chosen").len()), (1, 2));
+    r.core.undo();
+    r.settle();
+    assert_eq!((r.files("album").len(), r.files("chosen").len()), (3, 0));
+    r.core
+        .sort_files(vec![files[0].clone(), files[0].clone()], to, SortMode::Copy);
+    r.settle();
+    assert_eq!(
+        r.said(),
+        "1 photo copied to chosen",
+        "named twice, it goes once"
+    );
+    assert_eq!((r.files("album").len(), r.files("chosen").len()), (3, 1));
+    r.core.undo();
+    r.settle();
+    assert_eq!((r.files("album").len(), r.files("chosen").len()), (3, 0));
+    assert_eq!(
+        (r.deck().len(), r.core.content_gen, r.selected()),
+        (5, deck, vec!["b.jpg".into()])
+    );
+}
+
+/// Some of them are in the viewer, and others aren't.
+#[test]
+#[cfg(target_os = "macos")]
+fn files_here_and_beside_go_with_one_command() {
+    let mut r = rig("mixed", &ABCDE);
+    let mut files = beside(&r, "album", &["x.jpg", "y.jpg"]);
+    files.insert(1, r.dir.0.join("photos/d.jpg"));
+    files.push(r.dir.0.join("photos/b.jpg"));
+    r.core.trash_files(files);
+    assert_eq!(r.deck(), ["a.jpg", "c.jpg", "e.jpg"], "they leave at once");
+    r.settle();
+    assert_eq!(r.deck(), ["a.jpg", "c.jpg", "e.jpg"]);
+    assert!(r.files("album").is_empty());
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.said(), "4 photos back where they were");
+    assert_eq!(r.deck(), ABCDE, "each in its old place");
+    assert_eq!(r.files("album"), ["x.jpg", "y.jpg"]);
+    assert!(r.selected().is_empty(), "none of them was checked");
+}
+
+/// A check goes with its file, and is there again with it. Files that had none don't get one.
+#[test]
+#[cfg(target_os = "macos")]
+fn only_checked_files_come_back_checked() {
+    let mut r = rig("checks", &ABCDE);
+    let mut files = beside(&r, "album", &["x.jpg", "y.jpg", "z-stuck.jpg"]);
+    r.select(&["b.jpg"]);
+    for file in [&files[0], &files[2]] {
+        r.core.check_file(file, true);
+    }
+    files.push(r.dir.0.join("photos/b.jpg"));
+    files.push(r.dir.0.join("photos/c.jpg"));
+    let checked = |r: &Rig| -> Vec<bool> { files.iter().map(|f| r.core.is_checked(f)).collect() };
+    assert_eq!(checked(&r), [true, false, true, true, false]);
+    r.core.dialog_open = true; // so that it only says what stayed
+    r.core.trash_files(files.clone());
+    assert_eq!(checked(&r), [false; 5]);
+    r.settle();
+    assert_eq!(
+        checked(&r),
+        [false, false, true, false, false],
+        "the one that stayed"
+    );
+    r.core.undo();
+    r.settle();
+    assert_eq!(checked(&r), [true, false, true, true, false]);
+    assert_eq!(r.selected(), ["b.jpg"]);
+    // The viewer goes there, and finds them.
+    r.open("album", &[]);
+    assert_eq!(r.selected(), ["x.jpg", "z-stuck.jpg"]);
+}
+
+/// The viewer comes to the folder while its files are still on their way out. They were there when it read it.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_viewer_comes_to_the_folder_in_the_meantime() {
+    let mut r = rig("meantime", &ABCDE);
+    let files = beside(&r, "album", &["x.jpg", "y.jpg", "z.jpg"]);
+    r.core.trash_files(files[..2].to_vec());
+    // Read while they were all there.
+    let deck = Arc::new(FsSource::new(files.clone()));
+    let root = r.dir.0.join("album");
+    (r.core).rebuild_playlist(deck, root.clone(), Some(root), false, 0);
+    r.shown();
+    r.core.effects.clear();
+    r.settle();
+    assert_eq!(
+        (r.deck(), r.files("album")),
+        (vec!["z.jpg".into()], vec!["z.jpg".into()])
+    );
+    r.core.undo();
+    r.settle();
+    r.rescan();
+    assert_eq!(r.deck(), ["x.jpg", "y.jpg", "z.jpg"]);
+}
+
+/// What's moved into the folder that the viewer shows turns up there, and an undo takes it out again.
+#[test]
+fn a_file_moved_into_the_open_folder_is_shown() {
+    let mut r = rig("into", &ABCDE);
+    r.open("photos", &[]);
+    r.core.effects.clear();
+    let files = beside(&r, "album", &["x.jpg"]);
+    let photos = r.dir.0.join("photos");
+    r.core.sort_files(files, photos, SortMode::Move);
+    r.settle();
+    r.rescan();
+    assert_eq!(r.deck().len(), 6);
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.said(), "Restored x.jpg to “album”");
+    assert_eq!((r.deck().len(), r.files("album").len()), (5, 1));
+}
+
+/// A Quick Sort is for being done with a photo. If the viewer shows the folders below its own, too, it doesn't come up again.
+#[test]
+fn a_sorted_photo_doesnt_turn_up_again() {
+    let mut r = rig("done_with", &ABCDE);
+    let root = r.dir.0.clone();
+    let photos = (0..5).map(|i| r.core.source.path(i).unwrap().to_path_buf());
+    let deck = Arc::new(FsSource::new(photos.collect()));
+    (r.core).rebuild_playlist(deck, root.clone(), Some(root), true, 0);
+    r.shown();
+    r.core.effects.clear();
+    r.select(&["b.jpg", "c.jpg"]);
+    r.core.sort_selected(0);
+    r.settle();
+    assert!(!rescans(&mut r.core));
+    // From Browse it's only in another place now.
+    let (from, to) = (r.dir.0.join("photos/d.jpg"), r.dir.0.join("keepers"));
+    r.core.sort_files(vec![from], to, SortMode::Move);
+    r.settle();
+    assert!(rescans(&mut r.core));
+}
+
+/// The files in a photo library are its own.
+#[test]
+fn files_in_a_photo_library_stay_there() {
+    let mut r = rig("library_kept", &ABCDE);
+    let files = beside(&r, "Old.photoslibrary/originals", &["x.jpg"]);
+    r.core.trash_files(files.clone());
+    r.core
+        .sort_files(files.clone(), r.dir.0.join("keepers"), SortMode::Copy);
+    assert!(!r.core.batch_running());
+    assert!(files[0].is_file() && r.files("keepers").is_empty());
+}
+
+/// The question about files that can't go to the Trash is about those beside the viewer, too.
+#[test]
+fn files_beside_the_viewer_are_asked_about() {
+    let mut r = rig("beside_asked", &ABCDE);
+    let names = ["w-nobin.jpg", "x-nobin.jpg", "y-stuck.jpg", "z.jpg"];
+    let files = beside(&r, "album", &names);
+    r.core.trash_files(files.clone());
+    assert_eq!(r.asked().as_deref(), Some("2 photos"));
+    assert_eq!(r.files("album"), names, "nothing leaves before the answer");
+    r.answer(false);
+    r.settle();
+    assert_eq!(r.files("album"), names);
+    r.core.trash_files(files[..2].to_vec());
+    std::fs::write(&files[0], "edited since").unwrap();
+    r.answer(true);
+    r.settle();
+    assert_eq!(r.files("album"), [names[0], names[2], names[3]]);
+    assert_eq!(r.deck(), ABCDE);
+}
+
+/// While the viewer is still finding what's in its folder, it may come upon one that's on its way out.
+#[test]
+fn a_folder_still_being_read_doesnt_bring_them_in() {
+    let mut r = rig("reading", &ABCDE);
+    let files = beside(&r, "album", &["x.jpg", "y-stuck.jpg"]);
+    r.core.scanning = true;
+    r.core.dialog_open = true;
+    r.core.trash_files(files.clone());
+    assert!(files.iter().all(|f| r.core.deleted.contains(f)));
+    r.settle();
+    let left: Vec<_> = r.core.deleted.iter().collect();
+    assert_eq!(left, [&files[0]], "the one that stayed may be found");
+}
+
 /// Random commands on real files. Whatever happens, no file is ever lost or changed, the deck is
 /// what's in the folder, and undoing everything brings it all back.
 #[test]
@@ -1058,7 +1289,7 @@ fn random_day(seed: u64) {
     r.core.effects.clear();
     let mut others = 0;
     for _ in 0..60 {
-        let what = roll(12);
+        let what = roll(15);
         log.push(what);
         match what {
             0..=3 if !r.core.source.is_empty() => {
@@ -1076,6 +1307,24 @@ fn random_day(seed: u64) {
             }
             // To the other folder or back, maybe while files are still on their way. A scan leaves those out, so
             // here it waits for them.
+            // As from Browse: files of any folder, checked or not, in the viewer or beside it.
+            12..=14 => {
+                let from = ["photos", "other", "keepers"][roll(3)];
+                let root = r.dir.0.join(from);
+                let some = r.files(from).into_iter().filter(|_| roll(3) == 0);
+                let some: Vec<PathBuf> = some.map(|n| root.join(n)).collect();
+                match what {
+                    12 if trash => r.core.trash_files(some),
+                    13 => {
+                        let to = ["photos", "other", "keepers"][roll(3)];
+                        let there = r.dir.0.join(to).is_dir() || to == "keepers";
+                        if there {
+                            r.core.sort_files(some, r.dir.0.join(to), SortMode::Move);
+                        }
+                    }
+                    _ => some.iter().for_each(|p| r.core.check_file(p, roll(2) == 0)),
+                }
+            }
             10 if r.core.root.ends_with("photos") => {
                 others = 2;
                 r.open("other", &["x.jpg", "y.jpg"]);
@@ -1130,6 +1379,7 @@ fn check(r: &Rig, count: usize, about: &str) {
         "keepers",
         "photos/.test-trash",
         "other/.test-trash",
+        "keepers/.test-trash",
     ] {
         for name in r.files(folder) {
             let held = std::fs::read(r.dir.0.join(folder).join(&name)).unwrap();

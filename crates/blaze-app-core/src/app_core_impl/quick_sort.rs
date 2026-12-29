@@ -80,7 +80,7 @@ impl AppCore {
         let job = SortJob {
             batch: None,
             undo_place: self.undo_stack.reserve(),
-            index: item,
+            index: Some(item),
             src,
             dest_dir,
             mode: slot.mode,
@@ -210,11 +210,10 @@ impl AppCore {
     }
 
     /// It couldn't leave its folder. The deck had let go of it, or there's another one by now.
-    fn sorted_photo_stays(&mut self, current: bool, index: usize, path: &Path) {
-        if current {
-            self.restore_sorted_photo(index, path);
-        } else {
-            self.files_came_back(&[path.to_path_buf()]);
+    fn sorted_photo_stays(&mut self, current: bool, index: Option<usize>, path: &Path) {
+        match index.filter(|_| current) {
+            Some(index) => self.restore_sorted_photo(index, path),
+            None => self.files_came_back(&[path.to_path_buf()]),
         }
     }
 
@@ -254,7 +253,7 @@ impl AppCore {
                     self.sorted_photo_stays(current, job.index, &job.src);
                 }
                 let undo = UndoAction::Sorted {
-                    index: current.then_some(job.index),
+                    index: job.index.filter(|_| current),
                     from: job.src,
                     to: outcome.dest,
                     sidecars: outcome.sidecars,
@@ -433,7 +432,7 @@ mod tests {
             let job = SortJob {
                 batch: None,
                 undo_place: 0,
-                index: 0,
+                index: Some(0),
                 src: a.clone(),
                 dest_dir: t.path("out"),
                 mode,
@@ -478,7 +477,7 @@ mod tests {
         let job = SortJob {
             batch: None,
             undo_place: 0,
-            index: 0,
+            index: Some(0),
             src: a.clone(),
             dest_dir: t.path("out"),
             mode: SortMode::Move,

@@ -786,3 +786,72 @@ fn the_checks_have_a_number() {
     seen.push(core.browse_view().checks);
     assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
 }
+
+/// Somebody types and presses Return (Ember, 2026-12-29): the first file that was found is opened, and not the one that has come
+/// to the place of what was selected.
+#[test]
+fn return_in_the_filter_opens_the_first_find() {
+    let names = [
+        "a.jpg",
+        "bridge 1.jpg",
+        "bridge 2.jpg",
+        "garden.jpg",
+        "lake.jpg",
+    ];
+    let files: Vec<String> = names.iter().map(|n| format!("trip/{n}")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 4);
+    core.browse_focus(row_of(&core, "garden.jpg"));
+    core.browse.top = core.browse.focus.clone(); // scrolled down to it
+    core.browse_set_filter("bri");
+    core.browse_open_found();
+    settle(&mut core);
+    assert_eq!(core.browse_view().top.unwrap_or(0), 0, "from the top");
+    assert_eq!(focused(&core).as_deref(), Some("bridge 1.jpg"));
+    assert_eq!(wanted(&core), "bridge 1.jpg");
+    // One that's among them stays selected, also with more letters, and when the filter goes.
+    core.browse_focus(row_of(&core, "bridge 2.jpg"));
+    for text in ["bridg", "bridge 2", "bridge", ""] {
+        core.browse_set_filter(text);
+        settle(&mut core);
+        assert_eq!(focused(&core).as_deref(), Some("bridge 2.jpg"), "{text}");
+    }
+    // Nothing is found, and the selection is there again without the filter.
+    core.browse_set_filter("nothing like that");
+    settle(&mut core);
+    core.browse_set_filter("");
+    settle(&mut core);
+    assert_eq!(focused(&core).as_deref(), Some("bridge 2.jpg"));
+    // The same for a type: none of the photos is a video.
+    let photos = crate::media::Types::default();
+    core.browse_set_types(photos);
+    settle(&mut core);
+    assert_eq!(focused(&core).as_deref(), Some("bridge 2.jpg"));
+}
+
+/// A folder that's open in the list stays above what's found in it. It isn't what somebody has typed.
+#[test]
+fn a_folder_that_is_only_there_for_a_find_isnt_it() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    assert!(core.browse_set_open(row_of(&core, "in"), true));
+    settle(&mut core);
+    for from in ["in", "b.jpg"] {
+        core.browse_set_filter("");
+        settle(&mut core);
+        core.browse_focus(row_of(&core, from));
+        core.browse_set_filter("y");
+        settle(&mut core);
+        assert_eq!(rows(&core), ["in", "y.jpg"]);
+        assert_eq!(focused(&core).as_deref(), Some("y.jpg"), "from {from}");
+    }
+    // Nor with nothing selected.
+    core.browse_set_filter("");
+    settle(&mut core);
+    core.browse.focus = None;
+    core.browse_set_filter("y");
+    core.browse_enter_rows();
+    settle(&mut core);
+    assert_eq!(focused(&core).as_deref(), Some("y.jpg"));
+}

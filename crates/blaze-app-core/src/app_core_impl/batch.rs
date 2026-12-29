@@ -22,7 +22,7 @@ impl AppCore {
         let files = self.selection.items();
         let files = files.iter().filter_map(|&i| {
             let path = self.source.path(i)?;
-            (blaze_source::photo_library_of(path).is_none()).then(|| (i, path.to_path_buf()))
+            (blaze_source::photo_library_of(path).is_none()).then(|| (Some(i), path.to_path_buf()))
         });
         files.collect()
     }
@@ -37,7 +37,48 @@ impl AppCore {
     /// Everything that's selected goes to the Trash.
     pub fn trash_selected(&mut self) {
         self.flush_pending_delete();
-        let files = self.selected_files();
+        self.trash_these(self.selected_files());
+    }
+
+    /// These files go to the Trash (task #360): the ones somebody has picked in Browse, whether the viewer has them or not.
+    /// Whoever calls this has asked, if there was anything to ask.
+    pub fn trash_files(&mut self, files: Vec<PathBuf>) {
+        self.flush_pending_delete();
+        self.trash_these(self.placed(files));
+    }
+
+    /// These files are moved or copied to a folder.
+    pub fn sort_files(&mut self, files: Vec<PathBuf>, folder: PathBuf, mode: SortMode) {
+        self.flush_pending_delete();
+        let to = crate::fs_tree::display_name(&folder);
+        let files = self.placed(files);
+        let shown = true;
+        self.start_batch(
+            What::File { to, mode, shown },
+            Some(folder),
+            files,
+            HashMap::new(),
+        );
+    }
+
+    /// Files with their places in the deck, those first. Each once, and none from inside a photo library.
+    fn placed(&self, files: Vec<PathBuf>) -> Vec<Placed> {
+        let mut wanted: HashSet<PathBuf> = HashSet::with_capacity(files.len());
+        let mut order = files;
+        order.retain(|p| {
+            blaze_source::photo_library_of(p).is_none() && wanted.insert(p.to_path_buf())
+        });
+        let here = (0..self.source.len()).filter_map(|i| {
+            let path = wanted.take(self.source.path(i)?)?;
+            Some((Some(i), path))
+        });
+        let mut placed: Vec<Placed> = here.collect();
+        order.retain(|p| wanted.contains(p));
+        placed.extend(order.into_iter().map(|p| (None, p)));
+        placed
+    }
+
+    fn trash_these(&mut self, files: Vec<Placed>) {
         // A drive that deletes for good instead (Windows says so beforehand): ask first, as `Del`
         // does for one photo, and let nothing leave or move until the answer.
         let (bin, nobin): (Vec<Placed>, Vec<Placed>) = files
@@ -51,7 +92,7 @@ impl AppCore {
                 HashMap::new(),
             );
         }
-        let photos = nobin.iter().all(|&(i, _)| self.is_picture(i));
+        let photos = nobin.iter().all(|(_, path)| is_picture(path));
         let refused: Vec<Refused> = nobin
             .into_iter()
             .map(|(_, path)| Refused {
@@ -95,19 +136,25 @@ impl AppCore {
         let (to, mode) = slot;
         self.flush_pending_delete();
         let files = self.selected_files();
-        self.start_batch(What::File { to, mode }, Some(folder), files, HashMap::new());
+        let shown = false;
+        self.start_batch(
+            What::File { to, mode, shown },
+            Some(folder),
+            files,
+            HashMap::new(),
+        );
     }
 
-    /// `asked` = what the question was about, by place in the deck. Only for good.
+    /// `asked` = what the question was about. Only for good.
     fn start_batch(
         &mut self,
         what: What,
         folder: Option<PathBuf>,
         mut files: Vec<Placed>,
-        asked: HashMap<usize, Refused>,
+        asked: HashMap<PathBuf, Refused>,
     ) {
         if files.is_empty() {
-            if !self.selection.is_empty() {
+            if !self.selection.is_empty() || self.browse_view().focus.is_some() {
                 self.show_toast("Only files can be moved or deleted");
             }
             return;
@@ -132,7 +179,7 @@ impl AppCore {
             }
         );
         let playing = self.video.as_ref().map(|v| v.item());
-        let held = playing.filter(|i| leaves && files.iter().any(|(at, _)| at == i));
+        let held = playing.filter(|i| leaves && files.iter().any(|(at, _)| *at == Some(*i)));
         if let Some(item) = held {
             self.drop_prepared_live();
             if self.video.as_ref().is_some_and(|v| v.is_live_photo()) {
@@ -141,16 +188,21 @@ impl AppCore {
                 self.stop_video();
             }
         }
-        let photos = files.iter().all(|&(i, _)| self.is_picture(i));
+        let photos = files.iter().all(|(_, path)| is_picture(path));
         let id = self.next_batch();
         self.open_batch(id, what.clone(), files.len(), photos);
-        if let Some(b) = self.selection.batches.last_mut().filter(|_| leaves) {
-            b.taken = files.iter().map(|&(i, _)| i).collect();
+        let checked = files.iter().map(|(_, path)| path);
+        let checked = checked.filter(|p| self.is_checked(p)).cloned().collect();
+        if let Some(b) = self.selection.batches.last_mut() {
+            b.checked = checked;
+            if leaves {
+                b.taken = files.iter().filter_map(|&(i, _)| i).collect();
+            }
         }
         for (index, path) in &files {
             let (index, path) = (*index, path.clone());
             let work = match (&what, &folder) {
-                (What::File { to, mode }, Some(folder)) => SortWork::File(SortJob {
+                (What::File { to, mode, .. }, Some(folder)) => SortWork::File(SortJob {
                     index,
                     src: path,
                     dest_dir: folder.clone(),
@@ -162,34 +214,55 @@ impl AppCore {
                 }),
                 _ => SortWork::Trash(TrashJob {
                     index,
-                    path,
                     permanent: what == What::Delete,
-                    held: held == Some(index),
-                    seen: asked.get(&index).and_then(|r| r.seen),
-                    movie: asked.get(&index).and_then(|r| r.movie.clone()),
+                    held: held.is_some() && held == index,
+                    seen: asked.get(&path).and_then(|r| r.seen),
+                    movie: asked.get(&path).and_then(|r| r.movie.clone()),
+                    path,
                     batch: id,
                 }),
             };
             self.submit_for(id, work);
         }
+        // Those the viewer doesn't have may be checked in their folders.
+        for path in files.iter().filter(|f| f.0.is_none()).map(|f| &f.1) {
+            self.check_file(path, false);
+        }
         let source = self.source.clone();
-        let ids = files.iter().map(|&(i, _)| (i, item_id(source.as_ref(), i)));
-        self.selection.set(ids, false);
+        let here = files.iter().filter_map(|f| f.0);
+        self.selection
+            .set(here.map(|i| (i, item_id(source.as_ref(), i))), false);
         if self.selection.is_empty() {
             self.selection.only = false;
         }
         if leaves {
-            self.stop_playback();
-            self.take_out(files.into_iter().map(|(i, _)| i).collect());
+            if self.scanning {
+                // The viewer may be about to find them, further down in its folder.
+                let outside = files.iter().filter(|f| f.0.is_none());
+                self.deleted.extend(outside.map(|f| f.1.clone()));
+            }
+            let here: HashSet<usize> = files.into_iter().filter_map(|f| f.0).collect();
+            if !here.is_empty() {
+                self.stop_playback();
+                self.take_out(here);
+            }
         }
         self.selection_changed();
         self.batch_ended(id); // when nothing could be handed over
     }
 
-    fn is_picture(&self, item: usize) -> bool {
-        let kind = crate::video::item_kind(self.source.as_ref(), item);
-        kind == crate::video::LibraryItemKind::Image
-            && !blaze_decode::pdf::is_pdf(self.source.name(item))
+    /// Whether a file on disk is checked, be it in the viewer or in a folder that this isn't in.
+    fn is_checked(&self, path: &Path) -> bool {
+        let folder = path.parent();
+        folder.is_some_and(|f| self.selection.knows(f, &path_id(path)))
+    }
+
+    /// Check a file that the viewer doesn't have, or take its check away.
+    fn check_file(&mut self, path: &Path, on: bool) {
+        if let Some(folder) = path.parent() {
+            let id = std::iter::once(path_id(path));
+            self.selection.set_elsewhere(folder, id, on);
+        }
     }
 
     fn next_batch(&mut self) -> u64 {
@@ -212,6 +285,9 @@ impl AppCore {
             one: false,
             touched: Vec::new(),
             returned: Vec::new(),
+            gone: Vec::new(),
+            arrived: Vec::new(),
+            checked: HashSet::new(),
             failed: Vec::new(),
             refused: Vec::new(),
             movies_left: 0,
@@ -279,10 +355,6 @@ impl AppCore {
         let b = self.selection.batches.iter_mut().find(|b| b.id == id)?;
         b.left = b.left.saturating_sub(1);
         b.elsewhere |= !current;
-        if let SortDone::Undone { index: None, .. } | SortDone::Restored { index: None, .. } = &done
-        {
-            b.elsewhere = true; // another folder was opened before that was asked for
-        }
         match &done {
             SortDone::Filed(job, Ok(outcome)) => {
                 b.touches(&job.src);
@@ -304,9 +376,12 @@ impl AppCore {
                 if job.mode == SortMode::Move && outcome.mode == SortMode::Copy {
                     let why = "copied, but the original couldn't be removed".to_string();
                     b.failed.push(((job.index, job.src.clone()), why));
+                } else if job.mode == SortMode::Move {
+                    b.gone.push(job.src.clone());
                 }
+                b.arrived.push(outcome.dest.clone());
                 b.undo.push(UndoAction::Sorted {
-                    index: Some(job.index),
+                    index: job.index,
                     name: name(&job.src),
                     from: job.src,
                     to: outcome.dest,
@@ -318,9 +393,10 @@ impl AppCore {
             SortDone::Filed(job, Err(e)) => b.failed.push(((job.index, job.src), e)),
             SortDone::Trashed(job, Ok(trashed)) => {
                 b.movies_left += usize::from(trashed.movie_stayed);
+                b.gone.push(job.path.clone());
                 if let Some(handle) = trashed.handle {
                     b.undo.push(UndoAction::Deletion {
-                        index: Some(job.index),
+                        index: job.index,
                         name: name(&job.path),
                         path: job.path,
                         handle,
@@ -349,7 +425,7 @@ impl AppCore {
             } => match result {
                 // A copy went away again. The photo never left.
                 Ok(_) if mode == SortMode::Copy => {
-                    b.kept.push(from);
+                    b.kept.push((index, from));
                     b.withdrawn.push(to);
                 }
                 Ok(how) => {
@@ -357,10 +433,10 @@ impl AppCore {
                         b.withdrawn.push(to);
                     }
                     b.copies_left += usize::from(how != mode);
-                    b.returned.push((index.unwrap_or_default(), from));
+                    b.returned.push((index, from));
                 }
                 Err(e) => {
-                    let file = (index.unwrap_or_default(), from);
+                    let file = (index, from);
                     b.failed.push((file, format!("{e:?}")));
                     b.later.extend(again.filter(|_| !b.again).map(|a| *a));
                 }
@@ -375,10 +451,10 @@ impl AppCore {
             } => match result {
                 Ok(()) => {
                     b.movies_left += usize::from(movie_stayed);
-                    b.returned.push((index.unwrap_or_default(), path));
+                    b.returned.push((index, path));
                 }
                 Err(e) => {
-                    b.failed.push(((index.unwrap_or_default(), path), e));
+                    b.failed.push(((index, path), e));
                     b.later.extend(again.filter(|_| !b.again).map(|a| *a));
                 }
             },
@@ -403,6 +479,7 @@ impl AppCore {
         let mut undo = (!b.undo.is_empty()).then(|| UndoAction::Batch {
             title: b.title(),
             photos: b.photos,
+            checked: b.checked.clone(),
             entries: std::mem::take(&mut b.undo),
         });
         undo = undo.or_else(|| b.take_later());
@@ -419,35 +496,57 @@ impl AppCore {
         };
         // The folder that's open now may be the one they had been sorted into, or have that below it.
         self.take_out_paths(&b.withdrawn);
+        let kept = std::mem::take(&mut b.kept);
+        // The viewer has a place for these. It never had the others, or it's been somewhere else since.
+        let here = |(at, _): &Placed| at.is_some() && !b.elsewhere;
+        let (back, others): (Vec<Placed>, Vec<Placed>) = back.into_iter().partition(here);
+        let (kept, kept_elsewhere): (Vec<Placed>, Vec<Placed>) = kept.into_iter().partition(here);
+        // The viewer may have come to their folder since, and read it before they were gone.
+        self.take_out_paths(&b.gone);
+        if !b.elsewhere && matches!(b.what, What::File { shown: false, .. }) {
+            b.arrived.clear();
+        }
         // One file that's back in a folder nobody is looking at: which one, and where.
         let mut one = None;
         if let ([(_, file)], true) = (&back[..], b.one) {
-            one = Some(format!(
-                "Restored {}",
-                crate::engine::file_name_of(&file.to_string_lossy())
-            ));
+            let name = crate::engine::file_name_of(&file.to_string_lossy());
+            one = Some(format!("Restored {name}"));
         }
-        if b.elsewhere {
-            let back: Vec<PathBuf> = back.into_iter().map(|(_, path)| path).collect();
-            self.files_came_back(&back);
-            if let ([file], true) = (&back[..], undoing) {
-                one = Some(format!("Restored {}", crate::undo::back_in(file)));
+        if let ([(_, file)], [], true) = (&others[..], &back[..], undoing) {
+            one = Some(format!("Restored {}", crate::undo::back_in(file)));
+        }
+        let others: Vec<PathBuf> = others.into_iter().map(|(_, path)| path).collect();
+        for path in &others {
+            self.deleted.remove(path);
+        }
+        let kept_elsewhere = kept_elsewhere.iter().map(|(_, path)| path);
+        let checked = others.iter().chain(kept_elsewhere);
+        let checked: Vec<_> = checked.filter(|p| b.checked.contains(*p)).collect();
+        checked.iter().for_each(|p| self.check_file(p, true));
+        let news: Vec<PathBuf> = others.iter().chain(&b.arrived).cloned().collect();
+        if !news.is_empty() {
+            self.files_came_back(&news);
+        }
+        if !checked.is_empty() {
+            self.selection_looks_again();
+            self.selection_changed();
+        }
+        let back: Vec<_> = back.into_iter().filter(|(_, p)| p.is_file()).collect();
+        if !back.is_empty() || !kept.is_empty() {
+            // Those that were checked are again. A command from Browse may have been about others.
+            let paths = back.iter().chain(&kept).map(|(_, p)| p);
+            let ids: Vec<_> = paths.filter(|p| b.checked.contains(*p)).collect();
+            self.selection.expect(ids.into_iter().map(|p| path_id(p)));
+            if !back.is_empty() && (undoing || !b.taken.is_empty()) {
+                let back: Vec<(usize, PathBuf)> = back
+                    .into_iter()
+                    .filter_map(|(at, p)| Some((at?, p)))
+                    .collect();
+                let first = back.iter().min().map(|(_, p)| p.clone());
+                self.reinsert(back, first.as_deref().filter(|_| undoing));
             }
-        } else {
-            let back: Vec<Placed> = back.into_iter().filter(|(_, p)| p.is_file()).collect();
-            let kept = std::mem::take(&mut b.kept);
-            if !back.is_empty() || !kept.is_empty() {
-                let paths = back.iter().map(|(_, p)| p).chain(&kept);
-                // Those a command was about are selected again, as they were. One file by itself never was, for that.
-                let ids: Vec<_> = paths.map(|p| path_id(p)).collect();
-                self.selection.expect(ids.into_iter().filter(|_| !b.one));
-                if !back.is_empty() && (undoing || !b.taken.is_empty()) {
-                    let first = back.iter().min().map(|(_, p)| p.clone());
-                    self.reinsert(back, first.as_deref().filter(|_| undoing));
-                }
-                self.selection_arrives();
-                self.selection_changed();
-            }
+            self.selection_arrives();
+            self.selection_changed();
         }
         if !b.refused.is_empty() && !b.elsewhere && !self.dialog_open && !self.quitting() {
             // As for one photo: offer the only thing that's left. It can come a while after the
@@ -508,16 +607,14 @@ impl AppCore {
         // The worker looks at each of them once more right before.
         let same = |r: &Refused| !FileStamp::changed(&r.path, r.seen);
         let same = refused.into_iter().filter(same);
-        let mut same: HashMap<PathBuf, Refused> = same.map(|r| (r.path.clone(), r)).collect();
-        let place = |i: usize| Some((i, same.remove(self.source.path(i)?)?));
-        let asked: HashMap<usize, Refused> = (0..self.source.len()).filter_map(place).collect();
+        let asked: HashMap<PathBuf, Refused> = same.map(|r| (r.path.clone(), r)).collect();
         if asked.is_empty() {
             self.show_toast("Those files have changed. Nothing was deleted.");
             return true;
         }
-        let files = asked.iter().map(|(&i, r)| (i, r.path.clone()));
-        let mut files: Vec<Placed> = files.collect();
+        let mut files: Vec<PathBuf> = asked.keys().cloned().collect();
         files.sort();
+        let files = self.placed(files);
         self.start_batch(What::Delete, None, files, asked);
         true
     }
@@ -525,12 +622,7 @@ impl AppCore {
     /// The files the Trash can take, from a question asked before anything left, wherever they are
     /// in the deck by now.
     fn recycle_after_answer(&mut self, paths: Vec<PathBuf>) {
-        let mut paths: HashSet<PathBuf> = paths.into_iter().collect();
-        let place = |i: usize| {
-            let path = self.source.path(i)?;
-            paths.remove(path).then(|| (i, path.to_path_buf()))
-        };
-        let files: Vec<Placed> = (0..self.source.len()).filter_map(place).collect();
+        let files = self.placed(paths);
         if !files.is_empty() {
             self.start_batch(What::Trash, None, files, HashMap::new());
         }
@@ -538,7 +630,13 @@ impl AppCore {
 
     /// Undo a command for many files.
     /// `again`: it has failed once already.
-    pub(super) fn undo_batch(&mut self, photos: bool, entries: Vec<UndoAction>, again: bool) {
+    pub(super) fn undo_batch(
+        &mut self,
+        photos: bool,
+        checked: HashSet<PathBuf>,
+        entries: Vec<UndoAction>,
+        again: bool,
+    ) {
         let id = self.next_batch();
         // Many go together as a batch, and that says so by itself.
         let one = entries.len() == 1 && !photos;
@@ -586,6 +684,7 @@ impl AppCore {
         self.open_batch(id, What::Undo, work.len(), photos);
         if let Some(b) = self.selection.batches.last_mut() {
             b.again = again;
+            b.checked = checked;
             b.one = again && one;
         }
         for work in work {
@@ -609,6 +708,19 @@ impl AppCore {
 #[cfg(test)]
 #[path = "batch_tests.rs"]
 mod tests;
+
+/// By its name: whether the words can say "photo".
+fn is_picture(path: &Path) -> bool {
+    let name = path.to_string_lossy();
+    let ending = path.extension().and_then(|e| e.to_str());
+    ending
+        .and_then(crate::video::VideoContainer::from_extension)
+        .is_none()
+        && crate::audio::container_of(&name).is_none()
+        && blaze_source::archive_kind(path).is_none()
+        && !blaze_source::is_photo_library(path)
+        && !blaze_decode::pdf::is_pdf(&name)
+}
 
 /// How the question names one file: "IMG_1.jpg", or "IMG_1.jpg + IMG_1.mov" for a Live Photo.
 fn refused_name(one: &Refused) -> String {

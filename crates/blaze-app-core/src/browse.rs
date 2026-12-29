@@ -232,6 +232,8 @@ pub(crate) struct Rows {
     pub entries: Arc<[usize]>,
     /// How many of them are folders.
     pub folders: usize,
+    /// The first one that the filter is about, and that isn't only there for what's in it.
+    first: Option<usize>,
     /// Which entries are among them, a bit for each.
     has: Arc<[u64]>,
     /// The listing they're from. Only held on to while Browse is open: an archive can be gigabytes.
@@ -252,6 +254,11 @@ impl Rows {
     pub fn row_of(&self, entry: usize) -> Option<usize> {
         self.has(entry)
             .then(|| self.entries.iter().position(|&e| e == entry))?
+    }
+
+    /// The row to begin at.
+    pub fn first(&self) -> usize {
+        self.first.and_then(|e| self.row_of(e)).unwrap_or(0)
     }
 
     /// Whether they're from the listing with these files.
@@ -775,6 +782,7 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
         }
     }
     // A file in an open folder needs that folder above it, whatever it's called.
+    let by_itself = has.clone();
     if listing.above.is_some() {
         for entry in 0..count {
             let mut at = Some(entry).filter(|e| has[e / 64] >> (e % 64) & 1 == 1);
@@ -815,7 +823,10 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     if listing.above.is_some() {
         entries = below_their_folders(listing, &entries);
     }
+    let fits = |e: usize| by_itself[e / 64] >> (e % 64) & 1 == 1;
+    let first = entries.iter().copied().find(|&e| fits(e));
     let rows = Rows {
+        first,
         entries: entries.into(),
         folders,
         has: has.into(),
@@ -830,9 +841,21 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     }
     let (spots, before) = (&ask.spots, ask.before.as_ref());
     let near = |spot: &Option<Spot>| settle(&rows, spot.as_ref()?, before);
+    // Somebody is looking for something else now. If what was selected isn't that, it's the first one that is, and never
+    // whatever has come to its place, nor a folder that's only there for what's in it.
+    let asked = |b: &Rows| b.filter == ask.filter && b.types == ask.types;
+    let new = !(ask.filter.is_empty() && ask.types.is_empty()) && !before.is_some_and(asked);
+    let known = |s: &Spot| before.is_some_and(|b| b.from(&listing.files) && b.has(s.entry));
+    let place = |s: &Spot| known(s).then_some(s.entry).or_else(|| find(listing, s));
+    let strayed = |s: &Spot| new && !place(s).is_some_and(fits);
+    let first = first.filter(|_| spots.focus.as_ref().is_some_and(strayed));
+    let first = first.map(|entry| Spot {
+        entry,
+        id: listing.id(entry),
+    });
     let found = Spots {
-        focus: near(&spots.focus),
-        top: near(&spots.top),
+        top: near(&spots.top).filter(|_| first.is_none()),
+        focus: first.or_else(|| near(&spots.focus)),
         // With Shift that's the end of a range, so only the very file will do.
         check_from: spots.check_from.as_ref().and_then(|c| rows.find(c)),
     };

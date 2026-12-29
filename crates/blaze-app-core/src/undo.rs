@@ -167,6 +167,8 @@ pub enum UndoAction {
         /// "Move 12 Photos"
         title: String,
         photos: bool,
+        /// The ones that were checked when the command was given, and are again once they're back.
+        checked: std::collections::HashSet<PathBuf>,
         entries: Vec<UndoAction>,
     },
     /// Undo a change to a photo library (task #258), by asking it for the opposite.

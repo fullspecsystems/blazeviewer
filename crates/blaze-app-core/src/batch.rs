@@ -6,6 +6,7 @@
 use crate::file_stamp::FileStamp;
 use crate::quick_sort::SortMode;
 use crate::undo::UndoAction;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -20,6 +21,8 @@ pub(crate) enum What {
     File {
         to: String,
         mode: SortMode,
+        /// The viewer shows them in their new place, if that's in its folder. Not after a Quick Sort: those are dealt with.
+        shown: bool,
     },
     Undo,
 }
@@ -33,8 +36,9 @@ pub(crate) struct Refused {
     pub movie: Option<(PathBuf, Option<FileStamp>)>,
 }
 
-/// A file and its place in the deck when the command was given.
-pub(crate) type Placed = (usize, PathBuf);
+/// A file, and its place in the deck when the command was given. `None`: it's one that Browse lists, and the viewer doesn't
+/// have it.
+pub(crate) type Placed = (Option<usize>, PathBuf);
 
 pub(crate) struct Batch {
     pub id: u64,
@@ -58,6 +62,12 @@ pub(crate) struct Batch {
     pub touched: Vec<PathBuf>,
     /// Files that are in their old place again, after an undo.
     pub returned: Vec<Placed>,
+    /// Files that aren't where they were any more. The viewer may have come to their folder since, and read it before that.
+    pub gone: Vec<PathBuf>,
+    /// Where files are now, with their new names.
+    pub arrived: Vec<PathBuf>,
+    /// Those that were checked when the command was given. They are again, if they stay or come back.
+    pub checked: HashSet<PathBuf>,
     /// The ones that stayed, and why.
     pub failed: Vec<(Placed, String)>,
     /// The ones among them that can't go to the Trash, as they were then.
@@ -69,7 +79,7 @@ pub(crate) struct Batch {
     /// Files that belong with a photo, such as its edits, and couldn't go along.
     pub companions_left: usize,
     /// Photos whose copies were taken back: they're selected again.
-    pub kept: Vec<PathBuf>,
+    pub kept: Vec<Placed>,
     /// Where its undo goes ([`crate::undo::UndoStack::reserve`]).
     pub undo_place: u64,
     /// Someone has gone to another folder since.
@@ -107,11 +117,13 @@ impl Batch {
 
     /// The files that stayed, with their places in the deck as it is without the ones that left.
     pub fn stayed(&self) -> Vec<Placed> {
-        let stays = |i: &usize| self.failed.iter().any(|((at, _), _)| at == i);
+        let stays = |i: &usize| self.failed.iter().any(|((at, _), _)| *at == Some(*i));
         let left: Vec<usize> = self.taken.iter().copied().filter(|i| !stays(i)).collect();
         let place = |i: usize| i - left.iter().filter(|&&l| l < i).count();
         let files = self.failed.iter().map(|(file, _)| file);
-        files.map(|(i, path)| (place(*i), path.clone())).collect()
+        files
+            .map(|(i, path)| (i.map(place), path.clone()))
+            .collect()
     }
 
     pub fn touches(&mut self, path: &Path) {
@@ -126,7 +138,7 @@ impl Batch {
         match &self.what {
             What::Trash => format!("Moving {n} to the {TRASH}…"),
             What::Delete => format!("Deleting {n}…"),
-            What::File { to, mode } => match mode {
+            What::File { to, mode, .. } => match mode {
                 SortMode::Move => format!("Moving {n} to {to}…"),
                 SortMode::Copy => format!("Copying {n} to {to}…"),
             },
@@ -140,7 +152,7 @@ impl Batch {
         match &self.what {
             What::Trash => format!("{n} moved to the {TRASH}"),
             What::Delete => format!("{n} deleted"),
-            What::File { to, mode } => match mode {
+            What::File { to, mode, .. } => match mode {
                 SortMode::Move => format!("{n} moved to {to}"),
                 SortMode::Copy => format!("{n} copied to {to}"),
             },
@@ -175,6 +187,7 @@ impl Batch {
             _ => UndoAction::Batch {
                 title: format!("{what} {n}"),
                 photos: self.photos,
+                checked: std::mem::take(&mut self.checked),
                 entries,
             },
         };
@@ -227,7 +240,7 @@ impl Batch {
         let what = match &self.what {
             What::Trash => format!("moved to the {TRASH}"),
             What::Delete => "deleted".into(),
-            What::File { to, mode } => match mode {
+            What::File { to, mode, .. } => match mode {
                 SortMode::Move => format!("moved to {to}"),
                 SortMode::Copy => format!("copied to {to}"),
             },
@@ -277,6 +290,9 @@ mod tests {
             one: false,
             touched: Vec::new(),
             returned: Vec::new(),
+            gone: Vec::new(),
+            arrived: Vec::new(),
+            checked: HashSet::new(),
             refused: Vec::new(),
             movies_left: 0,
             copies_left: 0,
@@ -285,7 +301,7 @@ mod tests {
             undo_place: 0,
             failed: failed
                 .iter()
-                .map(|w| ((0, PathBuf::new()), w.to_string()))
+                .map(|w| ((Some(0), PathBuf::new()), w.to_string()))
                 .collect(),
             elsewhere: false,
             since: Instant::now(),
@@ -298,6 +314,7 @@ mod tests {
         let keepers = |mode| What::File {
             to: "Keepers".into(),
             mode,
+            shown: false,
         };
         let b = batch(keepers(SortMode::Move), 12, &[]);
         assert_eq!(b.working(), "Moving 12 photos to Keepers…");

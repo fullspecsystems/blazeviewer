@@ -860,8 +860,8 @@ fn move_file_with(
 /// One queued sort, as handed to the worker.
 #[derive(Clone, Debug)]
 pub struct SortJob {
-    /// The item's playlist index at press time, so a failure can put it back where it was.
-    pub index: usize,
+    /// The item's playlist index at press time, so a failure can put it back where it was. `None`: the viewer doesn't have it.
+    pub index: Option<usize>,
     pub src: PathBuf,
     pub dest_dir: PathBuf,
     pub mode: SortMode,
@@ -880,7 +880,7 @@ pub struct SortJob {
 /// goes there right away, see `app_core_impl/delete.rs`.
 #[derive(Clone, Debug)]
 pub(crate) struct TrashJob {
-    pub index: usize,
+    pub index: Option<usize>,
     pub path: PathBuf,
     pub permanent: bool,
     /// It was playing, so its reader may hold it a moment longer.
@@ -2439,7 +2439,7 @@ mod tests {
             let work = SortWork::File(SortJob {
                 batch: None,
                 undo_place: 0,
-                index: 0,
+                index: Some(0),
                 src: src.clone(),
                 dest_dir: t.path("out"),
                 mode,
@@ -2465,7 +2465,7 @@ mod tests {
         assert!(queue.submit(SortWork::File(SortJob {
             batch: None,
             undo_place: 0,
-            index: 0,
+            index: Some(0),
             src,
             dest_dir: t.path("out"),
             mode: SortMode::Move,

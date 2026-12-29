@@ -284,8 +284,8 @@ fn the_focus_begins_at_whats_on_screen_and_opening_is_asked_for() {
     );
 }
 
-/// The focus stays at its file for as long as it's listed, goes to the nearest one when it isn't, and comes back after
-/// nothing had matched.
+/// The focus stays at its file for as long as it's listed, goes to the first one that's found when a filter takes it away, and
+/// comes back after nothing had matched.
 #[test]
 fn the_focus_follows_its_file() {
     let mut core = open(&FILES, 4);
@@ -304,13 +304,13 @@ fn the_focus_follows_its_file() {
     assert_eq!(focused(&core), None, "there's no row to go to");
     filter(&mut core, "");
     assert_eq!(focused(&core).as_deref(), Some("Lake at night.jpg"));
-    // Filtered out: the next one that's left, or else the one before.
+    // Filtered out: the first one that was found.
     filter(&mut core, "e"); // Beach 2, Beach 10, Concert, Lake, Lake at night, Sunset
     filter(&mut core, "set");
     assert_eq!(focused(&core).as_deref(), Some("Sunset.jpg"));
     filter(&mut core, "");
     filter(&mut core, "beach");
-    assert_eq!(focused(&core).as_deref(), Some("Beach 10.jpg"));
+    assert_eq!(focused(&core).as_deref(), Some("Beach 2.jpg"));
     assert_eq!(core.playlist.current(), Some(4));
 }
 
@@ -781,7 +781,7 @@ fn moving_on_while_the_rows_are_made() {
     let answer = core.browse.answer_by_hand(&core.source.clone(), Some(0));
     core.browse_focus(at(&core, "Lake at night.jpg", 0));
     assert!(core.browse.take(answer));
-    assert_eq!(focused(&core).as_deref(), Some("Beach 10.jpg"));
+    assert_eq!(focused(&core).as_deref(), Some("Beach 2.jpg"));
 }
 
 /// Whatever someone does in Browse, in whatever order, against the simplest way to say what's right.
