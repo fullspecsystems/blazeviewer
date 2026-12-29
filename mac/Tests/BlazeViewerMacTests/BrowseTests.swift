@@ -1161,6 +1161,82 @@ final class BrowseTests: XCTestCase {
         browse.setGrid(false)
     }
 
+    /// Counts the reads of Favorites and drives, from whichever thread, and can hold them up as a drive that's asleep does.
+    private final class Reads: @unchecked Sendable {
+        private let lock = NSCondition()
+        private var (done, held) = (0, false)
+        var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return done
+        }
+        func one() -> [BrowsePlace] {
+            lock.lock()
+            done += 1
+            while held { lock.wait() }
+            lock.unlock()
+            return []
+        }
+        func hold(_ on: Bool) {
+            lock.lock()
+            held = on
+            lock.broadcast()
+            lock.unlock()
+        }
+    }
+
+    /// Closed, Browse asks the Mac nothing: not for Finder's Favorites and not for the drives, however often Blaze comes to the
+    /// front. And while a read is on its way, however often somebody asks again, one more follows and no more: a drive that's
+    /// asleep doesn't get a queue of questions.
+    func testClosedBrowseReadsNoPlaces() throws {
+        let reads = Reads()
+        let places = BrowsePlaces(reading: { reads.one() }, { reads.one() })
+        let model = BrowseModel(core: core, on: true, places: places) { [weak self] in self?.work() }
+        func settle(_ seconds: TimeInterval = 0.15) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                work()
+                model.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+        }
+        func until(_ count: Int, _ what: String) {
+            let end = Date().addingTimeInterval(5)
+            while Date() < end, reads.count != count { settle(0.02) }
+            settle()
+            XCTAssertEqual(reads.count, count, what)
+        }
+        let front = {
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+            settle(0.03)
+        }
+        defer { reads.hold(false) }
+        core.browse_show(true)
+        model.refresh()
+        until(2, "Browse opens: Favorites and drives, once each")
+        front()
+        until(4, "Blaze is in front again while Browse is open")
+
+        core.browse_show(false)
+        model.refresh()
+        for _ in 0..<5 { front() }
+        until(4, "closed, nobody is asked")
+
+        core.browse_show(true)
+        model.refresh()
+        until(6, "opened again")
+
+        reads.hold(true)
+        front()
+        until(8, "a read that's held up")
+        for _ in 0..<5 { front() }
+        until(8, "one at a time")
+        reads.hold(false)
+        until(10, "and one more after it, for all who asked meanwhile")
+        core.browse_show(false)
+        model.refresh()
+    }
+
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.
     func testTheTreeLeadsAround() throws {
         open("Iceland")

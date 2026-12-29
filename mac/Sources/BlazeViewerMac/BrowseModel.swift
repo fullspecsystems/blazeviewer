@@ -158,7 +158,12 @@ final class BrowseModel {
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked), away: v.away)
         if new.visible != state.visible { willShow?(new.visible) }
-        if !new.visible { pictures.removeAll() } else if !state.visible { places?.read() }
+        if !new.visible {
+            pictures.removeAll()
+            places?.rest()
+        } else if !state.visible {
+            places?.read()
+        }
         menuItem?.state = new.visible ? .on : .off
         // What's set to what it was would still be drawn anew.
         if new != state { state = new }

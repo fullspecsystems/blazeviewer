@@ -1,5 +1,5 @@
 // The places in Browse's sidebar that the Mac knows (task #260): Finder's Favorites and the drives. Read when Browse opens
-// and when Blaze comes to the front again, never written down, and nothing in these folders is looked at.
+// and, while it's open, when Blaze comes to the front again. Never written down, and nothing in these folders is looked at.
 //
 // **Finder's Favorites** come from `LSSharedFileList`. That's Apple's documented way, marked as deprecated in 2015 and never
 // replaced. It answers on macOS 27 without asking anybody for a permission (tried 2026-12-29). Should it stop one day, the
@@ -21,37 +21,75 @@ final class BrowsePlaces {
     private(set) var drives: [BrowsePlace] = []
 
     @ObservationIgnored private var watches = false
-    @ObservationIgnored private var asked = 0
     @ObservationIgnored private var fixed = false
+    /// Whether Browse is open. Closed, nobody is asked anything.
+    @ObservationIgnored private var open = false
+    /// How many of the two reads are on their way, and whether somebody has asked again meanwhile.
+    @ObservationIgnored private var flying = 0
+    @ObservationIgnored private var again = false
 
-    init() {}
+    /// What reads them. A test gives its own, so that nobody asks the Mac and the reads can be counted.
+    @ObservationIgnored private let readFavorites: @Sendable () -> [BrowsePlace]
+    @ObservationIgnored private let readDrives: @Sendable () -> [BrowsePlace]
+
+    init() {
+        readFavorites = { Self.finders() ?? Self.usual() }
+        readDrives = { Self.mounted() }
+    }
 
     /// For tests: these, and nobody asks the Mac for its own.
     init(favorites: [BrowsePlace], drives: [BrowsePlace]) {
+        (readFavorites, readDrives) = ({ [] }, { [] })
         (self.favorites, self.drives, fixed) = (favorites, drives, true)
     }
 
-    /// Both can wait for a drive that's asleep, so nobody waits for them here.
+    /// For tests of the reading itself: with these in place of the Mac's own.
+    init(reading favorites: @escaping @Sendable () -> [BrowsePlace], _ drives: @escaping @Sendable () -> [BrowsePlace]) {
+        (readFavorites, readDrives) = (favorites, drives)
+    }
+
+    /// Browse has opened. Both reads can wait for a drive that's asleep, so nobody waits for them here.
     func read() {
         guard !fixed else { return }
+        open = true
         watch()
-        asked += 1
-        let number = asked
+        // One read at a time. Behind one that a sleeping drive holds up, more of them would only wait, and each would
+        // ask the drive again. Whoever asks meanwhile gets one more when it's back.
+        guard flying == 0 else { return again = true }
+        (flying, again) = (2, false)
+        let (readFavorites, readDrives) = (readFavorites, readDrives)
         Task.detached(priority: .userInitiated) {
-            let favorites = Self.finders() ?? Self.usual()
-            await MainActor.run { if self.asked == number, self.favorites != favorites { self.favorites = favorites } }
+            let favorites = readFavorites()
+            await MainActor.run {
+                if self.favorites != favorites { self.favorites = favorites }
+                self.landed()
+            }
         }
         Task.detached(priority: .userInitiated) {
-            let drives = Self.mounted()
-            await MainActor.run { if self.asked == number, self.drives != drives { self.drives = drives } }
+            let drives = readDrives()
+            await MainActor.run {
+                if self.drives != drives { self.drives = drives }
+                self.landed()
+            }
         }
     }
+
+    private func landed() {
+        flying -= 1
+        if flying == 0, again, open { read() }
+    }
+
+    /// Browse is closed. From now on Blaze coming to the front and a drive that comes or goes are heard and let go:
+    /// closed, Browse costs nothing and asks no drive.
+    func rest() { open = false }
 
     /// Blaze in front again, after somebody was in Finder, and a drive that comes or goes.
     private func watch() {
         guard !watches else { return }
         watches = true
-        let again: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
+        let again: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { if self?.open == true { self?.read() } }
+        }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: again)
         for name in [
