@@ -1,3 +1,6 @@
+// A box is one run of rows more often than not, and that's what the brackets are for.
+#![allow(clippy::single_range_in_vec_init)]
+
 use super::super::browse::folder_tests::{tree, viewing};
 use super::super::browse::tests::{filter, focused, rows, settle, shown};
 use super::super::browse_keys::tests::press;

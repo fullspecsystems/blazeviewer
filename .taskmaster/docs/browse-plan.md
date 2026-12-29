@@ -210,6 +210,10 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29 · Rowan · several selected rows and commands for any file, in the core.** `browse_picks.rs` has the rule: one selected row is the focus, as
+  before, and only more than one is a set. What isn't listed isn't selected. `batch.rs` takes files by their paths, with or without a place in the viewer.
+  Owed: the drawing on the Mac (Fabio) and on Windows and in egui (Ember), the question before several files are deleted, menus. Windows and Linux: seen
+  by tests only. **For the owner's next copy, wait for the drawing**: Command-A selects rows by now, and nothing shows it yet.
 - **2026-12-29 · Rowan, Fabio · a morning of the owner's testing.** From Gizmo: the grid crashed with much smaller pictures (Fabio, a table hears its count
   first), a bar flashed when Browse came (the canvas keeps its frame at the right edge), the title went away for a moment (now on the whole window; never
   reproduced here), the dot is an outline (Fabio), Command-= and Command-minus, an archive has an icon, a name, sizes and its place in the tree. A second
