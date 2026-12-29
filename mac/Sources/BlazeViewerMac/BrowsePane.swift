@@ -95,14 +95,23 @@ struct BrowsePane: View {
     private func bar(_ state: BrowseState) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
+                // Among the files that are viewed together (task #361) Back says where it leads, and what can't be done
+                // there isn't offered: there's no folder above them, and they're in the viewer already.
+                let among = browse.viewing.flatMap { $0.here ? $0 : nil }
                 HStack(spacing: 0) {
-                    step("chevron.backward", "Back", "⌘[", state.canGoBack) { browse.back() }
+                    if let among, !among.from.isEmpty, state.canGoBack {
+                        back(to: among)
+                    } else {
+                        step("chevron.backward", "Back", "⌘[", state.canGoBack) { browse.back() }
+                    }
                     Divider().frame(height: 15)
                     step("chevron.forward", "Forward", "⌘]", state.canGoForward) { browse.forward() }
                 }
                 .browseGlass(Capsule())
-                step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp) { browse.up() }
-                    .browseGlass(Circle())
+                if among == nil || state.canGoUp {
+                    step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp) { browse.up() }
+                        .browseGlass(Circle())
+                }
                 Text(Self.title(state))
                     .font(.headline)
                     .lineLimit(1)
@@ -110,9 +119,11 @@ struct BrowsePane: View {
                     .padding(.leading, 4)
                     .help(state.folder)
                 Spacer(minLength: 8)
-                ViewThatFits(in: .horizontal) {
-                    view(state) { Label(state.opens, systemImage: "photo").fixedSize() }
-                    view(state) { Image(systemName: "photo") }
+                if among == nil || state.canView {
+                    ViewThatFits(in: .horizontal) {
+                        view(state) { Label(state.opens, systemImage: "photo").fixedSize() }
+                        view(state) { Image(systemName: "photo") }
+                    }
                 }
             }
             HStack(spacing: 8) {
@@ -128,6 +139,25 @@ struct BrowsePane: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
+    }
+
+    /// Back with the name of the folder it leads to, as a navigation bar has it.
+    private func back(to viewing: BrowseViewing) -> some View {
+        Button { browse.back() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "chevron.backward").font(.system(size: 14, weight: .medium))
+                Text(viewing.from).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
+            .frame(height: Self.bar)
+            .frame(maxWidth: 150)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(BrowseSidebar.backHelp(viewing)) (⌘[)")
+        .accessibilityLabel(BrowseSidebar.backHelp(viewing))
     }
 
     private func step(
@@ -211,7 +241,7 @@ struct BrowsePane: View {
     /// The browser and the viewer can be in different places, and this is the way back.
     private func foot(_ state: BrowseState) -> some View {
         HStack(spacing: 8) {
-            Text(Self.count(state))
+            Text(Self.count(state, browse.viewing))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -250,8 +280,10 @@ struct BrowsePane: View {
         return types.count == 1 ? "No \(name) here" : "Nothing of these types here"
     }
 
-    static func count(_ state: BrowseState) -> String {
+    /// Among the files that are viewed together the core has the words: "6 files from 2 folders".
+    static func count(_ state: BrowseState, _ viewing: BrowseViewing? = nil) -> String {
         guard !state.reading, state.trouble.isEmpty else { return " " }
+        if let viewing, viewing.here, !viewing.says.isEmpty, state.rows == state.of, state.checked == 0 { return viewing.says }
         let items = "\(state.of.formatted()) \(state.of == 1 ? "item" : "items")"
         let listed = state.rows == state.of ? items : "\(state.rows.formatted()) of \(items)"
         return state.checked == 0 ? listed : "\(state.checked.formatted()) selected, \(listed)"

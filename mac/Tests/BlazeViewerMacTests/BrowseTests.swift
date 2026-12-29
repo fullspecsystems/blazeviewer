@@ -254,6 +254,7 @@ final class BrowseTests: XCTestCase {
                 case .pins: "[Pinned]"
                 case .place(let place, let pinned): place.name + (pinned ? "*" : "")
                 case .folder(let i): "/" + self.browse.treeRow(i).name
+                case .viewing(let viewing): "<" + viewing.name + ">"
                 }
             }
         }
@@ -463,6 +464,124 @@ final class BrowseTests: XCTestCase {
         wait("there again") { names() == two }
         browse.closeViewing()
         wait("the folder, for good") { self.browse.viewing == nil && names().count > 2 }
+    }
+
+    /// The files viewed together have a section of their own at the top of the sidebar: one row, marked while Browse lists
+    /// them. A click goes there, and its x, which is there only under the pointer, leads back to the folder for good.
+    func testTheSidebarHasTheFilesViewedTogether() throws {
+        open("Iceland")
+        let side = BrowseSidebar.Coordinator(browse)
+        let scroll = side.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            side.show(browse.state)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        show()
+        XCTAssertEqual(side.rows.first, .head("Favorites"), "no section without them")
+
+        let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+        browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
+        browse.viewPicked()
+        wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
+        show()
+        let viewing = try XCTUnwrap(browse.viewing)
+        XCTAssertEqual(Array(side.rows.prefix(3)), [.head("Viewing"), .viewing(viewing), .head("Favorites")])
+        XCTAssertEqual(table.selectedRowIndexes, [1], "marked: Browse lists them")
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
+        XCTAssertEqual(cell.textField?.stringValue, "2 Files")
+        XCTAssertTrue(cell.close.isHidden, "the x is only there under the pointer")
+        cell.pointed = true
+        XCTAssertFalse(cell.close.isHidden)
+        XCTAssertEqual(cell.close.toolTip, "Back to Iceland")
+        XCTAssertEqual(cell.accessibilityCustomActions()?.map(\.name), ["Back to Iceland"], "and the row says it, too")
+        cell.pointed = false
+        XCTAssertTrue(cell.close.isHidden)
+        // No other row has one, also not the one this view shows next.
+        let other = try XCTUnwrap(table.view(atColumn: 0, row: 3, makeIfNecessary: true) as? BrowseFolderCell)
+        other.pointed = true
+        XCTAssertTrue(other.close.isHidden)
+        XCTAssertEqual(other.accessibilityCustomActions()?.count ?? 0, 0)
+
+        // The line at the bottom has the core's words there.
+        XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), "2 files from Iceland")
+        XCTAssertEqual(BrowsePane.count(browse.state), "2 items")
+        XCTAssertEqual(BrowseSidebar.backHelp(viewing), "Back to Iceland")
+
+        // Back to the folder: the row stays, not marked, and a click on it goes there again.
+        browse.back()
+        wait("the folder again") { browse.state.rows > 2 && browse.viewing?.here == false }
+        show()
+        XCTAssertFalse(table.selectedRowIndexes.contains(1))
+        XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), BrowsePane.count(browse.state))
+        browse.showViewing()
+        wait("there again") { browse.state.rows == 2 && browse.viewing?.here == true }
+        show()
+        XCTAssertEqual(table.selectedRowIndexes, [1])
+
+        // The x: back to the folder for good.
+        let again = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
+        again.pointed = true
+        again.close.performClick(nil)
+        wait("the folder, for good") { browse.viewing == nil && browse.state.rows > 2 }
+        show()
+        XCTAssertEqual(side.rows.first, .head("Favorites"))
+        XCTAssertFalse(side.rows.contains { if case .viewing = $0 { true } else { false } })
+    }
+
+    /// Among files viewed together from several folders the list says which folder each is from, in a column that's there
+    /// by itself and goes first when there's little room. With one folder it would say nothing, and it isn't there.
+    func testTheFolderColumnIsThereAmongFilesFromSeveralFolders() throws {
+        try picture(4).write(to: root.appending(path: "Iceland/Day 2/Ice cave.jpg"))
+        open("Iceland")
+        let forget = { UserDefaults.standard.removeObject(forKey: "BrowseColumns") }
+        forget()
+        defer { forget() }
+        let (list, table, _) = try aList()
+        func shown() -> [String] { table.tableColumns.filter { !$0.isHidden }.map(\.title) }
+        let folder = { table.tableColumn(withIdentifier: .init("folder")) }
+        XCTAssertNil(folder(), "the table has none at all until it's needed")
+        XCTAssertEqual(shown(), ["Name", "Date Modified", "Size"])
+
+        // Two files of one folder: no column.
+        let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+        browse.pickRows(browse.state.version, [files[0], files[1]], keep: false)
+        browse.viewPicked()
+        wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(browse.viewing?.folders, 1)
+        XCTAssertNil(folder())
+        browse.closeViewing()
+        wait("the folder") { browse.viewing == nil && browse.state.rows > 2 }
+
+        // One from the folder and one from a folder inside it.
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), true)
+        wait("Day 2 is open") { names().starts(with: ["Day 2", "Ice cave.jpg"]) }
+        browse.pickRows(browse.state.version, [1, 2], keep: false)
+        browse.viewPicked()
+        wait("those two") { browse.state.rows == 2 && browse.viewing?.here == true }
+        XCTAssertEqual(browse.viewing?.folders, 2)
+        list.show(browse.state, width: 480)
+        XCTAssertEqual(shown(), ["Name", "Folder", "Date Modified", "Size"])
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(shown(), ["Name", "Folder", "Size"], "it takes its room before the others")
+        let column = table.column(withIdentifier: .init("folder"))
+        let said = (0..<2).map { (table.view(atColumn: column, row: $0, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue }
+        XCTAssertEqual(Set(said), ["Day 2", "Iceland"], "every file says its folder, the first one, too")
+        // With little room it's the one that stays.
+        list.show(browse.state, width: 250)
+        XCTAssertEqual(shown(), ["Name", "Folder"])
+        // Nothing of it is kept for everywhere else.
+        XCTAssertNil(UserDefaults.standard.stringArray(forKey: "BrowseColumns"))
+        browse.back()
+        wait("the folder again") { browse.viewing?.here == false }
+        list.show(browse.state, width: 400)
+        XCTAssertNil(folder())
+        XCTAssertEqual(shown(), ["Name", "Date Modified", "Size"])
     }
 
     /// A new folder, and another name for it and for a file. In a folder of the test's own.
