@@ -9,6 +9,9 @@ impl AppCore {
     /// they click anywhere else, a button for the photo included.
     pub fn browse_take_keys(&mut self, take: bool) {
         let take = take && self.browse.visible;
+        if !take {
+            (self.browse.looks_soon, self.browse.opens_soon) = (false, false);
+        }
         if std::mem::replace(&mut self.browse.has_keys, take) == take {
             return;
         }
@@ -30,6 +33,7 @@ impl AppCore {
         mods: contract::Modifiers,
         repeat: bool,
     ) -> bool {
+        self.browse.took_key = false;
         if !self.browse.has_keys {
             return false;
         }
@@ -47,14 +51,47 @@ impl AppCore {
             self.browse.layout,
             cfg!(target_os = "macos"),
         );
+        // The menu bar has some of these chords, too, for the viewer: Command+Up went up two folders at once.
+        self.browse.took_key = !matches!(meaning, Meaning::Viewer | Meaning::Nothing);
         let steps = matches!(
             meaning,
-            Meaning::Move(_) | Meaning::Line(_) | Meaning::Page(_)
+            Meaning::Move(_)
+                | Meaning::Line(_)
+                | Meaning::Page(_)
+                | Meaning::Larger
+                | Meaning::Smaller
         );
         if repeat && !steps {
             return true; // the viewer does nothing with those, either
         }
         self.browse_does(meaning)
+    }
+
+    /// Whether the last key press meant something in Browse. The host passes on what didn't.
+    pub fn browse_took_key(&self) -> bool {
+        self.browse.took_key
+    }
+
+    /// Somebody has clicked a button for this command beside the photo. When it's about the photo, the photo is what they mean,
+    /// and the keys go back to it.
+    pub fn browse_gives_way_to(&mut self, action: Action) {
+        let about = matches!(
+            of_command(action),
+            Meaning::AboutThePhoto | Meaning::Nothing
+        );
+        if self.browse.has_keys && about {
+            self.browse_take_keys(false);
+        }
+    }
+
+    /// For a command about the viewer's selection that has no [`Action`]: nobody at work in Browse means that. Whether it's
+    /// been said.
+    pub(super) fn browse_keeps_it(&mut self) -> bool {
+        let keeps = self.browse.has_keys;
+        if keeps {
+            self.browse_does(Meaning::AboutThePhoto);
+        }
+        keeps
     }
 
     /// The same for a command from the menu bar.
@@ -94,6 +131,10 @@ impl AppCore {
             Meaning::CheckAll => _ = self.browse_check_all(version),
             Meaning::UncheckAll => self.browse_uncheck_all(),
             Meaning::Refresh => self.browse_refresh(),
+            Meaning::Larger | Meaning::Smaller => {
+                let (layout, now) = (view.layout, self.browse_size(view.layout));
+                self.browse_set_size(layout, layout.next_size(now, meaning == Meaning::Larger));
+            }
             Meaning::Leave if !self.browse.filter.is_empty() => self.browse_set_filter(""),
             Meaning::Leave => self.browse_take_keys(false),
             Meaning::AboutThePhoto => {

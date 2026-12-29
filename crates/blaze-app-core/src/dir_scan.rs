@@ -68,8 +68,9 @@ pub struct DirScanState {
     pub(crate) name: String,
     /// A refresh, or a scan requested while pinned, must never seed history.
     pub(crate) remember_folder: bool,
-    /// The folder it began in.
+    /// The folder it began in, and whether it goes on below that.
     pub(crate) root: Option<std::path::PathBuf>,
+    pub(crate) recursive: bool,
 }
 
 // NOTE: there is deliberately no `started` here. Both shells kept one, but the
@@ -94,6 +95,7 @@ impl DirScanState {
             name,
             remember_folder: false,
             root: None,
+            recursive: false,
         }
     }
 

@@ -35,6 +35,9 @@ pub enum Meaning {
     CheckAll,
     UncheckAll,
     Refresh,
+    /// Larger pictures, or smaller ones.
+    Larger,
+    Smaller,
     /// Clear the filter, and without one give the keys back.
     Leave,
     /// It's the viewer's in any case.
@@ -71,7 +74,15 @@ pub fn of_key(
         }
     };
     let grid = layout == Layout::Grid;
+    // As in Finder. Without ⌘, or Ctrl elsewhere, they zoom the photo like everywhere in Blaze.
+    let sizes = match mac {
+        true => mods.logo && !mods.ctrl && !mods.alt,
+        false => mods.ctrl && !mods.logo && !mods.alt,
+    };
     match key {
+        // With Shift as well: that's how a + is typed on many keyboards.
+        Equal | NumpadAdd if sizes => Meaning::Larger,
+        Minus | NumpadSubtract if sizes && !mods.shift => Meaning::Smaller,
         ArrowUp | ArrowDown if plain => {
             let by = if key == ArrowUp { -1 } else { 1 };
             if grid {
@@ -229,6 +240,28 @@ mod tests {
         assert_eq!((from(2, -1), from(9, 1)), (2, 9), "no line there");
         assert_eq!(from(7, 1), 9, "the last line is shorter");
         assert_eq!((line_from(0, 1, 0, 3), line_from(0, 1, 4, 0)), (1, 0));
+    }
+
+    /// ⌘= and ⌘− change the pictures here (the owner, 2026-12-29). By themselves the same keys zoom the photo.
+    #[test]
+    fn the_size_has_the_keys_of_the_systems_file_browser() {
+        use BlazeKey::*;
+        let shift_and = |m: Modifiers| Modifiers { shift: true, ..m };
+        for (mac, ours, others) in [(true, "logo", "ctrl"), (false, "ctrl", "logo")] {
+            for layout in [Layout::List, Layout::Grid] {
+                let of = |key, mods| of_key(key, mods, Some(Action::ZoomIn), layout, mac);
+                let ours = with(ours);
+                assert_eq!(of(Equal, ours), Meaning::Larger);
+                assert_eq!(of(Equal, shift_and(ours)), Meaning::Larger);
+                assert_eq!(of(NumpadAdd, ours), Meaning::Larger);
+                assert_eq!(of(Minus, ours), Meaning::Smaller);
+                assert_eq!(of(NumpadSubtract, ours), Meaning::Smaller);
+                for mods in [NONE, with("shift"), with("alt"), with(others)] {
+                    assert_eq!(of(Equal, mods), Meaning::Viewer);
+                    assert_eq!(of(Minus, mods), Meaning::Viewer);
+                }
+            }
+        }
     }
 
     /// The chords people know from the file manager of their system.

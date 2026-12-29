@@ -84,7 +84,7 @@ impl AppCore {
         let superseded = self.arm_dir_scan(wire_gen, rx, progress, name);
         if let Some(scan) = &mut self.dir_scan {
             scan.remember_folder = remember_folder && self.settings.picker_dir.is_none();
-            scan.root = begins_in;
+            (scan.root, scan.recursive) = (begins_in, recursive);
         }
         superseded
     }

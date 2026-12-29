@@ -87,6 +87,19 @@ impl Layout {
         }
     }
 
+    /// The next size for the keys, larger or smaller, from any size there is. The usual ones are among them.
+    pub(crate) fn next_size(self, from: f32, larger: bool) -> f32 {
+        let steps: &[f32] = match self {
+            Layout::List => &[16.0, 20.0, 24.0, 30.0, 40.0, 52.0, 64.0],
+            Layout::Grid => &[48.0, 64.0, 92.0, 128.0, 160.0, 192.0, 224.0, 256.0],
+        };
+        let next = match larger {
+            true => steps.iter().find(|&&s| s > from),
+            false => steps.iter().rev().find(|&&s| s < from),
+        };
+        next.copied().unwrap_or(from)
+    }
+
     /// The nearest size there is, in whole points. `None` for what isn't a number.
     pub(crate) fn nearest_size(self, size: f32) -> Option<f32> {
         let sizes = self.sizes();
@@ -312,6 +325,10 @@ pub struct Browse {
     /// An arrow was pressed while the rows were still those from before the last letter. The file it leads to is shown when
     /// the new ones are there.
     pub(crate) looks_soon: bool,
+    /// The same for Return in the filter, which opens what was found.
+    pub(crate) opens_soon: bool,
+    /// The last key press meant something here, so nobody else may take it for theirs.
+    pub(crate) took_key: bool,
     /// Where Browse begins with nothing open, when the folder before it isn't there. Nobody has chosen any of them.
     pub(crate) else_begins: Vec<PathBuf>,
     /// A file that was opened and plays once it's on screen, and what was there before.
@@ -411,7 +428,7 @@ impl Browse {
         (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
         self.stale = matches!(self.place, Place::Folder(_));
         self.version += 1;
-        self.looks_soon = false;
+        (self.looks_soon, self.opens_soon) = (false, false);
         self.else_begins.clear();
         self.never_mind_the_rows();
     }

@@ -98,7 +98,7 @@ impl AppCore {
         self.follow_in_browse(); // so that it isn't cleared again a moment later
         if self.browse.filter != text {
             self.browse.filter = text.to_string();
-            self.browse.looks_soon = false;
+            (self.browse.looks_soon, self.browse.opens_soon) = (false, false);
             self.ask_browse();
         }
     }
@@ -107,7 +107,7 @@ impl AppCore {
     pub fn browse_set_types(&mut self, types: crate::media::Types) {
         if self.browse.types != types {
             self.browse.types = types;
-            self.browse.looks_soon = false;
+            (self.browse.looks_soon, self.browse.opens_soon) = (false, false);
             self.ask_browse();
         }
     }
@@ -510,7 +510,12 @@ impl AppCore {
             answer,
             asked,
         });
-        let drive = crate::readers::Place::to_list(&folder);
+        // A folder that's opened in the list may be on a drive of its own, or one the Mac asks about. That's the one that can
+        // take long, so it's the one this counts for.
+        let list = crate::readers::Place::to_list;
+        let here = list(&folder);
+        let drive = open.iter().map(|f| list(f)).find(|p| *p != here);
+        let drive = drive.unwrap_or(here);
         self.tree_readers.run(drive, off, move || {
             let read = |folder: &Path| {
                 #[cfg(test)]
@@ -538,7 +543,9 @@ impl AppCore {
         self.browse.reading = None;
         self.browse.trouble = read.as_ref().err().copied();
         self.browse.listing = read.ok();
-        self.checks_go_with_their_files();
+        if !self.browse.stale {
+            self.checks_go_with_their_files();
+        }
         self.read_for_browse(); // something may have changed in there meanwhile
         self.browse_tree_learns();
         if self.browse.listing.is_some() {
@@ -558,7 +565,7 @@ impl AppCore {
     fn checks_go_with_their_files(&mut self) {
         let id = self.ids_to_select();
         for (folder, listing) in &self.browse.parts {
-            if !self.selection.knows_any(folder) {
+            if !listing.whole || !self.selection.knows_any(folder) {
                 continue;
             }
             let files = listing.folders.len()..listing.len();
@@ -586,8 +593,12 @@ impl AppCore {
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
         new |= self.browse.poll();
-        if self.browse.looks_soon && self.browse.rows_match() {
-            self.browse_look();
+        if self.browse.rows_match() {
+            if self.browse.opens_soon {
+                self.browse_open_found();
+            } else if self.browse.looks_soon {
+                self.browse_begin_at_a_row();
+            }
         }
         self.play_whats_opened();
         // The row on screen is marked. Somebody who holds a key passes by many of them, and hears of the last one.
@@ -841,6 +852,13 @@ impl AppCore {
         let Some(id) = self.displayed_item.map(|i| self.item_id(i)) else {
             return;
         };
+        // Only some types are listed, and this one may not be among them.
+        let of = self.displayed_item;
+        let media = of.map(|i| crate::media::Media::of(self.source.as_ref(), i));
+        let types = self.browse.types;
+        if !types.is_empty() && !media.is_some_and(|m| types.has(m)) {
+            self.browse.types = Default::default();
+        }
         let place = self.place_of_viewer();
         if place != self.browse.place {
             self.browse.leave_a_trail();
@@ -894,7 +912,7 @@ impl AppCore {
         };
         // The one on screen has to be shown, too, when another one is on its way: the last click counts.
         let left = self.target_item.is_some() && self.target_item != self.displayed_item;
-        let left = left || self.something_opens();
+        let left = left || self.something_opens() || self.reads_here_again().is_some();
         let shows = (self.browse_row(row)).is_some_and(|row| !row.is_folder && (!row.here || left));
         if shows {
             let version = view.version;
@@ -961,7 +979,7 @@ impl AppCore {
         self.browse_focus(at);
         match (item, file) {
             (Some(item), _) => {
-                self.stop_what_opens();
+                self.stop_what_opens(item);
                 self.thumb_jump(item);
             }
             (None, file) => self.open_to_look(file.into_iter().collect()),
@@ -977,12 +995,72 @@ impl AppCore {
         self.opening.is_some() || another || self.bg.active_is_archive()
     }
 
-    /// Somebody has clicked a file of the deck there is, so whatever was being opened mustn't take its place.
-    fn stop_what_opens(&mut self) {
+    /// Somebody has clicked this file of the deck there is, so whatever was being opened mustn't take its place.
+    fn stop_what_opens(&mut self, clicked: usize) {
         self.stop_opening();
         if self.something_opens() {
             let slow = self.bg.cancel();
-            self.supersede(slow);
+            return self.supersede(slow);
+        }
+        // The folder on screen is being read again, perhaps for a file in it that's new and was clicked first. It has to be
+        // read, but what comes up then is this one.
+        let scan = self.reads_here_again();
+        let scan = scan.and_then(|s| Some((s.root.clone()?, s.recursive, s.remember_folder)));
+        let file = self.source.path(clicked).map(Path::to_path_buf);
+        if let (Some((root, recursive, remember_folder)), Some(file)) = (scan, file) {
+            self.effects.push(contract::CoreEffect::BeginDirScan {
+                source: blaze_core::open::Source::Scan {
+                    roots: vec![root],
+                    recursive,
+                },
+                cursor: blaze_core::open::Cursor::At(file),
+                remember_folder,
+            });
+        }
+    }
+
+    /// The folder on screen is being read again, and nothing has come of it yet.
+    fn reads_here_again(&self) -> Option<&crate::dir_scan::DirScanState> {
+        let scan = self.dir_scan.as_ref().filter(|_| !self.scan_bootstrapped);
+        scan.filter(|s| s.root.is_some() && s.root == self.scan_root)
+    }
+
+    /// Return in the filter: the keys go to the list, and what was found is opened, which is the row that's selected. Whoever
+    /// types fast is done before the rows are new, and then it's opened as soon as they are.
+    pub fn browse_open_found(&mut self) {
+        self.browse_take_keys(true);
+        self.browse.opens_soon = !self.browse.rows_match();
+        if self.browse.opens_soon {
+            return;
+        }
+        let view = self.browse_view();
+        if view.focus.is_none() && view.rows > 0 {
+            let version = view.version;
+            self.browse_focus(At { version, row: 0 });
+        }
+        self.browse_open_focus();
+    }
+
+    /// Down or Tab in the filter: on into the list, where a row is selected already, or else the first one is now.
+    pub fn browse_enter_rows(&mut self) {
+        self.browse_take_keys(true);
+        match self.browse.rows_match() {
+            true => self.browse_begin_at_a_row(),
+            false => self.browse.looks_soon = true,
+        }
+    }
+
+    /// Select the first row if none is, and show it. One that's selected already is only shown if somebody has gone there.
+    fn browse_begin_at_a_row(&mut self) {
+        let asked = std::mem::take(&mut self.browse.looks_soon);
+        let view = self.browse_view();
+        let new = view.focus.is_none() && view.rows > 0;
+        if new {
+            let version = view.version;
+            self.browse_focus(At { version, row: 0 });
+        }
+        if new || asked {
+            self.browse_look();
         }
     }
 

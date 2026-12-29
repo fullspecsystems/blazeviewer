@@ -188,8 +188,8 @@ pub enum UndoAction {
     /// Undo Deselect All (task #283): nothing happened to the files, but going through a folder again to
     /// select them takes long.
     Deselected {
-        /// The folder, archive or library they're in.
-        place: PathBuf,
+        /// The folder, archive or library they're in, and which of these it is.
+        place: (crate::selection::Deck, PathBuf),
         ids: std::collections::HashSet<String>,
         /// "12 photos"
         words: String,
@@ -313,7 +313,7 @@ mod tests {
     fn one_can_be_taken_out_of_the_middle() {
         let mut s = UndoStack::default();
         let deselected = |words: &str| UndoAction::Deselected {
-            place: PathBuf::new(),
+            place: Default::default(),
             ids: Default::default(),
             words: words.into(),
         };

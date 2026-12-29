@@ -7,6 +7,7 @@
 
 use super::compare::item_id;
 use super::*;
+use crate::selection::Deck;
 use blaze_core::Direction;
 
 impl AppCore {
@@ -97,8 +98,8 @@ impl AppCore {
 
     /// One click too many, and a long selection is gone. So it can be undone (the owner, 2026-12-24).
     pub fn deselect_all(&mut self) {
-        let (place, ids) = self.selection.all_ids();
-        let (place, ids) = (place.to_path_buf(), ids.clone());
+        let (deck, place, ids) = self.selection.all_ids();
+        let (place, ids) = ((deck, place.to_path_buf()), ids.clone());
         let words = match ids.len() == self.selection.len() {
             true => self.selection_words(),
             // Some are in other albums, and who knows what they are.
@@ -140,7 +141,7 @@ impl AppCore {
 
     pub(super) fn select_again(
         &mut self,
-        place: PathBuf,
+        place: (crate::selection::Deck, PathBuf),
         ids: std::collections::HashSet<String>,
         words: &str,
     ) {
@@ -326,10 +327,18 @@ impl AppCore {
     pub(super) fn selection_arrives(&mut self) {
         let source = self.source.clone();
         let ids = || (0..source.len()).map(|i| item_id(source.as_ref(), i));
-        self.selection.arrive(&self.root, ids);
         // As in `can_act_on_selected`, the last one tells. An empty folder is still a folder.
         let last = source.len().checked_sub(1);
-        let idle = !source.remote() && last.is_some_and(|i| source.path(i).is_none());
+        let on_disk = last.is_some_and(|i| source.path(i).is_some());
+        let recursive = self.recursive;
+        let deck = match self.scan_root {
+            _ if source.remote() => Deck::Packed,
+            Some(_) => Deck::Folder { recursive },
+            None if on_disk => Deck::Files,
+            None => Deck::Packed,
+        };
+        self.selection.arrive(deck, &self.root, ids);
+        let idle = !source.remote() && last.is_some() && !on_disk;
         self.selection.note_idle(idle);
         // While it's still being read, the rest comes later. An album of a photo library is never
         // all there is.
@@ -391,11 +400,7 @@ impl AppCore {
     /// The folder is read to its end.
     pub(super) fn selection_settles(&mut self) {
         let source = self.source.clone();
-        // Files that somebody has picked are all there is, and so is a folder with everything below it.
-        let (root, all) = (self.scan_root.clone(), self.recursive);
-        let covers = |folder: &Path| all || root.as_deref().is_none_or(|r| r == folder);
-        self.selection
-            .settle(|i| item_id(source.as_ref(), i), covers);
+        self.selection.settle(|i| item_id(source.as_ref(), i));
     }
 
     /// Whether Next and Previous go through the selected photos only. While the panel shows that:

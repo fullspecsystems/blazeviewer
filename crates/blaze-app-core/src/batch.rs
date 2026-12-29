@@ -50,6 +50,10 @@ pub(crate) struct Batch {
     /// For an undo: what failed because its folder wasn't there, and can be tried once more. Not when this was that.
     pub later: Vec<UndoAction>,
     pub again: bool,
+    /// For an undo: where files had been sorted to that aren't there any more.
+    pub withdrawn: Vec<PathBuf>,
+    /// It's the undo of a command for one file, tried once more. That one wasn't selected for it.
+    pub one: bool,
     /// A file of each folder it has changed something in.
     pub touched: Vec<PathBuf>,
     /// Files that are in their old place again, after an undo.
@@ -269,6 +273,8 @@ mod tests {
             undo: Vec::new(),
             later: Vec::new(),
             again: false,
+            withdrawn: Vec::new(),
+            one: false,
             touched: Vec::new(),
             returned: Vec::new(),
             refused: Vec::new(),

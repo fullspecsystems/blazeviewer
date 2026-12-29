@@ -36,6 +36,8 @@ pub(crate) struct Listing {
     /// The folder each entry is in, as an entry of this listing, when folders are open in it ([`weave`]). `None` for the
     /// whole of it: there's one level.
     pub above: Option<Arc<[Option<usize>]>>,
+    /// Whether that's all there is. Not for a folder that couldn't be read: nobody knows what's in there then.
+    pub whole: bool,
 }
 
 /// What's in each folder that has been read, by itself. The one that's listed, and those that are open in it.
@@ -48,6 +50,7 @@ impl Listing {
             folders: Vec::new().into(),
             facts: Some(Vec::new().into()),
             above: None,
+            whole: false,
         }
     }
 
@@ -57,6 +60,7 @@ impl Listing {
             folders: Vec::new().into(),
             facts: None,
             above: None,
+            whole: true,
         }
     }
 
@@ -228,6 +232,7 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
         folders: folders.into(),
         facts: facts.map(Into::into),
         above: None,
+        whole: true,
     })
 }
 
@@ -303,6 +308,7 @@ fn weave(order: &[PathBuf], parts: &Parts) -> Listing {
         folders: folders.into(),
         facts,
         above: Some(above.into()),
+        whole: true,
     }
 }
 

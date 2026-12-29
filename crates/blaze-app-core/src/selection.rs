@@ -9,25 +9,47 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Where a check waits for the viewer. A file on disk is in its own folder, however the viewer got to it: with the folder
-/// above, or in Browse. Everything else is only known in its archive, disc or library, so there it's that.
-fn home<'a>(place: &'a Path, id: &'a str) -> &'a Path {
-    let file = Path::new(id);
-    let folder = file
-        .parent()
-        .filter(|_| file.is_absolute() && !id.contains('\0'));
-    folder.filter(|f| f.starts_with(place)).unwrap_or(place)
+/// What the viewer has open, as far as checks go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Deck {
+    /// An archive, a disc or a library. What's in there is only known in there.
+    #[default]
+    Packed,
+    /// Files that somebody has picked, wherever they are. There may be others beside them.
+    Files,
+    /// A folder on disk, with all that's below it or without.
+    Folder { recursive: bool },
+}
+
+impl Deck {
+    /// Where a check is kept. A file on disk is in its own folder, however the viewer got to it: with the folder above, by
+    /// itself, or in Browse. Everything else is in the place it was found in.
+    fn home<'a>(self, place: &'a Path, id: &'a str) -> &'a Path {
+        let file = Path::new(id);
+        let on_disk = self != Deck::Packed && file.is_absolute() && !id.contains('\0');
+        file.parent().filter(|_| on_disk).unwrap_or(place)
+    }
+
+    /// Whether a file of `folder` that's there is in the deck, once that has been read to its end.
+    fn covers(self, place: &Path, folder: &Path) -> bool {
+        match self {
+            Deck::Packed | Deck::Folder { recursive: false } => folder == place,
+            Deck::Files => false,
+            Deck::Folder { recursive: true } => folder.starts_with(place),
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct Selection {
     /// The folder, archive or library this is about.
     place: PathBuf,
+    deck: Deck,
     ids: HashSet<String>,
     /// Those a command took away. An undo brings them back selected. Another file that turns up
     /// under such a name is not.
     left: HashSet<String>,
-    /// What was selected in the places left behind, for coming back. By folder, for files on disk ([`home`]).
+    /// What was selected in the places left behind, for coming back. By folder, for files on disk ([`Deck::home`]).
     elsewhere: HashMap<PathBuf, HashSet<String>>,
     /// Places where nothing can be done with a selection yet, such as archives.
     idle: HashSet<PathBuf>,
@@ -102,17 +124,12 @@ impl Selection {
         self.place_at(now);
     }
 
-    /// Whether checks may be waiting for files that the deck here could have.
-    fn some_wait(&self) -> bool {
-        self.elsewhere.keys().any(|f| f.starts_with(&self.place))
-    }
-
     /// The viewer has this file now, or somebody has decided about it anew. Whether it was checked.
     fn take_from_elsewhere(&mut self, id: &str) -> bool {
         if self.elsewhere.is_empty() {
             return false;
         }
-        let home = home(&self.place, id);
+        let home = self.deck.home(&self.place, id);
         let Some(ids) = self.elsewhere.get_mut(home) else {
             return false;
         };
@@ -123,10 +140,10 @@ impl Selection {
         was
     }
 
-    /// These wait until the viewer comes to their folders.
-    fn put_elsewhere(&mut self, place: &Path, ids: impl Iterator<Item = String>) {
+    /// These wait until the viewer comes to their folders. `deck`: what it had open when they were checked.
+    fn put_elsewhere(&mut self, deck: Deck, place: &Path, ids: impl Iterator<Item = String>) {
         for id in ids {
-            let home = home(place, &id);
+            let home = deck.home(place, &id);
             match self.elsewhere.get_mut(home) {
                 Some(there) => _ = there.insert(id),
                 None => {
@@ -145,32 +162,30 @@ impl Selection {
         }
     }
 
-    /// A folder has been read to its end, and of the checked files `there` are in it. Another file may turn up under the name
-    /// of one that's gone. `id`: of a file in the deck.
+    /// A folder has been read to its end, and of the checked files `there` are in it. The others are gone, and another file may
+    /// turn up under the name of one of them. The deck may have them for a while yet. `id`: of a file in there.
     pub(crate) fn keep_only(
         &mut self,
         folder: &Path,
         there: &HashSet<String>,
         id: impl Fn(usize) -> String,
     ) {
-        let mut gone = false;
         if let Some(ids) = self.elsewhere.get_mut(folder) {
             let before = ids.len();
             ids.retain(|id| there.contains(id));
-            gone |= ids.len() < before;
+            self.changes += u64::from(ids.len() < before);
             if ids.is_empty() {
                 self.elsewhere.remove(folder);
             }
         }
-        if self.missing {
-            let deck: HashSet<String> = self.items.iter().map(|&i| id(i)).collect();
-            let (place, before) = (&self.place, self.ids.len());
-            self.ids
-                .retain(|id| home(place, id) != folder || there.contains(id) || deck.contains(id));
-            gone |= self.ids.len() < before;
-            self.missing = self.items.len() < self.ids.len();
+        let (deck, place) = (self.deck, self.place.clone());
+        let gone = |id: &String| deck.home(&place, id) == folder && !there.contains(id);
+        if self.ids.iter().any(gone) {
+            let items = self.items.iter().copied().filter(|&i| !gone(&id(i)));
+            let items = items.collect();
+            self.ids.retain(|id| !gone(id));
+            self.place_at(items);
         }
-        self.changes += u64::from(gone);
     }
 
     /// Whether a file of `place` is selected, be it in the deck or in a place the viewer isn't in.
@@ -192,7 +207,7 @@ impl Selection {
     ) {
         self.changes += 1;
         // Here, but not in the deck: the folder has more than when the viewer read it.
-        let here = self.place == place;
+        let here = self.deck.covers(&self.place, place);
         let there = match here {
             true => &mut self.ids,
             false => self.elsewhere.entry(place.to_path_buf()).or_default(),
@@ -244,32 +259,34 @@ impl Selection {
         }
     }
 
-    /// The deck is complete. What isn't in it is gone, and its name may come back on another file. `covers`: whether the deck
-    /// has what's in this folder. A check in another one stays there, when the viewer no longer shows what's below its own.
-    pub(crate) fn settle(&mut self, id: impl Fn(usize) -> String, covers: impl Fn(&Path) -> bool) {
+    /// The deck is complete. What isn't in it is gone, and its name may come back on another file. A check in a folder that
+    /// the deck doesn't cover stays there: the viewer may only have stopped showing what's below its own.
+    pub(crate) fn settle(&mut self, id: impl Fn(usize) -> String) {
         if self.missing {
             let here = self.items.iter().map(|&i| id(i)).collect();
             let all = std::mem::replace(&mut self.ids, here);
-            let place = self.place.clone();
+            let (deck, place) = (self.deck, self.place.clone());
             let others = |id: &String| {
-                let home = home(&place, id);
-                home != place && !covers(home)
+                let home = deck.home(&place, id);
+                home != place && !deck.covers(&place, home)
             };
             let others: Vec<_> = all.into_iter().filter(others).collect();
-            self.put_elsewhere(&place, others.into_iter());
+            let others = others.into_iter().filter(|id| !self.ids.contains(id));
+            let others: Vec<_> = others.collect();
+            self.put_elsewhere(deck, &place, others.into_iter());
             self.missing = false;
         }
     }
 
     /// Everything that's selected in this place, in other albums of a library too, and where that is.
-    pub(crate) fn all_ids(&self) -> (&Path, &HashSet<String>) {
-        (&self.place, &self.ids)
+    pub(crate) fn all_ids(&self) -> (Deck, &Path, &HashSet<String>) {
+        (self.deck, &self.place, &self.ids)
     }
 
     /// Selected as they were. `deck` = the ids of what's open now, for when that's the place.
     pub(crate) fn select_again<I: Iterator<Item = String>>(
         &mut self,
-        place: PathBuf,
+        (was, place): (Deck, PathBuf),
         ids: HashSet<String>,
         deck: impl FnOnce() -> I,
     ) {
@@ -277,8 +294,9 @@ impl Selection {
             self.ids.extend(ids);
             self.find(0, HashSet::new(), deck);
         } else {
-            self.put_elsewhere(&place, ids.into_iter());
+            self.put_elsewhere(was, &place, ids.into_iter());
             // The viewer may be in one of their folders now.
+            self.bring_here();
             self.find(0, self.items.iter().copied().collect(), deck);
         }
     }
@@ -313,16 +331,23 @@ impl Selection {
     /// for when something is selected.
     pub(crate) fn arrive<I: Iterator<Item = String>>(
         &mut self,
+        deck: Deck,
         place: &Path,
         ids: impl FnOnce() -> I,
     ) {
+        if self.place == place && self.deck != deck {
+            // The same folder, with what's below it now, or without. Or only some files of it.
+            self.deck = deck;
+            self.missing = true;
+            self.bring_here();
+        }
         if self.place != place {
             let left = std::mem::take(&mut self.ids);
             let was = self.place.clone();
-            self.put_elsewhere(&was, left.into_iter());
-            self.place = place.to_path_buf();
+            self.put_elsewhere(self.deck, &was, left.into_iter());
+            (self.place, self.deck) = (place.to_path_buf(), deck);
             self.left.clear();
-            self.ids = self.elsewhere.remove(place).unwrap_or_default();
+            self.bring_here();
             self.only = false;
             self.all = None;
         }
@@ -332,9 +357,7 @@ impl Selection {
             let all = ids().enumerate();
             let all = all.filter(|(_, id)| !id.is_empty() && !but.contains(id));
             let (at, ids): (HashSet<_>, Vec<_>) = all.unzip();
-            if self.some_wait() {
-                ids.iter().for_each(|id| _ = self.take_from_elsewhere(id));
-            }
+            ids.iter().for_each(|id| _ = self.take_from_elsewhere(id));
             self.ids.extend(ids);
             self.place_at(at);
         } else {
@@ -378,8 +401,23 @@ impl Selection {
         if self.all.is_some() {
             let new = ids().enumerate().map(|(i, id)| (first + i, id));
             self.set(new, true);
-        } else if self.missing || self.some_wait() {
+        } else if self.missing || self.picked() {
             self.find(first, self.items.iter().copied().collect(), ids);
+        }
+    }
+
+    /// The viewer has files that somebody picked, and any of them may be checked in its folder.
+    fn picked(&self) -> bool {
+        self.deck == Deck::Files && !self.elsewhere.is_empty()
+    }
+
+    /// The checks of all folders that the deck covers. Where they are in it turns out when it's read.
+    fn bring_here(&mut self) {
+        let covered = |f: &&PathBuf| self.deck.covers(&self.place, f);
+        let folders: Vec<PathBuf> = self.elsewhere.keys().filter(covered).cloned().collect();
+        for folder in folders {
+            self.ids
+                .extend(self.elsewhere.remove(&folder).into_iter().flatten());
         }
     }
 
@@ -389,10 +427,10 @@ impl Selection {
         mut now: HashSet<usize>,
         ids: impl FnOnce() -> I,
     ) {
-        let some_wait = self.some_wait();
-        if some_wait || !self.ids.is_empty() {
+        let picked = self.picked();
+        if picked || !self.ids.is_empty() {
             for (i, id) in ids().enumerate() {
-                if some_wait && self.take_from_elsewhere(&id) {
+                if picked && self.take_from_elsewhere(&id) {
                     now.insert(first + i);
                     self.ids.insert(id);
                 } else if self.ids.contains(&id) {
@@ -479,7 +517,7 @@ mod tests {
     }
 
     fn deck(s: &mut Selection, place: &str, names: &str) {
-        s.arrive(Path::new(place), || ids(names));
+        s.arrive(Deck::Packed, Path::new(place), || ids(names));
     }
 
     fn click(s: &mut Selection, names: &str, item: usize, through: bool) {
@@ -611,7 +649,7 @@ mod tests {
         deck(&mut s, "a", "yz");
         assert_eq!(*s.items(), [0, 1]);
         deck(&mut s, "a", "z");
-        s.settle(id("z"), |_| true);
+        s.settle(id("z"));
         deck(&mut s, "a", "xyz");
         assert_eq!(*s.items(), [2]);
         // An undo is another matter.

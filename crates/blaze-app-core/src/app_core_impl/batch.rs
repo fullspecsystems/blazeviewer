@@ -74,6 +74,10 @@ impl AppCore {
 
     /// Everything that's selected goes to the folder of Quick Sort slot `index` (from 0).
     pub fn sort_selected(&mut self, index: u8) {
+        // Files may be checked in Browse as well, and these aren't those.
+        if self.browse_keeps_it() {
+            return;
+        }
         if self.library_can_change() {
             return self.add_to_album_slot(index, true);
         }
@@ -204,6 +208,8 @@ impl AppCore {
             undo: Vec::new(),
             later: Vec::new(),
             again: false,
+            withdrawn: Vec::new(),
+            one: false,
             touched: Vec::new(),
             returned: Vec::new(),
             failed: Vec::new(),
@@ -235,6 +241,20 @@ impl AppCore {
         let near = (at..self.source.len()).chain((0..at).rev()).find(stays);
         let start = near.map(|to| (0..to).filter(stays).count());
         self.leave_deck(&gone, start);
+    }
+
+    /// These files aren't there any more, so the deck shouldn't show them.
+    pub(super) fn take_out_paths(&mut self, gone: &[PathBuf]) {
+        if gone.is_empty() {
+            return;
+        }
+        self.flush_pending_delete();
+        let gone: HashSet<&Path> = gone.iter().map(PathBuf::as_path).collect();
+        let is_gone = |i: &usize| self.source.path(*i).is_some_and(|p| gone.contains(p));
+        let items: HashSet<usize> = (0..self.source.len()).filter(is_gone).collect();
+        if !items.is_empty() {
+            self.take_out(items);
+        }
     }
 
     pub(super) fn batch_running(&self) -> bool {
@@ -321,14 +341,21 @@ impl AppCore {
             SortDone::Undone {
                 index,
                 from,
+                to,
                 mode,
                 result,
                 again,
                 ..
             } => match result {
                 // A copy went away again. The photo never left.
-                Ok(_) if mode == SortMode::Copy => b.kept.push(from),
+                Ok(_) if mode == SortMode::Copy => {
+                    b.kept.push(from);
+                    b.withdrawn.push(to);
+                }
                 Ok(how) => {
+                    if how == mode {
+                        b.withdrawn.push(to);
+                    }
                     b.copies_left += usize::from(how != mode);
                     b.returned.push((index.unwrap_or_default(), from));
                 }
@@ -390,36 +417,36 @@ impl AppCore {
             true => std::mem::take(&mut b.returned),
             false => b.stayed(),
         };
+        // The folder that's open now may be the one they had been sorted into, or have that below it.
+        self.take_out_paths(&b.withdrawn);
         // One file that's back in a folder nobody is looking at: which one, and where.
         let mut one = None;
+        if let ([(_, file)], true) = (&back[..], b.one) {
+            one = Some(format!(
+                "Restored {}",
+                crate::engine::file_name_of(&file.to_string_lossy())
+            ));
+        }
         if b.elsewhere {
             let back: Vec<PathBuf> = back.into_iter().map(|(_, path)| path).collect();
-            // After an undo, others may have gone from the folder that's open now.
-            let all = back.iter().chain(b.touched.iter().filter(|_| undoing));
-            let all: Vec<PathBuf> = all.cloned().collect();
-            self.files_came_back(&all);
+            self.files_came_back(&back);
             if let ([file], true) = (&back[..], undoing) {
                 one = Some(format!("Restored {}", crate::undo::back_in(file)));
             }
         } else {
             let back: Vec<Placed> = back.into_iter().filter(|(_, p)| p.is_file()).collect();
             let kept = std::mem::take(&mut b.kept);
-            // They had been sorted into a folder below this one, and the deck has it, too.
-            let stays = |p: &PathBuf| kept.contains(p) || back.iter().any(|(_, b)| b == p);
-            let gone = |p: &&PathBuf| !stays(p) && self.index_of_path(p).is_some();
-            let gone = undoing && b.touched.iter().any(|p| gone(&p));
             if !back.is_empty() || !kept.is_empty() {
                 let paths = back.iter().map(|(_, p)| p).chain(&kept);
-                self.selection.expect(paths.map(|p| path_id(p)));
+                // Those a command was about are selected again, as they were. One file by itself never was, for that.
+                let ids: Vec<_> = paths.map(|p| path_id(p)).collect();
+                self.selection.expect(ids.into_iter().filter(|_| !b.one));
                 if !back.is_empty() && (undoing || !b.taken.is_empty()) {
                     let first = back.iter().min().map(|(_, p)| p.clone());
                     self.reinsert(back, first.as_deref().filter(|_| undoing));
                 }
                 self.selection_arrives();
                 self.selection_changed();
-            }
-            if gone {
-                self.rescan_current_folder();
             }
         }
         if !b.refused.is_empty() && !b.elsewhere && !self.dialog_open && !self.quitting() {
@@ -513,6 +540,8 @@ impl AppCore {
     /// `again`: it has failed once already.
     pub(super) fn undo_batch(&mut self, photos: bool, entries: Vec<UndoAction>, again: bool) {
         let id = self.next_batch();
+        // Many go together as a batch, and that says so by itself.
+        let one = entries.len() == 1 && !photos;
         let work = |entry| match entry {
             UndoAction::Sorted {
                 index,
@@ -557,6 +586,7 @@ impl AppCore {
         self.open_batch(id, What::Undo, work.len(), photos);
         if let Some(b) = self.selection.batches.last_mut() {
             b.again = again;
+            b.one = again && one;
         }
         for work in work {
             self.submit_for(id, work);

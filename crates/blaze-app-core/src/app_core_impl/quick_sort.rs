@@ -134,9 +134,10 @@ impl AppCore {
                     ..
                 } => {
                     self.browse_hears_of(&[from.clone(), to.clone()]);
-                    // It had been sorted into a folder below the open one, which has it, too.
-                    let here = result.is_ok() && current && index.is_some();
-                    let gone = here && self.index_of_path(&to).is_some();
+                    // The folder that's open now may be the one it had been sorted into, or have that below it.
+                    if result == Ok(mode) {
+                        self.take_out_paths(std::slice::from_ref(&to));
+                    }
                     if let Some(mut again) = again {
                         if !current {
                             again.leave_deck();
@@ -173,7 +174,7 @@ impl AppCore {
                         }
                     } else {
                         // Another folder is open, so it says where.
-                        self.files_came_back(&[from.clone(), to]);
+                        self.files_came_back(std::slice::from_ref(&from));
                         let back = crate::undo::back_in(&from);
                         match result {
                             Ok(SortMode::Copy) if mode == SortMode::Move => {
@@ -189,9 +190,6 @@ impl AppCore {
                                 self.show_toast_icon(&format!("Returned {back}"), ToastIcon::Undo);
                             }
                         }
-                    }
-                    if gone {
-                        self.rescan_current_folder();
                     }
                 }
                 SortDone::Trashed(..) | SortDone::Restored { .. } => {} // only ever in a batch

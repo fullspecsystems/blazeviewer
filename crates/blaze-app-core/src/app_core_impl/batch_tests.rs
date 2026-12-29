@@ -677,14 +677,18 @@ fn undo_takes_files_out_of_the_open_folder_too() {
             } else {
                 vec!["a.jpg", "b.jpg"]
             };
-            std::fs::write(r.dir.0.join(folder).join("mine.jpg"), "mine").unwrap();
+            // With another file in there, and with nothing left at all.
+            let mine = r.dir.0.join(folder).join("mine.jpg");
+            if slot == 0 {
+                std::fs::write(mine, "mine").unwrap();
+            }
             r.open(folder, &[]);
-            assert_eq!(r.deck().len(), sorted.len() + 1, "{folder}");
+            assert_eq!(r.deck().len(), sorted.len() + 1 - slot as usize, "{folder}");
             r.core.undo();
             r.finish_sorting();
             r.settle();
-            r.rescan();
-            assert_eq!(r.deck(), ["mine.jpg"], "{folder}, one: {one}");
+            let left = if slot == 0 { vec!["mine.jpg"] } else { vec![] };
+            assert_eq!(r.deck(), left, "{folder}, one: {one}");
             assert_eq!(r.files("photos"), ABCDE);
         }
     }
@@ -775,7 +779,9 @@ fn undo_waits_for_a_drive_that_was_pulled_out() {
         r.core.undo();
         r.settle();
         assert_eq!(r.undo_title().as_deref(), Some("Undo Delete d.jpg"));
+        assert_eq!(r.selected(), [""; 0], "it wasn't before, either");
         if comes_back {
+            assert!(r.said().starts_with("Restored b.jpg"), "{}", r.said());
             assert_eq!(r.files("photos"), ["a.jpg", "b.jpg", "c.jpg", "e.jpg"]);
             r.core.undo();
             r.settle();

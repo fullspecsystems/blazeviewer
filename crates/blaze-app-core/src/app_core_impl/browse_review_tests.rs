@@ -390,7 +390,8 @@ fn a_check_is_found_in_what_comes_later() {
         ids(&["trip/in/x.jpg"]),
         true,
     );
-    s.arrive(Path::new(&root_path("trip")), || ids(&["trip/a.jpg"]));
+    let deck = crate::selection::Deck::Folder { recursive: true };
+    s.arrive(deck, Path::new(&root_path("trip")), || ids(&["trip/a.jpg"]));
     assert_eq!(s.len(), 0);
     s.grow(1, || ids(&["trip/in/w.jpg", "trip/in/x.jpg"]));
     assert_eq!(*s.items(), [2]);
@@ -410,11 +411,12 @@ fn a_new_file_doesnt_inherit_a_check() {
     for (folder, file) in [
         ("other", "z.jpg"),
         ("trip/in", "x.jpg"),
-        ("trip", "late.jpg"),
+        ("trip", "late.jpg"), // new to the viewer
+        ("trip", "b.jpg"),    // and one it has
     ] {
         let mut core = viewing(&root, "trip", 0);
         let path = root.join(folder).join(file);
-        std::fs::write(&path, b"x").unwrap(); // the third one is new to the viewer
+        std::fs::write(&path, b"x").unwrap();
         core.browse_to(root.join(folder));
         core.browse_refresh();
         settle(&mut core);
@@ -428,8 +430,232 @@ fn a_new_file_doesnt_inherit_a_check() {
         settle(&mut core);
         let row = core.browse_row(row_of(&core, file).row).unwrap();
         assert!(!row.checked, "{folder}/{file}");
-        if folder == "trip" {
+        assert_eq!(selected(&core), [""; 0]);
+        if file == "late.jpg" {
             std::fs::remove_file(&path).unwrap();
         }
     }
+}
+
+/// Somebody opens a few files they've picked, from two folders. The ones among them that are checked are selected, and the
+/// others stay checked where they are.
+#[test]
+fn picked_files_bring_their_checks_along() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip/in", 0);
+    for (folder, names) in [("other", vec!["z.jpg"]), ("trip", vec!["a.jpg", "b.jpg"])] {
+        core.browse_to(root.join(folder));
+        settle(&mut core);
+        for name in names {
+            assert!(core.browse_check(row_of(&core, name), false));
+        }
+    }
+    let picked = vec![
+        root.join("trip/a.jpg"),
+        root.join("trip/c.jpg"),
+        root.join("other/z.jpg"),
+    ];
+    let deck = Arc::new(FsSource::new(picked));
+    core.rebuild_playlist(deck, root.join("trip"), None, false, 0);
+    shown(&mut core);
+    settle(&mut core);
+    assert_eq!(selected(&core), ["a.jpg", "z.jpg"]);
+    view(&mut core, &root.join("trip"), false);
+    assert_eq!(selected(&core), ["a.jpg", "b.jpg"]);
+    view(&mut core, &root.join("other"), false);
+    assert_eq!(selected(&core), ["z.jpg"]);
+}
+
+/// Nobody can look into an open folder for a moment. That doesn't say that the checked files in it are gone.
+#[test]
+fn checks_outlast_a_folder_that_cant_be_read() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "other", 0);
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    assert!(core.browse_set_open(row_of(&core, "in"), true));
+    settle(&mut core);
+    assert!(core.browse_check(row_of(&core, "x.jpg"), false));
+    core.browse.read = Some(Arc::new(|folder, shown, off| {
+        match folder.ends_with("in") {
+            true => Err(Trouble::NotAllowed),
+            false => crate::browse_folder::read(folder, shown, off),
+        }
+    }));
+    core.browse_refresh();
+    settle(&mut core);
+    assert!(!rows(&core).iter().any(|n| n == "x.jpg"));
+    core.browse.read = None;
+    core.browse_refresh();
+    settle(&mut core);
+    let row = core.browse_row(row_of(&core, "x.jpg").row).unwrap();
+    assert!(row.checked);
+}
+
+/// A file that's new in the folder on screen is clicked, for which the folder is read again. Before that has come to
+/// anything, another one is clicked.
+#[test]
+fn the_last_click_wins_in_the_same_folder() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    std::fs::write(root.join("trip/new.jpg"), b"x").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    core.browse_click(row_of(&core, "new.jpg"));
+    begin(&mut core);
+    core.browse_click(row_of(&core, "c.jpg"));
+    assert_eq!(wanted(&core), "c.jpg");
+    begin(&mut core);
+    wait(&mut core, "it's read", |c| !c.scanning);
+    assert_eq!(core.source.len(), 5, "the new one is there");
+    let current = core.playlist.current().unwrap();
+    assert_eq!(core.source.name(current), "c.jpg");
+}
+
+/// Somebody types and presses Return, faster than the rows are made. What was selected before isn't what they've typed.
+#[test]
+fn return_right_after_typing_opens_what_is_found() {
+    let (_dir, root) = tree(&FILES);
+    for typed in ["lake", "x"] {
+        let mut core = viewing(&root, "trip", 0);
+        core.browse_set_filter(typed);
+        core.browse_open_found();
+        assert_eq!(wanted(&core), "a.jpg", "not yet");
+        settle(&mut core);
+        assert_eq!(
+            wanted(&core),
+            if typed == "x" { "a.jpg" } else { "lake.jpg" }
+        );
+        assert!(core.browse_view().has_keys);
+    }
+    // Down goes into the list, and there the file that's found is shown.
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_set_filter("lake");
+    core.browse_enter_rows();
+    settle(&mut core);
+    assert_eq!(wanted(&core), "lake.jpg");
+    // Whoever has clicked the photo meanwhile doesn't want that any more.
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_set_filter("lake");
+    core.browse_open_found();
+    core.browse_take_keys(false);
+    settle(&mut core);
+    assert_eq!(wanted(&core), "a.jpg");
+}
+
+/// Only films are listed, and somebody asks for the photo on screen.
+#[test]
+fn show_current_photo_lists_its_type() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let only = |media| crate::media::Types::default().with(media, true);
+    core.browse_set_types(only(crate::media::Media::Video));
+    settle(&mut core);
+    assert_eq!(rows(&core), ["in"]);
+    core.browse_show_current();
+    settle(&mut core);
+    assert_eq!(focused(&core).as_deref(), Some("a.jpg"));
+    core.browse_set_types(only(crate::media::Media::Photo));
+    core.browse_show_current();
+    settle(&mut core);
+    let types = core.browse_view().types;
+    assert_eq!(types, only(crate::media::Media::Photo), "it's among those");
+}
+
+fn press(core: &mut AppCore, key: BlazeKey, mods: contract::Modifiers) {
+    core.handle(CoreEvent::KeyDown {
+        key,
+        mods,
+        repeat: false,
+    });
+    core.handle(CoreEvent::KeyUp { key });
+}
+
+/// Command+= and Command+- in Browse (the owner, 2026-12-29), each layout by itself. By the photo they do what they always did.
+#[test]
+fn keys_change_the_size_of_the_pictures() {
+    use crate::browse::Layout;
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let mac = cfg!(target_os = "macos");
+    let mods = contract::Modifiers {
+        logo: mac,
+        ctrl: !mac,
+        ..Default::default()
+    };
+    for layout in [Layout::List, Layout::Grid] {
+        core.browse_set_layout(layout);
+        let usual = core.browse_size(layout);
+        press(&mut core, BlazeKey::Equal, mods);
+        assert_eq!(core.browse_size(layout), usual, "the photo has the keys");
+        assert!(!core.browse_took_key());
+        core.browse_take_keys(true);
+        press(&mut core, BlazeKey::Equal, mods);
+        assert!(core.browse_took_key());
+        assert!(core.browse_size(layout) > usual);
+        press(&mut core, BlazeKey::Minus, mods);
+        assert_eq!(core.browse_size(layout), usual);
+        for _ in 0..20 {
+            press(&mut core, BlazeKey::Minus, mods);
+        }
+        assert_eq!(core.browse_size(layout), *layout.sizes().start());
+        for _ in 0..20 {
+            press(&mut core, BlazeKey::Equal, mods);
+        }
+        assert_eq!(core.browse_size(layout), *layout.sizes().end());
+        // From between two steps, it's the next one in that direction.
+        core.browse_set_size(layout, 50.0);
+        press(&mut core, BlazeKey::Equal, mods);
+        assert!((51.0..=64.0).contains(&core.browse_size(layout)));
+        core.browse_take_keys(false);
+    }
+    assert_eq!(wanted(&core), "a.jpg");
+}
+
+/// A chord that means something here isn't also the menu bar's: Command+Up went up two folders at once. What Browse has no use
+/// for is still everybody else's.
+#[test]
+fn the_host_hears_whose_key_it_was() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip/in", 0);
+    let chord = contract::Modifiers {
+        logo: cfg!(target_os = "macos"),
+        alt: !cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    press(&mut core, BlazeKey::ArrowUp, chord);
+    assert!(!core.browse_took_key(), "the photo has the keys");
+    core.browse_take_keys(true);
+    press(&mut core, BlazeKey::ArrowUp, chord);
+    assert!(core.browse_took_key());
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(root.join("trip")));
+    press(&mut core, BlazeKey::KeyM, chord); // Minimize
+    assert!(!core.browse_took_key());
+}
+
+/// Files are selected in the viewer, and others are checked in Browse. A menu for the selected ones does nothing while
+/// somebody is at work in Browse, or it would move files they aren't looking at.
+#[test]
+fn a_menu_doesnt_move_the_viewers_files_from_browse() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.native_toast = true;
+    core.settings.quick_sort[0].folder = Some(root.join("other"));
+    core.click_selected(1, false);
+    core.browse_take_keys(true);
+    core.sort_selected(0);
+    assert!(!core.batch_running());
+    let said = core
+        .toast_native
+        .as_ref()
+        .map_or("", |t| t.message.as_str());
+    assert!(said.starts_with("The keys are in the file list"), "{said}");
+    // A button beside the photo is about the photo, and one about a panel isn't.
+    core.browse_gives_way_to(Action::Thumbnails);
+    assert!(core.browse_view().has_keys);
+    core.browse_gives_way_to(Action::RotateCw);
+    assert!(!core.browse_view().has_keys);
+    core.sort_selected(0);
+    assert!(core.batch_running());
 }
