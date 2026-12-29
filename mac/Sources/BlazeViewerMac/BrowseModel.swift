@@ -149,9 +149,25 @@ final class BrowseModel {
     /// The last of those that the field has answered. It may not have been there yet when it was asked for.
     @ObservationIgnored var filterAnswered = 0
 
-    /// The widths, for as long as the app runs.
-    var treeWidth: CGFloat = 160
-    var listWidth: CGFloat = 340
+    /// How wide the sidebar and the list are. They're how somebody has set the pane up, so they're kept for the next
+    /// start, as the columns are (`kept`). Where Browse was isn't.
+    var treeWidth: CGFloat = 160 { didSet { keep(treeWidth, Self.treeKey, was: oldValue) } }
+    var listWidth: CGFloat = 340 { didSet { keep(listWidth, Self.listKey, was: oldValue) } }
+    static let (treeKey, listKey) = ("BrowseSidebarWidth", "BrowseListWidth")
+    /// Where they're kept. `nil` in a test, which writes nothing anywhere unless it's about this.
+    @ObservationIgnored private let kept: UserDefaults?
+
+    private func keep(_ width: CGFloat, _ key: String, was: CGFloat) {
+        // Not what was just read from there, and not the same again with every point of a drag that changes nothing.
+        guard let kept, width != was, width.isFinite, kept.object(forKey: key) as? Double != Double(width) else { return }
+        kept.set(Double(width), forKey: key)
+    }
+
+    /// A width that was kept, if it's one a pane can have. What it's held to on the screen is the pane's business.
+    private static func width(_ key: String, in kept: UserDefaults?) -> CGFloat? {
+        guard let width = kept?.object(forKey: key) as? Double, width.isFinite, (60...4000).contains(width) else { return nil }
+        return CGFloat(width)
+    }
 
     @ObservationIgnored private let core: AppCoreHandle
     /// Have the core go on, and take in what it says.
@@ -173,12 +189,16 @@ final class BrowseModel {
 
     /// `on`: for tests, which don't need the switch.
     init(
-        core: AppCoreHandle, on: Bool = BrowseModel.isOn, places: BrowsePlaces? = nil, pump: @escaping () -> Void
+        core: AppCoreHandle, on: Bool = BrowseModel.isOn, places: BrowsePlaces? = nil, kept: UserDefaults? = nil,
+        pump: @escaping () -> Void
     ) {
         self.core = core
         self.places = places
         self.on = on
+        self.kept = kept
         self.pump = pump
+        if let width = Self.width(Self.treeKey, in: kept) { treeWidth = width }
+        if let width = Self.width(Self.listKey, in: kept) { listWidth = width }
     }
 
     /// Something about a panel has changed.

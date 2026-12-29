@@ -494,6 +494,13 @@ pub struct Settings {
     pub browse_grid_size: Option<f32>,
     /// Whether Browse has its column with favorites, pins, drives and folders beside the list (the owner, 2026-12-29).
     pub browse_sidebar: bool,
+    /// How somebody left Browse, for every folder (task #260): tiles and not a list, and the order of the rows by its name
+    /// ("name", "size", "modified", "kind"; anything else is the usual order, folder by folder). Which folder Browse was
+    /// in, and what was selected or filtered there, is never kept.
+    pub browse_grid: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub browse_sort: String,
+    pub browse_sort_reversed: bool,
     /// **Export mode's preferences** (task #89, rung 2): format, JPEG quality, PNG
     /// compression, size. Preferences only (privacy #2) — never what was exported or where;
     /// *Strip metadata* is deliberately absent (it starts checked at every entry).
@@ -588,6 +595,9 @@ impl Default for Settings {
             browse_list_size: None,
             browse_grid_size: None,
             browse_sidebar: true,
+            browse_grid: false,
+            browse_sort: String::new(),
+            browse_sort_reversed: false,
             export: crate::export_panel::ExportPrefs::default(),
             load_notice: false,
         }

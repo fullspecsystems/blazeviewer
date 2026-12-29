@@ -29,7 +29,7 @@ final class CoreModel {
     private let core: AppCoreHandle
     /// The file browser beside the photo, a trial behind a switch (task #260).
     @ObservationIgnored private(set) lazy var browse: BrowseModel = {
-        let browse = BrowseModel(core: core, places: BrowsePlaces()) { [weak self] in
+        let browse = BrowseModel(core: core, places: BrowsePlaces(), kept: .standard) { [weak self] in
             self?.kick()
             self?.drainEffects()
         }

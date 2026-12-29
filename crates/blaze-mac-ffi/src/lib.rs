@@ -351,6 +351,7 @@ impl AppCoreHandle {
         if in_a_swift_test() {
             core.persist_prefs = false;
             core.settings = blaze_app_core::settings::Settings::default();
+            core.browse = Default::default(); // nor how whoever runs this left Browse
         }
         // This host presents the Help panel + the empty-state Open panel natively
         // (task #54, mac-first): the core suppresses their HUD rasterization and signals
@@ -8199,8 +8200,9 @@ mod tests {
     pub(crate) fn test_handle(width: u32, height: u32, scale: f32) -> AppCoreHandle {
         let mut h = AppCoreHandle::new(width, height, scale);
         h.core.persist_prefs = false;
-        // Whoever runs this has settings of their own, and these tests aren't about those.
+        // Whoever runs this has settings of their own, and these tests aren't about those. Nor about how they left Browse.
         h.core.settings = blaze_app_core::settings::Settings::default();
+        h.core.browse = Default::default();
         h
     }
 

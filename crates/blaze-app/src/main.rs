@@ -1358,7 +1358,8 @@ impl App {
             library_view: None,
             library_readers: Default::default(),
             selection: Default::default(),
-            browse: Default::default(),
+            // As it was left: a list or tiles, and the order of the rows.
+            browse: blaze_app_core::browse::Browse::kept(&settings),
             anim_stream: None,
             video: None,
             audio_play: None,

@@ -35,7 +35,7 @@ impl AppCore {
     }
 
     /// Write the settings once somebody has stopped changing them, together with where the window is.
-    fn save_settings_soon(&mut self) {
+    pub(super) fn save_settings_soon(&mut self) {
         self.geometry_save_at = Some(self.now + SETTLED);
     }
 
@@ -114,6 +114,60 @@ mod tests {
         core.browse_set_size(Layout::Grid, 100.0);
         core.finish_file_work_for_exit(Duration::ZERO);
         assert_eq!(core.geometry_save_at, None);
+    }
+
+    /// A list or tiles, and the order of the rows, are how somebody likes Browse: they're kept and come back with the next
+    /// start. Where Browse was and what was filtered there are not.
+    #[test]
+    fn the_layout_and_the_order_are_kept() {
+        use crate::browse::{Browse, Sort, SortBy};
+        let mut core = test_core();
+        let by_size = Sort {
+            by: SortBy::Size,
+            reversed: true,
+        };
+        core.browse_set_layout(Layout::Grid);
+        assert!(core.settings.browse_grid);
+        assert!(
+            core.geometry_save_at.take().is_some(),
+            "written once somebody has stopped"
+        );
+        core.browse_set_layout(Layout::Grid); // nothing new
+        assert_eq!(core.geometry_save_at, None);
+        core.browse_set_sort(by_size);
+        assert_eq!(core.settings.browse_sort, "size");
+        assert!(core.settings.browse_sort_reversed);
+        assert!(core.geometry_save_at.take().is_some());
+        core.browse_set_sort(by_size);
+        assert_eq!(core.geometry_save_at, None);
+
+        // A folder and a filter leave nothing in the file.
+        core.show_browse(true);
+        core.browse_to(std::env::temp_dir().join("blaze-nobody-keeps-this"));
+        core.browse_set_filter("zebra");
+        let text = toml::to_string(&core.settings).unwrap();
+        assert!(
+            !text.contains("zebra") && !text.contains("nobody-keeps-this"),
+            "{text}"
+        );
+
+        // Through the file and back.
+        let read: Settings = toml::from_str(&text).unwrap();
+        let again = Browse::kept(&read);
+        assert_eq!((again.layout, again.sort), (Layout::Grid, by_size));
+        assert!(again.filter.is_empty() && !again.visible);
+        // The usual order has no line. A name nobody knows is the usual order, and the rest of the file still counts.
+        let usual = toml::to_string(&Settings::default()).unwrap();
+        assert!(!usual.contains("browse_sort ="), "{usual}");
+        assert_eq!(Browse::kept(&Settings::default()).layout, Layout::List);
+        let odd: Settings = toml::from_str("browse_sort = \"colour\"\nbrowse_grid = true").unwrap();
+        assert_eq!(Browse::kept(&odd).sort, Sort::default());
+        assert_eq!(Browse::kept(&odd).layout, Layout::Grid);
+        // Back to the usual order: its line goes.
+        core.browse_set_sort(Sort::default());
+        assert!(!toml::to_string(&core.settings)
+            .unwrap()
+            .contains("browse_sort ="));
     }
 
     #[test]

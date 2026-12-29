@@ -569,6 +569,8 @@ impl AppCore {
                                                    // line cannot go stale as fields are added.
         core.subtitles = crate::subtitle_engine::SubtitleEngine::from_settings(&settings);
         core.keymap = Keymap::load();
+        // Browse as it was left: a list or tiles, and the order of the rows.
+        core.browse = crate::browse::Browse::kept(&settings);
         core.settings = settings;
         core.hud = hud::Hud::load();
         core.persist_prefs = true; // a live host persists the remembered last_folder

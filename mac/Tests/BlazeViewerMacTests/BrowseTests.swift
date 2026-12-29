@@ -626,6 +626,34 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: hidden), .text, "Browse isn't there")
     }
 
+    // MARK: What Browse remembers
+
+    /// How wide the sidebar and the list are is how somebody has set the pane up: both come back with the next start. A
+    /// width no pane can have isn't taken, and a model that's given nowhere to keep them writes nothing.
+    func testTheWidthsComeBack() throws {
+        let name = "blaze-browse-test-\(UUID().uuidString)"
+        let kept = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { kept.removePersistentDomain(forName: name) }
+        let first = BrowseModel(core: core, on: true, kept: kept) {}
+        XCTAssertEqual([first.treeWidth, first.listWidth], [160, 340], "the usual ones")
+        XCTAssertNil(kept.object(forKey: BrowseModel.listKey), "nothing is written for a width nobody has changed")
+        first.treeWidth = 212
+        first.listWidth = 478
+        let second = BrowseModel(core: core, on: true, kept: kept) {}
+        XCTAssertEqual([second.treeWidth, second.listWidth], [212, 478])
+
+        kept.set(Double.nan, forKey: BrowseModel.treeKey)
+        kept.set(-20.0, forKey: BrowseModel.listKey)
+        let third = BrowseModel(core: core, on: true, kept: kept) {}
+        XCTAssertEqual([third.treeWidth, third.listWidth], [160, 340], "a width no pane can have")
+        kept.set("wide", forKey: BrowseModel.listKey)
+        XCTAssertEqual(BrowseModel(core: core, on: true, kept: kept) {}.listWidth, 340)
+
+        // The tests' own model keeps nothing anywhere.
+        browse.listWidth = 401
+        XCTAssertNil(UserDefaults.standard.object(forKey: BrowseModel.listKey))
+    }
+
     // MARK: Where the viewer is (task #260)
 
     /// The bar's first line as it's drawn at this width, and how high it comes out.
