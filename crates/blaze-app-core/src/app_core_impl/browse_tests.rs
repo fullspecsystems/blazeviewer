@@ -32,11 +32,12 @@ fn shown(core: &mut AppCore) {
     core.redraw_pending = false;
 }
 
-/// Until the rows are those for what was typed last.
+/// Until the rows are those for what was typed last, and the decoder has said that it can't decode anything here, which
+/// changes the title.
 fn settle(core: &mut AppCore) {
     let end = std::time::Instant::now() + Duration::from_secs(10);
     core.tick();
-    while core.browse_view().pending {
+    while core.browse_view().pending || core.pool.has_work() {
         assert!(std::time::Instant::now() < end, "no answer");
         std::thread::sleep(Duration::from_micros(200));
         core.tick();
