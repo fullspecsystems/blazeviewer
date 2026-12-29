@@ -897,7 +897,7 @@ fn a_disk_that_something_happens_to() {
         }
         "check" | "same" => {
             let units: Vec<Unit> = serde_json::from_slice(&read("units.json")).unwrap();
-            let whole = (|| -> Result<(), TestCaseError> { is_whole(&f, &units) })();
+            let whole = is_whole(&f, &units);
             let before: BTreeMap<String, String> =
                 serde_json::from_slice(&read("before.json")).unwrap();
             let now = f.all();
