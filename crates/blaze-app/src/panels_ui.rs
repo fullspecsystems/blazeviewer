@@ -643,7 +643,7 @@ impl PanelFrame {
             prev_key: core.shortcut_for(Action::Prev),
             message_up: core.toast.is_some(),
             browse_key: (crate::browse_pane::kind().is_some() && !core.browse_visible())
-                .then(|| "Ctrl+B".to_string()),
+                .then(|| core.shortcut_for(Action::Browse)),
             browse: crate::browse_pane::kind().is_some(),
         });
         PanelFrame {

@@ -350,6 +350,10 @@ struct Shared {
     view_label: String,
     /// The name of where the viewer is, for the button that leads there; none while the photo is among the rows.
     current_label: Option<String>,
+    /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
+    browse_chords: Vec<blaze_app_core::KeyChord>,
+    /// The filter took a key down for Browse: the character it makes isn't typed.
+    ate_char: bool,
     /// The folder of the tree with the eye: where the viewer is; or "Viewing", while the viewer has those files.
     tree_eye: Option<PathBuf>,
     viewing_eye: bool,
@@ -1510,6 +1514,14 @@ impl NativePane {
             let mut s = s.borrow_mut();
             s.viewing_says = viewing.as_ref().filter(|v| v.here).map(|v| v.says.clone());
             s.viewing_from = viewing.as_ref().and_then(|v| v.from.clone());
+        });
+        // Browse's key, as the filter has to know it while it has the keyboard.
+        let chords = core.keymap.bindings_for(blaze_app_core::Action::Browse);
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.browse_chords != chords {
+                s.browse_chords = chords.to_vec();
+            }
         });
         // The button that leads to the viewer: as wide as its words, within what the bar has for it.
         let current = core.browse_viewer_name();
@@ -3643,6 +3655,26 @@ unsafe extern "system" fn filter_proc(
     _data: usize,
 ) -> LRESULT {
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
+    // Browse's own key puts it away from here too, as from anywhere (Ctrl+B unless somebody changed it).
+    if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+        SHARED.with(|s| s.borrow_mut().ate_char = false);
+        if let Some(chord) = chord_of(wp.0) {
+            if SHARED.with(|s| s.borrow().browse_chords.contains(&chord)) {
+                // Held, it's once.
+                if lp.0 & (1 << 30) == 0 {
+                    let _ = SetFocus(Some(root()));
+                    push(Event::ToggleBrowse);
+                }
+                SHARED.with(|s| s.borrow_mut().ate_char = true);
+                return LRESULT(0);
+            }
+        }
+    }
+    if (msg == WM_CHAR || msg == WM_SYSCHAR)
+        && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().ate_char))
+    {
+        return LRESULT(0);
+    }
     match (msg, wp.0) {
         (WM_KEYDOWN, VK_RETURN) => {
             // Ctrl+Enter is View, as everywhere in Browse; Return opens what was found.
@@ -3674,6 +3706,27 @@ unsafe extern "system" fn filter_proc(
         _ => {}
     }
     DefSubclassProc(h, msg, wp, lp)
+}
+
+/// The chord a key down in the filter makes with the modifiers held now, for the keys a shortcut there can use: letters,
+/// digits and F1 to F12.
+fn chord_of(vk: usize) -> Option<blaze_app_core::KeyChord> {
+    let name = match vk {
+        0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_string(),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        _ => return None,
+    };
+    let key = blaze_app_core::BlazeKey::from_name(&name)?;
+    // SAFETY: reading the keyboard's state for this thread.
+    let down =
+        |vk: i32| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) < 0 };
+    Some(blaze_app_core::KeyChord::new(
+        key,
+        down(0x11),
+        down(0x10),
+        down(0x12),
+        down(0x5B) || down(0x5C),
+    ))
 }
 
 /// The buttons light up under the pointer, as Explorer's do.

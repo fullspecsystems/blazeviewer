@@ -605,6 +605,8 @@ struct App {
     /// Whether Browse had the keys when Select Checked Files was last enabled or not (task #361).
     #[cfg(windows)]
     browse_menu_keys: Option<bool>,
+    /// Whether Browse was on screen when the pane was last brought up to date.
+    browse_synced: Option<bool>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     #[cfg(windows)]
     browse_menu_shown: Option<Option<bool>>,
@@ -1456,6 +1458,7 @@ impl App {
             selection_items: None,
             #[cfg(windows)]
             browse_menu_keys: None,
+            browse_synced: None,
             #[cfg(windows)]
             browse_menu_shown: None,
             context_hint_items: None,
@@ -1845,22 +1848,25 @@ impl App {
             .max(least.min(window))
     }
 
-    /// Ctrl+B shows and hides Browse, and Ctrl+F goes to its filter while it has the keys (task #260). Only with the
-    /// `BLAZE_BROWSE` switch. Whether the press was Browse's.
+    /// Whether this press is Browse's own key from the keymap (`Action::Browse`, Ctrl+B unless somebody changed it).
+    fn is_browse_chord(&self, code: KeyCode) -> bool {
+        blaze_key_winit::from_winit(code).is_some_and(|key| {
+            let chord = self.core.mods.chord_with(key);
+            self.core.keymap.action_for(&chord) == Some(Action::Browse)
+        })
+    }
+
+    /// Ctrl+F goes to Browse's filter while it has the keys (task #260); Browse's own key goes through the keymap like
+    /// any other. Without Browse (`BLAZE_BROWSE=0`) that key does nothing. Whether the press was taken here.
     fn browse_key(&mut self, code: KeyCode, repeat: bool) -> bool {
         let Some(kind) = browse_pane::kind() else {
-            return false;
+            return self.is_browse_chord(code);
         };
         let m = self.core.mods;
         if !m.ctrl || m.alt || m.shift || repeat {
             return false;
         }
         match code {
-            KeyCode::KeyB => {
-                self.core.toggle_browse();
-                self.sync_browse();
-                true
-            }
             #[cfg(windows)]
             KeyCode::KeyF
                 if kind == browse_pane::Kind::Native && self.core.browse_view().has_keys =>
@@ -1976,6 +1982,7 @@ impl App {
         if browse_pane::kind().is_none() {
             return;
         }
+        self.browse_synced = Some(self.core.browse_visible());
         if self.content_insets_px() != self.core.content_insets {
             self.refresh_chrome_inset();
         }
@@ -4791,6 +4798,12 @@ impl App {
                     // new variants a compile error.
                     contract::CoreEffect::PanelsChanged => {
                         self.overlay_dirty = true;
+                        // Browse shown or put away by the core, from its key in the keymap: the pane follows.
+                        if browse_pane::kind().is_some()
+                            && self.browse_synced != Some(self.core.browse_visible())
+                        {
+                            self.sync_browse();
+                        }
                     }
                     contract::CoreEffect::SetWindowMode(_mode) => {
                         self.apply_window_mode();
@@ -5894,6 +5907,16 @@ impl ApplicationHandler for App {
             } if key_code.is_some() => match state {
                 ElementState::Pressed if self.search_takes(code, alt_gr, event_loop) => {}
                 // What's typed in Browse's filter is the field's (task #260).
+                // Browse's own key puts it away while somebody types in its filter, too.
+                ElementState::Pressed
+                    if self.browse_filter_typing() && self.is_browse_chord(code) =>
+                {
+                    if !repeat {
+                        self.core.toggle_browse();
+                        self.sync_browse();
+                        self.drain_effects(event_loop);
+                    }
+                }
                 ElementState::Pressed if self.browse_filter_typing() => self.browse_redraw(),
                 ElementState::Pressed => {
                     // Linux windowed menu bar: the keyboard drives the menus GTK-style —
