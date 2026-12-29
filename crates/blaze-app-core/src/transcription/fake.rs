@@ -37,6 +37,16 @@ pub struct FakeEngine {
     pub hinted: Arc<std::sync::Mutex<Option<String>>>,
     /// What it was told about hearing only where somebody speaks, in order.
     pub only_speech: Arc<std::sync::Mutex<Vec<bool>>>,
+    /// Counted down when it's dropped, for a test of how many engines are open.
+    pub alive: Option<Arc<AtomicUsize>>,
+}
+
+impl Drop for FakeEngine {
+    fn drop(&mut self) {
+        if let Some(alive) = &self.alive {
+            alive.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl FakeEngine {
@@ -48,6 +58,7 @@ impl FakeEngine {
             cancelled: Arc::default(),
             hinted: Arc::default(),
             only_speech: Arc::default(),
+            alive: None,
         }
     }
 

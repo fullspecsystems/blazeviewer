@@ -9,9 +9,14 @@
 //! - **What each model heard is kept apart** ([`crate::transcription::store`]), so switching models
 //!   goes on from the place heard, and switching back is instant. In RAM only; a new folder clears it.
 //! - **No engine, no change**: without a [`Transcriber`] from the host, nothing here runs.
+//! - **One model loaded at a time** (task #339): a job that ends hands its open engine back ([`Engines`]), and the
+//!   next job with that model takes it instead of loading the model again. A job that starts while another is still
+//!   loading it waits for that load. Kept a while after the last job, then let go. And a recording that doesn't play
+//!   is given a moment on screen ([`SETTLE`]) before its job starts, so tapping through a folder loads nothing.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::Mutex;
 
 use super::speakers::{SpeakerEngine, Speakers};
 use super::*;
@@ -107,6 +112,170 @@ pub(crate) struct Unusable {
 const POLL: Duration = Duration::from_millis(100);
 /// When a piece of a video that comes from iCloud didn't come, how long until it's asked for again.
 const REST: Duration = Duration::from_secs(10);
+/// How long a recording that doesn't play is on screen before its job starts (task #339): tapping through
+/// recordings starts none.
+pub(super) const SETTLE: Duration = Duration::from_millis(500);
+/// How long an open engine is kept with no job, for the next recording (task #339). It holds the model in memory
+/// (and on the graphics card), so not for ever: after the Transcript tab closes, on photos, or with another model
+/// chosen, it's let go once this has gone by.
+pub(super) const KEEP: Duration = Duration::from_secs(60);
+/// How long a job waits for an engine another job is loading or handing back. A job dropped while its sound or a
+/// piece is stuck on a drive that doesn't answer may hold it longer; then this one loads its own.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// The open engine between jobs (task #339). Loading a model takes hundreds of MB and a moment, and a job that's
+/// dropped can't stop a load that has begun, so one is loaded at a time and handed from job to job.
+#[derive(Default)]
+pub(crate) struct Engines {
+    kept: Mutex<Kept>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+enum Kept {
+    #[default]
+    Nothing,
+    /// A job is loading this model.
+    Loading(String),
+    /// A job has this model's engine. The core has one job at a time, so another that wants it waits for a job
+    /// that has been dropped and is handing it back.
+    InUse(String),
+    /// An open engine nobody uses, since then.
+    Ready(Box<dyn SpeechEngine>, Instant),
+}
+
+impl Engines {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The engine for `model`: the one kept, the one another job is loading or giving back once it's back, or a new
+    /// one. `None` when the job was stopped while it waited. The bool: it was used before.
+    fn take(
+        &self,
+        model: &str,
+        host: &dyn Transcriber,
+        stop: &AtomicBool,
+    ) -> Option<(Opened, bool)> {
+        let until = Instant::now() + WAIT;
+        let mut kept = self.lock();
+        loop {
+            if stop.load(Ordering::Acquire) {
+                return None;
+            }
+            let waited_enough = Instant::now() >= until;
+            match &*kept {
+                Kept::Ready(engine, _) if engine.model() == model => {
+                    let Kept::Ready(engine, _) =
+                        std::mem::replace(&mut *kept, Kept::InUse(model.to_string()))
+                    else {
+                        unreachable!()
+                    };
+                    return Some((Ok(engine), true));
+                }
+                // Another job is loading it or giving it back, or has another model, which goes when it's back:
+                // one model in memory at a time.
+                Kept::Loading(_) | Kept::InUse(_) if !waited_enough => {
+                    let wait = self.changed.wait_timeout(kept, POLL);
+                    kept = wait.unwrap_or_else(|e| e.into_inner()).0;
+                }
+                // Held too long: this job loads its own, unmarked.
+                Kept::Loading(_) | Kept::InUse(_) => {
+                    drop(kept);
+                    return Some((host.engine(model), false));
+                }
+                // Nothing, or another model's engine, which goes: one model in memory at a time.
+                _ => {
+                    let other = std::mem::replace(&mut *kept, Kept::Loading(model.to_string()));
+                    drop(kept);
+                    drop(other);
+                    let engine = host.engine(model);
+                    let mut kept = self.lock();
+                    if matches!(&*kept, Kept::Loading(m) if m == model) {
+                        *kept = match engine.is_ok() {
+                            true => Kept::InUse(model.to_string()),
+                            false => Kept::Nothing,
+                        };
+                    }
+                    self.changed.notify_all();
+                    return Some((engine, false));
+                }
+            }
+        }
+    }
+
+    /// A job is done with its engine: kept for the next one. While another model is loading or in use it goes.
+    fn give_back(&self, engine: Box<dyn SpeechEngine>, now: Instant) {
+        let mut kept = self.lock();
+        let ours = |m: &String| m == engine.model();
+        if matches!(&*kept, Kept::Loading(m) | Kept::InUse(m) if !ours(m)) {
+            return;
+        }
+        let old = std::mem::replace(&mut *kept, Kept::Ready(engine, now));
+        drop(kept);
+        self.changed.notify_all();
+        drop(old);
+    }
+
+    /// A job's engine turned out unusable and went: nobody waits for it.
+    fn lost(&self, model: &str) {
+        let mut kept = self.lock();
+        if matches!(&*kept, Kept::Loading(m) | Kept::InUse(m) if m == model) {
+            *kept = Kept::Nothing;
+        }
+        self.changed.notify_all();
+    }
+
+    /// When the engine that's kept is to be let go.
+    fn idle_until(&self) -> Option<Instant> {
+        match &*self.lock() {
+            Kept::Ready(_, since) => Some(*since + KEEP),
+            _ => None,
+        }
+    }
+
+    /// Let go of an engine no job has wanted for [`KEEP`], on a thread of its own: freeing a model can take a moment.
+    fn let_go_if_idle(&self, now: Instant) {
+        let mut kept = self.lock();
+        if !matches!(&*kept, Kept::Ready(_, since) if now.saturating_duration_since(*since) >= KEEP)
+        {
+            return;
+        }
+        let old = std::mem::take(&mut *kept);
+        drop(kept);
+        let _ = std::thread::Builder::new()
+            .name("blaze-transcribe-free".into())
+            .spawn(move || drop(old));
+    }
+
+    /// The model of the engine that's kept, for tests.
+    #[cfg(test)]
+    fn kept_model(&self) -> Option<String> {
+        match &*self.lock() {
+            Kept::Ready(engine, _) => Some(engine.model().to_string()),
+            _ => None,
+        }
+    }
+}
+
+/// A model opened, or why it couldn't be.
+type Opened = Result<Box<dyn SpeechEngine>, EngineError>;
+
+/// An engine a job has, handed back when the job's thread ends however it ends, unless it turned out unusable.
+struct Lent {
+    engine: Option<Box<dyn SpeechEngine>>,
+    model: String,
+    home: Arc<Engines>,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        match self.engine.take() {
+            Some(engine) => self.home.give_back(engine, Instant::now()),
+            None => self.home.lost(&self.model),
+        }
+    }
+}
 
 /// The core's transcription state.
 #[derive(Default)]
@@ -139,6 +308,10 @@ pub struct Transcription {
     deck_gen: u64,
     /// The engine couldn't be used: said once, and not tried again on this item.
     pub(crate) unusable: Option<Unusable>,
+    /// The open engine between jobs (task #339).
+    engines: Arc<Engines>,
+    /// The recording on screen, and since when: one that doesn't play waits [`SETTLE`] for its job.
+    on_screen: Option<(usize, Instant)>,
     pub(super) speakers: Speakers,
 }
 
@@ -261,6 +434,7 @@ impl Job {
         film: Option<VideoInput>,
         fetch: bool,
         only_speech: bool,
+        engines: Arc<Engines>,
     ) -> Job {
         let playing = film.clone();
         let (asks, asked) = std::sync::mpsc::channel::<Ask>();
@@ -271,46 +445,59 @@ impl Job {
         let spawned = std::thread::Builder::new()
             .name("blaze-transcribe".into())
             .spawn(move || {
-                let engine = host.engine(&model);
-                let engine = engine.map_err(|e| Answer::Unusable(e.to_string()));
-                let opened = engine.and_then(|engine| {
-                    let how = SoundAccess {
-                        playing,
-                        track,
-                        fetch,
-                        fetching: &|| {
-                            let _ = answer.send(Answer::Fetching);
-                        },
-                        stop: &stopped,
-                    };
-                    let sound = host.sound(&source, item, how);
-                    sound.map(|s| (engine, s)).map_err(Answer::NoSound)
-                });
-                let (mut engine, mut sound) = match opened {
-                    Ok(both) => both,
+                // The sound first: opening it may wait for a drive or for iCloud, and no engine is held meanwhile.
+                let how = SoundAccess {
+                    playing,
+                    track,
+                    fetch,
+                    fetching: &|| {
+                        let _ = answer.send(Answer::Fetching);
+                    },
+                    stop: &stopped,
+                };
+                let mut sound = match host.sound(&source, item, how) {
+                    Ok(sound) => sound,
                     Err(why) => {
-                        let _ = answer.send(why);
+                        let _ = answer.send(Answer::NoSound(why));
                         return;
                     }
                 };
-                // Names from its tags, so the engine spells them as written.
-                if let Some(names) = sound.names() {
-                    engine.hint(&names);
+                // Dropped while it waited for another job's engine: nothing to say.
+                let Some((engine, reused)) = engines.take(&model, host.as_ref(), &stopped) else {
+                    return;
+                };
+                let mut engine = match engine {
+                    Ok(engine) => Lent {
+                        engine: Some(engine),
+                        model: model.clone(),
+                        home: Arc::clone(&engines),
+                    },
+                    Err(e) => {
+                        engines.lost(&model);
+                        let _ = answer.send(Answer::Unusable(e.to_string()));
+                        return;
+                    }
+                };
+                let Some(open) = engine.engine.as_deref_mut() else {
+                    return;
+                };
+                // Names from its tags, so the engine spells them as written. An engine from another
+                // recording is told everything afresh: no names of that one, and whether only speech.
+                match sound.names() {
+                    Some(names) => open.hint(&names),
+                    None if reused => open.hint(""),
+                    None => {}
                 }
-                if only_speech {
-                    engine.only_speech(true);
+                if only_speech || reused {
+                    open.only_speech(only_speech);
                 }
                 let _ = answer.send(Answer::Opened {
                     length: sound.length(),
                 });
-                work(
-                    &mut *engine,
-                    &mut *sound,
-                    languages,
-                    &asked,
-                    &answer,
-                    &stopped,
-                );
+                let usable = work(open, &mut *sound, languages, &asked, &answer, &stopped);
+                if !usable {
+                    engine.engine = None; // not handed on
+                }
             });
         if let Err(e) = spawned {
             eprintln!("transcription: no thread for the job: {e}");
@@ -375,7 +562,7 @@ fn work(
     asked: &Receiver<Ask>,
     answer: &Sender<Answer>,
     stop: &AtomicBool,
-) {
+) -> bool {
     let mut language = String::new();
     let mut decided = false;
     loop {
@@ -390,10 +577,10 @@ fn work(
                 engine.only_speech(on);
                 continue;
             }
-            Err(_) => return,
+            Err(_) => return true,
         };
         if stop.load(Ordering::Acquire) {
-            return;
+            return true;
         }
         if cancel.load(Ordering::Acquire) {
             continue;
@@ -429,7 +616,7 @@ fn work(
             false => from + Duration::from_secs_f64(samples.len() as f64 / f64::from(RATE)),
         };
         if ended && answer.send(Answer::Ends(to)).is_err() {
-            return;
+            return true;
         }
         // Decided once, on the first piece: the menu, the sound, the tag (see `transcription::language`).
         if !decided {
@@ -441,12 +628,12 @@ fn work(
             language = crate::transcription::language(chosen.as_deref(), tag.as_deref(), detected);
             decided = true;
             if answer.send(Answer::Language(language.clone())).is_err() {
-                return;
+                return true;
             }
         }
         let result = engine.transcribe(&samples, from, &language, &cancel);
         if stop.load(Ordering::Acquire) {
-            return;
+            return true;
         }
         // Cancelled on the way: the engine stopped part way (or heard only part of the sound), so
         // what it says isn't the whole piece. Saying nothing leaves the place to be done again.
@@ -469,11 +656,11 @@ fn work(
             }),
             Err(EngineError::Unusable(why)) => {
                 let _ = answer.send(Answer::Unusable(why));
-                return;
+                return false;
             }
         };
         if sent.is_err() {
-            return;
+            return true;
         }
     }
 }
@@ -832,10 +1019,20 @@ impl AppCore {
             self.transcription.wanted_for = None;
             self.transcription.job = None;
         }
+        // Since when the item on screen has been there, wanted or not: pressing W on a recording someone has been
+        // looking at starts at once.
+        match (self.displayed_item, self.transcription.on_screen) {
+            (Some(item), Some((was, _))) if item == was => {}
+            (Some(item), _) => self.transcription.on_screen = Some((item, self.now)),
+            (None, _) => self.transcription.on_screen = None,
+        }
         let Some((key, heard)) = self.transcript_key() else {
-            // Not wanted, nothing heard, or the file was left: the job goes, and its reading with it.
+            // Not wanted, nothing heard, or the file was left: the job goes, and its reading with it. The engine it
+            // had is kept a while for the next recording, then let go.
             self.transcription.job = None;
-            return None;
+            let engines = &self.transcription.engines;
+            engines.let_go_if_idle(self.now);
+            return engines.idle_until();
         };
         let fetch = self.may_fetch_sound(key.item);
         let mut once_more = false;
@@ -867,6 +1064,15 @@ impl AppCore {
         {
             return Some(self.now + POLL);
         }
+        // A recording that doesn't play waits a moment on screen before its job starts (task #339).
+        let since = match self.transcription.on_screen {
+            Some((item, since)) if item == key.item => since,
+            _ => self.now,
+        };
+        let plays = self.heard_now().is_some_and(|(item, _)| item == key.item);
+        if self.transcription.job.is_none() && !plays && self.now < since + SETTLE {
+            return Some(since + SETTLE);
+        }
         let only_speech = self.only_speech(key.item);
         if self.transcription.job.is_none() {
             let host = self.transcription.host.clone()?;
@@ -881,6 +1087,7 @@ impl AppCore {
                 film,
                 fetch,
                 only_speech,
+                Arc::clone(&self.transcription.engines),
             );
             job.fetched = once_more; // that's known already
             self.transcription.job = Some(job);
@@ -1083,6 +1290,9 @@ pub(super) mod tests {
         pub hinted: Arc<Mutex<Option<String>>>,
         /// What its engines were told about hearing only where somebody speaks.
         pub only_speech: Arc<Mutex<Vec<bool>>>,
+        /// How many engines it has made (each loads its model), and how many are still open.
+        pub made: AtomicUsize,
+        pub alive: Arc<AtomicUsize>,
     }
 
     impl FakeHost {
@@ -1133,6 +1343,8 @@ pub(super) mod tests {
                 names: Mutex::default(),
                 hinted: Arc::default(),
                 only_speech: Arc::default(),
+                made: AtomicUsize::new(0),
+                alive: Arc::default(),
             })
         }
 
@@ -1164,6 +1376,9 @@ pub(super) mod tests {
             e.cancelled = Arc::clone(&self.cancelled);
             e.hinted = Arc::clone(&self.hinted);
             e.only_speech = Arc::clone(&self.only_speech);
+            self.made.fetch_add(1, Ordering::SeqCst);
+            self.alive.fetch_add(1, Ordering::SeqCst);
+            e.alive = Some(Arc::clone(&self.alive));
             Ok(Box::new(e))
         }
 
@@ -1730,5 +1945,170 @@ pub(super) mod tests {
         core.details_gen += 1;
         core.tick_transcription();
         assert!(core.transcription.store.is_empty() || covered(&core).is_empty());
+    }
+
+    /// Recordings, and maybe photos, in a folder of their own; the first on screen, none playing.
+    fn deck(tag: &str, names: &[&str]) -> (AppCore, crate::audio::Forced) {
+        let on = crate::audio::force(true);
+        let mut core = crate::app_core_impl::test_support::test_core();
+        let dir = std::env::temp_dir().join(format!("blaze-339-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<_> = names
+            .iter()
+            .map(|n| {
+                let p = dir.join(n);
+                std::fs::write(&p, b"fLaC").unwrap();
+                p
+            })
+            .collect();
+        core.source = Arc::new(blaze_source::FsSource::new(paths));
+        core.displayed_item = Some(0);
+        core.target_item = Some(0);
+        (core, on)
+    }
+
+    fn show(core: &mut AppCore, item: usize) {
+        core.displayed_item = Some(item);
+        core.target_item = Some(item);
+    }
+
+    /// With the Transcript tab open, as the tab asks for the whole file.
+    fn tab_open(core: &mut AppCore) {
+        core.native_inspector = true;
+        core.panels.open_inspector(InspectorTab::Transcript);
+        core.transcribe_whole(true);
+    }
+
+    fn heard(core: &AppCore, item: usize) -> bool {
+        let job = core.transcription.job.as_ref();
+        job.is_some_and(|j| j.opened && j.key.item == item)
+    }
+
+    /// Wait for the engine to be let go on its own thread.
+    fn none_open(host: &FakeHost) -> bool {
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            if host.alive.load(Ordering::SeqCst) == 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// Task #339: tapping through recordings with the tab open loads no model, and the one that stays a moment
+    /// is heard.
+    #[test]
+    fn tapping_through_recordings_loads_no_model_until_one_stays() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on) = deck("tap", &["a.flac", "b.flac", "c.flac"]);
+        core.set_transcriber(Some(host.clone()));
+        tab_open(&mut core);
+        // In the past, so that `until`'s clock comes after it.
+        let mut now = Instant::now() - Duration::from_secs(20);
+        for i in 0..30 {
+            show(&mut core, i % 3);
+            core.now = now;
+            core.tick_transcription();
+            now += SETTLE / 4;
+        }
+        assert_eq!(host.made.load(Ordering::SeqCst), 0, "no model loaded");
+        assert!(core.transcription.job.is_none());
+        let item = 29 % 3;
+        assert!(until(&mut core, |c| heard(c, item)));
+        assert_eq!(host.made.load(Ordering::SeqCst), 1);
+    }
+
+    /// The moment counts from when the recording came on screen: W on one somebody has been looking at starts at once.
+    #[test]
+    fn a_recording_looked_at_a_while_is_heard_at_once() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on) = deck("looked", &["a.flac", "b.flac"]);
+        core.set_transcriber(Some(host.clone()));
+        let t0 = Instant::now();
+        core.now = t0;
+        core.tick_transcription(); // on screen, nobody wants its words
+        core.now = t0 + Duration::from_secs(5);
+        tab_open(&mut core);
+        core.tick_transcription();
+        assert!(
+            core.transcription.job.is_some(),
+            "started on the first tick"
+        );
+    }
+
+    /// One model loaded for recordings one after another: each job hands its engine to the next.
+    #[test]
+    fn recordings_one_after_another_share_one_engine() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on) = deck("share", &["a.flac", "b.flac", "c.flac"]);
+        core.set_transcriber(Some(host.clone()));
+        tab_open(&mut core);
+        for item in [0, 1, 2, 0] {
+            show(&mut core, item);
+            assert!(until(&mut core, |c| heard(c, item)), "item {item}");
+        }
+        assert_eq!(host.made.load(Ordering::SeqCst), 1, "one load");
+        assert_eq!(host.alive.load(Ordering::SeqCst), 1);
+    }
+
+    /// Kept a while for the next recording, then let go: the engine holds hundreds of MB.
+    fn let_go_after_a_while(core: &mut AppCore, host: &FakeHost) {
+        assert!(
+            until(core, |c| c.transcription.engines.kept_model().is_some()),
+            "kept"
+        );
+        let wake = core.tick_transcription().expect("a wake to let it go");
+        assert!(wake <= Instant::now() + KEEP, "within KEEP");
+        core.now = Instant::now() + KEEP + Duration::from_secs(1);
+        core.tick_transcription();
+        assert!(none_open(host), "let go");
+        assert_eq!(core.transcription.engines.kept_model(), None);
+    }
+
+    #[test]
+    fn the_engine_is_let_go_after_the_tab_closes() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on) = deck("closed", &["a.flac"]);
+        core.set_transcriber(Some(host.clone()));
+        tab_open(&mut core);
+        assert!(until(&mut core, |c| heard(c, 0)));
+        core.panels.toggle_inspector(InspectorTab::Transcript);
+        core.transcribe_whole(false);
+        let_go_after_a_while(&mut core, &host);
+    }
+
+    #[test]
+    fn the_engine_is_let_go_on_photos() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on) = deck("photos", &["a.flac", "b.jpg"]);
+        core.set_transcriber(Some(host.clone()));
+        tab_open(&mut core);
+        assert!(until(&mut core, |c| heard(c, 0)));
+        // A photo has no Transcript tab: Details shows instead.
+        show(&mut core, 1);
+        core.panels.open_inspector(InspectorTab::Details);
+        core.transcribe_whole(false);
+        let_go_after_a_while(&mut core, &host);
+    }
+
+    /// Another model chosen: the old engine goes before the new one is loaded, so there's one in memory at a time.
+    #[test]
+    fn another_model_lets_the_old_engine_go_first() {
+        let host = FakeHost::new(Behaviour::Answers);
+        let (mut core, _on) = deck("switch", &["a.flac"]);
+        core.set_transcriber(Some(host.clone()));
+        tab_open(&mut core);
+        assert!(until(&mut core, |c| heard(c, 0)));
+        let model = core.transcription.job.as_ref().unwrap().key.model.clone();
+        let other = if model == "fast" { "good" } else { "fast" };
+        core.set_transcription_model(other);
+        let most = std::cell::Cell::new(0);
+        assert!(until(&mut core, |c| {
+            most.set(most.get().max(host.alive.load(Ordering::SeqCst)));
+            heard(c, 0) && c.transcription.job.as_ref().unwrap().key.model == other
+        }));
+        assert_eq!(most.get(), 1, "never both");
+        assert_eq!(host.made.load(Ordering::SeqCst), 2);
     }
 }
