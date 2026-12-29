@@ -13,6 +13,7 @@ edition = "2021"
 cargo-fuzz = true
 
 [dependencies]
+blaze-pattern = { path = "../crates/blaze-pattern" }
 libfuzzer-sys = "0.4"
 blaze-decode = { path = "../crates/blaze-decode", features = ["fuzz-internals"] }
 blaze-source = { path = "../crates/blaze-source", features = ["fuzz-internals"] }
@@ -110,6 +111,14 @@ bench = false
 [[bin]]
 name = "dovi_nal"
 path = "fuzz_targets/dovi_nal.rs"
+test = false
+doc = false
+bench = false
+
+# What somebody types as a pattern for file names, and what's in the tags (task #369).
+[[bin]]
+name = "name_pattern"
+path = "fuzz_targets/name_pattern.rs"
 test = false
 doc = false
 bench = false

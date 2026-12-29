@@ -21,6 +21,8 @@ members = [
     "crates/blaze-source",
     "crates/blaze-dvd",
     "crates/blaze-tags",
+    # Patterns for file names, such as %artist%/[%disc%-]%title% (task #369). Text in, text out.
+    "crates/blaze-pattern",
     # Speech to words (task #305): whisper.cpp through a C shim, behind the `ggml` feature.
     "crates/blaze-speech",
     "crates/blaze-modules",

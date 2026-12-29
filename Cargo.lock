@@ -1074,6 +1074,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "blaze-pattern"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "blaze-photos"
 version = "0.1.0"
 dependencies = [
