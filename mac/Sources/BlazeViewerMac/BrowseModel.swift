@@ -111,6 +111,9 @@ final class BrowseModel {
     @ObservationIgnored private var pictures: [Int: (key: UInt64, image: NSImage)] = [:]
     @ObservationIgnored private var picturesOf: UInt64 = 0
 
+    /// Before the pane comes or goes: whether it will be there.
+    @ObservationIgnored var willShow: ((Bool) -> Void)?
+
     @ObservationIgnored private let on: Bool
     /// Its line in the View menu, which has a check while Browse is open.
     @ObservationIgnored weak var menuItem: NSMenuItem?
@@ -138,6 +141,7 @@ final class BrowseModel {
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked), away: v.away)
+        if new.visible != state.visible { willShow?(new.visible) }
         if !new.visible { pictures.removeAll() } else if !state.visible { places?.read() }
         menuItem?.state = new.visible ? .on : .off
         // What's set to what it was would still be drawn anew.

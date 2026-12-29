@@ -73,6 +73,34 @@ final class MetalCanvasNSView: NSView {
     private var videoRevealed = false
     /// Export mode's preview covers the screen (`setVideoCovered`).
     private var videoCoveredByPreview = false
+    /// Where a frame goes that isn't as large as the canvas. A new frame can be on screen before the canvas has its new size,
+    /// or a moment after, and nothing keeps the two together. In the middle is right when the window grows or shrinks.
+    /// **With Browse beside it only the left edge moves**, so then it's the right one that a frame has to stay at: in the
+    /// middle, the photo jumped aside for a moment, and a bar of the window was seen beside it (the owner, 2026-12-29).
+    ///
+    /// That has to be known before the size changes, so it's said beforehand, and in a transaction of its own.
+    var staysAtTheRight = false {
+        didSet {
+            guard staysAtTheRight != oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            // The view's as well, because AppKit gives the layer that one again with every new frame.
+            layerContentsPlacement = staysAtTheRight ? .right : .center
+            layer?.contentsGravity = staysAtTheRight ? .right : .center
+            CATransaction.commit()
+            CATransaction.flush()
+        }
+    }
+
+    /// The colour around photos, for the part of the canvas that no frame has covered yet, and for a video's surroundings.
+    func setLetterbox(_ color: CGColor) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = color
+        videoContainer?.backgroundColor = color
+        CATransaction.commit()
+    }
+
     /// The identifying `name` on the container, so a stray orphan can always be found + removed.
     private static let videoLayerName = "pb.video.container"
 
@@ -561,12 +589,6 @@ final class MetalCanvasNSView: NSView {
         CATransaction.setDisableActions(true)
         videoContainer?.isHidden = !videoRevealed || videoCoveredByPreview
         CATransaction.commit()
-    }
-
-    /// Update the video container's background to the current letterbox color (theme switch /
-    /// Settings edit). No-op when no video is showing.
-    func setVideoLetterbox(_ color: CGColor) {
-        videoContainer?.backgroundColor = color
     }
 
     /// Remove the video container (and its player layer). Idempotent, and sweeps any orphan

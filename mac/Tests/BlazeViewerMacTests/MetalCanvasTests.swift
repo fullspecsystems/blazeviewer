@@ -3,6 +3,24 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class MetalCanvasTests: XCTestCase {
+    /// A frame that isn't as large as the canvas is in the middle, and beside Browse it's at the right. The rest has the
+    /// colour that's around photos.
+    @MainActor
+    func testAFrameOfAnotherSizeStaysWhereItBelongs() {
+        let canvas = MetalCanvasNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        XCTAssertEqual(canvas.layer?.contentsGravity, .center)
+        canvas.staysAtTheRight = true
+        canvas.setFrameSize(NSSize(width: 400, height: 600))
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertEqual(canvas.layer?.contentsGravity, .right)
+        XCTAssertEqual(canvas.layerContentsPlacement, .right)
+        canvas.setFrameSize(NSSize(width: 900, height: 600))
+        canvas.staysAtTheRight = false
+        XCTAssertEqual(canvas.layer?.contentsGravity, .center)
+        canvas.setLetterbox(CGColor(srgbRed: 0, green: 0.5, blue: 1, alpha: 1))
+        XCTAssertEqual(canvas.layer?.backgroundColor?.components, [0, 0.5, 1, 1])
+    }
+
     @MainActor
     func testScreenChangeBurstCoalescesWithoutReapplyingUnchangedHeadroom() {
         var edr = CanvasEDR()

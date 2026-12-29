@@ -403,6 +403,17 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 3)
     }
 
+    /// The canvas has to know before it gets narrower, or a bar flashes beside the photo.
+    func testItSaysThatItsComingBeforeItDoes() {
+        open("Iceland")
+        var said: [[Bool]] = []
+        browse.willShow = { [browse] shown in said.append([shown, browse!.state.visible]) }
+        browse.toggle()
+        browse.toggle()
+        browse.refresh()
+        XCTAssertEqual(said, [[false, true], [true, false]])
+    }
+
     /// The keys are where somebody is at work: in Browse after a click on one of its buttons, and by the photo after one on
     /// the toolbar that's about the photo.
     func testTheKeysGoWhereSomebodyIs() {

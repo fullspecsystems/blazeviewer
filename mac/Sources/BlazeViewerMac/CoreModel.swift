@@ -28,10 +28,21 @@ final class CoreModel {
     /// The Rust engine. All calls happen on the main actor.
     private let core: AppCoreHandle
     /// The file browser beside the photo, a trial behind a switch (task #260).
-    @ObservationIgnored private(set) lazy var browse = BrowseModel(core: core, places: BrowsePlaces()) { [weak self] in
-        self?.kick()
-        self?.drainEffects()
-    }
+    @ObservationIgnored private(set) lazy var browse: BrowseModel = {
+        let browse = BrowseModel(core: core, places: BrowsePlaces()) { [weak self] in
+            self?.kick()
+            self?.drainEffects()
+        }
+        browse.willShow = { [weak self] shown in
+            // From before it comes until after it has gone, only the canvas's left edge moves.
+            if shown { self?.canvasView?.staysAtTheRight = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard let self else { return }
+                self.canvasView?.staysAtTheRight = self.browse.state.visible
+            }
+        }
+        return browse
+    }()
     let pdfText = PDFTextInteraction()
     @ObservationIgnored private var pdfVisibility = PageTextVisibility()
 
@@ -3415,12 +3426,12 @@ final class CoreModel {
         pdfText.relayout(self)
         nativeVideo?.relayout()
         sampleBufferVideo?.relayout()
-        // Keep the video container's background on the current letterbox color (theme
+        // Keep the canvas and the video container on the current letterbox color (theme
         // switch / Settings edit) — repaint only on a real change.
         let lb = core.effective_letterbox_rgb()
-        if (nativeVideo != nil || sampleBufferVideo != nil), lb != lastVideoLetterbox {
-            lastVideoLetterbox = lb
-            canvasView?.setVideoLetterbox(videoLetterboxCGColor)
+        if let canvasView, lb != lastLetterbox {
+            lastLetterbox = lb
+            canvasView.setLetterbox(videoLetterboxCGColor)
         }
         // Refresh the shown progress sheet from the Rust-side handles (a cheap read; the
         // pump is already running while a scan/open worker is in flight).
@@ -5279,9 +5290,9 @@ final class CoreModel {
             blue: CGFloat(rgb & 0xFF) / 255,
             alpha: 1)
     }
-    /// Last letterbox value pushed to the video container, so the pump repaints it only on a
+    /// Last letterbox value pushed to the canvas and the video container, so the pump repaints it only on a
     /// real change (a theme switch / a Settings edit), not every tick.
-    @ObservationIgnored private var lastVideoLetterbox: UInt32 = 0xFFFF_FFFF
+    @ObservationIgnored private var lastLetterbox: UInt32 = 0xFFFF_FFFF
 
     /// Player → model: the scrubber's position/duration/playing (task 79.9 phase 5).
     /// Session-gated. Formats the time labels; the fraction drives the bar + knob.
