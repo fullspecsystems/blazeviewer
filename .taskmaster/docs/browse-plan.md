@@ -125,7 +125,7 @@ Not measured: a real window, and the time to the photo on the display.
 14. **⌘F opens Browse with the cursor in the filter** (the owner's idea). With a transcript open it's the transcript's, unless somebody is at work in
     Browse. A search will come to the same field.
 15. **The sidebar has Finder's Favorites and the drives, and folders pinned in Blaze.** Pins are only in Blaze and only when somebody pins, so they
-    fit the privacy rule (ADR-026). Built, not looked at in a real window yet. Favorites come from `LSSharedFileList`, deprecated without a replacement, so there's a fallback.
+    fit the privacy rule (ADR-026). Built. Favorites come from `LSSharedFileList`, deprecated without a replacement, so there's a fallback.
 
 16. **→ opens a folder in the list without going into it, ← closes it**, as in Finder, if it can be done. In the list only, with a triangle before each
     folder. It's a step of its own: rows get a depth, and sorting, the filter, checks and following the viewer have to go by it. **It has to work
@@ -180,6 +180,11 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 
 ## Handoff
 
+- **2026-12-29 · Rowan · sidebar, and folders that open in the list** (points 15 and 16). Seen on macOS 27.3.1: Finder's real Favorites, a pin with the +
+  button, the drives; the triangle, → and ←, and a photo in an open folder that's shown while the list stays. Every open folder is a `Listing` of its own
+  (`Parts`), and `weave` makes one of them, on the reading thread. For archives, albums and discs `Parts` has to be filled from the source and not from
+  the disk. Nine deliberate mistakes caught, 3,000 random steps compared with the disk. **Not tried**: dragging a folder onto the sidebar, a favorite on a
+  drive that's away, a click on Desktop or Documents (macOS asks there), a network drive that comes and goes.
 - **2026-12-29 · Rowan · looks like Finder.** Compared with the real one on macOS 27.3.1, by its own settings and by screenshots. **Finder isn't
   decompiled**, and nothing here comes from Apple's code. Stripes, words ("92 KB", "--", "Yesterday"), grey columns, names over two lines,
   the two-part mark in the grid, the system's folder icons. Types: 100,000 files are counted and listed in 17 ms.

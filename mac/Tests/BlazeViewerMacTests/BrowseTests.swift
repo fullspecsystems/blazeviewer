@@ -190,6 +190,30 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowsePane.empty("", []), "No photos, videos or folders here")
     }
 
+    /// A folder's triangle shows what's in it below its row, and hides it again.
+    func testAFolderOpensInTheList() throws {
+        try picture(1).write(to: root.appending(path: "Iceland/Day 2/Ferry.jpg"))
+        open("Iceland")
+        let (list, table) = (BrowseList.Coordinator(browse), { ($0 as NSScrollView).documentView as? NSTableView })
+        let view = try XCTUnwrap(table(list.make()))
+        list.show(browse.state, width: 400)
+        let arrow = { (row: Int) -> NSButton? in
+            let cell = view.view(atColumn: 0, row: row, makeIfNecessary: true)
+            return cell?.subviews.compactMap { $0 as? NSButton }.first { !$0.isHidden }
+        }
+        XCTAssertNil(arrow(1), "a file has none")
+        XCTAssertEqual(arrow(0)?.accessibilityLabel(), "Expand Day 2")
+        arrow(0)?.performClick(nil)
+        wait("open") { browse.state.rows == 7 }
+        list.show(browse.state, width: 400)
+        XCTAssertEqual([browse.row(0).isOpen, browse.row(1).isOpen], [true, false])
+        XCTAssertEqual([browse.row(1).name, "\(browse.row(1).depth)"], ["Ferry.jpg", "1"])
+        XCTAssertEqual(arrow(0)?.accessibilityLabel(), "Collapse Day 2")
+        XCTAssertTrue(browse.state.folder.hasSuffix("/Iceland"), "nobody goes in")
+        arrow(0)?.performClick(nil)
+        wait("closed") { browse.state.rows == 6 }
+    }
+
     /// Finder's, those pinned in Blaze, the drives, and the folders around this one, in that order.
     func testTheSidebar() throws {
         open("Iceland")
