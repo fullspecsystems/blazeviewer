@@ -387,7 +387,7 @@ pub struct Browse {
     /// Where the photo on screen was found last. The next one is mostly beside it.
     pub(crate) near: std::cell::Cell<usize>,
     /// The item that the host last marked as the one on screen.
-    pub(crate) on_screen: Option<usize>,
+    pub(crate) on_screen: (u64, Option<usize>),
     /// The last check that was clicked, for Shift.
     pub(crate) check_from: Option<Spot>,
     /// How many files are checked, and what that was counted for.

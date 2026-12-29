@@ -622,8 +622,10 @@ impl AppCore {
         self.play_whats_opened();
         // The row on screen is marked. While somebody holds a key and photos go by, only that moves ([`Follow`]), and the
         // host has a whole view again with the last one.
-        if self.browse.on_screen != self.displayed_item {
-            self.browse.on_screen = self.displayed_item;
+        // After an undo another photo can have the number that the last one had.
+        let on_screen = (self.content_gen, self.displayed_item);
+        if self.browse.on_screen != on_screen {
+            self.browse.on_screen = on_screen;
             self.go_along();
             let held = self.held_nav().is_some();
             self.browse.followed |= held;
