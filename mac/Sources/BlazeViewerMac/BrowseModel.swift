@@ -59,6 +59,8 @@ struct BrowseState: Equatable {
     var sortBy = 0
     var reversed = false
     var grid = false
+    /// How large the pictures are in this layout, in points: the height of a row's, or the longer side in the grid.
+    var size: CGFloat = 30
     var rows = 0
     var of = 0
     /// Empty: everything the viewer has open is listed.
@@ -97,7 +99,7 @@ final class BrowseModel {
     @ObservationIgnored var filterAnswered = 0
 
     /// The widths, for as long as the app runs.
-    var treeWidth: CGFloat = 180
+    var treeWidth: CGFloat = 160
     var listWidth: CGFloat = 340
 
     @ObservationIgnored private let core: AppCoreHandle
@@ -127,7 +129,8 @@ final class BrowseModel {
         let v = core.browse_view()
         let new = BrowseState(
             visible: v.visible, version: v.version, tiles: v.tiles, tree: v.tree, above: v.above.toString(),
-            filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid, rows: Int(v.rows), of: Int(v.of),
+            filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid,
+            size: CGFloat(v.size), rows: Int(v.rows), of: Int(v.of),
             folder: v.folder.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
@@ -244,6 +247,13 @@ final class BrowseModel {
         if let columns { self.columns = columns }
         core.browse_set_grid(on, UInt(self.columns))
         if state.grid != on { self.do {} }
+    }
+
+    /// Every step of the slider. The core rounds it and writes it down once somebody has stopped.
+    func setSize(_ size: CGFloat) { self.do { core.browse_set_size(Float(size)) } }
+
+    var sizes: ClosedRange<CGFloat> {
+        CGFloat(core.browse_least_size(state.grid))...CGFloat(core.browse_most_size(state.grid))
     }
 
     func back() { self.do { _ = core.browse_back() } }

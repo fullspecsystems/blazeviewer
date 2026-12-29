@@ -346,6 +346,10 @@ impl AppCoreHandle {
             height,
             scale_factor: scale,
         });
+        if in_a_swift_test() {
+            core.persist_prefs = false;
+            core.settings = blaze_app_core::settings::Settings::default();
+        }
         // This host presents the Help panel + the empty-state Open panel natively
         // (task #54, mac-first): the core suppresses their HUD rasterization and signals
         // via PanelsChanged. The tree and Inspector opt in with their own flags as their
@@ -6842,6 +6846,8 @@ mod ffi {
         sort_by: u8,
         reversed: bool,
         grid: bool,
+        // How large the pictures are in this layout, in points.
+        size: f32,
         // How many there are, how many of them are folders, and how many without the filter.
         rows: usize,
         folders: usize,
@@ -7592,6 +7598,9 @@ mod ffi {
         fn browse_set_types(&mut self, bits: u32);
         fn browse_set_sort(&mut self, by: u8, reversed: bool);
         fn browse_set_grid(&mut self, grid: bool, columns: usize);
+        fn browse_set_size(&mut self, size: f32);
+        fn browse_least_size(&self, grid: bool) -> f32;
+        fn browse_most_size(&self, grid: bool) -> f32;
         fn browse_to(&mut self, folder: &str);
         fn browse_all_open(&mut self);
         fn browse_up(&mut self) -> bool;
@@ -8027,6 +8036,12 @@ mod ffi {
         fn wants_edr(&self) -> bool;
         fn set_edr_headroom(&mut self, headroom: f32);
     }
+}
+
+/// Whether this is the program that runs `swift test`. A core in there is as real as the app's, so it would read and write
+/// the settings of whoever runs the tests, and one of them left its folder in there (2026-12-29).
+fn in_a_swift_test() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.file_name().is_some_and(|name| name == "xctest"))
 }
 
 #[cfg(test)]

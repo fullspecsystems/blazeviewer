@@ -195,13 +195,12 @@ private final class BrowseTile: NSView, NSDraggingSource {
 
 private final class BrowseLine: NSTableCellView {
     var tiles: [BrowseTile] = []
-    var size = NSSize.zero
+    var lines = BrowseGrid.Lines()
 
     override func layout() {
         super.layout()
         for (i, tile) in tiles.enumerated() {
-            tile.frame = NSRect(
-                x: BrowseGrid.edge + CGFloat(i) * (size.width + BrowseGrid.gap), y: 0, width: size.width, height: size.height)
+            tile.frame = NSRect(origin: NSPoint(x: lines.x(i), y: 0), size: lines.tile)
         }
     }
 }
@@ -210,19 +209,31 @@ struct BrowseGrid: NSViewRepresentable {
     let model: BrowseModel
     let width: CGFloat
 
-    static let edge: CGFloat = 8
+    /// Between two of them and at the edges, at least.
     static let gap: CGFloat = 6
-    /// The narrowest a picture gets before there's one less in a line.
-    static let least: CGFloat = 104
+    /// With less than this nobody could read the names.
+    static let least: CGFloat = 84
 
-    /// How many go side by side.
-    static func columns(_ width: CGFloat) -> Int { max(1, Int((width - 2 * edge + gap) / (least + gap))) }
+    /// How many go side by side, how large each is with its name, and how much is between them. The pictures are as large as
+    /// somebody has set, and what's left over goes between them, as in Finder.
+    struct Lines: Equatable {
+        var columns = 1
+        var tile = NSSize.zero
+        var gap: CGFloat = 0
 
-    /// How large each is, its name included. Three to two, as most photos are.
-    static func tile(_ width: CGFloat) -> NSSize {
-        let n = CGFloat(columns(width))
-        let w = ((width - 2 * edge - (n - 1) * gap) / n).rounded(.down)
-        return NSSize(width: w, height: ((w - 2 * BrowseTile.inset) * 2 / 3).rounded() + BrowseTile.inset + BrowseTile.name)
+        init() {}
+
+        init(_ width: CGFloat, _ size: CGFloat) {
+            let most = max(1, width - 2 * BrowseGrid.gap)
+            let w = min(max(size + 2 * BrowseTile.inset, BrowseGrid.least), most)
+            columns = max(1, Int((width - BrowseGrid.gap) / (w + BrowseGrid.gap)))
+            // Three to two, as most photos are.
+            let picture = min(size, w - 2 * BrowseTile.inset)
+            tile = NSSize(width: w, height: (picture * 2 / 3).rounded() + 2 * BrowseTile.inset + BrowseTile.name)
+            gap = (width - CGFloat(columns) * w) / CGFloat(columns + 1)
+        }
+
+        func x(_ i: Int) -> CGFloat { (gap + CGFloat(i) * (tile.width + gap)).rounded() }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(model) }
@@ -235,8 +246,10 @@ struct BrowseGrid: NSViewRepresentable {
         private let table = BrowseNSTable()
         private let scroll = NSScrollView()
         private var shown: BrowseState?
-        private var width: CGFloat = 0
-        private var columns = 1
+        private var lines = BrowseGrid.Lines()
+        private var columns: Int { lines.columns }
+        private var size: CGFloat = 0
+        private let place = BrowseHold()
         private var seen: (version: UInt64, first: Int, last: Int, pixels: Int)?
 
         init(_ model: BrowseModel) { self.model = model }
@@ -266,20 +279,27 @@ struct BrowseGrid: NSViewRepresentable {
         func show(_ now: BrowseState, width: CGFloat) {
             let was = shown
             shown = now
-            let another = width != self.width
+            // Scroll bars that are always there take their room from the pictures.
+            let bar = scroll.scrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+            let new = BrowseGrid.Lines(width - bar, now.size)
+            let another = new != lines
+            let stays = now.size != size && size != 0 ? place.hold(scroll, table, focus: now.focus, columns: columns) : nil
+            size = now.size
             if another {
-                self.width = width
-                columns = BrowseGrid.columns(width)
-                table.rowHeight = BrowseGrid.tile(width).height
+                let before = columns
+                lines = new
+                table.rowHeight = lines.tile.height
                 // The arrows go by lines, so the core has to know how long they are.
-                model.setGrid(true, columns: columns)
+                if columns != before || was == nil { model.setGrid(true, columns: columns) }
             }
             if another || was?.version != now.version { table.reloadData() } else if was != now { renew() }
             if was?.folder != now.folder {
                 let top = (now.top ?? 0) / columns
                 if top < table.numberOfRows { table.scrollRowToVisible(top) }
             }
-            if let f = now.focus, was?.focus != f || another, f / columns < table.numberOfRows {
+            if let stays {
+                place.keep(stays, scroll, table, columns: columns)
+            } else if let f = now.focus, was?.focus != f || another, f / columns < table.numberOfRows {
                 table.scrollRowToVisible(f / columns)
             }
             DispatchQueue.main.async { [weak self] in self?.scrolled() }
@@ -295,11 +315,12 @@ struct BrowseGrid: NSViewRepresentable {
 
         @objc private func scrolled() {
             guard let now = shown, now.rows > 0 else { return }
-            let lines = table.rows(in: table.visibleRect)
+            let lines = table.rows(in: BrowseHold.sight(scroll))
             guard lines.length > 0 else { return }
             let first = lines.location * columns
             let last = min((lines.location + lines.length) * columns, now.rows) - 1
-            let pixels = Int(BrowseGrid.tile(width).width * (table.window?.backingScaleFactor ?? 2))
+            place.scrolled(scroll)
+            let pixels = Int(now.size * (table.window?.backingScaleFactor ?? 2))
             guard last >= first, seen == nil || seen! != (now.version, first, last, pixels) else { return }
             seen = (now.version, first, last, pixels)
             model.inView(first, last, pixels: pixels)
@@ -326,7 +347,7 @@ struct BrowseGrid: NSViewRepresentable {
                 cell.addSubview(tile)
             }
             while cell.tiles.count > rows.count { cell.tiles.removeLast().removeFromSuperview() }
-            cell.size = BrowseGrid.tile(width)
+            cell.lines = lines
             for (tile, row) in zip(cell.tiles, rows) {
                 let r = model.row(row)
                 tile.show(

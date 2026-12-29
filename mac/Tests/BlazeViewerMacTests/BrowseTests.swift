@@ -35,6 +35,13 @@ final class BrowseTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // Whoever runs this has settings of their own, and one of these tests once left its folder in them.
+        core.browse_pin(root.path, -1)
+        for _ in 0..<3 { core.tick() }
+        let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory())
+        let settings = home.appending(path: "Library/Application Support/BlazeViewer/settings.toml")
+        let text = (try? String(contentsOf: settings, encoding: .utf8)) ?? ""
+        XCTAssertFalse(text.contains(root.deletingLastPathComponent().lastPathComponent), "a test wrote in the settings")
         browse = nil
         core = nil
         try? FileManager.default.removeItem(at: root.deletingLastPathComponent())
@@ -354,10 +361,14 @@ final class BrowseTests: XCTestCase {
 
     /// The pictures: as many side by side as fit, and the arrows go by those lines.
     func testTheGridHasLines() throws {
-        XCTAssertEqual([100, 230, 345, 455].map { BrowseGrid.columns($0) }, [1, 2, 3, 4])
-        for width in stride(from: CGFloat(190), to: 700, by: 7) {
-            let (n, tile) = (CGFloat(BrowseGrid.columns(width)), BrowseGrid.tile(width))
-            XCTAssertLessThanOrEqual(n * tile.width + (n - 1) * BrowseGrid.gap + 2 * BrowseGrid.edge, width)
+        let lines = { (width: CGFloat, size: CGFloat) in BrowseGrid.Lines(width, size) }
+        XCTAssertEqual([100, 230, 345, 455].map { lines($0, 92).columns }, [1, 2, 3, 4])
+        // All of them fit in, with something between them, and the picture is as large as it says.
+        for (width, size) in [(190, 48), (190, 256), (260, 92), (340, 92), (340, 160), (700, 256), (1200, 48)] as [(CGFloat, CGFloat)] {
+            let l = lines(width, size)
+            XCTAssertGreaterThanOrEqual(l.gap, BrowseGrid.gap - 0.01, "\(width) \(size)")
+            XCTAssertLessThanOrEqual(l.x(l.columns - 1) + l.tile.width, width)
+            XCTAssertGreaterThanOrEqual(l.tile.width, min(size + 12, width - 12))
         }
         open("Iceland")
         browse.setGrid(true, columns: 3)
@@ -373,6 +384,85 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(browse.state.focus, 3)
         grid.show(browse.state, width: 230)
         XCTAssertEqual(table.numberOfRows, 3)
+    }
+
+    /// The slider: the rows and the tiles get as large as it says, each layout has its own size, and what somebody looks at
+    /// stays where it is.
+    func testTheSizeOfThePictures() throws {
+        for i in 0..<40 { try picture(1).write(to: root.appending(path: "Rome/Many \(i + 10).jpg")) }
+        open("Rome")
+        XCTAssertEqual([browse.state.size, browse.sizes.lowerBound, browse.sizes.upperBound], [30, 16, 64])
+        let list = BrowseList.Coordinator(browse)
+        let scroll = list.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            list.show(browse.state, width: 400)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        show()
+        XCTAssertEqual(table.rowHeight, 36)
+        /// The first row that's in sight below the headers.
+        func top(_ table: NSTableView, _ scroll: NSScrollView) -> Int {
+            table.row(at: NSPoint(x: 5, y: scroll.contentView.bounds.minY + scroll.contentView.contentInsets.top + 2))
+        }
+        // Nobody is at a row, so the one on top stays there, however long the slider is dragged.
+        table.scroll(NSPoint(x: 0, y: table.rect(ofRow: 20).minY - scroll.contentView.contentInsets.top))
+        XCTAssertEqual(top(table, scroll), 20)
+        for size in [31, 40, 52, 64, 48, 33, 16, 24, 30] as [CGFloat] {
+            browse.setSize(size)
+            show()
+            XCTAssertEqual(browse.state.size, size)
+            // At the smallest size the end of the list comes into view.
+            if size >= 30 { XCTAssertEqual(top(table, scroll), 20, "\(size)") }
+        }
+        browse.setSize(16)
+        show()
+        XCTAssertEqual(table.rowHeight, 20, "as high as Finder's")
+        browse.setSize(1000)
+        XCTAssertEqual(browse.state.size, 64)
+        show()
+        // Somebody is at a row, and that one stays in sight.
+        browse.click(35)
+        show()
+        for size in [16, 64, 20, 50] as [CGFloat] {
+            browse.setSize(size)
+            show()
+            let row = table.rect(ofRow: 35)
+            XCTAssertGreaterThanOrEqual(row.minY, BrowseHold.sight(scroll).minY - 1, "\(size)")
+            XCTAssertLessThanOrEqual(row.maxY, BrowseHold.sight(scroll).maxY + 1, "\(size)")
+        }
+        // Into another folder and back: the same row is on top again, and not below the headers.
+        table.scroll(NSPoint(x: 0, y: table.rect(ofRow: 12).minY - scroll.contentView.contentInsets.top))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        browse.goTo(root.appending(path: "Iceland").path)
+        wait("Iceland") { BrowsePane.title(browse.state) == "Iceland" && !browse.state.pending }
+        show()
+        browse.back()
+        wait("Rome") { BrowsePane.title(browse.state) == "Rome" && !browse.state.pending }
+        XCTAssertEqual(browse.state.top, 12)
+
+        browse.setGrid(true, columns: 3)
+        XCTAssertEqual([browse.state.size, browse.sizes.upperBound], [92, 256], "a size of its own")
+        let grid = BrowseGrid.Coordinator(browse)
+        let around = grid.make()
+        window.contentView = around
+        let tiles = try XCTUnwrap(around.documentView as? NSTableView)
+        for size in [92, 48, 150, 256, 100] as [CGFloat] {
+            browse.setSize(size)
+            grid.show(browse.state, width: 400)
+            around.layoutSubtreeIfNeeded()
+            let lines = BrowseGrid.Lines(400, size)
+            XCTAssertEqual(tiles.numberOfRows, (browse.state.rows + lines.columns - 1) / lines.columns)
+            let line = tiles.rect(ofRow: 35 / lines.columns)
+            XCTAssertGreaterThanOrEqual(line.minY, BrowseHold.sight(around).minY - 1, "\(size)")
+            XCTAssertLessThanOrEqual(line.maxY, BrowseHold.sight(around).maxY + 1, "\(size)")
+        }
+        browse.setGrid(false)
+        XCTAssertEqual(browse.state.size, 50)
     }
 
     /// In the tree: a click lists the folder, the arrow opens it, and going up gives the tree another top.

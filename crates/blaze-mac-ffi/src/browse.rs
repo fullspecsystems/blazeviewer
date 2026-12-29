@@ -21,6 +21,13 @@ const ORDERS: [SortBy; 5] = [
     SortBy::Kind,
 ];
 
+fn layout(grid: bool) -> Layout {
+    match grid {
+        true => Layout::Grid,
+        false => Layout::List,
+    }
+}
+
 impl AppCoreHandle {
     pub(crate) fn browse_show(&mut self, on: bool) {
         self.core.now = Instant::now();
@@ -49,6 +56,10 @@ impl AppCoreHandle {
                 .unwrap_or(0) as u8,
             reversed: view.sort.reversed,
             grid: view.layout == Layout::Grid,
+            size: match view.layout {
+                Layout::List => view.list_size,
+                Layout::Grid => view.grid_size,
+            },
             rows: view.rows,
             folders: view.folders,
             of: view.of,
@@ -161,10 +172,24 @@ impl AppCoreHandle {
         self.core.browse_set_sort(Sort { by, reversed });
     }
 
+    /// The size of the pictures in the layout there is, in points, and how small and large they can be.
+    pub(crate) fn browse_set_size(&mut self, size: f32) {
+        self.core.now = Instant::now();
+        self.core
+            .browse_set_size(self.core.browse_view().layout, size);
+    }
+
+    pub(crate) fn browse_least_size(&self, grid: bool) -> f32 {
+        *layout(grid).sizes().start()
+    }
+
+    pub(crate) fn browse_most_size(&self, grid: bool) -> f32 {
+        *layout(grid).sizes().end()
+    }
+
     pub(crate) fn browse_set_grid(&mut self, grid: bool, columns: usize) {
-        let layout = if grid { Layout::Grid } else { Layout::List };
         self.core.browse_set_columns(columns);
-        self.core.browse_set_layout(layout);
+        self.core.browse_set_layout(layout(grid));
     }
 
     pub(crate) fn browse_to(&mut self, folder: &str) {

@@ -125,11 +125,77 @@ final class BrowseMenu: NSObject {
     }
 }
 
+/// What stays in sight while somebody drags the slider for the size: the row they're at, or else the one that was on top
+/// when they began. Without the memory of that, a grid would slip away a line at a time.
+@MainActor
+final class BrowseHold {
+    /// What can be seen of the rows. The headers lie over the top of the list.
+    static func sight(_ scroll: NSScrollView) -> NSRect {
+        let (all, insets) = (scroll.contentView.bounds, scroll.contentView.contentInsets)
+        return NSRect(
+            x: all.minX, y: all.minY + insets.top, width: all.width, height: max(0, all.height - insets.top - insets.bottom))
+    }
+
+    struct Spot: Equatable {
+        /// The item and how far below the top of the view its line begins.
+        var item: Int
+        var below: CGFloat
+        var isFocus: Bool
+    }
+
+    private var spot: Spot?
+    /// Where the view was after that. Somewhere else means that somebody has scrolled.
+    private var left: CGFloat?
+    /// The view says at once that it was scrolled, also when that was done from here.
+    private var busy = false
+
+    func scrolled(_ scroll: NSScrollView) {
+        if !busy, let left, abs(left - scroll.contentView.bounds.minY) > 1 { (spot, self.left) = (nil, nil) }
+    }
+
+    /// Before the change. `columns`: how many items a line has.
+    func hold(_ scroll: NSScrollView, _ table: NSTableView, focus: Int?, columns: Int = 1) -> Spot? {
+        scrolled(scroll)
+        let sight = Self.sight(scroll)
+        let lines = table.rows(in: sight)
+        guard lines.length > 0 else { return nil }
+        let top = sight.minY
+        if let focus, NSLocationInRange(focus / columns, lines) {
+            spot = Spot(item: focus, below: table.rect(ofRow: focus / columns).minY - top, isFocus: true)
+        } else if spot == nil || spot!.isFocus {
+            spot = Spot(item: lines.location * columns, below: 0, isFocus: false)
+        }
+        return spot
+    }
+
+    /// After it.
+    func keep(_ spot: Spot, _ scroll: NSScrollView, _ table: NSTableView, columns: Int = 1) {
+        let line = spot.item / columns
+        guard line < table.numberOfRows else { return }
+        let clip = scroll.contentView
+        let row = table.rect(ofRow: line)
+        // As far down as it was, but all of it in sight.
+        let below = max(0, min(spot.below, Self.sight(scroll).height - row.height))
+        let y = row.minY - below - clip.contentInsets.top
+        let to = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: clip.bounds.minX, y: y), size: clip.bounds.size))
+        busy = true
+        clip.scroll(to: to.origin)
+        scroll.reflectScrolledClipView(clip)
+        busy = false
+        left = clip.bounds.minY
+    }
+}
+
 // MARK: - The list
 
 /// The first column: the small picture, the name, a dot at the one on screen, and a check.
 private final class BrowseNameCell: NSTableCellView {
-    static let picture = NSSize(width: 44, height: 30)
+    /// How much room the picture gets in a row, and how high the row is. Three to two, as most photos are. At the smallest
+    /// size a row is as high as Finder's.
+    static func picture(_ size: CGFloat) -> NSSize { NSSize(width: (size * 1.5).rounded(), height: size) }
+    static func row(_ size: CGFloat) -> CGFloat { size + max(4, (size / 5).rounded()) }
+
+    private var room: [NSLayoutConstraint] = []
     private let image = NSImageView()
     private let name = browseLabel()
     private let dot = NSView()
@@ -161,29 +227,30 @@ private final class BrowseNameCell: NSTableCellView {
         textField = name
         let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
         self.indent = indent
+        room = [image.widthAnchor, image.heightAnchor].map { $0.constraint(equalToConstant: 30) }
         NSLayoutConstraint.activate([
             indent,
             arrow.widthAnchor.constraint(equalToConstant: 14),
-            arrow.heightAnchor.constraint(equalToConstant: 24),
+            arrow.heightAnchor.constraint(equalTo: heightAnchor),
             arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
             image.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 1),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
-            image.widthAnchor.constraint(equalToConstant: Self.picture.width),
-            image.heightAnchor.constraint(equalToConstant: Self.picture.height),
             line.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 9),
             line.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
             line.centerYAnchor.constraint(equalTo: centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
-        ])
+        ] + room)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
     /// `toggled`: for a folder, whose triangle shows what's in it below its row.
-    func show(_ row: BrowseRow, _ picture: NSImage?, toggled: @escaping () -> Void) {
+    func show(_ row: BrowseRow, _ picture: NSImage?, size: CGFloat, toggled: @escaping () -> Void) {
         self.toggled = toggled
+        let box = Self.picture(size)
+        (room[0].constant, room[1].constant) = (box.width, box.height)
         isOpen = row.isOpen
         arrow.isHidden = !row.isFolder
         arrow.setAccessibilityLabel(row.isOpen ? "Collapse \(row.name)" : "Expand \(row.name)")
@@ -285,7 +352,9 @@ struct BrowseList: NSViewRepresentable {
         private var shown: BrowseState?
         private var width: CGFloat = 0
         /// What was said last about the rows in sight.
-        private var seen: (version: UInt64, first: Int, last: Int)?
+        private var seen: (version: UInt64, first: Int, last: Int, pixels: Int)?
+        private var size: CGFloat = 0
+        private let place = BrowseHold()
         /// Setting the table to what the core says isn't somebody sorting it.
         private var telling = false
 
@@ -308,7 +377,6 @@ struct BrowseList: NSViewRepresentable {
             table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
             table.allowsColumnReordering = false
             table.style = .inset
-            table.rowHeight = 36
             table.intercellSpacing = NSSize(width: 6, height: 0)
             table.usesAlternatingRowBackgroundColors = true // Finder's stripes
             table.allowsMultipleSelection = false
@@ -344,7 +412,13 @@ struct BrowseList: NSViewRepresentable {
             // A narrow list says less, and the names stay readable.
             if width != self.width { fit(to: width) }
             tellOrder(now)
-            if was?.version != now.version {
+            let resized = now.size != size
+            let stays = resized ? place.hold(scroll, table, focus: now.focus) : nil
+            if resized {
+                size = now.size
+                table.rowHeight = BrowseNameCell.row(size)
+            }
+            if was?.version != now.version || resized {
                 table.reloadData()
             } else if was != now {
                 renew()
@@ -360,6 +434,8 @@ struct BrowseList: NSViewRepresentable {
                 if let f = now.focus { table.scrollRowToVisible(f) }
             } else if let f = now.focus, was?.focus != f || was?.version != now.version && was?.focus != nil {
                 table.scrollRowToVisible(f)
+            } else if let stays {
+                place.keep(stays, scroll, table)
             }
             DispatchQueue.main.async { [weak self] in self?.scrolled() }
         }
@@ -418,7 +494,7 @@ struct BrowseList: NSViewRepresentable {
         }
 
         private func scroll(to row: Int) {
-            let y = table.rect(ofRow: row).minY - (row == 0 ? scroll.contentView.contentInsets.top : 0)
+            let y = table.rect(ofRow: row).minY - scroll.contentView.contentInsets.top
             scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
             scroll.reflectScrolledClipView(scroll.contentView)
         }
@@ -458,13 +534,14 @@ struct BrowseList: NSViewRepresentable {
 
         @objc private func scrolled() {
             guard let now = shown, now.rows > 0 else { return }
-            let rows = table.rows(in: table.visibleRect)
+            let rows = table.rows(in: BrowseHold.sight(scroll))
             guard rows.length > 0 else { return }
             let (first, last) = (rows.location, min(rows.location + rows.length, now.rows) - 1)
-            guard last >= first, seen == nil || seen! != (now.version, first, last) else { return }
-            seen = (now.version, first, last)
-            let scale = table.window?.backingScaleFactor ?? 2
-            model.inView(first, last, pixels: Int(BrowseNameCell.picture.width * scale))
+            place.scrolled(scroll)
+            let pixels = Int(BrowseNameCell.picture(now.size).width * (table.window?.backingScaleFactor ?? 2))
+            guard last >= first, seen == nil || seen! != (now.version, first, last, pixels) else { return }
+            seen = (now.version, first, last, pixels)
+            model.inView(first, last, pixels: pixels)
         }
 
         // MARK: Rows
@@ -486,7 +563,9 @@ struct BrowseList: NSViewRepresentable {
             let r = model.row(row)
             switch (cell, Column(rawValue: column.identifier.rawValue)) {
             case (let cell as BrowseNameCell, _):
-                cell.show(r, r.isFolder ? nil : model.picture(row)) { [model] in model.setOpen(row, !r.isOpen) }
+                cell.show(r, r.isFolder ? nil : model.picture(row), size: size) { [model] in
+                    model.setOpen(row, !r.isOpen)
+                }
             case (let cell as BrowseTextCell, .size): cell.show(Self.size(r))
             case (let cell as BrowseTextCell, .kind): cell.show(BrowseIcon.kind(r), help: BrowseIcon.kind(r))
             case (let cell as BrowseTextCell, _):

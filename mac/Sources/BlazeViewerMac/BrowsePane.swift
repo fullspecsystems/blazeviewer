@@ -200,6 +200,16 @@ struct BrowsePane: View {
                 .buttonStyle(.link)
                 .help("Go to the photo in the viewer")
             }
+            // Where Finder has it. A narrow pane needs the room for the words.
+            if list >= 240 {
+                Slider(value: Binding(get: { state.size }, set: { browse.setSize($0) }), in: browse.sizes)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                    .frame(width: 84)
+                    .help("Change the size of the pictures")
+                    .accessibilityLabel("Picture size")
+                    .accessibilityValue("\(Int(state.size)) points")
+            }
         }
         .font(.caption)
         .padding(.horizontal, 10)
