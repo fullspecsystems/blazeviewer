@@ -48,7 +48,9 @@ impl AppCore {
     pub fn browse_tile(&self, row: usize) -> Option<Tile<'_>> {
         let rows = self.browse_rows()?;
         let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
-        listing.item(entry)?;
+        if !listing.has_picture(entry) {
+            return None;
+        }
         let number = self.browse.tiles.known(&listing.tile_id(entry));
         if let Some(own) = number.and_then(|n| self.browse.tiles.cache.get(n)) {
             return Some(Tile {
@@ -284,9 +286,6 @@ impl AppCore {
         let (from, to) = demand.overscan;
         let mut about = Vec::new();
         for &entry in &rows.entries[from..=to] {
-            let Some(path) = listing.path(entry) else {
-                continue; // in an archive or a library
-            };
             let number = tiles.number(listing.tile_id(entry));
             let old = tiles.facts.get(&number);
             if old.is_some_and(|(when, _)| *when == tiles.listing) {
@@ -294,7 +293,22 @@ impl AppCore {
             }
             match listing.facts_of(entry) {
                 Some(facts) => tiles.learn(number, facts),
-                None => about.push((number, path.to_path_buf())),
+                None => match (listing.path(entry), listing.item(entry)) {
+                    (Some(path), _) => about.push((number, path.to_path_buf())),
+                    // An archive says how large what's in it is, and asks nobody for that.
+                    (None, Some(item)) => {
+                        let size = listing.files.size_hint(item);
+                        tiles.learn(
+                            number,
+                            Facts {
+                                size,
+                                modified: None,
+                            },
+                        );
+                        tiles.told += 1;
+                    }
+                    (None, None) => {}
+                },
             }
         }
         let Some((_, first)) = about.first() else {

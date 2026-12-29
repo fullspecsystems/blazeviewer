@@ -22,6 +22,8 @@ struct BrowseRow: Equatable {
     /// How many open folders it's in, and whether it's one itself.
     var depth = 0
     var isOpen = false
+    /// Others are packed in it, so it has an icon and no picture.
+    var isArchive = false
 }
 
 /// A type of file that can be filtered by, as the core tells them apart.
@@ -45,6 +47,8 @@ struct BrowseTreeRow: Equatable {
     let here: Bool
     /// The way up, on top of the tree. It has no path.
     var isUp = false
+    /// The archive that the viewer has open, in its folder.
+    var isArchive = false
 }
 
 /// A row of the rows as they were drawn. Its number alone is another file once the rows have changed, so whatever somebody
@@ -73,6 +77,8 @@ struct BrowseState: Equatable {
     var of = 0
     /// Empty: everything the viewer has open is listed.
     var folder = ""
+    /// What that's called: the folder, the archive, or the album.
+    var title = ""
     var reading = false
     var pending = false
     var trouble = ""
@@ -146,7 +152,7 @@ final class BrowseModel {
             visible: v.visible, version: v.version, tiles: v.tiles, tree: v.tree, above: v.above.toString(),
             filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid,
             size: CGFloat(v.size), rows: Int(v.rows), of: Int(v.of),
-            folder: v.folder.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
+            folder: v.folder.toString(), title: v.title.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
             notAllowed: v.not_allowed,
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
@@ -174,7 +180,7 @@ final class BrowseModel {
         return BrowseRow(
             name: r.name.toString(), isFolder: r.is_folder, folder: r.folder.toString(), checked: r.checked, here: r.here,
             size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil,
-            depth: Int(r.depth), isOpen: r.is_open)
+            depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive)
     }
 
     /// The file or folder on disk, or `nil` for one in an archive or a library, and for a row of rows that are gone. Nobody
@@ -230,7 +236,7 @@ final class BrowseModel {
         let r = core.browse_tree_row(UInt(i - up))
         return BrowseTreeRow(
             name: r.name.toString(), path: r.path.toString(), depth: Int(r.depth) + up, expanded: r.expanded,
-            loading: r.loading, hasChildren: r.has_children, here: r.here)
+            loading: r.loading, hasChildren: r.has_children, here: r.here, isArchive: r.is_archive)
     }
 
     // MARK: - What somebody does

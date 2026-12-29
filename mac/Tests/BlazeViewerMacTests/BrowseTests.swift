@@ -403,6 +403,23 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 3)
     }
 
+    /// What an archive and a photo library are drawn with. The Mac knows a ZIP, and Blaze has a picture for what it doesn't.
+    func testArchivesHaveIcons() throws {
+        for name in ["Trip.zip", "Strange.blazetest"] { try Data([1]).write(to: root.appending(path: "Rome/\(name)")) }
+        open("Rome")
+        let row = try XCTUnwrap((0..<browse.state.rows).map { browse.row($0) }.first { $0.name == "Trip.zip" })
+        XCTAssertTrue(row.isArchive)
+        let blank = NSWorkspace.shared.icon(for: .data).tiffRepresentation
+        XCTAssertNotEqual(BrowseIcon.of(row).tiffRepresentation, blank)
+        XCTAssertEqual(BrowseIcon.of(row).tiffRepresentation, NSWorkspace.shared.icon(for: .zip).tiffRepresentation)
+        let art = try XCTUnwrap(CoreModel.loadDoorArtwork())
+        XCTAssertEqual(BrowseIcon.archive("Strange.blazetest").size, art.size)
+        let library = BrowseRow(
+            name: "Photos.photoslibrary", isFolder: false, folder: "", checked: false, here: false, size: nil, modified: nil)
+        XCTAssertNotEqual(BrowseIcon.of(library).tiffRepresentation, blank)
+        XCTAssertEqual(browse.state.title, "Rome")
+    }
+
     /// The canvas has to know before it gets narrower, or a bar flashes beside the photo.
     func testItSaysThatItsComingBeforeItDoes() {
         open("Iceland")

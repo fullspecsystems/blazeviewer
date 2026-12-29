@@ -187,6 +187,10 @@ impl AppCore {
         if blaze_source::is_photo_library(&folder) {
             return;
         }
+        // The archive in the tree is the one that's open.
+        if self.archive_on_disk() == Some(&folder) {
+            return self.browse_all_open();
+        }
         let place = Place::Folder(folder);
         if place == self.browse.place {
             return self.browse_refresh();
@@ -227,7 +231,7 @@ impl AppCore {
     fn above_browse(&self) -> Option<(PathBuf, PathBuf)> {
         let from = match &self.browse.place {
             Place::Folder(folder) => folder.as_path(),
-            Place::Deck => (self.source.container()).or(self.scan_root.as_deref())?,
+            Place::Deck => (self.disk_container()).or(self.scan_root.as_deref())?,
         };
         let folder = from.parent().filter(|p| !p.as_os_str().is_empty())?;
         Some((folder.to_path_buf(), from.to_path_buf()))
@@ -655,6 +659,8 @@ impl AppCore {
                 Place::Folder(folder) => Some(folder.clone()),
                 Place::Deck => None,
             },
+            title: self.browse_title(),
+            checks: self.selection.changes(),
             reading: b.reading.is_some() && b.listing.is_none(),
             trouble: b.trouble.map(|t| t.words().to_string()),
             not_allowed: b.trouble == Some(Trouble::NotAllowed),
@@ -669,6 +675,30 @@ impl AppCore {
             checked_hidden: checked.hidden,
             viewer_is_elsewhere: self.viewer_is_elsewhere(),
         }
+    }
+
+    fn browse_title(&self) -> String {
+        let name = |path: &Path| crate::fs_tree::display_name(path);
+        if let Place::Folder(folder) = &self.browse.place {
+            return name(folder);
+        }
+        // A PDF from an archive is called what it's called in there, and so is a folder in one.
+        let scope = self
+            .archive_scope
+            .as_ref()
+            .map(|s| s.prefix.trim_end_matches('/'));
+        let inside = scope
+            .and_then(|p| p.rsplit('/').next())
+            .filter(|n| !n.is_empty());
+        let inside = inside.map(str::to_string);
+        let packed = || self.source.container().map(name);
+        let disc = || self.scan_root.as_deref().map(name);
+        let album = || self.album_title().or(Some("Photos Library".into()));
+        let title = match self.source.remote() {
+            true => album(),
+            false => inside.or_else(packed).or_else(disc),
+        };
+        title.unwrap_or_else(|| "Open Files".into())
     }
 
     /// How many of what's listed is checked. Counted once for each change.
@@ -737,6 +767,7 @@ impl AppCore {
                 depth,
                 is_open: self.browse.layout == Layout::List
                     && listing.folder(entry).is_some_and(open),
+                is_archive: false,
             });
         };
         let deck = &listing.files;
@@ -750,6 +781,7 @@ impl AppCore {
                 here: on_screen.is_some() && on_screen == deck.path(item),
                 depth,
                 is_open: false,
+                is_archive: listing.is_archive(entry),
             });
         }
         let folder = match deck.path(item) {
@@ -772,6 +804,7 @@ impl AppCore {
             here: now.is_some() && now == self.displayed_item,
             depth,
             is_open: false,
+            is_archive: listing.is_archive(entry),
         })
     }
 

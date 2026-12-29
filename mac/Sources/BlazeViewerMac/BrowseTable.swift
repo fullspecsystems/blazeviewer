@@ -55,12 +55,32 @@ enum BrowseIcon {
     static let folder = NSWorkspace.shared.icon(for: .folder)
 
     static func of(_ row: BrowseRow) -> NSImage {
+        if row.isArchive { return archive(row.name) }
         let ending = row.isFolder ? "/" : (row.name as NSString).pathExtension.lowercased()
         if let had = kept[ending] { return had }
-        let type = row.isFolder ? .folder : UTType(filenameExtension: ending) ?? .data
+        let type = row.isFolder ? .folder : type(ending) ?? .data
         let icon = NSWorkspace.shared.icon(for: type)
         kept[ending] = icon
         return icon
+    }
+
+    /// Finder's icon for the archives that the Mac, or another app on it, knows. For the others Finder has a blank page, and
+    /// Blaze has its own folder with a zipper (the owner, 2026-12-29).
+    static func archive(_ name: String) -> NSImage {
+        let ending = (name as NSString).pathExtension.lowercased()
+        if let had = kept[ending] { return had }
+        let known = type(ending).flatMap { $0.isDeclared ? NSWorkspace.shared.icon(for: $0) : nil }
+        let icon = known ?? CoreModel.loadDoorArtwork() ?? NSWorkspace.shared.icon(for: .zip)
+        kept[ending] = icon
+        return icon
+    }
+
+    /// A folder that looks like a file, such as a photo library, is only found when it's asked for as that.
+    private static func type(_ ending: String) -> UTType? {
+        let file = UTType(filenameExtension: ending)
+        guard file?.isDeclared != true else { return file }
+        let package = UTType(filenameExtension: ending, conformingTo: .package)
+        return package?.isDeclared == true ? package : file
     }
 
     private static var kinds: [String: String] = [:]
@@ -70,7 +90,7 @@ enum BrowseIcon {
         if row.isFolder { return UTType.folder.localizedDescription?.localizedCapitalized ?? "Folder" }
         let ending = (row.name as NSString).pathExtension.lowercased()
         if let had = kinds[ending] { return had }
-        let words = UTType(filenameExtension: ending)?.localizedDescription ?? (ending.isEmpty ? "" : ending.uppercased())
+        let words = type(ending)?.localizedDescription ?? (ending.isEmpty ? "" : ending.uppercased())
         kinds[ending] = words
         return words
     }

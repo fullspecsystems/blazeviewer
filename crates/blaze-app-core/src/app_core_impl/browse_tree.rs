@@ -14,6 +14,8 @@ use crate::fs_tree::{FsTree, Row};
 pub(crate) struct BrowseTree {
     tree: FsTree,
     io: FsTreeIo,
+    /// The archive that the viewer has open. It's the only one in the tree, and a click on it leads back into it.
+    archive: Option<PathBuf>,
 }
 
 impl BrowseTree {
@@ -23,13 +25,14 @@ impl BrowseTree {
         BrowseTree {
             tree: FsTree::new(above.unwrap_or(folder).to_path_buf()),
             io: FsTreeIo::default(),
+            archive: None,
         }
     }
 }
 
 impl AppCore {
-    /// The rows, the same ones until the tree changes. None for what isn't a folder on disk: an archive, an album, or files
-    /// from several folders.
+    /// The rows, the same ones until the tree changes. While an archive or a disc is listed, it's the tree around that. None for
+    /// an album, or for files from several folders.
     pub fn browse_tree_rows(&self) -> Arc<Vec<Row>> {
         let tree = self.browse.tree.as_ref();
         tree.map(|t| t.tree.rows()).unwrap_or_default()
@@ -66,10 +69,14 @@ impl AppCore {
         let before = self.browse_tree_version();
         self.place_browse_tree();
         let show_archives = false; // they're among the files
-        if let Some(BrowseTree { tree, io }) = &mut self.browse.tree {
+        if let Some(BrowseTree { tree, io, archive }) = &mut self.browse.tree {
             for (folder, inside) in io.rx.try_iter() {
                 io.pending.remove(&folder);
                 tree.set_sorted_children(&folder, inside);
+            }
+            // Again after its folder was read anew.
+            if let Some(archive) = archive {
+                tree.put_archive(archive, true);
             }
             super::tree::read_open_folders(tree, io, &self.tree_readers, self.now, show_archives);
         }
@@ -78,10 +85,24 @@ impl AppCore {
 
     /// Let it have the folder that's listed, and say that this is the one.
     fn place_browse_tree(&mut self) {
-        let Place::Folder(folder) = &self.browse.place else {
+        let archive = self.archive_on_disk().map(Path::to_path_buf);
+        // Inside an archive, that's what somebody is at, and the tree is about the folder that it's in.
+        let place = match &self.browse.place {
+            Place::Folder(folder) => Some((folder.clone(), folder.clone())),
+            Place::Deck => {
+                let disc = self
+                    .scan_root
+                    .clone()
+                    .filter(|_| self.disc_title_count() > 0);
+                let at = archive.clone().or(disc);
+                at.and_then(|at| Some((at.parent()?.to_path_buf(), at)))
+            }
+        };
+        let Some((folder, at)) = place.filter(|(f, _)| !f.as_os_str().is_empty()) else {
             self.browse.tree = None;
             return;
         };
+        let folder = &folder;
         let has = |t: &BrowseTree| folder.starts_with(t.tree.root());
         // Further up, it grows, and what's open stays open.
         let tree = self.browse.tree.as_mut();
@@ -97,12 +118,29 @@ impl AppCore {
         if !self.browse.tree.as_ref().is_some_and(has) {
             self.browse.tree = Some(BrowseTree::around(folder));
         }
-        let Some(BrowseTree { tree, .. }) = &mut self.browse.tree else {
+        let Some(t) = &mut self.browse.tree else {
             return;
         };
-        if tree.current() != Some(folder) {
-            tree.set_current(folder.clone());
+        if t.archive != archive {
+            if let Some(last) = &t.archive {
+                t.tree.put_archive(last, false);
+            }
+            if let Some(archive) = &archive {
+                t.tree.put_archive(archive, true);
+            }
+            t.archive = archive;
         }
+        if t.tree.current() != Some(&at) {
+            match t.archive.as_ref() == Some(&at) {
+                true => t.tree.set_current_archive(at),
+                false => t.tree.set_current(at),
+            }
+        }
+    }
+
+    /// The archive that the viewer has open, or the PDF whose pages it shows, as a file on disk.
+    pub(super) fn archive_on_disk(&self) -> Option<&Path> {
+        self.disk_container().filter(|p| p.is_absolute())
     }
 
     /// Browse has read its folder, so the tree needn't.
@@ -115,6 +153,9 @@ impl AppCore {
             let inside = listing.folders.iter().map(|f| f.path.clone());
             let inside = inside.map(DiskTarget::Directory).collect();
             t.tree.set_sorted_children(folder, inside);
+        }
+        if let Some(archive) = &t.archive {
+            t.tree.put_archive(archive, true);
         }
     }
 

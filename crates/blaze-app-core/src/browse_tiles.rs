@@ -217,8 +217,9 @@ impl Tiles {
         };
         let (from, to) = view.around(count);
         let tile = |&entry: &usize| {
-            listing.item(entry)?; // a folder has none
-            Some(listing.tile_id(entry)).filter(|id| !id.is_empty())
+            let some = listing.has_picture(entry); // a folder has none
+            let id = some.then(|| listing.tile_id(entry))?;
+            Some(id).filter(|id| !id.is_empty())
         };
         let ids: Vec<_> = rows.entries[from..=to].iter().map(tile).collect();
         let items = ids.into_iter().map(|id| Some(self.number(id?))).collect();

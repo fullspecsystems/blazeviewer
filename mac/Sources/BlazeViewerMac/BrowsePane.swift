@@ -155,11 +155,7 @@ struct BrowsePane: View {
             .accessibilityLabel("View Folder")
     }
 
-    static func title(_ state: BrowseState) -> String {
-        guard !state.folder.isEmpty else { return "Open Files" }
-        let name = (state.folder as NSString).lastPathComponent
-        return name.isEmpty ? state.folder : name
-    }
+    static func title(_ state: BrowseState) -> String { state.title }
 
     // MARK: - Instead of rows, and below them
 

@@ -659,3 +659,130 @@ fn a_menu_doesnt_move_the_viewers_files_from_browse() {
     core.sort_selected(0);
     assert!(core.batch_running());
 }
+
+/// The viewer has `trip/all.zip` open, which has these files in it.
+fn in_an_archive(core: &mut AppCore, archive: &Path) {
+    let names = ["001.jpg", "day 2/002.jpg"].map(String::from).to_vec();
+    let deck = FakeArchive {
+        names,
+        container: archive.to_path_buf(),
+    };
+    core.rebuild_playlist(Arc::new(deck), archive.to_path_buf(), None, false, 0);
+    shown(core);
+    settle(core);
+}
+
+/// The names in the tree, with a `*` at the one somebody is at and brackets around an archive.
+fn tree_rows(core: &AppCore) -> Vec<String> {
+    let rows = core.browse_tree_rows();
+    let name = |r: &crate::fs_tree::Row| {
+        let name = if r.is_archive {
+            format!("[{}]", r.name)
+        } else {
+            r.name.to_string()
+        };
+        if r.is_current {
+            format!("{name}*")
+        } else {
+            name
+        }
+    };
+    rows.iter().map(name).collect()
+}
+
+/// An archive is opened. The owner, 2026-12-29: "we should still show the context of the folder tree for where the zip file is
+/// located still." A click on its folder leads there, and one on the archive back into it, without reading it again.
+#[test]
+fn an_archive_is_shown_where_it_is() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/all.zip", "trip/in/x.jpg", "other/z.jpg"]);
+    let zip = root.join("trip/all.zip");
+    let mut core = viewing(&root, "trip", 0);
+    let folders = tree_rows(&core);
+    assert!(folders.contains(&"trip*".into()) && !folders.iter().any(|n| n.contains("zip")));
+    let row = core.browse_row(row_of(&core, "all.zip").row).unwrap();
+    assert!(row.is_archive && !row.is_folder);
+    in_an_archive(&mut core, &zip);
+    let view = core.browse_view();
+    assert_eq!((view.title.as_str(), view.folder), ("all.zip", None));
+    assert_eq!(rows(&core), ["001.jpg", "002.jpg"]);
+    let inside = tree_rows(&core);
+    assert!(inside.contains(&"[all.zip]*".into()), "{inside:?}");
+    assert!(inside.contains(&"trip".into()));
+    let deck = core.source.clone();
+    // Its folder, and back into it.
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    assert_eq!(core.browse_view().title, "trip");
+    let beside = tree_rows(&core);
+    assert!(beside.contains(&"trip*".into()) && beside.contains(&"[all.zip]".into()));
+    core.browse_to(zip.clone());
+    settle(&mut core);
+    assert_eq!(core.browse_view().title, "all.zip");
+    assert!(Arc::ptr_eq(&deck, &core.source));
+    // Up is the folder that it's in, with the archive selected.
+    assert!(core.browse_up());
+    settle(&mut core);
+    assert_eq!(focused(&core).as_deref(), Some("all.zip"));
+    // Once something else is open, the tree has folders only.
+    view_folder_of(&mut core, &root.join("other"));
+    assert!(
+        !tree_rows(&core).iter().any(|n| n.contains("zip")),
+        "{:?}",
+        tree_rows(&core)
+    );
+}
+
+fn view_folder_of(core: &mut AppCore, folder: &Path) {
+    view(core, folder, false);
+    core.browse_to(folder.to_path_buf());
+    settle(core);
+}
+
+/// What an archive is drawn with is its icon. The decoder's stand-in for it, a clear dot, isn't a picture.
+#[test]
+fn an_archive_has_no_picture() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/all.zip", "trip/book.cbz"]);
+    let (mut core, made) = browsing(&root);
+    look(&mut core, 0..=2, 256);
+    assert_eq!(*made.lock().unwrap(), ["a.jpg"]);
+    let has: Vec<bool> = (0..3).map(|r| core.browse_tile(r).is_some()).collect();
+    assert_eq!(has, [true, false, false]);
+}
+
+/// An archive knows how large the files in it are, also those that nobody has looked at.
+#[test]
+fn files_in_an_archive_have_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("all.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for (name, size) in [("a.jpg", 10), ("b.jpg", 2000)] {
+        let how = zip::write::SimpleFileOptions::default();
+        zip.start_file(name, how).unwrap();
+        std::io::Write::write_all(&mut zip, &vec![7; size]).unwrap();
+    }
+    zip.finish().unwrap();
+    let source = blaze_source::ZipSource::open(&path, None, |ext| ext == "jpg").unwrap();
+    let mut core = test_core();
+    core.rebuild_playlist(Arc::new(source), path, None, false, 0);
+    shown(&mut core);
+    core.show_browse(true);
+    settle(&mut core);
+    look(&mut core, 0..=1, 128);
+    let sizes: Vec<_> = (0..2).map(|r| core.browse_facts(r).unwrap().size).collect();
+    assert_eq!(sizes, [Some(10), Some(2000)]);
+}
+
+/// A host that keeps a list of what's checked hears of every change by one number.
+#[test]
+fn the_checks_have_a_number() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    let mut seen = vec![core.browse_view().checks];
+    core.browse_check(row_of(&core, "b.jpg"), false);
+    seen.push(core.browse_view().checks);
+    // One goes and another one comes: as many as before, and not the same.
+    core.browse_check(row_of(&core, "b.jpg"), false);
+    core.browse_check(row_of(&core, "c.jpg"), false);
+    seen.push(core.browse_view().checks);
+    assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
+}

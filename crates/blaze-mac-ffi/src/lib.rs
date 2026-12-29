@@ -6859,6 +6859,8 @@ mod ffi {
         of: usize,
         // Empty: everything the viewer has open is listed.
         folder: String,
+        // What that's called: the folder, the archive, or the album.
+        title: String,
         // Nothing to show yet, or the rows are still the old ones.
         reading: bool,
         pending: bool,
@@ -6890,6 +6892,7 @@ mod ffi {
         has_children: bool,
         // The folder that's listed.
         here: bool,
+        is_archive: bool,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -6902,6 +6905,8 @@ mod ffi {
         // How many open folders it's in, and whether it's one itself.
         depth: u32,
         is_open: bool,
+        // Others are packed in it. It has an icon and no picture.
+        is_archive: bool,
         // -1: not known, or a folder.
         size: i64,
         // Seconds since 1970, or 0.

@@ -70,6 +70,7 @@ impl AppCoreHandle {
             pending: view.pending,
             trouble: view.trouble.unwrap_or_default(),
             not_allowed: view.not_allowed,
+            title: view.title,
             can_go_back: view.can_go_back,
             can_go_forward: view.can_go_forward,
             can_go_up: view.can_go_up,
@@ -101,6 +102,7 @@ impl AppCoreHandle {
                 here: row.here,
                 depth: u32::try_from(row.depth).unwrap_or(u32::MAX),
                 is_open: row.is_open,
+                is_archive: row.is_archive,
                 size,
                 modified,
             },
@@ -112,6 +114,7 @@ impl AppCoreHandle {
                 here: false,
                 depth: 0,
                 is_open: false,
+                is_archive: false,
                 size: -1,
                 modified: 0.0,
             },
@@ -288,6 +291,7 @@ impl AppCoreHandle {
                 loading: false,
                 has_children: false,
                 here: false,
+                is_archive: false,
             };
         };
         ffi::BrowseTreeRowFfi {
@@ -298,6 +302,7 @@ impl AppCoreHandle {
             loading: row.loading,
             has_children: row.has_children,
             here: row.is_current,
+            is_archive: row.is_archive,
         }
     }
 

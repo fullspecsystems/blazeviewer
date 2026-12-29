@@ -415,6 +415,28 @@ impl FsTree {
         self.changed();
     }
 
+    /// An archive in a folder that has been read, for a tree that otherwise has folders only. `there`: it is, or it's not any
+    /// more. Whether that changed anything.
+    pub fn put_archive(&mut self, archive: &Path, there: bool) -> bool {
+        let Some(folder) = archive.parent() else {
+            return false;
+        };
+        let children = self.nodes.get(folder).and_then(|n| n.children.as_ref());
+        let Some(children) = children else {
+            return false;
+        };
+        let is = |c: &DiskTarget| matches!(c, DiskTarget::Archive(p) if p == archive);
+        if children.iter().any(is) == there {
+            return false;
+        }
+        let mut children: Vec<_> = children.iter().filter(|c| !is(c)).cloned().collect();
+        if there {
+            children.push(DiskTarget::Archive(archive.to_path_buf()));
+        }
+        self.set_children(folder, children);
+        true
+    }
+
     /// Set (or clear) a folder's photo-count badge.
     pub fn set_count(&mut self, path: &Path, count: Option<u64>) {
         if self.nodes.get(path).and_then(|n| n.count) != count {
@@ -568,6 +590,15 @@ impl FsTree {
         }
     }
 
+    /// The same for an archive: its folder is revealed, and the archive itself is marked. There's nothing below it here.
+    pub fn set_current_archive(&mut self, archive: PathBuf) {
+        if let Some(folder) = archive.parent() {
+            self.set_current(folder.to_path_buf());
+        }
+        self.current = Some(archive);
+        self.changed();
+    }
+
     pub fn current(&self) -> Option<&Path> {
         self.current.as_deref()
     }
@@ -663,7 +694,7 @@ impl FsTree {
                             expanded: false,
                             loading: false,
                             has_children: false,
-                            is_current: false,
+                            is_current: self.current.as_deref() == Some(p),
                             count: None,
                             is_archive: true,
                         }),

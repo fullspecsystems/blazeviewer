@@ -142,7 +142,8 @@ private final class BrowseFolderCell: NSTableCellView {
         // Deep down there'd be no room left for the names.
         indent?.constant = 8 + CGFloat(min(row.depth, 8)) * 13
         toolTip = row.isUp ? "Show \(row.name) in the tree" : row.path
-        icon.image = row.isUp ? browseSymbol("arrow.up.left", size: 13, .secondaryLabelColor) : BrowseIcon.folder
+        icon.image = row.isUp ? browseSymbol("arrow.up.left", size: 13, .secondaryLabelColor)
+            : row.isArchive ? BrowseIcon.archive(row.name) : BrowseIcon.folder
         let opens = row.hasChildren && !row.loading
         arrow.isHidden = !opens
         arrow.image = browseSymbol(row.expanded ? "chevron.down" : "chevron.right", size: 9, .secondaryLabelColor)

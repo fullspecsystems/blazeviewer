@@ -136,6 +136,10 @@ pub struct View {
     pub of: usize,
     /// The folder on disk that's listed. `None`: everything the viewer has open.
     pub folder: Option<PathBuf>,
+    /// What that's called, for a heading: the folder, the archive, or the album.
+    pub title: String,
+    /// Another number whenever a check may have come or gone, for a host that keeps a list of them.
+    pub checks: u64,
     /// The folder hasn't been read yet, so there's nothing to show at all.
     pub reading: bool,
     /// Why there's nothing to show, in words for people.
@@ -176,6 +180,8 @@ pub struct Row {
     pub depth: usize,
     /// A folder that's open like that.
     pub is_open: bool,
+    /// A file that others are packed in. It has no picture of its own, only an icon.
+    pub is_archive: bool,
 }
 
 /// What's listed. Another folder, archive or album starts without a filter: one that nobody remembers would hide most
