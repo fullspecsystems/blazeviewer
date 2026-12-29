@@ -183,6 +183,7 @@ fn wide(s: &str) -> Vec<u16> {
 struct RowText {
     name: Vec<u16>,
     icon: i32,
+    kind: Vec<u16>,
     date: Vec<u16>,
     size: Vec<u16>,
 }
@@ -252,7 +253,7 @@ pub struct NativePane {
     folder: Option<Option<PathBuf>>,
     can: [bool; 3],
     /// Icon and type name by extension, read from the registry once.
-    kinds: HashMap<String, i32>,
+    kinds: HashMap<String, (i32, Vec<u16>)>,
 }
 
 impl NativePane {
@@ -377,7 +378,12 @@ impl NativePane {
     }
 
     fn columns(&self) {
-        let columns = [("Name", 0), ("Date modified", 0), ("Size", LVCFMT_RIGHT)];
+        let columns = [
+            ("Name", 0),
+            ("Date modified", 0),
+            ("Type", 0),
+            ("Size", LVCFMT_RIGHT),
+        ];
         for (i, (name, fmt)) in columns.into_iter().enumerate() {
             let mut text = wide(name);
             let column = LVCOLUMNW {
@@ -487,10 +493,10 @@ impl NativePane {
         );
         let list_y = field_y + field_h + self.px(8.0);
         place(self.list, 0, list_y, w, h - list_y);
-        // Name takes what the date and the size leave, less the scroll bar.
-        let (date, size) = (self.px(128.0), self.px(76.0));
-        let name = (w - date - size - self.px(20.0)).max(self.px(120.0));
-        for (i, cx) in [name, date, size].into_iter().enumerate() {
+        // Name takes what the date, the type and the size leave, less the scroll bar.
+        let (date, kind, size) = (self.px(128.0), self.px(96.0), self.px(72.0));
+        let name = (w - date - kind - size - self.px(20.0)).max(self.px(120.0));
+        for (i, cx) in [name, date, kind, size].into_iter().enumerate() {
             send(self.list, LVM_SETCOLUMNWIDTH, i, cx as isize);
         }
     }
@@ -645,7 +651,7 @@ impl NativePane {
                 rows.push(RowText::default());
                 continue;
             };
-            let icon = self.icon(&r.name, r.is_folder);
+            let (icon, kind) = self.icon(&r.name, r.is_folder);
             let name = if r.folder.is_empty() {
                 wide(&r.name)
             } else {
@@ -654,6 +660,7 @@ impl NativePane {
             rows.push(RowText {
                 name,
                 icon,
+                kind,
                 ..Default::default()
             });
         }
@@ -669,35 +676,16 @@ impl NativePane {
         }
     }
 
-    /// The system's icon for a file of this kind, by its extension alone.
-    fn icon(&mut self, name: &str, folder: bool) -> i32 {
-        let key = if folder {
-            "\\".to_string()
-        } else {
-            name.rsplit_once('.')
-                .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())
-        };
-        if let Some(&icon) = self.kinds.get(&key) {
-            return icon;
+    /// The system's icon and type name for a file of this kind, by its extension alone.
+    fn icon(&mut self, name: &str, folder: bool) -> (i32, Vec<u16>) {
+        let key = kind_key(name, folder);
+        if let Some(known) = self.kinds.get(&key) {
+            return known.clone();
         }
-        let (probe, attributes) = if folder {
-            ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY)
-        } else {
-            (format!("file.{key}"), FILE_ATTRIBUTE_NORMAL)
-        };
-        let mut info = SHFILEINFOW::default();
-        // SAFETY: SHGFI_USEFILEATTRIBUTES: the name is never looked up on a disk, only its extension in the registry.
-        unsafe {
-            SHGetFileInfoW(
-                PCWSTR(wide(&probe).as_ptr()),
-                attributes,
-                Some(&mut info),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_TYPENAME,
-            );
-        }
-        self.kinds.insert(key, info.iIcon);
-        info.iIcon
+        let (icon, kind) = shell_kind(&key, folder);
+        let known = (icon, wide(&kind));
+        self.kinds.insert(key, known.clone());
+        known
     }
 
     fn scroll_to_top(&self, row: usize) {
@@ -743,9 +731,10 @@ impl NativePane {
         let column = match sort.by {
             SortBy::Folder | SortBy::Name => 0,
             SortBy::Modified => 1,
-            SortBy::Size => 2,
+            SortBy::Kind => 2,
+            SortBy::Size => 3,
         };
-        for i in 0..3 {
+        for i in 0..4 {
             let mut item = HDITEMW {
                 mask: windows::Win32::UI::Controls::HDI_MASK(HDI_FORMAT),
                 ..Default::default()
@@ -853,6 +842,38 @@ impl Drop for NativePane {
             let _ = DeleteObject(HGDIOBJ(self.icon_font.0));
         }
     }
+}
+
+/// What a file's icon and type name are looked up by: its extension in lower case, or a backslash for a folder.
+pub(crate) fn kind_key(name: &str, folder: bool) -> String {
+    if folder {
+        "\\".to_string()
+    } else {
+        name.rsplit_once('.')
+            .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())
+    }
+}
+
+/// The system's small icon and type name for a [`kind_key`], as Explorer shows them.
+pub(crate) fn shell_kind(key: &str, folder: bool) -> (i32, String) {
+    let (probe, attributes) = if folder {
+        ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY)
+    } else {
+        (format!("file.{key}"), FILE_ATTRIBUTE_NORMAL)
+    };
+    let mut info = SHFILEINFOW::default();
+    // SAFETY: SHGFI_USEFILEATTRIBUTES: the name is never looked up on a disk, only its extension in the registry.
+    unsafe {
+        SHGetFileInfoW(
+            PCWSTR(wide(&probe).as_ptr()),
+            attributes,
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_TYPENAME,
+        );
+    }
+    let n = info.szTypeName.iter().position(|&c| c == 0).unwrap_or(0);
+    (info.iIcon, String::from_utf16_lossy(&info.szTypeName[..n]))
 }
 
 /// A date as Explorer writes it: the user's short date and their time without seconds.
@@ -1009,6 +1030,7 @@ unsafe fn list_notify(hdr: &NMHDR, lp: LPARAM) -> Option<isize> {
                     let text: &[u16] = match item.iSubItem {
                         0 => &row.name,
                         1 => &row.date,
+                        2 => &row.kind,
                         _ => &row.size,
                     };
                     let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
@@ -1024,6 +1046,7 @@ unsafe fn list_notify(hdr: &NMHDR, lp: LPARAM) -> Option<isize> {
             let by = match nm.iSubItem {
                 0 => SortBy::Name,
                 1 => SortBy::Modified,
+                2 => SortBy::Kind,
                 _ => SortBy::Size,
             };
             push(Event::Sort(by));

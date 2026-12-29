@@ -175,6 +175,26 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
 
 ## Handoff
 
+- **2026-12-29 · Ember · Windows, two ways to compare** (the owner asked whether Windows' own list control looks better than egui).
+  `BLAZE_BROWSE=native` shows the core's rows in a `SysListView32` in its Details view with Explorer's ItemsView theme
+  (`blaze-app/src/browse_native.rs`). `BLAZE_BROWSE=egui` draws the same with egui (`browse_egui.rs`), which Linux would use either way.
+  Both share `browse_pane.rs`: the switch, the events and the column order. Ctrl+B and Ctrl+F, the pane at the left through the insets.
+  Columns Name, Date modified, Type and Size, written as Explorer writes them (the user's short date, KB rounded up, the system's type names).
+  **Seen on Gremlin at 175 %, dark and light, in both**: the arrows from the core with the viewer following, a click on a folder that only
+  selects it, a double-click into it, Back to it still selected, sorting by date, a click on a file that shows it. Not by hand yet: the
+  owner hasn't tried either. With the switch off the window is as before.
+  - **Why not Explorer's own view (`IExplorerBrowser`)**: it writes the thumbnail cache, runs shell extensions, records ShellBags and takes
+    the keyboard. The list control shows only what it's given. Icons and type names come from the extension (`SHGFI_USEFILEATTRIBUTES`).
+  - **The list never has the keyboard.** Clicks are answered from a hit test in a subclass and not passed on, and the list is told
+    `WM_SETFOCUS`/`WM_KILLFOCUS` without the focus, so its selection is drawn as Explorer's: in the accent while Browse has the keys, grey
+    otherwise. Drawing the selection in custom draw didn't work (the list paints over it). Only the filter is a real text field.
+  - **Owed for the native one**: its scroll bars stay light in dark mode. The known remedy (Notepad++, win32-darkmode: redirect comctl32's
+    `OpenNcThemeData("ScrollBar")` to `Explorer::ScrollBar`) was tried on Windows 26300: the redirect was called, the bars stayed light,
+    so it was taken out. Rows are Explorer's compact height; the roomier default needs an image list of our own. No tree, grid,
+    drag or right-click menu yet in either.
+  - **Owed for the egui one**: names are cut off, not ended with an ellipsis. Its scroll bar shows only on hover, as everywhere in egui.
+  - **To go back**: without the switch, `browse_pane::kind()` is `None` and nothing about the window is different.
+
 - **2026-12-29 · Rowan · looks like Finder.** Compared with the real one on macOS 27.3.1, by its own settings and by screenshots. **Finder isn't
   decompiled**, and nothing here comes from Apple's code. Stripes, words ("92 KB", "--", "Yesterday"), grey columns, names over two lines,
   the two-part mark in the grid, the system's folder icons. Types: 100,000 files are counted and listed in 17 ms.

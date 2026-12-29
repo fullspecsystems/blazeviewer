@@ -31,7 +31,7 @@ pub fn kind() -> Option<Kind> {
 }
 
 /// The pane's width in points.
-pub const WIDTH: f32 = 460.0;
+pub const WIDTH: f32 = 540.0;
 
 /// Its width in the window's pixels.
 pub fn width_px(scale: f64) -> u32 {
@@ -68,6 +68,7 @@ pub enum Event {
 pub fn sort_after(now: Sort, by: SortBy) -> Sort {
     let same = now.by == by || (by == SortBy::Name && now.by == SortBy::Folder);
     let first = matches!(by, SortBy::Modified | SortBy::Size);
+    // Type goes from A, as names do.
     Sort {
         by,
         reversed: if same { !now.reversed } else { first },
@@ -101,6 +102,23 @@ pub fn apply(core: &mut AppCore, event: Event) {
         } => {
             core.browse_scrolled(first);
             core.browse_in_view(first, last, pixels);
+        }
+    }
+}
+
+/// A file's type in words, as the system names it: "JPG File", "File folder". Elsewhere than on Windows, its extension.
+pub fn kind_text(name: &str, folder: bool) -> String {
+    #[cfg(windows)]
+    {
+        let key = crate::browse_native::kind_key(name, folder);
+        crate::browse_native::shell_kind(&key, folder).1
+    }
+    #[cfg(not(windows))]
+    {
+        match name.rsplit_once('.') {
+            _ if folder => "Folder".to_string(),
+            Some((_, ext)) => format!("{} file", ext.to_ascii_uppercase()),
+            None => "File".to_string(),
         }
     }
 }
@@ -169,6 +187,10 @@ mod tests {
         assert!(!sort_after(by_date, SortBy::Modified).reversed);
         assert!(sort_after(by_date, SortBy::Size).reversed);
         assert!(!sort_after(by_date, SortBy::Name).reversed);
+        assert!(
+            !sort_after(by_date, SortBy::Kind).reversed,
+            "types go from A"
+        );
     }
 
     #[test]

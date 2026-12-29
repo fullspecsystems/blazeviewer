@@ -29,6 +29,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   them, Windows reports the pointer leaving the window, because the real cursor is somewhere else, and egui sees no
   click. The same applies to a wheel: post a mouse move with each wheel message.
 - **Held modifiers** (Shift, Ctrl) don't come from a posted key-down alone; see the helpers in the test scripts.
+- **A posted `WM_LBUTTONDBLCLK` does nothing in the main window**: its class has no `CS_DBLCLKS`, so winit never handles that message,
+  and egui makes a double-click out of two clicks. Post two bursts (move, down, up) less than half a second apart. A native child
+  control that asks for double-clicks gets them as `WM_LBUTTONDBLCLK`.
 - **`kill` in Git Bash doesn't stop a Windows Python process, nor the workers it started.** A load generator built
   with `multiprocessing` kept 32 cores busy after the test had "killed" it, and the next test run failed in unrelated
   places. Give such a script its own time limit, and check `Get-CimInstance Win32_Process -Filter "Name='python.exe'"`

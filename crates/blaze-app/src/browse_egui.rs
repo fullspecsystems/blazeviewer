@@ -19,7 +19,8 @@ const ROW_H: f32 = 24.0;
 const HEADER_H: f32 = 26.0;
 const PAD: f32 = 8.0;
 const DATE_W: f32 = 128.0;
-const SIZE_W: f32 = 76.0;
+const SIZE_W: f32 = 72.0;
+const KIND_W: f32 = 96.0;
 const ICON: f32 = 16.0;
 /// Explorer's Segoe UI at 9 points.
 const TEXT: f32 = 12.0;
@@ -40,6 +41,8 @@ pub struct EguiBrowse {
     dates: HashMap<(u64, usize), String>,
     /// Where the rows were scrolled to.
     offset: f32,
+    /// Type names by extension, asked of the system once each.
+    kinds: HashMap<String, String>,
 }
 
 /// The pane, at the left of the window under its chrome.
@@ -209,7 +212,7 @@ fn header(
 ) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEADER_H), Sense::hover());
     let line = Stroke::new(1.0_f32, p.card_stroke);
-    let name_w = r.width() - DATE_W - SIZE_W - 12.0;
+    let name_w = r.width() - DATE_W - KIND_W - SIZE_W - 12.0;
     let columns = [
         ("Name", SortBy::Name, r.left(), name_w, Align2::LEFT_CENTER),
         (
@@ -220,9 +223,16 @@ fn header(
             Align2::LEFT_CENTER,
         ),
         (
+            "Type",
+            SortBy::Kind,
+            r.left() + name_w + DATE_W,
+            KIND_W,
+            Align2::LEFT_CENTER,
+        ),
+        (
             "Size",
             SortBy::Size,
-            r.left() + name_w + DATE_W,
+            r.left() + name_w + DATE_W + KIND_W,
             SIZE_W,
             Align2::RIGHT_CENTER,
         ),
@@ -278,7 +288,7 @@ fn rows(
     let version = view.version;
     let height = ui.available_height();
     let width = ui.available_width();
-    let name_w = width - DATE_W - SIZE_W - 12.0;
+    let name_w = width - DATE_W - KIND_W - SIZE_W - 12.0;
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("browse_rows", version))
         .auto_shrink([false, false])
@@ -379,6 +389,28 @@ fn rows(
                 galley,
                 p.text,
             );
+            let key = if r.is_folder {
+                "\\".to_string()
+            } else {
+                r.name
+                    .rsplit_once('.')
+                    .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())
+            };
+            let kind = state
+                .kinds
+                .entry(key)
+                .or_insert_with(|| browse_pane::kind_text(&r.name, r.is_folder));
+            let kind_rect = Rect::from_min_max(
+                egui::pos2(cell.left() + name_w + DATE_W + PAD, cell.top()),
+                egui::pos2(cell.left() + name_w + DATE_W + KIND_W - 2.0, cell.bottom()),
+            );
+            painter.with_clip_rect(kind_rect).text(
+                egui::pos2(kind_rect.left(), cell.center().y),
+                Align2::LEFT_CENTER,
+                kind.as_str(),
+                font.clone(),
+                p.text_secondary,
+            );
             if let Some(f) = core.browse_facts(row) {
                 if let Some(m) = f.modified {
                     let date = state
@@ -396,7 +428,7 @@ fn rows(
                 if let Some(size) = f.size {
                     painter.text(
                         egui::pos2(
-                            cell.left() + name_w + DATE_W + SIZE_W - PAD,
+                            cell.left() + name_w + DATE_W + KIND_W + SIZE_W - PAD,
                             cell.center().y,
                         ),
                         Align2::RIGHT_CENTER,
