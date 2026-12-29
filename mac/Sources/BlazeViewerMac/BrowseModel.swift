@@ -68,6 +68,8 @@ struct BrowseState: Equatable {
     var reading = false
     var pending = false
     var trouble = ""
+    /// It's the Mac that doesn't let Blaze look in there.
+    var notAllowed = false
     var canGoBack = false
     var canGoForward = false
     var canGoUp = false
@@ -132,6 +134,7 @@ final class BrowseModel {
             filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid,
             size: CGFloat(v.size), rows: Int(v.rows), of: Int(v.of),
             folder: v.folder.toString(), reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
+            notAllowed: v.not_allowed,
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
             checked: Int(v.checked), away: v.away)
@@ -281,6 +284,9 @@ final class BrowseModel {
     /// Everything in the folder that's listed, with what's below it if that's how folders are opened.
     func viewThisFolder() { self.do { _ = core.browse_view_folder(state.version, -1) } }
     func viewFolder(_ row: Int) { self.do { _ = core.browse_view_folder(state.version, Int64(row)) } }
+
+    /// Look again, after somebody has been in the settings.
+    func readAgain() { self.do { core.browse_refresh() } }
 
     func clickTree(_ row: BrowseTreeRow) {
         self.do {

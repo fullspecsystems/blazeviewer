@@ -165,7 +165,19 @@ struct BrowsePane: View {
 
     @ViewBuilder
     private func nothing(_ state: BrowseState) -> some View {
-        if !state.trouble.isEmpty {
+        if state.notAllowed {
+            VStack(spacing: 0) {
+                words(state.trouble)
+                Button("Open System Settings…") {
+                    let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
+                    if let url = URL(string: page) { NSWorkspace.shared.open(url) }
+                }
+                .help("Allow it under Privacy & Security, Files & Folders")
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                browse.readAgain()
+            }
+        } else if !state.trouble.isEmpty {
             words(state.trouble)
         } else if state.reading {
             ProgressView().controlSize(.small)

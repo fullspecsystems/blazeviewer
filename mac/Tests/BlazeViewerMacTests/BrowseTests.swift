@@ -197,6 +197,23 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowsePane.empty("", []), "No photos, videos or folders here")
     }
 
+    /// The Mac doesn't let Blaze look into a folder. The pane knows that it's this, and not a folder that's gone.
+    func testAFolderThatIsntAllowed() throws {
+        let shut = root.appending(path: "Shut")
+        try FileManager.default.createDirectory(at: shut, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: shut.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shut.path) }
+        open("Shut")
+        XCTAssertTrue(browse.state.notAllowed)
+        XCTAssertEqual(browse.state.trouble, "Blaze isn’t allowed to look in this folder")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shut.path)
+        browse.readAgain()
+        wait("allowed now") { !browse.state.notAllowed && browse.state.trouble.isEmpty }
+        core.browse_to(root.appending(path: "Gone").path)
+        wait("it's gone") { !browse.state.trouble.isEmpty }
+        XCTAssertFalse(browse.state.notAllowed)
+    }
+
     /// A folder's triangle shows what's in it below its row, and hides it again.
     func testAFolderOpensInTheList() throws {
         try picture(1).write(to: root.appending(path: "Iceland/Day 2/Ferry.jpg"))

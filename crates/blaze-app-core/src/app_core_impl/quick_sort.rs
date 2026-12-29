@@ -135,7 +135,8 @@ impl AppCore {
                 } => {
                     self.browse_hears_of(&[from.clone(), to.clone()]);
                     // It had been sorted into a folder below the open one, which has it, too.
-                    let gone = result.is_ok() && current && self.index_of_path(&to).is_some();
+                    let here = result.is_ok() && current && index.is_some();
+                    let gone = here && self.index_of_path(&to).is_some();
                     if let Some(mut again) = again {
                         if !current {
                             again.leave_deck();

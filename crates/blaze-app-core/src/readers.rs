@@ -67,6 +67,17 @@ impl Place {
         Place::Drive(drive.into())
     }
 
+    /// Where a folder is, for whoever lists what's in it. The Mac asks people whether an app may look into some folders, and
+    /// until they answer, whoever has asked waits. So those count as drives of their own, or nothing else on this computer
+    /// could be listed meanwhile.
+    pub fn to_list(folder: &Path) -> Place {
+        #[cfg(target_os = "macos")]
+        if let Some(own) = std::env::var_os("HOME").and_then(|h| guarded(Path::new(&h), folder)) {
+            return Place::Drive(own.into());
+        }
+        Place::of(folder)
+    }
+
     /// Where an item is read from: its own file, or the archive it's in. One that's unpacked already is in RAM.
     pub fn of_item(source: &Arc<dyn ItemSource>, item: usize) -> Place {
         let packed = || source.container().filter(|_| !source.in_ram(item));
@@ -96,6 +107,22 @@ impl Place {
         }
         shares::over(path).is_some()
     }
+}
+
+/// The folder around `path` that the Mac guards by itself, or that belongs to a cloud drive.
+#[cfg(any(target_os = "macos", test))]
+fn guarded(home: &Path, path: &Path) -> Option<PathBuf> {
+    let inside = path.strip_prefix(home).ok()?;
+    let mut parts = inside
+        .components()
+        .map(|c| c.as_os_str().to_str().unwrap_or(""));
+    let depth = match (parts.next()?, parts.next(), parts.next()) {
+        ("Desktop" | "Documents" | "Downloads", ..) => 1,
+        ("Library", Some("Mobile Documents"), _) => 2,
+        ("Library", Some("CloudStorage"), Some(_)) => 3,
+        _ => return None,
+    };
+    Some(home.join(inside.components().take(depth).collect::<PathBuf>()))
 }
 
 fn is_system_drive(letter: u8) -> bool {
@@ -392,6 +419,52 @@ impl Readers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_the_mac_asks_about_holds_up_no_other() {
+        let home = Path::new("/Users/me");
+        let guards = |path: &str| guarded(home, Path::new(path)).map(|p| p.display().to_string());
+        for (path, own) in [
+            ("/Users/me/Desktop", Some("/Users/me/Desktop")),
+            ("/Users/me/Documents/2025/May", Some("/Users/me/Documents")),
+            ("/Users/me/Downloads/", Some("/Users/me/Downloads")),
+            (
+                "/Users/me/Library/Mobile Documents/x/y",
+                Some("/Users/me/Library/Mobile Documents"),
+            ),
+            (
+                "/Users/me/Library/CloudStorage/Box/a",
+                Some("/Users/me/Library/CloudStorage/Box"),
+            ),
+            ("/Users/me/Library/CloudStorage", None),
+            ("/Users/me/Library", None),
+            ("/Users/me/Pictures/Desktop", None),
+            ("/Users/me", None),
+            ("/Users/you/Desktop", None),
+        ] {
+            let own = own.map(|p| {
+                Path::new(p)
+                    .components()
+                    .collect::<PathBuf>()
+                    .display()
+                    .to_string()
+            });
+            assert_eq!(guards(path), own, "{path}");
+        }
+        // Two that wait there leave room for the rest of this computer.
+        let readers = Readers::default();
+        let (open, gate) = channel::<()>();
+        let gate = Arc::new(Mutex::new(gate));
+        let desktop = Place::Drive(Path::new("/Users/me/Desktop").into());
+        for _ in 0..2 {
+            let gate = gate.clone();
+            assert!(readers.run_now(desktop.clone(), move || _ = gate.lock().unwrap().recv()));
+        }
+        assert!(!readers.run_now(desktop, || {}));
+        let answer = readers.answer_within(Place::Here, Duration::from_secs(5), || 7);
+        assert_eq!(answer, Some(7));
+        drop(open);
+    }
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::time::Duration;

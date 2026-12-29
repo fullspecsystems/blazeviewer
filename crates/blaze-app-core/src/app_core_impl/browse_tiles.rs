@@ -300,7 +300,7 @@ impl AppCore {
         let Some((_, first)) = about.first() else {
             return;
         };
-        let drive = crate::readers::Place::of(first);
+        let drive = crate::readers::Place::to_list(first);
         let (tell, answer) = std::sync::mpsc::channel();
         let off = Arc::<AtomicBool>::default();
         let stop = off.clone();

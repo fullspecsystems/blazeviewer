@@ -357,7 +357,7 @@ impl AppCore {
             asked: self.now,
         });
         let first = (0..listing.len()).find_map(|e| listing.path(e));
-        let drive = first.map_or(crate::readers::Place::Here, crate::readers::Place::of);
+        let drive = first.map_or(crate::readers::Place::Here, crate::readers::Place::to_list);
         let (listing, stop) = (listing.clone(), off.clone());
         self.tree_readers.run(drive, off, move || {
             let about = |entry: usize| match listing.path(entry) {
@@ -510,7 +510,7 @@ impl AppCore {
             answer,
             asked,
         });
-        let drive = crate::readers::Place::of(&folder);
+        let drive = crate::readers::Place::to_list(&folder);
         self.tree_readers.run(drive, off, move || {
             let read = |folder: &Path| {
                 #[cfg(test)]
@@ -646,6 +646,7 @@ impl AppCore {
             },
             reading: b.reading.is_some() && b.listing.is_none(),
             trouble: b.trouble.map(|t| t.words().to_string()),
+            not_allowed: b.trouble == Some(Trouble::NotAllowed),
             can_go_back: !b.back.is_empty(),
             can_go_forward: !b.forward.is_empty(),
             can_go_up: self.above_browse().is_some(),

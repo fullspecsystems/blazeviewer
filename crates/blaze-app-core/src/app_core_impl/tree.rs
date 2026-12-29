@@ -51,7 +51,7 @@ pub(super) fn read_open_folders(
     }
     let mut full: Vec<crate::readers::Place> = Vec::new();
     for path in std::mem::take(&mut io.waiting) {
-        let place = crate::readers::Place::of(&path);
+        let place = crate::readers::Place::to_list(&path);
         if full.contains(&place) {
             io.waiting.push(path);
             continue;

@@ -69,6 +69,7 @@ impl AppCoreHandle {
             reading: view.reading,
             pending: view.pending,
             trouble: view.trouble.unwrap_or_default(),
+            not_allowed: view.not_allowed,
             can_go_back: view.can_go_back,
             can_go_forward: view.can_go_forward,
             can_go_up: view.can_go_up,

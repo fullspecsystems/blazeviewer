@@ -208,6 +208,13 @@ is different: `ContentView` builds the photo as before, and there's no Browse it
     in the filter beyond what's typed. The dark scroll bars are still light.
   - **To go back**: without the switch nothing is different; the comparison's single file is `browse_native/mod.rs` in ecdb13ff.
 
+- **2026-12-29 · Rowan · sizes, a review, and the Mac's questions.** `browse_size`/`browse_set_size` per layout, kept in the settings; a slider at
+  the bottom right on the Mac. A review by another model found twelve things in the core, all real, each with a test now (`browse_review_tests.rs`,
+  `batch_tests.rs`). What changed in how it works: a checked file on disk belongs to **its own folder** (`selection.rs`, `home`), a click in Browse is
+  **not remembered** as the last folder (ADR-022), the last click wins over whatever is still opening, and an undo whose drive is away is kept for
+  **one more try** (`UndoAction::Again`). Folders that macOS asks about (Desktop, Documents, Downloads, cloud drives) count as drives of their own when
+  they're listed (`Place::to_list`), or one unanswered question would stop all browsing. After Don't Allow there's a button to System Settings.
+  **No Full Disk Access**: Blaze needs none of what it opens up.
 - **2026-12-29 · Rowan · sidebar, and folders that open in the list** (points 15 and 16). Seen on macOS 27.3.1: Finder's real Favorites, a pin with the +
   button, the drives; the triangle, → and ←, and a photo in an open folder that's shown while the list stays. Every open folder is a `Listing` of its own
   (`Parts`), and `weave` makes one of them, on the reading thread. For archives, albums and discs `Parts` has to be filled from the source and not from

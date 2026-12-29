@@ -85,6 +85,16 @@
 
 	<!-- Opening the Mac's own Photos library (task #88). macOS asks with this text, and only after
 	     someone has chosen Open Photos Library. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Blaze Viewer shows the photos, videos and other files in the folders you open. It only changes them when you tell it to.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Blaze Viewer shows the photos, videos and other files in the folders you open. It only changes them when you tell it to.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Blaze Viewer shows the photos, videos and other files in the folders you open. It only changes them when you tell it to.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Blaze Viewer shows the photos, videos and other files in the folders you open. It only changes them when you tell it to.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Blaze Viewer shows the photos, videos and other files in the folders you open. It only changes them when you tell it to.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Blaze Viewer shows the photos and albums in your library. It only changes them when you tell it to, such as when you add a photo to an album or delete one.</string>
 

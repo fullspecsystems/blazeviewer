@@ -6858,6 +6858,8 @@ mod ffi {
         reading: bool,
         pending: bool,
         trouble: String,
+        // Blaze isn't allowed to look in there, which can be changed in the Mac's settings.
+        not_allowed: bool,
         can_go_back: bool,
         can_go_forward: bool,
         can_go_up: bool,
