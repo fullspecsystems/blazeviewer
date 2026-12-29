@@ -2028,12 +2028,25 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(exists("Iceland/Geyser.jpg"))
 
         // From another folder, as from Finder, beside the rows: into the folder that's listed. With Option it's a copy.
+        // A ring around what's in sight shows it, as in the grid, and a folder's row has the table's own sign.
+        let ringed = { (table as? BrowseNSTable)?.ringed }
         d = drag([file("Rome/Fountain.jpg")], at: below(), in: table)
         XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(ringed(), true)
+        d.draggingLocation = table.convert(middle(0), to: nil)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(ringed(), false, "over a folder's row")
+        d.draggingLocation = table.convert(below(), to: nil)
+        XCTAssertEqual(over(table, d), .move)
+        XCTAssertEqual(ringed(), true)
+        table.draggingEnded(d)
+        XCTAssertEqual(ringed(), false, "the drag is over")
         BrowseDrop.keys = { .option }
         d = drag([file("Rome/Fountain.jpg")], at: below(), in: table, allowed: .copy)
         XCTAssertEqual(over(table, d), .copy)
+        XCTAssertEqual(ringed(), true)
         XCTAssertTrue(letGo(table, d))
+        XCTAssertEqual(ringed(), false, "let go")
         wait("copied") { exists("Iceland/Fountain.jpg") && names().contains("Fountain.jpg") }
         XCTAssertTrue(exists("Rome/Fountain.jpg"), "the one it was copied from")
         BrowseDrop.keys = { [] }

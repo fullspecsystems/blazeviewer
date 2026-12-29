@@ -49,6 +49,20 @@ private final class BrowseSideRowView: NSTableRowView {
         NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
     }
+
+    /// Files are dragged over this folder and a drop would go into it. In the accent colour, so that it isn't taken for
+    /// the grey of the folder that's listed, which the table's own sign for it was.
+    override func drawDraggingDestinationFeedback(in dirty: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 6, yRadius: 6)
+        NSColor.controlAccentColor.withAlphaComponent(0.2).setFill()
+        shape.fill()
+        NSColor.controlAccentColor.setStroke()
+        shape.lineWidth = 2
+        shape.stroke()
+    }
+    override var isTargetForDropOperation: Bool {
+        didSet { if isTargetForDropOperation != oldValue { needsDisplay = true } }
+    }
 }
 
 private final class BrowseHeadCell: NSTableCellView {

@@ -77,8 +77,8 @@ final class BrowseNSTable: NSTableView {
         dragLeft?()
     }
 
-    /// Around everything that's in sight: a drop would go into the folder that's listed. The list has the table's own
-    /// sign for that. The grid has this one, because the table's own would mark a whole line of tiles for one folder.
+    /// Around everything that's in sight: a drop would go into the folder that's listed. The table's own sign for that is
+    /// a ring so pale that it's hardly seen, and in the grid it would mark a whole line of tiles for one folder.
     private let ring: NSView = {
         let view = NSView()
         view.wantsLayer = true
@@ -757,6 +757,7 @@ struct BrowseList: NSViewRepresentable {
             table.setDraggingSourceOperationMask(BrowseDrop.offers(.withinApplication), forLocal: true)
             table.setDraggingSourceOperationMask(BrowseDrop.offers(.outsideApplication), forLocal: false)
             table.registerForDraggedTypes([.fileURL])
+            table.dragLeft = { [unowned table] in table.ringed = false }
             table.setAccessibilityLabel("Files and folders")
             let menu = NSMenu()
             menu.delegate = self
@@ -1110,7 +1111,11 @@ struct BrowseList: NSViewRepresentable {
             _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
             proposedDropOperation operation: NSTableView.DropOperation
         ) -> NSDragOperation {
-            guard let drop = drop(info) else { return [] }
+            let drop = drop(info)
+            // A folder's row shows by the table's own sign that the drop goes into it. The folder that's listed has the
+            // ring, as in the grid.
+            table.ringed = drop.map { $0.row < 0 } ?? false
+            guard let drop else { return [] }
             tableView.setDropRow(drop.row, dropOperation: .on)
             return drop.plan.sign
         }
@@ -1118,6 +1123,7 @@ struct BrowseList: NSViewRepresentable {
         func tableView(
             _ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation
         ) -> Bool {
+            table.ringed = false
             guard let drop = drop(info) else { return false }
             return model.put(BrowseDrop.dragged(info).paths, into: drop.folder, drop.plan.how)
         }
