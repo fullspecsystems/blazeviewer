@@ -610,6 +610,54 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: hidden), .text, "Browse isn't there")
     }
 
+    // MARK: Where the viewer is (task #260)
+
+    /// The bar's first line as it's drawn at this width, and how high it comes out.
+    private func drawn(_ head: BrowseHead, width: CGFloat) throws -> (picture: Data, height: CGFloat) {
+        let view = NSHostingView(rootView: head.frame(width: width))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = view
+        view.frame.size = view.fittingSize
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        view.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return (try XCTUnwrap(rep.tiffRepresentation), view.fittingSize.height)
+    }
+
+    /// The button that leads to where the viewer is, and the one that loads into it, never become an icon alone, however
+    /// narrow the pane is (the owner, 2026-12-29, who took a reticle without words for the button that resets the zoom).
+    /// When it gets tight the folder's name is shortened first, and then the two go into a line of their own.
+    func testTheButtonsOfTheBarAlwaysHaveTheirWords() throws {
+        var state = BrowseState()
+        (state.visible, state.title, state.folder, state.opens, state.canView, state.canGoUp) =
+            (true, "Iceland", "/Pictures/Iceland", "View Folder", true, true)
+        func head(_ name: String, _ opens: String = "View Folder") -> BrowseHead {
+            var now = state
+            now.opens = opens
+            return BrowseHead(state: now, viewing: nil, viewerName: name)
+        }
+        let (long, other) = ("1_Primary photos of the trip", "9_Primary photos of the tri9")
+        for width: CGFloat in [600, 430, 300, BrowsePane.leastList] {
+            let (a, again) = (try drawn(head(long), width: width), try drawn(head(long), width: width))
+            XCTAssertEqual(a.picture, again.picture, "the same twice, or the rest says nothing (\(width))")
+            XCTAssertNotEqual(a.picture, try drawn(head(other), width: width).picture, "the folder's name is drawn at \(width)")
+            XCTAssertNotEqual(
+                a.picture, try drawn(head(long, "View 3 Files"), width: width).picture, "the other button's words at \(width)")
+            XCTAssertNotEqual(a.picture, try drawn(head(""), width: width).picture, "no button without a name (\(width))")
+        }
+        // One line while it fits, with the name shortened first, and two after that.
+        let line = BrowsePane.bar
+        XCTAssertEqual(try drawn(head(long), width: 600).height, line, accuracy: 1)
+        XCTAssertEqual(try drawn(head(long), width: 430).height, line, accuracy: 1, "the name is shortened before anything moves")
+        XCTAssertEqual(try drawn(head(long), width: 300).height, line * 2 + 6, accuracy: 1, "the buttons below the heading")
+        // A short name leaves everything in one line for longer.
+        XCTAssertEqual(try drawn(head("Rome"), width: 420).height, line, accuracy: 1, "a short name")
+    }
+
     /// A new folder, and another name for it and for a file. In a folder of the test's own.
     func testRenameAndNewFolder() throws {
         open("Rome")
