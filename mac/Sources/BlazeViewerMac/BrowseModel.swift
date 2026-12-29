@@ -26,6 +26,8 @@ struct BrowseRow: Equatable {
     var isArchive = false
     /// The next command is about it. There can be several.
     var selected = false
+    /// How much somebody would see in this folder (task #365). `nil` until it's known, for a folder that nobody may look into unasked, and for a file.
+    var count: Int?
 }
 
 /// A type of file that can be filtered by, as the core tells them apart.
@@ -235,7 +237,8 @@ final class BrowseModel {
         return BrowseRow(
             name: r.name.toString(), isFolder: r.is_folder, folder: r.folder.toString(), checked: r.checked, here: r.here,
             size: r.size < 0 ? nil : r.size, modified: r.modified > 0 ? Date(timeIntervalSince1970: r.modified) : nil,
-            depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive, selected: r.selected)
+            depth: Int(r.depth), isOpen: r.is_open, isArchive: r.is_archive, selected: r.selected,
+            count: r.count < 0 ? nil : Int(r.count))
     }
 
     /// The file or folder on disk, or `nil` for one in an archive or a library, and for a row of rows that are gone. Nobody

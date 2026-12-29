@@ -401,6 +401,7 @@ pub struct Browse {
     /// The viewer's deck, when Browse last looked.
     seen: Option<Weak<dyn ItemSource>>,
     pub(crate) tiles: crate::browse_tiles::Tiles,
+    pub(crate) counts: crate::browse_counts::FolderCounts,
     pub(crate) has_keys: bool,
     /// How many tiles there are side by side in the grid.
     pub(crate) columns: usize,

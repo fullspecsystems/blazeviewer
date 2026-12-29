@@ -271,6 +271,7 @@ impl AppCore {
             let listed = |f: &Path| f == folder || open.contains(f);
             self.browse.stale |= paths.iter().filter_map(|p| p.parent()).any(listed);
         }
+        self.browse.counts.look_again();
     }
 
     pub(super) fn go_in_browse(&mut self, stop: Stop) {
@@ -638,6 +639,7 @@ impl AppCore {
         self.browse.follow = self.browse_follows();
         new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
+        new |= self.tick_browse_counts();
         if new {
             self.emit_panels_changed();
         }
@@ -646,6 +648,7 @@ impl AppCore {
         let drives = [
             b.reading.as_ref().map(|r| r.asked),
             tiles.asking.as_ref().map(|a| a.asked),
+            b.counts.asking.as_ref().map(|a| a.asked),
             b.asking.as_ref().map(|a| a.asked),
             self.browse_tree_waits(),
         ];

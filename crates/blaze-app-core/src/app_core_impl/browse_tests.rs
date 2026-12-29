@@ -41,7 +41,9 @@ pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
     core.tick();
     // The folders beside the list, too: they come in their own time, and that's news for the host.
     let busy = |core: &AppCore| {
-        core.browse_view().pending || core.pool.has_work() || core.browse_tree_waits().is_some()
+        let counts = core.browse.counts.asking.is_some();
+        let pending = core.browse_view().pending || core.pool.has_work();
+        pending || counts || core.browse_tree_waits().is_some()
     };
     while busy(core) {
         assert!(std::time::Instant::now() < end, "no answer");

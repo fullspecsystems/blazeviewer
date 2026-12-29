@@ -151,6 +151,8 @@ impl AppCoreHandle {
             .size
             .map_or(-1, |s| i64::try_from(s).unwrap_or(i64::MAX));
         let modified = modified.map_or(0.0, |t| t.as_secs_f64());
+        let count = self.core.browse_count(row);
+        let count = count.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
         match self.core.browse_row(row) {
             Some(row) => ffi::BrowseRowFfi {
                 name: row.name,
@@ -163,6 +165,7 @@ impl AppCoreHandle {
                 is_archive: row.is_archive,
                 selected: row.selected,
                 size,
+                count,
                 modified,
             },
             None => ffi::BrowseRowFfi {
@@ -176,6 +179,7 @@ impl AppCoreHandle {
                 selected: false,
                 is_archive: false,
                 size: -1,
+                count: -1,
                 modified: 0.0,
             },
         }
