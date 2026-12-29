@@ -2376,7 +2376,8 @@ final class BrowseTests: XCTestCase {
         XCTAssertNil(eye(in: try cell(0)))
         XCTAssertNil(eye(in: try cell(2)))
         XCTAssertFalse(outlined(line(1)))
-        XCTAssertLessThanOrEqual(its.frame.maxX, try picture(in: try cell(1)).frame.minX + 0.5, "in front of the picture")
+        let room = try picture(in: try cell(1)).frame.minX - its.frame.maxX
+        XCTAssertGreaterThanOrEqual(room, 1, "it doesn't touch the picture")
         XCTAssertGreaterThan(its.frame.width, 6)
         XCTAssertEqual(try name(1), before, "no name moves")
         XCTAssertEqual(try name(1), try name(2))

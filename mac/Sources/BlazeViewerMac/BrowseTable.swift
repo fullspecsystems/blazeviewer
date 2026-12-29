@@ -541,7 +541,8 @@ private final class BrowseNameCell: NSTableCellView {
             arrow.heightAnchor.constraint(equalTo: heightAnchor),
             arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
             // In the triangle's room, so it's in front of its own picture at any depth and takes none from the name.
-            eye.centerXAnchor.constraint(equalTo: arrow.centerXAnchor),
+            // In the middle between the row's edge and the picture, which it would nearly touch otherwise (the owner, 2026-12-29).
+            eye.centerXAnchor.constraint(equalTo: arrow.centerXAnchor, constant: -1),
             eye.centerYAnchor.constraint(equalTo: centerYAnchor),
             image.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 1),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
