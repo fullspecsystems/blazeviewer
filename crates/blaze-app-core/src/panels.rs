@@ -241,8 +241,9 @@ impl TextPanel {
 pub enum DescribeBody {
     /// Empty deck — nothing to describe.
     NoPhoto,
-    /// No cached result and no scan running (the "press D" invitation).
-    Idle,
+    /// No cached result and no scan running. The line is the invitation, with the key that describes as the
+    /// user has it ("Press D to describe this image.").
+    Idle(String),
     /// The vision backend is generating.
     Busy,
     /// The description (or the Ask answer) — the model's raw text, which may be
@@ -279,11 +280,9 @@ impl DescribePanel {
         let mut lines = vec![(Self::TITLE.to_string(), true)];
         match &self.body {
             DescribeBody::NoPhoto => {}
-            DescribeBody::Idle => {
-                lines.push(("Press D to describe this image.".to_string(), false))
-            }
             DescribeBody::Busy => lines.push(("Describing…".to_string(), false)),
-            DescribeBody::Ready(text)
+            DescribeBody::Idle(text)
+            | DescribeBody::Ready(text)
             | DescribeBody::Error(text)
             | DescribeBody::Waiting(text, _) => lines.push((text.clone(), false)),
         }
@@ -380,7 +379,7 @@ mod tests {
         assert_eq!(ready.copy_text(), Some("A red bird on a wire."));
         for body in [
             DescribeBody::NoPhoto,
-            DescribeBody::Idle,
+            DescribeBody::Idle("Press D to describe this image.".into()),
             DescribeBody::Busy,
             DescribeBody::Error("endpoint down".into()),
         ] {
@@ -391,7 +390,8 @@ mod tests {
     #[test]
     fn describe_panel_lines_cover_all_states() {
         let line1 = |body: DescribeBody| DescribePanel { body }.lines()[1].0.clone();
-        assert_eq!(line1(DescribeBody::Idle), "Press D to describe this image.");
+        let offer = DescribeBody::Idle("Press D to describe this image.".into());
+        assert_eq!(line1(offer), "Press D to describe this image.");
         assert_eq!(line1(DescribeBody::Busy), "Describing…");
         assert_eq!(line1(DescribeBody::Ready("text".into())), "text");
         assert_eq!(line1(DescribeBody::Error("oops".into())), "oops");

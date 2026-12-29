@@ -94,7 +94,8 @@ fn nothing_is_described_unless_someone_asks() {
         r.core.advance(Nav::Forward);
         r.pass(1000);
         assert!(r.core.describe_scan.is_none());
-        assert_eq!(panel(&r), DescribeBody::Idle, "which says to press D");
+        let offer = DescribeBody::Idle("Press D to describe this image.".into());
+        assert_eq!(panel(&r), offer, "which says to press D");
     }
     r.core.show_overlay();
     assert!(r.core.describe_scan.is_none());
@@ -379,7 +380,10 @@ fn refresh_starts_over() {
     assert_ne!(r.core.content_gen, deck);
     assert!(r.core.descriptions.is_empty() && r.core.describe_scan.is_none());
     assert!(r.core.library.as_ref().unwrap().picture_wanted.is_none());
-    assert_eq!(r.core.describe_panel().body, DescribeBody::Idle);
+    assert!(matches!(
+        r.core.describe_panel().body,
+        DescribeBody::Idle(_)
+    ));
 }
 
 /// Nobody answers, and nobody drops the other end either.

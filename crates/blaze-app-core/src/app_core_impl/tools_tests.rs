@@ -10,7 +10,7 @@ use super::test_support::{test_core, text_result};
 use super::transcript_tab::tests::{film_folder, read, FILM, SAID};
 use super::transcription::tests::{playing, until, FakeHost};
 use super::*;
-use crate::panels::{InspectorSnapshot, TextBody};
+use crate::panels::{DescribeBody, InspectorSnapshot, TextBody};
 use crate::tools::{Shown, Tool};
 use crate::transcription::fake::Behaviour;
 
@@ -429,6 +429,32 @@ fn a_recording_that_nobody_asked_to_hear_isnt_said_to_be_listened_to() {
     ticks(&mut core, 2);
     assert_ne!(core.transcript_status(), how);
     assert_ne!(core.transcript_status(), "Listening…");
+}
+
+/// Describe's offer names the key that describes as the user has it: also when that's changed while the tool is
+/// on screen, and without a promise about a key when the command has none.
+#[test]
+fn the_offer_to_describe_names_the_users_key() {
+    let mut core = test_core();
+    core.native_inspector = true;
+    core.displayed_item = Some(0);
+    core.panels.open_inspector(InspectorTab::Describe);
+    ticks(&mut core, 2);
+    let shown = |core: &AppCore| match core.tool_shown(Tool::Describe) {
+        Some(InspectorSnapshot::Describe(panel)) => panel.body.clone(),
+        other => panic!("the tool shows {other:?}"),
+    };
+    let offer = |line: &str| DescribeBody::Idle(line.into());
+    assert_eq!(shown(&core), offer("Press D to describe this image."));
+    let _ = told(&mut core);
+    let key = crate::keymap::KeyChord::parse("F6").unwrap();
+    core.keymap.set_slot(Action::DescribeImage, 0, key);
+    ticks(&mut core, 1);
+    assert_eq!(shown(&core), offer("Press F6 to describe this image."));
+    assert!(told(&mut core), "the shell hears of the new line");
+    core.keymap.clear_slot(Action::DescribeImage, 0);
+    ticks(&mut core, 1);
+    assert_eq!(shown(&core), offer("This image hasn't been described."));
 }
 
 /// The shell says what's on screen, and the core still knows a few things better.

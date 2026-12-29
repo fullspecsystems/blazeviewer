@@ -1281,7 +1281,7 @@ mod tests {
         core.panels.open_inspector(InspectorTab::Describe);
         assert!(matches!(
             core.describe_panel().body,
-            crate::panels::DescribeBody::Idle
+            crate::panels::DescribeBody::Idle(_)
         ));
         core.dispatch_action(Action::DescribeImage);
         assert_eq!(core.panels.inspector, Some(InspectorTab::Describe));

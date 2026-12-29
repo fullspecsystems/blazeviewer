@@ -4485,8 +4485,8 @@ fn describe_body(
     describe_header(ui, p, actions);
     match &d.body {
         DescribeBody::NoPhoto => {}
-        DescribeBody::Idle => {
-            ui.label(RichText::new("Press D to describe this image.").color(panel_secondary(p)));
+        DescribeBody::Idle(offer) => {
+            ui.label(RichText::new(offer).color(panel_secondary(p)));
         }
         DescribeBody::Busy => {
             ui.label(RichText::new("Describing…").color(panel_secondary(p)));

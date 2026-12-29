@@ -474,7 +474,11 @@ impl AppCore {
                 }
                 None => match self.waits_for_model(item) {
                     Some(w) => DescribeBody::Waiting(w.text.clone(), w.by_itself),
-                    None => DescribeBody::Idle,
+                    None => DescribeBody::Idle(self.how_to_begin(
+                        Action::DescribeImage,
+                        "describe this image.",
+                        "This image hasn't been described.",
+                    )),
                 },
             },
         };

@@ -185,8 +185,10 @@ impl AppCore {
                 (!odd).then(|| self.recognized_text.version())
             }
             Tool::Describe => {
-                let odd = no_picture() || self.waits_for_model(item).is_some();
                 let busy = self.describe_scan.as_ref().is_some_and(|s| s.item == item);
+                // Its offer names the key that describes, and that's no version of the descriptions.
+                let offers = !busy && !self.descriptions.contains_key(&item);
+                let odd = no_picture() || self.waits_for_model(item).is_some() || offers;
                 (!odd).then(|| self.descriptions.version() << 1 | u64::from(busy))
             }
             Tool::Details | Tool::Transcript => None,

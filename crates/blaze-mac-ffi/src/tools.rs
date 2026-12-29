@@ -72,7 +72,7 @@ impl ToolRows {
                 rows.push(line(0, "Description"));
                 match &panel.body {
                     DescribeBody::NoPhoto => {}
-                    DescribeBody::Idle => rows.push(line(3, "Press D to describe this image.")),
+                    DescribeBody::Idle(offer) => rows.push(line(3, offer)),
                     DescribeBody::Busy => rows.push(line(3, "Describing…")),
                     DescribeBody::Ready(text) => rows.push(line(2, text)),
                     DescribeBody::Error(msg) => rows.push(line(3, msg)),
