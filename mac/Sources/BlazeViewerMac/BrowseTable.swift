@@ -1121,7 +1121,17 @@ struct BrowseList: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { shown?.rows ?? 0 }
 
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { BrowseRowView() }
+        /// Row views are used again, as the cells are. Under a held key a page turn takes a page of rows out and puts
+        /// another in, and every row view was made new for it: measured in the test Mac with 40 rows in sight, adding
+        /// the rows was two thirds of the scroll, and the layers of all those new views most of the display after it.
+        private static let rowID = NSUserInterfaceItemIdentifier("BrowseRow")
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            if let had = tableView.makeView(withIdentifier: Self.rowID, owner: nil) as? BrowseRowView { return had }
+            let made = BrowseRowView()
+            made.identifier = Self.rowID
+            return made
+        }
 
         func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
             guard let column, let which = Column(rawValue: column.identifier.rawValue) else { return nil }

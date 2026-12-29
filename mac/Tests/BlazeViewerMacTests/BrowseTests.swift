@@ -2162,6 +2162,50 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(inViewer(), ["p15.jpg"])
     }
 
+    /// A page turn uses the row views again that the page before had, as it does the cells. Every row view used to be made
+    /// new, which was a good part of what a page turn cost under a held key.
+    func testAPageTurnUsesTheRowViewsAgain() throws {
+        try aLongFolder()
+        open("Rome")
+        let (list, table, show) = try aList()
+        show()
+        /// Which row each row view in sight is for.
+        func inSight() -> [ObjectIdentifier: Int] {
+            table.layoutSubtreeIfNeeded()
+            let rows = table.rows(in: table.visibleRect)
+            var views: [ObjectIdentifier: Int] = [:]
+            for row in rows.location..<rows.location + rows.length {
+                if let view = table.rowView(atRow: row, makeIfNecessary: false) { views[ObjectIdentifier(view)] = row }
+            }
+            return views
+        }
+        list.click(row: 0)
+        wait("in the viewer") { inViewer() == ["Fountain.jpg"] }
+        core.browse_take_keys(false)
+        browse.refresh()
+        show()
+        var seen = inSight()
+        XCTAssertGreaterThan(seen.count, 5)
+        var (time, again): (TimeInterval, Int) = (100, 0)
+        list.clock = { time }
+        // Four pages on, as a held key turns them. Used again: a row view that was another row's before.
+        for _ in 0..<4 {
+            step("Right", 9) { time += 0.02 }
+            let now = inSight()
+            again += now.filter { view, row in seen[view].map { $0 != row } ?? false }.count
+            seen.merge(now) { $1 }
+        }
+        XCTAssertEqual(browse.follow.here, 36)
+        XCTAssertGreaterThan(again, 4, "row views of earlier pages are in sight again")
+        // And a row view that's used again says what its new row has: the eye is on the photo's row alone.
+        let rows = table.rows(in: table.visibleRect)
+        let eyes = (rows.location..<rows.location + rows.length).filter {
+            eye(in: table.view(atColumn: 0, row: $0, makeIfNecessary: false)) != nil
+        }
+        XCTAssertEqual(eyes, [36])
+        XCTAssertEqual(table.selectedRowIndexes, [36])
+    }
+
     /// What's kept in sight goes by who has the keys (the owner, 2026-12-29: "the item we're viewing doesn't scroll into
     /// view; in my opinion, it should"). While the photo has them it's the photo's row, whatever is selected, and what's
     /// selected stays selected. While Browse has them it's the selected row, and the photo may go where it likes: a
