@@ -8,12 +8,12 @@
 // a large glyph over `.panelBackground`), so a broken file and an archive read as
 // siblings rather than two unrelated stand-ins. The core blanks the canvas behind it
 // (`present_failed`) so nothing of the previous photo shows through. Only a locked PDF accepts
-// a click, to request its password.
+// a click, to request its password, and a photo library has a button.
 //
 // A file that is valid but has nothing to show (#171: an OpenSCAD file of values or modules
 // for other designs) gets the same card as a note: "Nothing to Show" over an info glyph, no
-// burning photo, since nothing is wrong with it. So does a photo library, which Blaze doesn't
-// support yet (#256).
+// burning photo, since nothing is wrong with it. So does a photo library that's seen as a file in its
+// folder (#256). Its card opens the library of the Photos app (the owner, 2026-12-29).
 
 import AppKit
 import SwiftUI
@@ -31,6 +31,8 @@ struct DecodeErrorView: View {
     let artwork: NSImage?
     let opacity: Double
     let unlock: (() -> Void)?
+    /// It's a photo library: open the one that the Photos app uses.
+    let openLibrary: (() -> Void)?
 
     /// The fire artwork's footprint. A little bigger than the door art / the fallback
     /// glyph because it's a detailed photo, not a flat icon — tune here if it reads big.
@@ -47,7 +49,7 @@ struct DecodeErrorView: View {
     init(
         name: String, reason: String, isInfo: Bool = false,
         noteTitle: String = "Nothing to Show", artwork: NSImage? = nil,
-        opacity: Double = 1, unlock: (() -> Void)? = nil
+        opacity: Double = 1, unlock: (() -> Void)? = nil, openLibrary: (() -> Void)? = nil
     ) {
         self.name = name
         self.reason = reason
@@ -56,6 +58,7 @@ struct DecodeErrorView: View {
         self.artwork = artwork
         self.opacity = opacity
         self.unlock = unlock
+        self.openLibrary = openLibrary
     }
 
     var body: some View {
@@ -71,7 +74,7 @@ struct DecodeErrorView: View {
                 // below is the same glyph and also the graceful fallback if the WebP ever
                 // fails to decode.
                 if isInfo {
-                    Image(systemName: unlock == nil ? "info.circle" : "lock.fill")
+                    Image(systemName: unlock != nil ? "lock.fill" : openLibrary != nil ? "photo.stack" : "info.circle")
                         .resizable()
                         .scaledToFit()
                         .symbolRenderingMode(.hierarchical)
@@ -108,6 +111,10 @@ struct DecodeErrorView: View {
                             .multilineTextAlignment(.center)
                     }
                 }
+                if let openLibrary {
+                    Button("Open Photos Library", systemImage: "photo.on.rectangle.angled", action: openLibrary)
+                        .controlSize(.large)
+                }
             }
             .padding(Self.bodyPad)
         }
@@ -116,6 +123,6 @@ struct DecodeErrorView: View {
         .help(name)
         .contentShape(Rectangle())
         .onTapGesture { unlock?() }
-        .allowsHitTesting(unlock != nil)
+        .allowsHitTesting(unlock != nil || openLibrary != nil)
     }
 }

@@ -457,7 +457,8 @@ struct ContentView: View {
                         noteTitle: model.decodeNoteTitle,
                         artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
                         opacity: model.panelOpacity,
-                        unlock: model.pdfLocked ? { model.triggerPlay() } : nil
+                        unlock: model.pdfLocked ? { model.triggerPlay() } : nil,
+                        openLibrary: model.photoLibraryHere ? { model.toolbarAction("open_library") } : nil
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .transition(.opacity)

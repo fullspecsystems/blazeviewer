@@ -3379,6 +3379,11 @@ impl AppCoreHandle {
     }
 
     /// The title of that note.
+    /// The item on screen is an Apple photo library: the card has a button to open the one of the Photos app.
+    fn photo_library_presented(&self) -> bool {
+        self.core.photo_library_presented()
+    }
+
     fn current_note_title(&self) -> String {
         self.core.current_note_title().to_string()
     }
@@ -7805,6 +7810,7 @@ mod ffi {
         fn current_decode_error(&self) -> String;
         fn current_nothing_to_show(&self) -> bool;
         fn current_note_title(&self) -> String;
+        fn photo_library_presented(&self) -> bool;
         fn current_file_name(&self) -> String;
         fn info_line_is_live(&self) -> bool;
         fn info_line_is_shared(&self) -> bool;

@@ -17,6 +17,9 @@ with any pre-release suffix carried only by the tag.
 - Undo still works after you open another folder. A deleted, moved or copied photo, or a saved rotation, can be undone from anywhere,
   and the message says which folder the photo went back to.
 
+- On the Mac, an Apple photo library that you come across in a folder has a button that opens your Photos library, instead of
+  telling you which menu to use.
+
 ### Fixed
 
 - Zooming at the pointer keeps the spot under it in place when there's a toolbar or menu bar above the picture. Before, it

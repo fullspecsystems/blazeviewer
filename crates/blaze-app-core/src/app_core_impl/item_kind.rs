@@ -839,6 +839,10 @@ mod tests {
             .insert(0, crate::engine::fail_reason(&error));
         assert!(core.failure_presented() && core.current_nothing_to_show());
         assert_eq!(core.current_note_title(), "Apple Photo Library");
+        assert!(
+            core.photo_library_presented(),
+            "the Mac's card has a button"
+        );
         assert_eq!(
             core.current_decode_error(),
             crate::engine::PHOTO_LIBRARY_NOTE

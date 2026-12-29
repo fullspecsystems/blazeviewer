@@ -887,15 +887,20 @@ impl AppCore {
 
     /// The title of that note: what the file is, when Blaze doesn't support it yet.
     pub fn current_note_title(&self) -> &'static str {
-        let library = self.displayed_item.is_some_and(|item| {
-            crate::video::item_kind(self.source.as_ref(), item)
-                == crate::video::LibraryItemKind::PhotoLibrary
-        });
-        if library {
+        if self.photo_library_presented() {
             "Apple Photo Library"
         } else {
             "Nothing to Show"
         }
+    }
+
+    /// Whether the item on screen is an Apple photo library, seen as a file in its folder. On the Mac its card has a button that
+    /// opens the library of the Photos app. Nothing says whether that's this one.
+    pub fn photo_library_presented(&self) -> bool {
+        self.displayed_item.is_some_and(|item| {
+            crate::video::item_kind(self.source.as_ref(), item)
+                == crate::video::LibraryItemKind::PhotoLibrary
+        })
     }
 
     /// The Microsoft Store extension the displayed video needs, when its failure is a codec

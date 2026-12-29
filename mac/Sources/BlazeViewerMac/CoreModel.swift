@@ -444,6 +444,8 @@ final class CoreModel {
     /// The title of that note ("Nothing to Show", or what the file is).
     private(set) var decodeNoteTitle = ""
     private(set) var pdfLocked = false
+    /// The card on screen is about an Apple photo library.
+    private(set) var photoLibraryHere = false
     var decodeFailed: Bool { !decodeError.isEmpty }
 
     // MARK: - Native rich panels (task #54, mac-first) — the first is Help
@@ -3703,6 +3705,7 @@ final class CoreModel {
                 decodeIsInfo = info
                 decodeNoteTitle = info ? core.current_note_title().toString() : ""
                 pdfLocked = locked
+                photoLibraryHere = info && core.photo_library_presented()
             }
         }
         // Keep the toolbar's Play-Animation button in step with motion state the discrete

@@ -6,6 +6,12 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · A photo library in a folder has a button (Mac)**
+
+- An Apple photo library that's come across as a file (Pictures has one) shows a card. It now has the button Open Photos Library, which opens the
+  library that the Photos app uses. The card says that Blaze can't open other photo libraries yet. Before, it named the menu instead.
+- Windows and Linux: the card is as it was.
+
 **Unreleased · Rowan · Undo reaches back into other folders (all platforms)**
 
 - Opening another folder no longer empties the Undo history. Undo takes back the last command wherever it was: deleting, Quick Sort,
