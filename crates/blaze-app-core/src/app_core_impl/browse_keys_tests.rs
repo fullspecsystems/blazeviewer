@@ -790,6 +790,11 @@ fn a_folder_opens_in_the_list_with_the_arrows() {
     core.browse_set_layout(Layout::Grid);
     settle(&mut core);
     assert_eq!(outline(&core), shut);
+    assert_eq!(
+        core.browse_path(2),
+        Some(&*root.join("trip/a.jpg")),
+        "it can be dragged"
+    );
     core.browse_set_layout(Layout::List);
     settle(&mut core);
     assert_eq!(outline(&core), open);

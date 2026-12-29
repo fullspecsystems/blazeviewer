@@ -514,6 +514,17 @@ fn the_folder_is_read_again_when_the_viewers_changes() {
 /// are what's in the folder, and what's checked is what was clicked.
 #[test]
 fn nothing_random_in_folders_reaches_the_viewer() {
+    random_walk(true);
+}
+
+/// The same where the system doesn't say sizes and dates together with the names, as on Linux.
+#[test]
+fn nothing_random_in_folders_reaches_the_viewer_without_facts() {
+    random_walk(false);
+}
+
+/// `BLAZE_BROWSE_SEED`: another walk than the usual one.
+fn random_walk(facts_come_along: bool) {
     let files = [
         "a/IMG_1.jpg",
         "a/IMG_2.jpg",
@@ -529,8 +540,18 @@ fn nothing_random_in_folders_reaches_the_viewer() {
     ];
     let (_dir, root) = tree(&files);
     let mut core = viewing(&root, "a", 1);
+    if !facts_come_along {
+        core.browse.read = Some(Arc::new(|folder, shown, off| {
+            let mut listing = crate::browse_folder::read(folder, shown, off)?;
+            listing.facts = None;
+            Ok(listing)
+        }));
+        core.browse_refresh();
+        settle(&mut core);
+    }
     let film = plays(&mut core);
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let other = std::env::var("BLAZE_BROWSE_SEED").map_or(0, |n| n.parse::<u64>().unwrap());
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64 ^ other.wrapping_mul(0x2545_F491_4F6C_DD1D);
     let mut random = |n: usize| {
         seed ^= seed << 13;
         seed ^= seed >> 7;
@@ -726,7 +747,11 @@ fn nothing_random_in_folders_reaches_the_viewer() {
             "{step}"
         );
     }
-    assert!(deepest >= 2, "folders in folders were open: {deepest}");
+    // Any other walk may stay near the top.
+    assert!(
+        deepest >= 2 || other != 0,
+        "folders in folders were open: {deepest}"
+    );
 }
 
 /// By size and by date, whether the system says those together with the names or has to be asked about every file. Without

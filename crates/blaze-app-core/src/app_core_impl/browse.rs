@@ -78,14 +78,9 @@ impl AppCore {
 
     /// The file on disk that a row is about, or the folder. None for what's in an archive or a library.
     pub fn browse_path(&self, row: usize) -> Option<&Path> {
+        // The rows' own listing. There may be a newer one that they aren't made from yet.
         let rows = self.browse_rows()?;
-        let entry = *rows.entries.get(row)?;
-        // `listing` gives a copy, and the path has to outlive it.
-        match (&self.browse.listing, &self.browse.place) {
-            (Some(listing), Place::Folder(_)) if rows.from(&listing.files) => listing.path(entry),
-            (_, Place::Deck) if rows.from(&self.source) => self.source.path(entry),
-            _ => None,
-        }
+        rows.listing()?.path(*rows.entries.get(row)?)
     }
 
     /// Only the folders and files with these words in their names. Nothing is opened by it, however few are left.
@@ -336,9 +331,10 @@ impl AppCore {
     /// Ask for the sizes and dates of everything in `listing`, for an order that goes by them. Where the system says them
     /// together with the names, nobody ever gets here.
     fn ask_about_all(&mut self, listing: &Listing) {
-        if self.browse.asking.is_some() {
+        if self.browse.asks_about(&listing.files) {
             return;
         }
+        self.browse.asking_about = Some(Arc::downgrade(&listing.files));
         let (tell, answer) = std::sync::mpsc::channel();
         let off = Arc::<AtomicBool>::default();
         self.browse.asking = Some(Asking {
@@ -374,11 +370,15 @@ impl AppCore {
             Err(TryRecvError::Empty) => return false,
             facts => facts.unwrap_or_default(),
         };
+        let listing = self.browse_listing();
+        let right = listing.filter(|l| self.browse.asks_about(&l.files));
         self.browse.asking = None;
-        let Some(listing) = self.browse_listing() else {
-            return false;
+        let Some(listing) = right else {
+            // The folder was read again meanwhile, or one was opened in it. That's asked about now.
+            self.ask_browse();
+            return true;
         };
-        // One for each, or it's an answer about another listing. Then nothing is known, and nobody asks again for these.
+        // One for each, or nobody could say. Then nothing is known, and nobody asks again for these.
         let whole = facts.len() == listing.len();
         let facts = match whole {
             true => facts,

@@ -253,8 +253,9 @@ pub struct Browse {
     pub(crate) trouble: Option<Trouble>,
     /// Sizes and dates of all files of a listing that came without them, and which that is.
     pub(crate) known: Option<Known>,
-    /// Those on their way.
+    /// Those on their way, and the files they're about.
     pub(crate) asking: Option<crate::browse_tiles::Asking>,
+    pub(crate) asking_about: Option<Weak<dyn ItemSource>>,
     /// The folders beside the rows.
     pub(crate) tree: Option<crate::app_core_impl::browse_tree::BrowseTree>,
     /// The folder may have changed since it was read.
@@ -338,6 +339,12 @@ impl Browse {
     ) -> Option<Arc<[crate::browse_tiles::Facts]>> {
         let (of, facts) = self.known.as_ref()?;
         same_deck(of.as_ptr(), files).then(|| facts.clone())
+    }
+
+    /// Whether the sizes and dates on their way are about these files. There may be others by now.
+    pub(crate) fn asks_about(&self, files: &Arc<dyn ItemSource>) -> bool {
+        let about = self.asking_about.as_ref();
+        self.asking.is_some() && about.is_some_and(|a| same_deck(a.as_ptr(), files))
     }
 
     /// Whether nobody has asked about these files yet.
