@@ -29,6 +29,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   them, Windows reports the pointer leaving the window, because the real cursor is somewhere else, and egui sees no
   click. The same applies to a wheel: post a mouse move with each wheel message.
 - **Held modifiers** (Shift, Ctrl) don't come from a posted key-down alone; see the helpers in the test scripts.
+- **`kill` in Git Bash doesn't stop a Windows Python process, nor the workers it started.** A load generator built
+  with `multiprocessing` kept 32 cores busy after the test had "killed" it, and the next test run failed in unrelated
+  places. Give such a script its own time limit, and check `Get-CimInstance Win32_Process -Filter "Name='python.exe'"`
+  before trusting a run.
 - **A posted key can't stand in for another keyboard layout.** Posting a French key's virtual-key code with the scan code
   of where it sits looks like it should, but winit takes the character from the scan code through the layout that's
   active, and ignores the virtual-key code for letters. The window sees a US key, and a fix for other layouts looks

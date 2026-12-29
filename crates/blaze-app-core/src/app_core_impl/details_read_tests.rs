@@ -153,6 +153,13 @@ fn a_file_that_cant_be_read_is_tried_once() {
     let (mut core, slow) = looking_at_details();
     slow.open.store(true, SeqCst);
     slow.broken.store(true, SeqCst);
+    // The read that fails, however long a busy computer takes for it (task #354: 200 ms weren't always enough)...
+    let failed = |c: &AppCore| {
+        let entry = c.exif_cache.get(&0);
+        entry.is_some_and(|d| d.probe_state == ProbeState::Failed)
+    };
+    assert!(until(&mut core, failed), "the read failed");
+    // ...and then no other, while the core goes on ticking.
     let end = Instant::now() + Duration::from_millis(200);
     until(&mut core, |_| Instant::now() > end);
     assert_eq!(slow.reads.load(SeqCst), 1);

@@ -236,13 +236,47 @@ impl Rig {
             let looking = |a: &crate::library_view::Asked| a.gone.is_some();
             v.loading.is_some() || v.rest.is_some() || c.library_changes.iter().any(looking)
         };
+        // A message that comes while it settles is kept for `said`: on a busy computer it took so many rounds of
+        // 8 ms that the message had gone again before it was read (task #354).
+        let since = self.core.now;
+        let mut heard = None;
+        let mut hear = |core: &AppCore| {
+            if let Some(t) = core.toast_native.as_ref().filter(|t| t.started >= since) {
+                heard = Some((t.message.clone(), t.icon, t.started, t.seq));
+            }
+        };
         self.pass(8);
+        hear(&self.core);
         while reading(&self.core) {
             self.pass(8);
+            hear(&self.core);
             assert!(std::time::Instant::now() < end, "it never came");
             std::thread::sleep(Duration::from_micros(200));
         }
         self.pass(50);
+        hear(&self.core);
+        self.photo_up();
+        if self.core.toast_native.is_none() {
+            self.core.toast_native =
+                heard.map(
+                    |(message, icon, started, seq)| crate::overlay::NativeToast {
+                        message,
+                        icon,
+                        started,
+                        seq,
+                    },
+                );
+        }
+    }
+
+    /// Until the photo on screen is up, for up to 10 s: what comes next changes it, and a photo that isn't up yet
+    /// can't be changed. `pass` gives it half a second, which a busy computer didn't always manage (task #354).
+    pub(crate) fn photo_up(&mut self) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while self.core.target_pending() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_micros(200));
+            self.core.tick();
+        }
     }
 
     pub(crate) fn open(&mut self, what: CollectionId) {
@@ -254,6 +288,7 @@ impl Rig {
         let at = self.deck().find(id).unwrap();
         self.core.thumb_jump(at);
         self.pass(50);
+        self.photo_up();
     }
 
     /// The photos of the album on screen, without those that are gone.

@@ -440,9 +440,11 @@ mod tests {
         t.map_or(String::new(), |t| t.message.clone())
     }
 
-    /// Let real workers finish, and say how wide the picture on the clipboard is.
+    /// Let real workers finish, and say how wide the picture on the clipboard is. Up to 20 s: 2000 polls of a
+    /// millisecond weren't enough on a busy computer (task #354).
     fn copied(r: &mut Rig) -> Option<u32> {
-        for _ in 0..2000 {
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
             r.core.poll_frame_copy();
             for e in &r.core.effects {
                 if let contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Image {
