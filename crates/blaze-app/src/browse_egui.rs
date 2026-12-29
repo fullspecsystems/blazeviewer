@@ -21,7 +21,6 @@ const PAD: f32 = 8.0;
 const DATE_W: f32 = 128.0;
 const SIZE_W: f32 = 72.0;
 const KIND_W: f32 = 96.0;
-const ICON: f32 = 16.0;
 /// Explorer's Segoe UI at 9 points.
 const TEXT: f32 = 12.0;
 
@@ -43,6 +42,28 @@ pub struct EguiBrowse {
     offset: f32,
     /// Type names by extension, asked of the system once each.
     kinds: HashMap<String, String>,
+    /// The rows' version last drawn, so that a new list starts where the core says it was scrolled to.
+    shown: Option<u64>,
+    /// The row clicked last, and when: a double-click is two clicks on the same one, close together.
+    last_click: Option<(u64, usize, std::time::Instant)>,
+}
+
+/// The widths of the columns after the name, those that fit beside it: Type goes first when there isn't room, then
+/// Size, then the date, as the name always keeps enough to be read.
+fn columns(width: f32, picture: f32) -> (f32, f32, f32) {
+    const NAME_LEAST: f32 = 150.0;
+    let room = width - 12.0 - NAME_LEAST - (picture - 16.0).max(0.0);
+    let (mut date, mut kind, mut size) = (DATE_W, KIND_W, SIZE_W);
+    if room < date + kind + size {
+        kind = 0.0;
+    }
+    if room < date + size {
+        size = 0.0;
+    }
+    if room < date {
+        date = 0.0;
+    }
+    (date, kind, size)
 }
 
 /// The pane, at the left of the window under its chrome.
@@ -81,7 +102,7 @@ pub fn pane(
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 bar(ui, &p, core, &view, events);
                 filter(ui, &p, state, events);
-                header(ui, &p, view.sort, events);
+                header(ui, &p, view.sort, view.list_size.clamp(16.0, 64.0), events);
                 rows(ui, &p, core, state, &view, events);
             });
             // A click anywhere in the pane gives Browse the keys.
@@ -209,36 +230,41 @@ fn header(
     ui: &mut egui::Ui,
     p: &Palette,
     sort: blaze_app_core::browse::Sort,
+    picture: f32,
     events: &mut Vec<Event>,
 ) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEADER_H), Sense::hover());
     let line = Stroke::new(1.0_f32, p.card_stroke);
-    let name_w = r.width() - DATE_W - KIND_W - SIZE_W - 12.0;
+    let (date_w, kind_w, size_w) = columns(r.width(), picture);
+    let name_w = r.width() - date_w - kind_w - size_w - 12.0;
     let columns = [
         ("Name", SortBy::Name, r.left(), name_w, Align2::LEFT_CENTER),
         (
             "Date modified",
             SortBy::Modified,
             r.left() + name_w,
-            DATE_W,
+            date_w,
             Align2::LEFT_CENTER,
         ),
         (
             "Type",
             SortBy::Kind,
-            r.left() + name_w + DATE_W,
-            KIND_W,
+            r.left() + name_w + date_w,
+            kind_w,
             Align2::LEFT_CENTER,
         ),
         (
             "Size",
             SortBy::Size,
-            r.left() + name_w + DATE_W + KIND_W,
-            SIZE_W,
+            r.left() + name_w + date_w + kind_w,
+            size_w,
             Align2::RIGHT_CENTER,
         ),
     ];
     for (i, (title, by, x, w, align)) in columns.into_iter().enumerate() {
+        if w <= 0.0 {
+            continue; // no room for it
+        }
         let cell = Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(w, r.height()));
         let resp = ui.interact(cell, ui.id().with(("browse_column", i)), Sense::click());
         if resp.hovered() {
@@ -287,36 +313,56 @@ fn rows(
 ) {
     let count = view.rows;
     let version = view.version;
+    // The list's size: how large each row's picture is, and the row's height with it.
+    let icon_pt = view.list_size.clamp(16.0, 64.0);
+    let row_h = ROW_H.max(icon_pt + 8.0);
     let height = ui.available_height();
     let width = ui.available_width();
-    let name_w = width - DATE_W - KIND_W - SIZE_W - 12.0;
+    let (date_w, kind_w, size_w) = columns(width, icon_pt);
+    let name_w = width - date_w - kind_w - size_w - 12.0;
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("browse_rows", version))
         .auto_shrink([false, false])
         .max_height(height);
+    // Another list starts where the core says it was: back in a folder, at the rows that were in sight there.
+    if state.shown != Some(version) {
+        state.shown = Some(version);
+        let top = view.top.unwrap_or(0) as f32 * row_h;
+        area = area.vertical_scroll_offset(top);
+        state.offset = top;
+        // The focus came with the list, it didn't move: it's no reason to scroll away from there.
+        state.focus = view.focus.map(|f| (version, f));
+    }
     // A focus that moved is scrolled to, as far as needed to see it.
     let focus = view.focus.map(|f| (version, f));
     if focus != state.focus {
         state.focus = focus;
         if let Some(row) = view.focus {
             // Only as far as needed to see it, as in Explorer.
-            let top = row as f32 * ROW_H;
+            let top = row as f32 * row_h;
             if top < state.offset {
                 area = area.vertical_scroll_offset(top);
-            } else if top + ROW_H > state.offset + height {
-                area = area.vertical_scroll_offset(top + ROW_H - height);
+            } else if top + row_h > state.offset + height {
+                area = area.vertical_scroll_offset(top + row_h - height);
             }
         }
     }
     let mut keep = Vec::new();
     let mut range = None;
-    let out = area.show_rows(ui, ROW_H, count, |ui, shown| {
+    let out = area.show_rows(ui, row_h, count, |ui, shown| {
         range = Some((shown.start, shown.end.saturating_sub(1)));
         for row in shown {
             let Some(r) = core.browse_row(row) else {
                 continue;
             };
-            let (cell, resp) = ui.allocate_exact_size(egui::vec2(width, ROW_H), Sense::click());
+            // The row's identity is its version too: a press on a row that's replaced before the release is no click
+            // on what came in its place.
+            let (cell, _) = ui.allocate_exact_size(egui::vec2(width, row_h), Sense::hover());
+            let resp = ui.interact(
+                cell,
+                egui::Id::new(("browse_row", version, row)),
+                Sense::click(),
+            );
             let at = At { version, row };
             let selected = view.focus == Some(row);
             let painter = ui.painter();
@@ -338,19 +384,23 @@ fn rows(
             }
             // Folders opened in the list: what's in them is indented, and a folder has its arrow in the room before it.
             let nests = view.folders > 0 && view.layout == blaze_app_core::browse::Layout::List;
-            let indent = (r.depth + usize::from(nests)) as f32 * ICON;
+            const STEP: f32 = 16.0; // an indent, and a folder's arrow, at any size of picture
+            let indent = (r.depth + usize::from(nests)) as f32 * STEP;
             let icon_rect = Rect::from_center_size(
-                egui::pos2(cell.left() + PAD + indent + ICON / 2.0, cell.center().y),
-                egui::Vec2::splat(ICON),
+                egui::pos2(cell.left() + PAD + indent + icon_pt / 2.0, cell.center().y),
+                egui::Vec2::splat(icon_pt),
             );
-            let arrow_rect = icon_rect.translate(egui::vec2(-ICON, 0.0));
+            let arrow_rect = Rect::from_center_size(
+                egui::pos2(icon_rect.left() - STEP / 2.0, cell.center().y),
+                egui::Vec2::splat(STEP),
+            );
             if nests && r.is_folder {
                 let glyph = if r.is_open {
                     Icon::ChevronDown
                 } else {
                     Icon::ChevronRight
                 };
-                let at = Rect::from_center_size(arrow_rect.center(), egui::Vec2::splat(ICON * 0.5));
+                let at = Rect::from_center_size(arrow_rect.center(), egui::Vec2::splat(8.0));
                 icon::paint_tinted(ui, at, glyph, p.text_secondary);
             }
             if r.is_folder {
@@ -374,7 +424,7 @@ fn rows(
                 });
                 keep.push(tile.key);
                 let size = tex.size_vec2();
-                let fit = (ICON / size.x.max(size.y)).min(1.0);
+                let fit = (icon_pt / size.x.max(size.y)).min(1.0);
                 let r = Rect::from_center_size(icon_rect.center(), size * fit);
                 ui.painter().image(
                     tex.id(),
@@ -415,18 +465,20 @@ fn rows(
                 .entry(key)
                 .or_insert_with(|| browse_pane::kind_text(&r.name, r.is_folder));
             let kind_rect = Rect::from_min_max(
-                egui::pos2(cell.left() + name_w + DATE_W + PAD, cell.top()),
-                egui::pos2(cell.left() + name_w + DATE_W + KIND_W - 2.0, cell.bottom()),
+                egui::pos2(cell.left() + name_w + date_w + PAD, cell.top()),
+                egui::pos2(cell.left() + name_w + date_w + kind_w - 2.0, cell.bottom()),
             );
-            painter.with_clip_rect(kind_rect).text(
-                egui::pos2(kind_rect.left(), cell.center().y),
-                Align2::LEFT_CENTER,
-                kind.as_str(),
-                font.clone(),
-                p.text_secondary,
-            );
+            if kind_w > 0.0 {
+                painter.with_clip_rect(kind_rect).text(
+                    egui::pos2(kind_rect.left(), cell.center().y),
+                    Align2::LEFT_CENTER,
+                    kind.as_str(),
+                    font.clone(),
+                    p.text_secondary,
+                );
+            }
             if let Some(f) = core.browse_facts(row) {
-                if let Some(m) = f.modified {
+                if let Some(m) = f.modified.filter(|_| date_w > 0.0) {
                     let date = state
                         .dates
                         .entry((version, row))
@@ -439,10 +491,10 @@ fn rows(
                         p.text_secondary,
                     );
                 }
-                if let Some(size) = f.size {
+                if let Some(size) = f.size.filter(|_| size_w > 0.0) {
                     painter.text(
                         egui::pos2(
-                            cell.left() + name_w + DATE_W + KIND_W + SIZE_W - PAD,
+                            cell.left() + name_w + date_w + kind_w + size_w - PAD,
                             cell.center().y,
                         ),
                         Align2::RIGHT_CENTER,
@@ -462,9 +514,15 @@ fn rows(
                     at,
                     open: !r.is_open,
                 });
-            } else if resp.double_clicked() {
+            } else if resp.double_clicked()
+                && state.last_click.is_some_and(|(v, r, when)| {
+                    (v, r) == (version, row)
+                        && when.elapsed() < std::time::Duration::from_millis(500)
+                })
+            {
                 events.push(Event::Open(at));
             } else if resp.clicked() {
+                state.last_click = Some((version, row, std::time::Instant::now()));
                 events.push(Event::Click(at));
             }
         }
@@ -479,12 +537,49 @@ fn rows(
                     row: first,
                 },
                 last: At { version, row: last },
-                pixels: (ICON * ui.ctx().pixels_per_point()).round() as u32,
+                pixels: (icon_pt * ui.ctx().pixels_per_point()).round() as u32,
             });
         }
     }
     state.textures.retain(|k, _| keep.contains(k));
     if state.dates.len() > 4096 {
         state.dates.retain(|(v, _), _| *v == version);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_keeps_room_and_the_type_goes_first() {
+        assert_eq!(
+            columns(600.0, 16.0),
+            (DATE_W, KIND_W, SIZE_W),
+            "all of them in a wide pane"
+        );
+        assert_eq!(columns(420.0, 16.0), (DATE_W, 0.0, SIZE_W), "then no type");
+        assert_eq!(columns(300.0, 16.0), (DATE_W, 0.0, 0.0), "then no size");
+        assert_eq!(
+            columns(280.0, 16.0),
+            (0.0, 0.0, 0.0),
+            "the narrowest pane has the names alone"
+        );
+        assert_eq!(columns(380.0, 16.0), (DATE_W, 0.0, SIZE_W));
+        assert_eq!(
+            columns(380.0, 64.0),
+            (DATE_W, 0.0, 0.0),
+            "large pictures take a column's room"
+        );
+        for width in [280.0, 300.0, 420.0, 600.0] {
+            for picture in [16.0, 40.0, 64.0] {
+                let (d, k, s) = columns(width, picture);
+                let name = width - d - k - s - 12.0 - (picture - 16.0);
+                assert!(
+                    name >= 150.0,
+                    "names stay readable at {width} with {picture}"
+                );
+            }
+        }
     }
 }

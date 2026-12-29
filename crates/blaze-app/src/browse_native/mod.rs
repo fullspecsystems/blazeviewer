@@ -183,6 +183,22 @@ impl Column {
     }
 }
 
+/// How large a layout's pictures can be, in points, as the core has it: the grid from Explorer's Medium icons to its
+/// Extra large, the list from the system's small icons, which its details view has, to a small picture in each row.
+fn sizes(layout: Layout) -> (f32, f32) {
+    let r = layout.sizes();
+    (*r.start(), *r.end())
+}
+/// How far a notch of the wheel goes with Ctrl held, in points: about twenty notches from end to end either way.
+const GRID_STEP: f32 = 16.0;
+const LIST_STEP: f32 = 4.0;
+/// Explorer's own View menu: Extra large, Large and Medium icons, then Details.
+const PRESETS: [(&str, f32); 3] = [
+    ("Extra large icons", 256.0),
+    ("Large icons", 96.0),
+    ("Medium icons", 48.0),
+];
+
 /// A row as the controls are told it.
 #[derive(Default)]
 struct RowText {
@@ -198,7 +214,7 @@ struct RowText {
     checked: bool,
     depth: usize,
     open: bool,
-    /// Its cell in the grid, once it's been in sight there.
+    /// Its cell in the grid, or in the list when that has pictures, once it's been in sight there.
     cell: Option<i32>,
 }
 
@@ -208,6 +224,9 @@ pub(super) struct Press {
     x: i32,
     y: i32,
     paths: Vec<PathBuf>,
+    /// What the button's coming up does if it wasn't a drag: a row is chosen on the way up, as Explorer chooses one
+    /// that's checked, so that dragging neither shows a photo nor loses what's checked.
+    click: Option<Event>,
 }
 
 /// One of the edges being dragged.
@@ -217,6 +236,8 @@ enum Resize {
     Edge { x: i32, width: i32 },
     /// The line between tree and list.
     Split { x: i32, width: i32 },
+    /// The size slider's knob.
+    Slider,
 }
 
 /// Where the pane draws things itself, in its own pixels.
@@ -230,6 +251,10 @@ struct Geometry {
     split: Option<(i32, i32)>,
     /// The pane's right edge, and the zone it can be dragged by.
     edge: (i32, i32),
+    /// The size slider at the foot: its track, from end to end.
+    slider: RECT,
+    /// Where the count at the foot has to end.
+    count_right: i32,
 }
 
 /// What the window procedures read and write, on the app's one thread.
@@ -260,6 +285,21 @@ struct Shared {
     /// The button the pointer is over.
     hover: usize,
     grid: bool,
+    /// The list draws its rows' pictures from the cells too, being larger than the system's small icons.
+    list_cells: bool,
+    /// The size of the layout in view, in points, and how far it goes, for the slider.
+    size: f32,
+    size_range: (f32, f32),
+    /// What's left of the wheel's last steps, less than a point.
+    wheel_rest: f32,
+    /// The list's size, in points, for the room its names need.
+    list_points: f32,
+    /// Somebody checked a row: the checks are read again, even if as many are checked as before.
+    marks_stale: bool,
+    /// The row the button last went down on, for its double-click.
+    pressed: Option<At>,
+    /// The folder of the tree it last went down on.
+    tree_pressed: Option<PathBuf>,
     /// Some folder can be opened in the list, so rows leave room for its arrow.
     arrows: bool,
     /// Which column each of the list's columns after the name is.
@@ -297,20 +337,143 @@ pub(super) fn push(event: Event) {
         if matches!(event, Event::Width(_)) {
             s.events.retain(|e| !matches!(e, Event::Width(_)));
         }
+        // And the last size of a slide or a spin of the wheel.
+        if matches!(event, Event::Size { .. }) {
+            s.events.retain(|e| !matches!(e, Event::Size { .. }));
+        }
+        if matches!(event, Event::Check { .. }) {
+            s.marks_stale = true;
+        }
         s.events.push(event);
     });
 }
 
+/// A click in the rows or the tree: if the filter had the keyboard, the main window has it again, as the keys are
+/// Browse's from here on and go through the core.
+pub(super) fn give_back_keyboard() {
+    let (root, filter) = SHARED.with(|s| (s.borrow().root, s.borrow().filter));
+    // SAFETY: the focus within our own window.
+    unsafe {
+        if GetFocus() == hwnd(filter) {
+            let _ = SetFocus(Some(hwnd(root)));
+        }
+    }
+}
+
+/// The layout in view takes this size, in points, at once: the slider is drawn there before the app's next turn, and the
+/// next notch of the wheel goes on from it.
+fn set_size(points: f32) {
+    let changed = SHARED.with(|s| {
+        let mut s = s.borrow_mut();
+        let (lo, hi) = s.size_range;
+        if hi <= lo {
+            return None; // not drawn yet
+        }
+        let points = points.clamp(lo, hi).round();
+        if (points - s.size).abs() < 0.5 {
+            return None;
+        }
+        s.size = points;
+        let layout = if s.grid { Layout::Grid } else { Layout::List };
+        Some((s.pane, s.geometry.foot, layout, points))
+    });
+    let Some((pane, foot, layout, points)) = changed else {
+        return;
+    };
+    push(Event::Size { layout, points });
+    // SAFETY: repaint part of our own window.
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd(pane)), Some(&foot), true);
+    }
+}
+
+/// The wheel, which the main window was told of because it has the keyboard. If the pointer is over the pane, it goes
+/// to the rows, where Ctrl sizes them and the wheel alone scrolls them, and this says it was the pane's. `notches` away
+/// from you are positive.
+pub fn wheel(notches: f32, ctrl: bool) -> bool {
+    let (list, pane) = SHARED.with(|s| (s.borrow().list, s.borrow().pane));
+    if list == 0 {
+        return false;
+    }
+    let mut at = POINT::default();
+    let mut r = RECT::default();
+    // SAFETY: the cursor's position, and our own pane's place on the screen.
+    let over = unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at);
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd(pane), &mut r);
+        windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd(pane)).as_bool()
+            && at.x >= r.left
+            && at.x < r.right
+            && at.y >= r.top
+            && at.y < r.bottom
+    };
+    if !over {
+        return false;
+    }
+    let delta = (notches * 120.0).round() as i32 as i16 as u16 as usize;
+    let keys = if ctrl { MK_CONTROL } else { 0 };
+    let lp = ((at.y as i16 as u16 as isize) << 16) | (at.x as i16 as u16 as isize);
+    send(hwnd(list), WM_MOUSEWHEEL, (delta << 16) | keys, lp);
+    true
+}
+
+/// Ctrl and the wheel, as in Explorer: larger away from you, smaller towards you, by so many notches. A touchpad's
+/// fractions of a notch add up until they make a whole point, the least a size changes by.
+fn step_size(notches: f32) {
+    let (grid, size, rest) = SHARED.with(|s| {
+        let s = s.borrow();
+        (s.grid, s.size, s.wheel_rest)
+    });
+    let step = rest + notches * if grid { GRID_STEP } else { LIST_STEP };
+    let whole = step.trunc();
+    SHARED.with(|s| s.borrow_mut().wheel_rest = step - whole);
+    if whole != 0.0 {
+        set_size(size + whole);
+    }
+}
+
+/// The size for a point of the slider's track.
+fn size_at(x: i32) -> f32 {
+    SHARED.with(|s| {
+        let s = s.borrow();
+        let r = s.geometry.slider;
+        let (lo, hi) = s.size_range;
+        let f = (x - r.left) as f32 / (r.right - r.left).max(1) as f32;
+        lo + f.clamp(0.0, 1.0) * (hi - lo)
+    })
+}
+
+/// Where the slider's knob is along its track.
+fn knob_x(r: RECT, size: f32, (lo, hi): (f32, f32)) -> i32 {
+    let f = if hi > lo {
+        (size - lo) / (hi - lo)
+    } else {
+        0.0
+    };
+    r.left + (f.clamp(0.0, 1.0) * (r.right - r.left) as f32).round() as i32
+}
+
 /// A button went down on these files: they're dragged if the pointer goes far enough before it comes up.
-pub(super) fn press(from: HWND, x: i32, y: i32, paths: Vec<PathBuf>) {
+pub(super) fn press(from: HWND, x: i32, y: i32, paths: Vec<PathBuf>, click: Option<Event>) {
     SHARED.with(|s| {
         s.borrow_mut().press = Some(Press {
             from: from.0 as isize,
             x,
             y,
             paths,
+            click,
         })
     });
+}
+
+/// The button came up without a drag: what it went down on is chosen now.
+pub(super) fn release() {
+    if let Some(click) = SHARED
+        .with(|s| s.borrow_mut().press.take())
+        .and_then(|p| p.click)
+    {
+        push(click);
+    }
 }
 
 /// The pointer moved in a control: start dragging what the button went down on, once it's gone far enough.
@@ -436,6 +599,7 @@ fn show_in_explorer(path: &Path) {
 
 /// The path, in quotes as Explorer's Copy as path puts it, on the clipboard.
 fn copy_path(owner: HWND, path: &Path) {
+    use windows::Win32::Foundation::GlobalFree;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -451,10 +615,14 @@ fn copy_path(owner: HWND, path: &Path) {
         let _ = EmptyClipboard();
         if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2) {
             let to = GlobalLock(memory) as *mut u16;
-            if !to.is_null() {
+            // The clipboard owns the memory only once SetClipboardData has taken it.
+            let taken = !to.is_null() && {
                 std::ptr::copy_nonoverlapping(text.as_ptr(), to, text.len());
                 let _ = GlobalUnlock(memory);
-                let _ = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(memory.0)));
+                SetClipboardData(CF_UNICODETEXT, Some(HANDLE(memory.0))).is_ok()
+            };
+            if !taken {
+                let _ = GlobalFree(Some(memory));
             }
         }
         let _ = CloseClipboard();
@@ -475,6 +643,9 @@ pub struct NativePane {
     title_font: HFONT,
     small_icons: isize,
     cells: Option<grid::Cells>,
+    /// What the controls were last set up for: the grid or not, and the cells' edge in pixels in each (0 for the
+    /// list's system icons).
+    images: Option<(bool, i32, i32)>,
     scale: f64,
     shown: bool,
     layout_key: Option<(i32, i32, i32, i32, i32, bool, bool)>,
@@ -486,6 +657,8 @@ pub struct NativePane {
     grid: Option<bool>,
     columns_in_grid: usize,
     marks: Option<(u64, usize, Option<usize>)>,
+    /// The version and count of checks that every row's check was last read for.
+    checks: Option<(u64, usize)>,
     in_view: Option<(u64, usize, usize)>,
     facts_version: u64,
     folder: Option<Option<PathBuf>>,
@@ -625,6 +798,7 @@ impl NativePane {
                 title_font: HFONT::default(),
                 small_icons,
                 cells: None,
+                images: None,
                 scale: 0.0,
                 shown: false,
                 layout_key: None,
@@ -636,6 +810,7 @@ impl NativePane {
                 grid: None,
                 columns_in_grid: 0,
                 marks: None,
+                checks: None,
                 in_view: None,
                 facts_version: u64::MAX,
                 folder: None,
@@ -645,7 +820,7 @@ impl NativePane {
                 kinds: HashMap::new(),
             };
             me.rescale(scale);
-            me.tree_width = me.px(200.0);
+            me.tree_width = me.px(150.0);
             Some(me)
         }
     }
@@ -662,8 +837,10 @@ impl NativePane {
     fn columns(&mut self, width: i32) {
         let (chosen, now) =
             SHARED.with(|s| (s.borrow().chosen.clone(), s.borrow().columns.clone()));
-        // The name keeps at least this much, and the columns chosen first stay longest.
-        let mut room = width - self.px(170.0) - self.px(20.0);
+        // The name keeps at least this much, more with larger pictures and the indent that goes by them, and the columns
+        // chosen first stay longest.
+        let pictures = SHARED.with(|s| s.borrow().list_points) - 16.0;
+        let mut room = width - self.px(170.0 + 3.0 * f64::from(pictures.max(0.0))) - self.px(20.0);
         let mut fits = Vec::new();
         for c in chosen {
             let need = self.px(c.width());
@@ -781,8 +958,7 @@ impl NativePane {
             }
         }
         self.tree_width = (f64::from(self.tree_width) * ratio).round() as i32;
-        self.cells = None;
-        self.grid = None;
+        self.drop_cells();
         self.layout_key = None;
     }
 
@@ -885,24 +1061,36 @@ impl NativePane {
             right: w - edge,
             bottom: h,
         };
+        // The size slider at the right, as Photos and Paint have theirs, with room at its ends for the knob.
+        let slider_w = self.px(96.0);
+        let knob = self.px(9.0);
+        let slider = RECT {
+            left: foot.right - pad - knob - slider_w,
+            top: foot.top,
+            right: foot.right - pad - knob,
+            bottom: foot.bottom,
+        };
         let show_w = self.px(140.0);
         let show = self.button(ID_SHOW_CURRENT);
+        let show_x = slider.left - knob - self.px(12.0) - show_w;
         Self::place(
             show,
-            foot.right - pad - show_w,
+            show_x,
             foot.top + self.px(2.0),
             show_w,
             foot_h - self.px(4.0),
         );
+        let count_right = if away { show_x } else { slider.left - knob } - self.px(8.0);
         // SAFETY: showing or hiding our own button.
         unsafe {
             let _ = ShowWindow(show, if away { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
         let body = foot.top - top - 1;
-        let least_tree = self.px(140.0);
+        let least_tree = self.px(110.0);
         let least_list = self.px(190.0);
-        let has_tree = w - edge >= least_tree + least_list;
         let split_zone = self.px(6.0);
+        // The line between them counts too, or the tree's width below has no room to be in.
+        let has_tree = w - edge >= least_tree + split_zone + least_list;
         let (list_x, split) = if has_tree {
             self.tree_width = self
                 .tree_width
@@ -936,6 +1124,8 @@ impl NativePane {
                 foot,
                 split,
                 edge: (w - edge, w),
+                slider,
+                count_right,
             };
             s.pane_width = w;
         });
@@ -998,9 +1188,8 @@ impl NativePane {
                 s.field_brush = CreateSolidBrush(rgb(c.field)).0 as isize;
             }
         });
-        self.cells = None; // the icons were drawn for the other background
-        self.grid = None;
-        // SAFETY: repaint our own windows.
+        self.drop_cells(); // the icons were drawn for the other background
+                           // SAFETY: repaint our own windows.
         unsafe {
             let _ = InvalidateRect(Some(self.pane), None, true);
             for h in [self.list, self.header, self.filter, self.tree.hwnd] {
@@ -1012,20 +1201,69 @@ impl NativePane {
         }
     }
 
-    /// The list or the grid, as the core says.
-    fn view(&mut self, grid: bool) {
-        if self.grid == Some(grid) {
+    /// Let go of the cells, after the list has: it shares them and never destroys them itself.
+    fn drop_cells(&mut self) {
+        send(self.list, LVM_SETIMAGELIST, LVSIL_NORMAL, 0);
+        send(self.list, LVM_SETIMAGELIST, LVSIL_SMALL, self.small_icons);
+        self.cells = None;
+        self.images = None;
+    }
+
+    /// The list or the grid, as the core says, and how large each draws its pictures, in points.
+    fn view(&mut self, grid: bool, grid_points: f32, list_points: f32) {
+        let (grid_range, list_range) = (sizes(Layout::Grid), sizes(Layout::List));
+        let grid_edge = self.px(f64::from(grid_points.clamp(grid_range.0, grid_range.1)));
+        // At its smallest the list has the system's own small icons, crisp at every scale, as Explorer's details do.
+        let list_points = list_points.clamp(list_range.0, list_range.1);
+        let list_edge = if list_points < list_range.0 + 0.5 {
+            0
+        } else {
+            self.px(f64::from(list_points))
+        };
+        let (size, range) = if grid {
+            (grid_points, grid_range)
+        } else {
+            (list_points, list_range)
+        };
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.geometry.slider.right > s.geometry.slider.left
+                && ((s.size - size).abs() >= 0.5 || s.size_range != range)
+            {
+                // SAFETY: repaint part of our own window.
+                unsafe {
+                    let _ = InvalidateRect(Some(self.pane), Some(&s.geometry.foot), true);
+                }
+            }
+            if !matches!(s.resize, Some(Resize::Slider)) {
+                s.size = size.round(); // while the knob is held, it stays where the pointer has it
+            }
+            s.size_range = range;
+            if (s.list_points - list_points).abs() >= 0.5 {
+                s.list_points = list_points;
+                s.columns_changed = true; // the name's room changed with the pictures
+            }
+        });
+        let key = (grid, grid_edge, list_edge);
+        if self.images == Some(key) && (self.cells.is_some() || !grid && list_edge == 0) {
             return;
         }
+        let was = self.images.map(|k| k.0);
+        let edge = if grid { grid_edge } else { list_edge };
+        // The list lets go of the old cells before they go.
+        send(self.list, LVM_SETIMAGELIST, LVSIL_NORMAL, 0);
+        send(self.list, LVM_SETIMAGELIST, LVSIL_SMALL, self.small_icons);
+        self.cells = (edge > 0).then(|| grid::Cells::new(edge, !grid));
+        self.images = Some(key);
         self.grid = Some(grid);
-        SHARED.with(|s| s.borrow_mut().grid = grid);
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.grid = grid;
+            s.list_cells = !grid && edge > 0;
+            s.rows.iter_mut().for_each(|r| r.cell = None);
+        });
+        let cells = self.cells.as_ref().map_or(0, |c| c.handle().0);
         if grid {
-            let edge = self.px(96.0);
-            if self.cells.as_ref().is_none_or(|c| c.edge() != edge) {
-                self.cells = Some(grid::Cells::new(edge));
-                SHARED.with(|s| s.borrow_mut().rows.iter_mut().for_each(|r| r.cell = None));
-            }
-            let cells = self.cells.as_ref().map_or(0, |c| c.handle().0);
             send(self.list, LVM_SETIMAGELIST, LVSIL_NORMAL, cells);
             let (cx, cy) = (edge + self.px(20.0), edge + self.px(44.0));
             send(
@@ -1034,13 +1272,31 @@ impl NativePane {
                 0,
                 ((cy as isize) << 16) | cx as isize,
             );
-            send(self.list, LVM_SETVIEW, LV_VIEW_ICON, 0);
+            if was != Some(true) {
+                send(self.list, LVM_SETVIEW, LV_VIEW_ICON, 0);
+            }
         } else {
-            send(self.list, LVM_SETVIEW, LV_VIEW_DETAILS, 0);
+            if cells != 0 {
+                // Rows as tall as their pictures; the indent of a folder's rows goes by them too.
+                send(self.list, LVM_SETIMAGELIST, LVSIL_SMALL, cells);
+            }
+            if was != Some(false) {
+                send(self.list, LVM_SETVIEW, LV_VIEW_DETAILS, 0);
+            }
         }
         self.columns_in_grid = 0;
         self.in_view = None;
         self.marks = None;
+        self.focus = None; // chosen again below, which brings it into sight in the new arrangement
+                           // SAFETY: repaint our own control, and the two buttons that say which view it is.
+        unsafe {
+            let _ = InvalidateRect(Some(self.list), None, true);
+            if was != Some(grid) {
+                for id in [ID_AS_LIST, ID_AS_GRID] {
+                    let _ = InvalidateRect(Some(self.button(id)), None, true);
+                }
+            }
+        }
     }
 
     /// Bring the pane up to date with the core. Cheap when nothing changed. `top` is the window's chrome above the
@@ -1078,20 +1334,7 @@ impl NativePane {
         );
         self.theme(core.hud_dark);
         let grid = view.layout == Layout::Grid;
-        self.view(grid);
-        if grid && self.columns_in_grid == 0 {
-            let mut r = RECT::default();
-            // SAFETY: our own control's size.
-            unsafe {
-                let _ = GetClientRect(self.list, &mut r);
-            }
-            let edge = self.cells.as_ref().map_or(1, |c| c.edge());
-            let columns = ((r.right - r.left) / (edge + self.px(20.0))).max(1) as usize;
-            self.columns_in_grid = columns;
-            core.browse_set_columns(columns);
-        } else if !grid {
-            core.browse_set_columns(1);
-        }
+        self.view(grid, view.grid_size, view.list_size);
         self.tree.sync(core, &view.folder);
         SHARED.with(|s| s.borrow_mut().pins = core.browse_pins().to_vec());
         if self.version != Some(view.version) {
@@ -1103,6 +1346,10 @@ impl NativePane {
             if let Some(top) = view.top {
                 self.scroll_to_top(top);
             }
+        }
+        self.grid_columns(core, grid);
+        if !view.has_keys && self.filter_has_focus() {
+            self.give_back_focus(); // somebody clicked the picture: the keys are the viewer's
         }
         if self.has_keys != Some(view.has_keys) {
             self.has_keys = Some(view.has_keys);
@@ -1169,6 +1416,27 @@ impl NativePane {
             self.repaint_pane();
         }
         self.rows_in_view(core, view.version, view.rows, view.checked);
+    }
+
+    /// How many pictures a line of the grid has, for Up and Down. Measured every turn, after the rows are in: a scroll
+    /// bar that comes or goes with them changes the width there is.
+    fn grid_columns(&mut self, core: &mut AppCore, grid: bool) {
+        let columns = if grid {
+            let mut r = RECT::default();
+            // SAFETY: our own control's size, without its scroll bar.
+            unsafe {
+                let _ = GetClientRect(self.list, &mut r);
+            }
+            let edge = self.cells.as_ref().map_or(1, |c| c.edge());
+            ((r.right - r.left) / (edge + self.px(20.0))).max(1) as usize
+        } else {
+            1
+        };
+        if columns != self.columns_in_grid {
+            self.columns_in_grid = columns;
+            self.in_view = None;
+            core.browse_set_columns(columns);
+        }
     }
 
     /// The types for the menu, and whether only some are listed.
@@ -1419,16 +1687,37 @@ impl NativePane {
         let facts = core.browse_tiles_version();
         let marks = (version, checked, core.displayed_item);
         let moved = self.in_view != Some((version, first, last));
-        if !moved && facts == self.facts_version && self.marks == Some(marks) {
+        let checks = (version, checked);
+        let stale = SHARED.with(|s| std::mem::take(&mut s.borrow_mut().marks_stale));
+        if self.checks != Some(checks) || stale {
+            // Every row's checks, not only those in sight: a drag takes whatever is checked, out of sight too. Only when
+            // the checks change, never for a photo that comes on screen, and without asking the core when none are.
+            self.checks = Some(checks);
+            let all: Vec<bool> = if checked == 0 {
+                vec![false; count]
+            } else {
+                (0..count)
+                    .map(|row| core.browse_row(row).is_some_and(|r| r.checked))
+                    .collect()
+            };
+            SHARED.with(|s| {
+                for (r, on) in s.borrow_mut().rows.iter_mut().zip(all) {
+                    r.checked = on;
+                }
+            });
+            // SAFETY: repaint our own control.
+            unsafe {
+                let _ = InvalidateRect(Some(self.list), None, false);
+            }
+        } else if !moved && facts == self.facts_version && self.marks == Some(marks) {
             return;
         }
         if moved {
             self.in_view = Some((version, first, last));
             let at = |row| At { version, row };
-            let pixels = if grid {
-                self.cells.as_ref().map_or(128, |c| c.edge()) as u32
-            } else {
-                self.px(16.0) as u32
+            let pixels = match &self.cells {
+                Some(cells) => cells.edge() as u32,
+                None => self.px(16.0) as u32,
             };
             browse_pane::apply(
                 core,
@@ -1441,7 +1730,7 @@ impl NativePane {
         }
         self.facts_version = facts;
         self.marks = Some(marks);
-        if grid && self.cells.as_mut().is_some_and(|c| c.make_room()) {
+        if self.cells.as_mut().is_some_and(|c| c.make_room()) {
             SHARED.with(|s| s.borrow_mut().rows.iter_mut().for_each(|r| r.cell = None));
         }
         let mut news = Vec::new();
@@ -1456,19 +1745,19 @@ impl NativePane {
                 .map(explorer_size)
                 .unwrap_or_default();
             let r = core.browse_row(row);
-            let (folder, key) = SHARED.with(|s| {
+            let (folder, key, icon) = SHARED.with(|s| {
                 let s = s.borrow();
-                s.rows
-                    .get(row)
-                    .map_or((false, String::new()), |r| (r.folder, r.kind_key.clone()))
+                s.rows.get(row).map_or((false, String::new(), 0), |r| {
+                    (r.folder, r.kind_key.clone(), r.icon)
+                })
             });
-            let cell = match (&mut self.cells, grid) {
-                (Some(cells), true) => match core.browse_tile(row).filter(|_| !folder) {
-                    Some(tile) => Some(cells.tile(tile.key, tile.width, tile.height, tile.rgba)),
-                    None => Some(cells.kind(&key, shell_kind(&key, folder).0)),
-                },
-                _ => None,
-            };
+            let cell =
+                self.cells
+                    .as_mut()
+                    .map(|cells| match core.browse_tile(row).filter(|_| !folder) {
+                        Some(tile) => cells.tile(tile.key, tile.width, tile.height, tile.rgba),
+                        None => cells.kind(&key, icon),
+                    });
             news.push((
                 row,
                 wide(&date),
@@ -1524,6 +1813,8 @@ impl NativePane {
 
 impl Drop for NativePane {
     fn drop(&mut self) {
+        // The list lets go of the cells while it's still there to be told.
+        self.drop_cells();
         // SAFETY: our own window and fonts, which nothing uses after this.
         unsafe {
             let _ = DestroyWindow(self.pane);
@@ -1536,7 +1827,20 @@ impl Drop for NativePane {
                 let _ = DeleteObject(HGDIOBJ(f.0));
             }
         }
-        let _ = self.small_icons;
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            for brush in [
+                std::mem::take(&mut s.back_brush),
+                std::mem::take(&mut s.field_brush),
+            ] {
+                if brush != 0 {
+                    // SAFETY: brushes only the pane painted with, and it's gone.
+                    unsafe {
+                        let _ = DeleteObject(HGDIOBJ(brush as *mut core::ffi::c_void));
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -1677,12 +1981,16 @@ fn cursor_in(h: HWND) -> POINT {
 unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NOTIFY => {
-            let hdr = &*(lp.0 as *const NMHDR);
-            if hdr.idFrom == ID_LIST {
-                if let Some(r) = list_notify(hdr, lp) {
+            // Copied out, so that nothing borrows the header while the notification is written through `lp` below.
+            let (id, code) = {
+                let hdr = &*(lp.0 as *const NMHDR);
+                (hdr.idFrom, hdr.code)
+            };
+            if id == ID_LIST {
+                if let Some(r) = list_notify(code, lp) {
                     return LRESULT(r);
                 }
-            } else if hdr.idFrom == ID_TREE && hdr.code == NM_CUSTOMDRAW {
+            } else if id == ID_TREE && code == NM_CUSTOMDRAW {
                 return LRESULT(tree::custom_draw(lp));
             }
         }
@@ -1738,12 +2046,31 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point_of(lp);
+            if on_slider(x, y) {
+                SHARED.with(|s| s.borrow_mut().resize = Some(Resize::Slider));
+                let _ = SetCapture(h);
+                set_size(size_at(x));
+                push(Event::TakeKeys(true));
+                give_back_keyboard();
+                return LRESULT(0);
+            }
             match resize_at(x, y) {
                 Some(r) => {
                     SHARED.with(|s| s.borrow_mut().resize = Some(r));
                     let _ = SetCapture(h);
                 }
                 None => push(Event::TakeKeys(true)),
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            // Over the slider, or anywhere with Ctrl, the wheel sizes the pictures; it never reaches the photo behind.
+            let mut p = point_of(lp);
+            let mut at = POINT { x: p.0, y: p.1 };
+            let _ = ScreenToClient(h, &mut at);
+            p = (at.x, at.y);
+            if loword(wp.0) & MK_CONTROL != 0 || on_slider(p.0, p.1) {
+                step_size(f32::from(hiword(wp.0) as u16 as i16) / 120.0);
             }
             return LRESULT(0);
         }
@@ -1758,6 +2085,7 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     SHARED.with(|s| s.borrow_mut().tree_width = Some(width + x - from));
                     // The app lays it out on its next turn, which this message brings.
                 }
+                Some(Resize::Slider) => set_size(size_at(x)),
                 None => {}
             }
             return LRESULT(0);
@@ -1777,6 +2105,20 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         _ => {}
     }
     DefWindowProcW(h, msg, wp, lp)
+}
+
+/// Whether a point of the pane is on the size slider, its knob's overhang at the ends included.
+fn on_slider(x: i32, y: i32) -> bool {
+    SHARED.with(|s| {
+        let s = s.borrow();
+        let r = s.geometry.slider;
+        let pad = (r.bottom - r.top) / 2;
+        s.size_range.1 > s.size_range.0
+            && x >= r.left - pad
+            && x < r.right + pad
+            && y >= r.top
+            && y < r.bottom
+    })
 }
 
 /// Which edge a point of the pane is on, to be dragged.
@@ -1857,8 +2199,8 @@ fn types_menu(pane: HWND) {
 }
 
 /// The list's notifications. `None` for the control's own answer.
-unsafe fn list_notify(hdr: &NMHDR, lp: LPARAM) -> Option<isize> {
-    match hdr.code {
+unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
+    match code {
         LVN_GETDISPINFOW => {
             let info = &mut *(lp.0 as *mut NMLVDISPINFOW);
             let item = &mut info.item;
@@ -1868,7 +2210,7 @@ unsafe fn list_notify(hdr: &NMHDR, lp: LPARAM) -> Option<isize> {
                     return;
                 };
                 if item.mask.0 & LVIF_IMAGE != 0 {
-                    item.iImage = if s.grid {
+                    item.iImage = if s.grid || s.list_cells {
                         row.cell.unwrap_or(-1)
                     } else {
                         row.icon
@@ -1992,7 +2334,7 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                 let side = if grid {
                     (22.0 * scale) as i32
                 } else {
-                    ((icon.bottom - icon.top) * 3 / 5).max(8)
+                    ((icon.bottom - icon.top) * 3 / 5).clamp(8, (14.0 * scale) as i32)
                 };
                 let (x, y) = (icon.right - side, icon.bottom - side);
                 let brush = CreateSolidBrush(rgb(accent()));
@@ -2100,13 +2442,13 @@ unsafe extern "system" fn list_proc(
                         version: version(),
                         row,
                     };
-                    push(if wp.0 & MK_CONTROL != 0 {
+                    let click = if wp.0 & MK_CONTROL != 0 {
                         Event::Check { at, through: false }
                     } else if wp.0 & MK_SHIFT != 0 {
                         Event::Check { at, through: true }
                     } else {
                         Event::Click(at)
-                    });
+                    };
                     // What's dragged from a checked row is everything that's checked, as Explorer drags a selection.
                     let paths = SHARED.with(|s| {
                         let s = s.borrow();
@@ -2123,17 +2465,34 @@ unsafe extern "system" fn list_proc(
                                 .collect::<Vec<_>>()
                         }
                     });
-                    if !paths.is_empty() {
-                        press(h, x, y, paths);
+                    SHARED.with(|s| s.borrow_mut().pressed = Some(at));
+                    if paths.is_empty() {
+                        push(click);
+                    } else {
+                        // A click or a check waits to see whether it's a drag: what's dragged is what was checked when
+                        // the button went down, and stays checked.
+                        push(Event::TakeKeys(true));
+                        press(h, x, y, paths, Some(click));
                         let _ = SetCapture(h);
                     }
                 }
                 None => push(Event::TakeKeys(true)),
             }
+            give_back_keyboard();
             return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
-            if let Some((row, arrow)) = list_hit(h, x, y) {
+            // The first click can have changed the rows (a folder opened); the second opens only what the first was on.
+            let pressed = SHARED.with(|s| s.borrow_mut().pressed.take());
+            let hit = list_hit(h, x, y).filter(|&(row, arrow)| {
+                arrow
+                    || pressed
+                        == Some(At {
+                            version: version(),
+                            row,
+                        })
+            });
+            if let Some((row, arrow)) = hit {
                 let at = At {
                     version: version(),
                     row,
@@ -2148,13 +2507,15 @@ unsafe extern "system" fn list_proc(
             return LRESULT(0);
         }
         WM_MOUSEMOVE => maybe_drag(h, x, y, wp.0),
-        WM_LBUTTONUP | WM_CAPTURECHANGED => {
-            SHARED.with(|s| s.borrow_mut().press = None);
-            if msg == WM_LBUTTONUP {
-                let _ = ReleaseCapture();
-            }
+        WM_LBUTTONUP => {
+            release();
+            let _ = ReleaseCapture();
         }
-        WM_RBUTTONDOWN => return LRESULT(0),
+        WM_CAPTURECHANGED => SHARED.with(|s| s.borrow_mut().press = None),
+        WM_RBUTTONDOWN => {
+            give_back_keyboard();
+            return LRESULT(0);
+        }
         WM_RBUTTONUP => {
             if let Some((row, _)) = list_hit(h, x, y) {
                 let at = At {
@@ -2172,7 +2533,13 @@ unsafe extern "system" fn list_proc(
                     (true, Some(path)) => folder_menu(h, x, y, &path, pinned, Some(at)),
                     (_, path) => file_menu(h, x, y, path.as_deref(), at),
                 }
+            } else {
+                view_menu(h, x, y);
             }
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL if loword(wp.0) & MK_CONTROL != 0 => {
+            step_size(f32::from(hiword(wp.0) as u16 as i16) / 120.0);
             return LRESULT(0);
         }
         WM_SETFOCUS if !SHARED.with(|s| s.borrow().pretending) => {
@@ -2202,6 +2569,33 @@ unsafe extern "system" fn list_proc(
         _ => {}
     }
     DefSubclassProc(h, msg, wp, lp)
+}
+
+/// A right-click beside the rows, as Explorer's View: three sizes of icons, or the details.
+fn view_menu(list: HWND, x: i32, y: i32) {
+    const DETAILS: usize = 10;
+    let (grid, size) = SHARED.with(|s| (s.borrow().grid, s.borrow().size));
+    let mut items: Vec<_> = PRESETS
+        .iter()
+        .enumerate()
+        .map(|(i, (words, points))| {
+            let on = grid && (size - points).abs() < 0.5;
+            (1 + i, *words, if on { MF_CHECKED } else { 0 })
+        })
+        .collect();
+    items.push((DETAILS, "Details", if grid { 0 } else { MF_CHECKED }));
+    match popup(list, x, y, &items) {
+        DETAILS => push(Event::Layout(Layout::List)),
+        n if n >= 1 && n <= PRESETS.len() => {
+            push(Event::Layout(Layout::Grid));
+            push(Event::Size {
+                layout: Layout::Grid,
+                points: PRESETS[n - 1].1,
+            });
+        }
+        _ => {}
+    }
+    push(Event::TakeKeys(true));
 }
 
 /// A right-click on the headers, as in Explorer: which columns there are beside the name.
@@ -2425,7 +2819,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
 unsafe fn paint_pane(h: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(h, &mut ps);
-    let (dark, back, field_brush, g, title, foot, font) = SHARED.with(|s| {
+    let (dark, back, field_brush, g, title, foot, font, size, range) = SHARED.with(|s| {
         let s = s.borrow();
         (
             s.dark,
@@ -2435,6 +2829,8 @@ unsafe fn paint_pane(h: HWND) {
             s.title.clone(),
             s.foot.clone(),
             s.font,
+            s.size,
+            s.size_range,
         )
     });
     let c = colors(dark);
@@ -2486,10 +2882,59 @@ unsafe fn paint_pane(h: HWND) {
     let _ = DeleteObject(HGDIOBJ(line.0));
     SelectObject(hdc, old_pen);
     let _ = DeleteObject(HGDIOBJ(pen.0));
-    // The count, as Explorer's status bar has it.
+    // The size slider, drawn as Windows draws its own: a thin track, filled in the accent up to a round knob.
+    if range.1 > range.0 && g.slider.right > g.slider.left {
+        let s = g.slider;
+        let mid = (s.top + s.bottom) / 2;
+        let track = ((s.bottom - s.top) / 7).max(2);
+        let knob = (s.bottom - s.top) * 9 / 26;
+        let at = knob_x(s, size, range);
+        let round = |r: RECT, color: u32, edge: Option<u32>| {
+            let brush = CreateSolidBrush(rgb(color));
+            let pen = CreatePen(PS_SOLID, 1, rgb(edge.unwrap_or(color)));
+            let (ob, op) = (
+                SelectObject(hdc, HGDIOBJ(brush.0)),
+                SelectObject(hdc, HGDIOBJ(pen.0)),
+            );
+            let d = r.bottom - r.top;
+            let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, d, d);
+            SelectObject(hdc, ob);
+            SelectObject(hdc, op);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+            let _ = DeleteObject(HGDIOBJ(pen.0));
+        };
+        let line = |l, r| RECT {
+            left: l,
+            top: mid - track / 2,
+            right: r,
+            bottom: mid - track / 2 + track,
+        };
+        round(line(s.left, s.right), c.edge, None);
+        round(line(s.left, at), accent(), None);
+        let ring = RECT {
+            left: at - knob,
+            top: mid - knob,
+            right: at + knob,
+            bottom: mid + knob,
+        };
+        round(ring, c.field, Some(c.edge));
+        let dot = knob * 5 / 9;
+        round(
+            RECT {
+                left: at - dot,
+                top: mid - dot,
+                right: at + dot,
+                bottom: mid + dot,
+            },
+            accent(),
+            None,
+        );
+    }
+    // The count, as Explorer's status bar has it, in the room the slider and Show current photo leave.
     SetTextColor(hdc, rgb(c.dim));
     let mut r = RECT {
         left: g.foot.left + (g.foot.bottom - g.foot.top) / 2,
+        right: g.count_right,
         ..g.foot
     };
     if let Some(n) = foot.iter().position(|&ch| ch == 0) {
@@ -2498,7 +2943,11 @@ unsafe fn paint_pane(h: HWND) {
             hdc,
             &mut t,
             &mut r,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            DT_LEFT
+                | DT_VCENTER
+                | DT_SINGLELINE
+                | DT_NOPREFIX
+                | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
         );
     }
     SelectObject(hdc, old_font);

@@ -1860,6 +1860,14 @@ impl App {
         }
     }
 
+    /// Whether the keys are being typed into Browse's egui filter: only while it's on screen, as a field that's gone
+    /// keeps nothing, however it went (task #260).
+    fn browse_filter_typing(&self) -> bool {
+        self.browse_egui.filter_focused
+            && browse_pane::kind() == Some(browse_pane::Kind::Egui)
+            && self.core.browse_on_screen()
+    }
+
     /// The overlay again, for Browse drawn with egui.
     fn browse_redraw(&mut self) {
         self.overlay_dirty = true;
@@ -2054,7 +2062,17 @@ impl App {
             && !self.core.transcript_page().paragraphs.is_empty();
         let mods = self.core.mods;
         if !self.search.focused {
-            if tab_open && code == KeyCode::KeyF && mods.ctrl && !mods.alt && !mods.shift {
+            // Browse's filter goes first while Browse has the keys (task #260).
+            let browse_has_keys = browse_pane::kind().is_some()
+                && self.core.browse_on_screen()
+                && self.core.browse_view().has_keys;
+            if tab_open
+                && !browse_has_keys
+                && code == KeyCode::KeyF
+                && mods.ctrl
+                && !mods.alt
+                && !mods.shift
+            {
                 self.focus_search(true);
                 return true;
             }
@@ -2592,12 +2610,25 @@ impl App {
             None
         };
         // The left pane's + Inspector's live widths are shell-owned (resizable).
-        frame.pane_width = self.tree_width;
         frame.inspector_width = self.inspector_width;
+        // Folders and Thumbnails begin at Browse's right edge, never behind it, and are no wider than the room beside it
+        // (task #260): egui would push one that's too wide back over it.
+        let scale = self.core.viewport.scale_factor.max(0.1);
+        frame.left_inset = self.content_insets_px().left as f32 / scale;
+        let window_pts = self
+            .window
+            .as_ref()
+            .map_or(0.0, |w| w.inner_size().width as f32 / scale);
+        frame.pane_width = if frame.left_inset > 0.0 {
+            self.tree_width
+                .min((window_pts - frame.left_inset - 48.0).max(120.0))
+        } else {
+            self.tree_width
+        };
         let thumbs_dark = frame.dark;
         let thumbs_alpha = frame.panel_alpha;
-        let thumbs_top = frame.top_inset;
-        let thumbs_width = self.tree_width;
+        let thumbs_top = (frame.left_inset, frame.top_inset);
+        let thumbs_width = frame.pane_width;
         // Linux: the windowed menu bar (the egui stand-in for the native muda bar). Build its
         // spec here from the live menu state + keymap — an owned `Vec`, so it can be borrowed
         // into the render closure without tangling with the `&mut self.egui_overlay` borrow
@@ -3032,8 +3063,13 @@ impl App {
         // for the new size/DPI/mode before the redraw below picks up the new geometry — keeps the
         // photo below the in-client chrome.
         let insets = self.content_insets_px();
-        self.core.set_content_insets(insets);
-        if fit_changed {
+        if insets != self.core.content_insets {
+            // Browse's width goes with the window's: the photo is fitted again to the room it leaves (task #260), which
+            // the resize above measured with the old insets.
+            self.core.set_content_insets(insets);
+            self.core.push_view();
+            self.core.draw();
+        } else if fit_changed {
             self.core.draw();
         }
         // Remember the new windowed size so it can be restored later (#1).
@@ -3665,6 +3701,9 @@ impl App {
         // File ▸ Export… (task #89): set here, like `space_toggles_video`.
         state.export_enabled = self.core.export_menu_enabled();
         state.hide_panels_enabled |= self.core.bar_stays();
+        // Browse is a panel too, which Tab hides with the rest (task #260).
+        // Visible, not on screen: hidden by Tab, the menu shows it again.
+        state.hide_panels_enabled |= browse_pane::kind().is_some() && self.core.browse_visible();
         state.reveal_last_export_enabled = self.core.export.last_export.is_some();
         // The docked toolbar (#61) is a shell-honored setting, not derived view state, so it's
         // set here (the choke point defaults it off). It rides `MenuState` so the View ▸ Show
@@ -5373,6 +5412,12 @@ impl ApplicationHandler for App {
         if let WindowEvent::CursorMoved { position, .. } = &event {
             self.last_cursor_moved = Some(*position);
         }
+        // A click in Browse's native pane waits in its queue for the app's next turn; a key pressed after it goes after it,
+        // or Enter would open what was chosen before the click (task #260).
+        #[cfg(windows)]
+        if matches!(event, WindowEvent::KeyboardInput { .. }) && self.browse_native.is_some() {
+            self.browse_events();
+        }
         // A click in the window is outside the list control, which is a window of its own: the keys are the viewer's
         // again (task #260).
         #[cfg(windows)]
@@ -5430,6 +5475,7 @@ impl ApplicationHandler for App {
         // hover, so egui only learns the position at the press while `wants_pointer_input`
         // is still answering from the previous frame's layout.
         let mut touch_over_panel = false;
+        let browse_filter_typing = self.browse_filter_typing();
         if let (Some(ov), Some(win)) = (self.egui_overlay.as_mut(), self.window.clone()) {
             let pointer = matches!(
                 &event,
@@ -5443,7 +5489,7 @@ impl ApplicationHandler for App {
             // Typing in the transcript's search field (task #293, the exception to ADR-023): the presses
             // that are the field's, every release (so egui's own key state stays right; the core gets
             // them too, below), and the input method's text.
-            let browse_typing = self.browse_egui.filter_focused
+            let browse_typing = browse_filter_typing
                 && matches!(
                     &event,
                     WindowEvent::KeyboardInput { .. }
@@ -5497,11 +5543,31 @@ impl ApplicationHandler for App {
             // shell's `resolve_cursor` flips ownership the instant the pointer crosses the pane
             // edge from the photo side — not a render later. Deriving this from egui's stored
             // (one-frame-late) pointer was the right-to-left edge flicker.
+            // Browse drawn with egui is a background area, which the overlay's own test leaves out: whatever's over it is
+            // Browse's, never the photo's (task #260).
+            let browse_edge = if browse_pane::kind() == Some(browse_pane::Kind::Egui)
+                && self.core.browse_on_screen()
+            {
+                f64::from(self.core.content_insets.left)
+            } else {
+                0.0
+            };
+            let over_browse =
+                |x: f64, y: f64| x < browse_edge && y >= f64::from(self.core.content_insets.top);
+            if panel_open && pointer && !matches!(&event, WindowEvent::Touch(..)) {
+                let at = match &event {
+                    WindowEvent::CursorMoved { position, .. } => Some((position.x, position.y)),
+                    WindowEvent::CursorLeft { .. } => None,
+                    _ => self.last_pointer,
+                };
+                overlay_consumed |= at.is_some_and(|(x, y)| over_browse(x, y));
+            }
             match &event {
                 WindowEvent::CursorMoved { position, .. } => {
                     self.last_pointer = Some((position.x, position.y));
-                    self.pointer_over_panel =
-                        panel_open && ov.physical_point_over_area(position.x, position.y);
+                    self.pointer_over_panel = panel_open
+                        && (ov.physical_point_over_area(position.x, position.y)
+                            || over_browse(position.x, position.y));
                 }
                 WindowEvent::CursorLeft { .. } => {
                     self.pointer_over_panel = false;
@@ -5510,8 +5576,9 @@ impl ApplicationHandler for App {
                 // Touch gets the same exact, lag-free hit-test. This also keeps
                 // `resolve_cursor` honest, which until now only ever heard about the mouse.
                 WindowEvent::Touch(t) => {
-                    let over =
-                        panel_open && ov.physical_point_over_area(t.location.x, t.location.y);
+                    let over = panel_open
+                        && (ov.physical_point_over_area(t.location.x, t.location.y)
+                            || over_browse(t.location.x, t.location.y));
                     self.last_pointer = Some((t.location.x, t.location.y));
                     self.pointer_over_panel = over;
                     touch_over_panel = over;
@@ -5653,7 +5720,7 @@ impl ApplicationHandler for App {
             } if key_code.is_some() => match state {
                 ElementState::Pressed if self.search_takes(code, alt_gr, event_loop) => {}
                 // What's typed in Browse's filter is the field's (task #260).
-                ElementState::Pressed if self.browse_egui.filter_focused => self.browse_redraw(),
+                ElementState::Pressed if self.browse_filter_typing() => self.browse_redraw(),
                 ElementState::Pressed => {
                     // Linux windowed menu bar: the keyboard drives the menus GTK-style —
                     // Alt+mnemonic (Alt+F → File) or F10 opens, arrows navigate, Enter
@@ -6217,6 +6284,19 @@ impl ApplicationHandler for App {
             // the other action. So the setting is live on a Mac trackpad too (it used to be
             // ignored there, hard-wired to pan); the default stays Pan, and Ctrl+swipe zooms.
             WindowEvent::MouseWheel { delta, .. } => {
+                // Over the native Browse pane, the wheel is its own: Windows sends it to the window with the keyboard
+                // when it doesn't send it to the one under the pointer (task #260).
+                #[cfg(windows)]
+                if self.browse_native.is_some() && self.core.browse_on_screen() {
+                    let notches = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y,
+                        MouseScrollDelta::PixelDelta(p) => p.y as f32 / 120.0,
+                    };
+                    if browse_native::wheel(notches, self.core.mods.ctrl) {
+                        self.drain_effects(event_loop);
+                        return;
+                    }
+                }
                 let scroll = match delta {
                     MouseScrollDelta::PixelDelta(p) => contract::ScrollDelta::Pixels {
                         x: p.x as f32,

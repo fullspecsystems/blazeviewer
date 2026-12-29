@@ -44,7 +44,7 @@ impl Window {
                 strip,
                 true,
                 235,
-                0.0,
+                (0.0, 0.0),
                 width,
                 1.0,
                 None,

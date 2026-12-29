@@ -525,6 +525,10 @@ pub struct PanelFrame {
     /// in the shell), so `snapshot` leaves it `0.0` and the shell fills it in
     /// `render_overlay_frame`. `0.0` on Windows/macOS (their menu is OS chrome, not in-client).
     pub top_inset: f32,
+    /// The room at the left the panels there leave, in points: Browse's, while it's open (task #260). The folder tree
+    /// and Thumbnails lie over the picture's part of the window, beside it and never behind it. Shell-owned like
+    /// `top_inset`.
+    pub left_inset: f32,
     /// Show/hide fade ramps (0..=1) for the tree and Inspector — shell-owned like
     /// the info line's `fade` (the shell retains the last frame for the out leg).
     pub tree_fade: f32,
@@ -660,6 +664,7 @@ impl PanelFrame {
             panel_alpha: opacity_to_alpha(core.settings.panel_opacity, core.hud_dark),
             // Shell-owned (menu-bar visibility lives in the shell); set in render_overlay_frame.
             top_inset: 0.0,
+            left_inset: 0.0,
             // Shell-owned fade ramps; set in render_overlay_frame.
             tree_fade: 1.0,
             inspector_fade: 1.0,
@@ -823,15 +828,16 @@ pub fn build(
     // topmost — draw it last so it sits above the others (SwiftUI z-order).
     let top = frame.top_inset;
     if let Some(tree) = &frame.tree {
+        let left = frame.left_inset;
         let r = duck(
-            screen.left() + EDGE,
-            screen.left() + EDGE + frame.pane_width,
+            screen.left() + left + EDGE,
+            screen.left() + left + EDGE + frame.pane_width,
         );
         tree_panel(
             ctx,
             &p,
             alpha,
-            top,
+            (left, top),
             r,
             tree,
             frame.pane_width,
@@ -4555,7 +4561,7 @@ fn tree_panel(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    top_inset: f32,
+    (left_inset, top_inset): (f32, f32),
     duck: f32,
     tree: &TreeFrame,
     pane_width: f32,
@@ -4569,7 +4575,7 @@ fn tree_panel(
         alpha,
         "blaze_tree",
         Align2::LEFT_TOP,
-        egui::vec2(EDGE, EDGE + top_inset),
+        egui::vec2(EDGE + left_inset, EDGE + top_inset),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,
@@ -5164,7 +5170,7 @@ pub fn thumbs_panel(
     state: &mut ThumbStripState,
     dark: bool,
     alpha: u8,
-    top_inset: f32,
+    (left_inset, top_inset): (f32, f32),
     pane_width: f32,
     fade: f32,
     pending_scroll: Option<(usize, u64)>,
@@ -5205,7 +5211,7 @@ pub fn thumbs_panel(
         alpha,
         "blaze_thumbs",
         Align2::LEFT_TOP,
-        egui::vec2(EDGE, EDGE + top_inset),
+        egui::vec2(EDGE + left_inset, EDGE + top_inset),
         max_h,
         PANEL_RADIUS,
         egui::Margin::ZERO,
@@ -5369,7 +5375,16 @@ pub fn selection_shot(ctx: &egui::Context, dark: bool) {
     let mut strip = ThumbStripState::default();
     let actions = &mut Vec::new();
     thumbs_panel(
-        ctx, &core, &mut strip, dark, 235, 0.0, width, 1.0, None, actions,
+        ctx,
+        &core,
+        &mut strip,
+        dark,
+        235,
+        (0.0, 0.0),
+        width,
+        1.0,
+        None,
+        actions,
     );
     let (p, at) = (Palette::new(dark), egui::Vec2::ZERO);
     // `PB_SHOT_HERE=0`: the photo on screen isn't selected.

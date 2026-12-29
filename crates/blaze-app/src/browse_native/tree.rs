@@ -76,8 +76,10 @@ impl Tree {
         let rows = core.browse_tree_rows();
         let above = core.browse_tree_above();
         let h = self.hwnd;
-        // The row at the top stays at the top, unless another folder is listed now.
-        let top = Self::node_at(h, send(h, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0));
+        // The row at the top stays at the top, unless another folder is listed now. It's known by what it is, not by
+        // where it was: a pin or a folder's children can have come above it.
+        let top = Self::node_at(h, send(h, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0))
+            .and_then(|i| SHARED.with(|s| s.borrow().tree_nodes.get(i).cloned()));
         SHARED.with(|s| s.borrow_mut().tree_quiet = true);
         send(h, WM_SETREDRAW, 0, 0);
         send(h, TVM_DELETEITEM, 0, TVI_ROOT);
@@ -158,7 +160,12 @@ impl Tree {
             send(h, TVM_EXPAND, TVE_EXPAND, item);
         }
         send(h, TVM_SELECTITEM, TVGN_CARET, here.unwrap_or(0));
-        let same_top = top.and_then(|i| (i < nodes.len()).then(|| items[i]));
+        let same = |a: &Node, b: &Node| {
+            std::mem::discriminant(a) == std::mem::discriminant(b) && a.path() == b.path()
+        };
+        let same_top = top
+            .and_then(|top| nodes.iter().position(|n| same(n, &top)))
+            .map(|i| items[i]);
         if let (Some(item), false) = (same_top, moved) {
             send(h, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, item);
         }
@@ -226,47 +233,62 @@ pub(super) unsafe extern "system" fn tree_proc(
             match hit(h, x, y) {
                 Some((Node::Folder { path, .. }, true)) => push(Event::TreeToggle(path)),
                 Some((node, false)) => {
-                    match &node {
-                        Node::Pinned => {}
-                        Node::Up => push(Event::TreeClick {
+                    let click = match &node {
+                        Node::Pinned => None,
+                        Node::Up => Some(Event::TreeClick {
                             path: None,
                             here: false,
                         }),
-                        Node::Pin(path) => push(Event::TreeClick {
+                        Node::Pin(path) => Some(Event::TreeClick {
                             path: Some(path.clone()),
                             here: false,
                         }),
-                        Node::Folder { path, here } => push(Event::TreeClick {
+                        Node::Folder { path, here } => Some(Event::TreeClick {
                             path: Some(path.clone()),
                             here: *here,
                         }),
-                    }
-                    if let Some(path) = node.path() {
-                        super::press(h, x, y, vec![path.to_path_buf()]);
-                        let _ = SetCapture(h);
+                    };
+                    SHARED
+                        .with(|s| s.borrow_mut().tree_pressed = node.path().map(Path::to_path_buf));
+                    match node.path() {
+                        // A folder that can be dragged is gone into when the button comes up, if it wasn't a drag.
+                        Some(path) => {
+                            push(Event::TakeKeys(true));
+                            super::press(h, x, y, vec![path.to_path_buf()], click);
+                            let _ = SetCapture(h);
+                        }
+                        None => click.into_iter().for_each(push),
                     }
                 }
                 _ => push(Event::TakeKeys(true)),
             }
+            super::give_back_keyboard();
             return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
+            // The first click can have changed the tree (a branch closed); the second opens only what the first was on.
+            let pressed = SHARED.with(|s| s.borrow_mut().tree_pressed.take());
+            let same = |p: &Path| pressed.as_deref() == Some(p);
             match hit(h, x, y) {
                 Some((Node::Folder { path, .. }, true)) => push(Event::TreeToggle(path)),
-                Some((Node::Folder { path, here }, false)) => push(Event::TreeOpen { path, here }),
-                Some((Node::Pin(path), false)) => push(Event::TreeOpen { path, here: false }),
+                Some((Node::Folder { path, here }, false)) if same(&path) => {
+                    push(Event::TreeOpen { path, here })
+                }
+                Some((Node::Pin(path), false)) if same(&path) => {
+                    push(Event::TreeOpen { path, here: false })
+                }
                 _ => {}
             }
             return LRESULT(0);
         }
         WM_MOUSEMOVE => super::maybe_drag(h, x, y, wp.0),
-        WM_LBUTTONUP | WM_CAPTURECHANGED => {
-            SHARED.with(|s| s.borrow_mut().press = None);
-            if msg == WM_LBUTTONUP {
-                let _ = ReleaseCapture();
-            }
+        WM_LBUTTONUP => {
+            super::release();
+            let _ = ReleaseCapture();
         }
+        WM_CAPTURECHANGED => SHARED.with(|s| s.borrow_mut().press = None),
         WM_RBUTTONDOWN => {
+            super::give_back_keyboard();
             if let Some((node, false)) = hit(h, x, y) {
                 if let Some(path) = node.path() {
                     let pinned = SHARED.with(|s| s.borrow().pins.iter().any(|p| p == path));
