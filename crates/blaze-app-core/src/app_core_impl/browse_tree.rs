@@ -109,6 +109,34 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// Keep how wide somebody dragged Browse (`pane`) or its sidebar, in points, once the drag has ended (Windows and
+    /// Linux). `None` leaves that one as it is. Whole points, so that a drag back to the same place writes nothing.
+    pub fn browse_keep_widths(&mut self, pane: Option<f32>, sidebar: Option<f32>) {
+        let whole = |w: f32| w.round().max(1.0);
+        let s = &mut self.settings;
+        let before = (s.browse_width, s.browse_sidebar_width);
+        if let Some(w) = pane.filter(|w| w.is_finite()) {
+            s.browse_width = Some(whole(w));
+        }
+        if let Some(w) = sidebar.filter(|w| w.is_finite()) {
+            s.browse_sidebar_width = Some(whole(w));
+        }
+        if (s.browse_width, s.browse_sidebar_width) != before && self.persist_prefs {
+            self.settings.save();
+        }
+    }
+
+    /// Keep which columns the list shows beside the name, in their order (Windows).
+    pub fn browse_keep_columns(&mut self, columns: Vec<String>) {
+        if self.settings.browse_columns.as_ref() == Some(&columns) {
+            return;
+        }
+        self.settings.browse_columns = Some(columns);
+        if self.persist_prefs {
+            self.settings.save();
+        }
+    }
+
     /// With every tick while Browse is open. Whether there's something new to draw.
     pub(super) fn drive_browse_tree(&mut self) -> bool {
         let before = self.browse_tree_version();

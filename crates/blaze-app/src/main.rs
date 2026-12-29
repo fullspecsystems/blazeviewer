@@ -1841,9 +1841,18 @@ impl App {
         let picture = (f64::from(browse_pane::PICTURE) * scale) as u32;
         let least = (f64::from(browse_pane::LEAST) * scale) as u32;
         // Until somebody drags its edge: 40 percent of the window, at most its usual width (the owner, 2026-12-29).
-        let wanted = match self.browse_width_set {
-            true => (f64::from(self.browse_width) * scale).round() as u32,
-            false => ((f64::from(window) * 0.4) as u32)
+        // As it was dragged, now or before (kept in the settings).
+        let dragged = match self.browse_width_set {
+            true => Some(self.browse_width),
+            false => self
+                .core
+                .settings
+                .browse_width
+                .map(|w| w.max(browse_pane::LEAST)),
+        };
+        let wanted = match dragged {
+            Some(points) => (f64::from(points) * scale).round() as u32,
+            None => ((f64::from(window) * 0.4) as u32)
                 .min((f64::from(browse_pane::WIDTH) * scale).round() as u32),
         };
         wanted
@@ -2009,6 +2018,11 @@ impl App {
             if self.browse_native.is_none() && self.core.browse_visible() {
                 self.browse_native =
                     hwnd_of(&window).and_then(|h| browse_native::NativePane::new(h, scale));
+                // The sidebar's width and the columns as somebody left them.
+                if let Some(pane) = self.browse_native.as_mut() {
+                    let s = &self.core.settings;
+                    pane.kept(s.browse_sidebar_width, s.browse_columns.as_deref());
+                }
             }
             let top = self.chrome_inset_px();
             let size = window.inner_size();

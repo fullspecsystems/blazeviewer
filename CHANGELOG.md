@@ -12,6 +12,8 @@ with any pre-release suffix carried only by the tag.
 - **Browse**, a file browser beside the picture. Press Command-B on the Mac, or Ctrl+B on Windows and Linux. It has a sidebar with
   your favorite folders, your drives, folders you pin yourself and a folder tree, and a list you can sort by name, date or size. On the
   Mac and on Windows it can also show a grid. Click a photo and it's on screen. Hold a key to blaze, and the list keeps up.
+- Browse remembers how you left it: list or grid, the order, the size of the pictures, which columns are shown, and how wide it and
+  its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
