@@ -180,6 +180,10 @@ impl AppCore {
             self.show_toast("Still working on the last command");
             return;
         }
+        // A Live Photo's movie goes along with its photo. If both are selected, the photo is filed first and takes it along, so that they
+        // keep one name. In the Trash each has its own place, so there the movie goes first.
+        let last = matches!(what, What::File { .. });
+        files.sort_by_key(|(_, path)| crate::quick_sort::may_go_along(path) == last);
         let leaves = !matches!(
             &what,
             What::File {
@@ -223,6 +227,7 @@ impl AppCore {
                     src: path,
                     dest_dir: folder.clone(),
                     mode: *mode,
+                    makes_folder: !self.selection.for_rows,
                     name: None,
                     slot_label: to.clone(),
                     seen: None,
@@ -400,6 +405,11 @@ impl AppCore {
         }
         let name = |p: &Path| crate::engine::file_name_of(&p.to_string_lossy());
         match done {
+            SortDone::Filed(job, Ok(outcome)) if outcome.along => {
+                if job.mode == SortMode::Move {
+                    b.gone.push(job.src);
+                }
+            }
             SortDone::Filed(job, Ok(outcome)) => {
                 b.companions_left += outcome.sidecar_failures;
                 // Copied, but the original couldn't be removed: it's still here, and so is the copy.

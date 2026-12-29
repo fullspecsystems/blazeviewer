@@ -1073,6 +1073,7 @@ fn files_beside_the_viewer_go_and_come_back() {
     // Moved and copied, by the same rules. Where the Trash can't be stood in for, they're made anew.
     let files = beside(&r, "album", &["x.jpg", "y.jpg", "z.jpg"]);
     let to = r.dir.0.join("chosen");
+    std::fs::create_dir(&to).unwrap();
     r.core
         .sort_files(files[1..].to_vec(), to.clone(), SortMode::Move);
     r.settle();
@@ -1534,6 +1535,7 @@ fn a_renamed_folder_takes_everything_along() {
     r.core.playlist.jump_to(2);
     r.shown();
     r.select(&["b.jpg", "e.jpg"]);
+    std::fs::create_dir(r.dir.0.join("prints")).unwrap();
     r.core.sort_files(
         vec![r.dir.0.join("photos/d.jpg")],
         r.dir.0.join("prints"),

@@ -56,7 +56,7 @@ pub enum Meaning {
     /// Larger pictures, or smaller ones.
     Larger,
     Smaller,
-    /// Clear the filter, and without one give the keys back.
+    /// Clear the filter. Without one it's the viewer's, which quits.
     Leave,
     /// It's the viewer's in any case.
     Viewer,

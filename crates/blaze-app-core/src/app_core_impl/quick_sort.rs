@@ -84,6 +84,7 @@ impl AppCore {
             src,
             dest_dir,
             mode: slot.mode,
+            makes_folder: true,
             name: None,
             slot_label: label.clone(),
             seen: None,
@@ -431,6 +432,7 @@ mod tests {
             core.native_toast = true;
             core.source = Arc::new(FsSource::new(vec![a.clone()]));
             let job = SortJob {
+                makes_folder: true,
                 name: None,
                 batch: None,
                 undo_place: 0,
@@ -477,6 +479,7 @@ mod tests {
         core.mark_resolved(0);
         core.pending_delete = Some((core.now, 0)); // the keypress retired it
         let job = SortJob {
+            makes_folder: true,
             name: None,
             batch: None,
             undo_place: 0,

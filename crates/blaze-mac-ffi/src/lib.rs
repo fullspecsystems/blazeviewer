@@ -7633,6 +7633,12 @@ mod ffi {
         fn browse_toggle(&mut self);
         // Blaze is the app in front again: files may have come, or gone, meanwhile.
         fn came_to_front(&mut self);
+        // Esc in the filter's field: what's typed goes first, and with nothing in it Blaze quits as by the photo.
+        fn browse_escape(&mut self);
+        // Files dropped on a folder, from Browse or another program. how: 0 as usual (moved on the same drive, copied from another), 1 move,
+        // 2 copy. The first says what it would do, for the pointer (0 nothing, 1 move, 2 copy), and asks no drive.
+        fn browse_put_does(&self, files: Vec<String>, folder: &str, how: u8) -> u8;
+        fn browse_put(&mut self, files: Vec<String>, folder: &str, how: u8) -> bool;
         // Whether the column with the places and folders is beside the list. Remembered.
         fn browse_sidebar(&self) -> bool;
         fn browse_set_sidebar(&mut self, on: bool);

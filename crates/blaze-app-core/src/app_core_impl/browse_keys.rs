@@ -51,6 +51,11 @@ impl AppCore {
             self.browse.layout,
             cfg!(target_os = "macos"),
         );
+        // Esc closes Blaze at once, unless something would be lost (the owner, 2026-12-29). Here that's only the filter.
+        let meaning = match meaning {
+            Meaning::Leave if self.browse.filter.is_empty() => Meaning::Viewer,
+            other => other,
+        };
         // The menu bar has some of these chords, too, for the viewer: Command+Up went up two folders at once.
         self.browse.took_key = !matches!(meaning, Meaning::Viewer | Meaning::Nothing);
         let steps = matches!(
@@ -66,6 +71,17 @@ impl AppCore {
             return true; // the viewer does nothing with those, either
         }
         self.browse_does(meaning)
+    }
+
+    /// Esc in the filter's own field. What's typed there goes first, and the list has the keys then. With nothing in it, it's the same as
+    /// anywhere else.
+    pub fn browse_escape(&mut self) {
+        self.browse_take_keys(true);
+        self.handle(crate::CoreEvent::KeyDown {
+            key: BlazeKey::Escape,
+            mods: contract::Modifiers::NONE,
+            repeat: false,
+        });
     }
 
     /// Whether the last key press meant something in Browse. The host passes on what didn't.
@@ -145,11 +161,10 @@ impl AppCore {
                 let (layout, now) = (view.layout, self.browse_size(view.layout));
                 self.browse_set_size(layout, layout.next_size(now, meaning == Meaning::Larger));
             }
-            Meaning::Leave if !self.browse.filter.is_empty() => self.browse_set_filter(""),
-            Meaning::Leave => self.browse_take_keys(false),
+            Meaning::Leave => self.browse_set_filter(""),
             Meaning::AboutThePhoto => {
                 self.show_toast(
-                    "The keys are in the file list. Press Esc to use this on the photo.",
+                    "The keys are in the file list. Click the photo to use this on it.",
                 );
             }
             Meaning::Nothing => {}

@@ -1,0 +1,208 @@
+use super::super::browse::folder_tests::{tree, viewing};
+use super::super::browse::tests::{at, rows, settle};
+use super::*;
+
+const FILES: [&str; 7] = [
+    "trip/a.jpg",
+    "trip/b.jpg",
+    "trip/c.jpg",
+    "trip/in/x.jpg",
+    "other/a.jpg",
+    "Old.photoslibrary/originals/p.jpg",
+    "z.jpg",
+];
+
+fn done(core: &mut AppCore) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while core.batch_running() || core.quick_sort_queue().busy() {
+        core.poll_quick_sort();
+        assert!(std::time::Instant::now() < end);
+    }
+    settle(core);
+}
+
+fn start() -> (tempfile::TempDir, PathBuf, AppCore) {
+    let (dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.native_toast = true;
+    (dir, root, core)
+}
+
+fn said(core: &AppCore) -> &str {
+    core.toast_native
+        .as_ref()
+        .map_or("", |t| t.message.as_str())
+}
+
+/// The sign at the pointer says what will happen, and nothing is asked of a drive for it: none of these is there.
+#[test]
+fn the_same_drive_moves_and_another_one_copies() {
+    let core = crate::app_core_impl::test_support::test_core();
+    let away = crate::readers::elsewhere("a.jpg");
+    let root = std::env::temp_dir().join("nobody");
+    let here = root.join("a.jpg");
+    let to = root.join("in");
+    let does = |files: &[&PathBuf], folder: &Path, how| {
+        let files: Vec<PathBuf> = files.iter().map(|&f| f.clone()).collect();
+        core.browse_put_does(&files, folder, how)
+    };
+    assert_eq!(does(&[&here], &to, Put::Usual), Some(SortMode::Move));
+    assert_eq!(does(&[&away], &to, Put::Usual), Some(SortMode::Copy));
+    assert_eq!(
+        does(&[&here, &away], &to, Put::Usual),
+        Some(SortMode::Copy),
+        "nothing is taken from another drive"
+    );
+    let there = away.parent().unwrap().join("in");
+    assert_eq!(does(&[&here], &there, Put::Usual), Some(SortMode::Copy));
+    assert_eq!(does(&[&away], &there, Put::Usual), Some(SortMode::Move));
+    assert_eq!(does(&[&here], &there, Put::Move), Some(SortMode::Move));
+    assert_eq!(does(&[&here], &to, Put::Copy), Some(SortMode::Copy));
+    // Where it is already, a folder into itself, into a photo library or out of one, and nothing at all.
+    let photo = root.join("Old.photoslibrary/originals/p.jpg");
+    let nowhere: [(&[&PathBuf], PathBuf); 7] = [
+        (&[&photo], to.clone()),
+        (&[&here], root.clone()),
+        (&[&to], to.clone()),
+        (&[&to], to.join("deeper")),
+        (&[&here], root.join("Old.photoslibrary")),
+        (&[&here], PathBuf::from("in")),
+        (&[], to.clone()),
+    ];
+    for (files, folder) in nowhere {
+        assert_eq!(
+            does(files, &folder, Put::Usual),
+            None,
+            "{files:?} to {folder:?}"
+        );
+    }
+}
+
+#[test]
+fn files_are_put_into_a_folder_and_taken_back() {
+    let (_dir, root, mut core) = start();
+    let files = vec![root.join("trip/a.jpg"), root.join("trip/b.jpg")];
+    assert!(core.browse_put(files.clone(), &root.join("trip/in"), Put::Usual));
+    done(&mut core);
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(rows(&core), ["in", "c.jpg"]);
+    assert!(root.join("trip/in/a.jpg").is_file() && !files[0].exists());
+    core.undo();
+    done(&mut core);
+    assert!(files.iter().all(|f| f.is_file()) && !root.join("trip/in/a.jpg").exists());
+    // Copied, beside another one of that name: neither is lost.
+    assert!(core.browse_put(vec![files[0].clone()], &root.join("other"), Put::Copy));
+    done(&mut core);
+    let there = std::fs::read_dir(root.join("other")).unwrap().count();
+    assert!(there == 2 && files[0].is_file());
+    core.undo();
+    done(&mut core);
+    assert_eq!(std::fs::read_dir(root.join("other")).unwrap().count(), 1);
+    assert!(root.join("other/a.jpg").is_file());
+}
+
+/// Dropped from another program into the listed folder: it's there at once.
+#[test]
+fn files_from_outside_are_listed() {
+    let (_dir, root, mut core) = start();
+    assert!(core.browse_put(vec![root.join("z.jpg")], &root.join("trip"), Put::Usual));
+    done(&mut core);
+    assert_eq!(rows(&core), ["in", "a.jpg", "b.jpg", "c.jpg", "z.jpg"]);
+}
+
+/// A folder that's gone isn't made again for it, the files stay, and somebody hears why.
+#[test]
+fn a_folder_thats_gone_takes_nothing() {
+    let (_dir, root, mut core) = start();
+    std::fs::remove_dir_all(root.join("other")).unwrap();
+    core.browse_put(
+        vec![root.join("trip/a.jpg")],
+        &root.join("other"),
+        Put::Usual,
+    );
+    done(&mut core);
+    assert!(root.join("trip/a.jpg").is_file() && !root.join("other").exists());
+    assert!(
+        said(&core).contains("folder can't be opened"),
+        "{}",
+        said(&core)
+    );
+    assert!(core.undo_stack.is_empty());
+}
+
+#[test]
+fn folders_and_library_photos_stay() {
+    let (_dir, root, mut core) = start();
+    let _ = at(&core, "in", 0);
+    assert!(!core.browse_put(vec![root.join("trip/in")], &root.join("other"), Put::Usual));
+    assert_eq!(said(&core), "Only files can be moved or copied");
+    let photo = root.join("Old.photoslibrary/originals/p.jpg");
+    assert!(!core.browse_put(vec![photo.clone()], &root.join("other"), Put::Move));
+    assert!(photo.is_file() && root.join("trip/in/x.jpg").is_file());
+    // With a file beside it, that one goes.
+    let both = vec![root.join("trip/in"), root.join("trip/a.jpg")];
+    assert!(core.browse_put(both, &root.join("other"), Put::Usual));
+    done(&mut core);
+    assert!(root.join("trip/in/x.jpg").is_file() && !root.join("trip/a.jpg").exists());
+}
+
+/// A Live Photo's movie goes along with its photo. Somebody who has selected both means the same.
+#[test]
+fn a_live_photo_and_its_movie_are_one() {
+    let (_dir, root) = tree(&[
+        "trip/IMG_1.jpg",
+        "trip/IMG_1.mov",
+        "trip/b.jpg",
+        "other/q.jpg",
+    ]);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.native_toast = true;
+    let both = ["IMG_1.jpg", "IMG_1.mov"].map(|n| root.join("trip").join(n));
+    assert!(core.browse_put(both.to_vec(), &root.join("other"), Put::Usual));
+    done(&mut core);
+    let there = |n: &str| root.join("other").join(n).is_file();
+    assert!(there("IMG_1.jpg") && there("IMG_1.mov"), "{}", said(&core));
+    assert!(!said(&core).contains("couldn't"), "{}", said(&core));
+    core.undo();
+    done(&mut core);
+    assert!(both.iter().all(|f| f.is_file()), "{}", said(&core));
+    assert!(!there("IMG_1.jpg") && !there("IMG_1.mov"));
+}
+
+/// Copied once each, and with one name when theirs is taken, whichever was selected first. The viewer is somewhere else.
+#[test]
+fn a_live_photo_and_its_movie_keep_one_name() {
+    let (_dir, root) = tree(&[
+        "trip/a.jpg",
+        "live/IMG_1.jpg",
+        "live/IMG_1.mov",
+        "other/IMG_1.jpg",
+    ]);
+    for (how, turned) in [(Put::Copy, false), (Put::Copy, true), (Put::Move, true)] {
+        let mut core = viewing(&root, "trip", 0);
+        core.persist_prefs = false;
+        let mut both = ["IMG_1.jpg", "IMG_1.mov"].map(|n| root.join("live").join(n));
+        if turned {
+            both.reverse();
+        }
+        assert!(core.browse_put(both.to_vec(), &root.join("other"), how));
+        done(&mut core);
+        let mut names: Vec<String> = std::fs::read_dir(root.join("other"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["IMG_1-1.jpg", "IMG_1-1.mov", "IMG_1.jpg"],
+            "{how:?} {turned}"
+        );
+        core.undo();
+        done(&mut core);
+        assert_eq!(std::fs::read_dir(root.join("other")).unwrap().count(), 1);
+        assert!(both.iter().all(|f| f.is_file()));
+    }
+}

@@ -584,6 +584,52 @@ pub struct SortOutcome {
     pub mode: SortMode,
     /// Every file that arrived, so Undo can tell whether it is still the one we put there.
     pub files: Vec<SortedFile>,
+    /// It had gone along with its photo already ([`WentAlong`]), and that one's Undo brings it back.
+    pub along: bool,
+}
+
+/// Files that went with a photo of the same command, such as a Live Photo's movie. When somebody has selected both, the movie's own
+/// turn comes after that: it's no longer there, or it would be copied twice.
+#[derive(Default)]
+struct WentAlong {
+    batch: BatchId,
+    files: std::collections::HashSet<PathBuf>,
+}
+
+impl WentAlong {
+    fn run(&mut self, work: SortWork) -> SortDone {
+        let batch = match &work {
+            SortWork::File(job) => job.batch,
+            _ => None,
+        };
+        if batch != self.batch {
+            (self.batch, self.files) = (batch, Default::default());
+        }
+        match work {
+            SortWork::File(job) if batch.is_some() && self.files.contains(&job.src) => {
+                let outcome = SortOutcome {
+                    mode: job.mode,
+                    along: true,
+                    ..Default::default()
+                };
+                SortDone::Filed(job, Ok(outcome))
+            }
+            work => {
+                let done = work.run();
+                if let SortDone::Filed(_, Ok(outcome)) = &done {
+                    let went = outcome.sidecars.iter().map(|(from, _)| from.clone());
+                    self.files.extend(went);
+                }
+                done
+            }
+        }
+    }
+}
+
+/// Whether a file can go along with a photo: those come after the photos when they're filed, and before them on the way to the Trash.
+pub(crate) fn may_go_along(path: &Path) -> bool {
+    let ending = path.extension().and_then(|e| e.to_str());
+    ending.is_some_and(|e| MOTION_EXTS.iter().any(|m| e.eq_ignore_ascii_case(m)))
 }
 
 /// One file a sort filed: the original as it was before, and what arrived.
@@ -899,6 +945,9 @@ pub struct SortJob {
     pub src: PathBuf,
     pub dest_dir: PathBuf,
     pub mode: SortMode,
+    /// Make the folder if it isn't there. A Quick Sort's own is one that somebody has set up. One that files are dropped on in Browse
+    /// has been deleted, or its drive is away.
+    pub(crate) makes_folder: bool,
     /// A new name for it, in the folder it's in: a Rename.
     pub(crate) name: Option<String>,
     /// The slot's display name, carried so the completion toast can name it without the core
@@ -1002,6 +1051,10 @@ pub enum UndoError {
 impl SortWork {
     fn run(self) -> SortDone {
         match self {
+            Self::File(job) if !job.makes_folder && !job.dest_dir.is_dir() => {
+                let why = format!("{NO_FOLDER} {}", job.dest_dir.display());
+                SortDone::Filed(job, Err(why))
+            }
             Self::File(job) => {
                 let result = file_photo(
                     &job.src,
@@ -1224,9 +1277,10 @@ impl SortQueue {
         std::thread::Builder::new()
             .name("blaze-quick-sort".into())
             .spawn(move || {
+                let mut along = WentAlong::default();
                 for (deck, work) in rx {
                     if stopped.load(std::sync::atomic::Ordering::Relaxed)
-                        || tx.send((deck, work.run())).is_err()
+                        || tx.send((deck, along.run(work))).is_err()
                     {
                         break;
                     }
@@ -2491,6 +2545,7 @@ mod tests {
                 t.write("src/a.jpg", "another photo");
             }
             let work = SortWork::File(SortJob {
+                makes_folder: true,
                 name: None,
                 batch: None,
                 undo_place: 0,
@@ -2524,6 +2579,7 @@ mod tests {
             src,
             dest_dir: t.path("out"),
             mode: SortMode::Move,
+            makes_folder: true,
             name: None,
             slot_label: String::new(),
             seen: None,

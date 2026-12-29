@@ -403,6 +403,31 @@ final class BrowseModel {
         return Follow(version: f.version, here: row(f.here), focus: row(f.focus))
     }
 
+    // MARK: Files put into a folder (task #360)
+
+    /// How somebody wants it: as usual, which moves on the same drive and copies from another, or with a key held.
+    enum Put: UInt8 { case usual, move, copy }
+
+    private func list(_ files: [String]) -> RustVec<RustString> {
+        let all = RustVec<RustString>()
+        for file in files { all.push(value: file.intoRustString()) }
+        return all
+    }
+    /// What dropping these on that folder would do, for the sign at the pointer. No drive is asked, so with every move of the mouse is fine.
+    func putDoes(_ files: [String], into folder: String, _ how: Put = .usual) -> NSDragOperation {
+        switch core.browse_put_does(list(files), folder, how.rawValue) {
+        case 1: .move
+        case 2: .copy
+        default: []
+        }
+    }
+    /// Move or copy them there. Whether it has begun. What can't be done is said in a message.
+    @discardableResult func put(_ files: [String], into folder: String, _ how: Put = .usual) -> Bool {
+        var begun = false
+        self.do { begun = core.browse_put(list(files), folder, how.rawValue) }
+        return begun
+    }
+
     /// A new folder in the one that's listed. It's selected as soon as it's there. `nil`: it's on its way.
     func newFolder() -> String? {
         var trouble = ""

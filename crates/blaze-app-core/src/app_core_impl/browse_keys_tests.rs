@@ -172,28 +172,35 @@ fn what_leaves_the_photo_alone_still_works() {
     assert!(core.effects.iter().any(quits));
 }
 
-/// Esc goes one step back at a time: first the filter, then the keys, and only then what it does in the viewer. It never
-/// quits from in here.
+/// Esc closes Blaze, as by the photo, wherever somebody is in Browse. Only a filter goes first (the owner, 2026-12-29: it took three
+/// presses).
 #[test]
-fn esc_goes_back_one_step_at_a_time() {
-    let (_dir, root) = tree(&FILES);
-    let mut core = viewing(&root, "trip", 0);
-    core.browse_take_keys(true);
-    filter(&mut core, "x");
-    core.effects.clear();
-    press(&mut core, "Escape");
-    assert_eq!(
-        (&*core.browse_view().filter, core.browse_view().has_keys),
-        ("", true)
-    );
-    press(&mut core, "Escape");
-    assert!(!core.browse_view().has_keys && core.browse_visible());
-    let quits =
-        |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::ShellFlowAction(Action::Quit));
-    assert!(!core.effects.iter().any(quits));
-    // The arrows are the viewer's again.
-    press(&mut core, "Space");
-    assert_eq!(core.playlist.current(), Some(1));
+fn esc_quits_and_a_filter_goes_first() {
+    let quits = |core: &mut AppCore| {
+        let asked = |e: &contract::CoreEffect| {
+            matches!(e, contract::CoreEffect::ShellFlowAction(Action::Quit))
+        };
+        std::mem::take(&mut core.effects).iter().any(asked)
+    };
+    for in_the_field in [false, true] {
+        let (_dir, root) = tree(&FILES);
+        let mut core = viewing(&root, "trip", 0);
+        let esc = |core: &mut AppCore| match in_the_field {
+            true => core.browse_escape(),
+            false => press(core, "Escape"),
+        };
+        core.browse_take_keys(!in_the_field);
+        filter(&mut core, "x");
+        core.browse_take_keys(!in_the_field);
+        quits(&mut core);
+        esc(&mut core);
+        let view = core.browse_view();
+        assert_eq!((&*view.filter, view.has_keys), ("", true));
+        assert!(!quits(&mut core), "the filter first");
+        settle(&mut core);
+        esc(&mut core);
+        assert!(quits(&mut core) && core.browse_visible());
+    }
 }
 
 /// V checks the row somebody is at, and Select All what's listed. The photo in the viewer isn't among them.
@@ -639,14 +646,20 @@ fn what_changes_while_a_folder_is_read_is_read_again() {
     let mut core = viewing(&root, "trip", 0);
     let reads = Arc::<AtomicUsize>::default();
     let count = reads.clone();
+    // It isn't read to the end before the file has left, however busy the computer is.
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
     core.browse.read = Some(Arc::new(move |folder, shown, stop| {
-        count.fetch_add(1, Ordering::Relaxed);
+        if count.fetch_add(1, Ordering::Relaxed) == 0 {
+            let _ = wait.lock().unwrap().recv();
+        }
         crate::browse_folder::read(folder, shown, stop)
     }));
     core.browse_to(root.join("other"));
     core.tick();
     assert!(core.browse.reading.is_some());
     core.browse_hears_of(&[root.join("other/z.jpg")]);
+    go.send(()).unwrap();
     while core.browse.reading.is_some() && reads.load(Ordering::Relaxed) < 2 {
         core.tick();
     }

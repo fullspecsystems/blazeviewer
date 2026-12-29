@@ -4,12 +4,14 @@
 //! A row is named by the version of the rows and its number, as it was drawn. One from before the last change does
 //! nothing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 
+use blaze_app_core::app_core_impl::browse_put::Put;
 use blaze_app_core::browse::{At, Layout, Sort, SortBy};
 use blaze_app_core::browse_picks::Pick;
 use blaze_app_core::media::{Media, Types};
+use blaze_app_core::quick_sort::SortMode;
 
 use crate::{ffi, AppCoreHandle};
 
@@ -21,6 +23,14 @@ const ORDERS: [SortBy; 5] = [
     SortBy::Modified,
     SortBy::Kind,
 ];
+
+fn put(how: u8) -> Put {
+    match how {
+        1 => Put::Move,
+        2 => Put::Copy,
+        _ => Put::Usual,
+    }
+}
 
 fn layout(grid: bool) -> Layout {
     match grid {
@@ -38,6 +48,29 @@ impl AppCoreHandle {
     pub(crate) fn browse_toggle(&mut self) {
         self.core.now = Instant::now();
         self.core.toggle_browse();
+    }
+
+    pub(crate) fn browse_escape(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_escape();
+    }
+
+    pub(crate) fn browse_put_does(&self, files: Vec<String>, folder: &str, how: u8) -> u8 {
+        let files: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
+        match self
+            .core
+            .browse_put_does(&files, Path::new(folder), put(how))
+        {
+            None => 0,
+            Some(SortMode::Move) => 1,
+            Some(SortMode::Copy) => 2,
+        }
+    }
+
+    pub(crate) fn browse_put(&mut self, files: Vec<String>, folder: &str, how: u8) -> bool {
+        self.core.now = Instant::now();
+        let files = files.into_iter().map(PathBuf::from).collect();
+        self.core.browse_put(files, Path::new(folder), put(how))
     }
 
     pub(crate) fn browse_sidebar(&self) -> bool {

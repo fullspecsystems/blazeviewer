@@ -48,6 +48,7 @@ impl AppCore {
             src: path.to_path_buf(),
             dest_dir: folder,
             mode: SortMode::Move,
+            makes_folder: false,
             name: Some(name.to_string()),
             slot_label: String::new(),
             seen: None,

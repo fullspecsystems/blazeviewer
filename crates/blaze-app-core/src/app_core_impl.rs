@@ -23,6 +23,7 @@ mod browse;
 mod browse_keys;
 mod browse_picks;
 mod browse_pins;
+pub mod browse_put;
 mod browse_size;
 mod browse_tiles;
 pub(crate) mod browse_tree;
