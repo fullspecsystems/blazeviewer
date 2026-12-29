@@ -4576,31 +4576,82 @@ final class CoreModel {
 
     /// The title-bar **proxy icon** (`NSWindow.representedURL` — the winit shell's
     /// `refresh_proxy_icon` mirrored, macOS port task #12): the draggable doc icon +
-    /// ⌘-click folder popup. Windowed mode only, and only for a real on-disk file — an
-    /// archive entry or the empty deck clears it. RAM-only, never
+    /// ⌘-click folder popup. Windowed mode only, and only for a real on-disk file that isn't
+    /// on a share — an archive entry or the empty deck clears it. RAM-only, never
     /// `noteNewRecentDocumentURL:` (no Recents → privacy #2 holds).
     private func refreshProxyIcon() {
         let want = speedModeFullscreen ? "" : core.current_photo_path().toString()
         guard want != proxyIconPath else { return }
         proxyIconPath = want
-        // AppKit asks the disk about the file right here, on the app's own thread. For one on a share that's a
-        // trip for every photo, and a share that has stopped answering held the window (task #317). So there the
-        // icon comes when somebody stays, and after somebody else has got an answer.
-        guard !want.isEmpty, core.current_photo_is_elsewhere() else {
-            hostWindow?.representedURL = want.isEmpty ? nil : .media(want)
-            return
+        // AppKit asks the disk about the file right here, on the app's own thread (see `TitleBarFile`). On another
+        // drive the icon comes when somebody stays, and after somebody else has got an answer (task #317). On a
+        // share it also waits for the pointer to be over the title, where macOS shows it (task #345).
+        let elsewhere = !want.isEmpty && core.current_photo_is_elsewhere()
+        let onShare = !want.isEmpty && core.current_photo_is_on_a_share()
+        titleBarFileOnShare = nil
+        switch TitleBarFile.of(want, elsewhere: elsewhere, onShare: onShare) {
+        case .none:
+            hostWindow?.representedURL = nil
+        case .now(let file):
+            hostWindow?.representedURL = file
+        case .onceItAnswers(let file):
+            hostWindow?.representedURL = nil
+            standFor(file, at: want, onceStayedFor: 0.2, onlyUnderThePointer: false)
+        case .whenPointedAt(let file):
+            hostWindow?.representedURL = nil
+            titleBarFileOnShare = file
+            // With the pointer resting up there, blazing still costs nothing: only a photo that's stayed on asks.
+            if pointerOverTitle { standFor(file, at: want, onceStayedFor: 0.2, onlyUnderThePointer: true) }
         }
-        hostWindow?.representedURL = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self, self.proxyIconPath == want else { return }
+    }
+
+    /// The window stands for `file` in its title bar once somebody has stayed on it and another thread has had an
+    /// answer from its drive. A drive that doesn't answer gets no icon, and nothing waits for it.
+    private func standFor(_ file: URL, at path: String, onceStayedFor stay: TimeInterval, onlyUnderThePointer: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + stay) { [weak self] in
+            guard let self, self.proxyIconPath == path, !onlyUnderThePointer || self.pointerOverTitle else { return }
+            // Whoever holds a key to go on hasn't stayed, however slowly it goes: a share is asked once they let go.
+            if onlyUnderThePointer, self.core.nav_is_held() {
+                self.standFor(file, at: path, onceStayedFor: 0.2, onlyUnderThePointer: true)
+                return
+            }
             Self.farAway.async {
-                guard (try? URL.media(want).checkResourceIsReachable()) == true else { return }
+                guard (try? file.checkResourceIsReachable()) == true else { return }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.proxyIconPath == want else { return }
-                    self.hostWindow?.representedURL = .media(want)
+                    guard let self, self.proxyIconPath == path, !onlyUnderThePointer || self.pointerOverTitle
+                    else { return }
+                    self.hostWindow?.representedURL = file
+                    if onlyUnderThePointer { self.showTheIconUnderARestingPointer() }
                 }
             }
         }
+    }
+
+    /// macOS shows the title's icon when the pointer moves over the title. An icon that arrives under a pointer at
+    /// rest stays unseen until the next move, however long that takes (tried on macOS 27.3.1). So the window is told
+    /// once more that the pointer is where it is.
+    private func showTheIconUnderARestingPointer() {
+        guard let window = hostWindow,
+            let still = NSEvent.mouseEvent(
+                with: .mouseMoved, location: window.mouseLocationOutsideOfEventStream, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 0, pressure: 0)
+        else { return }
+        NSApp.postEvent(still, atStart: false)
+    }
+
+    /// The file on a share that the title bar would stand for, if the pointer came to the title.
+    @ObservationIgnored private var titleBarFileOnShare: URL?
+    /// Whether the pointer is over the window's title, as the canvas sees it (it reaches under the title bar).
+    @ObservationIgnored private var pointerOverTitle = false
+
+    /// The pointer came to the window's title or left it (task #345). On a share that's when the file's icon is
+    /// worth its questions: macOS shows it only there.
+    func pointerIsOverTitle(_ over: Bool) {
+        guard over != pointerOverTitle else { return }
+        pointerOverTitle = over
+        guard over, let file = titleBarFileOnShare, hostWindow?.representedURL == nil else { return }
+        standFor(file, at: proxyIconPath, onceStayedFor: 0, onlyUnderThePointer: true)
     }
 
     /// One at a time, so that a dead share takes no more than one thread.

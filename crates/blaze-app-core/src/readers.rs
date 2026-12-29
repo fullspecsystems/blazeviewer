@@ -75,6 +75,27 @@ impl Place {
             None => Place::Other(Arc::as_ptr(source).cast::<()>() as usize),
         }
     }
+
+    /// Whether an item is read from a share: somebody else's disk over the network. There a question
+    /// can take a trip again a moment after it was answered, and may never come back, while another
+    /// drive of this computer answers the second time from memory. So what must not wait at all
+    /// leaves a share alone altogether (the Mac's icon in the title bar, task #345).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn item_is_on_a_share(source: &Arc<dyn ItemSource>, item: usize) -> bool {
+        let packed = || source.container().filter(|_| !source.in_ram(item));
+        let file = source.media_path(item).or_else(packed);
+        file.is_some_and(Place::is_on_a_share)
+    }
+
+    /// Whether `path` is on a share, going by the system's list of them like [`Place::of`].
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn is_on_a_share(path: &Path) -> bool {
+        #[cfg(test)]
+        if path.ancestors().any(|p| p.ends_with(TEST_SHARE)) {
+            return true;
+        }
+        shares::over(path).is_some()
+    }
 }
 
 fn is_system_drive(letter: u8) -> bool {
@@ -218,6 +239,10 @@ pub(crate) fn elsewhere(name: &str) -> PathBuf {
 /// A folder with this name counts as another drive in tests.
 #[cfg(test)]
 const TEST_DRIVE: &str = "Blaze Test Drive";
+
+/// And one with this name as a share, for [`Place::is_on_a_share`].
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+const TEST_SHARE: &str = "Blaze Test Share Folder";
 
 /// Another drive that does answer, with these files on it. It's gone when the first one is dropped.
 #[cfg(test)]
@@ -503,6 +528,20 @@ mod tests {
             Place::of(Path::new(r"\\?\C:\a")),
             Place::of(Path::new(r"c:\b"))
         );
+    }
+
+    /// A share is told from another drive of this computer: the first can stop answering at any
+    /// moment, the second answers from memory once it has answered (task #345).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_share_is_told_from_another_drive() {
+        let share = Path::new("/somewhere").join(TEST_SHARE).join("a.jpg");
+        assert!(Place::is_on_a_share(&share));
+        let dir = tempfile::tempdir().unwrap();
+        let drive = dir.path().join(TEST_DRIVE).join("a.jpg");
+        assert_ne!(Place::of(&drive), Place::Here);
+        assert!(!Place::is_on_a_share(&drive));
+        assert!(!Place::is_on_a_share(dir.path()));
     }
 
     /// Codex's finding: a share can be anywhere, and `/srv/photos` counted as this computer's own disk.

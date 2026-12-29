@@ -166,14 +166,29 @@ final class MetalCanvasNSView: NSView {
         return windowPoint.y >= window.contentLayoutRect.maxY
     }
 
+    /// Whether the pointer is over the window's title, where macOS shows the file's icon (task #345). The canvas
+    /// reaches under the title bar while the toolbar is see-through, so its own pointer tracking knows.
+    func isOverTitle(_ windowPoint: NSPoint) -> Bool {
+        guard isInToolbar(windowPoint), let window, let lights = window.standardWindowButton(.zoomButton)
+        else { return false }
+        let span = TitleBarFile.titleSpan(
+            after: lights.convert(lights.bounds, to: nil).maxX, title: window.title, subtitle: window.subtitle)
+        return span.contains(windowPoint.x)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(
             rect: .zero,
-            options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
             owner: self
         ))
+    }
+
+    /// The pointer left the canvas, perhaps upwards over the title bar's edge: it's over the title no longer.
+    override func mouseExited(with event: NSEvent) {
+        model?.pointerIsOverTitle(false)
     }
 
     /// Claim cursor ownership over the canvas: without this, the last AppKit cursor the
@@ -205,6 +220,7 @@ final class MetalCanvasNSView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let (x, y) = corePoint(for: event)
         model?.pointerMoved(x: x, y: y)
+        model?.pointerIsOverTitle(isOverTitle(event.locationInWindow))
         updateCanvasCursor(event)
     }
 

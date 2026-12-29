@@ -2031,6 +2031,20 @@ impl AppCoreHandle {
         item.is_some_and(|i| Place::of_item(&self.core.source, i) != Place::Here)
     }
 
+    /// Whether it's on a share, where a question can take a trip again a moment after it was
+    /// answered. The title bar gets its icon for such a file only under the pointer (task #345).
+    fn current_photo_is_on_a_share(&self) -> bool {
+        use blaze_app_core::readers::Place;
+        let item = self.core.displayed_item;
+        item.is_some_and(|i| Place::item_is_on_a_share(&self.core.source, i))
+    }
+
+    /// Whether a key or a toolbar button is held to go from photo to photo. Whoever does hasn't
+    /// stayed on one, however slowly it goes.
+    fn nav_is_held(&self) -> bool {
+        self.core.held_nav().is_some()
+    }
+
     /// Show a HUD toast — the host's feedback line after it executes a platform op
     /// (clipboard written, etc.), mirroring the winit shell's post-write toasts.
     fn toast(&mut self, msg: &str) {
@@ -7248,6 +7262,8 @@ mod ffi {
         fn album_title(&self) -> String;
         fn current_photo_path(&self) -> String;
         fn current_photo_is_elsewhere(&self) -> bool;
+        fn current_photo_is_on_a_share(&self) -> bool;
+        fn nav_is_held(&self) -> bool;
         fn live_sound_at(&self) -> f64;
         fn live_sound_runs(&self) -> bool;
 
