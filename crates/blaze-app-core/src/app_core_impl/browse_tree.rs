@@ -51,6 +51,22 @@ impl AppCore {
         tree.map(|t| t.tree.rows()).unwrap_or_default()
     }
 
+    /// The row of the folder or archive that's in the viewer, for the same eye that marks the photo in the list. While that's folded up, it's
+    /// the closest one above it that has a row. `None`: it isn't in this tree, or the viewer has files somebody has picked.
+    pub fn browse_eye_in_tree(&self) -> Option<Arc<Path>> {
+        if self.browse_viewing().is_some() {
+            return None; // that has a row of its own
+        }
+        let photo = self.displayed_item.and_then(|i| self.source.path(i));
+        let place = self.archive_on_disk().or_else(|| photo?.parent())?;
+        let rows = self.browse_tree_rows();
+        let above = rows.iter().filter(|r| match r.is_archive {
+            true => *r.path == *place,
+            false => place.starts_with(&r.path),
+        });
+        above.max_by_key(|r| r.depth).map(|r| r.path.clone())
+    }
+
     /// Another number with every change of the rows. 0: there's no tree.
     pub fn browse_tree_version(&self) -> u64 {
         self.browse.tree.as_ref().map_or(0, |t| t.tree.version())

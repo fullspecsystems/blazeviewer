@@ -188,3 +188,39 @@ fn a_hidden_sidebar_reads_nothing() {
         drawn(&core)
     );
 }
+
+/// The eye is at the viewer's folder, wherever Browse is. Folded up, it's at the closest one that has a row. And the button says where it is.
+#[test]
+fn the_eye_in_the_tree_is_where_the_viewer_is() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip/in", 0);
+    let eye = |core: &AppCore| {
+        let path = core.browse_eye_in_tree()?;
+        Some(crate::fs_tree::display_name(&path))
+    };
+    wait(&mut core);
+    assert_eq!(eye(&core).as_deref(), Some("in"));
+    assert_eq!(core.browse_viewer_name(), None, "Browse is there, too");
+    core.browse_to(root.join("home/other"));
+    wait(&mut core);
+    core.browse_tree_toggle(&root.join("home/trip"));
+    wait(&mut core);
+    let open = drawn(&core).iter().any(|l| l.trim() == "in");
+    assert_eq!(
+        eye(&core).as_deref(),
+        Some(if open { "in" } else { "trip" })
+    );
+    core.browse_tree_toggle(&root.join("home/trip"));
+    wait(&mut core);
+    let now = drawn(&core).iter().any(|l| l.trim() == "in");
+    assert!(now != open, "{:?}", drawn(&core));
+    assert_eq!(eye(&core).as_deref(), Some(if now { "in" } else { "trip" }));
+    assert_eq!(core.browse_viewer_name().as_deref(), Some("in"));
+    core.browse_show_current();
+    wait(&mut core);
+    assert_eq!(core.browse_viewer_name(), None);
+    // In the same folder a filter can hide the photo. Then it's the photo's own name.
+    core.browse_set_filter("nothing like it");
+    wait(&mut core);
+    assert_eq!(core.browse_viewer_name().as_deref(), Some("x.jpg"));
+}

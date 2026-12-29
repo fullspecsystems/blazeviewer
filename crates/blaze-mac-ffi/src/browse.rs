@@ -473,6 +473,15 @@ impl AppCoreHandle {
         }
     }
 
+    pub(crate) fn browse_viewer_name(&self) -> String {
+        self.core.browse_viewer_name().unwrap_or_default()
+    }
+
+    pub(crate) fn browse_eye_in_tree(&self) -> String {
+        let path = self.core.browse_eye_in_tree();
+        path.map_or(String::new(), |p| p.to_string_lossy().into_owned())
+    }
+
     pub(crate) fn browse_viewing(&self) -> ffi::BrowseViewingFfi {
         let row = self.core.browse_viewing();
         let from = row.as_ref().and_then(|v| v.from.clone());
