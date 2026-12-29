@@ -35,6 +35,7 @@ mod pdf_text;
 mod photos;
 #[cfg(any(debug_assertions, feature = "pretend-library"))]
 mod pretend_library;
+mod rename;
 mod tools;
 #[cfg(feature = "ffvideo")]
 mod voice_networks;
@@ -364,6 +365,7 @@ impl AppCoreHandle {
         core.native_tree = true;
         core.native_thumbs = true; // the SwiftUI Thumbnails strip (task #83)
         core.native_toast = true;
+        core.rename_many.has_dialog = true; // task #369
         core.native_info = true;
         core.shows_dates = true;
         core.native_play = true;
@@ -4829,6 +4831,20 @@ impl AppCoreHandle {
                     self.core.dialog_open = true;
                     return Some(map_effect(C::ShowDialog(contract::DialogKind::QuitPrompt)));
                 }
+                C::ShowRenameQuestion { title, text } => {
+                    let kind = contract::DialogKind::RenameQuestion;
+                    self.dialog_message = format!("{title}\n{text}");
+                    self.shown_dialog = Some(kind);
+                    self.core.dialog_open = true;
+                    return Some(map_effect(C::ShowDialog(kind)));
+                }
+                C::ShowRenameInterrupted { title, text } => {
+                    let kind = contract::DialogKind::RenameInterrupted;
+                    self.dialog_message = format!("{title}\n{text}");
+                    self.shown_dialog = Some(kind);
+                    self.core.dialog_open = true;
+                    return Some(map_effect(C::ShowDialog(kind)));
+                }
                 C::ShowLoseSelection { message } => {
                     let kind = contract::DialogKind::LoseSelection;
                     if self.shown_dialog == Some(kind) && self.core.dialog_open {
@@ -5716,6 +5732,9 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::ChooseAlbum => "choose_album",
                     D::NameAlbum => "name_album",
                     D::LoseSelection => "lose_selection",
+                    D::RenameMany => "rename_many",
+                    D::RenameQuestion => "rename_question",
+                    D::RenameInterrupted => "rename_interrupted",
                     D::CopyPrompt => "copy",
                 }
                 .to_string(),
@@ -6993,6 +7012,36 @@ mod ffi {
         modified: f64,
     }
 
+    // The dialog for renaming many files (task #369), around its list. shown false: there's none.
+    #[swift_bridge(swift_repr = "struct")]
+    struct RenameViewFfi {
+        shown: bool,
+        version: u64,
+        title: String,
+        place: String,
+        rows: usize,
+        marked: usize,
+        only_marked: String,
+        trouble: String,
+        status: String,
+        button: String,
+        can_go: bool,
+    }
+
+    // One row of it. `folders` has a slash after each. A name with an added number is in three parts.
+    #[swift_bridge(swift_repr = "struct")]
+    struct RenameRowFfi {
+        old: String,
+        folders: String,
+        head: String,
+        number: String,
+        tail: String,
+        word: String,
+        sentence: String,
+        stays: bool,
+        changes: bool,
+    }
+
     // What the host draws over the letterbox when an archive **door** is presented
     // (task #105) — a mirror of `blaze_app_core::app_core::DoorCard`, plus the `visible` flag
     // its `Option` can't cross as. Semantic fields only: the artwork is a static asset the
@@ -7751,6 +7800,31 @@ mod ffi {
         // And how many files and folders that is, as the question counts them.
         fn browse_trash_picked(&mut self);
         fn browse_trash_count(&self) -> usize;
+        // Whether there's a folder among them.
+        fn browse_picks_folders(&self) -> bool;
+        // Renaming many files (task #369). Rename on several rows and Advanced Rename open it for what's selected, and the dialog comes as
+        // ShowDialog("rename_many"). way 0: a in place of b's... see rename.rs. The questions come as ShowDialog("rename_question") and
+        // ("rename_interrupted") with dialog_message.
+        fn browse_rename_picked(&mut self);
+        fn rename_view(&self) -> RenameViewFfi;
+        fn rename_row(&self, n: usize, marked: bool) -> RenameRowFfi;
+        fn rename_replace(&mut self, find: &str, with: &str, regex: bool, skip: bool);
+        fn rename_add(&mut self, text: &str, after: bool, skip: bool);
+        fn rename_number(&mut self, name: &str, start: u64, digits: usize, skip: bool);
+        fn rename_pattern(&mut self, text: &str, skip: bool);
+        // Lines of a group, an id, a label and an example, with tabs between them. And of a name and a pattern.
+        fn rename_fields(&self, text: &str) -> String;
+        fn rename_presets(&self) -> String;
+        // A pattern as pieces, and back: lines of a kind (t, f or r), and then the text, or a field's digits, what to do without it (0 leave
+        // it out with the text after it, 1 the file stays, 2 its name now, 3 leave out only the field) and its id.
+        fn rename_pieces(&self, text: &str) -> String;
+        fn rename_join(&self, pieces: &str) -> String;
+        fn rename_go(&mut self);
+        fn rename_cancel(&mut self);
+        // 0 skip, 1 skip all others with the same problem, 2 try again, 3 stop.
+        fn rename_answer(&mut self, answer: u8);
+        // 0 put the old names back, 1 finish, 2 leave it as it is.
+        fn rename_after_crash(&mut self, choice: u8);
         // The button beside View Folder that leads to the viewer's place, with the eye and this name ("": they're together), and the folder in
         // the tree that has the eye ("": none).
         fn browse_viewer_name(&self) -> String;

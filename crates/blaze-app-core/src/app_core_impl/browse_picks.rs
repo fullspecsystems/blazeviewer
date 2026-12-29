@@ -289,6 +289,11 @@ impl AppCore {
     }
 
     /// The selected files, and the selected folders.
+    /// Whether a folder is among what's selected.
+    pub fn browse_picks_folders(&self) -> bool {
+        !self.picked_paths().1.is_empty()
+    }
+
     pub(super) fn picked_paths(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let files = self.picked_files();
         let folders = self.browse_picked();

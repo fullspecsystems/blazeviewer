@@ -166,6 +166,7 @@ pub fn pane(
                 let side_w = if core.browse_sidebar() && total >= SIDE_LEAST + SPLIT + ROWS_LEAST {
                     state
                         .side_w
+                        .or(core.settings.browse_sidebar_width)
                         .unwrap_or(SIDE_W)
                         .clamp(SIDE_LEAST, total - SPLIT - ROWS_LEAST)
                 } else {
@@ -188,6 +189,13 @@ pub fn pane(
                     }
                     if drag.dragged() {
                         state.side_w = Some(side_w + drag.drag_delta().x);
+                    }
+                    // The width it's left at is kept, once the drag is over.
+                    if drag.drag_stopped() {
+                        events.push(Event::KeepWidths {
+                            pane: None,
+                            sidebar: Some(side_w),
+                        });
                     }
                     ui.painter().vline(
                         split.center().x,

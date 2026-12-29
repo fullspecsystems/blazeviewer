@@ -12,6 +12,8 @@ with any pre-release suffix carried only by the tag.
 - **Browse**, a file browser beside the picture. Press Command-B on the Mac, or Ctrl+B on Windows and Linux. It has a sidebar with
   your favorite folders, your drives, folders you pin yourself and a folder tree, and a list you can sort by name, date or size. On the
   Mac and on Windows it can also show a grid. Click a photo and it's on screen. Hold a key to blaze, and the list keeps up.
+- Browse remembers how you left it: list or grid, the order, the size of the pictures, which columns are shown, and how wide it and
+  its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
@@ -23,6 +25,12 @@ with any pre-release suffix carried only by the tag.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
   also from and to Finder or Explorer. Undo takes each step back. Nothing is replaced: a file whose name is taken gets a number.
 - On the Mac, drag the icon in the title bar onto a folder in Browse to move the file you're viewing.
+- On the Mac, rename many files at once. Select them in Browse and choose Rename: replace text, add text, number them, or build the names
+  from what's in the files, such as Artist / Album / 01 Title for music, or Year / Month / Date for photos. A list shows every new name
+  before anything changes, a slash makes folders, and one Undo brings all the old names back. For one file it's Advanced Rename.
+- Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
+- A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
+- Browse opens again with the first folder you open if you left it open.
 
 ### Changed
 

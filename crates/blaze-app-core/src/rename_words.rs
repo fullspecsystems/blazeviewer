@@ -146,13 +146,13 @@ pub fn presets(kinds: Kinds) -> Vec<(&'static str, &'static str)> {
     let pictures = [
         (
             "Year / Month / Date Time",
-            "%year%/%month% %month name%/%date%[ %time%]",
+            "%year%/%month% %month name%/%date% [%time%]",
         ),
         (
             "Country / City / Date Time",
-            "[%country%/][%city%/]%date%[ %time%]",
+            "[%country%/][%city%/]%date% [%time%]",
         ),
-        ("Date Time", "%date%[ %time%]"),
+        ("Date Time", "%date% [%time%]"),
         (
             "Camera / Date Counter",
             "[%camera%/]%date% $num(%counter%,3)",
@@ -195,6 +195,15 @@ pub fn rename(n: usize, folders: bool) -> String {
     match n {
         0 => "Rename".into(),
         n => format!("Rename {}", things(n, folders)),
+    }
+}
+
+/// Where they are, after the title.
+pub fn place(folders: usize, name: &str) -> String {
+    match folders {
+        0 | 1 if name.is_empty() => String::new(),
+        0 | 1 => format!("in \u{201c}{name}\u{201d}"),
+        n => format!("in {} folders", number(n)),
     }
 }
 
@@ -249,7 +258,7 @@ pub fn reading(left: usize) -> String {
 /// The box that hides the ordinary ones.
 pub fn only_marked(n: usize) -> String {
     match n {
-        1 => "Show only the 1 marked".into(),
+        1 => "Show only the marked one".into(),
         n => format!("Show only the {} marked", number(n)),
     }
 }
@@ -345,6 +354,9 @@ mod tests {
             pictures: true,
         };
         for (_, pattern) in presets(all).into_iter().chain(presets(Kinds::default())) {
+            // As capsules, each of them is one that people can read.
+            let raw = |p: &blaze_pattern::Piece| matches!(p, blaze_pattern::Piece::Raw(_));
+            assert!(!blaze_pattern::pieces(pattern).iter().any(raw), "{pattern}");
             let pattern = blaze_pattern::parse(pattern).unwrap();
             assert!(
                 pattern.fields().iter().all(|id| known.contains(id)),

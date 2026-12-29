@@ -30,7 +30,11 @@ pub struct Plan {
     /// The names as they are.
     pub names: Arc<Vec<String>>,
     pub rows: Arc<Vec<Row>>,
+    /// The numbers of those with a mark.
+    pub marked: Arc<Vec<usize>>,
     pub counts: Counts,
+    /// The folder they're in, or how many.
+    pub place: String,
     /// What was typed makes no sense yet, and why. The rows are the last ones that did.
     pub trouble: Option<String>,
     /// So many files are still being read.
@@ -59,10 +63,12 @@ impl Desk {
         wake: Wake,
     ) -> std::io::Result<Desk> {
         let (tell, hear) = channel();
-        let plan = Arc::new(Mutex::new((0, Plan::default())));
+        // Which files they are is known at once: the title, and what somebody can choose for them.
+        let known = Known::new(files, folders);
+        let plan = Arc::new(Mutex::new((1, known.plan())));
         let shared = plan.clone();
         let work = move || {
-            let mut planner = Planner::new(files, folders, offset);
+            let mut planner = Planner::new(known, offset);
             let publish = |plan: Plan| {
                 let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
                 *shared = (shared.0 + 1, plan);
@@ -102,6 +108,65 @@ impl Desk {
     }
 }
 
+/// What their paths say about the files, without asking any disk.
+struct Known {
+    paths: Vec<PathBuf>,
+    files: Vec<File>,
+    kinds: Kinds,
+    folders: bool,
+}
+
+impl Known {
+    fn new(files: Vec<PathBuf>, folders: Vec<PathBuf>) -> Known {
+        let count = files.len();
+        let mut kinds = Kinds::default();
+        for path in &files {
+            match classify_library_file(path) {
+                Some(LibraryItemKind::Audio(_)) => kinds.songs = true,
+                Some(_) => kinds.pictures = true,
+                None => {}
+            }
+        }
+        let has_folders = !folders.is_empty();
+        let paths: Vec<PathBuf> = files.into_iter().chain(folders).collect();
+        let text =
+            |part: Option<&std::ffi::OsStr>| composed(&part.unwrap_or_default().to_string_lossy());
+        let file = |(n, path): (usize, &PathBuf)| {
+            let folder = path.parent().unwrap_or(Path::new(""));
+            let mut has = HashMap::new();
+            has.insert("folder", text(folder.file_name()));
+            has.insert("ending", text(path.extension()));
+            has.retain(|_, v| !v.is_empty());
+            File {
+                folder: folder.to_string_lossy().into_owned(),
+                name: text(path.file_name()),
+                has,
+                is_folder: n >= count,
+                unread: None,
+            }
+        };
+        Known {
+            files: paths.iter().enumerate().map(file).collect(),
+            paths,
+            kinds,
+            folders: has_folders,
+        }
+    }
+
+    fn plan(&self) -> Plan {
+        let names = self.files.iter().map(|f| f.name.clone()).collect();
+        let places: HashSet<&str> = self.files.iter().map(|f| f.folder.as_str()).collect();
+        let first = self.files.first().and_then(|f| f.has.get("folder"));
+        Plan {
+            names: Arc::new(names),
+            place: crate::rename_words::place(places.len(), first.map_or("", String::as_str)),
+            kinds: self.kinds,
+            folders: self.folders,
+            ..Plan::default()
+        }
+    }
+}
+
 /// A folder's names, and whether each is a folder.
 type Names = Vec<(String, bool)>;
 
@@ -132,40 +197,12 @@ fn list(folder: &Path) -> Names {
 }
 
 impl Planner {
-    fn new(files: Vec<PathBuf>, folders: Vec<PathBuf>, offset: Offset) -> Planner {
-        let count = files.len();
-        let mut kinds = Kinds::default();
-        for path in &files {
-            match classify_library_file(path) {
-                Some(LibraryItemKind::Audio(_)) => kinds.songs = true,
-                Some(_) => kinds.pictures = true,
-                None => {}
-            }
-        }
-        let has_folders = !folders.is_empty();
-        let paths: Vec<PathBuf> = files.into_iter().chain(folders).collect();
-        let text = |part: Option<&std::ffi::OsStr>| {
-            part.unwrap_or_default().to_string_lossy().into_owned()
-        };
-        let file = |(n, path): (usize, &PathBuf)| {
-            let folder = path.parent().unwrap_or(Path::new(""));
-            let mut has = HashMap::new();
-            has.insert("folder", composed(&text(folder.file_name())));
-            has.insert("ending", composed(&text(path.extension())));
-            has.retain(|_, v| !v.is_empty());
-            File {
-                folder: folder.to_string_lossy().into_owned(),
-                name: composed(&text(path.file_name())),
-                has,
-                is_folder: n >= count,
-                unread: None,
-            }
-        };
-        let files: Vec<File> = paths.iter().enumerate().map(file).collect();
-        let names = files.iter().map(|f| f.name.clone()).collect();
+    fn new(known: Known, offset: Offset) -> Planner {
+        let plan = known.plan();
         let mut planner = Planner {
-            along: vec![Vec::new(); paths.len()],
-            paths,
+            along: vec![Vec::new(); known.paths.len()],
+            paths: known.paths,
+            files: known.files,
             there: Taken::default(),
             listed: HashMap::new(),
             offset,
@@ -173,13 +210,7 @@ impl Planner {
             reading: None,
             way: Way::Pattern(String::new()),
             duplicates: Duplicates::default(),
-            plan: Plan {
-                names: Arc::new(names),
-                kinds,
-                folders: has_folders,
-                ..Plan::default()
-            },
-            files,
+            plan,
         };
         planner.look_around();
         planner.compute(0);
@@ -339,6 +370,8 @@ impl Planner {
             Err(trouble) => self.plan.trouble = Some(trouble),
             Ok(rows) => {
                 self.plan.trouble = None;
+                let marked = (0..rows.len()).filter(|&n| rows[n].mark.is_some());
+                self.plan.marked = Arc::new(marked.collect());
                 self.plan.counts = Counts::of(
                     &rows,
                     |n| rows[n].changes(&self.files[n]),

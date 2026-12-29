@@ -3,13 +3,14 @@
 //! revert. But at the same time, we don't want to keep track of a bunch of metadata that could be privacy compromising." So it has names and nothing
 //! else, it's deleted as soon as the last file is done, and nobody else can read it.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use blaze_pattern::Step;
+use blaze_pattern::{composed, Step};
 
-use crate::rename_batch::{blocks, moves, new_tag, unit_of, Move, Unit};
+use crate::rename_batch::{aside, blocks, moves, new_tag, unit_of, Move, Unit};
 
 const BEGINS: &str = "Blaze is renaming";
 const VERSION: u32 = 1;
@@ -30,26 +31,45 @@ struct Head {
     /// Which file each of them is, for each unit's files.
     which: Vec<Vec<Option<Which>>>,
     made: Vec<PathBuf>,
+    /// It takes a renaming back, so the old names are the ones it goes to.
+    #[serde(default)]
+    back: bool,
 }
 
 /// What a file keeps when it gets another name. Two that have changed places can only be told apart by this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct Which {
+pub(crate) struct Which {
     /// The disk's own number for it.
     number: u64,
     len: u64,
-    nanos: u64,
+    /// When it was changed, in seconds since 1970 and the rest in nanoseconds. Photos of older things have times before that.
+    secs: i64,
+    nanos: u32,
 }
 
 impl Which {
-    fn of(path: &Path) -> Option<Which> {
+    pub(crate) fn of(path: &Path) -> Option<Which> {
         let about = std::fs::symlink_metadata(path).ok()?;
-        let since = about.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+        let (secs, nanos) = match about.modified().ok()?.duration_since(std::time::UNIX_EPOCH) {
+            Ok(after) => (after.as_secs() as i64, after.subsec_nanos()),
+            Err(e) => (
+                -(e.duration().as_secs() as i64) - 1,
+                e.duration().subsec_nanos(),
+            ),
+        };
         Some(Which {
             number: number(path, &about)?,
             len: if about.is_dir() { 0 } else { about.len() },
-            nanos: since.ok()?.as_nanos() as u64,
+            secs,
+            nanos,
         })
+    }
+}
+
+impl Which {
+    /// Without its time, which some shares tell differently a moment later.
+    pub(crate) fn is(&self, other: &Which) -> bool {
+        (self.number, self.len) == (other.number, other.len)
     }
 }
 
@@ -82,7 +102,8 @@ fn number(path: &Path, _: &std::fs::Metadata) -> Option<u64> {
 
 impl List {
     /// Write it down before the first file is touched. `Err`: then nothing is renamed either.
-    pub fn begin(folder: &Path, units: &[Unit]) -> io::Result<List> {
+    /// `undoes`: it takes a renaming back, which had made these folders.
+    pub fn begin(folder: &Path, units: &[Unit], undoes: Option<&[PathBuf]>) -> io::Result<List> {
         std::fs::create_dir_all(folder)?;
         let tag = new_tag();
         let head = Head {
@@ -94,7 +115,8 @@ impl List {
                 .iter()
                 .map(|u| u.files.iter().map(|m| Which::of(&m.from)).collect())
                 .collect(),
-            made: new_folders(units),
+            made: undoes.map_or_else(|| new_folders(units), <[PathBuf]>::to_vec),
+            back: undoes.is_some(),
         };
         let mut text = serde_json::to_vec(&head)?;
         text.push(b'\n');
@@ -114,7 +136,8 @@ impl List {
                 file: Some(file),
             };
             let written = list.file.as_mut().map(|file| {
-                let _ = file.try_lock(); // some network folders have no locks
+                // Another Blaze that looks for lists may have it for a moment. Some network folders have no locks.
+                let _ = file.lock();
                 file.write_all(&text)?;
                 file.sync_all()
             });
@@ -129,16 +152,22 @@ impl List {
 
     /// This block is done. When Blaze ends the disk still gets it, and when the power goes, [`Left::read`] looks for itself.
     pub(crate) fn done(&mut self, block: usize) {
-        self.note('+', block);
+        self.note(&format!("+{block}\n"));
     }
 
     pub(crate) fn skipped(&mut self, block: usize) {
-        self.note('-', block);
+        self.note(&format!("-{block}\n"));
     }
 
-    fn note(&mut self, sign: char, block: usize) {
+    /// So many renames of this block are done. Fewer than before: it's being put back, because the next one couldn't be done.
+    pub(crate) fn within(&mut self, block: usize, renames: usize) {
+        self.note(&format!(">{block}.{renames}\n"));
+    }
+
+    /// All of a line at once, so that none ends in the middle.
+    fn note(&mut self, line: &str) {
         if let Some(file) = &mut self.file {
-            let _ = writeln!(file, "{sign}{block}");
+            let _ = file.write_all(line.as_bytes());
         }
     }
 
@@ -151,7 +180,7 @@ impl List {
 
 /// Folders that aren't there yet, the outer ones first.
 fn new_folders(units: &[Unit]) -> Vec<PathBuf> {
-    let mut known = std::collections::HashSet::new();
+    let mut known = HashSet::new();
     let mut new = Vec::new();
     for to in units
         .iter()
@@ -183,7 +212,8 @@ pub struct Left {
 }
 
 impl Left {
-    /// The ones in this folder whose Blaze isn't there any more. On a worker: it asks the disks that the files are on.
+    /// The ones in this folder whose Blaze isn't there any more, the newest first: after a second crash it's about the names that the older one
+    /// left. On a worker: it asks the disks that the files are on.
     pub fn find(folder: &Path) -> Vec<Left> {
         let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
         let named = |path: &PathBuf| {
@@ -195,13 +225,17 @@ impl Left {
         };
         let mut paths: Vec<PathBuf> = entries.map(|e| e.path()).filter(named).collect();
         paths.sort();
+        paths.sort_by_key(|p| {
+            std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        });
         paths
             .iter()
             .filter_map(|p| Left::read(p).ok().flatten())
             .collect()
     }
 
-    /// `None`: somebody is still at work on it, or it never began. The latter is deleted.
+    /// `None`: somebody is still at work on it, or it never began. The latter is deleted, but not before it's a minute old: another Blaze may
+    /// be about to write it.
     fn read(path: &Path) -> io::Result<Option<Left>> {
         let mut file = OpenOptions::new().read(true).write(true).open(path)?;
         if matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
@@ -215,7 +249,8 @@ impl Left {
         let head = head.and_then(|l| serde_json::from_str::<Head>(l).ok());
         let Some(head) = head.filter(|h| h.what == BEGINS && h.version == VERSION) else {
             // The first file is touched only after all of the list is on the disk.
-            if !text.contains('\n') {
+            let age = file.metadata()?.modified()?.elapsed();
+            if !text.contains('\n') && age.is_ok_and(|a| a.as_secs() >= 60) {
                 drop(file);
                 std::fs::remove_file(path)?;
             }
@@ -223,50 +258,68 @@ impl Left {
         };
         let units = head.units;
         let blocks = blocks(&units);
-        // What happened to each block, as far as it was written down.
-        let mut known: Vec<Option<bool>> = vec![None; blocks.len()];
+        // How far it was, as far as that was written down: so many blocks, and so many renames of the next one.
+        let (mut at, mut skipped) = ((0, 0), HashSet::new());
         for line in lines.filter(|l| l.ends_with('\n')) {
             let (sign, n) = line.trim_end().split_at_checked(1).unwrap_or_default();
-            if let Some(block) = n.parse().ok().and_then(|n: usize| known.get_mut(n)) {
-                *block = Some(sign == "+");
+            let (block, renames) = n.split_once('.').unwrap_or((n, "0"));
+            let (Ok(block), Ok(renames)) = (block.parse::<usize>(), renames.parse::<usize>())
+            else {
+                continue;
+            };
+            if sign == "-" {
+                skipped.insert(block);
+            }
+            at = if sign == ">" {
+                (block, renames)
+            } else {
+                (block + 1, 0)
+            };
+        }
+        // Every rename in its order, and whose it is.
+        let mut all: Vec<(usize, usize, Move)> = Vec::new();
+        let mut noted = 0;
+        for (b, block) in blocks
+            .iter()
+            .enumerate()
+            .filter(|(b, _)| !skipped.contains(b))
+        {
+            let begins = all.len();
+            for step in block {
+                let one = moves(&units, step, &head.tag).into_iter().enumerate();
+                all.extend(one.map(|(i, m)| (unit_of(step), i, m)));
+            }
+            if b < at.0 {
+                noted = all.len();
+            } else if b == at.0 {
+                noted = begins + at.1.min(all.len() - begins);
             }
         }
-        // Where every file is now, by what was written down.
+        let (reached, sure) = how_far(&units, &all, noted);
         let mut now: Vec<Vec<PathBuf>> = units
             .iter()
             .map(|u| u.files.iter().map(|m| m.from.clone()).collect())
             .collect();
-        let is_there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
-        let mut goes_on = true;
-        for (block, known) in blocks.iter().zip(known) {
-            for step in block {
-                let (Step::Rename(n) | Step::Aside(n) | Step::Back(n)) = *step;
-                for (now, one) in now[n].iter_mut().zip(moves(&units, step, &head.tag)) {
-                    // The one it was at, or the last lines are lost. A new name was free until its turn came.
-                    goes_on = goes_on
-                        && (known.is_some()
-                            || is_there(&one.to) && !is_there_as(&one.from, &one.to));
-                    if known.unwrap_or(goes_on) {
-                        *now = one.to;
-                    }
-                }
-            }
+        for (n, i, one) in &all[..reached] {
+            now[*n][*i] = one.to.clone();
         }
-        // And by looking which file it is, which is certain. Not on every disk, though: some give a file another number with its new name.
-        for (n, block) in blocks.iter().flatten().map(|step| (unit_of(step), step)) {
-            for (i, one) in moves(&units, block, &head.tag).into_iter().enumerate() {
-                let which = head.which.get(n).and_then(|w| *w.get(i)?);
-                let places = [
-                    &units[n].files[i].from,
-                    &units[n].files[i].to,
-                    &one.from,
-                    &one.to,
-                ];
-                let found = places
-                    .into_iter()
-                    .find(|p| which.is_some() && Which::of(p) == which);
-                if let Some(at) = found {
-                    now[n][i] = at.clone();
+        let mut listed = Listed::default();
+        for (n, unit) in units.iter().enumerate() {
+            for (i, m) in unit.files.iter().enumerate() {
+                if id(&m.from) == id(&m.to) {
+                    // Only its letters' case changes, and the disk may take both for the same. Its folder knows how it's written.
+                    let written = [&m.to, &m.from].into_iter().find(|p| listed.has(p));
+                    now[n][i] = written.unwrap_or(&now[n][i]).clone();
+                } else if !sure {
+                    // The names leave it open, as after two files have changed places. So look which file it is.
+                    let which = head.which.get(n).and_then(|w| *w.get(i)?);
+                    let between = aside(&m.from, &head.tag, i);
+                    let found = [&m.from, &m.to, &between]
+                        .into_iter()
+                        .find(|p| which.is_some() && Which::of(p) == which);
+                    if let Some(at) = found {
+                        now[n][i] = at.clone();
+                    }
                 }
             }
         }
@@ -297,6 +350,11 @@ impl Left {
             renamed.extend(Some(there).filter(|u| !u.files.is_empty()));
             waiting.extend(Some(rest).filter(|u| !u.files.is_empty()));
         }
+        if head.back {
+            // Those that wait still have the names that the renaming gave them.
+            let turned = |units: Vec<Unit>| units.iter().map(Unit::back).collect();
+            (renamed, waiting) = (turned(waiting), turned(renamed));
+        }
         Ok(Some(Left {
             path: path.to_path_buf(),
             file,
@@ -306,6 +364,11 @@ impl Left {
         }))
     }
 
+    /// Some are done and some aren't. Otherwise nobody has to choose anything.
+    pub fn is_half_done(&self) -> bool {
+        !self.renamed.is_empty() && !self.waiting.is_empty()
+    }
+
     /// Somebody has chosen what to do about it.
     pub fn end(self) {
         drop(self.file);
@@ -313,7 +376,68 @@ impl Left {
     }
 }
 
-/// Both are there. For a name that only changed its letters' case that's always so, and then they're one file.
-fn is_there_as(from: &Path, to: &Path) -> bool {
-    std::fs::symlink_metadata(from).is_ok() && !crate::rename::respelled(from, to)
+/// What a disk may take for one and the same name.
+fn id(path: &Path) -> String {
+    composed(&path.to_string_lossy()).to_lowercase()
+}
+
+/// How many of these renames are done, by which names there are. `noted`: how many were written down, and the truth is close to that unless the
+/// power has gone. `true`: the names allow no other answer. They do when a circle is complete, as everybody has somebody's name then.
+fn how_far(units: &[Unit], all: &[(usize, usize, Move)], noted: usize) -> (usize, bool) {
+    // For every name, how many should have it, and whether it's there.
+    let mut names: HashMap<String, (i32, bool)> = HashMap::new();
+    let mut add = |path: &Path, holds: i32| {
+        let name = names.entry(id(path)).or_default();
+        name.0 += holds;
+        name.1 = name.1 || std::fs::symlink_metadata(path).is_ok();
+    };
+    for m in units.iter().flat_map(|u| &u.files) {
+        add(&m.from, 1);
+    }
+    for (_, _, m) in all {
+        add(&m.from, 0);
+        add(&m.to, 0);
+    }
+    let is_wrong = |name: &(i32, bool)| (name.0 > 0) != name.1;
+    let mut wrong = names.values().filter(|n| is_wrong(n)).count();
+    let (mut best, mut reached, mut others) = (wrong, 0, 0);
+    for (n, (_, _, m)) in all.iter().enumerate() {
+        for (path, holds) in [(&m.from, -1), (&m.to, 1)] {
+            if let Some(name) = names.get_mut(&id(path)) {
+                wrong -= usize::from(is_wrong(name));
+                name.0 += holds;
+                wrong += usize::from(is_wrong(name));
+            }
+        }
+        let n = n + 1;
+        if wrong == best {
+            others += 1;
+        }
+        if wrong < best {
+            (best, others) = (wrong, 0);
+            reached = n;
+        } else if wrong == best && n.abs_diff(noted) < reached.abs_diff(noted) {
+            reached = n;
+        }
+    }
+    (reached, best == 0 && others == 0)
+}
+
+/// What's in some folders, written as it is there.
+#[derive(Default)]
+struct Listed(HashMap<PathBuf, HashSet<String>>);
+
+impl Listed {
+    fn has(&mut self, path: &Path) -> bool {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return false;
+        };
+        let text = |name: &std::ffi::OsStr| composed(&name.to_string_lossy());
+        let read = |folder: &PathBuf| {
+            let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            entries.map(|e| text(&e.file_name())).collect()
+        };
+        let names = self.0.entry(folder.to_path_buf()).or_insert_with_key(read);
+        names.contains(&text(name))
+    }
 }

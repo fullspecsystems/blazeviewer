@@ -74,7 +74,7 @@ mod prefs;
 mod quick_sort;
 mod quit;
 mod rename;
-pub(crate) mod rename_many;
+pub mod rename_many;
 mod save_rotation;
 mod scad_watch;
 mod secret;
@@ -1164,6 +1164,9 @@ impl AppCore {
                 if let Some(view) = &mut self.library_view {
                     view.choosing = None;
                     view.naming = None;
+                }
+                if let Some(kind) = kind {
+                    self.rename_dismissed(kind);
                 }
                 if kind == Some(DialogKind::CopyPrompt) {
                     self.answer_copy_prompt(false, false); // the clipboard stays as it is

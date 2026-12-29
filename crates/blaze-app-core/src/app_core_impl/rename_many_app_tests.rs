@@ -309,7 +309,7 @@ fn an_interrupted_one_is_asked_about() {
             }],
             counts: 1,
         };
-        drop(List::begin(&lists, &[unit("a"), unit("b")]).unwrap());
+        drop(List::begin(&lists, &[unit("a"), unit("b")], None).unwrap());
         std::fs::rename(trip.0.join("a.jpg"), trip.0.join("ax.jpg")).unwrap();
         core.look_for_lists_in(lists.clone());
         let mut asked = 0;
@@ -323,7 +323,7 @@ fn an_interrupted_one_is_asked_about() {
         assert_eq!(trip.now(), now, "{choice:?}");
         assert_eq!(std::fs::read_dir(&lists).unwrap().count(), 0, "{choice:?}");
         // Nobody has a new name in this one, so nobody is asked.
-        drop(List::begin(&lists, &[unit("b")]).unwrap());
+        drop(List::begin(&lists, &[unit("b")], None).unwrap());
         core.look_for_lists_in(lists.clone());
         until(&mut core, "a look", |c| !c.rename_many.busy());
         assert!(
@@ -332,6 +332,73 @@ fn an_interrupted_one_is_asked_about() {
                 .all(|e| !matches!(e, contract::CoreEffect::ShowRenameInterrupted { .. }))
                 || choice == AfterCrash::Finish
         );
+        let _ = std::fs::remove_dir_all(&lists);
+    }
+}
+
+/// Blaze stops in the middle, and again while it finishes that. The newer list comes first, and what it leaves for the older one is looked at
+/// again, so nobody is asked about files that aren't there any more.
+#[test]
+fn two_interrupted_ones_are_asked_about_one_after_the_other() {
+    use crate::rename_batch::Move;
+    use crate::rename_list::List;
+    for (choice, now, questions) in [
+        (AfterCrash::PutBack, ["a.jpg", "b.jpg", "c.jpg", "d.jpg"], 2),
+        (
+            AfterCrash::Finish,
+            ["ax.jpg", "bx.jpg", "cx.jpg", "dx.jpg"],
+            1,
+        ),
+        (
+            AfterCrash::Leave,
+            ["ax.jpg", "bx.jpg", "cx.jpg", "d.jpg"],
+            2,
+        ),
+    ] {
+        let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+        let name = format!("blaze-two-lists-{}-{choice:?}", std::process::id());
+        let lists = std::env::temp_dir().join(name);
+        let unit = |n: &str| Unit {
+            leaves: n.into(),
+            takes: format!("{n}x"),
+            files: vec![Move {
+                from: trip.0.join(format!("{n}.jpg")),
+                to: trip.0.join(format!("{n}x.jpg")),
+            }],
+            counts: 1,
+        };
+        let done = |n: &str| {
+            let to = trip.0.join(format!("{n}x.jpg"));
+            std::fs::rename(trip.0.join(format!("{n}.jpg")), to).unwrap();
+        };
+        drop(List::begin(&lists, &["a", "b", "c", "d"].map(unit), None).unwrap());
+        done("a");
+        done("b");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        drop(List::begin(&lists, &["c", "d"].map(unit), None).unwrap());
+        done("c");
+        core.look_for_lists_in(lists.clone());
+        let mut asked = 0;
+        for _ in 0..3 {
+            until(&mut core, "a look", |c| {
+                !c.rename_many.busy() && c.rename_many.older.is_none()
+                    || c.rename_many.left.is_some()
+            });
+            if core.rename_many.left.is_none() {
+                break;
+            }
+            asked += 1;
+            core.rename_after_crash(choice);
+            finish(&mut core);
+            core.poll_renaming();
+        }
+        assert_eq!(asked, questions, "{choice:?}");
+        let there = trip
+            .now()
+            .into_iter()
+            .map(|n| n.split('=').next().unwrap().to_string());
+        assert_eq!(there.collect::<Vec<_>>(), now, "{choice:?}");
+        assert_eq!(std::fs::read_dir(&lists).unwrap().count(), 0, "{choice:?}");
         let _ = std::fs::remove_dir_all(&lists);
     }
 }

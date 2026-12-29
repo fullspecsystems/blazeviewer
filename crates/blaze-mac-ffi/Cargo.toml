@@ -36,6 +36,8 @@ pretend-library = []
 
 [dependencies]
 blaze-app-core = { workspace = true }
+# Patterns for file names, for the editor in the renaming dialog (task #369).
+blaze-pattern = { path = "../blaze-pattern" }
 # The Quick Look extension's C ABI (src/preview.rs, task #172) calls blaze-decode's preview module.
 blaze-decode = { workspace = true }
 # The concrete wgpu presenter (the CAMetalLayer surface constructor) + the launch-input

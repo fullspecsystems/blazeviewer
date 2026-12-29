@@ -22,9 +22,14 @@ pub struct RenameMany {
     seen: u64,
     work: Option<Work>,
     /// What an earlier Blaze didn't come to the end of.
-    left: Vec<Left>,
+    left: Option<Left>,
+    /// There are older ones. They're looked at again after this one, which may be about the same files.
+    older: Option<PathBuf>,
+    lists: PathBuf,
     looking: Option<Receiver<Vec<Left>>>,
     looked: bool,
+    /// Somebody is to be asked about `left` as soon as no other dialog is up.
+    to_ask: bool,
 }
 
 struct Work {
@@ -44,6 +49,41 @@ enum Why {
         /// It has failed once already.
         again: bool,
     },
+}
+
+/// What the dialog shows around its list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenameView {
+    /// Grows with every change.
+    pub version: u64,
+    pub title: String,
+    pub place: String,
+    pub rows: usize,
+    pub marked: usize,
+    /// The box that hides the others.
+    pub only_marked: String,
+    /// What's wrong with what was typed.
+    pub trouble: String,
+    /// What will happen, or that files are still being read.
+    pub status: String,
+    pub button: String,
+    pub can_go: bool,
+}
+
+/// One row of it. A name with an added number is in three parts, so that the number can stand out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenameRow {
+    pub old: String,
+    pub folders: Vec<String>,
+    pub head: String,
+    pub number: String,
+    pub tail: String,
+    /// One word, and the sentence for the tooltip and whoever can't see it.
+    pub word: String,
+    pub sentence: String,
+    /// It keeps its name because of that.
+    pub stays: bool,
+    pub changes: bool,
 }
 
 /// What somebody chooses after a renaming that was interrupted.
@@ -86,6 +126,9 @@ impl AppCore {
             Ok(desk) => {
                 self.rename_many.desk = Some(desk);
                 self.rename_many.seen = 0;
+                self.dialog_open = true;
+                let kind = contract::DialogKind::RenameMany;
+                self.effects.push(contract::CoreEffect::ShowDialog(kind));
             }
             Err(e) => self.show_toast(&format!("Renaming can't begin: {e}")),
         }
@@ -122,8 +165,86 @@ impl AppCore {
         })
     }
 
+    pub fn rename_view(&self) -> Option<RenameView> {
+        let (version, plan) = self.rename_plan()?;
+        let can_go = self.rename_can_go();
+        let goes = if can_go { plan.counts.renamed } else { 0 };
+        Some(RenameView {
+            version,
+            title: words::rename(plan.names.len(), plan.folders),
+            place: plan.place.clone(),
+            rows: plan.rows.len(),
+            marked: plan.marked.len(),
+            only_marked: words::only_marked(plan.marked.len()),
+            status: match plan.reading {
+                0 => plan.counts.summary(),
+                n => words::reading(n),
+            },
+            button: words::rename(goes, plan.folders),
+            trouble: plan.trouble.unwrap_or_default(),
+            can_go,
+        })
+    }
+
+    /// The `n`th row, or the `n`th of those with a mark.
+    pub fn rename_row(&self, n: usize, marked: bool) -> Option<RenameRow> {
+        let (_, plan) = self.rename_plan()?;
+        let n = if marked { *plan.marked.get(n)? } else { n };
+        let (old, row) = (plan.names.get(n)?, plan.rows.get(n)?);
+        let end = row.name.len();
+        let at = row.number.clone().unwrap_or(end..end);
+        let mark = row.mark.as_ref();
+        Some(RenameRow {
+            changes: !row.folders.is_empty() || row.name != *old,
+            old: old.clone(),
+            folders: row.folders.clone(),
+            head: row.name[..at.start].into(),
+            number: row.name[at.clone()].into(),
+            tail: row.name[at.end..].into(),
+            word: mark.map(|m| m.word()).unwrap_or_default(),
+            sentence: mark.map(|m| m.sentence()).unwrap_or_default(),
+            stays: mark.is_some_and(|m| m.stays()),
+        })
+    }
+
+    /// The fields that somebody may mean, each with what the first file has for it.
+    pub fn rename_fields(&self, text: &str) -> Vec<(&'static words::Field, String)> {
+        let Some((_, plan)) = self.rename_plan() else {
+            return Vec::new();
+        };
+        let example = |id: &str| plan.example.get(id).cloned().unwrap_or_default();
+        let found = words::find(text, plan.kinds).into_iter();
+        found.map(|f| (f, example(f.id))).collect()
+    }
+
+    pub fn rename_presets(&self) -> Vec<(&'static str, &'static str)> {
+        let plan = self.rename_plan();
+        plan.map_or(Vec::new(), |(_, plan)| words::presets(plan.kinds))
+    }
+
+    fn close_rename_dialog(&mut self) {
+        self.dialog_open = false;
+        self.effects.push(contract::CoreEffect::CloseDialog);
+    }
+
+    /// Esc, or the window's own way to close one of these dialogs.
+    pub(super) fn rename_dismissed(&mut self, kind: contract::DialogKind) {
+        match kind {
+            contract::DialogKind::RenameMany => self.rename_cancel(),
+            contract::DialogKind::RenameQuestion => self.rename_answer(Answer::Stop),
+            // Nobody has decided anything, so the list stays, and the next start asks again.
+            contract::DialogKind::RenameInterrupted => {
+                // The lists stay, so the next start asks again.
+                self.rename_many.left = None;
+                self.rename_many.older = None;
+            }
+            _ => {}
+        }
+    }
+
     pub fn rename_cancel(&mut self) {
         if self.rename_many.desk.take().is_some() {
+            self.close_rename_dialog();
             self.emit_panels_changed();
         }
     }
@@ -139,6 +260,7 @@ impl AppCore {
         let Some((_, plan)) = self.rename_many.desk.take().map(|d| d.plan()) else {
             return;
         };
+        self.close_rename_dialog();
         let units = plan.units.to_vec();
         self.start_renaming(units, Vec::new(), None, Why::Rename);
         self.emit_panels_changed();
@@ -172,7 +294,7 @@ impl AppCore {
         }
         let job = Job {
             units: units.clone(),
-            then_remove: if undoes { made.clone() } else { Vec::new() },
+            undoes: undoes.then(|| made.clone()),
             // Tests keep their settings to themselves, and this as well.
             lists: self.persist_prefs.then(crate::config::config_dir).flatten(),
             left,
@@ -220,12 +342,22 @@ impl AppCore {
     pub fn rename_answer(&mut self, answer: Answer) {
         if let Some(work) = &self.rename_many.work {
             work.renaming.answer(answer);
+            self.close_rename_dialog();
         }
     }
 
     /// With every tick.
     pub(super) fn poll_renaming(&mut self) {
         self.look_for_an_interrupted_one();
+        let many = &mut self.rename_many;
+        if many.work.is_none() && many.left.is_none() {
+            if let Some(folder) = many.older.take() {
+                self.look_for_lists_in(folder);
+            }
+        }
+        if self.rename_many.to_ask && !self.dialog_open {
+            self.ask_about_an_interrupted_one();
+        }
         if let Some(desk) = &self.rename_many.desk {
             let (version, _) = desk.plan();
             if std::mem::replace(&mut self.rename_many.seen, version) != version {
@@ -259,6 +391,7 @@ impl AppCore {
             return self.rename_answer(Answer::Stop);
         }
         let (title, text) = words::question(&q.name, &q.why, q.done, work.all);
+        self.dialog_open = true;
         self.effects
             .push(contract::CoreEffect::ShowRenameQuestion { title, text });
     }
@@ -365,11 +498,17 @@ impl AppCore {
         match found {
             Some(Ok(left)) => {
                 self.rename_many.looking = None;
-                // If nobody has a new name, there's nothing to put right.
-                let (some, none): (Vec<_>, Vec<_>) =
-                    left.into_iter().partition(|l| !l.renamed.is_empty());
-                none.into_iter().for_each(Left::end);
-                self.rename_many.left = some;
+                let mut left = left.into_iter();
+                let first = left.by_ref().find_map(|l| match l.is_half_done() {
+                    true => Some(l),
+                    false => {
+                        l.end();
+                        None
+                    }
+                });
+                let older = left.next().map(|_| self.rename_many.lists.clone());
+                self.rename_many.older = older;
+                self.rename_many.left = first;
                 self.ask_about_an_interrupted_one();
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
@@ -380,6 +519,7 @@ impl AppCore {
     }
 
     pub(super) fn look_for_lists_in(&mut self, folder: PathBuf) {
+        self.rename_many.lists = folder.clone();
         let (tell, hear) = std::sync::mpsc::channel();
         let work = move || _ = tell.send(Left::find(&folder));
         if std::thread::Builder::new()
@@ -392,10 +532,16 @@ impl AppCore {
     }
 
     fn ask_about_an_interrupted_one(&mut self) {
-        if let Some(left) = self.rename_many.left.first() {
+        // Not on top of another question. It's asked as soon as that is gone.
+        self.rename_many.to_ask = self.dialog_open && self.rename_many.left.is_some();
+        if self.dialog_open {
+            return;
+        }
+        if let Some(left) = &self.rename_many.left {
             let count = |units: &[Unit]| units.iter().map(|u| u.counts).sum::<usize>();
             let done = count(&left.renamed);
             let (title, text) = words::interrupted(done, done + count(&left.waiting));
+            self.dialog_open = true;
             self.effects
                 .push(contract::CoreEffect::ShowRenameInterrupted { title, text });
         }
@@ -403,14 +549,17 @@ impl AppCore {
 
     /// The answer to [`ShowRenameInterrupted`](contract::CoreEffect::ShowRenameInterrupted).
     pub fn rename_after_crash(&mut self, choice: AfterCrash) {
-        if self.rename_many.left.is_empty() {
+        if self.rename_many.left.is_none() {
             return;
         }
+        self.close_rename_dialog();
         if self.batch_running() && choice != AfterCrash::Leave {
             self.show_toast("Still working on the last command");
             return self.ask_about_an_interrupted_one();
         }
-        let left = self.rename_many.left.remove(0);
+        let Some(left) = self.rename_many.left.take() else {
+            return;
+        };
         match choice {
             AfterCrash::Leave => left.end(),
             AfterCrash::PutBack => {

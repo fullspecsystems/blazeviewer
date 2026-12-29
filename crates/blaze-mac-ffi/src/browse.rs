@@ -474,6 +474,10 @@ impl AppCoreHandle {
         self.core.browse_trash_picked();
     }
 
+    pub(crate) fn browse_picks_folders(&self) -> bool {
+        self.core.browse_picks_folders()
+    }
+
     pub(crate) fn browse_trash_count(&self) -> usize {
         self.core.browse_trash_count()
     }
