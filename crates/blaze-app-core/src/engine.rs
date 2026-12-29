@@ -1816,18 +1816,17 @@ pub fn picker_start_dir(
 /// Used so the dialog always opens somewhere real instead of letting Windows fall back to
 /// its remembered last folder. `is_there` looks whether a folder is.
 pub fn default_picker_dir(is_there: impl Fn(&Path) -> bool) -> PathBuf {
-    let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    if let Some(home) = std::env::var_os(home_var) {
-        let home = PathBuf::from(home);
-        let pics = home.join("Pictures");
-        if is_there(&pics) {
-            return pics;
-        }
-        if is_there(&home) {
-            return home;
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    let folder = usual_folders().into_iter().find(|p| is_there(p));
+    folder.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// Pictures, and the home folder. They may not be there.
+pub(crate) fn usual_folders() -> Vec<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let home = home.map(PathBuf::from);
+    home.into_iter()
+        .flat_map(|h| [h.join("Pictures"), h])
+        .collect()
 }
 
 /// sRGB OETF (scene-linear → sRGB-encoded), matching the present shader's

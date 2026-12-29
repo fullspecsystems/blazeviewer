@@ -37,6 +37,8 @@ pub struct Opening {
     pub(crate) name: String,
     pub(crate) asked: Instant,
     pub(crate) answer: Receiver<Found>,
+    /// Whether the Open dialog may begin in this folder the next time (ADR-022).
+    pub(crate) remember: bool,
 }
 
 /// Absolute, since a bare `a.jpg` from a terminal has no folder to browse (task #238). Asks nobody.

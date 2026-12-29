@@ -98,6 +98,23 @@ impl Listing {
         }
     }
 
+    /// The same for its small picture, which is kept from one listing to the next. What's in an archive is only called by
+    /// its name there, and every scanned comic has a `001.jpg`.
+    pub fn tile_id(&self, entry: usize) -> String {
+        let id = self.id(entry);
+        let on_disk = self
+            .item(entry)
+            .is_none_or(|i| self.files.path(i).is_some());
+        match self
+            .files
+            .container()
+            .filter(|_| !on_disk && !id.is_empty())
+        {
+            Some(archive) => format!("{}\0{id}", archive.display()),
+            None => id,
+        }
+    }
+
     pub fn has_id(&self, entry: usize, id: &str) -> bool {
         match self.item(entry) {
             Some(item) => has_id(self.files.as_ref(), item, id),

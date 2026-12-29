@@ -24,6 +24,16 @@ impl AppCore {
         source: blaze_core::open::Source,
         cursor: blaze_core::open::Cursor,
     ) {
+        self.open_and(source, cursor, true);
+    }
+
+    /// `remember`: whether the Open dialog may begin in this folder the next time.
+    pub(super) fn open_and(
+        &mut self,
+        source: blaze_core::open::Source,
+        cursor: blaze_core::open::Cursor,
+        remember: bool,
+    ) {
         use blaze_core::open::Source;
         // Someone who opens something isn't leaving after all.
         self.stay_open();
@@ -47,7 +57,7 @@ impl AppCore {
                 self.effects.push(contract::CoreEffect::BeginDirScan {
                     source: src,
                     cursor,
-                    remember_folder: self.settings.picker_dir.is_none(),
+                    remember_folder: remember && self.settings.picker_dir.is_none(),
                 });
             }
             src @ Source::Explicit(_) => {
@@ -386,16 +396,32 @@ impl AppCore {
         });
     }
 
-    /// The folder to look for something to open in. Browse starts there as well when nothing is open.
-    pub(super) fn where_opening_starts(&self) -> PathBuf {
-        let start_dir = picker_start_dir(
+    /// Where somebody looks for something to open, if it's there.
+    fn wanted_start(&self) -> PathBuf {
+        picker_start_dir(
             self.settings.picker_dir.as_deref(),
             self.disk_container(),
             self.scan_root.as_deref(),
             &self.root,
             self.settings.last_folder.as_deref(),
             Path::new(""),
-        );
+        )
+    }
+
+    /// The same folder for Browse, and those to begin in when it isn't there. Nobody is asked whether they are.
+    pub(super) fn where_browse_begins(&self) -> Vec<PathBuf> {
+        let start = Some(self.wanted_start()).filter(|p| !p.as_os_str().is_empty());
+        let mut folders: Vec<PathBuf> = start
+            .into_iter()
+            .chain(crate::engine::usual_folders())
+            .collect();
+        folders.dedup();
+        folders
+    }
+
+    /// The folder to look for something to open in.
+    pub(super) fn where_opening_starts(&self) -> PathBuf {
+        let start_dir = self.wanted_start();
         // If the chosen folder no longer exists (e.g. a pinned folder was deleted or
         // unmounted), use the safe default rather than letting the OS dialog surface its
         // own remembered last folder.

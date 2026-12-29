@@ -13,7 +13,7 @@ type Made = Arc<Mutex<Vec<String>>>;
 
 /// The viewer has `trip` open, Browse shows it, and every file is a picture as large as it's asked for. One that's called
 /// "broken" isn't.
-fn browsing(root: &Path) -> (AppCore, Made) {
+pub(in crate::app_core_impl) fn browsing(root: &Path) -> (AppCore, Made) {
     browsing_where(root, true)
 }
 
@@ -64,7 +64,7 @@ fn shade(name: &str) -> u8 {
     name.as_bytes()[0]
 }
 
-fn picture(width: u32, height: u32) -> blaze_decode::DecodedImage {
+pub(in crate::app_core_impl) fn picture(width: u32, height: u32) -> blaze_decode::DecodedImage {
     blaze_decode::DecodedImage {
         width,
         height,
@@ -87,14 +87,18 @@ fn picture(width: u32, height: u32) -> blaze_decode::DecodedImage {
 }
 
 /// These rows are in view, and all that can be made for them has been.
-fn look(core: &mut AppCore, rows: std::ops::RangeInclusive<usize>, pixels: u32) {
+pub(in crate::app_core_impl) fn look(
+    core: &mut AppCore,
+    rows: std::ops::RangeInclusive<usize>,
+    pixels: u32,
+) {
     let version = core.browse_view().version;
     let at = |row| At { version, row };
     core.browse_in_view(at(*rows.start()), at(*rows.end()), pixels);
     finish(core);
 }
 
-fn finish(core: &mut AppCore) {
+pub(in crate::app_core_impl) fn finish(core: &mut AppCore) {
     let end = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         settle(core);

@@ -195,6 +195,16 @@ impl Tiles {
         }
     }
 
+    /// What the threads have finished since the last time.
+    pub fn landed(&mut self) -> Vec<Outcome> {
+        let Some((pool, done)) = &self.pool else {
+            return Vec::new();
+        };
+        let done: Vec<_> = done.try_iter().collect();
+        done.iter().for_each(|o| pool.received(o));
+        done
+    }
+
     /// The cells around the view, and what's in them.
     pub fn demand(&mut self, rows: &Rows, view: InView) -> Option<ThumbDemand> {
         let listing = rows.listing()?.clone();
@@ -208,7 +218,7 @@ impl Tiles {
         let (from, to) = view.around(count);
         let tile = |&entry: &usize| {
             listing.item(entry)?; // a folder has none
-            Some(listing.id(entry)).filter(|id| !id.is_empty())
+            Some(listing.tile_id(entry)).filter(|id| !id.is_empty())
         };
         let ids: Vec<_> = rows.entries[from..=to].iter().map(tile).collect();
         let items = ids.into_iter().map(|id| Some(self.number(id?))).collect();

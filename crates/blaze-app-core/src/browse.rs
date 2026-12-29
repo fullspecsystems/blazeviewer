@@ -306,6 +306,11 @@ pub struct Browse {
     pub(crate) version: u64,
     /// The row the arrow keys are at. Kept while nothing matches, to come back to.
     pub(crate) focus: Option<Spot>,
+    /// An arrow was pressed while the rows were still those from before the last letter. The file it leads to is shown when
+    /// the new ones are there.
+    pub(crate) looks_soon: bool,
+    /// Where Browse begins with nothing open, when the folder before it isn't there. Nobody has chosen any of them.
+    pub(crate) else_begins: Vec<PathBuf>,
     /// A file that was opened and plays once it's on screen, and what was there before.
     pub(crate) plays: Option<(String, Option<usize>)>,
     /// What the photo is found by that was on screen when Browse last looked.
@@ -403,9 +408,17 @@ impl Browse {
         (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
         self.stale = matches!(self.place, Place::Folder(_));
         self.version += 1;
-        // Nobody wants the rows of the last place any more.
+        self.looks_soon = false;
+        self.else_begins.clear();
+        self.never_mind_the_rows();
+    }
+
+    /// Nobody wants the rows any more that were asked for: they're of the last place, or of a folder that's gone. The same
+    /// files are asked about again when they come back.
+    pub(crate) fn never_mind_the_rows(&mut self) {
         self.asked += 1;
         self.answered = self.asked;
+        self.asked_about = None;
     }
 
     /// Where somebody is now, for coming back.

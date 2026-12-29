@@ -35,12 +35,7 @@ impl AppCore {
             // With nothing open there'd be nothing to list, and that's when somebody wants to look around most.
             let empty = self.source.is_empty() && !self.scanning;
             if empty && self.browse.place == Place::Deck {
-                let place = Place::Folder(self.where_opening_starts());
-                self.go_in_browse(Stop {
-                    place,
-                    ..Default::default()
-                });
-                self.browse.strayed = false; // nobody has chosen it, so it goes along with what's opened next
+                self.begin_browse_in(self.where_browse_begins());
             }
             // Files may have come and gone meanwhile.
             self.browse.stale = true;
@@ -52,6 +47,21 @@ impl AppCore {
             self.browse.rest();
         }
         self.emit_panels_changed();
+    }
+
+    /// Whether the first of these folders is there turns out when it's read, and then it's the next one's turn. Asking first
+    /// would hold everything up when its drive doesn't answer.
+    fn begin_browse_in(&mut self, mut folders: Vec<PathBuf>) {
+        if folders.is_empty() {
+            return;
+        }
+        let place = Place::Folder(folders.remove(0));
+        self.go_in_browse(Stop {
+            place,
+            ..Default::default()
+        });
+        self.browse.strayed = false; // nobody has chosen it, so it goes along with what's opened next
+        self.browse.else_begins = folders;
     }
 
     pub fn browse_visible(&self) -> bool {
@@ -88,6 +98,7 @@ impl AppCore {
         self.follow_in_browse(); // so that it isn't cleared again a moment later
         if self.browse.filter != text {
             self.browse.filter = text.to_string();
+            self.browse.looks_soon = false;
             self.ask_browse();
         }
     }
@@ -96,6 +107,7 @@ impl AppCore {
     pub fn browse_set_types(&mut self, types: crate::media::Types) {
         if self.browse.types != types {
             self.browse.types = types;
+            self.browse.looks_soon = false;
             self.ask_browse();
         }
     }
@@ -530,9 +542,13 @@ impl AppCore {
         self.browse_tree_learns();
         if self.browse.listing.is_some() {
             self.ask_browse();
+        } else if !self.browse.else_begins.is_empty() {
+            let next = std::mem::take(&mut self.browse.else_begins);
+            self.begin_browse_in(next);
         } else {
             self.browse.rows = None;
             self.browse.version += 1;
+            self.browse.never_mind_the_rows();
         }
         true
     }
@@ -549,6 +565,9 @@ impl AppCore {
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
         new |= self.browse.poll();
+        if self.browse.looks_soon && self.browse.rows_match() {
+            self.browse_look();
+        }
         self.play_whats_opened();
         // The row on screen is marked. Somebody who holds a key passes by many of them, and hears of the last one.
         if self.held_nav().is_none() && self.browse.on_screen != self.displayed_item {
@@ -846,11 +865,15 @@ impl AppCore {
     /// selected**, paused or not, so nothing ends by accident. A folder is looked into on purpose, with Return or a
     /// double-click.
     pub(super) fn browse_look(&mut self) {
+        self.browse.looks_soon = false;
         let view = self.browse_view();
         let Some(row) = view.focus.filter(|_| !self.space_toggles_video()) else {
             return;
         };
-        let shows = (self.browse_row(row)).is_some_and(|row| !row.is_folder && !row.here);
+        // The one on screen has to be shown, too, when another one is on its way: the last click counts.
+        let left = self.target_item.is_some() && self.target_item != self.displayed_item;
+        let left = left || self.something_opens();
+        let shows = (self.browse_row(row)).is_some_and(|row| !row.is_folder && (!row.here || left));
         if shows {
             let version = view.version;
             self.show_row(At { version, row });
@@ -915,10 +938,30 @@ impl AppCore {
         }
         self.browse_focus(at);
         match (item, file) {
-            (Some(item), _) => self.thumb_jump(item),
-            (None, file) => self.open_paths(file.into_iter().collect(), None),
+            (Some(item), _) => {
+                self.stop_what_opens();
+                self.thumb_jump(item);
+            }
+            (None, file) => self.open_to_look(file.into_iter().collect()),
         }
         true
+    }
+
+    /// Whether another folder, file or archive is being opened that the viewer has nothing of yet. The folder on screen
+    /// being read again isn't one.
+    fn something_opens(&self) -> bool {
+        let scan = self.dir_scan.as_ref().filter(|_| !self.scan_bootstrapped);
+        let another = scan.is_some_and(|s| s.root.is_some() && s.root != self.scan_root);
+        self.opening.is_some() || another || self.bg.active_is_archive()
+    }
+
+    /// Somebody has clicked a file of the deck there is, so whatever was being opened mustn't take its place.
+    fn stop_what_opens(&mut self) {
+        self.stop_opening();
+        if self.something_opens() {
+            let slow = self.bg.cancel();
+            self.supersede(slow);
+        }
     }
 
     /// Open the row that the focus is at. `false` when there's none, and in the moment after a letter was typed, while
@@ -1090,3 +1133,7 @@ pub(super) mod tests;
 #[cfg(test)]
 #[path = "browse_folder_tests.rs"]
 pub(super) mod folder_tests;
+
+#[cfg(test)]
+#[path = "browse_review_tests.rs"]
+mod review_tests;

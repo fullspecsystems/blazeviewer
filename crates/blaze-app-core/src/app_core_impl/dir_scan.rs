@@ -56,6 +56,7 @@ impl AppCore {
             return None; // explicit lists and archives are routed elsewhere by `open_plan`
         };
         let name = crate::dir_scan::scan_display_name(&roots);
+        let begins_in = roots.first().cloned();
         let root = roots.first().cloned().unwrap_or_else(|| PathBuf::from("."));
         let scan_root = roots.first().cloned();
         // Whether archives and songs are shown, read at spawn time.
@@ -83,6 +84,7 @@ impl AppCore {
         let superseded = self.arm_dir_scan(wire_gen, rx, progress, name);
         if let Some(scan) = &mut self.dir_scan {
             scan.remember_folder = remember_folder && self.settings.picker_dir.is_none();
+            scan.root = begins_in;
         }
         superseded
     }

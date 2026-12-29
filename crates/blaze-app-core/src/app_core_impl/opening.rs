@@ -9,6 +9,16 @@ impl AppCore {
     /// Open paths from the launch, a drop, the Open dialog or another program. `typed` is a launch's `--recursive` or
     /// `--no-recursive`. Nothing happens for no path at all.
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, typed: Option<bool>) {
+        self.open_these(paths, typed, true);
+    }
+
+    /// The same for somebody who's only looking around in Browse. A click there isn't an explicit open, so its folder isn't
+    /// remembered (ADR-022).
+    pub(super) fn open_to_look(&mut self, paths: Vec<PathBuf>) {
+        self.open_these(paths, None, false);
+    }
+
+    fn open_these(&mut self, paths: Vec<PathBuf>, typed: Option<bool>, remember: bool) {
         let paths = crate::opening::absolute(paths);
         let (recursive, shown) = (self.settings.recursive, self.settings.shown());
         if paths.is_empty() {
@@ -17,10 +27,13 @@ impl AppCore {
         crate::readers::look_for_new_shares();
         if all_here(&paths) {
             let plan = crate::opening::plan(paths, recursive, typed);
-            return self.open_plan(plan.source, plan.cursor);
+            return self.open_and(plan.source, plan.cursor, remember);
         }
         let name = crate::dir_scan::scan_display_name(&paths);
         self.ask_what_is_there(name, move || find(paths, recursive, typed, shown));
+        if let Some(opening) = &mut self.opening {
+            opening.remember = remember;
+        }
     }
 
     /// Have a worker look, and go on in [`poll_opening`](Self::poll_opening). A thread of its own, like a scan's: what
@@ -43,6 +56,7 @@ impl AppCore {
             name,
             asked,
             answer,
+            remember: true,
         });
         self.emit_panels_changed(); // the Open buttons go
     }
@@ -56,14 +70,14 @@ impl AppCore {
         if matches!(answer, Err(TryRecvError::Empty)) {
             return;
         }
-        let name = opening.name.clone();
+        let (name, remember) = (opening.name.clone(), opening.remember);
         self.stop_opening();
         let Ok(found) = answer else {
             return;
         };
         match found.answer {
             Answer::Plan(plan) => {
-                self.open_plan(plan.source, plan.cursor);
+                self.open_and(plan.source, plan.cursor, remember);
                 self.perf.open_begin(asked); // whoever opened it has been waiting since then
             }
             Answer::List(list) => {

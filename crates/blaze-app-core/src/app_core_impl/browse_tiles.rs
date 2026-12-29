@@ -49,7 +49,7 @@ impl AppCore {
         let rows = self.browse_rows()?;
         let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
         listing.item(entry)?;
-        let number = self.browse.tiles.known(&listing.id(entry));
+        let number = self.browse.tiles.known(&listing.tile_id(entry));
         if let Some(own) = number.and_then(|n| self.browse.tiles.cache.get(n)) {
             return Some(Tile {
                 key: own.gen,
@@ -73,7 +73,7 @@ impl AppCore {
         let (listing, entry) = (rows.listing()?, *rows.entries.get(row)?);
         let asked = || {
             let tiles = &self.browse.tiles;
-            let (_, facts) = tiles.facts.get(&tiles.known(&listing.id(entry))?)?;
+            let (_, facts) = tiles.facts.get(&tiles.known(&listing.tile_id(entry))?)?;
             Some(*facts)
         };
         listing.facts_of(entry).or_else(asked)
@@ -130,25 +130,19 @@ impl AppCore {
             self.call_off_browse_tiles();
             return new;
         }
-        let Some(view) = self.browse.tiles.in_view else {
-            return new;
-        };
-        let Some(rows) = self.browse_rows().cloned() else {
-            return new;
-        };
-        let Some(listing) = rows.listing() else {
+        // What's finished is always taken in, also when nobody needs it any more. The threads count as busy until then.
+        let landed = self.browse.tiles.landed();
+        let rows = self.browse_rows().cloned();
+        let listing = rows.as_ref().and_then(|r| r.listing());
+        let (Some(view), Some(rows), Some(listing)) = (self.browse.tiles.in_view, &rows, listing)
+        else {
+            if !landed.is_empty() {
+                self.browse.tiles.planned = None; // some of it may be wanted again
+            }
             return new;
         };
         self.browse.tiles.work_on(&listing.files);
         let tiles = &mut self.browse.tiles;
-        let landed = match &tiles.pool {
-            Some((pool, done)) => {
-                let done: Vec<_> = done.try_iter().collect();
-                done.iter().for_each(|o| pool.received(o));
-                done
-            }
-            None => Vec::new(),
-        };
         let plan = |tiles: &crate::browse_tiles::Tiles, rows: u64| Plan {
             rows,
             in_view: view,
@@ -163,7 +157,7 @@ impl AppCore {
         if !tiles.planned.as_ref().is_some_and(seen) {
             tiles.no_room.clear();
         }
-        let Some(demand) = tiles.demand(&rows, view) else {
+        let Some(demand) = tiles.demand(rows, view) else {
             return new;
         };
         for o in landed {
@@ -197,8 +191,8 @@ impl AppCore {
             new = true;
         }
         // The facts first: a file that was changed gets another tile.
-        self.ask_browse_facts(&rows, &demand);
-        self.order_browse_tiles(&rows, view, &demand);
+        self.ask_browse_facts(rows, &demand);
+        self.order_browse_tiles(rows, view, &demand);
         let now = plan(&self.browse.tiles, self.browse.version);
         self.browse.tiles.planned = Some(now);
         new
@@ -293,7 +287,7 @@ impl AppCore {
             let Some(path) = listing.path(entry) else {
                 continue; // in an archive or a library
             };
-            let number = tiles.number(listing.id(entry));
+            let number = tiles.number(listing.tile_id(entry));
             let old = tiles.facts.get(&number);
             if old.is_some_and(|(when, _)| *when == tiles.listing) {
                 continue;
@@ -350,4 +344,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "browse_tiles_tests.rs"]
-mod tests;
+pub(super) mod tests;

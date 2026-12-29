@@ -108,7 +108,11 @@ impl AppCore {
             Meaning::Move(_) | Meaning::Line(_) | Meaning::Page(_) | Meaning::First | Meaning::Last
         );
         if steps && self.browse.focus != went {
-            self.browse_look();
+            // Right after a letter was typed, the next row may be one that nobody has asked for.
+            match self.browse.rows_match() {
+                true => self.browse_look(),
+                false => self.browse.looks_soon = true,
+            }
         }
         true
     }

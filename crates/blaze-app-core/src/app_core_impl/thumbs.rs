@@ -114,7 +114,9 @@ impl AppCore {
             return;
         };
         let plays_on = self.folder_plays();
-        let moves = self.displayed_item != Some(item);
+        // Also when it's on screen and another one was on its way.
+        let left = self.target_item.is_some_and(|t| t != item);
+        let moves = self.displayed_item != Some(item) || left;
         if moves {
             self.stop_playback();
             self.leave_the_end();
