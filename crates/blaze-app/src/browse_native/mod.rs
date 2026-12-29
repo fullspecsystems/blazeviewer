@@ -219,6 +219,25 @@ struct RowText {
     cell: Option<i32>,
     /// It's one of the selected rows, which a drag from it takes.
     selected: bool,
+    /// Its own name, without the folder beside it, for its field when it's renamed.
+    file_name: String,
+}
+
+/// What's being renamed, and the words to put in its field when it opens: what was there, or what was typed when the
+/// core refused it, with why.
+#[derive(Clone)]
+pub enum Renaming {
+    Row {
+        at: At,
+        text: String,
+        folder: bool,
+        why: Option<String>,
+    },
+    Tree {
+        path: PathBuf,
+        text: String,
+        why: Option<String>,
+    },
 }
 
 /// A box being drawn over the rows.
@@ -320,6 +339,8 @@ struct Shared {
     pressed: Option<At>,
     /// How many rows are selected: the photo on screen has no outline when its row is the only one.
     selected_count: usize,
+    /// A row or a folder of the tree being renamed: its field is open.
+    renaming: Option<Renaming>,
     /// A box being drawn from beside the rows: where it began, in the list's content (scrolled) pixels, the corner
     /// the pointer is at, in the list's client pixels, and whether it keeps what was selected.
     boxing: Option<Boxing>,
@@ -782,6 +803,7 @@ impl NativePane {
             let cue = wide("Filter by name");
             send(filter, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
             let tree_style = TVS_HASBUTTONS
+                | TVS_EDITLABELS
                 | TVS_LINESATROOT
                 | TVS_SHOWSELALWAYS
                 | TVS_FULLROWSELECT
@@ -790,7 +812,11 @@ impl NativePane {
             let tree = child(w!("SysTreeView32"), PCWSTR::null(), tree_style, ID_TREE);
             let ex = TVS_EX_DOUBLEBUFFER | TVS_EX_FADEINOUTEXPANDOS;
             send(tree, TVM_SETEXTENDEDSTYLE, ex, ex as isize);
-            let list_style = LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS;
+            let list_style = LVS_REPORT
+                | LVS_OWNERDATA
+                | LVS_SHOWSELALWAYS
+                | LVS_SHAREIMAGELISTS
+                | LVS_EDITLABELS;
             let list = child(w!("SysListView32"), PCWSTR::null(), list_style, ID_LIST);
             let ex = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
             send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, ex, ex as isize);
@@ -1511,6 +1537,75 @@ impl NativePane {
         }
     }
 
+    /// Open the field for the row that has the focus, to rename its file or folder (task #360). Nothing begins it yet:
+    /// the owner hasn't said how Rename should begin.
+    #[allow(dead_code)]
+    pub fn rename_focused(&mut self) {
+        let Some(row) = self.focus else {
+            return;
+        };
+        let (version, text, folder) = SHARED.with(|s| {
+            let s = s.borrow();
+            let r = s.rows.get(row);
+            (
+                s.version,
+                r.map(|r| r.file_name.clone()),
+                r.is_some_and(|r| r.folder),
+            )
+        });
+        let Some(text) = text else {
+            return;
+        };
+        self.open_field(Renaming::Row {
+            at: At { version, row },
+            text,
+            folder,
+            why: None,
+        });
+    }
+
+    /// The core couldn't give the name: the field opens again with what was typed, and why not beside it.
+    pub fn rename_refused(&mut self, what: Renaming) {
+        self.open_field(what);
+    }
+
+    fn open_field(&mut self, what: Renaming) {
+        SHARED.with(|s| s.borrow_mut().renaming = Some(what.clone()));
+        // SAFETY: the keyboard to our own control, which a field needs, and the field opened on it.
+        unsafe {
+            match &what {
+                Renaming::Row { at, .. } => {
+                    let _ = SetFocus(Some(self.list));
+                    send(self.list, LVM_ENSUREVISIBLE, at.row, 0);
+                    if send(self.list, LVM_EDITLABELW, at.row, 0) == 0 {
+                        SHARED.with(|s| s.borrow_mut().renaming = None);
+                        self.give_back_focus();
+                    }
+                }
+                Renaming::Tree { path, .. } => {
+                    let _ = SetFocus(Some(self.tree.hwnd));
+                    if !self.tree.edit(path) {
+                        SHARED.with(|s| s.borrow_mut().renaming = None);
+                        self.give_back_focus();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Open the field for a folder of the tree. Nothing begins it yet, as for the rows.
+    #[allow(dead_code)]
+    pub fn rename_tree_folder(&mut self, path: &Path) {
+        let text = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        self.open_field(Renaming::Tree {
+            path: path.to_path_buf(),
+            text,
+            why: None,
+        });
+    }
+
     /// How wide some words are in the pane's font, in pixels.
     fn text_width(&self, words: &str) -> i32 {
         let w: Vec<u16> = words.encode_utf16().collect();
@@ -1618,6 +1713,7 @@ impl NativePane {
             };
             arrows |= r.is_folder;
             rows.push(RowText {
+                file_name: r.name.clone(),
                 name,
                 icon,
                 kind_key: key,
@@ -2067,6 +2163,8 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 }
             } else if id == ID_TREE && code == NM_CUSTOMDRAW {
                 return LRESULT(tree::custom_draw(lp));
+            } else if id == ID_TREE && (code == TVN_BEGINLABELEDITW || code == TVN_ENDLABELEDITW) {
+                return LRESULT(tree::label_edit(code, lp));
             }
         }
         WM_COMMAND => {
@@ -2173,8 +2271,12 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             return LRESULT(0);
         }
         WM_APP_BOUNCE => {
-            let root = SHARED.with(|s| s.borrow().root);
-            let _ = SetFocus(Some(hwnd(root)));
+            // A field being typed in keeps the keyboard.
+            let (root, renaming) =
+                SHARED.with(|s| (s.borrow().root, s.borrow().renaming.is_some()));
+            if !renaming {
+                let _ = SetFocus(Some(hwnd(root)));
+            }
             return LRESULT(0);
         }
         _ => {}
@@ -2312,6 +2414,32 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
                 }
             });
             Some(0)
+        }
+        LVN_BEGINLABELEDITW => {
+            // Only a field the pane opened; the control never begins one by itself.
+            let Some(Renaming::Row {
+                text, folder, why, ..
+            }) = SHARED.with(|s| s.borrow().renaming.clone())
+            else {
+                return Some(1);
+            };
+            let list = hwnd(SHARED.with(|s| s.borrow().list));
+            let edit = HWND(send(list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
+            field_opened(edit, &text, folder, why.as_deref());
+            Some(0)
+        }
+        LVN_ENDLABELEDITW => {
+            let info = &*(lp.0 as *const NMLVDISPINFOW);
+            let typed = (!info.item.pszText.is_null())
+                .then(|| info.item.pszText.to_string().unwrap_or_default());
+            let renaming = SHARED.with(|s| s.borrow_mut().renaming.take());
+            if let (Some(name), Some(Renaming::Row { at, text, .. })) = (typed, renaming) {
+                if name != text {
+                    push(Event::Rename { at, name });
+                }
+            }
+            field_closed();
+            Some(0) // the control keeps nothing: the rows are the core's
         }
         LVN_COLUMNCLICK => {
             let nm = &*(lp.0 as *const NMLISTVIEW);
@@ -2494,6 +2622,78 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
 /// Whether a row is the only one selected, when the photo on screen needs no outline.
 fn all_selected(s: &Shared, row: usize) -> bool {
     s.selected_count == 1 && s.rows.get(row).is_some_and(|r| r.selected)
+}
+
+/// A field opened for a name: the words in it, the part before the ending selected as in Explorer (all of a folder's),
+/// and why the core refused it last time, if it did.
+pub(super) unsafe fn field_opened(edit: HWND, text: &str, folder: bool, why: Option<&str>) {
+    if edit.is_invalid() {
+        return;
+    }
+    // Dark in the dark, as the filter is: its colours come from the parent's WM_CTLCOLOREDIT.
+    if SHARED.with(|s| s.borrow().dark) {
+        crate::darkmode::allow_for_window(edit.0 as isize);
+        let _ = SetWindowTheme(edit, w!("DarkMode_CFD"), PCWSTR::null());
+    }
+    let _ = SetWindowTextW(edit, PCWSTR(wide(text).as_ptr()));
+    let end = match text.rfind('.') {
+        Some(dot) if !folder && dot > 0 => text[..dot].encode_utf16().count(),
+        _ => text.encode_utf16().count(),
+    };
+    send(edit, EM_SETSEL, 0, end as isize);
+    if let Some(why) = why {
+        balloon(edit, Some(why));
+    }
+}
+
+/// The colours of a field for a name, as the filter's: the field's own in the dark, the system's in the light.
+pub(super) unsafe fn field_colors(hdc: HDC) -> isize {
+    let (dark, brush) = SHARED.with(|s| (s.borrow().dark, s.borrow().field_brush));
+    let c = colors(dark);
+    SetTextColor(hdc, rgb(c.text));
+    windows::Win32::Graphics::Gdi::SetBkColor(hdc, rgb(c.field));
+    brush
+}
+
+/// The name in the field changed: what's wrong with it is said beside it, and goes when it's right again.
+pub(super) fn field_changed(edit: HWND) {
+    let text = text_of(edit);
+    balloon(edit, blaze_app_core::name_trouble(&text));
+}
+
+/// The field closed: the keys are the main window's again.
+pub(super) fn field_closed() {
+    let pane = SHARED.with(|s| s.borrow().pane);
+    // SAFETY: a message to our own window.
+    unsafe {
+        let _ = PostMessageW(Some(hwnd(pane)), WM_APP_BOUNCE, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// A balloon beside a field with why its name can't be, or none.
+pub(super) fn balloon(edit: HWND, why: Option<&str>) {
+    #[repr(C)]
+    struct EditBalloonTip {
+        size: u32,
+        title: PCWSTR,
+        text: PCWSTR,
+        icon: i32,
+    }
+    match why {
+        Some(why) => {
+            let (title, text) = (wide("Can't be named that"), wide(why));
+            let tip = EditBalloonTip {
+                size: std::mem::size_of::<EditBalloonTip>() as u32,
+                title: PCWSTR(title.as_ptr()),
+                text: PCWSTR(text.as_ptr()),
+                icon: 3, // TTI_ERROR
+            };
+            send(edit, EM_SHOWBALLOONTIP, 0, &tip as *const _ as isize);
+        }
+        None => {
+            send(edit, EM_HIDEBALLOONTIP, 0, 0);
+        }
+    }
 }
 
 /// A point of the list in its content's pixels: where it would be with nothing scrolled.
@@ -2885,7 +3085,12 @@ unsafe extern "system" fn list_proc(
             step_size(f32::from(hiword(wp.0) as u16 as i16) / 120.0);
             return LRESULT(0);
         }
-        WM_SETFOCUS if !SHARED.with(|s| s.borrow().pretending) => {
+        WM_COMMAND if hiword(wp.0) == EN_CHANGE => {
+            // The field being typed in: what's wrong with the name, as soon as it's typed.
+            field_changed(HWND(lp.0 as *mut core::ffi::c_void));
+        }
+        WM_CTLCOLOREDIT => return LRESULT(field_colors(HDC(wp.0 as *mut core::ffi::c_void))),
+        WM_SETFOCUS if !SHARED.with(|s| s.borrow().pretending || s.borrow().renaming.is_some()) => {
             // Whatever gave it the keyboard anyway, it goes back to the main window.
             let pane = SHARED.with(|s| s.borrow().pane);
             let _ = PostMessageW(Some(hwnd(pane)), WM_APP_BOUNCE, WPARAM(0), LPARAM(0));

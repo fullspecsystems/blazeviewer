@@ -210,6 +210,17 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29 · Ember · Rename on Windows: the field, without a trigger** (on ebf4d0f2). The list (`LVS_EDITLABELS`) and the tree
+  (`TVS_EDITLABELS`) open their own field, which the pane only ever opens itself (`NativePane::rename_focused`,
+  `rename_tree_folder`, both unused until the owner says how Rename begins). The part before the ending is selected, a folder's
+  whole name; `name_trouble` is shown in a balloon as it's typed; Enter sends `Event::Rename` / `RenameFolder`, and an `Err` from
+  the core opens the field again with what was typed and why not. Dark in the dark. The keyboard stays in the field while it's open.
+  - **Seen on Gremlin with made-up files** (a test-only F2, not committed): a file renamed and Undo giving its name back, the viewer
+    following it; `x:y` with its balloon; a taken name (the core says so in its own message: the field rightly stays closed);
+    `trip` to `Trip`; the folder the viewer has open, renamed in the tree, the viewer going on to the next photo in it; the folder of a
+    film that plays, renamed while it plays (Windows allows it; Blaze carries on).
+  - **Owed**: the egui pane's field; New Folder's trigger (the core's `browse_new_folder` is ready); the owner's word on how both begin.
+
 - **2026-12-29 · Rowan, Fabio, Ember · the file commands.** Delete is in all three panes, with a question for several files; seen in a window on the Mac and
   on Windows. Rename and New Folder are in the core (`rename.rs`, `folder_work.rs`) and in the Mac's bridge, without a field or a trigger. The rule for
   whoever adds the next command: it goes through `batch`, takes paths, and nothing else starts while a name is being changed (`renaming`). `Moved` is the

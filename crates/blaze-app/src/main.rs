@@ -1906,6 +1906,34 @@ impl App {
                     self.browse_width = points.max(browse_pane::LEAST);
                     self.refresh_chrome_inset();
                 }
+                // A name typed in a field (task #360): if the core can't give it, the field opens again with what was
+                // typed, and why not beside it.
+                #[cfg(windows)]
+                browse_pane::Event::Rename { at, name } => {
+                    if let Err(why) = self.core.browse_rename(at, &name) {
+                        let folder = self.core.browse_row(at.row).is_some_and(|r| r.is_folder);
+                        if let Some(pane) = self.browse_native.as_mut() {
+                            pane.rename_refused(browse_native::Renaming::Row {
+                                at,
+                                text: name,
+                                folder,
+                                why: Some(why),
+                            });
+                        }
+                    }
+                }
+                #[cfg(windows)]
+                browse_pane::Event::RenameFolder { path, name } => {
+                    if let Err(why) = self.core.rename_folder(&path, &name) {
+                        if let Some(pane) = self.browse_native.as_mut() {
+                            pane.rename_refused(browse_native::Renaming::Tree {
+                                path,
+                                text: name,
+                                why: Some(why),
+                            });
+                        }
+                    }
+                }
                 event => browse_pane::apply(&mut self.core, event),
             }
         }

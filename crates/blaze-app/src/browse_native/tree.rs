@@ -20,7 +20,9 @@ use windows::Win32::UI::Shell::DefSubclassProc;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::win::*;
-use super::{hwnd, push, send, shell_kind, wide, SHARED};
+use super::{
+    field_changed, field_closed, field_opened, hwnd, push, send, shell_kind, wide, Renaming, SHARED,
+};
 use crate::browse_pane::Event;
 
 /// What a row of the tree is.
@@ -60,6 +62,8 @@ impl Node {
 
 pub(super) struct Tree {
     pub hwnd: HWND,
+    /// Each node's item in the control, by the node's place in `Shared::tree_nodes`.
+    items: Vec<isize>,
     version: Option<u64>,
     pins: Vec<PathBuf>,
     folder: Option<PathBuf>,
@@ -69,6 +73,7 @@ impl Tree {
     pub fn new(hwnd: HWND) -> Self {
         Tree {
             hwnd,
+            items: Vec::new(),
             version: None,
             pins: Vec::new(),
             folder: None,
@@ -202,6 +207,7 @@ impl Tree {
             send(h, TVM_ENSUREVISIBLE, 0, item);
         }
         send(h, WM_SETREDRAW, 1, 0);
+        self.items = items;
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             s.tree_nodes = nodes;
@@ -211,6 +217,21 @@ impl Tree {
         unsafe {
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
         }
+    }
+
+    /// Open the field for a folder of the tree, if it's there. Whether it opened.
+    pub fn edit(&self, path: &Path) -> bool {
+        let at = SHARED.with(|s| {
+            let s = s.borrow();
+            s.tree_nodes.iter().position(|n| {
+                matches!(n, Node::Folder { .. } | Node::Pin(_)) && n.path() == Some(path)
+            })
+        });
+        let Some(&item) = at.and_then(|i| self.items.get(i)) else {
+            return false;
+        };
+        send(self.hwnd, TVM_ENSUREVISIBLE, 0, item);
+        send(self.hwnd, TVM_EDITLABELW, 0, item) != 0
     }
 
     /// Which node an item of the tree is.
@@ -330,7 +351,15 @@ pub(super) unsafe extern "system" fn tree_proc(
             }
             return LRESULT(0);
         }
-        WM_SETFOCUS => {
+        WM_COMMAND if ((wp.0 >> 16) & 0xFFFF) as u32 == EN_CHANGE => {
+            field_changed(HWND(lp.0 as *mut core::ffi::c_void));
+        }
+        WM_CTLCOLOREDIT => {
+            return LRESULT(super::field_colors(windows::Win32::Graphics::Gdi::HDC(
+                wp.0 as *mut core::ffi::c_void,
+            )))
+        }
+        WM_SETFOCUS if SHARED.with(|s| s.borrow().renaming.is_none()) => {
             let pane = SHARED.with(|s| s.borrow().pane);
             let _ = PostMessageW(Some(hwnd(pane)), WM_APP_BOUNCE, WPARAM(0), LPARAM(0));
         }
@@ -390,4 +419,30 @@ fn stock_icon(kind: crate::browse_places::Kind) -> Option<i32> {
     // SAFETY: a structure the call fills in; only the index into the system's image list is taken from it.
     unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX | SHGSI_SMALLICON, &mut info).ok()? };
     Some(info.iSysImageIndex)
+}
+
+/// The tree's field for a folder's name (task #360): only one the pane opened, and what's typed goes to the core.
+pub(super) unsafe fn label_edit(code: u32, lp: LPARAM) -> isize {
+    use windows::Win32::UI::Controls::NMTVDISPINFOW;
+    let renaming = SHARED.with(|s| s.borrow().renaming.clone());
+    if code == TVN_BEGINLABELEDITW {
+        let Some(Renaming::Tree { text, why, .. }) = renaming else {
+            return 1;
+        };
+        let tree = (*(lp.0 as *const NMHDR)).hwndFrom;
+        let edit = HWND(send(tree, TVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
+        field_opened(edit, &text, true, why.as_deref());
+        return 0;
+    }
+    let info = &*(lp.0 as *const NMTVDISPINFOW);
+    let typed =
+        (!info.item.pszText.is_null()).then(|| info.item.pszText.to_string().unwrap_or_default());
+    SHARED.with(|s| s.borrow_mut().renaming = None);
+    if let (Some(name), Some(Renaming::Tree { path, text, .. })) = (typed, renaming) {
+        if name != text {
+            push(Event::RenameFolder { path, name });
+        }
+    }
+    field_closed();
+    0
 }

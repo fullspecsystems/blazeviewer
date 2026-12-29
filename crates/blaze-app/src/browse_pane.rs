@@ -85,6 +85,17 @@ pub enum Event {
     },
     /// A click beside the rows: nothing is selected.
     PickNone,
+    /// A row's file or folder gets the name typed in its field (task #360). What the core says if it can't is said
+    /// beside the field, which comes back for another try.
+    Rename {
+        at: At,
+        name: String,
+    },
+    /// The same for a folder of the tree, by its path.
+    RenameFolder {
+        path: PathBuf,
+        name: String,
+    },
     /// View: the selected folder or files, or the folder that's listed, as the button says (`View::opens`).
     ViewPicked,
     /// Load a folder into the viewer: the row's, or with `None` the one that's listed.
@@ -217,6 +228,9 @@ pub fn apply(core: &mut AppCore, event: Event) {
             rows,
             keep,
         } => _ = core.browse_pick_rows(version, &rows, keep),
+        // The shell takes these itself, to show what went wrong beside the field; here only for a pane without one.
+        Event::Rename { at, name } => _ = core.browse_rename(at, &name),
+        Event::RenameFolder { path, name } => _ = core.rename_folder(&path, &name),
         Event::PickNone => {
             core.browse_take_keys(true);
             core.browse_pick_none();
