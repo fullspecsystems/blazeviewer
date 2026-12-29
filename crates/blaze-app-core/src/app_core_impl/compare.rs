@@ -11,16 +11,35 @@ use super::*;
 
 /// [`item_id`] of a file.
 pub(crate) fn path_id(path: &Path) -> String {
-    // Linux allows names that aren't text. Those have to stay apart too.
-    path.to_str()
-        .map_or_else(|| format!("{path:?}"), str::to_string)
+    match path.to_str() {
+        Some(text) => one_slash(text, cfg!(windows)).into_owned(),
+        // Linux allows names that aren't text. Those have to stay apart too.
+        None => format!("{path:?}"),
+    }
+}
+
+/// Windows takes both kinds of slash, also in one path: whoever opens `C:/photos` finds `C:/photos\a.jpg` in there. It's the same
+/// file as `C:\photos\a.jpg`, so it has to have the same id.
+fn one_slash(text: &str, windows: bool) -> std::borrow::Cow<'_, str> {
+    match windows && text.contains('/') {
+        true => text.replace('/', "\\").into(),
+        false => text.into(),
+    }
+}
+
+/// Whether [`path_id`] says `id`. It makes no text of its own, except for a path with two kinds of slash.
+pub(crate) fn has_path_id(path: &Path, id: &str) -> bool {
+    match path.to_str() {
+        Some(text) => one_slash(text, cfg!(windows)) == id,
+        None => path_id(path) == id,
+    }
 }
 
 /// What stays the same about an item when its deck is rebuilt: the full path where one exists,
 /// else the archive-entry name.
 pub(crate) fn item_id(source: &dyn ItemSource, item: usize) -> String {
     if let (Some(page), Some(path)) = (source.page(item), source.container()) {
-        return format!("{}\0{page}", path.display());
+        return format!("{}\0{page}", path_id(path));
     }
     if let Some(id) = source.stable_id(item) {
         return id.to_string();
@@ -44,8 +63,8 @@ pub(crate) fn item_id(source: &dyn ItemSource, item: usize) -> String {
 /// Whether [`item_id`] says `id`. For looking through many: a file on disk is compared as it is.
 pub(crate) fn has_id(source: &dyn ItemSource, item: usize, id: &str) -> bool {
     let named = source.page(item).is_some() || source.stable_id(item).is_some() || source.remote();
-    match source.path(item).filter(|_| !named).and_then(Path::to_str) {
-        Some(path) => path == id,
+    match source.path(item).filter(|_| !named) {
+        Some(path) => has_path_id(path, id),
         None => item_id(source, item) == id,
     }
 }
@@ -162,6 +181,20 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
     use crate::contract::CoreEvent;
+
+    #[test]
+    fn a_file_has_one_id_on_windows() {
+        for text in ["C:/photos\\a.jpg", "C:\\photos/a.jpg", "C:\\photos\\a.jpg"] {
+            assert_eq!(one_slash(text, true), "C:\\photos\\a.jpg");
+            assert_eq!(
+                one_slash(text, false),
+                text,
+                "a name may have a backslash in it"
+            );
+        }
+        let path = Path::new("photos/in").join("a.jpg");
+        assert!(has_path_id(&path, &path_id(&path)));
+    }
 
     #[test]
     fn sibling_results_are_stale_guarded_and_only_matches_navigate() {

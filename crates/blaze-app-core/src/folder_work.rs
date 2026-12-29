@@ -3,6 +3,7 @@
 //!
 //! [`Moved`] is what follows from another name: every path that begins with the old one begins with the new one now.
 
+use crate::app_core_impl::compare::path_id;
 use crate::delete::not_in_a_photo_library;
 use crate::quick_sort::TAKEN;
 use crate::rename::{rename_no_replace, respelled};
@@ -138,8 +139,11 @@ impl Moved {
             .split_once('\0')
             .map_or((id, None), |(p, n)| (p, Some(n)));
         let new = self.path(Path::new(path))?;
-        let new = new.to_str()?;
-        Some(page.map_or(new.to_string(), |n| format!("{new}\0{n}")))
+        let new = path_id(&new);
+        Some(match page {
+            Some(n) => format!("{new}\0{n}"),
+            None => new,
+        })
     }
 
     pub fn follow_id(&self, id: &mut String) {
@@ -159,16 +163,15 @@ mod tests {
             from: "/trips/Rome".into(),
             to: "/trips/Roma".into(),
         };
-        let to = |p: &str| {
-            m.path(Path::new(p))
-                .map(|p| p.to_str().unwrap().to_string())
-        };
-        assert_eq!(to("/trips/Rome/in/a.jpg").unwrap(), "/trips/Roma/in/a.jpg");
-        assert_eq!(
-            to("/trips/Rome").unwrap(),
-            "/trips/Roma",
-            "without a slash after it"
+        let to = |p: &str| m.path(Path::new(p));
+        let inside = to("/trips/Rome/in/a.jpg").unwrap();
+        assert_eq!(inside, Path::new("/trips/Roma/in/a.jpg"));
+        let itself = to("/trips/Rome").unwrap();
+        assert!(
+            !itself.to_str().unwrap().ends_with(['/', '\\']),
+            "{itself:?}"
         );
+        assert_eq!(itself, Path::new("/trips/Roma"));
         for other in [
             "/trips/Rome 2/a.jpg",
             "/trips",
@@ -177,10 +180,9 @@ mod tests {
         ] {
             assert_eq!(to(other), None, "{other}");
         }
-        assert_eq!(
-            m.id("/trips/Rome/b.pdf\u{0}5").unwrap(),
-            "/trips/Roma/b.pdf\u{0}5"
-        );
+        let page = |p: &str| format!("{}\u{0}5", path_id(Path::new(p)));
+        let new = m.id(&page("/trips/Rome/b.pdf")).unwrap();
+        assert_eq!(new, page("/trips/Roma/b.pdf"));
         assert_eq!(m.id("cloud-photo-17"), None);
     }
 

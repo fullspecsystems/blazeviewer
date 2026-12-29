@@ -1448,7 +1448,11 @@ fn some_names_are_refused_before_anything_happens() {
         &"x".repeat(300),
     ] {
         let why = r.rename("photos/a.jpg", name).unwrap_err();
-        assert!(why.ends_with('.'), "{name:?}: {why}");
+        assert_eq!(
+            Some(why.as_str()),
+            crate::rename::name_trouble(name),
+            "{name:?}"
+        );
     }
     if cfg!(target_os = "windows") {
         for name in ["CON.jpg", "lpt1", "a?.jpg", "trailing. ", "a:b.jpg"] {

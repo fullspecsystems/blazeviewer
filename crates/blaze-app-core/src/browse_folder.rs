@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use blaze_source::{FsSource, ItemSource};
 
-use crate::app_core_impl::compare::{has_id, item_id, path_id};
+use crate::app_core_impl::compare::{has_id, has_path_id, item_id, path_id};
 use crate::browse_tiles::Facts;
 use crate::scan::Shown;
 
@@ -143,7 +143,7 @@ impl Listing {
     pub fn has_id(&self, entry: usize, id: &str) -> bool {
         match self.item(entry) {
             Some(item) => has_id(self.files.as_ref(), item, id),
-            None => path_id(&self.folders[entry].path) == id,
+            None => has_path_id(&self.folders[entry].path, id),
         }
     }
 
