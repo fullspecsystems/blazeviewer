@@ -16,6 +16,7 @@ pub enum Kind {
     Drive,
     Removable,
     Network,
+    #[cfg_attr(not(windows), allow(dead_code))] // Linux doesn't say which drive that is
     Disc,
 }
 
