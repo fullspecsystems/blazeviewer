@@ -137,6 +137,8 @@ pub enum Icon {
     Pin,
     /// Browse: the photo that's in the viewer (matches SF `eye`).
     Eye,
+    /// Browse itself, on the toolbar and the welcome screen (matches SF `list.bullet.rectangle`).
+    Browse,
 }
 
 /// A **theme-aware** icon color. `Neutral` is the quiet default (a gray that varies
@@ -231,6 +233,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Drive => glyph!("hard-drive"),
         Icon::Pin => glyph!("thumbtack"),
         Icon::Eye => glyph!("eye"),
+        Icon::Browse => glyph!("rectangle-list"),
     }
 }
 
@@ -520,6 +523,7 @@ mod tests {
             Icon::Drive,
             Icon::Pin,
             Icon::Eye,
+            Icon::Browse,
         ] {
             let img = rasterize_white(svg(icon), 32).expect("icon should rasterize");
             assert_eq!(img.size, [32, 32], "sprite is square");

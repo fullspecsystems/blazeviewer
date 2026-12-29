@@ -74,6 +74,8 @@ pub struct ToolbarState {
     pub info_full: bool,
     /// Folder-tree panel visible.
     pub tree_visible: bool,
+    /// Browse is part of the app (`Some`), and whether it's open (task #260).
+    pub browse: Option<bool>,
     /// The current item is an individual file that can be deleted.
     pub can_delete: bool,
 }
@@ -528,6 +530,23 @@ pub fn toolbar(
                 // group; the plain-`i` bottom info line sits in the middle; the circled-`i` info
                 // panel (Details/EXIF) closes the group on the right. (Owner icon spec 2026-07-13.)
                 ui.add_space(GROUP_GAP - ITEM_GAP);
+                // Browse leads the group, as on the Mac's toolbar, where it's part of the app.
+                if let Some(open) = st.browse {
+                    if icon_button(
+                        ui,
+                        &p,
+                        Icon::Browse,
+                        open,
+                        true,
+                        false,
+                        None,
+                        "Browse (Ctrl+B)",
+                    )
+                    .clicked()
+                    {
+                        actions.push(PanelAction::ToggleBrowse);
+                    }
+                }
                 if icon_button(
                     ui,
                     &p,
@@ -629,6 +648,7 @@ pub fn toolbar_shot(ctx: &egui::Context, dark: bool, part: f32) {
         info_basic: false,
         info_full: true,
         tree_visible: false,
+        browse: None,
         can_delete: true,
     };
     let keymap = Keymap::defaults();
