@@ -94,27 +94,10 @@ struct BrowsePane: View {
 
     private func bar(_ state: BrowseState) -> some View {
         VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                HStack(spacing: 0) {
-                    step("chevron.backward", "Back", "⌘[", state.canGoBack) { browse.back() }
-                    Divider().frame(height: 15)
-                    step("chevron.forward", "Forward", "⌘]", state.canGoForward) { browse.forward() }
-                }
-                .browseGlass(Capsule())
-                step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp) { browse.up() }
-                    .browseGlass(Circle())
-                Text(Self.title(state))
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.leading, 4)
-                    .help(state.folder)
-                Spacer(minLength: 8)
-                ViewThatFits(in: .horizontal) {
-                    view(state) { Label(state.opens, systemImage: "photo").fixedSize() }
-                    view(state) { Image(systemName: "photo") }
-                }
-            }
+            BrowseHead(
+                state: state, viewing: browse.viewing, viewerName: browse.viewerName,
+                back: { browse.back() }, forward: { browse.forward() }, up: { browse.up() },
+                view: { browse.viewPicked() }, showCurrent: { browse.showCurrent() })
             HStack(spacing: 8) {
                 BrowseFilterField(browse: browse, asked: browse.filterAsked)
                 BrowseTypes(browse: browse)
@@ -128,22 +111,6 @@ struct BrowsePane: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
-    }
-
-    private func step(
-        _ icon: String, _ name: String, _ key: String, _ on: Bool, _ action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
-                .frame(width: Self.bar, height: Self.bar)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(on ? .primary : .tertiary)
-        .disabled(!on)
-        .help("\(name) (\(key))")
-        .accessibilityLabel(name)
     }
 
     /// As Finder marks its views: grey behind the one it is, not blue.
@@ -160,20 +127,6 @@ struct BrowsePane: View {
         .help(help)
         .accessibilityLabel(name)
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func view(_ state: BrowseState, @ViewBuilder _ label: () -> some View) -> some View {
-        // What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
-        let on = state.canView
-        return Button { browse.viewPicked() } label: {
-            label().padding(.horizontal, 11).frame(height: Self.bar).contentShape(Capsule())
-        }
-            .buttonStyle(.plain)
-            .foregroundStyle(on ? .primary : .tertiary)
-            .browseGlass(Capsule())
-            .disabled(!on)
-            .help(state.selected == 0 ? "Load everything in this folder into the viewer" : "Load what's selected into the viewer")
-            .accessibilityLabel(state.opens)
     }
 
     static func title(_ state: BrowseState) -> String { state.title }
@@ -208,24 +161,13 @@ struct BrowsePane: View {
             .allowsHitTesting(false)
     }
 
-    /// The browser and the viewer can be in different places, and this is the way back.
     private func foot(_ state: BrowseState) -> some View {
         HStack(spacing: 8) {
-            Text(Self.count(state))
+            Text(Self.count(state, browse.viewing))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: state.away ? .leading : .center)
-            if state.away {
-                Button { browse.showCurrent() } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Label("Show Current Photo", systemImage: "scope").fixedSize()
-                        Image(systemName: "scope").accessibilityLabel("Show Current Photo")
-                    }
-                }
-                .buttonStyle(.link)
-                .help("Go to the photo in the viewer")
-            }
+                .frame(maxWidth: .infinity, alignment: .center)
             // Where Finder has it. A narrow pane needs the room for the words.
             if list >= 240 {
                 Slider(value: Binding(get: { state.size }, set: { browse.setSize($0) }), in: browse.sizes)
@@ -250,11 +192,162 @@ struct BrowsePane: View {
         return types.count == 1 ? "No \(name) here" : "Nothing of these types here"
     }
 
-    static func count(_ state: BrowseState) -> String {
+    /// Among the files that are viewed together the core has the words: "6 files from 2 folders".
+    static func count(_ state: BrowseState, _ viewing: BrowseViewing? = nil) -> String {
         guard !state.reading, state.trouble.isEmpty else { return " " }
+        if let viewing, viewing.here, !viewing.says.isEmpty, state.rows == state.of, state.checked == 0 { return viewing.says }
         let items = "\(state.of.formatted()) \(state.of == 1 ? "item" : "items")"
         let listed = state.rows == state.of ? items : "\(state.rows.formatted()) of \(items)"
         return state.checked == 0 ? listed : "\(state.checked.formatted()) selected, \(listed)"
+    }
+}
+
+/// The first line of Browse's bar: Back and Forward, Up, the heading, and two buttons with words, the one that leads to
+/// where the viewer is and the one that loads into it.
+///
+/// Those two never become an icon alone, however narrow the pane is (the owner, 2026-12-29, who took a reticle without
+/// words for the button that resets the zoom). When everything doesn't fit in one line, the folder's name is shortened in
+/// the middle first, and after that the two buttons go into a line of their own below the heading.
+struct BrowseHead: View {
+    let state: BrowseState
+    let viewing: BrowseViewing?
+    /// The folder, archive or album in the viewer. "": Browse is there, and there's no button for it.
+    let viewerName: String
+    var back: () -> Void = {}
+    var forward: () -> Void = {}
+    var up: () -> Void = {}
+    var view: () -> Void = {}
+    var showCurrent: () -> Void = {}
+
+    /// How short the viewer's folder may get in its button before the buttons go below: a few letters and the dots.
+    static let leastName: CGFloat = 48
+
+    /// Among the files that are viewed together (task #361) Back says where it leads, and what can't be done there isn't
+    /// offered: there's no folder above them, and they're in the viewer already.
+    private var among: BrowseViewing? { viewing.flatMap { $0.here ? $0 : nil } }
+    private var views: Bool { among == nil || state.canView }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            // One line. The name counts as short as it may get there, so it's shortened before anything moves.
+            HStack(spacing: 6) {
+                steps
+                heading.layoutPriority(1)
+                Spacer(minLength: 8)
+                if !viewerName.isEmpty { there(ideal: Self.leastName) }
+                if views { loads }
+            }
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    steps
+                    heading
+                    Spacer(minLength: 0)
+                }
+                if !viewerName.isEmpty || views {
+                    HStack(spacing: 6) {
+                        if !viewerName.isEmpty { there(ideal: nil) }
+                        Spacer(minLength: 0)
+                        if views { loads }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var steps: some View {
+        HStack(spacing: 0) {
+            if let among, !among.from.isEmpty, state.canGoBack {
+                back(to: among)
+            } else {
+                step("chevron.backward", "Back", "⌘[", state.canGoBack, back)
+            }
+            Divider().frame(height: 15)
+            step("chevron.forward", "Forward", "⌘]", state.canGoForward, forward)
+        }
+        .browseGlass(Capsule())
+        if among == nil || state.canGoUp {
+            step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp, up)
+                .browseGlass(Circle())
+        }
+    }
+
+    private var heading: some View {
+        Text(BrowsePane.title(state))
+            .font(.headline)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.leading, 4)
+            .help(state.folder)
+    }
+
+    /// Where the viewer is, when Browse is somewhere else: the eye that marks the photo in the list, and the folder's
+    /// name. A click lists that folder. `ideal`: how wide the name counts when the line is measured.
+    private func there(ideal: CGFloat?) -> some View {
+        Button(action: showCurrent) {
+            HStack(spacing: 5) {
+                Image(systemName: "eye")
+                Text(viewerName).lineLimit(1).truncationMode(.middle).frame(idealWidth: ideal)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: BrowsePane.bar)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .browseGlass(Capsule())
+        .help("Show in Browse what's in the viewer")
+        .accessibilityLabel("Show \(viewerName) in Browse")
+    }
+
+    /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
+    private var loads: some View {
+        Button(action: view) {
+            HStack(spacing: 5) {
+                Image(systemName: "photo")
+                Text(state.opens).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: BrowsePane.bar)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(state.canView ? .primary : .tertiary)
+        .browseGlass(Capsule())
+        .disabled(!state.canView)
+        .help(state.selected == 0 ? "Load everything in this folder into the viewer" : "Load what's selected into the viewer")
+        .accessibilityLabel(state.opens)
+    }
+
+    /// Back with the name of the folder it leads to, as a navigation bar has it.
+    private func back(to viewing: BrowseViewing) -> some View {
+        Button(action: back) {
+            HStack(spacing: 3) {
+                Image(systemName: "chevron.backward").font(.system(size: 14, weight: .medium))
+                Text(viewing.from).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
+            .frame(height: BrowsePane.bar)
+            .frame(maxWidth: 150)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(BrowseSidebar.backHelp(viewing)) (⌘[)")
+        .accessibilityLabel(BrowseSidebar.backHelp(viewing))
+    }
+
+    private func step(_ icon: String, _ name: String, _ key: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: BrowsePane.bar, height: BrowsePane.bar)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? .primary : .tertiary)
+        .disabled(!on)
+        .help("\(name) (\(key))")
+        .accessibilityLabel(name)
     }
 }
 

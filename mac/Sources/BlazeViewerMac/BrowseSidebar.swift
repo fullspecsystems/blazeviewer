@@ -15,6 +15,8 @@ enum BrowseSideRow: Equatable {
     case place(BrowsePlace, pinned: Bool)
     /// Its number in the tree.
     case folder(Int)
+    /// The files that are viewed together (task #361): a place of their own, at the very top.
+    case viewing(BrowseViewing)
 
     /// How often the rows were made. A test counts on it: a picture that arrives in the list makes none.
     @MainActor static var made = 0
@@ -22,8 +24,9 @@ enum BrowseSideRow: Equatable {
     @MainActor static func all(_ model: BrowseModel) -> [BrowseSideRow] {
         made += 1
         var rows: [BrowseSideRow] = []
+        if let viewing = model.viewing { rows += [.head("Viewing"), .viewing(viewing)] }
         let tree = (0..<model.treeCount).map(BrowseSideRow.folder)
-        guard let places = model.places else { return tree }
+        guard let places = model.places else { return rows + tree }
         if !places.favorites.isEmpty {
             rows.append(.head("Favorites"))
             rows += places.favorites.map { .place($0, pinned: false) }
@@ -108,13 +111,34 @@ private final class BrowseHeadCell: NSTableCellView {
     @objc private func press() { pressed?() }
 }
 
-private final class BrowseFolderCell: NSTableCellView {
+final class BrowseFolderCell: NSTableCellView {
     private let arrow = NSButton()
     private let busy = NSProgressIndicator()
     private let icon = NSImageView()
     private let name = browseLabel()
     private var indent: NSLayoutConstraint?
+    private var nameEnd: NSLayoutConstraint?
     private var toggled: (() -> Void)?
+    /// The x of the row for the files viewed together. It's there only under the pointer, as the owner chose it.
+    let close = NSButton()
+    private var closed: (() -> Void)?
+    private var area: NSTrackingArea?
+    var pointed = false { didSet { showEnd() } }
+    /// The viewer is in this folder: the eye that marks the photo in the list, small, at the row's end (the owner,
+    /// 2026-12-29, who missed in Browse what the old Folders panel showed).
+    private let eye = NSImageView()
+    private var eyed = false
+
+    /// The end of the row has room for one thing: the x while the pointer is there, or else the eye.
+    private func showEnd() {
+        close.isHidden = !(pointed && closed != nil)
+        eye.isHidden = !(eyed && close.isHidden)
+        nameEnd?.constant = closed != nil || eyed ? -28 : -4
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { eye.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -123,6 +147,22 @@ private final class BrowseFolderCell: NSTableCellView {
         arrow.target = self
         arrow.action = #selector(press)
         arrow.refusesFirstResponder = true
+        close.isBordered = false
+        close.imagePosition = .imageOnly
+        close.image = browseSymbol("xmark", size: 9, .secondaryLabelColor)
+        close.target = self
+        close.action = #selector(pressClose)
+        close.refusesFirstResponder = true
+        close.isHidden = true
+        close.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(close)
+        eye.image = NSImage(systemSymbolName: "eye.fill", accessibilityDescription: "In the viewer")?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+        eye.contentTintColor = .labelColor
+        eye.identifier = BrowseMark.eyeID
+        eye.isHidden = true
+        eye.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(eye)
         busy.style = .spinning
         busy.controlSize = .small
         busy.isDisplayedWhenStopped = false
@@ -131,8 +171,17 @@ private final class BrowseFolderCell: NSTableCellView {
         textField = name
         let indent = arrow.leadingAnchor.constraint(equalTo: leadingAnchor)
         self.indent = indent
+        let nameEnd = name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4)
+        self.nameEnd = nameEnd
         NSLayoutConstraint.activate([
             indent,
+            nameEnd,
+            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 18),
+            close.heightAnchor.constraint(equalToConstant: 18),
+            eye.centerXAnchor.constraint(equalTo: close.centerXAnchor),
+            eye.centerYAnchor.constraint(equalTo: centerYAnchor),
             arrow.widthAnchor.constraint(equalToConstant: 16),
             arrow.heightAnchor.constraint(equalToConstant: 20),
             arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -145,16 +194,40 @@ private final class BrowseFolderCell: NSTableCellView {
             icon.heightAnchor.constraint(equalToConstant: 18),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
-            name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             name.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let new = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(new)
+        area = new
+    }
+    override func mouseEntered(with event: NSEvent) { pointed = true }
+    override func mouseExited(with event: NSEvent) { pointed = false }
+
+    /// Only the row for the files viewed together has an x.
+    private func closes(_ how: (() -> Void)?, help: String = "", eye: Bool) {
+        (closed, eyed) = (how, eye)
+        // A view that's shown again was told of a pointer that may be long gone, or never of one that's there.
+        let under = window.map { $0.isVisible && bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) }
+        pointed = how != nil && under == true
+        close.toolTip = help
+        close.setAccessibilityLabel(help)
+        showEnd()
+        // The x is only there under the pointer, so the row says it, too.
+        setAccessibilityCustomActions(
+            how.map { how in [NSAccessibilityCustomAction(name: help) { how(); return true }] } ?? [])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    func show(_ row: BrowseTreeRow, toggled: @escaping () -> Void) {
+    func show(_ row: BrowseTreeRow, eye: Bool = false, toggled: @escaping () -> Void) {
         self.toggled = toggled
+        closes(nil, eye: eye && !row.isUp)
         name.stringValue = row.name
         name.textColor = row.isUp ? .secondaryLabelColor : .labelColor
         // Deep down there'd be no room left for the names.
@@ -172,6 +245,7 @@ private final class BrowseFolderCell: NSTableCellView {
     /// One of Finder's, a pin or a drive, with a line symbol in the accent colour as in Finder.
     func show(_ place: BrowsePlace) {
         toggled = nil
+        closes(nil, eye: false)
         name.stringValue = place.name
         name.textColor = .labelColor
         indent?.constant = -6
@@ -181,7 +255,22 @@ private final class BrowseFolderCell: NSTableCellView {
         busy.stopAnimation(nil)
     }
 
+    /// The files that are viewed together. Its x leads back to the folder somebody came from, for good.
+    func show(_ viewing: BrowseViewing, close: @escaping () -> Void) {
+        toggled = nil
+        // They're what the viewer has, so the eye is here and not in the tree.
+        closes(close, help: BrowseSidebar.backHelp(viewing), eye: true)
+        name.stringValue = viewing.name
+        name.textColor = .labelColor
+        indent?.constant = -6
+        toolTip = viewing.says
+        icon.image = browseSymbol("rectangle.stack", size: 14, .controlAccentColor)
+        arrow.isHidden = true
+        busy.stopAnimation(nil)
+    }
+
     @objc private func press() { toggled?() }
+    @objc private func pressClose() { closed?() }
 }
 
 struct BrowseSidebar: NSViewRepresentable {
@@ -195,6 +284,9 @@ struct BrowseSidebar: NSViewRepresentable {
         pins = model.pins
         places = [model.places?.favorites ?? [], model.places?.drives ?? []]
     }
+
+    /// What the x of the files viewed together says, and Back while Browse lists them.
+    static func backHelp(_ viewing: BrowseViewing) -> String { viewing.from.isEmpty ? "Back" : "Back to \(viewing.from)" }
 
     func makeCoordinator() -> Coordinator { Coordinator(model) }
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.make() }
@@ -213,6 +305,8 @@ struct BrowseSidebar: NSViewRepresentable {
             var above: String
             var pins: [String]
             var places: [[BrowsePlace]]
+            var viewing: BrowseViewing?
+            var eye: String
         }
         private var from: From?
         private var folder: String?
@@ -261,7 +355,8 @@ struct BrowseSidebar: NSViewRepresentable {
         func show(_ now: BrowseState) {
             let new = From(
                 tree: now.tree, above: now.above, pins: model.pins,
-                places: [model.places?.favorites ?? [], model.places?.drives ?? []])
+                places: [model.places?.favorites ?? [], model.places?.drives ?? []], viewing: model.viewing,
+                eye: model.eyeInTree)
             let (other, moved) = (new != from, folder != now.folder)
             guard other || moved else { return }
             if other { (from, rows) = (new, BrowseSideRow.all(model)) }
@@ -295,6 +390,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch row {
             case .folder(let i): model.treeRow(i).here
             case .place(let place, _): place.path == folder
+            case .viewing(let viewing): viewing.here
             case .head, .pins: false
             }
         }
@@ -307,7 +403,7 @@ struct BrowseSidebar: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             switch rows[row] {
             case .head, .pins: row == 0 ? 24 : 32
-            case .place, .folder: 26
+            case .place, .folder, .viewing: 26
             }
         }
 
@@ -331,7 +427,13 @@ struct BrowseSidebar: NSViewRepresentable {
             case .folder(let i):
                 let cell: BrowseFolderCell = made("folder")
                 let r = model.treeRow(i)
-                cell.show(r) { [model] in model.toggleTree(r) }
+                // Among files viewed together the eye is at their row.
+                let eye = model.viewing == nil && !model.eyeInTree.isEmpty && r.path == model.eyeInTree
+                cell.show(r, eye: eye) { [model] in model.toggleTree(r) }
+                return cell
+            case .viewing(let viewing):
+                let cell: BrowseFolderCell = made("folder")
+                cell.show(viewing) { [model] in model.closeViewing() }
                 return cell
             }
         }
@@ -356,6 +458,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.clickTree(model.treeRow(i))
             case .place(let place, _): model.goTo(place.path)
+            case .viewing: model.showViewing()
             case .head, .pins, nil: model.takeKeys()
             }
         }
@@ -364,7 +467,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.openTree(model.treeRow(i))
             case .place(let place, _): model.openPlace(place.path)
-            case .head, .pins, nil: break
+            case .head, .pins, .viewing, nil: break
             }
         }
 
@@ -379,7 +482,7 @@ struct BrowseSidebar: NSViewRepresentable {
             let path = switch row {
             case .folder(let i): model.treeRow(i).path
             case .place(let place, _): place.path
-            case .head, .pins: ""
+            case .head, .pins, .viewing: ""
             }
             return path.isEmpty ? nil : path
         }

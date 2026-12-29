@@ -66,8 +66,12 @@ final class BrowseTests: XCTestCase {
     /// As the app does with every frame. Taking the effects also begins what the core wants done, such as reading a folder.
     private func work() {
         core.tick()
-        while core.next_effect() != nil {}
+        while let effect = core.next_effect() {
+            // The core asks for the clipboard's files. A test has none to give, and never looks at the real one.
+            if case .PasteFiles(let moving) = effect { pasteAsked.append(moving) }
+        }
     }
+    private var pasteAsked: [Bool] = []
 
     /// Let the core work until `done`.
     private func wait(_ what: String, _ done: () -> Bool) {
@@ -254,6 +258,7 @@ final class BrowseTests: XCTestCase {
                 case .pins: "[Pinned]"
                 case .place(let place, let pinned): place.name + (pinned ? "*" : "")
                 case .folder(let i): "/" + self.browse.treeRow(i).name
+                case .viewing(let viewing): "<" + viewing.name + ">"
                 }
             }
         }
@@ -463,6 +468,253 @@ final class BrowseTests: XCTestCase {
         wait("there again") { names() == two }
         browse.closeViewing()
         wait("the folder, for good") { self.browse.viewing == nil && names().count > 2 }
+    }
+
+    /// The files viewed together have a section of their own at the top of the sidebar: one row, marked while Browse lists
+    /// them. A click goes there, and its x, which is there only under the pointer, leads back to the folder for good.
+    func testTheSidebarHasTheFilesViewedTogether() throws {
+        open("Iceland")
+        let side = BrowseSidebar.Coordinator(browse)
+        let scroll = side.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            side.show(browse.state)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        show()
+        XCTAssertEqual(side.rows.first, .head("Favorites"), "no section without them")
+
+        let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+        browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
+        browse.viewPicked()
+        wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
+        show()
+        let viewing = try XCTUnwrap(browse.viewing)
+        XCTAssertEqual(Array(side.rows.prefix(3)), [.head("Viewing"), .viewing(viewing), .head("Favorites")])
+        XCTAssertEqual(table.selectedRowIndexes, [1], "marked: Browse lists them")
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
+        XCTAssertEqual(cell.textField?.stringValue, "2 Files")
+        XCTAssertTrue(cell.close.isHidden, "the x is only there under the pointer")
+        cell.pointed = true
+        XCTAssertFalse(cell.close.isHidden)
+        XCTAssertEqual(cell.close.toolTip, "Back to Iceland")
+        XCTAssertEqual(cell.accessibilityCustomActions()?.map(\.name), ["Back to Iceland"], "and the row says it, too")
+        cell.pointed = false
+        XCTAssertTrue(cell.close.isHidden)
+        // No other row has one, also not the one this view shows next.
+        let other = try XCTUnwrap(table.view(atColumn: 0, row: 3, makeIfNecessary: true) as? BrowseFolderCell)
+        other.pointed = true
+        XCTAssertTrue(other.close.isHidden)
+        XCTAssertEqual(other.accessibilityCustomActions()?.count ?? 0, 0)
+
+        // The line at the bottom has the core's words there.
+        XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), "2 files from Iceland")
+        XCTAssertEqual(BrowsePane.count(browse.state), "2 items")
+        XCTAssertEqual(BrowseSidebar.backHelp(viewing), "Back to Iceland")
+
+        // Back to the folder: the row stays, not marked, and a click on it goes there again.
+        browse.back()
+        wait("the folder again") { browse.state.rows > 2 && browse.viewing?.here == false }
+        show()
+        XCTAssertFalse(table.selectedRowIndexes.contains(1))
+        XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), BrowsePane.count(browse.state))
+        browse.showViewing()
+        wait("there again") { browse.state.rows == 2 && browse.viewing?.here == true }
+        show()
+        XCTAssertEqual(table.selectedRowIndexes, [1])
+
+        // The x: back to the folder for good.
+        let again = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
+        again.pointed = true
+        again.close.performClick(nil)
+        wait("the folder, for good") { browse.viewing == nil && browse.state.rows > 2 }
+        show()
+        XCTAssertEqual(side.rows.first, .head("Favorites"))
+        XCTAssertFalse(side.rows.contains { if case .viewing = $0 { true } else { false } })
+    }
+
+    /// Among files viewed together from several folders the list says which folder each is from, in a column that's there
+    /// by itself and goes first when there's little room. With one folder it would say nothing, and it isn't there.
+    func testTheFolderColumnIsThereAmongFilesFromSeveralFolders() throws {
+        try picture(4).write(to: root.appending(path: "Iceland/Day 2/Ice cave.jpg"))
+        open("Iceland")
+        let forget = { UserDefaults.standard.removeObject(forKey: "BrowseColumns") }
+        forget()
+        defer { forget() }
+        let (list, table, _) = try aList()
+        func shown() -> [String] { table.tableColumns.filter { !$0.isHidden }.map(\.title) }
+        let folder = { table.tableColumn(withIdentifier: .init("folder")) }
+        XCTAssertNil(folder(), "the table has none at all until it's needed")
+        XCTAssertEqual(shown(), ["Name", "Date Modified", "Size"])
+
+        // Two files of one folder: no column.
+        let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+        browse.pickRows(browse.state.version, [files[0], files[1]], keep: false)
+        browse.viewPicked()
+        wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(browse.viewing?.folders, 1)
+        XCTAssertNil(folder())
+        browse.closeViewing()
+        wait("the folder") { browse.viewing == nil && browse.state.rows > 2 }
+
+        // One from the folder and one from a folder inside it.
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), true)
+        wait("Day 2 is open") { names().starts(with: ["Day 2", "Ice cave.jpg"]) }
+        browse.pickRows(browse.state.version, [1, 2], keep: false)
+        browse.viewPicked()
+        wait("those two") { browse.state.rows == 2 && browse.viewing?.here == true }
+        XCTAssertEqual(browse.viewing?.folders, 2)
+        list.show(browse.state, width: 480)
+        XCTAssertEqual(shown(), ["Name", "Folder", "Date Modified", "Size"])
+        list.show(browse.state, width: 400)
+        XCTAssertEqual(shown(), ["Name", "Folder", "Size"], "it takes its room before the others")
+        let column = table.column(withIdentifier: .init("folder"))
+        let said = (0..<2).map { (table.view(atColumn: column, row: $0, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue }
+        XCTAssertEqual(Set(said), ["Day 2", "Iceland"], "every file says its folder, the first one, too")
+        // With little room it's the one that stays.
+        list.show(browse.state, width: 250)
+        XCTAssertEqual(shown(), ["Name", "Folder"])
+        // Nothing of it is kept for everywhere else.
+        XCTAssertNil(UserDefaults.standard.stringArray(forKey: "BrowseColumns"))
+        browse.back()
+        wait("the folder again") { browse.viewing?.here == false }
+        list.show(browse.state, width: 400)
+        XCTAssertNil(folder())
+        XCTAssertEqual(shown(), ["Name", "Date Modified", "Size"])
+    }
+
+    /// Edit > Paste is about files while Browse has the keys and nobody is typing: it means what Command-V means there,
+    /// and the core asks for the clipboard's files. In a field it stays the text's, and by the photo it's nobody's.
+    func testPasteInTheMenuIsAboutFilesWhileBrowseHasTheKeys() throws {
+        open("Iceland")
+        core.browse_take_keys(true)
+        browse.refresh()
+        XCTAssertTrue(browse.state.hasKeys)
+        XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: browse.state), .files)
+        XCTAssertEqual(MenuBar.pasteGoes(typing: true, browse: browse.state), .text, "a name or a filter is being typed")
+        browse.pasteByKey()
+        XCTAssertEqual(pasteAsked, [false], "the core asks for the files, to copy them")
+
+        core.browse_take_keys(false)
+        browse.refresh()
+        XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: browse.state), .text, "by the photo")
+        browse.pasteByKey()
+        XCTAssertEqual(pasteAsked, [false], "and Command-V means no files there")
+        var hidden = browse.state
+        (hidden.visible, hidden.hasKeys) = (false, true)
+        XCTAssertEqual(MenuBar.pasteGoes(typing: false, browse: hidden), .text, "Browse isn't there")
+    }
+
+    // MARK: Where the viewer is (task #260)
+
+    /// The bar's first line as it's drawn at this width, and how high it comes out.
+    private func drawn(_ head: BrowseHead, width: CGFloat) throws -> (picture: Data, height: CGFloat) {
+        let view = NSHostingView(rootView: head.frame(width: width))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = view
+        view.frame.size = view.fittingSize
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        view.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return (try XCTUnwrap(rep.tiffRepresentation), view.fittingSize.height)
+    }
+
+    /// The button that leads to where the viewer is, and the one that loads into it, never become an icon alone, however
+    /// narrow the pane is (the owner, 2026-12-29, who took a reticle without words for the button that resets the zoom).
+    /// When it gets tight the folder's name is shortened first, and then the two go into a line of their own.
+    func testTheButtonsOfTheBarAlwaysHaveTheirWords() throws {
+        var state = BrowseState()
+        (state.visible, state.title, state.folder, state.opens, state.canView, state.canGoUp) =
+            (true, "Iceland", "/Pictures/Iceland", "View Folder", true, true)
+        func head(_ name: String, _ opens: String = "View Folder") -> BrowseHead {
+            var now = state
+            now.opens = opens
+            return BrowseHead(state: now, viewing: nil, viewerName: name)
+        }
+        let (long, other) = ("1_Primary photos of the trip", "9_Primary photos of the tri9")
+        for width: CGFloat in [600, 430, 300, BrowsePane.leastList] {
+            let (a, again) = (try drawn(head(long), width: width), try drawn(head(long), width: width))
+            XCTAssertEqual(a.picture, again.picture, "the same twice, or the rest says nothing (\(width))")
+            XCTAssertNotEqual(a.picture, try drawn(head(other), width: width).picture, "the folder's name is drawn at \(width)")
+            XCTAssertNotEqual(
+                a.picture, try drawn(head(long, "View 3 Files"), width: width).picture, "the other button's words at \(width)")
+            XCTAssertNotEqual(a.picture, try drawn(head(""), width: width).picture, "no button without a name (\(width))")
+        }
+        // One line while it fits, with the name shortened first, and two after that.
+        let line = BrowsePane.bar
+        XCTAssertEqual(try drawn(head(long), width: 600).height, line, accuracy: 1)
+        XCTAssertEqual(try drawn(head(long), width: 430).height, line, accuracy: 1, "the name is shortened before anything moves")
+        XCTAssertEqual(try drawn(head(long), width: 300).height, line * 2 + 6, accuracy: 1, "the buttons below the heading")
+        // A short name leaves everything in one line for longer.
+        XCTAssertEqual(try drawn(head("Rome"), width: 420).height, line, accuracy: 1, "a short name")
+    }
+
+    /// The folder the viewer is in has the eye in the sidebar's tree, at the row the core names, and nowhere else. Among
+    /// files viewed together it's at their row instead. The button's name is the same folder's.
+    func testTheEyeInTheTreeGoesWithTheViewer() throws {
+        open("Rome")
+        browse.click(0)
+        wait("Rome's photo is in the viewer") { inViewer() == ["Fountain.jpg"] }
+        open("Iceland")
+        wait("Browse is somewhere else") { browse.viewerName == "Rome" }
+        XCTAssertEqual(browse.eyeInTree, root.appending(path: "Rome").path)
+
+        let side = BrowseSidebar.Coordinator(browse)
+        let scroll = side.make()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        func show() {
+            side.show(browse.state)
+            scroll.layoutSubtreeIfNeeded()
+        }
+        /// What the rows with an eye are.
+        func eyes() -> [String] {
+            side.rows.indices.compactMap { i -> String? in
+                guard eye(in: table.view(atColumn: 0, row: i, makeIfNecessary: true)) != nil else { return nil }
+                return switch side.rows[i] {
+                case .folder(let n): "tree: " + browse.treeRow(n).name
+                case .place(let place, _): "place: " + place.name
+                case .viewing(let viewing): "viewing: " + viewing.name
+                case .head, .pins: "a heading"
+                }
+            }
+        }
+        show()
+        XCTAssertEqual(eyes(), ["tree: Rome"], "in the tree, and not at the favorite of the same name")
+
+        // The viewer goes to another folder, and the eye with it.
+        browse.click(1)
+        wait("Iceland's photo is in the viewer") { browse.eyeInTree == root.appending(path: "Iceland").path }
+        show()
+        XCTAssertEqual(eyes(), ["tree: Iceland"])
+        XCTAssertEqual(browse.viewerName, "", "Browse is there: no button")
+
+        // Files viewed together: the eye is at their row.
+        let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+        browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
+        browse.viewPicked()
+        wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
+        show()
+        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
+        // Under the pointer the x is there instead, in the same place.
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
+        cell.pointed = true
+        XCTAssertEqual(eyes(), [])
+        XCTAssertFalse(cell.close.isHidden)
+        cell.pointed = false
+        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
     }
 
     /// A new folder, and another name for it and for a file. In a folder of the test's own.

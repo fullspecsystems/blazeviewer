@@ -154,6 +154,29 @@ final class MenuBar: NSObject {
         model?.toggleNativeFullScreen()
     }
 
+    /// Where Edit > Paste goes. In a field that's being typed in it's the text's, as ever. While Browse has the keys
+    /// it's about files (task #360): the clipboard's go into the folder that's listed, as with Command-V there.
+    /// Anywhere else it's for whoever has the keyboard, which is nobody by the photo.
+    enum PasteTo: Equatable { case text, files }
+
+    static func pasteGoes(typing: Bool, browse: BrowseState) -> PasteTo {
+        !typing && browse.visible && browse.hasKeys ? .files : .text
+    }
+
+    private func pasteItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Paste", action: #selector(pasteThere), keyEquivalent: "v")
+        item.target = self
+        return item
+    }
+
+    @objc private func pasteThere(_ sender: Any?) {
+        guard let model else { return }
+        switch Self.pasteGoes(typing: TextFocus.view?.isEditable == true, browse: model.browse.state) {
+        case .text: NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender)
+        case .files: model.browse.pasteByKey()
+        }
+    }
+
     /// A standard text command. It goes to whatever has the keyboard, so it only does something
     /// in a text field.
     private func textItem(
@@ -708,7 +731,7 @@ final class MenuBar: NSObject {
             sep(),
             textItem("Cut", #selector(NSText.cut(_:)), key: "x"),
             item("copy", "Copy", key: "c"),
-            textItem("Paste", #selector(NSText.paste(_:)), key: "v"),
+            pasteItem(),
             sep(),
             // The photos with a checkmark (task #259). The keys V, ⇧V and ⇧⌘A are the keymap's. In
             // text, Select All is about the text (`TextFocus`).

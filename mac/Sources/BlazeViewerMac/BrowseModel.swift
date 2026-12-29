@@ -486,6 +486,15 @@ final class BrowseModel {
     /// The list or the grid, whichever is showing the rows.
     @ObservationIgnored var follower: ((Follow) -> Void)?
 
+    /// Edit > Paste while Browse has the keys: what Command-V means there. The core asks for the clipboard's files
+    /// then, and nobody reads the clipboard before that.
+    func pasteByKey() {
+        self.do {
+            core.key_down("V", false, false, false, true, false)
+            core.key_up("V")
+        }
+    }
+
     // MARK: Files viewed together (task #361)
 
     /// A click on its row: list just those.

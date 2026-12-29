@@ -654,10 +654,12 @@ struct BrowseList: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         private enum Column: String, CaseIterable {
-            case name, modified, size, kind
+            /// `folder` is there by itself, among files that are viewed together from several folders (task #361).
+            case name, folder, modified, size, kind
             var title: String {
                 switch self {
                 case .name: "Name"
+                case .folder: "Folder"
                 case .modified: "Date Modified"
                 case .size: "Size"
                 case .kind: "Kind"
@@ -666,6 +668,7 @@ struct BrowseList: NSViewRepresentable {
             /// The core's number for this order.
             var order: Int {
                 switch self {
+                case .folder: 0
                 case .name: 1
                 case .size: 2
                 case .modified: 3
@@ -711,20 +714,25 @@ struct BrowseList: NSViewRepresentable {
             return .init(frame: NSRect(x: from, y: (cell.midY - 11).rounded(), width: max(60, cell.maxX - from), height: 22))
         }
 
-        func make() -> NSScrollView {
-            for c in Column.allCases {
-                let column = NSTableColumn(identifier: c.id)
-                column.title = c.title
-                // As in Finder: names and kinds from A on, the newest and the largest first.
-                column.sortDescriptorPrototype = NSSortDescriptor(key: c.rawValue, ascending: c == .name || c == .kind)
-                switch c {
-                case .name: (column.minWidth, column.width) = (110, 220)
-                case .modified: (column.minWidth, column.width, column.maxWidth) = (92, 96, 220)
-                case .size: (column.minWidth, column.width, column.maxWidth) = (62, 70, 110)
-                case .kind: (column.minWidth, column.width, column.maxWidth) = (80, 110, 220)
-                }
-                table.addTableColumn(column)
+        private func column(_ c: Column) -> NSTableColumn {
+            let column = NSTableColumn(identifier: c.id)
+            column.title = c.title
+            // As in Finder: names, folders and kinds from A on, the newest and the largest first.
+            column.sortDescriptorPrototype = NSSortDescriptor(
+                key: c.rawValue, ascending: c == .name || c == .kind || c == .folder)
+            switch c {
+            case .name: (column.minWidth, column.width) = (110, 220)
+            case .folder: (column.minWidth, column.width, column.maxWidth) = (70, 100, 240)
+            case .modified: (column.minWidth, column.width, column.maxWidth) = (92, 96, 220)
+            case .size: (column.minWidth, column.width, column.maxWidth) = (62, 70, 110)
+            case .kind: (column.minWidth, column.width, column.maxWidth) = (80, 110, 220)
             }
+            return column
+        }
+
+        func make() -> NSScrollView {
+            // The folder's column comes when it has something to say (`fit`), and goes again.
+            for c in Column.allCases where c != .folder { table.addTableColumn(column(c)) }
             table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
             table.allowsColumnReordering = false
             table.style = .inset
@@ -791,7 +799,11 @@ struct BrowseList: NSViewRepresentable {
             shown = now
             table.strong = now.hasKeys
             // A narrow list says less, and the names stay readable.
-            if width != self.width { fit(to: width) }
+            let folders = model.viewing.map { $0.here && $0.folders > 1 } ?? false
+            if width != self.width || folders != withFolder {
+                withFolder = folders
+                fit(to: width)
+            }
             tellOrder(now)
             let resized = now.size != size
             let stays = resized ? place.hold(scroll, table, focus: now.focus) : nil
@@ -840,7 +852,7 @@ struct BrowseList: NSViewRepresentable {
 
         private func fillColumnMenu() {
             let chosen = chosen
-            for c in Column.allCases where c != .name {
+            for c in Column.allCases where c != .name && c != .folder {
                 let item = NSMenuItem(title: c.title, action: #selector(chooseColumn), keyEquivalent: "")
                 item.target = self
                 item.representedObject = c.rawValue
@@ -856,13 +868,25 @@ struct BrowseList: NSViewRepresentable {
             fit(to: width)
         }
 
-        /// A narrow list says less, and the names get what's left over.
+        /// Files from several folders are viewed together, and Browse lists them: each says which folder it's from.
+        private var withFolder = false
+
+        /// A narrow list says less, and the names get what's left over. The folder goes first where it's shown: it tells
+        /// two files of the same name apart. What somebody has chosen stays as it is for everywhere else.
         private func fit(to width: CGFloat) {
             self.width = width
+            let has = table.tableColumn(withIdentifier: Column.folder.id)
+            if withFolder, has == nil {
+                // Beside the name, where Finder has "Where" in a search.
+                table.addTableColumn(column(.folder))
+                table.moveColumn(table.numberOfColumns - 1, toColumn: 1)
+            } else if !withFolder, let has {
+                table.removeTableColumn(has)
+            }
             // The first one leaves the names this much, and those after it more.
             var (taken, least): (CGFloat, CGFloat) = (0, 150)
             var fits: Set<Column> = [.name]
-            for c in chosen {
+            for c in (withFolder ? [.folder] : []) + chosen {
                 guard let column = table.tableColumn(withIdentifier: c.id) else { continue }
                 let needs = column.minWidth + table.intercellSpacing.width
                 guard width >= least + taken + needs else { break }
@@ -927,7 +951,8 @@ struct BrowseList: NSViewRepresentable {
         }
 
         private func tellOrder(_ now: BrowseState) {
-            let by = Column.allCases.first { $0.order == now.sortBy }
+            // The folders' own order has a column to say so only among files viewed together from several folders.
+            let by = Column.allCases.first { $0.order == now.sortBy && ($0 != .folder || withFolder) }
             // By folder and by name are the same in one folder, so its arrow says so.
             let key = by ?? (now.folder.isEmpty ? nil : .name)
             let want = key.map { [NSSortDescriptor(key: $0.rawValue, ascending: !now.reversed)] } ?? []
@@ -1015,12 +1040,21 @@ struct BrowseList: NSViewRepresentable {
                     model.setOpen(at, !r.isOpen)
                 }
             case (let cell as BrowseTextCell, .size): cell.show(Self.size(r))
+            case (let cell as BrowseTextCell, .folder):
+                let folder = Self.folder(of: model.path(at(row))) ?? r.folder
+                cell.show((folder as NSString).lastPathComponent, help: folder)
             case (let cell as BrowseTextCell, .kind): cell.show(BrowseIcon.kind(r), help: BrowseIcon.kind(r))
             case (let cell as BrowseTextCell, _):
                 // As in Finder: the time only where there's room for it.
                 cell.show(Self.date(r, time: column.width >= 150), help: Self.date(r, time: true))
             default: break
             }
+        }
+
+        /// The folder a file is in, from where the file is. The row's own word for it is counted from the first file's
+        /// folder, so it's empty for that one and long for the others. `nil` for what has no place on a drive.
+        static func folder(of path: String?) -> String? {
+            path.map { ($0 as NSString).deletingLastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
         }
 
         /// "92 KB" and "--", as Finder writes them. `formatted(.byteCount)` would say "92 kB".
