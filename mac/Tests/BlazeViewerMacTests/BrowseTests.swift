@@ -2234,6 +2234,32 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(table.selectedRowIndexes, [36])
     }
 
+    /// A row's triangle and eye are given their pictures only while they're in sight, since giving one again has it
+    /// measured and drawn again, for every row of a page. So an eye that comes into sight under a held key, on a row
+    /// that was filled without it, gets its picture then.
+    func testAnEyeThatComesUnderAHeldKeyHasItsPicture() throws {
+        open("Iceland")
+        let cell = BrowseNameCell()
+        let file = browse.row(2)
+        XCTAssertFalse(file.isFolder || file.here)
+        cell.show(file, nil, size: 24)
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let eye = try XCTUnwrap(all(cell).first { $0.identifier == BrowseMark.eyeID } as? NSImageView)
+        let triangle = try XCTUnwrap(all(cell).compactMap { $0 as? NSButton }.first)
+        XCTAssertTrue(eye.isHidden && triangle.isHidden)
+        XCTAssertNil(eye.image, "nobody sees it")
+        cell.mark(here: true)
+        XCTAssertFalse(eye.isHidden)
+        XCTAssertNotNil(eye.image, "the eye that came has its picture")
+        // And the same cell for a folder: its triangle is there, with its picture.
+        let folder = browse.row(0)
+        XCTAssertTrue(folder.isFolder)
+        cell.show(folder, nil, size: 24)
+        XCTAssertFalse(triangle.isHidden)
+        XCTAssertNotNil(triangle.image)
+        XCTAssertTrue(eye.isHidden)
+    }
+
     /// What's kept in sight goes by who has the keys (the owner, 2026-12-29: "the item we're viewing doesn't scroll into
     /// view; in my opinion, it should"). While the photo has them it's the photo's row, whatever is selected, and what's
     /// selected stays selected. While Browse has them it's the selected row, and the photo may go where it likes: a
@@ -3188,6 +3214,73 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(again.action), to: again.target, from: again))
         settle()
         XCTAssertFalse(rename.isOpen)
+    }
+
+    /// Move to Trash is in a row's right-click menu after Rename, as in Finder (Dom, 2026-12-29). On one of several
+    /// selected rows it's all of them, the menu says how many, and the core asks first, as after Command-Delete. On a
+    /// row outside the selection it's that row alone. (Nothing is moved here: the Trash is the real one.)
+    func testTheMenuMovesToTheTrash() throws {
+        _ = NSApplication.shared
+        open("Iceland")
+        let (list, _, show) = try aList()
+        func menu(_ row: Int) -> NSMenu {
+            let menu = NSMenu()
+            list.rowMenu(menu, row: row)
+            menu.update()
+            return menu
+        }
+        func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
+        // One row, with nothing else selected: after Rename, with a line above it and one below.
+        let one = titles(menu(5))
+        let rename = try XCTUnwrap(one.firstIndex(of: "Rename"))
+        XCTAssertEqual(Array(one[rename...].prefix(4)), ["Rename", "-", "Move to Trash", "-"])
+        XCTAssertFalse(one.contains { $0.contains("Immediately") })
+
+        list.click(row: 1)
+        list.click(row: 3, with: .shift)
+        show()
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3))
+        XCTAssertTrue(titles(menu(2)).contains("Move 3 Items to Trash"), "one of the three")
+        XCTAssertFalse(titles(menu(2)).contains("Move to Trash"))
+        XCTAssertTrue(titles(menu(5)).contains("Move to Trash"), "a row outside means that row alone")
+
+        // Chosen on one of the three: the core asks, about all three, and nothing has gone anywhere.
+        let among = try XCTUnwrap(menu(2).items.first { $0.title == "Move 3 Items to Trash" })
+        XCTAssertTrue(among.isEnabled)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(among.action), to: among.target, from: among))
+        wait("the question") { core.dialog_confirm_to_trash() }
+        XCTAssertTrue(core.dialog_message().toString().contains("3"), core.dialog_message().toString())
+        XCTAssertEqual(browse.selectedRows, IndexSet(1...3), "still the three")
+        core.dialog_confirm_answered(false)
+        browse.refresh()
+        show()
+        XCTAssertEqual(browse.state.rows, 6, "nothing has gone")
+
+        // The number is the core's, the one its question has: a folder and a file inside it are one, with a third file two.
+        try picture(1).write(to: root.appending(path: "Iceland/Day 2/Ferry.jpg"))
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), true)
+        wait("the folder is open") { names().prefix(3) == ["Day 2", "Ferry.jpg", "Black beach.jpg"] }
+        show()
+        list.click(row: 0)
+        list.click(row: 2, with: .shift)
+        show()
+        XCTAssertEqual(browse.selectedRows, IndexSet(0...2))
+        XCTAssertTrue(titles(menu(1)).contains("Move 2 Items to Trash"), "\(titles(menu(1)))")
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), false)
+        wait("closed again") { browse.state.rows == 6 }
+        show()
+
+        // Chosen on a row outside: that row alone, and no question about the Trash. A test's core leaves the real Trash
+        // alone, so the file doesn't go. Blaze then asks what it asks when a Trash refuses: whether to delete for good.
+        let waterfall = root.appending(path: "Iceland/Waterfall.jpg")
+        let outside = try XCTUnwrap(menu(5).items.first { $0.title == "Move to Trash" })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(outside.action), to: outside.target, from: outside))
+        XCTAssertEqual(browse.selectedRows, [5], "that row alone")
+        wait("the Trash refused") { !core.dialog_confirm_to_trash() && core.dialog_message().toString().contains("Waterfall.jpg") }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: waterfall.path))
+        core.dialog_confirm_answered(false)
+        work()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: waterfall.path))
     }
 
     /// One name at a time. On one of several selected rows Rename is gray, as in Finder: it used to rename only the row

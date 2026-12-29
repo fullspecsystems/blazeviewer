@@ -405,10 +405,19 @@ final class BrowseMenu: NSObject {
         // The field opens on the name, as in Finder (the owner, 2026-12-29). One name at a time: on one of several
         // selected rows it's gray, as it is in Finder, where it renamed only the row that was clicked ("it just renames
         // the first thing selected"). A row outside the selection still means that row alone.
-        if r.selected && model.state.selected > 1 {
+        let several = r.selected && model.state.selected > 1
+        if several {
             menu.addItem(NSMenuItem(title: "Rename", action: nil, keyEquivalent: ""))
         } else {
             add("Rename") { model.name(path: url.path, near: at.row) }
+        }
+        // As in Finder, and as Command-Delete: one of several selected rows means all of them, and the core asks first
+        // and says how many. Any other row means that row alone. The number is the core's, the one in its question:
+        // a folder and what's selected inside it are one.
+        let count = several ? model.trashCount : 1
+        menu.addItem(.separator())
+        add(count > 1 ? "Move \(count) Items to Trash" : "Move to Trash") {
+            model.trash(path: url.path, near: at.row)
         }
         place(menu, url, isFolder: r.isFolder, model)
     }
@@ -697,15 +706,27 @@ final class BrowseNameCell: NSTableCellView {
     /// While a key is held only this changes, and the core isn't asked for the row: whether its photo is in the viewer.
     func mark(here: Bool) {
         let hidden = !(here && arrow.isHidden && BrowseMark.now == .eye)
-        if eye.isHidden != hidden { eye.isHidden = hidden }
+        guard eye.isHidden != hidden else { return }
+        eye.isHidden = hidden
+        if !hidden { paint() } // a hidden eye isn't painted
     }
 
     private func paint() {
         let strong = backgroundStyle == .emphasized
-        arrow.image = browseSymbol(isOpen ? "chevron.down" : "chevron.right", size: 9, strong ? .white : .secondaryLabelColor)
-        // In the colour of the name beside it.
-        eye.image = browseSymbol("eye.fill", size: 9, strong ? .white : .labelColor)
-        count.textColor = strong ? .alternateSelectedControlTextColor.withAlphaComponent(0.85) : .secondaryLabelColor
+        // Only what's in sight, and only when it's another: a file's triangle and every row's eye but one are hidden,
+        // and giving a button its image again has it measured and drawn again. With 40 rows filled for a page turn
+        // under a held key, that was a third of what filling them cost.
+        if !arrow.isHidden {
+            let triangle = browseSymbol(isOpen ? "chevron.down" : "chevron.right", size: 9, strong ? .white : .secondaryLabelColor)
+            if arrow.image !== triangle { arrow.image = triangle }
+        }
+        if !eye.isHidden {
+            // In the colour of the name beside it.
+            let eyes = browseSymbol("eye.fill", size: 9, strong ? .white : .labelColor)
+            if eye.image !== eyes { eye.image = eyes }
+        }
+        let grey: NSColor = strong ? .alternateSelectedControlTextColor.withAlphaComponent(0.85) : .secondaryLabelColor
+        if !count.isHidden, count.textColor != grey { count.textColor = grey }
         // Only a checked file has one to show.
         guard !check.isHidden else { return }
         let which = "\(badge) \(strong)"

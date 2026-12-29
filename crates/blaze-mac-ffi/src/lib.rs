@@ -352,6 +352,7 @@ impl AppCoreHandle {
             core.persist_prefs = false;
             core.settings = blaze_app_core::settings::Settings::default();
             core.browse = Default::default(); // nor how whoever runs this left Browse
+            blaze_app_core::delete::leave_the_trash_alone(); // nor their Trash
         }
         // This host presents the Help panel + the empty-state Open panel natively
         // (task #54, mac-first): the core suppresses their HUD rasterization and signals
@@ -7746,6 +7747,10 @@ mod ffi {
         // each PanelsChanged. row -1: none.
         fn browse_name_picked(&mut self);
         fn browse_name_now(&mut self) -> BrowseAtFfi;
+        // Move to Trash in a row's right-click menu: what's selected goes, as after Command-Delete, with its question for more than one.
+        // And how many files and folders that is, as the question counts them.
+        fn browse_trash_picked(&mut self);
+        fn browse_trash_count(&self) -> usize;
         // The button beside View Folder that leads to the viewer's place, with the eye and this name ("": they're together), and the folder in
         // the tree that has the eye ("": none).
         fn browse_viewer_name(&self) -> String;

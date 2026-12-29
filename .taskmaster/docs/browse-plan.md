@@ -210,6 +210,25 @@ New Folder, Move and Copy to a folder (by dragging within Browse, and Copy and P
 
 ## Handoff
 
+- **2026-12-29 · Fabio · a page turn in the Mac's list under a held key.** Measured in the macOS 27 test Mac (several times slower than a
+  real one, so read shares, not milliseconds), release builds, a flat folder of 400 photos, the smallest rows in a tall window: 40 in sight.
+  - **The ruler:** a helper in the app scrolls the list by a page 60 times and times each turn's scroll (rows out and in), layout and
+    display. Three runs agree within half a millisecond. Before: 32.5 to 33.0 ms a turn. With the row views used again (89762b83):
+    10.2 to 10.9 ms. With the triangle and the eye painted only in sight (7c736403): 10.4 to 10.8 against 11.1 to 11.7 in the same hour.
+  - **What a turn is made of now** (`sample` while the helper turns pages): layers drawn again 40%, of which text 13% and views that
+    set their layer's contents 12%; rows put in and filled 30%, of which our filling 13%; layout 19%; constraints 5%. The pictures and
+    the core's rows don't show.
+  - **Tried and left out:** one layer for a row and what's in it (`canDrawSubviewsIntoLayer`): 11.3 to 12.0 ms, no better. A scroll
+    view that answers no to `mouseDownCanMoveWindow`: AppKit's walk for the window's drag regions went on through every row as before.
+  - **For after 0.12, two costs per photo, not per page**, from `sample` under a held Right arrow, about 2,150 samples of the app's own
+    thread in 5 s. With every photo the window's title changes. SwiftUI then lays out its whole tree
+    (`BarAppearanceBridge.updateWindowTitle` under `NSHostingView.layout`): 129 samples with Browse closed, 255 to 317 with the pane in
+    the tree, list or grid. And AppKit works out the window's drag regions anew (`_resetDragMarginsIfNeeded`), asking every view in
+    the window: 20 samples with Browse closed, 92 to 120 with 40 rows in sight. Together about a sixth of the app's thread while
+    blazing with Browse open. A hosting view of its own for the pane would keep a new title from laying the pane out. Nothing public
+    stops the walk that I found. The samples and the reader for them are with Fabio's private notes.
+  - **To go back:** `rowViewForRow` returning `BrowseRowView()` makes every row view new again.
+
 - **2026-12-29, later · Rowan, with Fabio, Ember and Giz.** On main: folder counts (`browse_counts.rs`, whose `may_look` keeps the system's
   permission question away), the button and the tree's eye for where the viewer is, Browse Files on the empty screen, and Browse going on into
   the next folder with the photo. **macOS 15.8.3 is cleared** (Fabio, 9b4b1bbe, both themes, list, grid, drags by a helper, Rename, counts,

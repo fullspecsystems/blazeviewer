@@ -94,6 +94,9 @@ fn several_are_counted_once() {
     settle(&mut core);
     core.browse_pick_all();
     core.effects.clear();
+    // A menu that names the number says the one the question will: fewer than there are selected rows.
+    assert_eq!(core.browse_trash_count(), 4);
+    assert!(core.browse_view().selected > 4);
     core.browse_trash_picked();
     let asked = core.effects.iter().find_map(|e| match e {
         contract::CoreEffect::ShowDeleteConfirm { name, many, .. } => Some((name.clone(), *many)),
