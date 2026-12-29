@@ -186,12 +186,32 @@ final class BrowseRenameField: NSTextField {
         usesSingleLineMode = true
         cell?.wraps = false
         cell?.isScrollable = true
+        wantsLayer = true
+        layer?.cornerRadius = 6
         layer?.zPosition = 3
         setAccessibilityLabel("Name")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// The system's field lets what's under it through (seen on macOS 27), and under it is the name that's being
+    /// changed: its letters showed behind the ones being typed. So the field has a ground of its own.
+    private func paint() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        paint()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
+    }
 }
 
 /// Why the name can't be, under the field.

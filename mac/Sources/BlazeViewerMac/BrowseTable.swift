@@ -269,7 +269,7 @@ final class BrowseMenu: NSObject {
         guard let url = model.url(at, isFolder: r.isFolder) else { return }
         menu.addItem(.separator())
         // The field opens on the name, as in Finder (the owner, 2026-12-29).
-        add("Rename") { model.beginName(at) }
+        add("Rename") { model.name(path: url.path, near: at.row) }
         place(menu, url, isFolder: r.isFolder, model)
     }
 

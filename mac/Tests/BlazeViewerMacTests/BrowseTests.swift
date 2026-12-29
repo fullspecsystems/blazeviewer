@@ -1830,6 +1830,48 @@ final class BrowseTests: XCTestCase {
         rename.leave()
     }
 
+    /// A menu may be open for seconds, and the rows may be read again under it. Rename is then about the file the menu
+    /// was opened on: not about nothing, and not about the file that has its row by now. That row is the selection, as it
+    /// is after a right-click in Finder, and the photo stays.
+    func testRenameFromAMenuThatWasOpenWhileTheRowsChanged() throws {
+        _ = NSApplication.shared
+        open("Iceland")
+        let (list, _, show) = try aList()
+        let rename = list.renaming
+        list.click(row: 1)
+        wait("in the viewer") { inViewer() == ["Black beach.jpg"] }
+        show()
+        let menu = NSMenu()
+        list.rowMenu(menu, row: 2)
+        let item = try XCTUnwrap(menu.items.first { $0.title == "Rename" })
+        // Meanwhile a file comes that's listed above it.
+        try picture(1).write(to: root.appending(path: "Iceland/Aurora.jpg"))
+        browse.readAgain()
+        wait("read again") { names().contains("Aurora.jpg") }
+        show()
+        XCTAssertEqual(names()[2], "Black beach.jpg", "its old row is another file's")
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        wait("the field") { rename.isOpen }
+        XCTAssertEqual(rename.field.stringValue, "Geyser.jpg")
+        XCTAssertEqual(rename.row, 3)
+        XCTAssertEqual(browse.selectedRows, [3])
+        XCTAssertEqual(inViewer(), ["Black beach.jpg"], "the photo stays")
+        rename.leave()
+
+        // And if the file is gone by then, nothing.
+        let other = NSMenu()
+        show()
+        list.rowMenu(other, row: 3)
+        let again = try XCTUnwrap(other.items.first { $0.title == "Rename" })
+        try FileManager.default.removeItem(at: root.appending(path: "Iceland/Geyser.jpg"))
+        browse.readAgain()
+        wait("read again") { !names().contains("Geyser.jpg") }
+        show()
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(again.action), to: again.target, from: again))
+        settle()
+        XCTAssertFalse(rename.isOpen)
+    }
+
     /// In the grid the field is under the picture where the name is, as wide as the tile, with its letters in the middle.
     func testTheFieldInTheGrid() throws {
         open("Iceland")

@@ -382,6 +382,17 @@ final class BrowseModel {
         let trouble = core.browse_name_trouble(name).toString()
         return trouble.isEmpty ? nil : trouble
     }
+    /// Rename in a row's right-click menu. That row becomes the selection, as it does in Finder, and the rest is as after
+    /// F2: the core says whose name is to be typed. A menu may be open for seconds while the rows are read again under
+    /// it. The row it was opened on is nobody's then, and Rename did nothing (seen once, 2026-12-29). So the file is
+    /// looked for by its path, as the field itself looks for it.
+    func name(path: String, near row: Int) {
+        refresh()
+        guard let row = self.row(ofPath: path, near: row) else { return }
+        pickRows(state.version, [row], keep: false)
+        namePicked()
+    }
+
     /// Somebody chose Rename for what's selected. The answer is in `nameNow`, like after F2 and after New Folder.
     func namePicked() { self.do { core.browse_name_picked() } }
     /// The row whose name somebody wants to type, once. For a new folder that's as soon as its row is there. Ask after each refresh.
