@@ -712,6 +712,12 @@ impl AppCore {
         if let Place::Folder(folder) = &self.browse.place {
             return name(folder);
         }
+        self.deck_title()
+    }
+
+    /// What the viewer has open is called, when that isn't a folder on disk.
+    fn deck_title(&self) -> String {
+        let name = |path: &Path| crate::fs_tree::display_name(path);
         // A PDF from an archive is called what it's called in there, and so is a folder in one.
         let scope = self
             .archive_scope
@@ -946,6 +952,25 @@ impl AppCore {
         let away = self.displayed_item.is_some() && !listed;
         self.browse.away.set(Some((now, away)));
         away
+    }
+
+    /// What the button says that leads Browse to the viewer ([`browse_show_current`](Self::browse_show_current)): the folder, archive or album
+    /// that's in the viewer. `None`: what's on screen is among the rows, so there's no button (the owner, 2026-12-29: beside View Folder, and
+    /// never an icon alone).
+    pub fn browse_viewer_name(&self) -> Option<String> {
+        if !self.viewer_is_elsewhere() {
+            return None;
+        }
+        let name = match self.place_of_viewer() {
+            // Browse is there, and the filter hides the photo.
+            place if place == self.browse.place => {
+                let photo = self.displayed_item.map(|i| self.source.name(i))?;
+                file_name(photo).to_string()
+            }
+            Place::Folder(folder) => crate::fs_tree::display_name(&folder),
+            Place::Deck => self.deck_title(),
+        };
+        Some(crate::browse_picks::short(&name))
     }
 
     /// Bring Browse to the photo on screen: its folder, and its row. Back leads to where somebody was.

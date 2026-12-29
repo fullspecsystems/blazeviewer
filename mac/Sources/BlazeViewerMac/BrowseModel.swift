@@ -133,6 +133,10 @@ final class BrowseModel {
     private(set) var pins: [String] = []
     /// `nil`: the viewer has a folder open, or an archive, or an album.
     private(set) var viewing: BrowseViewing?
+    /// The folder, archive or album in the viewer, for the button beside View Folder that leads there (`showCurrent`). "": Browse is there.
+    private(set) var viewerName = ""
+    /// The folder in the tree that has the eye, as the photo in the viewer has it in the list. "": none.
+    private(set) var eyeInTree = ""
     /// What the Mac adds to the sidebar. `nil` in a test: nobody's own folders belong in there.
     let places: BrowsePlaces?
     /// Goes up when somebody asks for the filter with ⌘F.
@@ -216,6 +220,10 @@ final class BrowseModel {
             : BrowseViewing(
                 name: w.name.toString(), here: w.here, folders: Int(w.folders), says: w.says.toString(), from: w.from.toString())
         if together != viewing { viewing = together }
+        let there = new.visible ? core.browse_viewer_name().toString() : ""
+        if there != viewerName { viewerName = there }
+        let eye = new.visible ? core.browse_eye_in_tree().toString() : ""
+        if eye != eyeInTree { eyeInTree = eye }
         if let at = nameNow() { naming = path(at) }
         if waitsForAName { beginWanted() }
     }
