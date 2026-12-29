@@ -361,6 +361,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::FullExif,
             Action::ShowImageText,
             Action::Help,
+            Action::Browse,
             Action::FolderTree,
             Action::Thumbnails,
             Action::TogglePanels,
@@ -916,6 +917,11 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::Info, "I"),
         one(Action::FullExif, "Shift+I"),
         (Action::Help, vec![p("/"), p("Shift+/")]),
+        // With a modifier, so that it also works while somebody types in Browse's filter (task #260).
+        #[cfg(target_os = "macos")]
+        one(Action::Browse, "Cmd+B"),
+        #[cfg(not(target_os = "macos"))]
+        one(Action::Browse, "Ctrl+B"),
         // The folder-tree overlay — Shift+F beside bare-F fullscreen (distinct chords).
         one(Action::FolderTree, "Shift+F"),
         // The Thumbnails strip — Shift+T beside Shift+F: the left pane's tab pair

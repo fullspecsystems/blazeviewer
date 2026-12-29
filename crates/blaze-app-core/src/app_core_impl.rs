@@ -776,6 +776,7 @@ impl AppCore {
             Action::Info => self.toggle_info(false),
             Action::FullExif => self.toggle_info(true),
             Action::Help => self.toggle_help(),
+            Action::Browse => self.toggle_browse(),
             Action::FolderTree => self.toggle_folder_tree(),
             Action::Thumbnails => self.toggle_thumbnails(),
             Action::ToggleSelected => self.toggle_selected(),
