@@ -90,13 +90,11 @@ struct BrowsePane: View {
             }
             HStack(spacing: 8) {
                 BrowseFilterField(browse: browse, asked: browse.filterAsked)
-                Picker("View", selection: Binding(get: { state.grid }, set: { browse.setGrid($0) })) {
-                    Image(systemName: "list.bullet").tag(false).help("As a list").accessibilityLabel("List")
-                    Image(systemName: "square.grid.2x2").tag(true).help("As pictures").accessibilityLabel("Grid")
+                HStack(spacing: 0) {
+                    look("square.grid.2x2", "Grid", "As pictures", state.grid) { browse.setGrid(true) }
+                    look("list.bullet", "List", "As a list", !state.grid) { browse.setGrid(false) }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                .background(.quaternary.opacity(0.5), in: Capsule())
             }
         }
         .padding(.horizontal, 8)
@@ -118,9 +116,25 @@ struct BrowsePane: View {
         .accessibilityLabel(name)
     }
 
+    /// As Finder marks its views: grey behind the one it is, not blue.
+    private func look(
+        _ icon: String, _ name: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 30, height: 22)
+                .background { if on { Capsule().fill(.quaternary) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     private func view(_ state: BrowseState, @ViewBuilder _ label: () -> some View) -> some View {
         Button { browse.viewThisFolder() } label: { label() }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .disabled(state.folder.isEmpty || !state.trouble.isEmpty)
             .help("Load everything in this folder into the viewer")
             .accessibilityLabel("View This Folder")

@@ -60,6 +60,9 @@ private final class BrowseFolderRowView: NSTableRowView {
 enum BrowseIcon {
     private static var kept: [String: NSImage] = [:]
 
+    /// The system's own, so it's Finder's folder on every macOS.
+    static let folder = NSWorkspace.shared.icon(for: .folder)
+
     static func of(_ row: BrowseRow) -> NSImage {
         let ending = row.isFolder ? "/" : (row.name as NSString).pathExtension.lowercased()
         if let had = kept[ending] { return had }
@@ -67,6 +70,18 @@ enum BrowseIcon {
         let icon = NSWorkspace.shared.icon(for: type)
         kept[ending] = icon
         return icon
+    }
+
+    private static var kinds: [String: String] = [:]
+
+    /// "JPEG image", in the Mac's own words.
+    static func kind(_ row: BrowseRow) -> String {
+        if row.isFolder { return UTType.folder.localizedDescription?.localizedCapitalized ?? "Folder" }
+        let ending = (row.name as NSString).pathExtension.lowercased()
+        if let had = kinds[ending] { return had }
+        let words = UTType(filenameExtension: ending)?.localizedDescription ?? (ending.isEmpty ? "" : ending.uppercased())
+        kinds[ending] = words
+        return words
     }
 }
 
@@ -169,13 +184,12 @@ private final class BrowseNameCell: NSTableCellView {
 }
 
 private final class BrowseTextCell: NSTableCellView {
-    private let text = label(NSFont.smallSystemFontSize)
+    private let text = label()
 
     init(right: Bool) {
         super.init(frame: .zero)
         text.textColor = .secondaryLabelColor
         text.alignment = right ? .right : .left
-        text.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         text.lineBreakMode = .byTruncatingTail
         addSubview(text)
         textField = text
@@ -214,20 +228,22 @@ struct BrowseList: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         private enum Column: String, CaseIterable {
-            case name, modified, size
+            case name, modified, size, kind
             var title: String {
                 switch self {
                 case .name: "Name"
                 case .modified: "Date Modified"
                 case .size: "Size"
+                case .kind: "Kind"
                 }
             }
-            /// The core's number for this order.
-            var order: Int {
+            /// The core's number for this order. It doesn't sort by kind.
+            var order: Int? {
                 switch self {
                 case .name: 1
                 case .size: 2
                 case .modified: 3
+                case .kind: nil
                 }
             }
             var id: NSUserInterfaceItemIdentifier { .init(rawValue) }
@@ -249,13 +265,15 @@ struct BrowseList: NSViewRepresentable {
             for c in Column.allCases {
                 let column = NSTableColumn(identifier: c.id)
                 column.title = c.title
-                column.sortDescriptorPrototype = NSSortDescriptor(key: c.rawValue, ascending: c == .name)
+                if c.order != nil {
+                    column.sortDescriptorPrototype = NSSortDescriptor(key: c.rawValue, ascending: c == .name)
+                }
                 switch c {
                 case .name: (column.minWidth, column.width) = (110, 220)
-                case .modified: (column.minWidth, column.width, column.maxWidth) = (84, 92, 200)
-                case .size: (column.minWidth, column.width, column.maxWidth) = (54, 66, 100)
+                case .modified: (column.minWidth, column.width, column.maxWidth) = (92, 96, 220)
+                case .size: (column.minWidth, column.width, column.maxWidth) = (62, 70, 110)
+                case .kind: (column.minWidth, column.width, column.maxWidth) = (80, 110, 220)
                 }
-                if c == .size { column.headerCell.alignment = .right }
                 table.addTableColumn(column)
             }
             table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
@@ -263,6 +281,7 @@ struct BrowseList: NSViewRepresentable {
             table.style = .inset
             table.rowHeight = 36
             table.intercellSpacing = NSSize(width: 6, height: 0)
+            table.usesAlternatingRowBackgroundColors = true // Finder's stripes
             table.allowsMultipleSelection = false
             table.allowsEmptySelection = true
             table.allowsTypeSelect = false
@@ -319,6 +338,7 @@ struct BrowseList: NSViewRepresentable {
             self.width = width
             table.tableColumn(withIdentifier: Column.modified.id)?.isHidden = width < 400
             table.tableColumn(withIdentifier: Column.size.id)?.isHidden = width < 230
+            table.tableColumn(withIdentifier: Column.kind.id)?.isHidden = width < 520
             table.frame.size.width = width
             table.sizeToFit()
         }
@@ -334,6 +354,16 @@ struct BrowseList: NSViewRepresentable {
             // By folder and by name are the same in one folder, so its arrow says so.
             let key = by ?? (now.folder.isEmpty ? nil : .name)
             let want = key.map { [NSSortDescriptor(key: $0.rawValue, ascending: !now.reversed)] } ?? []
+            for column in table.tableColumns {
+                // Finder greys the ones it doesn't go by.
+                let on = column.identifier == key?.id
+                column.headerCell.attributedStringValue = NSAttributedString(
+                    string: column.title,
+                    attributes: [
+                        .font: NSFont.systemFont(ofSize: 11, weight: on ? .semibold : .regular),
+                        .foregroundColor: on ? NSColor.labelColor : .secondaryLabelColor,
+                    ])
+            }
             guard table.sortDescriptors != want else { return }
             telling = true
             table.sortDescriptors = want
@@ -383,6 +413,7 @@ struct BrowseList: NSViewRepresentable {
             switch (cell, Column(rawValue: column.identifier.rawValue)) {
             case (let cell as BrowseNameCell, _): cell.show(r, r.isFolder ? nil : model.picture(row))
             case (let cell as BrowseTextCell, .size): cell.show(Self.size(r))
+            case (let cell as BrowseTextCell, .kind): cell.show(BrowseIcon.kind(r), help: BrowseIcon.kind(r))
             case (let cell as BrowseTextCell, _):
                 // As in Finder: the time only where there's room for it.
                 cell.show(Self.date(r, time: column.width >= 150), help: Self.date(r, time: true))
@@ -390,12 +421,21 @@ struct BrowseList: NSViewRepresentable {
             }
         }
 
+        /// "92 KB" and "--", as Finder writes them. `formatted(.byteCount)` would say "92 kB".
         static func size(_ row: BrowseRow) -> String {
-            row.size.map { $0.formatted(.byteCount(style: .file)) } ?? (row.isFolder ? "" : "–")
+            row.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "--"
         }
 
+        /// "Yesterday at 11:12 PM" and "Jun 15, 2025 at 9:06 AM", as Finder says it.
         static func date(_ row: BrowseRow, time: Bool) -> String {
-            row.modified?.formatted(date: .abbreviated, time: time ? .shortened : .omitted) ?? ""
+            row.modified.map { (time ? withTime : dayOnly).string(from: $0) } ?? "--"
+        }
+        private static let withTime = dates(.short)
+        private static let dayOnly = dates(.none)
+        private static func dates(_ time: DateFormatter.Style) -> DateFormatter {
+            let how = DateFormatter()
+            (how.dateStyle, how.timeStyle, how.doesRelativeDateFormatting) = (.medium, time, true)
+            return how
         }
 
         /// A wider column says more.
@@ -417,9 +457,10 @@ struct BrowseList: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
-            guard !telling, let now = tableView.sortDescriptors.first, let key = now.key, let by = Column(rawValue: key)
+            guard !telling, let now = tableView.sortDescriptors.first, let key = now.key,
+                let order = Column(rawValue: key)?.order
             else { return }
-            model.setSort(by.order, reversed: !now.ascending)
+            model.setSort(order, reversed: !now.ascending)
         }
 
         // MARK: Clicks
@@ -484,6 +525,7 @@ private final class BrowseFolderCell: NSTableCellView {
             busy.heightAnchor.constraint(equalToConstant: 12),
             icon.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 2),
             icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
             name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
@@ -501,7 +543,7 @@ private final class BrowseFolderCell: NSTableCellView {
         // Deep down there'd be no room left for the names.
         indent?.constant = 8 + CGFloat(min(row.depth, 8)) * 13
         toolTip = row.isUp ? "Show \(row.name) in the tree" : row.path
-        icon.image = symbol(row.isUp ? "arrow.up.left" : "folder.fill", size: 13, row.isUp ? .secondaryLabelColor : .controlAccentColor)
+        icon.image = row.isUp ? symbol("arrow.up.left", size: 13, .secondaryLabelColor) : BrowseIcon.folder
         let opens = row.hasChildren && !row.loading
         arrow.isHidden = !opens
         arrow.image = symbol(row.expanded ? "chevron.down" : "chevron.right", size: 9, .secondaryLabelColor)

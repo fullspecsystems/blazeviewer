@@ -4,29 +4,85 @@
 import AppKit
 import SwiftUI
 
+/// A name under its picture: over two lines if it has to, and shortened in the middle if that's not enough, as Finder does.
+@MainActor
+enum BrowseName {
+    static let font = NSFont.systemFont(ofSize: 12)
+    static let line: CGFloat = 15
+    private static var kept: [String: (String, NSSize)] = [:]
+    private static var width: CGFloat = 0
+
+    static func fit(_ name: String, _ width: CGFloat) -> (text: String, size: NSSize) {
+        if width != self.width || kept.count > 4000 { (kept, self.width) = ([:], width) }
+        if let had = kept[name] { return had }
+        var (text, size) = (name, measure(name, width))
+        if size.height > 2 * line + 1 {
+            // How many letters may stay, half of them at each end.
+            let letters = Array(name)
+            var (some, all) = (2, letters.count)
+            while some + 1 < all {
+                let n = (some + all) / 2
+                if measure(shortened(letters, n), width).height > 2 * line + 1 { all = n } else { some = n }
+            }
+            text = shortened(letters, some)
+            size = measure(text, width)
+        }
+        kept[name] = (text, size)
+        return (text, size)
+    }
+
+    private static func shortened(_ letters: [Character], _ n: Int) -> String {
+        String(letters.prefix((n + 1) / 2)) + "…" + String(letters.suffix(n / 2))
+    }
+
+    /// Asks a text field like the ones that show it. A sum of one's own is off by a point now and then, and then the
+    /// last word is on a line that nobody sees.
+    private static func measure(_ text: String, _ width: CGFloat) -> NSSize {
+        field.stringValue = text
+        let room = NSRect(x: 0, y: 0, width: width, height: 10_000)
+        let size = field.cell?.cellSize(forBounds: room) ?? .zero
+        return NSSize(width: min(size.width.rounded(.up), width), height: size.height.rounded(.up))
+    }
+
+    private static let field = makeField()
+
+    static func makeField() -> NSTextField {
+        let text = NSTextField(wrappingLabelWithString: "")
+        text.font = font
+        text.alignment = .center
+        text.isSelectable = false
+        return text
+    }
+}
+
 /// One picture with its name. It takes its own clicks, because the table around it only knows lines.
 private final class BrowseTile: NSView, NSDraggingSource {
-    static let name: CGFloat = 20
-    static let inset: CGFloat = 5
+    /// For two lines and the space around them.
+    static let name: CGFloat = 38
+    static let inset: CGFloat = 6
 
+    /// Behind the picture and behind the name of the one somebody is at.
+    private let back = NSView()
+    private let pill = NSView()
     private let image = NSImageView()
-    private let text = NSTextField(labelWithString: "")
+    private let text = BrowseName.makeField()
     private let dot = NSView()
     private let check = NSImageView()
     private var row = 0
     private var folder = false
+    private var whole = ""
+    private var focused = false
+    private var strong = false
     private var pressed: NSEvent?
     weak var grid: BrowseGrid.Coordinator?
 
     init() {
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 7
+        for v in [back, pill] { v.wantsLayer = true }
+        back.layer?.cornerRadius = 7
+        pill.layer?.cornerRadius = 4
         image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true
-        text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        text.alignment = .center
-        text.lineBreakMode = .byTruncatingMiddle
         dot.wantsLayer = true
         // On a photo that's orange itself, only the ring shows.
         dot.layer?.cornerRadius = 6
@@ -39,7 +95,7 @@ private final class BrowseTile: NSView, NSDraggingSource {
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Selected")?
             .withSymbolConfiguration(
                 .init(pointSize: 16, weight: .regular).applying(.init(paletteColors: [.white, .controlAccentColor])))
-        for v in [image, text, dot, check] { addSubview(v) }
+        for v in [back, pill, image, text, dot, check] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
@@ -51,27 +107,54 @@ private final class BrowseTile: NSView, NSDraggingSource {
 
     override func layout() {
         super.layout()
-        let i = Self.inset
-        image.frame = NSRect(x: i, y: i, width: bounds.width - 2 * i, height: bounds.height - Self.name - i)
-        text.frame = NSRect(x: 2, y: bounds.height - Self.name + 2, width: bounds.width - 4, height: 16)
-        dot.frame = NSRect(x: i + 5, y: i + 5, width: 12, height: 12)
-        check.frame = NSRect(x: bounds.width - i - 22, y: i + 2, width: 20, height: 20)
+        let box = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - Self.name).insetBy(dx: Self.inset, dy: Self.inset)
+        back.frame = box.insetBy(dx: 2 - Self.inset, dy: 2 - Self.inset)
+        // The view is as large as the picture in it, so its corners can be round.
+        let size = image.image?.size ?? box.size
+        let scale = min(box.width / max(size.width, 1), box.height / max(size.height, 1))
+        let (w, h) = ((size.width * scale).rounded(), (size.height * scale).rounded())
+        image.frame = NSRect(x: (box.midX - w / 2).rounded(), y: (box.midY - h / 2).rounded(), width: w, height: h)
+        let name = BrowseName.fit(whole, bounds.width - 8)
+        text.stringValue = name.text
+        let top = bounds.height - Self.name + 3
+        text.frame = NSRect(x: 4, y: top, width: bounds.width - 8, height: name.size.height)
+        pill.frame = NSRect(
+            x: (bounds.midX - name.size.width / 2 - 2).rounded(), y: top - 1, width: name.size.width + 4, height: name.size.height + 2)
+        dot.frame = NSRect(x: image.frame.minX + 5, y: image.frame.minY + 5, width: 12, height: 12)
+        check.frame = NSRect(x: image.frame.maxX - 22, y: image.frame.minY + 2, width: 20, height: 20)
     }
 
     func show(_ row: Int, _ r: BrowseRow, _ picture: NSImage?, focused: Bool, strong: Bool) {
         (self.row, folder) = (row, r.isFolder)
         image.image = picture ?? BrowseIcon.of(r)
-        text.stringValue = r.name
+        whole = r.name
+        // An icon has a shape of its own.
+        image.layer?.cornerRadius = picture == nil ? 0 : 5
+        image.layer?.masksToBounds = picture != nil
+        image.layer?.borderWidth = picture == nil ? 0 : 0.5
         text.textColor = focused && strong ? .alternateSelectedControlTextColor : .labelColor
         toolTip = r.folder.isEmpty ? r.name : "\(r.folder)/\(r.name)"
         dot.isHidden = !r.here
         check.isHidden = !r.checked
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color: NSColor =
-                !focused ? .clear : strong ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor
-            layer?.backgroundColor = color.cgColor
-        }
+        (self.focused, self.strong) = (focused, strong)
+        paint()
+        needsLayout = true
         setAccessibilityLabel(r.here ? "\(r.name), in the viewer" : r.name)
+    }
+
+    /// A layer keeps the colours it was given, so they're given again when the theme changes.
+    private func paint() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let grey = NSColor.unemphasizedSelectedContentBackgroundColor
+            back.layer?.backgroundColor = (focused ? grey : .clear).cgColor
+            pill.layer?.backgroundColor = (!focused ? .clear : strong ? .selectedContentBackgroundColor : grey).cgColor
+            image.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
     }
 
     // MARK: Clicks and dragging

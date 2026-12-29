@@ -118,17 +118,62 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(list.tableView(table, selectionIndexesForProposedSelection: []), [0], "a click beside the rows")
         XCTAssertEqual(list.tableView(table, selectionIndexesForProposedSelection: [2]), [2])
         // The header of Size, once and once more.
-        let size = try XCTUnwrap(table.tableColumns.last?.sortDescriptorPrototype)
+        let size = try XCTUnwrap(table.tableColumns[2].sortDescriptorPrototype)
         table.sortDescriptors = [size]
         XCTAssertEqual([browse.state.sortBy, browse.state.reversed ? 1 : 0], [2, 1], "the largest first")
         table.sortDescriptors = [try XCTUnwrap(size.reversedSortDescriptor as? NSSortDescriptor)]
         XCTAssertEqual([browse.state.sortBy, browse.state.reversed ? 1 : 0], [2, 0])
-        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, false, false])
+        XCTAssertEqual(table.tableColumns.map(\.title), ["Name", "Date Modified", "Size", "Kind"])
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, false, false, true])
         XCTAssertLessThanOrEqual(table.rect(ofColumn: 2).maxX, 400, "all of them are in sight")
         list.show(browse.state, width: 300)
-        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, true, false])
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, true, false, true])
+        list.show(browse.state, width: 560)
+        XCTAssertEqual(table.tableColumns.map(\.isHidden), [false, false, false, false])
+        XCTAssertLessThanOrEqual(table.rect(ofColumn: 3).maxX, 560)
         let dragged = list.tableView(table, pasteboardWriterForRow: 0) as? NSURL
         XCTAssertEqual(dragged?.path, root.appending(path: "Iceland/Day 2").path)
+    }
+
+    /// The words are Finder's: "92 KB", "--", "JPEG image".
+    func testItSaysThingsAsFinderDoes() {
+        let row = { (name: String, folder: Bool, size: Int64?) in
+            BrowseRow(name: name, isFolder: folder, folder: "", checked: false, here: false, size: size, modified: nil)
+        }
+        XCTAssertEqual(BrowseList.Coordinator.size(row("a.jpg", false, 92_000)), "92 KB")
+        XCTAssertEqual(BrowseList.Coordinator.size(row("a.mp4", false, 15_100_000)), "15.1 MB")
+        XCTAssertEqual(BrowseList.Coordinator.size(row("Trip", true, nil)), "--")
+        XCTAssertEqual(BrowseIcon.kind(row("a.JPG", false, 1)), "JPEG image")
+        let old = BrowseRow(
+            name: "a.jpg", isFolder: false, folder: "", checked: false, here: false, size: 1,
+            modified: Calendar.current.date(byAdding: .day, value: -1, to: .now))
+        XCTAssertEqual(BrowseList.Coordinator.date(old, time: false), "Yesterday")
+        XCTAssertTrue(BrowseList.Coordinator.date(old, time: true).hasPrefix("Yesterday at "))
+        XCTAssertEqual(BrowseList.Coordinator.date(row("Trip", true, nil), time: false), "--")
+        XCTAssertEqual(BrowseIcon.kind(row("Trip.jpg", true, nil)), "Folder")
+        XCTAssertEqual(BrowseIcon.kind(row("README", false, 1)), "")
+    }
+
+    /// A name takes two lines at most. What's left out is in its middle, so its ending can be read.
+    func testALongNameGoesOverTwoLines() {
+        XCTAssertEqual(BrowseName.fit("Geyser.jpg", 100).text, "Geyser.jpg")
+        XCTAssertLessThan(BrowseName.fit("Geyser.jpg", 100).size.height, 20)
+        let two = BrowseName.fit("Northern lights.jpg", 90)
+        XCTAssertEqual(two.text, "Northern lights.jpg")
+        XCTAssertGreaterThan(two.size.height, 25)
+        // On the test Mac the second word of these was on a line that nobody saw (2026-12-29).
+        for (name, width) in ["Black beach.jpg", "Glacier walk.jpg", "Old church.jpg"].flatMap({ n in (60...130).map { (n, $0) } }) {
+            let fit = BrowseName.fit(name, CGFloat(width))
+            let field = BrowseName.makeField()
+            field.stringValue = fit.text
+            let needs = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1000)).height ?? 0
+            XCTAssertLessThanOrEqual(needs, fit.size.height, "\(name) at \(width)")
+        }
+        let long = BrowseName.fit("Everybody at the harbour in the evening, waiting for the last ferry of the year.jpg", 90)
+        XCTAssertTrue(long.text.contains("…") && long.text.hasPrefix("Every") && long.text.hasSuffix(".jpg"), long.text)
+        XCTAssertLessThanOrEqual(long.size.height, 31)
+        XCTAssertLessThanOrEqual(long.size.width, 90)
+        XCTAssertFalse(BrowseName.fit("IMG_20250615_090612345_HDR_PORTRAIT_BURST_COVER.jpg", 90).text.isEmpty)
     }
 
     /// The mark is at the photo on screen, and goes along without the rows being made anew.
