@@ -264,7 +264,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             // pointer-nav hold-to-blaze); a quick click is a single advance.
             return holdNav(id, images: [symbol("chevron.left"), symbol("chevron.right")],
                            actionIds: ["prev", "next"], tips: ["Previous", "Next"],
-                           priority: .high, palette: "Navigate")
+                           menu: ["Previous", "Next"], priority: .high, palette: "Navigate")
         case .random:
             // Hold-capable too (holding blazes through the random walk). No mirrored-shuffle
             // glyph exists in SF Symbols — flip `shuffle` horizontally for the "previous
@@ -274,7 +274,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             // mismatched. Same pipeline → same size.
             return holdNav(id, images: [shuffleImage(flipped: true), shuffleImage(flipped: false)],
                            actionIds: ["random_prev", "random"],
-                           tips: ["Previous random", "Random"], palette: "Random")
+                           tips: ["Previous random", "Random"],
+                           menu: ["Previous Random", "Random"], palette: "Random")
         case .folderNav:
             // Previous / next FOLDER (the sibling-folder jump, `Alt+←`/`Alt+→`). Double
             // chevrons distinguish it from the single-chevron photo nav ("jump a whole group").
@@ -387,9 +388,12 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// `beginPointerNav`/`endPointerNav`, so holding blazes. `actionIds[i]` is the Action id
     /// for segment `i` (0 = left/previous, 1 = right/next). We rely on Tahoe styling the
     /// standalone control with Liquid Glass to match the native groups (owner-verified).
+    ///
+    /// `menu` names the two commands as the Go menu does, for the toolbar's » menu. A view can't be shown there, and
+    /// this one takes the mouse itself, so without that the item sat in the menu under its name and did nothing.
     private func holdNav(
         _ id: NSToolbarItem.Identifier, images: [NSImage], actionIds: [String], tips: [String],
-        priority: NSToolbarItem.VisibilityPriority = .standard, palette: String
+        menu: [String], priority: NSToolbarItem.VisibilityPriority = .standard, palette: String
     ) -> NSToolbarItem {
         let seg = HoldSegmentedControl()
         seg.segmentCount = images.count
@@ -410,7 +414,23 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         item.label = palette
         item.paletteLabel = palette
         item.visibilityPriority = priority
+        let overflow = NSMenuItem(title: palette, action: nil, keyEquivalent: "")
+        let commands = NSMenu(title: palette)
+        for (title, action) in zip(menu, actionIds) {
+            let entry = NSMenuItem(title: title, action: #selector(overflowFired(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = action
+            commands.addItem(entry)
+        }
+        overflow.submenu = commands
+        item.menuFormRepresentation = overflow
         return item
+    }
+
+    /// One step, as from the Go menu. Holding is for the buttons.
+    @objc private func overflowFired(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        model?.menuAction(id)
     }
 
     /// A native title group (text segments — Fit/Fill/1:1).

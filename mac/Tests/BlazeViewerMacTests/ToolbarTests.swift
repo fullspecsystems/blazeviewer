@@ -34,6 +34,27 @@ final class ToolbarTests: XCTestCase {
         return (controller, try XCTUnwrap(window.toolbar))
     }
 
+    /// In a narrow window, items move into the toolbar's » menu. Previous and Next, and the two Random buttons, are
+    /// views that take the mouse themselves, and a view can't go into a menu: they were there under their names,
+    /// "Navigate" and "Random", and choosing them did nothing. Now each opens its two commands, named as in the Go menu.
+    func testNavigateAndRandomWorkFromTheOverflowMenu() throws {
+        let (controller, toolbar) = try installed()
+        let expected: [(NSToolbarItem.Identifier, [String], [String])] = [
+            (.navigation, ["Previous", "Next"], ["prev", "next"]),
+            (.random, ["Previous Random", "Random"], ["random_prev", "random"]),
+        ]
+        for (id, titles, actions) in expected {
+            let item = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier == id })
+            let entries = try XCTUnwrap(item.menuFormRepresentation?.submenu?.items, id.rawValue)
+            XCTAssertEqual(entries.map(\.title), titles)
+            XCTAssertEqual(entries.compactMap { $0.representedObject as? String }, actions)
+            for entry in entries {
+                XCTAssertNotNil(entry.action)
+                XCTAssertTrue(entry.target === controller)
+            }
+        }
+    }
+
     /// An item put into the toolbar comes as it was made: Slideshow says "4s" whatever the interval is, and Play
     /// Animation looks ready on a still. They stayed so until something else changed. The toolbar now asks to be told
     /// the state again a moment after an item was added, when the item is among its items.
