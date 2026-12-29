@@ -258,6 +258,51 @@ fn a_launch_with_a_list_starts_where_it_was_told_to() {
     }
 }
 
+/// `blaze --start-at 2 FolderA`, and later the first photo of FolderB opened from Finder: FolderB's second photo came
+/// up. A folder's first batch took the launch's position each time a walk began, also for the same folder walked
+/// again.
+#[test]
+fn a_launch_with_a_folder_starts_where_it_was_told_to_and_only_then() {
+    let batch = |folder: &str, start: usize| {
+        let folder = PathBuf::from(folder);
+        let names = ["a.jpg", "b.jpg", "c.jpg"];
+        crate::scan::Resolved {
+            source: Arc::new(blaze_source::FsSource::new(
+                names.iter().map(|n| folder.join(n)).collect(),
+            )),
+            root: folder.clone(),
+            scan_root: Some(folder),
+            recursive: false,
+            start,
+        }
+    };
+    for launch in ["start-at", "reverse"] {
+        let mut core = test_core();
+        match launch {
+            "start-at" => core.launch.start_at = Some(crate::launch::StartAt::Index(2)),
+            _ => core.launch.reverse = true,
+        }
+        let told = if launch == "start-at" { 1 } else { 2 };
+        // What the launch opens.
+        core.scan_bootstrapped = false;
+        core.apply_scan_batch(batch("/photos/trip", 0));
+        assert_eq!(core.playlist.current(), Some(told), "{launch}");
+        // Something opened later, whose walk begins anew: the photo that was asked for.
+        core.scan_bootstrapped = false;
+        core.apply_scan_batch(batch("/photos/home", 0));
+        assert_eq!(core.scan_root.as_deref(), Some(Path::new("/photos/home")));
+        assert_eq!(
+            core.playlist.current(),
+            Some(0),
+            "{launch}: a photo opened later"
+        );
+        // The same folder walked again keeps the photo that's shown.
+        core.scan_bootstrapped = false;
+        core.apply_scan_batch(batch("/photos/home", 2));
+        assert_eq!(core.playlist.current(), Some(2), "{launch}: walked again");
+    }
+}
+
 /// A drive that answers when it's told to.
 fn asked(core: &mut AppCore) -> Sender<crate::opening::Found> {
     let (tell, answer) = channel();

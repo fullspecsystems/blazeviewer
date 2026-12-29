@@ -1292,9 +1292,12 @@ impl AppCore {
             self.scan_bootstrapped = true;
             // A `--start-at` / `--shuffle` / `--reverse` launch chooses the first photo shown over
             // this bootstrap batch (the deck wasn't listed at construction); else the plan's cursor.
-            let start = self
-                .launch_start_index(&*resolved.source)
-                .unwrap_or(resolved.start);
+            // Only for what comes up first, as in `open_list`: every walk that begins bootstraps
+            // again, and a photo opened later, or the same folder walked again, came up at the
+            // launch's position.
+            let first = self.source.is_empty();
+            let start = first.then(|| self.launch_start_index(&*resolved.source));
+            let start = start.flatten().unwrap_or(resolved.start);
             let remember = self.dir_scan.as_ref().is_none_or(|s| s.remember_folder);
             self.install_playlist(
                 resolved.source,
