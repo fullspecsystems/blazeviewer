@@ -102,6 +102,10 @@ pub enum Event {
     NameTreeFolder(PathBuf),
     /// A new folder in the one listed; its name is typed at once, when the core says so.
     NewFolder,
+    /// The files being viewed together, in the sidebar's "Viewing" (task #360): Browse lists just those.
+    AllOpen,
+    /// Away from them, back to the folder somebody was in before.
+    CloseViewing,
     /// Files dropped into a folder (task #360): moved on the same drive, copied from another, unless a key said which.
     Put {
         files: Vec<PathBuf>,
@@ -160,7 +164,8 @@ pub fn heading_text(view: &blaze_app_core::browse::View) -> String {
 
 /// The line at the foot, as Explorer's status bar has it: how many are listed, of how many, and how many are selected.
 /// Nothing while a folder is read or can't be.
-pub fn foot_text(view: &blaze_app_core::browse::View) -> String {
+/// `says`: what's being viewed together, while Browse lists it ("6 files from 2 folders"), in place of the count.
+pub fn foot_text(view: &blaze_app_core::browse::View, says: Option<&str>) -> String {
     if view.reading || view.trouble.is_some() {
         return String::new();
     }
@@ -168,7 +173,9 @@ pub fn foot_text(view: &blaze_app_core::browse::View) -> String {
         1 => "1 item".to_string(),
         n => format!("{} items", group(n)),
     };
-    let listed = if view.rows == view.of {
+    let listed = if let Some(says) = says.filter(|_| view.rows == view.of) {
+        says.to_string()
+    } else if view.rows == view.of {
         items(view.of)
     } else {
         format!("{} of {}", group(view.rows), items(view.of))
@@ -248,6 +255,11 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::RenameFolder { path, name } => _ = core.rename_folder(&path, &name),
         Event::NamePicked => core.browse_name_picked(),
         Event::Escape => core.browse_escape(),
+        Event::AllOpen => {
+            core.browse_take_keys(true);
+            core.browse_all_open();
+        }
+        Event::CloseViewing => core.browse_close_viewing(),
         Event::Put { files, folder, how } => _ = core.browse_put(files, &folder, how),
         Event::NameTreeFolder(_) => {}
         Event::NewFolder => {
