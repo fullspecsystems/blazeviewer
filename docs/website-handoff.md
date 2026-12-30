@@ -51,8 +51,8 @@ Folder, Undo, deleting or moving files.
 - **Numbers at the folders:** as many as Browse would list in there, one level down. None for Desktop, Documents, Downloads, other drives, other
   programs' data and cloud folders that aren't downloaded, until somebody has opened them. That's so that no permission question appears because
   of a number. Worth a sentence in the guide, because people will ask.
-- **Browse and the viewer:** they go together until somebody goes elsewhere in Browse. Then a button beside View Folder has an eye and the name of
-  the viewer's folder, and leads there. The same eye marks the photo in the list and the folder in the tree.
+- **Browse and the viewer:** they go together until somebody goes elsewhere in Browse. Then a button beside View Folder has an eye and says "Go to Viewed", whatever
+  is in the viewer, and leads to its folder with the file selected. The tooltip has the file's name. In a very narrow pane it's the eye alone. (Until 2026-12-30 it had the folder's name, so older pictures are out of date.) The same eye marks the photo in the list and the folder in the tree.
   When the photo is inside a folder that's listed, the eye is right after that folder's name.
 - **Typing letters in Browse's list** goes to the name that begins with them. Letters within a second belong together, capitals and accents don't count, the same letter again goes
   to the next one, and a space in the middle of a name is part of it. So **bare letters and numbers are no shortcuts while the list has the keys** (its selected rows are blue
@@ -83,7 +83,7 @@ Folder, Undo, deleting or moving files.
   Deleting asks first when some are in other folders. In an archive or a photo library it's only what's checked in there.
 - **Checked and selected are two things.** V checks, the checkmark says so, and it goes along from folder to folder. Selected are the blue rows of one list. Right-click has Check,
   Check 12 Files, and Select Checked Files. **All guides that say "selected" for photos with a checkmark need the new word**, and the pictures of those menus.
-- **View Folder** and the button with the eye are beside the filter now, or in a line of their own in a narrow window.
+- **View Folder** and **Go to Viewed** are beside the filter now, or in a line of their own in a narrow window.
 - **New files:** what another program adds, deletes or renames in the listed folder shows up by itself: at once on the Mac and Linux, within about two seconds on Windows. On Windows, a USB stick, card or network drive shows only what Explorer does there, and the rest when Blaze comes to the front. The size of a file that is still being written can be out of date in the list for a while.
 - **Progress:** moving, copying or deleting many or large files says how far it is after half a second. Esc stops it, what has arrived stays, and Undo takes
   it back.

@@ -35,8 +35,8 @@ with any pre-release suffix carried only by the tag.
   the photo, letters are shortcuts as before. Space and Backspace go to the next and the previous photo in both. Return hands the keys to the photo you've selected, and Command-K (Ctrl+K on Windows and Linux) checks files in both places.
 - On Windows and Linux, the usual shortcuts work beside the letters: Ctrl+O and Ctrl+Shift+O open a file and a folder, Ctrl+E is Export, Ctrl+I shows the detailed info, and F1
   shows the shortcuts.
-- An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, a button with the name of
-  the one you're viewing leads back to it.
+- An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, Go to Viewed
+  leads back to it.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
   also from and to Finder or Explorer. Undo takes each step back. Nothing is replaced: a file whose name is taken gets a number.
 - On the Mac, drag the icon in the title bar onto a folder in Browse to move the file you're viewing.

@@ -7928,7 +7928,8 @@ mod ffi {
         fn rename_after_crash(&mut self, choice: u8);
         // The button beside View Folder that leads to the viewer's place, with the eye and this name ("": they're together), and the folder in
         // the tree that has the eye ("": none).
-        fn browse_viewer_name(&self) -> String;
+        fn browse_viewed_tip(&self) -> String;
+        fn browse_go_to_viewed(&self) -> String;
         fn browse_eye_in_tree(&self) -> String;
         // The section Viewing at the top of the sidebar: its row, and the row's x. A click on the row is browse_all_open.
         fn browse_viewing(&self) -> BrowseViewingFfi;

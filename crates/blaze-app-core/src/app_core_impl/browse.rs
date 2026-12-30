@@ -1177,6 +1177,17 @@ impl AppCore {
         Some(crate::browse_picks::short(&name))
     }
 
+    /// What that button says, whatever is in the viewer (the owner, 2026-12-30: a folder's name was cut, "Show Current" didn't say what, and it isn't always a photo).
+    pub const GO_TO_VIEWED: &str = "Go to Viewed";
+
+    /// And its tooltip, which has the name. `None`: there's no button.
+    pub fn browse_viewed_tip(&self) -> Option<String> {
+        self.browse_viewer_name()?;
+        let file = file_name(self.source.name(self.displayed_item?));
+        let file = crate::browse_picks::short(file);
+        Some(format!("Go to “{file}”, which is in the viewer"))
+    }
+
     /// Bring Browse to the photo on screen: its folder, and its row. Back leads to where somebody was.
     pub fn browse_show_current(&mut self) {
         let Some(id) = self.displayed_item.map(|i| self.item_id(i)) else {

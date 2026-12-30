@@ -159,8 +159,8 @@ final class BrowseModel {
     private(set) var steps: [BrowseStep] = []
     @ObservationIgnored private var stepsOf: (version: UInt64, folder: String, title: String)?
     private(set) var address = BrowseAddressState()
-    /// The folder, archive or album in the viewer, for the button beside View Folder that leads there (`showCurrent`). "": Browse is there.
-    private(set) var viewerName = ""
+    /// The tooltip of Go to Viewed, the button beside View Folder that leads to what's in the viewer (`showCurrent`). "": Browse is there, and there's no button.
+    private(set) var viewedTip = ""
     /// The folder in the tree that has the eye, as the photo in the viewer has it in the list. "": none.
     private(set) var eyeInTree = ""
     /// What the Mac adds to the sidebar. `nil` in a test: nobody's own folders belong in there.
@@ -279,8 +279,8 @@ final class BrowseModel {
         let checked = new.visible ? BrowseCheckedFiles(count: Int(c.count), here: c.here, folders: Int(c.folders)) : BrowseCheckedFiles()
         if checked != checkedFiles { checkedFiles = checked }
         if new.visible { readSteps(new) }
-        let there = new.visible ? core.browse_viewer_name().toString() : ""
-        if there != viewerName { viewerName = there }
+        let tip = new.visible ? core.browse_viewed_tip().toString() : ""
+        if tip != viewedTip { viewedTip = tip }
         let eye = new.visible ? core.browse_eye_in_tree().toString() : ""
         if eye != eyeInTree { eyeInTree = eye }
         if watched.version != new.version || watched.visible != new.visible {
@@ -382,6 +382,9 @@ final class BrowseModel {
         guard on, state.hasKeys else { return }
         self.do { core.browse_take_keys(false) }
     }
+
+    /// The core's words, the same on every system.
+    @ObservationIgnored lazy var goToViewed = core.browse_go_to_viewed().toString()
 
     func takeKeys() { self.do { core.browse_take_keys(true) } }
     func click(_ row: Int) { self.do { _ = core.browse_click(state.version, UInt(row)) } }

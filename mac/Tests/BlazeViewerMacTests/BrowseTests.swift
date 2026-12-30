@@ -985,49 +985,45 @@ final class BrowseTests: XCTestCase {
         return (try XCTUnwrap(rep.tiffRepresentation), view.fittingSize.height)
     }
 
-    /// The button that leads to where the viewer is, and the one that loads into it, never become an icon alone, however
-    /// narrow the pane is (the owner, 2026-12-29, who took a reticle without words for the button that resets the zoom).
-    /// They're beside the filter while there's room, with the folder's name shortened first, and then they have a line of their own.
-    func testTheButtonsOfTheBarAlwaysHaveTheirWords() throws {
+    /// Go to Viewed and View have their words wherever both fit: beside the filter, or in a line of their own. In a pane too narrow for that the first one is its
+    /// eye alone, and View keeps its words (the owner, 2026-12-30). A click on a row changes both, and the bar is as high after it as before, or the list would move
+    /// under the pointer.
+    func testTheButtonsOfTheBarHaveTheirWords() throws {
         open("Iceland")
-        func bar(_ name: String, _ opens: String = "View Folder") -> (CGFloat) -> BrowseBar {
+        func bar(_ tip: String, _ opens: String = "View Folder") -> (CGFloat) -> BrowseBar {
             var now = browse.state
             (now.opens, now.canView) = (opens, true)
-            return { [browse] in BrowseBar(browse: browse!, state: now, viewing: nil, viewerName: name, width: $0) }
+            return { [browse] in BrowseBar(browse: browse!, state: now, viewing: nil, viewedTip: tip, width: $0) }
         }
-        let (long, other) = ("1_Primary photos of the trip", "9_Primary photos of the tri9")
-        for width: CGFloat in [660, 501, 330, BrowsePane.leastList] {
-            let (a, again) = (try drawn(bar(long), width: width), try drawn(bar(long), width: width))
-            XCTAssertEqual(a.picture, again.picture, "the same twice, or the rest says nothing (\(width))")
-            XCTAssertNotEqual(a.picture, try drawn(bar(other), width: width).picture, "the folder's name is drawn at \(width)")
-            XCTAssertNotEqual(
-                a.picture, try drawn(bar(long, "View 3 Files"), width: width).picture, "the other button's words at \(width)")
-            XCTAssertNotEqual(a.picture, try drawn(bar(""), width: width).picture, "no button without a name (\(width))")
-        }
-        // Two lines in a pane of the usual size, then three, and in the narrowest one a line for each button.
+        BrowseGlass.isDrawn = false
+        defer { BrowseGlass.isDrawn = true }
+        let tip = "Go to “Geyser.jpg”, which is in the viewer"
+        XCTAssertEqual(browse.goToViewed, "Go to Viewed")
+        let words = { (text: String) in (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width }
+        XCTAssertLessThanOrEqual(words(browse.goToViewed), BrowseBar.toViewed)
+        XCTAssertLessThanOrEqual(words("View 12 Folders"), BrowseBar.usualWords)
+        XCTAssertLessThanOrEqual(BrowseBar.inLine, 501, "the usual width has them beside the filter")
+        // However little room there is, neither gets narrower than its words: at the usual width one was drawn over the other.
+        func least(_ view: some View) -> CGFloat { NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1, height: BrowsePane.bar)).width }
+        let usual = bar(tip, "View 12 Folders")(501)
+        XCTAssertEqual(least(usual.toViewed(eyeAlone: false)), BrowseBar.around + words(browse.goToViewed), accuracy: 8)
+        XCTAssertEqual(least(usual.loads(tight: false)), BrowseBar.around + words("View 12 Folders"), accuracy: 8)
+        XCTAssertEqual(least(usual.toViewed(eyeAlone: true)), BrowsePane.bar, accuracy: 1)
         let lines = { (n: CGFloat) in n * BrowsePane.bar + (n - 1) * 6 + 16 }
-        let high = { (width: CGFloat) in try self.drawn(bar(long), width: width).height }
-        XCTAssertEqual(try high(660), lines(2), accuracy: 1)
-        XCTAssertEqual(try high(501), lines(2), accuracy: 1, "the usual width, with the name shortened")
-        XCTAssertEqual(try high(330), lines(3), accuracy: 1, "the buttons in a line of their own")
-        XCTAssertEqual(try high(BrowsePane.leastList), lines(4), accuracy: 1, "a line each")
-        // A click on a row changes what's in the viewer and what View says. The bar is as high after it as before, at
-        // every width, or the list would move under the pointer.
-        // What View says is never cut: it was "View…Folders" (Fabio, 2026-12-30).
-        for says in ["View Folder", "View 3 Folders", "View 12,345 Folders"] {
-            let wide = (says as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width
-            for width: CGFloat in [BrowseBar.inLine, 501, 660, 1200] {
-                let there = bar(long, says)(width).words
-                XCTAssertGreaterThanOrEqual(there.loads, wide, "\(says) at \(width)")
-                XCTAssertGreaterThanOrEqual(there.there, 20)
+        for (width, high) in [(660, 2), (501, 2), (BrowseBar.inLine - 1, 3), (330, 3), (BrowseBar.sideBySide - 1, 3), (BrowsePane.leastList, 3)] as [(CGFloat, CGFloat)] {
+            let with = try drawn(bar(tip), width: width)
+            XCTAssertEqual(with.picture, try drawn(bar(tip), width: width).picture, "the same twice, or the rest says nothing (\(width))")
+            XCTAssertNotEqual(with.picture, try drawn(bar(""), width: width).picture, "the button is there at \(width)")
+            XCTAssertNotEqual(with.picture, try drawn(bar(tip, "View 3 Files"), width: width).picture, "the other one's words at \(width)")
+            for other in [bar(""), bar(tip, "View 12 Folders"), bar(tip, "View 1,234 Files")] {
+                XCTAssertEqual(try drawn(other, width: width).height, lines(high), accuracy: 1, "\(width)")
             }
-        }
-        for width: CGFloat in [660, 501, BrowseBar.inLine, 395, 300, 225, BrowsePane.leastList] {
-            let usual = try high(width)
-            XCTAssertEqual(try drawn(bar(""), width: width).height, usual, "without the viewer's button at \(width)")
-            XCTAssertEqual(try drawn(bar("Rome"), width: width).height, usual, "with a short name at \(width)")
-            XCTAssertEqual(
-                try drawn(bar(long, "View 12,345 Folders"), width: width).height, usual, "with the longest words on View at \(width)")
+            if let shots = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] {
+                try with.picture.write(to: URL(fileURLWithPath: shots).appending(path: "viewed-\(Int(width)).tiff"))
+            }
+            // Nothing sticks out of the pane.
+            let view = NSHostingView(rootView: bar(tip, "View 12 Folders")(width))
+            XCTAssertLessThanOrEqual(view.fittingSize.width, width + 0.5, "\(width)")
         }
     }
 
@@ -1074,7 +1070,7 @@ final class BrowseTests: XCTestCase {
         wait("back") { BrowsePane.title(browse.state) == "Iceland" }
 
         // In a window: the field has the keys and the whole path selected.
-        let bar = { [browse] in BrowseBar(browse: browse!, state: browse!.state, viewing: nil, viewerName: "", width: 501) }
+        let bar = { [browse] in BrowseBar(browse: browse!, state: browse!.state, viewing: nil, viewedTip: "", width: 501) }
         let view = NSHostingView(rootView: bar().frame(width: 501, height: 400, alignment: .top).background(.white))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 501, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -1230,7 +1226,7 @@ final class BrowseTests: XCTestCase {
         browse.addressGo()
         for _ in 0..<100 where browse.state.reading || browse.address.open { settle() }
         XCTAssertEqual(URL(fileURLWithPath: browse.state.folder).lastPathComponent, root.lastPathComponent)
-        let bar = BrowseBar(browse: browse, state: browse.state, viewing: nil, viewerName: "", width: 501)
+        let bar = BrowseBar(browse: browse, state: browse.state, viewing: nil, viewedTip: "", width: 501)
         let view = NSHostingView(rootView: bar.frame(width: 501, height: 400, alignment: .top))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 501, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -1349,7 +1345,7 @@ final class BrowseTests: XCTestCase {
         browse.click(0)
         wait("Rome's photo is in the viewer") { inViewer() == ["Fountain.jpg"] }
         open("Iceland")
-        wait("Browse is somewhere else") { browse.viewerName == "Rome" }
+        wait("Browse is somewhere else") { browse.viewedTip == "Go to “Fountain.jpg”, which is in the viewer" }
         XCTAssertEqual(browse.eyeInTree, root.appending(path: "Rome").path)
 
         let side = BrowseSidebar.Coordinator(browse)
@@ -1383,7 +1379,7 @@ final class BrowseTests: XCTestCase {
         wait("Iceland's photo is in the viewer") { browse.eyeInTree == root.appending(path: "Iceland").path }
         show()
         XCTAssertEqual(eyes(), ["tree: Iceland"])
-        XCTAssertEqual(browse.viewerName, "", "Browse is there: no button")
+        XCTAssertEqual(browse.viewedTip, "", "Browse is there: no button")
 
         // Files viewed together: they have a row of their own, above these.
         let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }

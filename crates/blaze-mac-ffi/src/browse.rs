@@ -522,8 +522,13 @@ impl AppCoreHandle {
         }
     }
 
-    pub(crate) fn browse_viewer_name(&self) -> String {
-        self.core.browse_viewer_name().unwrap_or_default()
+    /// The tooltip of Go to Viewed. "": Browse is there, and there's no button.
+    pub(crate) fn browse_viewed_tip(&self) -> String {
+        self.core.browse_viewed_tip().unwrap_or_default()
+    }
+
+    pub(crate) fn browse_go_to_viewed(&self) -> String {
+        blaze_app_core::AppCore::GO_TO_VIEWED.into()
     }
 
     pub(crate) fn browse_eye_in_tree(&self) -> String {

@@ -99,7 +99,7 @@ struct BrowsePane: View {
     // MARK: - The bar
 
     private func bar(_ state: BrowseState) -> some View {
-        BrowseBar(browse: browse, state: state, viewing: browse.viewing, viewerName: browse.viewerName, width: list + (hasTree ? tree + 1 : 0))
+        BrowseBar(browse: browse, state: state, viewing: browse.viewing, viewedTip: browse.viewedTip, width: list + (hasTree ? tree + 1 : 0))
             .zIndex(2) // the offers of the address bar lie over the list
     }
 
@@ -184,9 +184,9 @@ struct BrowsePane: View {
 /// Browse's bar. Its first line leads somewhere: Back and Forward, Up, and the address (task #380). The second one is about what's listed: the filter, the
 /// types, two buttons with words, the one that leads to where the viewer is and the one that loads into it, and the list or the grid.
 ///
-/// Those two never become an icon alone, however narrow the pane is (the owner, 2026-12-29, who took a reticle without words for the button that resets the
-/// zoom). When there's no room for them, the folder's name is shortened first, and after that they have a line of their own. In the narrowest pane, where the
-/// two can't stand side by side with any words left, each has one.
+/// Those two have their words wherever they fit (the owner, 2026-12-29, who took a reticle without words for the button that resets the zoom): beside the filter,
+/// or in a line of their own when there's no room for that. Only where the two can't stand side by side is Go to Viewed the eye alone. It's the eye that marks
+/// the photo in the list and its folder in the sidebar.
 ///
 /// How many lines it is goes by the pane's width alone. The room is reckoned as if the viewer's button were there and with the other button's words at their
 /// usual length, because a click on a row changes both: the photo goes into the viewer, and View says how many are selected. Nothing may move under that click, or
@@ -195,36 +195,25 @@ struct BrowseBar: View {
     let browse: BrowseModel
     let state: BrowseState
     let viewing: BrowseViewing?
-    /// The folder, archive or album in the viewer. "": Browse is there, and there's no button for it.
-    let viewerName: String
+    /// The tooltip of Go to Viewed. "": Browse is there, and there's no button.
+    let viewedTip: String
     let width: CGFloat
 
-    /// How short the viewer's folder may get in its button before the buttons have a line of their own: a few letters and the dots.
-    static let leastName: CGFloat = 48
-    /// How wide "View 12 Folders" is. The other button says that, or something shorter, for nearly everybody. It's never cut: the number would be what's missing.
+    /// "Go to Viewed" beside its eye. The other button says "View 12 Folders" or something shorter for nearly everybody. Neither is ever cut. In a pane too narrow for both, the eye stays by itself, with the name in its tooltip (the owner, 2026-12-30).
+    static let toViewed: CGFloat = 82
     static let usualWords: CGFloat = 97
-    /// The room the viewer's button needs at its shortest: its edges, the eye and that name. And the other one.
-    static let leastThere: CGFloat = 11 + 20 + 5 + leastName + 11
-    static let usualLoads: CGFloat = 11 + 20 + 5 + usualWords + 11
+    /// What each has around its words: its edges and its picture.
+    static let edge: CGFloat = 10
+    static let around: CGFloat = edge + 20 + 5 + edge
     /// From this width on the two are in the line of the filter, which keeps enough room for a word. Beside it are the types and the two looks.
-    static let inLine: CGFloat = 16 + 104 + 8 + 40 + 8 + leastThere + 6 + usualLoads + 8 + 64
+    static let inLine: CGFloat = 16 + 80 + 8 + 40 + 8 + around + toViewed + 6 + around + usualWords + 8 + 64
     /// From this one on they're at least side by side.
-    static let sideBySide: CGFloat = 16 + leastThere + 6 + usualLoads
+    static let sideBySide: CGFloat = 16 + around + toViewed + 6 + around + usualWords
 
     /// Among the files that are viewed together (task #361) Back says where it leads, and what can't be done there isn't
     /// offered: there's no folder above them, and they're in the viewer already.
     private var among: BrowseViewing? { viewing.flatMap { $0.here ? $0 : nil } }
     private var views: Bool { among == nil || state.canView }
-
-    /// How wide the words of the two buttons are beside the filter: as they are, or shortened. Of a wide pane they get more than their least, and the filter
-    /// has the rest.
-    var words: (there: CGFloat, loads: CGFloat) {
-        func wide(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width) + 1 }
-        let more = max(width - Self.inLine, 0) * 0.3
-        let loads = wide(state.opens)
-        let left = max(Self.leastName + more + Self.usualWords - loads, 20)
-        return (min(wide(viewerName), left), loads)
-    }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -233,33 +222,23 @@ struct BrowseBar: View {
                 BrowseAddress(browse: browse, title: BrowsePane.title(state))
             }
             .zIndex(1)
-            if width < Self.sideBySide {
-                HStack(spacing: 0) {
+            if width < Self.inLine {
+                let tight = width < Self.sideBySide
+                HStack(spacing: 4) {
+                    if !viewedTip.isEmpty { toViewed(eyeAlone: tight) }
                     Spacer(minLength: 0)
-                    if views { loads(nil) }
-                }
-                .frame(height: BrowsePane.bar)
-                HStack(spacing: 0) {
-                    if !viewerName.isEmpty { there(nil) }
-                    Spacer(minLength: 0)
-                }
-                .frame(height: BrowsePane.bar)
-            } else if width < Self.inLine {
-                HStack(spacing: 6) {
-                    if !viewerName.isEmpty { there(nil) }
-                    Spacer(minLength: 0)
-                    if views { loads(nil) }
+                    if views { loads(tight: tight) }
                 }
                 .frame(height: BrowsePane.bar)
             }
             HStack(spacing: 8) {
                 // The one field in every width, or it would lose what's typed and the keys while somebody makes the pane wider.
-                BrowseFilterField(browse: browse, asked: browse.filterAsked).frame(minWidth: 80)
+                BrowseFilterField(browse: browse, asked: browse.filterAsked).frame(minWidth: 50)
                 BrowseTypes(browse: browse)
                 if width >= Self.inLine {
                     HStack(spacing: 6) {
-                        if !viewerName.isEmpty { there(words.there) }
-                        if views { loads(words.loads) }
+                        if !viewedTip.isEmpty { toViewed(eyeAlone: false) }
+                        if views { loads(tight: false) }
                     }
                 }
                 HStack(spacing: 0) {
@@ -309,20 +288,21 @@ struct BrowseBar: View {
 
     /// Where the viewer is, when Browse is somewhere else: the eye that marks the photo in the list, and the folder's
     /// name. A click lists that folder. `width`: of the name, or as much as there is.
-    private func there(_ width: CGFloat?) -> some View {
+    func toViewed(eyeAlone: Bool) -> some View {
         Button { browse.showCurrent() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "eye")
-                Text(viewerName).lineLimit(1).truncationMode(.middle).frame(width: width)
+                if !eyeAlone { Text(browse.goToViewed).lineLimit(1).fixedSize() }
             }
-            .padding(.horizontal, 11)
+            .padding(.horizontal, eyeAlone ? 0 : Self.edge)
+            .frame(width: eyeAlone ? BrowsePane.bar : nil)
             .frame(height: BrowsePane.bar)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .browseGlass(Capsule())
-        .help("Show in Browse what's in the viewer")
-        .accessibilityLabel("Show \(viewerName) in Browse")
+        .help(viewedTip)
+        .accessibilityLabel(browse.goToViewed)
     }
 
     /// The button is as wide for one folder as for another. Which one it is, is in the blue row, and here (the owner, 2026-12-30: a name "almost never fits").
@@ -333,13 +313,13 @@ struct BrowseBar: View {
     }
 
     /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
-    private func loads(_ width: CGFloat?) -> some View {
+    func loads(tight: Bool) -> some View {
         Button { browse.viewPicked() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "photo")
-                Text(state.opens).lineLimit(1).truncationMode(.middle).frame(width: width)
+                Text(state.opens).lineLimit(1).minimumScaleFactor(tight ? 0.8 : 1).fixedSize(horizontal: !tight, vertical: false)
             }
-            .padding(.horizontal, 11)
+            .padding(.horizontal, tight ? 8 : Self.edge)
             .frame(height: BrowsePane.bar)
             .contentShape(Capsule())
         }
@@ -390,13 +370,16 @@ extension View {
     /// none, and buttons had a plain grey behind them.
     @ViewBuilder
     fileprivate func browseGlass(_ shape: some Shape) -> some View {
-        if #available(macOS 26, *) {
+        if #available(macOS 26, *), BrowseGlass.isDrawn {
             glassEffect(.regular.interactive(), in: shape)
         } else {
             background(.quaternary.opacity(0.6), in: shape)
         }
     }
 }
+
+/// Glass is only drawn on a screen. A test that looks at a picture has the buttons as they are before macOS 26.
+@MainActor enum BrowseGlass { static var isDrawn = true }
 
 /// Which types of files are listed. The core knows the types and how many there are of each, so a new one is in this menu
 /// without anything done to it. Only what the folder has is offered.
