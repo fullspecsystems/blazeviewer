@@ -6955,6 +6955,8 @@ mod ffi {
         selected: usize,
         selection: u64,
         // What the button for browse_view_picked says, and whether there's anything to view.
+        // What to say below the list instead of the numbers: the name that is being typed.
+        typed: String,
         opens: String,
         can_view: bool,
         // Nothing to show yet, or the rows are still the old ones.
@@ -7942,6 +7944,17 @@ mod ffi {
         fn browse_scrolled(&mut self, version: u64, row: usize);
         fn browse_check(&mut self, version: u64, row: usize, through: bool) -> bool;
         fn browse_take_keys(&mut self, take: bool);
+        // Before `key_down`: a letter typed in the list leads to a name (task #384). True: the list has taken it.
+        fn browse_type(
+            &mut self,
+            key: &str,
+            ctrl: bool,
+            shift: bool,
+            alt: bool,
+            logo: bool,
+            prints: &str,
+            is_repeat: bool,
+        ) -> bool;
         // The Thumbnails strip (task #83).
         fn thumbs_visible(&self) -> bool;
         fn left_tab(&self) -> u8;

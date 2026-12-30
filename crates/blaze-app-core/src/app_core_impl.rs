@@ -31,6 +31,7 @@ pub mod browse_put;
 mod browse_size;
 mod browse_tiles;
 pub(crate) mod browse_tree;
+pub(crate) mod browse_type;
 pub mod browse_viewing;
 pub(crate) mod browse_watch;
 mod bursts;

@@ -131,9 +131,9 @@ struct BrowsePane: View {
 
     private func foot(_ state: BrowseState) -> some View {
         HStack(spacing: 8) {
-            Text(Self.count(state, browse.viewing, listsChecked: browse.checkedFiles.here))
+            Text(state.typed.isEmpty ? Self.count(state, browse.viewing, listsChecked: browse.checkedFiles.here) : state.typed)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(state.typed.isEmpty ? .secondary : .primary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .center)
             // Where Finder has it. A narrow pane needs the room for the words.

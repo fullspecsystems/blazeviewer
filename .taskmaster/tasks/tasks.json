@@ -2472,7 +2472,7 @@
       {
         "id": 362,
         "title": "Browse: notice what changes in the listed folder",
-        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing. 2026-12-29: the core (browse_watch.rs) says which folders to watch and when to read them again; the Mac watches with a dispatch source for each. Owed: Windows with SHChangeNotifyRegister (a handle on the folder would keep others from renaming what it's in), Linux with inotify. Not in it: the viewer's own deck, which still needs Refresh for new files.",
+        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing. 2026-12-29: the core (browse_watch.rs) says which folders to watch and when to read them again; the Mac watches with a dispatch source for each. Owed: Windows with SHChangeNotifyRegister (a handle on the folder would keep others from renaming what it's in), Linux with inotify. Not in it: the viewer's own deck, which still needs Refresh for new files. Fabio, 2026-12-30: a large file that is still arriving gets a half picture, black below, that grows with each reading. It could keep its plain icon until its size stays the same.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [
@@ -2692,8 +2692,8 @@
       {
         "id": 384,
         "title": "Browse: typing letters goes to the file with that name",
-        "description": "The owner, 2026-12-30: \"Typing letters does not navigate to the item with those letters. And it should.\" Proposed: letters and digits belong to whoever has the keys, the list or the photo. Return on a photo hands it the keys, Command-K (Ctrl+K) checks files in both places, signs such as + and / stay shortcuts unless a name is being typed, Space within a second of a letter belongs to the name, and what's typed is shown below the list. Waiting for the owner's answer about Return and Command-K. In the core (browse_keys.rs), for all three systems.",
-        "status": "pending",
+        "description": "The owner, 2026-12-30: \"Typing letters does not navigate to the item with those letters. And it should.\" Proposed: letters and digits belong to whoever has the keys, the list or the photo. Return on a photo hands it the keys, Command-K (Ctrl+K) checks files in both places, signs such as + and / stay shortcuts unless a name is being typed, Space within a second of a letter belongs to the name, and what's typed is shown below the list. The owner accepted all of it the same night. In the core (browse_keys.rs), for all three systems. Done in the core (app_core_impl/browse_type.rs) and on the Mac. Windows and Linux: call browse_type with what a key prints before handing on the key, and show View.typed below the list.",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [
           260
@@ -2702,12 +2702,23 @@
       },
       {
         "id": 385,
-        "title": "Checked files in other folders: should the viewer's commands mean them, too?",
-        "description": "Found by Fabio, 2026-12-30: the sidebar says Checked 3, and beside the photo the File menu says Rename 1 Checked File, because the viewer's commands only mean the checked files in its own folder. Either they mean all of them, with the number and the folders in every question before deleting, or their words say that it's only those here. The owner decides.",
-        "status": "pending",
-        "priority": "medium",
+        "title": "Checked files in other folders: the viewer's commands mean them, too",
+        "description": "Found by Fabio, 2026-12-30: the sidebar says Checked 3, and beside the photo the File menu says Rename 1 Checked File, because the viewer's commands only mean the checked files in its own folder. Either they mean all of them, with the number and the folders in every question before deleting, or their words say that it's only those here. The owner decides. The owner, 2026-12-30: Rename, Move and Delete beside the photo mean all checked files (\"Yeah, I think that makes sense\").",
+        "status": "in-progress",
+        "priority": "high",
         "dependencies": [
           377
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 386,
+        "title": "A second set of shortcuts with Command or Ctrl, for what works everywhere",
+        "description": "The owner, 2026-12-30: \"I suspect that I'm going to have to revisit a lot of the hotkeys and make them modifier combos.\" Proposed: bare letters stay with what's about the photo, and what's about files, windows and the app gets the usual combination as well, which works in Browse's list, too (Ctrl+O is missing on Windows and Linux). First a table of all shortcuts with a proposal for each, checked against the systems' own and the French and German layouts. The owner decides on it before anything changes.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          384
         ],
         "subtasks": []
       }

@@ -29,6 +29,8 @@ with any pre-release suffix carried only by the tag.
   type or paste a path: folders are suggested as you type, and the path to a photo opens its folder with that photo on screen.
 - All the files you've checked with V are together under Checked in the sidebar, whichever folders they're in. Shift-V leads there from anywhere. Select
   them there to rename, move or delete them. Point at the entry and click the x to uncheck them all.
+- Type the first letters of a name in Browse's list to go to that file or folder, as in Finder and Explorer. The line below the list shows what you've typed. Beside
+  the photo, letters are shortcuts as before. Return hands the keys to the photo you've selected, and Command-K (Ctrl+K on Windows and Linux) checks files in both places.
 - An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, a button with the name of
   the one you're viewing leads back to it.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,

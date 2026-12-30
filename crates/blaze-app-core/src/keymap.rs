@@ -947,7 +947,11 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // (bare T is ShowImageText). Task #83.
         one(Action::Thumbnails, "Shift+T"),
         // V looks like the checkmark it makes (task #259).
-        one(Action::ToggleSelected, "V"),
+        // In Browse's list a bare letter leads to a name, so there's one that works in both places (the owner, 2026-12-30).
+        #[cfg(target_os = "macos")]
+        (Action::ToggleSelected, vec![p("V"), p("Cmd+K")]),
+        #[cfg(not(target_os = "macos"))]
+        (Action::ToggleSelected, vec![p("V"), p("Ctrl+K")]),
         one(Action::ShowSelected, "Shift+V"),
         one(
             Action::SelectAll,

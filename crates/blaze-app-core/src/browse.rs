@@ -197,6 +197,8 @@ pub struct View {
     /// What the button says that opens the selected folder or files, or the listed folder, and whether it can.
     pub opens: String,
     pub can_view: bool,
+    /// What to say in the line below the list instead of the numbers: the name that's being typed. "" for nothing.
+    pub typed: String,
     /// The row at the top of the view, for coming back to it.
     pub top: Option<usize>,
     /// The keys are Browse's: the arrows move the focus, and Return opens it.
@@ -424,6 +426,8 @@ pub struct Browse {
     pub(crate) looks_soon: bool,
     /// The same for Return in the filter, which opens what was found.
     pub(crate) opens_soon: bool,
+    /// The name somebody is typing, to go to it.
+    pub(crate) typing: crate::app_core_impl::browse_type::Typing,
     /// The last key press meant something here, so nobody else may take it for theirs.
     pub(crate) took_key: bool,
     /// Where Browse begins with nothing open, when the folder before it isn't there. Nobody has chosen any of them.

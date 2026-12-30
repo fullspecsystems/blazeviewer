@@ -10,8 +10,10 @@ use std::time::{Instant, UNIX_EPOCH};
 use blaze_app_core::app_core_impl::browse_put::Put;
 use blaze_app_core::browse::{At, Layout, Sort, SortBy};
 use blaze_app_core::browse_picks::Pick;
+use blaze_app_core::contract::Modifiers;
 use blaze_app_core::media::{Media, Types};
 use blaze_app_core::quick_sort::SortMode;
+use blaze_app_core::BlazeKey;
 
 use crate::{ffi, AppCoreHandle};
 
@@ -132,6 +134,7 @@ impl AppCoreHandle {
             title: view.title,
             selected: view.selected,
             selection: view.selection,
+            typed: view.typed,
             opens: view.opens,
             can_view: view.can_view,
             can_go_back: view.can_go_back,
@@ -671,6 +674,30 @@ impl AppCoreHandle {
     pub(crate) fn browse_check(&mut self, version: u64, row: usize, through: bool) -> bool {
         self.core.now = Instant::now();
         self.core.browse_check(At { version, row }, through)
+    }
+
+    /// What a key prints. Whether the list has taken it, and it's no shortcut any more.
+    pub(crate) fn browse_type(
+        &mut self,
+        key: &str,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        logo: bool,
+        prints: &str,
+        is_repeat: bool,
+    ) -> bool {
+        let Some(key) = BlazeKey::from_name(key) else {
+            return false;
+        };
+        let mods = Modifiers {
+            ctrl,
+            shift,
+            alt,
+            logo,
+        };
+        self.core.now = Instant::now();
+        self.core.browse_type(key, mods, prints, is_repeat)
     }
 
     pub(crate) fn browse_take_keys(&mut self, take: bool) {

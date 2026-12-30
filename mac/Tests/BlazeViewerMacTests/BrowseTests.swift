@@ -920,6 +920,23 @@ final class BrowseTests: XCTestCase {
         try press("\u{1B}", 0x35)
         settle()
         XCTAssertFalse(browse.address.open, "Esc is the field's")
+
+        // In the list, letters lead to a name, and beside the photo they're shortcuts.
+        browse.openAddress()
+        browse.addressTyped(root.path + "/Iceland")
+        browse.addressGo()
+        for _ in 0..<100 where browse.state.rows == 0 || browse.address.open { settle() }
+        browse.takeKeys()
+        XCTAssertTrue(browse.state.hasKeys)
+        let last = browse.state.rows - 1
+        let name = browse.row(last).name
+        for letter in name.prefix(3) { try press(String(letter).lowercased(), 0x2E) }
+        settle()
+        XCTAssertEqual(browse.state.typed, "Go to “\(name.prefix(3).lowercased())”")
+        XCTAssertTrue(browse.row(try XCTUnwrap(browse.state.focus)).name.lowercased().hasPrefix(name.prefix(3).lowercased()))
+        try press("\u{F701}", 0x7D, [.numericPad, .function])
+        settle()
+        XCTAssertEqual(browse.state.typed, "", "an arrow is no letter")
         browse.toggle()
         XCTAssertFalse(browse.state.visible)
     }

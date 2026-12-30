@@ -761,7 +761,8 @@ impl AppCore {
         let next = if soon { self.frame_interval } else { LATER };
         let waiting = soon || drives.iter().any(Option::is_some);
         let next = waiting.then(|| now + next);
-        next.into_iter().chain(watch).min()
+        let typing = self.tick_browse_typing();
+        next.into_iter().chain(watch).chain(typing).min()
     }
 
     // ── What a host draws ──
@@ -799,6 +800,7 @@ impl AppCore {
                 Place::Deck | Place::Checked => None,
             },
             is_checked_list: b.place == Place::Checked,
+            typed: b.typing.words(),
             title: self.browse_title(),
             checks: self.selection.changes(),
             reading: b.reading.is_some() && b.listing.is_none(),
@@ -1214,6 +1216,7 @@ impl AppCore {
     /// A click on a row. It takes the keys, and a photo is on screen at once (the owner, 2026-12-28).
     pub fn browse_click(&mut self, at: At) -> bool {
         self.browse_take_keys(true);
+        self.browse_typed_it();
         let there = self.browse_focus(at);
         if there {
             self.browse_look();

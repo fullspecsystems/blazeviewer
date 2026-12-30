@@ -921,6 +921,15 @@ final class CoreModel {
             if f.contains(.command), exportSizeEdit != nil { flushExportSizeEdit() }
             // Only the window knows about its own full screen, where Esc may ask first and F leaves it.
             if !event.isARepeat { tellAboutNativeFullScreen() }
+            // In Browse's list, letters lead to a name (the owner, 2026-12-30).
+            if browse.state.visible,
+                core.browse_type(
+                    name, f.contains(.control), f.contains(.shift), f.contains(.option), f.contains(.command), event.characters ?? "", event.isARepeat)
+            {
+                kick()
+                drainEffects()
+                return nil
+            }
             core.key_down(
                 name,
                 f.contains(.control),

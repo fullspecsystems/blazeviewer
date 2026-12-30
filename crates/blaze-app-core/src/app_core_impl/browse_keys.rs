@@ -15,6 +15,7 @@ impl AppCore {
         if std::mem::replace(&mut self.browse.has_keys, take) == take {
             return;
         }
+        self.browse_typed_it();
         // A key that's held to go through photos is let go of here, where the viewer won't hear about it.
         self.held.clear();
         self.hold_start = None;
@@ -123,6 +124,7 @@ impl AppCore {
     }
 
     fn browse_does(&mut self, meaning: Meaning) -> bool {
+        self.browse_typed_it();
         let view = self.browse_view();
         let (version, focus) = (view.version, view.focus);
         let page = self.browse.tiles.in_view;
@@ -140,7 +142,14 @@ impl AppCore {
             Meaning::Unfold(open) => self.browse_unfold(open),
             Meaning::First => _ = self.browse_focus(to(0)),
             Meaning::Last => _ = self.browse_focus(to(view.rows.saturating_sub(1))),
-            Meaning::Open => _ = self.browse_open_focus(),
+            Meaning::Open => {
+                let folder = focus.and_then(|row| self.browse_row(row));
+                let folder = folder.is_none_or(|row| row.is_folder);
+                // What was opened gets the keys, so that its shortcuts work: in the list, letters lead to names (the owner, 2026-12-30).
+                if self.browse_open_focus() && !folder {
+                    self.browse_take_keys(false);
+                }
+            }
             Meaning::Up => _ = self.browse_up(),
             Meaning::Back => _ = self.browse_back(),
             Meaning::Forward => _ = self.browse_forward(),

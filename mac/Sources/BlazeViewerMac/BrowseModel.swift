@@ -109,6 +109,8 @@ struct BrowseState: Equatable {
     var selected = 0
     var selection: UInt64 = 0
     /// What the button says that shows the selected folder or files, or the listed folder, and whether it can.
+    /// What to say below the list instead of the numbers: the name that's being typed.
+    var typed = ""
     var opens = ""
     var canView = false
     var reading = false
@@ -232,7 +234,7 @@ final class BrowseModel {
             filter: v.filter.toString(), sortBy: Int(v.sort_by), reversed: v.reversed, grid: v.grid,
             size: CGFloat(v.size), rows: Int(v.rows), of: Int(v.of),
             folder: v.folder.toString(), title: v.title.toString(),
-            selected: Int(v.selected), selection: v.selection, opens: v.opens.toString(), canView: v.can_view, reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
+            selected: Int(v.selected), selection: v.selection, typed: v.typed.toString(), opens: v.opens.toString(), canView: v.can_view, reading: v.reading, pending: v.pending, trouble: v.trouble.toString(),
             notAllowed: v.not_allowed,
             canGoBack: v.can_go_back, canGoForward: v.can_go_forward, canGoUp: v.can_go_up,
             focus: v.focus < 0 ? nil : Int(v.focus), top: v.top < 0 ? nil : Int(v.top), onScreen: v.on_screen, hasKeys: v.has_keys,
