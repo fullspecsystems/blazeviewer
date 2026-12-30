@@ -6216,7 +6216,13 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::KeyboardInput {
-                event: KeyEvent { state, repeat, .. },
+                event:
+                    KeyEvent {
+                        state,
+                        repeat,
+                        text,
+                        ..
+                    },
                 ..
             } if key_code.is_some() => match state {
                 ElementState::Pressed if self.search_takes(code, alt_gr, event_loop) => {}
@@ -6368,11 +6374,18 @@ impl ApplicationHandler for App {
                         // the SAME entry point the macOS Swift host drives (NS0 Phase C2). Keys the
                         // keymap can't name map to `None` and are ignored. `mods` is the tracked
                         // modifier state (updated by `ModifiersChanged`).
-                        self.core.handle(contract::CoreEvent::KeyDown {
-                            key,
-                            mods: self.core.mods,
-                            repeat,
-                        });
+                        // Letters typed in Browse's list go to the file with that name (task #384): the core says whether
+                        // the list has taken the key, and then it's no shortcut. Its release goes on as usual.
+                        let typed = text.as_deref().unwrap_or_default();
+                        if self.core.browse_type(key, self.core.mods, typed, repeat) {
+                            self.browse_redraw();
+                        } else {
+                            self.core.handle(contract::CoreEvent::KeyDown {
+                                key,
+                                mods: self.core.mods,
+                                repeat,
+                            });
+                        }
                     }
                 }
                 ElementState::Released => {

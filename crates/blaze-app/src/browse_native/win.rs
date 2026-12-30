@@ -149,6 +149,10 @@ pub const TVM_INSERTITEMW: u32 = 0x1132;
 pub const TVM_GETITEMW: u32 = 0x113E;
 pub const TVSIL_NORMAL: usize = 0;
 pub const TVM_GETIMAGELIST: u32 = 0x1108;
+/// Ends the list's label edit without a name (as Esc does).
+pub const LVM_CANCELEDITLABEL: u32 = 0x1000 + 179;
+/// Ends the tree's label edit; with `wParam` true, without a name.
+pub const TVM_ENDEDITLABELNOW: u32 = 0x1116;
 /// The item is under the pointer (`NMCUSTOMDRAW::uItemState`).
 pub const CDIS_HOT: u32 = 0x40;
 pub const TVE_EXPAND: usize = 0x0002;

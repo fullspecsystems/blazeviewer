@@ -473,6 +473,8 @@ struct Shared {
     /// While several rows are selected: how many of them are files, and whether all of those are checked, for the row
     /// menu's "Check 12 Files" or "Uncheck 12 Files".
     check_picked: (usize, bool),
+    /// Check's shortcut, shown in the row menu.
+    check_hint: String,
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
     /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
@@ -1744,12 +1746,25 @@ impl NativePane {
         let on = core.browse_on_screen();
         if on != self.shown {
             self.shown = on;
+            // Hidden, the pane keeps no keyboard: not in the filter, the address field or a name's field. A name's field ends
+            // as Esc ends it, since Browse is put away already and takes no name now. Left there, the field took the keys
+            // away from the photo, invisibly, and a refused name opened it again.
+            // SAFETY: which window has the keyboard, and our own controls' fields ended.
+            let inside = unsafe {
+                let focus = GetFocus();
+                !focus.is_invalid()
+                    && windows::Win32::UI::WindowsAndMessaging::IsChild(self.pane, focus).as_bool()
+            };
+            if !on && SHARED.with(|s| s.borrow_mut().renaming.take()).is_some() {
+                send(self.list, LVM_CANCELEDITLABEL, 0, 0);
+                send(self.tree.hwnd, TVM_ENDEDITLABELNOW, 1, 0);
+            }
+            if !on && inside {
+                self.give_back_focus();
+            }
             // SAFETY: showing or hiding our own window, without taking the activation.
             unsafe {
                 let _ = show_window(self.pane, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            }
-            if !on && self.filter_has_focus() {
-                self.give_back_focus();
             }
         }
         if !on {
@@ -1862,10 +1877,12 @@ impl NativePane {
             true => core.browse_check_count(),
             false => (0, false),
         };
+        let check_hint = crate::menu::check_hint(&core.keymap);
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             s.checked = view.checked > 0;
             s.check_picked = check_picked;
+            s.check_hint = check_hint;
         });
         let selection = (view.version, view.selection, view.focus);
         if !renaming && self.selection != Some(selection) {
@@ -2032,6 +2049,14 @@ impl NativePane {
     }
 
     fn open_field(&mut self, what: Renaming) {
+        // The keyboard to the control first: a field that's open still ends with the row it was opened for, keeping what
+        // was typed, as a click elsewhere does. Told the new row before, it gave that row the other one's name.
+        let control = match &what {
+            Renaming::Row { .. } => self.list,
+            Renaming::Tree { .. } => self.tree.hwnd,
+        };
+        // SAFETY: the keyboard to our own control.
+        unsafe { set_focus(control) };
         SHARED.with(|s| s.borrow_mut().renaming = Some(what.clone()));
         // SAFETY: the keyboard to our own control, which a field needs, and the field opened on it.
         unsafe {
@@ -4202,6 +4227,11 @@ unsafe fn list_proc_body(
                         let check = match selected && many {
                             true => browse_pane::check_words(check_picked.0, check_picked.1),
                             false => browse_pane::check_words(1, checked),
+                        };
+                        let hint = SHARED.with(|s| s.borrow().check_hint.clone());
+                        let check = match hint.is_empty() {
+                            true => check,
+                            false => format!("{check}\t{hint}"),
                         };
                         file_menu(h, x, y, path.as_deref(), at, picked, &check)
                     }

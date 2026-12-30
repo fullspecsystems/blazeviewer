@@ -249,6 +249,10 @@ pub enum RenameItem {
 /// Nothing while a folder is read or can't be.
 /// `says`: what's being viewed together, while Browse lists it ("6 files from 2 folders"), in place of the count.
 pub fn foot_text(view: &blaze_app_core::browse::View, says: Option<&str>) -> String {
+    // A name being typed in the list (task #384) is said in place of the numbers, until it's done.
+    if !view.typed.is_empty() {
+        return view.typed.clone();
+    }
     if view.reading || view.trouble.is_some() {
         return String::new();
     }
