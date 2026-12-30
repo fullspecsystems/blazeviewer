@@ -47,7 +47,7 @@ struct RenameView: View {
             HStack {
                 Text(rename.state.status).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                Button("Cancel") { rename.cancel() }
+                Button("Cancel") { rename.escape() }
                     .keyboardShortcut(.cancelAction)
                 Button(rename.state.button) { rename.go() }
                     .keyboardShortcut(.defaultAction)
@@ -259,7 +259,7 @@ struct RenameList: View {
             .width(min: 120, ideal: 190)
             TableColumn("New name", sortUsing: RenameSort(by: .new)) { row in RenameNewName(row: rename.row(row)).id(version) }
                 .width(min: 160, ideal: 330)
-            TableColumn("Note", sortUsing: RenameSort(by: .note)) { row in RenameNote(row: rename.row(row)).id(version) }
+            TableColumn("Note", sortUsing: RenameSort(by: .note)) { row in RenameNote(row: rename.row(row), id: row.id, rename: rename).id(version) }
                 .width(min: 90, ideal: 110)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false))
@@ -319,23 +319,31 @@ struct RenameNewName: View {
 struct RenameNote: View {
     let word, sentence: String
     let stays: Bool
-    @State private var open = false
+    private let rename: RenameModel
+    private let id: Int
 
-    init(row: RenameRowFfi) {
+    init(row: RenameRowFfi, id: Int, rename: RenameModel) {
         (word, sentence, stays) = (row.word.toString(), row.sentence.toString(), row.stays)
+        (self.id, self.rename) = (id, rename)
+    }
+
+    /// As many lines as it takes. The width goes to the text itself, or it stays on one line and is cut off (found by Fabio, 2026-12-29).
+    static func explanation(_ sentence: String) -> some View {
+        Text(sentence).fixedSize(horizontal: false, vertical: true).frame(width: 240, alignment: .leading).padding(12)
     }
 
     var body: some View {
         if !word.isEmpty {
-            Button { open = true } label: {
+            Button { rename.explaining = id } label: {
                 Label(word, systemImage: stays ? "exclamationmark.triangle.fill" : "info.circle.fill").lineLimit(1)
             }
             .buttonStyle(.plain)
             .foregroundStyle(stays ? .orange : .blue)
             .help(sentence)
-            .popover(isPresented: $open, arrowEdge: .bottom) {
-                Text(sentence).frame(width: 240, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(12)
-            }
+            .popover(
+                isPresented: Binding(get: { rename.explaining == id }, set: { if !$0, rename.explaining == id { rename.explaining = nil } }),
+                arrowEdge: .bottom
+            ) { Self.explanation(sentence) }
             .accessibilityHint(sentence)
         }
     }

@@ -246,7 +246,17 @@ final class RenameModel {
         end()
     }
 
+    /// The row whose note is explained in a popover.
+    var explaining: Int?
+
+    /// Esc: first the popover goes, and only then the window.
+    func escape() {
+        if explaining == nil { cancel() }
+        explaining = nil
+    }
+
     func cancel() {
+        explaining = nil
         core.rename_cancel()
         end()
     }

@@ -303,6 +303,16 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "Trip 02.jpg")
     }
 
+    /// The (i) of a note says its whole sentence, and Esc closes that before it closes the window (both found by Fabio, 2026-12-29).
+    func testANoteSaysAllOfItsSentence() {
+        func height(_ words: String) -> CGFloat { NSHostingView(rootView: RenameNote.explanation(words)).fittingSize.height }
+        let long = "Another file would get the same name, so this one gets a number at its end. Nothing is ever replaced."
+        XCTAssertGreaterThan(height(long), height("Short.") + 25, "three lines")
+        rename.explaining = 2
+        rename.escape()
+        XCTAssertNil(rename.explaining)
+    }
+
     /// Whoever gives the small dialog's field the keys, and however often: the ending isn't selected, so typing never replaces it. Once somebody has typed,
     /// what they select is theirs.
     func testTheEndingIsNeverSelected() throws {
