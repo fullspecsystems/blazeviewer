@@ -199,6 +199,7 @@ pub fn pane(
         .fixed_pos(rect.min)
         .order(egui::Order::Background)
         .show(ctx, |ui| {
+            let mut checked_bar_rect: Option<Rect> = None;
             ui.set_clip_rect(rect);
             ui.painter().rect_filled(rect, 0.0, back);
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -251,13 +252,29 @@ pub fn pane(
                         Stroke::new(1.0_f32, p.card_stroke),
                     );
                 }
-                let list = Rect::from_min_max(
+                let column = Rect::from_min_max(
                     egui::pos2(
                         top.x + side_w + if side_w > 0.0 { SPLIT } else { 0.0 },
                         top.y,
                     ),
                     egui::pos2(top.x + total, top.y + body_h),
                 );
+                // The bar for checked files under the list (task #396), which gives up its bottom for it: the rows at the
+                // top stay where they are.
+                let checked = core.browse_checked_bar();
+                let bar_h = checked
+                    .as_ref()
+                    .map_or(0.0, |b| checked_bar_height(column.width(), b.here));
+                let list =
+                    Rect::from_min_max(column.min, egui::pos2(column.max.x, column.max.y - bar_h));
+                if let Some(bar) = &checked {
+                    let strip =
+                        Rect::from_min_max(egui::pos2(column.min.x, list.max.y), column.max);
+                    checked_bar_rect = Some(strip);
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(strip), |ui| {
+                        checked_bar(ui, &p, strip, bar, events);
+                    });
+                }
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(list), |ui| {
                     ui.set_clip_rect(list.intersect(rect));
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -283,11 +300,12 @@ pub fn pane(
                     },
                 );
             });
-            // A click anywhere in the pane gives Browse the keys.
+            // A click anywhere in the pane gives Browse the keys, but on the bar for checked files: its buttons leave the keys
+            // where they are, as the toolbar's do.
             if ui.input(|i| i.pointer.primary_pressed())
-                && ui
-                    .input(|i| i.pointer.interact_pos())
-                    .is_some_and(|at| rect.contains(at))
+                && ui.input(|i| i.pointer.interact_pos()).is_some_and(|at| {
+                    rect.contains(at) && !checked_bar_rect.is_some_and(|b| b.contains(at))
+                })
                 && !state.filter_focused
             {
                 events.push(Event::TakeKeys(true));
@@ -1697,6 +1715,167 @@ fn beside_the_rows(
 }
 
 /// Move and Copy for the checked files, into this folder or into the one that's listed (task #396), when there's something for them to do.
+/// How high the bar for checked files is at this width of the list: one line from 440 points, as on the Mac, and two
+/// below that, where Move and Copy have one of their own. Without a folder listed there are none, and it's one line.
+fn checked_bar_height(width: f32, here: bool) -> f32 {
+    if !here || width >= browse_pane::CHECKED_IN_LINE {
+        36.0
+    } else {
+        66.0
+    }
+}
+
+/// The bar for checked files (task #396), as the native pane and the Mac draw it: a light tint of the accent with a line
+/// above, the check sign and "3 checked", Move Here, Copy Here, the trash and an x.
+fn checked_bar(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    strip: Rect,
+    bar: &blaze_app_core::app_core_impl::browse_checked::CheckedBar,
+    events: &mut Vec<Event>,
+) {
+    use browse_pane::CheckedButton;
+    let mix = |a: Color32, b: Color32, t: f32| {
+        let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+        Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+    };
+    let dark = p.dark;
+    // Over the pane's own ground (`pane`), as in the native pane.
+    let back = if dark {
+        Color32::from_gray(0x19)
+    } else {
+        Color32::WHITE
+    };
+    let tint = mix(back, p.accent, if dark { 0.16 } else { 0.10 });
+    let painter = ui.painter_at(strip);
+    painter.rect_filled(strip, 0.0, tint);
+    painter.hline(
+        strip.x_range(),
+        strip.top(),
+        Stroke::new(1.0_f32, p.card_stroke),
+    );
+    let (pad, row, gap) = (10.0, 24.0, 6.0);
+    let one_line = strip.height() < 50.0;
+    let first = strip.top() + gap;
+    let line = |top: f32| egui::Rangef::new(top, top + row);
+    // The check sign and the count.
+    let mark = Rect::from_center_size(
+        egui::pos2(strip.left() + pad + 8.0, first + row / 2.0),
+        egui::Vec2::splat(16.0),
+    );
+    painter.circle_filled(mark.center(), 8.0, p.accent);
+    icon::paint_tinted(ui, mark.shrink(4.0), Icon::Check, Color32::WHITE);
+    painter.text(
+        egui::pos2(mark.right() + 6.0, mark.center().y),
+        egui::Align2::LEFT_CENTER,
+        &bar.says,
+        FontId::proportional(TEXT),
+        p.text,
+    );
+    let x = Rect::from_x_y_ranges(strip.right() - pad - row..=strip.right() - pad, line(first));
+    let ground = mix(tint, p.text, if dark { 0.12 } else { 0.07 });
+    let words = browse_pane::checked_words(strip.width());
+    let width_of = |w: &str| {
+        ui.painter()
+            .layout_no_wrap(w.to_string(), FontId::proportional(TEXT), p.text)
+            .size()
+            .x
+            + 9.0
+            + 14.0
+            + 5.0
+            + 9.0
+    };
+    // The buttons' places: in the line of the count, or on a line of their own with the trash at its end.
+    let (put, trash) = if one_line {
+        let trash = Rect::from_x_y_ranges(x.left() - gap - 30.0..=x.left() - gap, line(first));
+        let put = bar.here.then(|| {
+            let copy_w = width_of(words[1]);
+            let copy = Rect::from_x_y_ranges(
+                trash.left() - gap - copy_w..=trash.left() - gap,
+                line(first),
+            );
+            let move_w = width_of(words[0]);
+            let moving =
+                Rect::from_x_y_ranges(copy.left() - gap - move_w..=copy.left() - gap, line(first));
+            [moving, copy]
+        });
+        (put, trash)
+    } else {
+        let second = first + row + gap;
+        let trash = Rect::from_x_y_ranges(
+            strip.right() - pad - 30.0..=strip.right() - pad,
+            line(second),
+        );
+        let each = (trash.left() - gap - (strip.left() + pad) - gap) / 2.0;
+        let moving =
+            Rect::from_x_y_ranges(strip.left() + pad..=strip.left() + pad + each, line(second));
+        let copy = Rect::from_x_y_ranges(
+            moving.right() + gap..=moving.right() + gap + each,
+            line(second),
+        );
+        (Some([moving, copy]), trash)
+    };
+    let button = |r: Rect, id: &str, glyph: Icon, label: Option<&str>, on: bool, tip: &str| {
+        let resp = ui.interact(
+            r,
+            ui.id().with(("checked_bar", id)),
+            if on { Sense::click() } else { Sense::hover() },
+        );
+        let fill = if on && resp.hovered() {
+            mix(ground, p.text, 0.08)
+        } else {
+            ground
+        };
+        painter.rect_filled(r, r.height() / 2.0, fill);
+        let ink = if on { p.text } else { mix(ground, p.text, 0.4) };
+        let glyph_at = match label {
+            Some(_) => Rect::from_min_size(
+                egui::pos2(r.left() + 9.0, r.center().y - 7.0),
+                egui::Vec2::splat(14.0),
+            ),
+            None => Rect::from_center_size(r.center(), egui::Vec2::splat(14.0)),
+        };
+        icon::paint_tinted(ui, glyph_at, glyph, ink);
+        if let Some(label) = label {
+            painter.text(
+                egui::pos2(glyph_at.right() + 5.0, r.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(TEXT),
+                ink,
+            );
+        }
+        resp.on_hover_text(tip).clicked()
+    };
+    if let Some([moving, copy]) = put {
+        let all_here = blaze_app_core::app_core_impl::browse_checked::ALL_IN_HERE;
+        let tips = bar
+            .put
+            .clone()
+            .unwrap_or([all_here.to_string(), all_here.to_string()]);
+        let on = bar.put.is_some();
+        if button(moving, "move", Icon::Folder, Some(words[0]), on, &tips[0]) {
+            events.push(Event::Checked(CheckedButton::Put { moving: true }));
+        }
+        if button(copy, "copy", Icon::Copy, Some(words[1]), on, &tips[1]) {
+            events.push(Event::Checked(CheckedButton::Put { moving: false }));
+        }
+    }
+    if button(trash, "trash", Icon::Trash, None, true, &bar.trash) {
+        events.push(Event::Checked(CheckedButton::Trash));
+    }
+    let resp = ui.interact(x, ui.id().with(("checked_bar", "x")), Sense::click());
+    icon::paint_tinted(
+        ui,
+        Rect::from_center_size(x.center(), egui::Vec2::splat(10.0)),
+        Icon::Xmark,
+        p.text_secondary,
+    );
+    if resp.on_hover_text("Uncheck All").clicked() {
+        events.push(Event::Checked(CheckedButton::Uncheck));
+    }
+}
+
 fn put_items(
     ui: &mut egui::Ui,
     core: &AppCore,
@@ -2226,6 +2405,35 @@ mod tests {
     /// A click on the address bar changes nothing but its separators: the field's text has each name where the names were
     /// (the owner, 2026-12-30: "less layout shift"). Measured in what egui draws, to within a point, as Rowan's Mac test
     /// does in pixels.
+    /// The bar for checked files (task #396) is there while something is checked, with the core's words; with the files
+    /// in this folder already Move and Copy are there too, and say Here at this width. Gone when nothing is checked.
+    #[test]
+    fn the_bar_for_checked_files_comes_and_goes() {
+        let mut b = Bench::new(3);
+        b.frames();
+        let has = |texts: &[(String, Vec<f32>)], what: &str| texts.iter().any(|(t, _)| t == what);
+        assert!(
+            !has(&b.texts(), "Move Here"),
+            "no bar while nothing is checked"
+        );
+        for name in ["pic 00.jpg", "pic 01.jpg"] {
+            let at = b.row_of(name);
+            b.core.browse_check(at, false);
+        }
+        b.frames();
+        let texts = b.texts();
+        for what in ["2 checked", "Move Here", "Copy Here"] {
+            assert!(
+                has(&texts, what),
+                "{what} in {:?}",
+                texts.iter().map(|t| &t.0).collect::<Vec<_>>()
+            );
+        }
+        b.core.uncheck_all_files();
+        b.frames();
+        assert!(!has(&b.texts(), "2 checked"), "gone after Uncheck All");
+    }
+
     #[test]
     fn the_address_bar_keeps_its_names_where_they_are() {
         let mut bench = Bench::new(2);
