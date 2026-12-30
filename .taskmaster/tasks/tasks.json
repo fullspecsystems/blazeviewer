@@ -2625,7 +2625,7 @@
       {
         "id": 377,
         "title": "Say \"Checked\" everywhere for photos with a check, not \"Selected\"",
-        "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter. 2026-12-29: done in the core and on the Mac, on branch address-bar. Windows and Linux are Ember's.",
+        "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter. 2026-12-29: done in the core and on the Mac, on branch address-bar. Windows and Linux are Ember's. 2026-12-30: done on Windows and Linux as well.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
@@ -2652,7 +2652,7 @@
       {
         "id": 380,
         "title": "Browse: an address bar with the folders of the path, which can also be typed into",
-        "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip. 2026-12-29: the owner chose the top (\"Yes, address bar at the top\"). Core (address.rs, app_core_impl/browse_address.rs) and Mac (BrowseAddress.swift) built on branch address-bar; Windows and Linux are Ember's.",
+        "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip. 2026-12-29: the owner chose the top (\"Yes, address bar at the top\"). Core (address.rs, app_core_impl/browse_address.rs) and Mac (BrowseAddress.swift) built on branch address-bar; Windows and Linux are Ember's. 2026-12-30: done on Windows and Linux as well.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
@@ -2703,7 +2703,7 @@
       {
         "id": 385,
         "title": "Checked files in other folders: the viewer's commands mean them, too",
-        "description": "Found by Fabio, 2026-12-30: the sidebar says Checked 3, and beside the photo the File menu says Rename 1 Checked File, because the viewer's commands only mean the checked files in its own folder. Either they mean all of them, with the number and the folders in every question before deleting, or their words say that it's only those here. The owner decides. The owner, 2026-12-30: Rename, Move and Delete beside the photo mean all checked files (\"Yeah, I think that makes sense\").",
+        "description": "Found by Fabio, 2026-12-30: the sidebar says Checked 3, and beside the photo the File menu says Rename 1 Checked File, because the viewer's commands only mean the checked files in its own folder. Either they mean all of them, with the number and the folders in every question before deleting, or their words say that it's only those here. The owner decides. The owner, 2026-12-30: Rename, Move and Delete beside the photo mean all checked files (\"Yeah, I think that makes sense\"). Done in the core and on the Mac, 2026-12-30. Windows and Linux: checked_count() in the bar of the Thumbnails panel.",
         "status": "in-progress",
         "priority": "high",
         "dependencies": [
@@ -2714,8 +2714,8 @@
       {
         "id": 386,
         "title": "A second set of shortcuts with Command or Ctrl, for what works everywhere",
-        "description": "The owner, 2026-12-30: \"I suspect that I'm going to have to revisit a lot of the hotkeys and make them modifier combos.\" Proposed: bare letters stay with what's about the photo, and what's about files, windows and the app gets the usual combination as well, which works in Browse's list, too (Ctrl+O is missing on Windows and Linux). First a table of all shortcuts with a proposal for each, checked against the systems' own and the French and German layouts. The owner decides on it before anything changes.",
-        "status": "pending",
+        "description": "The owner, 2026-12-30: \"I suspect that I'm going to have to revisit a lot of the hotkeys and make them modifier combos.\" Proposed: bare letters stay with what's about the photo, and what's about files, windows and the app gets the usual combination as well, which works in Browse's list, too (Ctrl+O is missing on Windows and Linux). First a table of all shortcuts with a proposal for each, checked against the systems' own and the French and German layouts. The owner decides on it before anything changes. The table is in .taskmaster/docs/shortcuts-plan.md. Ctrl+O, Ctrl+Shift+O, Ctrl+E, Ctrl+I and F1 are in since 2026-12-30.",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [
           384
