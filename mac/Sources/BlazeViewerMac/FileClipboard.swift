@@ -16,6 +16,12 @@ enum FileClipboard {
     /// Whether they're on it now. The names go along as text, for a text field.
     static func write(_ files: [String], to pasteboard: NSPasteboard) -> Bool {
         pasteboard.clearContents()
-        return pasteboard.writeObjects(files.map { NSURL(fileURLWithPath: $0, isDirectory: $0.hasSuffix("/")) })
+        let written = pasteboard.writeObjects(files.map { NSURL(fileURLWithPath: $0, isDirectory: $0.hasSuffix("/")) })
+        own[pasteboard.name] = pasteboard.changeCount
+        return written
     }
+
+    /// What Blaze last wrote is still on it. The count goes up when another program puts something there, also when it's the very same files.
+    static func isOurs(_ pasteboard: NSPasteboard) -> Bool { own[pasteboard.name] == pasteboard.changeCount }
+    private static var own: [NSPasteboard.Name: Int] = [:]
 }

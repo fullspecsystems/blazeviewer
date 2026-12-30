@@ -107,6 +107,8 @@ pub(crate) struct Batch {
     pub refused: Vec<Refused>,
     /// How many Live Photos went, or came back, without their movie.
     pub movies_left: usize,
+    /// For an undo: how many copies were taken away again.
+    pub copies_gone: usize,
     /// How many of them are gone for good, because their drive had no Trash after all.
     pub for_good: usize,
     /// Photos that are back from a sort and couldn't be removed where they had been.
@@ -408,6 +410,13 @@ impl Batch {
             },
             What::Rename => "Renamed".to_string(),
             What::NewFolder => "Folder made".to_string(),
+            // The photos never left, so nothing is back.
+            What::Undo if self.copies_gone > 0 && self.copies_gone == self.done() => {
+                match self.copies_gone {
+                    1 => "1 copy removed".to_string(),
+                    n => format!("{} copies removed", number(n)),
+                }
+            }
             What::Undo => {
                 let was = match self.done() {
                     1 => "it was",
@@ -598,6 +607,7 @@ mod tests {
             checked: HashSet::new(),
             refused: Vec::new(),
             movies_left: 0,
+            copies_gone: 0,
             for_good: 0,
             copies_left: 0,
             companions_left: 0,

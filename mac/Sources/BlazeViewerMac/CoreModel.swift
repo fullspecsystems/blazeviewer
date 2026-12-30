@@ -4363,7 +4363,7 @@ final class CoreModel {
         case .WriteClipboard:
             writeClipboard()
         case .PasteFiles(let moving):
-            browse.paste(FileClipboard.read(from: .general), moving: moving)
+            browse.paste(FileClipboard.read(from: .general), moving: moving, ours: FileClipboard.isOurs(.general))
         case .ShowInPhotos(let photo):
             let id = photo.toString()
             Task { [weak self] in

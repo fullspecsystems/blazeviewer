@@ -349,7 +349,17 @@ impl UndoAction {
             UndoAction::Batch { title, .. } | UndoAction::Library { title, .. } => {
                 format!("Undo {title}")
             }
-            UndoAction::Again(action) => action.menu_label(),
+            // It was one of a command for many, or one that somebody has pasted, so nobody has sorted anything.
+            UndoAction::Again(action) => match &**action {
+                UndoAction::Sorted { name, mode, .. } => {
+                    let what = match mode {
+                        crate::quick_sort::SortMode::Move => "Move",
+                        crate::quick_sort::SortMode::Copy => "Copy",
+                    };
+                    format!("Undo {what} {}", elide_name(name))
+                }
+                action => action.menu_label(),
+            },
             UndoAction::Folder(back) => back.work.undo_label(),
             UndoAction::Renames { all, .. } => {
                 format!("Undo {}", crate::rename_words::rename(*all, false))

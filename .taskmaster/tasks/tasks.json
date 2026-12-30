@@ -2897,6 +2897,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 404,
+        "title": "Paste: a folder in a plain list from another program",
+        "description": "Some programs put only paths on the clipboard, without saying which are folders. Blaze takes them all for files, so a folder isn't pasted, and after a cut the clipboard is emptied all the same (Armin, 2026-12-30). Explorer, Finder and Blaze itself say it. The worker could look, with the same checks as for any other folder.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

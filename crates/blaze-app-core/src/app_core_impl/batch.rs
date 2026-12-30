@@ -478,6 +478,7 @@ impl AppCore {
             failed: Vec::new(),
             refused: Vec::new(),
             movies_left: 0,
+            copies_gone: 0,
             for_good: 0,
             copies_left: 0,
             companions_left: 0,
@@ -632,6 +633,7 @@ impl AppCore {
             } => match result {
                 // A copy went away again. The photo never left.
                 Ok(_) if mode == SortMode::Copy => {
+                    b.copies_gone += 1;
                     b.kept.push((index, from));
                     b.withdrawn.push(to);
                 }

@@ -408,12 +408,18 @@ fn check_says_what_it_does_with_a_folder_open() {
 /// has chosen one, so it's that one (the owner, 2026-12-30).
 #[test]
 fn from_another_program_its_exactly_the_chosen_files() {
-    for how in ["paste", "drop", "drag from here", "copied here"] {
+    for how in [
+        "paste",
+        "drop",
+        "copied in both",
+        "drag from here",
+        "copied here",
+    ] {
         let (_dir, root) = tree(&["other/a.jpg", "other/a.xmp", "trip/b.jpg"]);
         let mut core = viewing(&root, "trip", 0);
         core.persist_prefs = false;
         let (file, trip) = (root.join("other/a.jpg"), root.join("trip"));
-        if how == "copied here" {
+        if how.starts_with("copied") {
             core.browse_to(root.join("other"));
             settle(&mut core);
             core.browse_focus(at(&core, "a.jpg", 0));
@@ -425,6 +431,7 @@ fn from_another_program_its_exactly_the_chosen_files() {
         assert!(match how {
             "drop" => core.browse_put_from_outside(files, &trip, Put::Move),
             "drag from here" => core.browse_put(files, &trip, Put::Move),
+            "copied in both" => core.browse_paste_from(files, true, false),
             _ => core.browse_paste(files, true),
         });
         done(&mut core);
