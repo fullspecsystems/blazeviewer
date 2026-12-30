@@ -88,6 +88,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Several folders opened or dropped together all open, as one set, also with files among them. Before, only the first folder opened, or only the files.
+- On the Mac, View > Hide Toolbar says Show Toolbar when the toolbar is hidden.
 - A video whose drive is disconnected stops and says why. On the Mac it stood still while its time ran on. Photos that couldn't be read come back by
   themselves when the drive does, and a slideshow stops with a message instead of racing through error cards.
 - When a drive is disconnected or a server goes away in the middle of moving or copying, Blaze says so and doesn't try the rest one by one. The files stay

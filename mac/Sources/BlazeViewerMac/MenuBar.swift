@@ -48,6 +48,8 @@ final class MenuBar: NSObject {
     /// ⚠ Its holder obeys the same one-way-door rule as the flyouts above: **never disabled**.
     /// When there is nothing to sort the *rows* go grey; the holder stays hoverable.
     private var quickSortMenu: NSMenu?
+    private var hideToolbar: NSMenuItem?
+    private var customizeToolbar: NSMenuItem?
     /// Whether the displayed item is a real file on disk, from the last `SetMenuState`.
     /// Cached because the Quick Sort rows are built in `menuNeedsUpdate`, which gets no
     /// state argument.
@@ -538,7 +540,7 @@ final class MenuBar: NSObject {
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
-        if title == "Playback" || title == "Edit" { menu.delegate = self }
+        if ["Playback", "Edit", "View"].contains(title) { menu.delegate = self }
         menu.autoenablesItems = false // SetMenuState owns the enabled flags
         children.forEach(menu.addItem)
         let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -871,20 +873,25 @@ final class MenuBar: NSObject {
             item("export_mode", "Export Mode"),
             item("toggle_panels", "Hide Panels"),
             sep(),
-            // The toolbar (task #55): the standard Mac affordances — AppKit toggles the
-            // "Hide/Show Toolbar" title itself and drives the item off the key window's
-            // toolbar (⌥⌘T is the system-wide chord). `runToolbarCustomizationPalette:`
-            // opens the drag-to-customize sheet. Both route through the responder chain to
-            // whichever window is key, so they're system(...) items with no Action id.
+            // The toolbar (task #55): the standard Mac affordances (⌥⌘T is the system-wide chord).
+            // `runToolbarCustomizationPalette:` opens the drag-to-customize sheet. Both route through
+            // the responder chain to whichever window is key, so they're system(...) items with no
+            // Action id. AppKit would name them while it validates a menu, which ours don't have
+            // (`autoenablesItems` is off), so `nameToolbarItems` does it before the menu opens.
             sidebarItem(),
             {
                 let hide = system(
                     "Hide Toolbar", #selector(NSWindow.toggleToolbarShown(_:)), key: "t"
                 )
                 hide.keyEquivalentModifierMask = [.command, .option]
+                hideToolbar = hide
                 return hide
             }(),
-            system("Customize Toolbar…", #selector(NSWindow.runToolbarCustomizationPalette(_:))),
+            {
+                let customize = system("Customize Toolbar…", #selector(NSWindow.runToolbarCustomizationPalette(_:)))
+                customizeToolbar = customize
+                return customize
+            }(),
         ]))
 
         // Go — folder navigation (Finder's chords: ⌘↑ Enclosing Folder; ⌘←/⌘→ step
@@ -1027,6 +1034,13 @@ extension MenuBar: NSMenuDelegate {
     ///
     /// The rows come from the same core list the playback bar's popover and `Shift+C` use,
     /// so the three cannot disagree; row 0 is always Off.
+    /// What they do now: it said "Hide Toolbar" with the toolbar hidden (the owner, 2026-12-30). A window without one, like Settings, has nothing for them.
+    static func nameToolbarItems(_ hide: NSMenuItem?, _ customize: NSMenuItem?, toolbar: NSToolbar?) {
+        hide?.title = toolbar?.isVisible == false ? "Show Toolbar" : "Hide Toolbar"
+        hide?.isEnabled = toolbar != nil
+        customize?.isEnabled = toolbar.map { $0.isVisible && $0.allowsUserCustomization } ?? false
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === fileMenu {
             model?.syncAlbumCommands() // whether the photo on screen is a favorite
@@ -1034,6 +1048,10 @@ extension MenuBar: NSMenuDelegate {
             syncRename()
             // Where Browse lists a folder, and not what the viewer has open or the inside of an archive.
             newFolder?.isEnabled = model.map { $0.browse.state.visible && $0.browse.canMakeFolder } ?? false
+            return
+        }
+        if menu === hideToolbar?.menu {
+            Self.nameToolbarItems(hideToolbar, customizeToolbar, toolbar: NSApp.keyWindow?.toolbar)
             return
         }
         guard let model else { return }

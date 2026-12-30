@@ -46,15 +46,21 @@ struct BrowsePane: View {
             Divider()
             HStack(spacing: 0) {
                 if hasTree {
-                    BrowseSidebar(model: browse)
-                        .frame(width: tree)
-                        .overlay(alignment: .trailing) {
-                            ResizeHandle(
-                                model: model,
-                                width: Binding(get: { tree }, set: { browse.treeWidth = $0 }),
-                                minWidth: Self.leastTree, maxWidth: max(Self.leastTree, room - list), sign: 1)
+                    VStack(spacing: 0) {
+                        if let viewing = browse.viewing {
+                            BrowseViewingRow(viewing: viewing, list: { browse.showViewing() }, close: { browse.closeViewing() })
+                            Divider()
                         }
-                        .zIndex(1)
+                        BrowseSidebar(model: browse)
+                    }
+                    .frame(width: tree)
+                    .overlay(alignment: .trailing) {
+                        ResizeHandle(
+                            model: model,
+                            width: Binding(get: { tree }, set: { browse.treeWidth = $0 }),
+                            minWidth: Self.leastTree, maxWidth: max(Self.leastTree, room - list), sign: 1)
+                    }
+                    .zIndex(1)
                     Divider()
                 }
                 VStack(spacing: 0) {
@@ -319,6 +325,13 @@ struct BrowseBar: View {
         .accessibilityLabel("Show \(viewerName) in Browse")
     }
 
+    /// The button is as wide for one folder as for another. Which one it is, is in the blue row, and here (the owner, 2026-12-30: a name "almost never fits").
+    private var loadsWhat: String {
+        guard state.selected > 0 else { return "Load everything in this folder into the viewer" }
+        guard state.selected == 1, let row = state.focus else { return "Load what's selected into the viewer" }
+        return "Load “\(browse.row(row).name)” into the viewer"
+    }
+
     /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
     private func loads(_ width: CGFloat?) -> some View {
         Button { browse.viewPicked() } label: {
@@ -334,7 +347,7 @@ struct BrowseBar: View {
         .foregroundStyle(state.canView ? .primary : .tertiary)
         .browseGlass(Capsule())
         .disabled(!state.canView)
-        .help(state.selected == 0 ? "Load everything in this folder into the viewer" : "Load what's selected into the viewer")
+        .help(loadsWhat)
         .accessibilityLabel(state.opens)
     }
 

@@ -260,7 +260,6 @@ final class BrowseTests: XCTestCase {
                 case .pins: "[Pinned]"
                 case .place(let place, let pinned): place.name + (pinned ? "*" : "")
                 case .folder(let i): "/" + self.browse.treeRow(i).name
-                case .viewing(let viewing): "<" + viewing.name + ">"
                 case .checked: "Checked"
                 }
             }
@@ -513,22 +512,9 @@ final class BrowseTests: XCTestCase {
         wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
         show()
         let viewing = try XCTUnwrap(browse.viewing)
-        XCTAssertEqual(Array(side.rows.prefix(3)), [.head("Viewing"), .viewing(viewing), .head("Favorites")])
-        XCTAssertEqual(table.selectedRowIndexes, [1], "marked: Browse lists them")
-        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
-        XCTAssertEqual(cell.textField?.stringValue, "2 Files")
-        XCTAssertTrue(cell.close.isHidden, "the x is only there under the pointer")
-        cell.pointed = true
-        XCTAssertFalse(cell.close.isHidden)
-        XCTAssertEqual(cell.close.toolTip, "Back to Iceland")
-        XCTAssertEqual(cell.accessibilityCustomActions()?.map(\.name), ["Back to Iceland"], "and the row says it, too")
-        cell.pointed = false
-        XCTAssertTrue(cell.close.isHidden)
-        // No other row has one, also not the one this view shows next.
-        let other = try XCTUnwrap(table.view(atColumn: 0, row: 3, makeIfNecessary: true) as? BrowseFolderCell)
-        other.pointed = true
-        XCTAssertTrue(other.close.isHidden)
-        XCTAssertEqual(other.accessibilityCustomActions()?.count ?? 0, 0)
+        XCTAssertEqual(side.rows.first, .head("Favorites"), "it's above the part that scrolls, and none of its rows")
+        XCTAssertEqual(table.selectedRowIndexes, [], "nothing in there is listed")
+        XCTAssertEqual(BrowseViewingRow.closeHelp(viewing), "Close these and go back to “Iceland”")
 
         // The line at the bottom has the core's words there.
         XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), "2 files from Iceland")
@@ -539,21 +525,64 @@ final class BrowseTests: XCTestCase {
         browse.back()
         wait("the folder again") { browse.state.rows > 2 && browse.viewing?.here == false }
         show()
-        XCTAssertFalse(table.selectedRowIndexes.contains(1))
+        XCTAssertFalse(table.selectedRowIndexes.isEmpty)
         XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), BrowsePane.count(browse.state))
         browse.showViewing()
         wait("there again") { browse.state.rows == 2 && browse.viewing?.here == true }
         show()
-        XCTAssertEqual(table.selectedRowIndexes, [1])
 
         // The x: back to the folder for good.
-        let again = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
-        again.pointed = true
-        again.close.performClick(nil)
+        browse.closeViewing()
         wait("the folder, for good") { browse.viewing == nil && browse.state.rows > 2 }
         show()
         XCTAssertEqual(side.rows.first, .head("Favorites"))
-        XCTAssertFalse(side.rows.contains { if case .viewing = $0 { true } else { false } })
+    }
+
+    /// The row of what's viewed together comes in above the part of the sidebar that scrolls. Whoever has scrolled down there still sees the same rows in the
+    /// same place, and whoever is at the top sees the top (the owner, 2026-12-30: "it could also be annoying to scroll it on behalf of the user").
+    func testTheRowOfWhatsViewedTogetherMovesNothing() throws {
+        open("Iceland")
+        wait("the tree") { browse.treeCount > 2 }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 760).frame(height: 230))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 230), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        func settle() {
+            for _ in 0..<20 {
+                core.tick()
+                browse.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            view.layoutSubtreeIfNeeded()
+        }
+        settle()
+        func find(_ v: NSView) -> BrowseSideScroll? { v as? BrowseSideScroll ?? v.subviews.lazy.compactMap(find).first }
+        let scroll = try XCTUnwrap(find(view))
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        /// Where a row is in the window.
+        func place(_ row: Int) -> CGFloat { table.convert(table.rect(ofRow: row), to: nil).maxY }
+        func viewTwo() {
+            let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+            browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
+            browse.viewPicked()
+            wait("those two") { browse.viewing?.here == true && browse.state.rows == 2 }
+            settle()
+        }
+        XCTAssertGreaterThan(table.frame.height, scroll.frame.height + 100, "there's something to scroll")
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 40))
+        let (before, height) = (place(5), scroll.frame.height)
+        viewTwo()
+        XCTAssertEqual(scroll.frame.height, height - BrowseViewingRow.height - 1, accuracy: 0.5)
+        XCTAssertEqual(place(5), before, accuracy: 0.5, "it hasn't moved")
+        browse.closeViewing()
+        wait("the folder") { browse.viewing == nil && browse.state.rows > 2 }
+        settle()
+        XCTAssertEqual(place(5), before, accuracy: 0.5, "and again")
+        // From the top it stays at the top.
+        scroll.contentView.scroll(to: .zero)
+        viewTwo()
+        XCTAssertEqual(scroll.contentView.bounds.minY, 0)
     }
 
     /// The checked files have an entry at the end of Favorites that's always there, with their number, and lead to a list of their own from every folder
@@ -1125,7 +1154,6 @@ final class BrowseTests: XCTestCase {
                 return switch side.rows[i] {
                 case .folder(let n): "tree: " + browse.treeRow(n).name
                 case .place(let place, _): "place: " + place.name
-                case .viewing(let viewing): "viewing: " + viewing.name
                 case .checked: "checked"
                 case .head, .pins: "a heading"
                 }
@@ -1141,20 +1169,13 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(eyes(), ["tree: Iceland"])
         XCTAssertEqual(browse.viewerName, "", "Browse is there: no button")
 
-        // Files viewed together: the eye is at their row.
+        // Files viewed together: they have a row of their own, above these.
         let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
         browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
         browse.viewPicked()
         wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
         show()
-        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
-        // Under the pointer the x is there instead, in the same place.
-        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
-        cell.pointed = true
-        XCTAssertEqual(eyes(), [])
-        XCTAssertFalse(cell.close.isHidden)
-        cell.pointed = false
-        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
+        XCTAssertEqual(eyes(), [], "none of the folders is what's in the viewer")
     }
 
     // MARK: How much is in a folder (task #365)
@@ -3932,8 +3953,17 @@ final class BrowseTests: XCTestCase {
                 self.browse.addressGo()
                 self.wait("trouble") { !self.browse.address.trouble.isEmpty }
             }),
-            ("checkedlist", 700, {
+            ("viewing", 700, {
                 self.browse.closeAddress()
+                self.browse.listWidth = 480
+                let files = (0..<self.browse.state.rows).filter { !self.browse.row($0).isFolder }
+                self.browse.pickRows(self.browse.state.version, [files[0], files[2]], keep: false)
+                self.browse.viewPicked()
+                self.wait("those two") { self.browse.viewing?.here == true && self.browse.state.rows == 2 }
+            }),
+            ("checkedlist", 700, {
+                self.browse.closeViewing()
+                self.wait("the folder") { self.browse.viewing == nil && self.browse.state.rows > 2 }
                 self.browse.setGrid(false)
                 self.browse.listWidth = 480
                 for i in [2, 5] { _ = self.core.browse_check(self.browse.state.version, UInt(i), false) }

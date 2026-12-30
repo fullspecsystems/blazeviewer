@@ -287,7 +287,7 @@ fn view_opens_what_is_selected() {
     );
     assert_eq!(opened(&mut core), Some(vec![trip.clone()]));
     core.browse_focus(at(&core, "out"));
-    assert_eq!(says(&core), "View “out”");
+    assert_eq!(says(&core), "View Folder", "which one is in the blue row");
     assert!(core.browse_view_picked());
     assert_eq!(opened(&mut core), Some(vec![trip.join("out")]));
     core.browse_click(at(&core, "d.jpg"));
