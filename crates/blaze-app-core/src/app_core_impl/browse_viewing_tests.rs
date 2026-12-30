@@ -596,6 +596,31 @@ fn folded_folders_stay_folded() {
     assert_eq!(listed(&core), ["b", "  2.jpg <", "c", "  3.jpg"]);
 }
 
+/// One of them goes to the Trash, and Undo brings it back: into the viewer, too, and open as it was (Armin, 2026-12-30: the viewer kept saying 3/3 where there were 5 again).
+#[test]
+fn undo_brings_a_viewed_folder_back_into_the_viewer() {
+    let files = ["trip/a/1.jpg", "trip/a/2.jpg", "trip/b/3.jpg"];
+    let (_dir, root, mut core) = together(&files, &["a", "b"]);
+    let (a, away) = (root.join("trip/a"), root.join("away"));
+    std::fs::rename(&a, &away).unwrap();
+    core.folder_is_gone(&a);
+    settle(&mut core);
+    shown(&mut core);
+    assert_eq!(deck(&core, &root), ["trip/b/3.jpg"]);
+    std::fs::rename(&away, &a).unwrap();
+    core.effects.clear();
+    core.folder_is_there(&a, &Default::default());
+    walked(&mut core);
+    assert_eq!(deck(&core, &root), files);
+    assert_eq!(listed(&core), ["a", "  1.jpg", "  2.jpg", "b", "  3.jpg <"]);
+    // A folder that has nothing to do with them leaves the viewer alone.
+    std::fs::create_dir(root.join("trip/c")).unwrap();
+    core.effects.clear();
+    core.folder_is_there(&root.join("trip/c"), &Default::default());
+    let reads = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
+    assert!(!core.effects.iter().any(reads));
+}
+
 /// The folders themselves can go and come back while they're listed, so what they're in is watched, too, whether they're open or not.
 #[test]
 fn a_folder_viewed_with_others_can_go_and_come_back() {

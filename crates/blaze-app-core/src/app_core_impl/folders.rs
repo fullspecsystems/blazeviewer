@@ -73,8 +73,16 @@ impl AppCore {
     pub(super) fn folder_is_there(&mut self, folder: &Path, checked: &HashSet<PathBuf>) {
         let mine =
             |root: &PathBuf| root.starts_with(folder) || self.recursive && folder.starts_with(root);
-        if self.scan_root.as_ref().is_some_and(mine) {
+        // One folder is open, or several are viewed together and it's one of them, or in one, or has one in it.
+        let several = self.scan_root.is_none() && self.browse.together.iter().any(mine);
+        if self.scan_root.as_ref().is_some_and(mine) || several {
             self.rescan_current_folder();
+        }
+        if self.browse.is_nested() {
+            // As when somebody comes to them. While it was gone nobody could have it open.
+            let back = self.browse.together.iter();
+            let back: Vec<PathBuf> = back.filter(|f| f.starts_with(folder)).cloned().collect();
+            self.browse.open.extend(back);
         }
         let checked = checked.iter().filter(|p| p.starts_with(folder));
         for path in checked {

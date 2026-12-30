@@ -167,7 +167,7 @@ impl EguiOverlay {
         if open {
             self.ctx.memory_mut(|m| m.close_popup());
         }
-        open
+        close_right_click_menu(&self.ctx) || open
     }
 
     /// egui's desired cursor from the last rendered frame — the shell composes it with the
@@ -329,6 +329,24 @@ fn make_target(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::T
     (target, view)
 }
 
+/// A right-click menu isn't among egui's popups. It closes by itself when egui hears of Esc, which it doesn't here, and so Esc quit Blaze with a menu open (Linux,
+/// 2026-12-30). `true`: there was one on screen.
+fn close_right_click_menu(ctx: &egui::Context) -> bool {
+    let id = egui::Id::new("__egui::context_menu"); // egui's own name for it, which it doesn't export; the test below notices another one
+    let mut menu = egui::menu::BarState::load(ctx, id);
+    if menu.is_none() {
+        return false;
+    }
+    **menu = None;
+    menu.store(ctx, id);
+    // What it was about may be gone from the screen, and the menu with it. Then nobody has seen one.
+    ctx.memory(|m| {
+        let visible = m.areas().visible_layer_ids();
+        let front = |l: &egui::LayerId| l.order == egui::Order::Foreground;
+        visible.iter().any(front)
+    })
+}
+
 fn point_over_area(ctx: &egui::Context, x: f64, y: f64) -> bool {
     let ppp = ctx.pixels_per_point();
     let pos = egui::pos2(x as f32 / ppp, y as f32 / ppp);
@@ -362,6 +380,55 @@ fn overlay_owns_mouse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Esc closes a right-click menu, once, and has nothing to close without one.
+    #[test]
+    fn esc_closes_a_right_click_menu() {
+        let ctx = egui::Context::default();
+        let shown = std::cell::Cell::new(false);
+        let frame = |events: Vec<egui::Event>| {
+            shown.set(false);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 300.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let all = ui.max_rect();
+                    let row = ui.interact(all, ui.id().with("row"), egui::Sense::click());
+                    row.context_menu(|ui| {
+                        shown.set(true);
+                        let _ = ui.button("Delete");
+                    });
+                });
+            });
+        };
+        frame(Vec::new());
+        assert!(!close_right_click_menu(&ctx), "there's none");
+        let at = egui::pos2(100.0, 100.0);
+        frame(vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
+        frame(Vec::new());
+        assert!(shown.get(), "the menu is open");
+        assert!(close_right_click_menu(&ctx));
+        frame(Vec::new());
+        assert!(!shown.get(), "and now it isn't");
+        assert!(
+            !close_right_click_menu(&ctx),
+            "so the next Esc is for Blaze"
+        );
+    }
 
     #[test]
     fn batched_panel_presses_use_live_coordinates_before_the_next_frame() {
