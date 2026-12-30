@@ -703,3 +703,24 @@ fn a_heading_sorts_the_list_and_nothing_else() {
     assert_eq!(core.rename_copy(&all, false), text);
     assert!(text.starts_with("b.txt\tb.txt\na10.jpg\tc"), "{text}");
 }
+
+/// "If you've checked photos, rename from the viewer could apply to the checked photos" (the owner, 2026-12-29).
+#[test]
+fn with_checked_photos_its_about_those() {
+    let (_trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.rename_many.has_window = true;
+    core.mark_resolved(1);
+    core.dispatch_action(Action::SelectAll);
+    core.dispatch_action(Action::ToggleSelected);
+    assert_eq!(core.checked_to_rename(), 2);
+    for action in [Action::Rename, Action::AdvancedRename] {
+        core.dispatch_action(action);
+        let plan = core.rename_plan().expect("the list").1;
+        assert_eq!(*plan.names, ["a.jpg", "c.jpg"]);
+        assert!(core.file_to_name().is_none());
+        core.rename_cancel();
+    }
+    core.dispatch_action(Action::DeselectAll);
+    core.dispatch_action(Action::Rename);
+    assert_eq!(core.file_to_name().as_deref(), Some("b.jpg"));
+}

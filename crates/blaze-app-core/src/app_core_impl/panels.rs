@@ -278,6 +278,7 @@ impl AppCore {
                     row("Select all", sc(Action::SelectAll)),
                     row("Deselect all", sc(Action::DeselectAll)),
                     row("Undo", sc(Action::Undo)),
+                    row("Rename", sc(Action::Rename)),
                     row(&trash, sc(Action::Delete)),
                     row(&for_good, sc(Action::DeletePermanent)),
                     row("Recursive (this folder)", sc(Action::Recursive)),

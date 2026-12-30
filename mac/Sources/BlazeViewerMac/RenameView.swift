@@ -1,20 +1,18 @@
 import BlazeMacFfi
 import SwiftUI
 
-/// The sheet for renaming many files (task #369), as in the mock-up the owner chose: a way to make the names, the names it makes, and one button.
-struct RenameSheet: View {
-    static let size = CGSize(width: 780, height: 600)
+/// What's in the window for renaming many files (task #369), as in the mock-up the owner chose: a way to make the names, the names it makes, and one
+/// button.
+struct RenameView: View {
+    static let size = CGSize(width: 800, height: 580)
+    static let least = CGSize(width: 680, height: 420)
 
     @Bindable var rename: RenameModel
+    /// How many files, and where they are: the window's title.
+    var titled: (String, String) -> Void = { _, _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(rename.state.title).font(.title3.weight(.semibold))
-                Text(rename.state.place).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             Picker("Way", selection: $rename.way) {
                 ForEach(RenameModel.Way.allCases) { Text($0.title).tag($0) }
             }
@@ -55,7 +53,10 @@ struct RenameSheet: View {
             }
         }
         .padding(20)
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(minWidth: Self.least.width, idealWidth: Self.size.width, minHeight: Self.least.height, idealHeight: Self.size.height)
+        .onChange(of: [rename.state.title, rename.state.place], initial: true) { _, new in
+            if rename.state.shown { titled(new[0], new[1]) }
+        }
     }
 
     /// What can be typed here, or what's wrong with what was typed.
@@ -240,43 +241,46 @@ struct AddFieldList: View {
     }
 }
 
-/// Every file: the name it has, and the one it gets.
+/// Every file: the name it has, the one it gets, and one word if there's something special about it. A row that's chosen shows its file in the viewer.
 struct RenameList: View {
-    let rename: RenameModel
-
-    struct Row: Identifiable { let id: Int }
+    @Bindable var rename: RenameModel
 
     var body: some View {
         // The rows ask the core for what they show, whenever there's another plan.
         let version = rename.state.version
-        Table((0..<rename.listed).map(Row.init)) {
-            TableColumn("Current name") { row in
-                let r = rename.row(row.id)
+        Table(rename.order, selection: $rename.selected, sortOrder: Binding(get: { rename.sort }, set: { rename.sorted(by: $0) })) {
+            TableColumn("Current name", sortUsing: RenameSort(by: .current)) { row in
+                let r = rename.row(row)
                 Text(r.old.toString()).lineLimit(1).truncationMode(.middle).help(r.old.toString()).id(version)
             }
             .width(min: 120, ideal: 220)
-            TableColumn("New name") { row in RenameNewName(row: rename.row(row.id)).id(version) }
-                .width(min: 200, ideal: 460)
+            TableColumn("New name", sortUsing: RenameSort(by: .new)) { row in RenameNewName(row: rename.row(row)).id(version) }
+                .width(min: 160, ideal: 380)
+            TableColumn("Note", sortUsing: RenameSort(by: .note)) { row in RenameNote(row: rename.row(row)).id(version) }
+                .width(min: 90, ideal: 120)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false))
+        .contextMenu(forSelectionType: Int.self) { rows in
+            if !rows.isEmpty {
+                Button("Copy") { rename.copy(rows, onlyNew: false) }
+                Button(rows.count == 1 ? "Copy New Name" : "Copy New Names") { rename.copy(rows, onlyNew: true) }
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
         .clipShape(.rect(cornerRadius: 6))
     }
 }
 
-/// The new name with its folders, and one word if there's something special about it.
+/// The new name with its folders.
 struct RenameNewName: View {
-    let folders, head, number, tail, word, sentence: String
-    let stays, changes: Bool
+    let folders, head, number, tail: String
+    let changes: Bool
 
     init(row: RenameRowFfi) {
         folders = row.folders.toString()
         head = row.head.toString()
         number = row.number.toString()
         tail = row.tail.toString()
-        word = row.word.toString()
-        sentence = row.sentence.toString()
-        stays = row.stays
         changes = row.changes
     }
 
@@ -297,44 +301,39 @@ struct RenameNewName: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 0) {
-                // Without enough room it's the folders that are shortened, and the name only when they're gone.
-                if !folders.isEmpty { Text(above).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                Text(name).foregroundStyle(changes ? .primary : .secondary).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-            }
-            .help(folders + head + number + tail)
-            Spacer(minLength: 0)
-            if !word.isEmpty {
-                Label(word, systemImage: stays ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(stays ? .orange : .blue)
-                    .fixedSize()
-                    .help(sentence)
-            }
+        HStack(spacing: 0) {
+            // Without enough room it's the folders that are shortened, and the name only when they're gone.
+            if !folders.isEmpty { Text(above).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+            Text(name).foregroundStyle(changes ? .primary : .secondary).lineLimit(1).truncationMode(.middle).layoutPriority(1)
         }
+        .help(folders + head + number + tail)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(folders + head + number + tail)
-        .accessibilityValue(sentence)
     }
 }
 
-extension NSWindow {
-    /// A sheet hangs from the middle of its window, also where that's off the screen. So a window that's smaller than its sheet moves as far as
-    /// the sheet needs, and no further.
-    func makeRoom(for sheet: CGSize) {
-        guard let visible = screen?.visibleFrame, !styleMask.contains(.fullScreen) else { return }
-        let move = Self.room(for: sheet, below: contentLayoutRect.maxY, of: frame, on: visible)
-        if move != .zero { setFrameOrigin(NSPoint(x: frame.minX + move.width, y: frame.minY + move.height)) }
+/// "Numbered" or "No title", and the whole sentence about it: on hovering, and on a click, for nobody found it by hovering alone (the owner, 2026-12-29).
+struct RenameNote: View {
+    let word, sentence: String
+    let stays: Bool
+    @State private var open = false
+
+    init(row: RenameRowFfi) {
+        (word, sentence, stays) = (row.word.toString(), row.sentence.toString(), row.stays)
     }
 
-    /// `top`: where the sheet hangs from, counted from the window's bottom.
-    static func room(for sheet: CGSize, below top: CGFloat, of window: NSRect, on visible: NSRect) -> CGSize {
-        let (left, bottom) = (window.midX - sheet.width / 2, window.minY + top - sheet.height)
-        let right = min(0, visible.maxX - left - sheet.width)
-        let across = left < visible.minX ? visible.minX - left : right
-        // The title bar stays where somebody can reach it.
-        let up = max(0, min(visible.minY - bottom, visible.maxY - window.maxY))
-        return CGSize(width: across, height: up)
+    var body: some View {
+        if !word.isEmpty {
+            Button { open = true } label: {
+                Label(word, systemImage: stays ? "exclamationmark.triangle.fill" : "info.circle.fill").lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(stays ? .orange : .blue)
+            .help(sentence)
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                Text(sentence).frame(width: 240, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(12)
+            }
+            .accessibilityHint(sentence)
+        }
     }
 }

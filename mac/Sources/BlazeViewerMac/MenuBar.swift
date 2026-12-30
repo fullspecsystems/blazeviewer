@@ -141,6 +141,7 @@ final class MenuBar: NSObject {
             let key = NSApp.currentEvent.flatMap { $0.type == .keyDown ? $0 : nil }
             if TextFocus.take(id, event: key, in: text) { return }
         }
+        if let panel = NSApp.keyWindow as? RenamePanel, panel.takes(id, byKey: NSApp.currentEvent?.type == .keyDown) { return }
         model?.menuAction(id)
     }
 
@@ -311,6 +312,37 @@ final class MenuBar: NSObject {
         return ids.indices.map {
             DeleteCommand(
                 id: ids[$0], title: inLibrary ? library[$0] : titles[$0], enabled: enabled[$0])
+        }
+    }
+
+    /// Rename and Advanced Rename in the File menu. By the photo a small dialog asks for the name, so that has the dots, and in Browse the row has the
+    /// field. For several there's only the one item, as in a row's right-click menu.
+    ///
+    /// `browsing`: how many files and folders are selected in Browse while it has the keys. `checked`: by the photo, Rename is about those with a check,
+    /// if there are any, and says so, for some of them may be in a folder that nobody thinks of.
+    nonisolated static func renameCommands(file: Bool, checked: Int = 0, browsing: Int? = nil, onlyFiles: Bool = true) -> [DeleteCommand] {
+        func only(_ title: String) -> [DeleteCommand] {
+            [DeleteCommand(id: "rename", title: title, enabled: true), DeleteCommand(id: "advanced_rename", title: "", enabled: false)]
+        }
+        if let browsing, browsing > 1 { return only("Rename \(browsing.formatted()) \(onlyFiles ? "Files" : "Items")…") }
+        if browsing == nil, checked > 0 { return only("Rename \(checked.formatted()) Checked \(checked == 1 ? "File" : "Files")…") }
+        let one = browsing.map { $0 > 0 } ?? file
+        return [
+            DeleteCommand(id: "rename", title: browsing == nil ? "Rename…" : "Rename", enabled: one),
+            DeleteCommand(id: "advanced_rename", title: "Advanced Rename…", enabled: one),
+        ]
+    }
+
+    private func syncRename() {
+        let browse = model?.browse
+        let browsing = browse.flatMap { $0.state.hasKeys ? ($0.state.selected > 1 ? $0.pickedCount : $0.state.selected) : nil }
+        let commands = Self.renameCommands(
+            file: canQuickSort, checked: browsing == nil ? model?.checkedToRename ?? 0 : 0, browsing: browsing, onlyFiles: browse?.onlyFilesPicked ?? true)
+        for command in commands {
+            guard let item = items[command.id] else { continue }
+            item.isHidden = command.title.isEmpty
+            if !command.title.isEmpty { item.title = command.title }
+            item.isEnabled = command.enabled
         }
     }
 
@@ -709,6 +741,10 @@ final class MenuBar: NSObject {
             item("new_album", "New Album…"),
             item("rename_album", "Rename Album…"),
             sep(),
+            // About the photo, or about what's selected in Browse, like Move to Trash below it (the owner, 2026-12-29).
+            item("rename", "Rename…", enabled: false),
+            item("advanced_rename", "Advanced Rename…", enabled: false),
+            sep(),
             // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫ (⇧⌘⌫ is
             // Finder's Empty Trash). ⌘-chords, so no double-fire vs the bare Del keys.
             item("delete", "Move to Trash", key: backspace),
@@ -960,6 +996,7 @@ extension MenuBar: NSMenuDelegate {
         if menu === fileMenu {
             model?.syncAlbumCommands() // whether the photo on screen is a favorite
             syncDelete() // whether it's about that photo at all
+            syncRename()
             // Where Browse lists a folder, and not what the viewer has open or the inside of an archive.
             newFolder?.isEnabled = model.map { $0.browse.state.visible && $0.browse.canMakeFolder } ?? false
             return

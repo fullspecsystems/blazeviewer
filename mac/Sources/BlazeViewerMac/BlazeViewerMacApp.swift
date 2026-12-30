@@ -778,7 +778,7 @@ struct ContentView: View {
                 case .albumName: AlbumNameSheetView(model: model)
                 case .loading: LoadingSheetView(model: model)
                 case .scanning: ScanningSheetView(model: model)
-                case .rename: RenameSheet(rename: model.rename)
+                case .fileName: FileNameSheetView(model: model)
                 }
             }
     }

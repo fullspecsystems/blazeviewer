@@ -19,7 +19,7 @@ pub(super) const SAY_AFTER: Duration = Duration::from_millis(500);
 impl AppCore {
     /// The selected files that a command can work on, with their places in the deck. Things without
     /// a file of their own (photos in an archive, PDF pages) and photo libraries aren't among them.
-    fn selected_files(&self) -> Vec<Placed> {
+    pub(super) fn selected_files(&self) -> Vec<Placed> {
         let files = self.selection.items();
         let files = files.iter().filter_map(|&i| {
             let path = self.source.path(i)?;

@@ -127,7 +127,7 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(rename.row(2).word.toString(), "No country")
         rename.go()
         XCTAssertFalse(rename.state.shown)
-        XCTAssertEqual(closed, 1)
+        XCTAssertEqual(closed, 0, "the window goes by itself, and no other dialog with it")
         until("the files") { (try? names().contains("Portugal/2026-07-02.jpg")) == true && core.menu_state().undo_label.toString() == "Undo Rename 4 Files" }
         XCTAssertEqual(
             try names(),
@@ -156,7 +156,7 @@ final class RenameTests: XCTestCase {
         rename.added = " (old)"
         until("the added text") { rename.refresh(); return rename.row(0).head.toString() == "IMG_4021 (old).jpg" }
         rename.way = .number
-        rename.name = "Trip"
+        rename.name = "Trip "
         rename.start = 9
         until("the numbers") { rename.refresh(); return rename.row(1).head.toString() == "Trip 10.jpg" }
         rename.cancel()
@@ -188,19 +188,75 @@ final class RenameTests: XCTestCase {
         until("the files") { (try? names().contains("x 4021.jpg")) == true }
     }
 
-    /// The sheet is larger than the smallest window. It mustn't hang off the screen.
-    func testTheWindowMakesRoomForTheSheet() {
+    /// Over the middle of the viewer, and all of it on the screen, wherever that is.
+    func testTheWindowComesUpOnTheScreen() {
         let screen = NSRect(x: 0, y: 70, width: 1440, height: 1000)
-        func move(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 550, _ h: CGFloat = 412) -> CGSize {
-            NSWindow.room(for: RenameSheet.size, below: h - 52, of: NSRect(x: x, y: y, width: w, height: h), on: screen)
-        }
-        XCTAssertEqual(move(400, 600), .zero)
-        XCTAssertEqual(move(20, 600), CGSize(width: 95, height: 0), "off the left")
-        XCTAssertEqual(move(880, 600), CGSize(width: -105, height: 0), "off the right")
-        XCTAssertEqual(move(400, 200), CGSize(width: 0, height: 110), "off the bottom")
-        XCTAssertEqual(move(100, 70, 1240, 1000), .zero, "a large window stays")
-        XCTAssertEqual(move(400, 620, 550, 420).height, 0)
-        XCTAssertEqual(NSWindow.room(for: CGSize(width: 780, height: 1200), below: 360, of: NSRect(x: 400, y: 600, width: 550, height: 412), on: screen).height, 58, "its title bar stays on the screen")
+        func at(_ viewer: NSRect?, _ size: CGSize = CGSize(width: 800, height: 600)) -> NSRect { RenamePanel.frame(size, over: viewer, on: screen) }
+        XCTAssertEqual(at(NSRect(x: 100, y: 200, width: 1200, height: 800)), NSRect(x: 300, y: 300, width: 800, height: 600))
+        XCTAssertEqual(at(NSRect(x: 0, y: 70, width: 500, height: 300)).origin, CGPoint(x: 0, y: 70), "a small viewer in the corner")
+        XCTAssertEqual(at(NSRect(x: 1200, y: 900, width: 500, height: 300)).origin, CGPoint(x: 640, y: 470))
+        XCTAssertEqual(at(nil, CGSize(width: 2000, height: 2000)), screen)
+    }
+
+    /// It's a window that holds nothing up, with its files in the title, and it goes when there's nothing to rename any more.
+    func testItIsAWindowThatHoldsNothingUp() throws {
+        open()
+        let panel = RenamePanel(rename: rename, over: nil, remembers: false)
+        until("the title") { panel.title == "Rename 6 Files" && panel.subtitle == "in “Camera Dump”" }
+        XCTAssertFalse(panel.isModalPanel || panel.isFloatingPanel || panel.hidesOnDeactivate)
+        // Command-Delete with a row chosen isn't about the photo on screen, and a click in the menu is.
+        XCTAssertTrue(panel.takes("delete", byKey: true) && panel.takes("save_rotation", byKey: true))
+        XCTAssertFalse(panel.takes("delete", byKey: false) || panel.takes("undo", byKey: true) || panel.takes("quit", byKey: true))
+        XCTAssertFalse(panel.takes("copy", byKey: false), "without a row it's the photo's")
+        XCTAssertTrue(panel.takes("select_all", byKey: true))
+        XCTAssertEqual(rename.selected.count, 6)
+        // Browse and the viewer go on under it.
+        core.browse_to(root.deletingLastPathComponent().path)
+        pump()
+        rename.refresh()
+        XCTAssertTrue(rename.state.shown)
+        XCTAssertFalse(panel.windowShouldClose(panel))
+        XCTAssertFalse(rename.state.shown, "closing it is Cancel")
+        XCTAssertEqual(closed, 0, "and no other dialog is closed")
+        panel.close()
+    }
+
+    /// A click on a heading sorts the list, the third one takes that back, and no name is another because of it.
+    func testTheHeadingsSortAndRowsAreCopied() throws {
+        open()
+        rename.way = .number
+        rename.name = "Trip "
+        until("the numbers") { rename.refresh(); return rename.row(0).head.toString() == "Trip 01.jpg" }
+        func now() -> [String] { (0..<rename.listed).map { rename.row($0).old.toString() } }
+        let listed = now()
+        let byName = RenameSort(by: .current)
+        rename.sorted(by: [byName])
+        XCTAssertEqual(now(), listed.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        rename.sorted(by: [RenameSort(by: .new, order: .reverse)])
+        XCTAssertEqual(now(), listed.reversed())
+        XCTAssertEqual(rename.row(0).head.toString(), "Trip 06.jpg", "the last one keeps its number")
+        rename.sorted(by: [RenameSort(by: .new)])
+        XCTAssertEqual(now(), listed)
+        XCTAssertTrue(rename.sort.isEmpty)
+        let board = NSPasteboard(name: .init("blaze-rename-test"))
+        defer { board.releaseGlobally() }
+        rename.copy([1, 0], onlyNew: false, to: board)
+        XCTAssertEqual(board.string(forType: .string), "\(listed[0])\tTrip 01.jpg\n\(listed[1])\tTrip 02.jpg")
+        rename.copy([1], onlyNew: true, to: board)
+        XCTAssertEqual(board.string(forType: .string), "Trip 02.jpg")
+    }
+
+    /// File > Rename: the photo, the checked ones, or what's selected in Browse.
+    func testTheFileMenuSaysWhatRenameIsAbout() {
+        func titles(_ commands: [MenuBar.DeleteCommand]) -> [String] { commands.map { $0.title + ($0.enabled ? "" : " (gray)") } }
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: true)), ["Rename…", "Advanced Rename…"])
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: false)), ["Rename… (gray)", "Advanced Rename… (gray)"])
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: true, checked: 12)), ["Rename 12 Checked Files…", " (gray)"])
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: false, checked: 1)).first, "Rename 1 Checked File…")
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: true, checked: 12, browsing: 1)), ["Rename", "Advanced Rename…"])
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: true, browsing: 0)), ["Rename (gray)", "Advanced Rename… (gray)"])
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: false, browsing: 3)).first, "Rename 3 Files…")
+        XCTAssertEqual(titles(MenuBar.renameCommands(file: false, browsing: 3, onlyFiles: false)).first, "Rename 3 Items…")
     }
 
     /// One piece of text, so that the Mac puts a right-to-left name in order with its number in it.
@@ -223,7 +279,7 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(String(numbered.name.characters), "\u{2068}שיר 2.jpg\u{2069}")
         XCTAssertEqual(numbered.name.runs.filter { $0.foregroundColor == .blue }.count, 1)
         if let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] {
-            try shoot(RenameSheet(rename: rename), "rename-hebrew-light", false, to)
+            try shoot(RenameView(rename: rename), "rename-hebrew-light", false, to)
         }
     }
 
@@ -328,11 +384,11 @@ final class RenameTests: XCTestCase {
             for (name, prepare) in [
                 ("metadata", { self.rename.way = .metadata; self.rename.asText = false }), ("pattern", { self.rename.asText = true }),
                 ("replace", { self.rename.way = .replace; self.rename.find = "IMG_*"; self.rename.with = "%city% *" }),
-                ("number", { self.rename.way = .number; self.rename.name = "Trip" }),
+                ("number", { self.rename.way = .number; self.rename.name = "Trip " }),
             ] as [(String, () -> Void)] {
                 prepare()
                 settled()
-                try shoot(RenameSheet(rename: rename), "rename-\(name)-\(dark ? "dark" : "light")", dark, to)
+                try shoot(RenameView(rename: rename), "rename-\(name)-\(dark ? "dark" : "light")", dark, to)
             }
             try shoot(AddFieldList(rename: rename) { _ in }, "rename-fields-\(dark ? "dark" : "light")", dark, to)
         }

@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, page, date, album, albumName, loading, scanning, rename
+    case password, ask, page, date, album, albumName, loading, scanning, fileName
     var id: String { rawValue }
 }
 
@@ -168,6 +168,22 @@ final class CoreModel {
         core.new_album_named(title)
         kick()
         drainEffects()
+    }
+
+    /// The window for renaming many files, while there is one.
+    @ObservationIgnored private var renamePanel: RenamePanel?
+
+    var checkedToRename: Int { Int(core.checked_to_rename()) }
+
+    /// The name of the file on screen that gets another one.
+    private(set) var fileToName = ""
+
+    /// Why it can't be this one, or nil: then it's done, and the sheet goes.
+    func nameFile(_ name: String) -> String? {
+        let trouble = core.name_file(name).toString()
+        kick()
+        drainEffects()
+        return trouble.isEmpty ? nil : trouble
     }
 
     /// The album that gets another name. Empty = the name is for a new one.
@@ -2656,8 +2672,11 @@ final class CoreModel {
             activeSheet = .albumName
         case "rename_many":
             rename.begin()
-            hostWindow?.makeRoom(for: RenameSheet.size)
-            activeSheet = .rename
+            if renamePanel == nil { renamePanel = RenamePanel(rename: rename, over: hostWindow) }
+            renamePanel?.makeKeyAndOrderFront(nil)
+        case "name_file":
+            fileToName = core.file_to_name().toString()
+            activeSheet = .fileName
         case "rename_question":
             presentRenameQuestion(core.dialog_message().toString())
         case "rename_interrupted":
@@ -4444,6 +4463,10 @@ final class CoreModel {
             refreshThumbs()
             browse.refresh()
             rename.refresh()
+            if !rename.state.shown, let panel = renamePanel {
+                renamePanel = nil
+                panel.close()
+            }
             syncToolbar() // the folder-tree / inspector toggle state lives here, not MenuState
         case .ShowContextMenu(
             let hasImage, let hasMotion, let canReveal, let canModifyFile, let fullscreen,

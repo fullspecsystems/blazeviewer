@@ -419,6 +419,11 @@ final class BrowseMenu: NSObject {
             model.trash(path: url.path, near: at.row)
         }
         place(menu, url, isFolder: r.isFolder, model)
+        // The checks are the viewer's, and the commands here are about the blue rows. This makes the one the other (the owner asked for it, 2026-12-29).
+        if model.state.checked > 0 {
+            menu.addItem(.separator())
+            add("Select Checked Files") { model.pickChecked() }
+        }
     }
 
     /// "Rename 12 Files…", for several. A large number is written as the list under the menu writes it: "1,200".

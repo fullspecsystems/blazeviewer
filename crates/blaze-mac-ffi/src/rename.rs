@@ -175,6 +175,10 @@ impl AppCoreHandle {
         self.core.rename_show(n, false);
     }
 
+    pub(crate) fn checked_to_rename(&self) -> usize {
+        self.core.checked_to_rename()
+    }
+
     pub(crate) fn file_to_name(&self) -> String {
         self.core.file_to_name().unwrap_or_default()
     }

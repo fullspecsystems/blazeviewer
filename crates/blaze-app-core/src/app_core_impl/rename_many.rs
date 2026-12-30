@@ -185,9 +185,29 @@ impl AppCore {
         Some(path)
     }
 
+    /// How many checked files Rename is about while the photo has the keys. 0: it's about the file on screen.
+    pub fn checked_to_rename(&self) -> usize {
+        self.selected_files().len()
+    }
+
+    /// The checked files, in the list for many (the owner, 2026-12-29). Nothing happens before somebody has seen them all there.
+    fn rename_checked(&mut self) -> bool {
+        self.flush_pending_delete();
+        let files = self.selected_files().into_iter().map(|(_, path)| path);
+        let files: Vec<PathBuf> = files.collect();
+        let some = !files.is_empty();
+        if some && !self.dialog_open && !self.quitting() {
+            self.rename_many(files, Vec::new());
+        }
+        some
+    }
+
     /// Rename for the file on screen: a small dialog with its name (the owner, 2026-12-29). In Browse the row has the field.
     /// The dialog is about this file, whatever a slideshow shows meanwhile.
     pub(super) fn rename_shown(&mut self) {
+        if self.rename_checked() {
+            return;
+        }
         if let Some(path) = self.shown_to_rename() {
             self.rename_many.naming = Some(path);
             self.dialog_open = true;
@@ -196,8 +216,11 @@ impl AppCore {
         }
     }
 
-    /// Advanced Rename for the file on screen.
+    /// Advanced Rename for the file on screen, or for the checked ones.
     pub(super) fn advanced_rename_shown(&mut self) {
+        if self.rename_checked() {
+            return;
+        }
         if let Some(path) = self.shown_to_rename() {
             self.rename_many(vec![path], Vec::new());
         }
