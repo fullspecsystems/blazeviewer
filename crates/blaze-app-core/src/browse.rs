@@ -150,7 +150,7 @@ pub struct At {
 }
 
 /// A file or folder whose name somebody is typing ([`browse_named`](crate::app_core::AppCore::browse_named)).
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Named {
     pub(crate) path: PathBuf,
     pub(crate) folder: bool,

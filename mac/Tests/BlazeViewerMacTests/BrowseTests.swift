@@ -3417,6 +3417,50 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(names().filter { $0.hasPrefix("Falls") }, [])
     }
 
+    /// Only somebody gives a name: with Return, or by going elsewhere. On Windows the list ended the field by itself when so many files came in that its scroll
+    /// bar appeared, and handed over what was typed so far (Armin, 2026-12-30).
+    func testNobodyGivesANameButThePerson() throws {
+        open("Iceland")
+        let (list, table, show) = try aList()
+        let rename = list.renaming
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        scroll.scrollerStyle = .legacy // one that takes room, as with a mouse
+        show()
+        let before = names()
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        type("Hot", into: rename)
+        let asItWas = { (when: String) in
+            show()
+            self.settle()
+            XCTAssertTrue(rename.isOpen && rename.field.superview === table, when)
+            XCTAssertEqual(rename.field.stringValue, "Hot", when)
+            XCTAssertNotNil(rename.field.currentEditor(), "it has the keyboard: " + when)
+            XCTAssertTrue(self.isThere("Iceland/Geyser.jpg") && !self.isThere("Iceland/Hot"), when)
+            XCTAssertEqual(self.browse.path(BrowseAt(row: rename.row ?? -1, version: self.browse.state.version)).map { ($0 as NSString).lastPathComponent }, "Geyser.jpg", when)
+        }
+        let many = (0..<80).map { root.appending(path: "Iceland/A \($0).jpg") }
+        for file in many { try Data("x".utf8).write(to: file) }
+        browse.readAgain()
+        wait("they're there") { names().count == before.count + 80 }
+        asItWas("80 files came in")
+        XCTAssertLessThan(scroll.contentView.frame.width, scroll.frame.width - 5, "the scroll bar is there")
+        let window = try XCTUnwrap(table.window)
+        window.setContentSize(NSSize(width: window.frame.width + 90, height: window.frame.height - 40))
+        asItWas("another size")
+        window.appearance = NSAppearance(named: .darkAqua)
+        asItWas("dark")
+        table.scrollRowToVisible(0)
+        asItWas("scrolled away from it")
+        for file in many { try FileManager.default.removeItem(at: file) }
+        browse.readAgain()
+        wait("they've gone") { names().count == before.count }
+        asItWas("and went")
+        type("Hot spring.jpg", into: rename)
+        rename.take()
+        wait("it has its name") { names().contains("Hot spring.jpg") }
+        XCTAssertFalse(isThere("Iceland/Geyser.jpg"))
+    }
+
     /// What's selected when the field opens: the name without its ending. All of a folder's, and all of a name that's
     /// nothing but an ending.
     func testThePartOfTheNameThatsSelected() {

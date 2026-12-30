@@ -1209,7 +1209,7 @@ fn name_field(
         return;
     };
     // Made of the file, not of its row: the caret stays when the row moves.
-    let id = egui::Id::new(("browse_rename", format!("{:?}", n.what)));
+    let id = egui::Id::new(("browse_rename", &n.what));
     let edit = egui::TextEdit::singleline(&mut n.text)
         .id(id)
         .font(FontId::proportional(TEXT))
@@ -1240,6 +1240,10 @@ fn name_field(
     if resp.changed() {
         n.why = None;
     }
+    // It wasn't drawn for a moment, as when the folder is read again, and egui takes the keyboard from what isn't there.
+    if !resp.has_focus() && !resp.lost_focus() && ui.memory(|m| m.focused().is_none()) {
+        resp.request_focus();
+    }
     n.focused = resp.has_focus() || fresh;
     // Why it can't be named that, under the field, over whatever is below it.
     let trouble = n
@@ -1268,7 +1272,19 @@ fn name_field(
         // Return gives the name, and so do Tab, a click elsewhere, or another field taking the keys, as in Explorer. Losing
         // them for any other reason gives no name (Rowan, 2026-12-30: a half-typed name once went to a file that way): the
         // field takes the keys back.
-        let (tab, pressed) = ui.input(|i| (i.key_pressed(egui::Key::Tab), i.pointer.any_pressed()));
+        // Nor does the scroll bar: that's scrolling, and no scrolling gives a name.
+        let list = ui.clip_rect();
+        let bar = &ui.spacing().scroll;
+        let bar = list.right() - bar.bar_width - bar.bar_outer_margin;
+        let on_the_bar = |at: egui::Pos2| list.contains(at) && at.x >= bar;
+        let (tab, pressed) = ui.input(|i| {
+            let pressed = i.pointer.any_pressed();
+            let at = i.pointer.interact_pos();
+            (
+                i.key_pressed(egui::Key::Tab),
+                pressed && !at.is_some_and(on_the_bar),
+            )
+        });
         let elsewhere = ui.memory(|m| m.focused().is_some_and(|f| f != id));
         if enter || tab || pressed || elsewhere {
             let n = state.renaming.take().expect("renaming");
@@ -1441,6 +1457,17 @@ fn rows(
             } else if top + row_h > state.offset + height {
                 area = area.vertical_scroll_offset(top + row_h - height);
             }
+        }
+    }
+    // While somebody types a name, the list stays where it is: a field that isn't drawn loses the keyboard for good, and what's typed goes nowhere. If its row
+    // has gone out of sight, because so many files came in above it, the list goes to it.
+    let naming = state.renaming.as_ref().and_then(|n| n.at);
+    if let Some(at) = naming.filter(|at| at.version == version) {
+        area = area.enable_scrolling(false);
+        let top = at.row as f32 * row_h;
+        let offset = state.offset.max(top + row_h - height).min(top);
+        if (offset - state.offset).abs() > 0.1 {
+            area = area.vertical_scroll_offset(offset);
         }
     }
     let mut keep = Vec::new();
@@ -1832,6 +1859,211 @@ fn rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pane without a window: each frame gets what a mouse or a keyboard would have sent.
+    struct Bench {
+        ctx: egui::Context,
+        core: AppCore,
+        state: EguiBrowse,
+        events: Vec<Event>,
+        folder: tempfile::TempDir,
+    }
+
+    const SIZE: egui::Vec2 = egui::vec2(700.0, 420.0);
+
+    impl Bench {
+        fn new(files: usize) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let mut core = AppCore::new_host(blaze_app_core::Viewport {
+                width: 1400,
+                height: 840,
+                scale_factor: 1.0,
+            });
+            core.persist_prefs = false;
+            let ctx = egui::Context::default();
+            blaze_ui::install_fonts(&ctx);
+            let mut bench = Bench {
+                ctx,
+                core,
+                state: EguiBrowse::default(),
+                events: Vec::new(),
+                folder,
+            };
+            for n in 0..files {
+                bench.write(&format!("pic {n:02}.jpg"));
+            }
+            bench.core.show_browse(true);
+            let folder = bench.folder.path().to_path_buf();
+            bench.core.browse_to(folder);
+            bench.until(files);
+            bench
+        }
+
+        fn write(&self, name: &str) {
+            std::fs::write(self.folder.path().join(name), b"x").unwrap();
+        }
+
+        /// The folder has been read, and so many files are listed.
+        fn until(&mut self, files: usize) {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                self.core.now = std::time::Instant::now();
+                self.core.tick();
+                let view = self.core.browse_view();
+                if view.rows == files && !view.reading && !view.pending {
+                    return;
+                }
+                assert!(std::time::Instant::now() < end, "{} rows", view.rows);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            // Nobody's own favorites and drives.
+            self.state.places_at = Some(std::time::Instant::now());
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                events,
+                ..Default::default()
+            };
+            let (core, state, out) = (&self.core, &mut self.state, &mut self.events);
+            let _ = (self.ctx).run(input, |ctx| pane(ctx, core, state, true, 0.0, SIZE.x, out));
+        }
+
+        fn frames(&mut self) {
+            (0..4).for_each(|_| self.frame(Vec::new()));
+        }
+
+        fn row_of(&self, name: &str) -> At {
+            let view = self.core.browse_view();
+            let row = (0..view.rows).find(|&r| self.core.browse_row(r).unwrap().name == name);
+            let (version, row) = (view.version, row.unwrap());
+            At { version, row }
+        }
+
+        /// Its field is open, and somebody has typed this over the name without its ending.
+        fn naming(&mut self, name: &str, typed: &str) {
+            let what = self.core.browse_named(self.row_of(name)).unwrap();
+            self.state.renaming = Some(Renaming::new(what, name.into(), None));
+            self.frames();
+            for letter in typed.chars() {
+                self.frame(vec![egui::Event::Text(letter.into())]);
+            }
+            self.events.clear();
+        }
+
+        /// It's still open with this text and the keyboard, on its file's row, and nobody got a name.
+        fn is_open(&mut self, name: &str, text: &str) {
+            self.frames();
+            let at = self.row_of(name);
+            let n = self.state.renaming.as_ref().expect("the field is open");
+            assert_eq!((n.text.as_str(), n.focused, n.at), (text, true, Some(at)));
+            let top = at.row as f32 * self.state.row_h.unwrap() - self.state.offset;
+            assert!(
+                (0.0..SIZE.y - 60.0).contains(&top),
+                "its row is in sight: {top}"
+            );
+            assert_eq!(self.named(), None);
+        }
+
+        fn named(&self) -> Option<(String, String)> {
+            self.events.iter().find_map(|e| match e {
+                Event::Rename { what, name } => Some((what.name(), name.clone())),
+                _ => None,
+            })
+        }
+
+        fn press(&mut self, at: egui::Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let (button, modifiers) = (egui::PointerButton::Primary, Default::default());
+                self.frame(vec![egui::Event::PointerButton {
+                    pos: at,
+                    button,
+                    pressed,
+                    modifiers,
+                }]);
+            }
+        }
+
+        fn key(&mut self, key: egui::Key) {
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }]);
+            }
+        }
+    }
+
+    /// Only somebody gives a name, never what goes on around the field (task #388).
+    #[test]
+    fn nobody_gives_a_name_but_the_person() {
+        let mut b = Bench::new(40);
+        b.naming("pic 05.jpg", "Half");
+        b.is_open("pic 05.jpg", "Half.jpg");
+        // The wheel over the list, and a press on its scroll bar.
+        let offset = b.state.offset;
+        b.frame(vec![egui::Event::PointerMoved(egui::pos2(500.0, 250.0))]);
+        for _ in 0..5 {
+            b.frame(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -400.0),
+                modifiers: Default::default(),
+            }]);
+        }
+        b.is_open("pic 05.jpg", "Half.jpg");
+        assert_eq!(b.state.offset, offset);
+        b.press(egui::pos2(SIZE.x - 4.0, 300.0));
+        b.is_open("pic 05.jpg", "Half.jpg");
+        // A frame without the pane: egui takes the keyboard from a field that isn't there.
+        let _ = b.ctx.run(egui::RawInput::default(), |_| {});
+        b.is_open("pic 05.jpg", "Half.jpg");
+        // So many files come in above it that its row would be out of sight.
+        (0..60).for_each(|n| b.write(&format!("a {n:02}.jpg")));
+        b.core.browse_refresh();
+        b.frames(); // while it's being read, too
+        b.until(100);
+        b.is_open("pic 05.jpg", "Half.jpg");
+        // The caret is where it was.
+        b.frame(vec![egui::Event::Text("way".into())]);
+        b.is_open("pic 05.jpg", "Halfway.jpg");
+        // And they go again.
+        for n in 0..60 {
+            std::fs::remove_file(b.folder.path().join(format!("a {n:02}.jpg"))).unwrap();
+        }
+        b.core.browse_refresh();
+        b.until(40);
+        b.is_open("pic 05.jpg", "Halfway.jpg");
+        b.key(egui::Key::Enter);
+        let named = Some(("pic 05.jpg".to_string(), "Halfway.jpg".to_string()));
+        assert_eq!(b.named(), named);
+        assert!(b.state.renaming.is_none());
+    }
+
+    #[test]
+    fn a_click_elsewhere_gives_the_name_and_esc_doesnt() {
+        let mut b = Bench::new(12);
+        b.naming("pic 02.jpg", "Beach");
+        b.press(egui::pos2(500.0, 330.0));
+        let named = Some(("pic 02.jpg".to_string(), "Beach.jpg".to_string()));
+        assert_eq!(b.named(), named);
+        assert!(b.state.renaming.is_none());
+        b.naming("pic 03.jpg", "Beach");
+        b.key(egui::Key::Escape);
+        b.frames();
+        assert!(b.named().is_none() && b.state.renaming.is_none());
+        // Its file goes away, and no other one gets the name.
+        b.naming("pic 04.jpg", "Beach");
+        std::fs::remove_file(b.folder.path().join("pic 04.jpg")).unwrap();
+        b.core.browse_refresh();
+        b.until(11);
+        b.frames();
+        assert!(b.named().is_none() && b.state.renaming.is_none());
+    }
 
     /// A folder's name with the eye after it is shortened at the end when the eye needs the room, a character at a time.
     #[test]

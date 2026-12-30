@@ -2009,12 +2009,13 @@ impl App {
                 // there's only the message.
                 browse_pane::Event::Rename { what, name } => {
                     if let Err(why) = self.core.browse_rename_it(&what, &name) {
-                        let Some(at) = self.core.browse_row_of(&what) else {
+                        let at = self.core.browse_row_of(&what);
+                        if at.is_none() {
                             self.core.show_toast(&why);
                             continue;
-                        };
+                        }
                         #[cfg(windows)]
-                        if let Some(pane) = self.browse_native.as_mut() {
+                        if let (Some(pane), Some(at)) = (self.browse_native.as_mut(), at) {
                             pane.rename_refused(browse_native::Renaming::Row {
                                 at,
                                 text: name.clone(),
