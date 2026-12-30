@@ -7034,6 +7034,17 @@ mod ffi {
         picked_checked: bool,
     }
 
+    // The bar for the checked files at the foot of the list (task #396). `says` is empty when there's none.
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseCheckedBarFfi {
+        says: String,
+        here: bool,
+        can: bool,
+        moves: String,
+        copies: String,
+        trash: String,
+    }
+
     // The address bar (task #380): a folder of the path, and the field for typing one.
     #[swift_bridge(swift_repr = "struct")]
     struct BrowseStepFfi {
@@ -7822,6 +7833,9 @@ mod ffi {
         // The clipboard's files, after PasteFiles. A folder has a slash at its end.
         fn browse_put_checked_titles(&self, into: &str) -> Vec<String>;
         fn browse_put_checked(&mut self, into: &str, moving: bool) -> bool;
+        fn browse_checked_bar(&self) -> BrowseCheckedBarFfi;
+        fn browse_put_checked_here(&mut self, moving: bool) -> bool;
+        fn browse_trash_checked(&mut self);
         fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool;
         // Whether the column with the places and folders is beside the list. Remembered.
         fn browse_sidebar(&self) -> bool;

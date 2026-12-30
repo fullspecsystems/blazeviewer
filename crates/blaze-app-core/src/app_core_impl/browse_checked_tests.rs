@@ -457,3 +457,79 @@ fn a_new_name_and_a_new_folder_have_their_own_signs() {
     done(&mut core);
     assert_eq!(sign(&core), Some(ToastIcon::Sorted), "{}", said(&core));
 }
+
+/// The bar with the buttons. "Here" is the folder that's listed, also with another one selected in it.
+#[test]
+fn the_bar_is_about_all_that_is_checked() {
+    let files = ["trip/a.jpg", "trip/in/x.jpg", "other/c.jpg", "best/d.jpg"];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    assert_eq!(core.browse_checked_bar(), None);
+    for (folder, name) in [("trip", "a.jpg"), ("other", "c.jpg")] {
+        core.browse_to(root.join(folder));
+        settle(&mut core);
+        assert!(core.browse_check(row(&core, name), false));
+    }
+    let bar = |core: &AppCore| core.browse_checked_bar().unwrap();
+    let title = |n: &str, to: &str| ["Move", "Copy"].map(|v| format!("{v} {n} to “{to}”"));
+    assert_eq!(bar(&core).says, "2 checked");
+    assert_eq!(
+        bar(&core).trash,
+        format!("Move 2 Checked Files to {}", crate::batch::TRASH)
+    );
+    assert_eq!(
+        bar(&core).put,
+        Some(title("1 Checked File", "other")),
+        "one is in here already"
+    );
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    core.browse_focus(row(&core, "in"));
+    assert_eq!(
+        bar(&core).put,
+        Some(title("1 Checked File", "trip")),
+        "and not into the selected one"
+    );
+    core.browse_to_checked();
+    settle(&mut core);
+    assert!(!bar(&core).here && bar(&core).put.is_none());
+    core.browse_to(root.join("best"));
+    settle(&mut core);
+    assert!(bar(&core).here && core.browse_put_checked_here(true));
+    done(&mut core);
+    assert!(root.join("best/a.jpg").exists() && root.join("best/c.jpg").exists());
+    assert_eq!(
+        core.browse_checked_bar(),
+        None,
+        "what has been moved isn't checked any more"
+    );
+}
+
+/// The trash button asks before it takes several, wherever they are.
+#[test]
+fn the_bars_trash_asks_about_several() {
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "trip/c.jpg"]);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    for name in ["a.jpg", "b.jpg"] {
+        assert!(core.browse_check(row(&core, name), false));
+    }
+    core.browse_trash_checked();
+    assert!(core.dialog_open && root.join("trip/a.jpg").exists());
+    core.handle(contract::CoreEvent::DialogResolved(
+        contract::DialogResult::ConfirmAnswered(true),
+    ));
+    done(&mut core);
+    assert!(!root.join("trip/a.jpg").exists() && !root.join("trip/b.jpg").exists());
+    core.dialog_open = false; // the host has closed it
+    assert!(core.browse_check(row(&core, "c.jpg"), false));
+    assert_eq!(core.browse_checked().count, 1);
+    core.browse_trash_checked();
+    assert!(
+        !core.dialog_open,
+        "one goes at once, and Undo brings it back"
+    );
+    done(&mut core);
+    assert!(!root.join("trip/c.jpg").exists());
+}

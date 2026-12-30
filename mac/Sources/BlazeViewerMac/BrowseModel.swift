@@ -85,6 +85,18 @@ struct BrowseCheckedFiles: Equatable {
     var folders = 0
 }
 
+/// The bar for them at the foot of the list. The core has the words.
+struct BrowseCheckedActions: Equatable {
+    var says = ""
+    /// There's a folder that's "here".
+    var here = false
+    /// Not all of them are in it already.
+    var can = false
+    var moves = ""
+    var copies = ""
+    var trash = ""
+}
+
 /// What the core said last. The rows themselves stay there.
 struct BrowseState: Equatable {
     var visible = false
@@ -155,6 +167,8 @@ final class BrowseModel {
     /// `nil`: the viewer has a folder open, or an archive, or an album.
     private(set) var viewing: BrowseViewing?
     private(set) var checkedFiles = BrowseCheckedFiles()
+    /// `nil`: nothing is checked, so there's no bar.
+    private(set) var checkedActions: BrowseCheckedActions?
     /// The folders of the path that's listed, the drive first. Empty for what has none.
     private(set) var steps: [BrowseStep] = []
     @ObservationIgnored private var stepsOf: (version: UInt64, folder: String, title: String)?
@@ -280,6 +294,14 @@ final class BrowseModel {
         let c = core.browse_checked_files()
         let checked = new.visible ? BrowseCheckedFiles(count: Int(c.count), here: c.here, folders: Int(c.folders)) : BrowseCheckedFiles()
         if checked != checkedFiles { checkedFiles = checked }
+        let bar = core.browse_checked_bar()
+        let says = bar.says.toString()
+        let actions = says.isEmpty || !new.visible
+            ? nil
+            : BrowseCheckedActions(
+                says: says, here: bar.here, can: bar.can, moves: bar.moves.toString(), copies: bar.copies.toString(),
+                trash: bar.trash.toString())
+        if actions != checkedActions { checkedActions = actions }
         if new.visible { readSteps(new) }
         let tip = new.visible ? core.browse_viewed_tip().toString() : ""
         if tip != viewedTip { viewedTip = tip }
@@ -490,6 +512,9 @@ final class BrowseModel {
     }
 
     func putChecked(into folder: String = "", moving: Bool) { self.do { _ = core.browse_put_checked(folder, moving) } }
+    /// The bar's buttons: into the folder that's listed, whatever is selected in it.
+    func putCheckedHere(moving: Bool) { self.do { _ = core.browse_put_checked_here(moving) } }
+    func trashChecked() { self.do { core.browse_trash_checked() } }
 
     // MARK: Rename and New Folder (task #360)
 

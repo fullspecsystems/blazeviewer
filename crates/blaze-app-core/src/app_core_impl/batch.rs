@@ -79,6 +79,18 @@ impl AppCore {
         });
     }
 
+    /// With one there's no question, since Undo brings it back.
+    pub(super) fn trash_checked(&mut self, files: Vec<PathBuf>) {
+        self.selection.for_rows = false;
+        self.flush_pending_delete();
+        let files = self.placed(files);
+        match files.len() {
+            0 => {}
+            1 => self.trash_these(files, None),
+            _ => self.ask_about_other_folders(files),
+        }
+    }
+
     /// The answer to that. Returns false when the question was another one.
     pub(super) fn answer_trash_checked(&mut self, yes: bool) -> bool {
         let Some((files, asked)) = self.selection.to_trash.take() else {

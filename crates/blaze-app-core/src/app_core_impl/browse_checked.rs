@@ -21,7 +21,71 @@ pub struct CheckedFiles {
     pub folders: usize,
 }
 
+/// The bar at the foot of the list, with what can be done with the checked files (the owner, 2026-12-30: "The button bar is actually quite nice. I like it.").
+/// It's there while something is checked, wherever that is.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CheckedBar {
+    /// "3 checked"
+    pub says: String,
+    /// Browse lists a folder, so there's a "here" for Move Here and Copy Here. Among the checked files themselves there's none, and then the two aren't there.
+    pub here: bool,
+    /// What the two do, for their tooltips: "Move 3 Checked Files to “Rome”". `None`: all of them are in here already, and both are grey.
+    pub put: Option<[String; 2]>,
+    /// "Move 3 Checked Files to Trash"
+    pub trash: String,
+}
+
+/// For both buttons, when there's nothing for them to do.
+pub const ALL_IN_HERE: &str = "They're all in this folder already";
+
 impl AppCore {
+    /// `None`: nothing is checked, and there's no bar. The host asks as often as it likes.
+    pub fn browse_checked_bar(&self) -> Option<CheckedBar> {
+        let folder = self.checked_go_here();
+        let now = (self.selection.changes(), folder.clone());
+        let mut known = self.selection.bar.borrow_mut();
+        if let Some((_, bar)) = known.as_ref().filter(|(at, _)| *at == now) {
+            return bar.clone();
+        }
+        let count = self.browse_checked().count;
+        let files = if count == 1 { "File" } else { "Files" };
+        let bar = (count > 0).then(|| CheckedBar {
+            says: format!("{} checked", number(count)),
+            here: folder.is_some(),
+            put: folder.and_then(|f| self.browse_put_checked_titles(Some(&f))),
+            trash: format!(
+                "Move {} Checked {files} to {}",
+                number(count),
+                crate::batch::TRASH
+            ),
+        });
+        *known = Some((now, bar.clone()));
+        bar
+    }
+
+    /// The folder that's listed, whatever is selected in it: that's what "here" says on a button.
+    fn checked_go_here(&self) -> Option<PathBuf> {
+        match &self.browse.place {
+            Place::Folder(folder) if self.browse.visible && self.browse.trouble.is_none() => {
+                Some(folder.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Move Here and Copy Here.
+    pub fn browse_put_checked_here(&mut self, moving: bool) -> bool {
+        let folder = self.checked_go_here();
+        folder.is_some_and(|f| self.browse_put_checked(Some(&f), moving))
+    }
+
+    /// The bar's trash button. As for rows of the list, it asks when it's more than one, and says from how many folders they are.
+    pub fn browse_trash_checked(&mut self) {
+        let mut files: Vec<PathBuf> = self.selection.on_disk().map(PathBuf::from).collect();
+        files.sort();
+        self.trash_checked(files);
+    }
+
     pub fn browse_checked(&self) -> CheckedFiles {
         let now = self.selection.changes();
         let known = self.selection.on_disk_count.get();
