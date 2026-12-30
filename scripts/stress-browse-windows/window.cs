@@ -2,6 +2,9 @@ using System;using System.Text;using System.Collections.Generic;using System.Run
 public static class B{
 [StructLayout(LayoutKind.Sequential)]public struct RECT{public int L,T,R,B;}
 [DllImport("user32.dll")]public static extern uint GetClipboardSequenceNumber();
+[DllImport("user32.dll")]static extern bool GetLastInputInfo(uint[] i);
+// When somebody last used the mouse or the keyboard. Posted messages don't count.
+public static uint LastInput(){ var i=new uint[]{8,0}; return GetLastInputInfo(i)?i[1]:0; }
 // A click on something that Blaze draws itself. The real pointer is somewhere else, so after a move Windows says that it left, and a press that comes after
 // that is lost, or counts as one on the photo. Many moves right before it bring the pointer back in time.
 public static void Tap(IntPtr h,int x,int y){for(int i=1;i<=8;i++){Post(h,0x200,0,XY(x+i%2,y));System.Threading.Thread.Sleep(5);}long at=XY(x,y);Post(h,0x200,0,at);Post(h,0x201,1,at);Post(h,0x202,0,at);}

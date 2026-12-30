@@ -6,7 +6,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition (Get-Content "$PSScriptRoot\window.cs" -Raw)
 [void][B]::SetProcessDpiAwarenessContext([IntPtr](-4))
 function Start-Bf([string]$Open,[string]$Name,[int]$W=2100,[int]$H=1200){
- $prof="$BF\prof-$Name"; New-Item -ItemType Directory -Force "$prof\BlazeViewer"|Out-Null; $toml="$prof\BlazeViewer\settings.toml"; $t=if(Test-Path $toml){(Get-Content $toml | Where-Object {$_ -notmatch "^browse_(open|width) "}) -join "`n"}else{""}; Set-Content $toml ("browse_open = true`nbrowse_width = 520.0`n"+$t)|Out-Null
+ $prof="$BF\prof-$Name"; New-Item -ItemType Directory -Force "$prof\BlazeViewer"|Out-Null; $toml="$prof\BlazeViewer\settings.toml"; $t=if(Test-Path $toml){(Get-Content $toml | Where-Object {$_ -notmatch "^browse_(open|width) "}) -join "`n"}else{""}; Set-Content $toml ("browse_open = true`nbrowse_width = $(if($script:PaneWidth){$script:PaneWidth}else{520}).0`n"+$t)|Out-Null
  $env:APPDATA=$prof;$env:LOCALAPPDATA=$prof
  if(-not $env:BF_EXE -or -not (Test-Path $env:BF_EXE)){ throw "Set BF_EXE to the blazeviewer.exe to test" }; $Exe=$env:BF_EXE; Write-Output "build: $(Split-Path (Split-Path $Exe) -Leaf)"
  $script:P=Start-Process $exe -ArgumentList @('--new-window','--windowed','--mute',"`"$Open`"") -PassThru -RedirectStandardError "$BF\$Name.err" -RedirectStandardOutput "$BF\$Name.out"
@@ -17,14 +17,18 @@ function Start-Bf([string]$Open,[string]$Name,[int]$W=2100,[int]$H=1200){
  [void][B]::SetWindowPos($Main,[IntPtr]::Zero,60,60,$W,$H,0x14)   # no activation, no z-order change
  [B]::Open($P.Id); Start-Sleep -Milliseconds 500; Find-Bf }
 function Find-Bf { $script:Pane=[B]::Kid($Main,'BlazeBrowsePane',$false); $script:List=[B]::Kid($Main,'SysListView32',$false); $script:Tree=[B]::Kid($Main,'SysTreeView32',$false) }
-function Wait-Until([scriptblock]$c,[int]$ms=3000){ $t=[Environment]::TickCount64; while([Environment]::TickCount64-$t -lt $ms){ if(& $c){return $true}; Start-Sleep -Milliseconds 25 }; $false }
+# With BF_STOP_ON_INPUT=1 a test ends as soon as somebody uses the PC: the next wait throws, once, and the script then puts back the clipboard and closes
+# its window as it always does.
+$input0=[B]::LastInput(); $leaving=$false
+function Stop-If-Used { if($env:BF_STOP_ON_INPUT -eq '1' -and -not $script:leaving -and [B]::LastInput() -ne $script:input0){ $script:leaving=$true; throw 'SOMEBODY IS HERE: stopped halfway' } }
+function Wait-Until([scriptblock]$c,[int]$ms=3000){ $t=[Environment]::TickCount64; while([Environment]::TickCount64-$t -lt $ms){ Stop-If-Used; if(& $c){return $true}; Start-Sleep -Milliseconds 25 }; $false }
 function Get-Rows { $n=[B]::Send($List,0x1004,0,0); if($n -gt 0){0..($n-1)|ForEach-Object{[B]::ItemText($List,$_,0)}} }
 function Popup { [B]::Top($P.Id,'#32768') }
 function RowPt([int]$row){ $r=[B]::ItemRect($List,$row,1); [int](($r.L+$r.R)/2); [int](($r.T+$r.B)/2) }
 function Menu-Pick([string]$like){ if(-not (Wait-Until {(Popup) -ne [IntPtr]::Zero})){return "no menu"}; $m=Popup; $items=[B]::Menu($m); $k=0;$at=-1
  foreach($s in $items){ if($s){ $k++; if($s -like $like){$at=$k;break} } }
  if($at -lt 0){[B]::Key($m,0x1B);return "not in menu: $($items -join ' | ')"}
- 1..$at|ForEach-Object{[B]::Key($m,0x28)}; [B]::Key($m,0x0D); if(Wait-Until {(Popup) -eq [IntPtr]::Zero}){"picked $like"}else{"menu stayed"} }
+ 1..$at|ForEach-Object{[B]::Key($m,0x28)}; [B]::Key($m,0x0D); if(Wait-Until {(Popup) -eq [IntPtr]::Zero}){"picked $s"}else{"menu stayed"} }
 function Field([IntPtr]$of){ [B]::Kid($of,'Edit',$true) }
 function Shot-Bf([string]$name){ $r=New-Object B+RECT;[void][B]::GetWindowRect($Main,[ref]$r);$b=New-Object Drawing.Bitmap ($r.R-$r.L),($r.B-$r.T);$g=[Drawing.Graphics]::FromImage($b);$dc=$g.GetHdc();[void][B]::PrintWindow($Main,$dc,2);$g.ReleaseHdc($dc);$g.Dispose();$b.Save("$BF\$name.png");$b.Dispose();"$BF\$name.png" }
 
@@ -55,9 +59,16 @@ function Dialog { [B]::Tops($P.Id)|Where-Object{$_ -ne $Main -and [B]::Cls($_) -
 function Start-Rename($n){ $x,$y=RowPt ([array]::IndexOf(@(Get-Rows),$n)); [B]::Post($List,0x204,2,[B]::XY($x,$y));[B]::Post($List,0x205,0,[B]::XY($x,$y)); $null=Menu-Pick 'Rename'; [bool](Wait-Until {(Field $List) -ne [IntPtr]::Zero} 2000) }
 # Every made-up file gets its own content, so that a mix-up shows.
 function Mark-Files($in){ $k=0; Get-ChildItem $in -Recurse -File | ForEach-Object { $k++; $fs=[IO.File]::Open($_.FullName,'Append'); $fs.Write([BitConverter]::GetBytes([int]$k),0,4); $fs.Close() } }
-function Snap($in){ $h=@{}; Get-ChildItem $in -Recurse -File | ForEach-Object { $h[$_.FullName.Substring($in.Length+1)]=(Get-FileHash -LiteralPath $_.FullName -Algorithm MD5).Hash }; $h }
+function Snap($in){ $h=@{}; Get-ChildItem $in -Recurse -File | ForEach-Object { $f=$_.FullName; try{ $h[$f.Substring($in.Length+1)]=(Get-FileHash -LiteralPath $f -Algorithm MD5 -ErrorAction Stop).Hash }catch{ if(Test-Path -LiteralPath $f){ throw } } }; $h }   # one that has just gone isn't there
 function Changed($a,$b){ $g=@($a.Keys|Where-Object{-not $b.ContainsKey($_)}|Sort-Object); $n=@($b.Keys|Where-Object{-not $a.ContainsKey($_)}|Sort-Object); $x=@($a.Keys|Where-Object{$b.ContainsKey($_) -and $b[$_] -ne $a[$_]}); "gone: [$($g -join ', ')] new: [$($n -join ', ')] other content: [$($x -join ', ')]" }
 # Typing into a window that draws its own fields (egui). A key without Shift makes its letter in the program itself, as a real one does.
 # The key goes up a little later: if "up" is waiting already when the letter is made, winit gives the key no letter.
 # Any other character is sent beside a key that means nothing; those can get lost when the program looks in between the two messages.
 function Type-In($h,[string]$text,[int]$gap=12){ foreach($l in $text.ToCharArray()){ $k=[B]::VkKeyScanW($l); if($k -ge 0 -and $k -lt 256){ [B]::Down($h,$k,$false); Start-Sleep -Milliseconds $gap; [B]::Up($h,$k) }else{ [B]::Post($h,0x100,0xE8,1); [B]::Post($h,0x102,[int]$l,1); [B]::Post($h,0x101,0xE8,[long]0xC0000001) }; Start-Sleep -Milliseconds $gap } }
+# Another program may hold the clipboard for a moment, such as the one that shares it between a virtual machine and the computer it runs on.
+function Clip([scriptblock]$do){ foreach($n in 1..30){ try{ return (& $do) }catch{ Start-Sleep -Milliseconds 100 } }; throw 'another program keeps the clipboard' }
+# What's on the clipboard is kept in memory only, never shown or written anywhere. Some kinds can't be kept.
+function Keep-Clipboard { $old=Clip {[Windows.Forms.Clipboard]::GetDataObject()}; $k=New-Object Windows.Forms.DataObject; $n=0; if($old){ foreach($f in $old.GetFormats($false)){ try{ $v=$old.GetData($f,$false); if($null -ne $v){ $k.SetData($f,$false,$v); $n++ } }catch{} } }; $p=Clip {[Windows.Forms.Clipboard]::GetImage()}; if($p){ $k.SetImage($p); $n++ }; if($n){ $k } }
+function Put-Back($kept){ if($kept){ Clip {[Windows.Forms.Clipboard]::SetDataObject($kept,$true,30,100)} }else{ Clip {[Windows.Forms.Clipboard]::Clear()} } }
+# Files on the clipboard as Explorer puts them there after Copy or Cut.
+function Give-Files([string[]]$paths,[bool]$cut){ $d=New-Object Windows.Forms.DataObject; $l=New-Object Collections.Specialized.StringCollection; foreach($p in $paths){ $null=$l.Add($p) }; $d.SetFileDropList($l); $d.SetData('Preferred DropEffect',$false,[IO.MemoryStream]::new([byte[]]($(if($cut){2}else{5}),0,0,0))); Clip {[Windows.Forms.Clipboard]::SetDataObject($d,$true)} }
