@@ -619,6 +619,8 @@ struct App {
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     #[cfg(windows)]
     browse_menu_shown: Option<Option<bool>>,
+    /// The layout View ▸ Browse as Grid and as List show checked: none while Browse is off screen.
+    browse_menu_layout: Option<Option<blaze_app_core::browse::Layout>>,
     /// Image ▸ Next + Playback ▸ Play/Pause, whose shortcut hints swap while a live video
     /// owns Space (task #142).
     context_hint_items: Option<menu::ContextHints>,
@@ -1478,6 +1480,7 @@ impl App {
             rename_menu_shown: std::cell::RefCell::new(None),
             #[cfg(windows)]
             browse_menu_shown: None,
+            browse_menu_layout: None,
             context_hint_items: None,
             key_hints: None,
             view_checks: None,
@@ -2079,21 +2082,34 @@ impl App {
             if let Some(pane) = self.browse_native.as_mut() {
                 pane.sync(&mut self.core, (size.width, size.height), top, width, scale);
             }
-            self.refresh_rename_menu();
-            // Edit ▸ Select Checked Files goes by whether Browse has the keys, which isn't in the menu's state.
-            let keys = self.browse_keys();
-            if self.browse_menu_keys != Some(keys) {
-                if let Some(items) = &self.selection_items {
-                    items.browse_has_keys(keys);
-                    self.browse_menu_keys = Some(keys);
-                }
+        }
+        self.refresh_browse_menu();
+    }
+
+    /// The native menu's items that go with Browse, when they've changed: with either pane (no native menu on Linux).
+    fn refresh_browse_menu(&mut self) {
+        self.refresh_rename_menu();
+        // Edit ▸ Select Checked Files goes by whether Browse has the keys, which isn't in the menu's state.
+        let keys = self.browse_keys();
+        if self.browse_menu_keys != Some(keys) {
+            if let Some(items) = &self.selection_items {
+                items.browse_has_keys(keys);
+                self.browse_menu_keys = Some(keys);
             }
-            let shown = self.browse_menu_shown();
-            if self.browse_menu_shown != Some(shown) {
-                if let Some(items) = &self.selection_items {
-                    items.browse_shown(shown.is_some(), shown.unwrap_or(false));
-                    self.browse_menu_shown = Some(shown);
-                }
+        }
+        let shown = self.browse_menu_shown();
+        if self.browse_menu_shown != Some(shown) {
+            if let Some(items) = &self.selection_items {
+                items.browse_shown(shown.is_some(), shown.unwrap_or(false));
+                self.browse_menu_shown = Some(shown);
+            }
+        }
+        // View ▸ Browse as Grid or as List: the one on screen is checked.
+        let layout = shown.map(|_| self.core.browse_layout());
+        if self.browse_menu_layout != Some(layout) {
+            if let Some(items) = &self.selection_items {
+                items.browse_layout(layout);
+                self.browse_menu_layout = Some(layout);
             }
         }
     }
@@ -2407,6 +2423,7 @@ impl App {
                     self.core.disc_menu_id() != 0,
                     self.browse_keys(),
                     self.browse_menu_shown(),
+                    Some(self.core.browse_layout()),
                     &self.rename_menu(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
@@ -2824,6 +2841,7 @@ impl App {
                 self.core.disc_menu_id() != 0,
                 self.browse_keys(),
                 self.browse_menu_shown(),
+                Some(self.core.browse_layout()),
                 &self.rename_menu(),
             )
         });
@@ -4200,6 +4218,13 @@ impl App {
             }
             MenuAction::Browse => {
                 self.core.toggle_browse();
+                self.sync_browse();
+            }
+            // muda flips a check item by itself when it's chosen: Browse as List chosen while it's a list would be
+            // left unchecked, so both are set again from what's on screen.
+            MenuAction::Selection(a @ (Action::BrowseGrid | Action::BrowseList)) => {
+                self.core.dispatch_action(a);
+                self.browse_menu_layout = None;
                 self.sync_browse();
             }
             MenuAction::BrowseSidebar => {

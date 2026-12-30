@@ -628,7 +628,9 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::DeselectAll
                 | Action::DeleteSelected
                 | Action::Rename
-                | Action::AdvancedRename),
+                | Action::AdvancedRename
+                | Action::BrowseGrid
+                | Action::BrowseList),
             ) => MenuAction::Selection(a),
             _ => {
                 let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
@@ -1068,6 +1070,9 @@ pub struct SelectionItems {
     pub sidebar: CheckMenuItem,
     /// View ▸ Browse, checked while it's open.
     pub browse: CheckMenuItem,
+    /// View ▸ Browse as Grid and Browse as List, the one shown checked.
+    pub browse_grid: CheckMenuItem,
+    pub browse_list: CheckMenuItem,
     deselect: MenuItem,
     delete: MenuItem,
     /// File ▸ Move Selected To.
@@ -1099,6 +1104,14 @@ impl SelectionItems {
                 false,
                 None,
             ),
+            browse_grid: check_item(
+                Action::BrowseGrid.id(),
+                &labeled(keymap, "Browse as Grid", Action::BrowseGrid),
+            ),
+            browse_list: check_item(
+                Action::BrowseList.id(),
+                &labeled(keymap, "Browse as List", Action::BrowseList),
+            ),
             deselect: new(Action::DeselectAll, "Deselect All"),
             delete: new(Action::DeleteSelected, "Delete Selected"),
             sort: Submenu::new("Move Selected To", true),
@@ -1108,6 +1121,10 @@ impl SelectionItems {
     pub fn refresh(&self, keymap: &Keymap, s: &crate::contract::MenuState) {
         self.browse
             .set_text(labeled(keymap, "Browse", Action::Browse));
+        self.browse_grid
+            .set_text(labeled(keymap, "Browse as Grid", Action::BrowseGrid));
+        self.browse_list
+            .set_text(labeled(keymap, "Browse as List", Action::BrowseList));
         let label = select_label(s.selection.here);
         self.toggle
             .set_text(labeled(keymap, label, Action::ToggleSelected));
@@ -1152,6 +1169,13 @@ impl SelectionItems {
     /// Select Checked Files is there to be chosen while Browse has the keys (task #361).
     pub fn browse_has_keys(&self, keys: bool) {
         self.checked.set_enabled(keys);
+    }
+
+    /// Browse as Grid or as List checked, while Browse is on screen that way.
+    pub fn browse_layout(&self, shown: Option<blaze_app_core::browse::Layout>) {
+        use blaze_app_core::browse::Layout;
+        self.browse_grid.set_checked(shown == Some(Layout::Grid));
+        self.browse_list.set_checked(shown == Some(Layout::List));
     }
 
     /// New Folder and Show Sidebar go with Browse on screen (tasks #360, #260).
@@ -1348,7 +1372,9 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     // File ▸ New Folder after Open Folder.
     if crate::browse_pane::kind().is_some() {
         let _ = view.insert(&selection.browse, 15);
-        let _ = view.insert(&selection.sidebar, 16);
+        let _ = view.insert(&selection.browse_grid, 16);
+        let _ = view.insert(&selection.browse_list, 17);
+        let _ = view.insert(&selection.sidebar, 18);
         let _ = file.insert(&selection.new_folder, 2);
     }
 
@@ -1597,6 +1623,7 @@ pub fn menu_bar_spec(
     has_titles: bool,
     browse_keys: bool,
     browse_shown: Option<bool>,
+    browse_layout: Option<blaze_app_core::browse::Layout>,
     rename: &RenameMenu,
 ) -> Vec<MenuGroup> {
     use crate::contract::ScaleMode;
@@ -1849,6 +1876,20 @@ pub fn menu_bar_spec(
                     &l("Browse", Action::Browse),
                     crate::browse_pane::kind().is_some(),
                     browse_shown.is_some(),
+                ),
+                check(
+                    MenuAction::Selection(Action::BrowseGrid),
+                    &l("Browse as Grid", Action::BrowseGrid),
+                    crate::browse_pane::kind().is_some(),
+                    browse_shown.is_some()
+                        && browse_layout == Some(blaze_app_core::browse::Layout::Grid),
+                ),
+                check(
+                    MenuAction::Selection(Action::BrowseList),
+                    &l("Browse as List", Action::BrowseList),
+                    crate::browse_pane::kind().is_some(),
+                    browse_shown.is_some()
+                        && browse_layout == Some(blaze_app_core::browse::Layout::List),
                 ),
                 check(
                     MenuAction::BrowseSidebar,
