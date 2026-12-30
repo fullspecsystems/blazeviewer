@@ -110,7 +110,7 @@ pub(crate) fn may_look(home: Option<&Path>, listed: &Path, folder: &Path) -> boo
         Err(_) => path.to_path_buf(),
     };
     let (home, listed, folder) = (&plain(home), &plain(listed), &plain(folder));
-    // Desktop, Documents, Downloads and the cloud drives are places of their own.
+    // Desktop, Documents, Downloads, Music, Movies and the cloud drives are places of their own.
     let theirs = |path: &Path| crate::readers::guarded(home, path);
     let own = theirs(folder);
     if own != theirs(listed) {
@@ -126,24 +126,12 @@ pub(crate) fn may_look(home: Option<&Path>, listed: &Path, folder: &Path) -> boo
 }
 
 /// Whether the Mac would ask for permission before Blaze can look through all of `folder`, for somebody who's in a folder beside it, in `listed`: another drive,
-/// Desktop, Documents, Downloads, a cloud drive, Library with other programs' data, and Music, where it asks about Apple Music. The home folder has all of them.
+/// Desktop, Documents, Downloads, Music, Movies, a cloud drive, or Library with other programs' data. The home folder has all of them.
 pub(crate) fn mac_would_ask(home: &Path, listed: &Path, folder: &Path) -> bool {
+    let library = home.join("Library");
     !may_look(Some(home), listed, folder)
         || home.starts_with(folder)
-        || ["Music", "Library"].iter().any(|name| {
-            let own = home.join(name);
-            folder.starts_with(&own) && !listed.starts_with(&own)
-        })
-}
-
-/// The same for `folder` with everything that's inside it. In Movies that's the TV app's library, and the Mac asks about "Apple Music" (found by Fabio,
-/// 2026-12-30). It's a name in there, so nobody has to look into it to find out. It reads the folder, so never on the app's thread.
-pub(crate) fn mac_would_ask_inside(home: &Path, listed: &Path, folder: &Path) -> bool {
-    let has_tv = || {
-        let names = std::fs::read_dir(folder).into_iter().flatten().flatten();
-        names.into_iter().any(|entry| entry.file_name() == "TV")
-    };
-    mac_would_ask(home, listed, folder) || folder == home.join("Movies") && has_tv()
+        || folder.starts_with(&library) && !listed.starts_with(&library)
 }
 
 /// The files right in a folder with this name count as being only in the cloud, for tests on a computer without one.
@@ -272,7 +260,7 @@ mod tests {
             let listed = Path::new(listed);
             may_look(Some(home), listed, &listed.join(name))
         };
-        for name in ["Desktop", "Documents", "Downloads"] {
+        for name in ["Desktop", "Documents", "Downloads", "Music", "Movies"] {
             assert!(!may("/Users/me", name), "{name}");
         }
         for name in ["Pictures", "code", "Library"] {
@@ -281,6 +269,7 @@ mod tests {
         // Whoever is in there has been asked.
         assert!(may("/Users/me/Documents", "2025"));
         assert!(may("/Users/me/Desktop/a", "b"));
+        assert!(may("/Users/me/Music/Album", "CD 1"));
         assert!(may(
             "/Users/me/Library/Mobile Documents/com~apple~CloudDocs",
             "a"

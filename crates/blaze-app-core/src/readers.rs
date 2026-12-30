@@ -109,14 +109,15 @@ impl Place {
     }
 }
 
-/// The folder around `path` that the Mac guards by itself, or that belongs to a cloud drive.
+/// The folder around `path` that the Mac guards by itself, or that belongs to a cloud drive. Music and Movies have the libraries of Apple's Music and TV, and
+/// already the list of names in Movies waits for an answer to its question (traced by Fabio on macOS 27, 2026-12-30).
 pub(crate) fn guarded(home: &Path, path: &Path) -> Option<PathBuf> {
     let inside = path.strip_prefix(home).ok()?;
     let mut parts = inside
         .components()
         .map(|c| c.as_os_str().to_str().unwrap_or(""));
     let depth = match (parts.next()?, parts.next(), parts.next()) {
-        ("Desktop" | "Documents" | "Downloads", ..) => 1,
+        ("Desktop" | "Documents" | "Downloads" | "Movies" | "Music", ..) => 1,
         ("Library", Some("Mobile Documents"), _) => 2,
         ("Library", Some("CloudStorage"), Some(_)) => 3,
         _ => return None,
@@ -428,6 +429,8 @@ mod tests {
             ("/Users/me/Desktop", Some("/Users/me/Desktop")),
             ("/Users/me/Documents/2025/May", Some("/Users/me/Documents")),
             ("/Users/me/Downloads/", Some("/Users/me/Downloads")),
+            ("/Users/me/Movies", Some("/Users/me/Movies")),
+            ("/Users/me/Music/Album/CD 1", Some("/Users/me/Music")),
             (
                 "/Users/me/Library/Mobile Documents/x/y",
                 Some("/Users/me/Library/Mobile Documents"),
