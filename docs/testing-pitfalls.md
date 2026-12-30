@@ -260,6 +260,10 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **Tests that have nothing to do with each other time out together, and each passes alone:** several whole test runs at once. All of them make
   and remove their files in the same temporary folder, and with some 60,000 leftovers in there (`ls -f "$TMPDIR" | wc -l`) a listing that takes
   0.1 s took 8. Run one whole suite at a time beside a build, or two with few files. (Hit 2026-12-29: three Rust sets and the Swift tests at once.)
+- **One test times out on the Windows runner after a change that has nothing to do with it:** look at how long the whole suite took. Here it had gone from 8
+  to 21 seconds, because new tests forced a small file onto the disk (`sync_all`) thousands of times, and everybody else on that disk waited. The failed
+  test's message named a reader that was still at work, so no answer had been lost. A flush is for a power failure, which no test can tell, so leave it
+  out under `cfg!(test)`. (Hit 2026-12-29.)
 
 ## Comparing pictures with a reference
 
