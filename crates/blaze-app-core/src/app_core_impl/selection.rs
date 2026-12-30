@@ -100,7 +100,12 @@ impl AppCore {
     }
 
     /// One click too many, and a long selection is gone. So it can be undone (the owner, 2026-12-24).
+    ///
+    /// Where the commands mean files in other folders, too, this one does as well.
     pub fn deselect_all(&mut self) {
+        if !self.checked_elsewhere().is_empty() {
+            return self.uncheck_all_files();
+        }
         let (deck, place, ids) = self.selection.all_ids();
         let (place, ids) = ((deck, place.to_path_buf()), ids.clone());
         let words = match ids.len() == self.selection.len() {
@@ -155,8 +160,8 @@ impl AppCore {
         let away = open || self.slideshow.on || self.panels.hidden;
         // With the last photo taken out there, it stays as long as the pointer does: whoever slipped can
         // click again in the same spot.
-        let there = !self.selection.is_empty() || self.selection.pointed;
-        (there && !away).then_some(self.selection.len())
+        let count = self.checked_count();
+        (!away && (count > 0 || self.selection.pointed)).then_some(count)
     }
 
     /// The pointer has come to the small count, or left it.
@@ -183,11 +188,49 @@ impl AppCore {
 
     pub fn selection_state(&self) -> contract::SelectionState {
         contract::SelectionState {
-            count: self.selection.len(),
+            count: self.checked_count(),
             here: self.selected_here(),
             only: self.selection.only && self.thumbs_visible()
                 || self.browse_checked().here && self.browse_on_screen(),
             files: self.can_act_on_selected(),
+        }
+    }
+
+    /// The checked files in folders that the viewer isn't in.
+    pub(super) fn checked_elsewhere(&self) -> std::sync::Arc<[PathBuf]> {
+        let changes = self.selection.changes();
+        let mut known = self.selection.others.borrow_mut();
+        match known.as_ref().filter(|(at, _)| *at == changes) {
+            Some((_, others)) => others.clone(),
+            None => {
+                let id = |i| item_id(self.source.as_ref(), i);
+                let others = self.selection.not_in_the_deck(id);
+                let others: std::sync::Arc<[PathBuf]> = others
+                    .into_iter()
+                    .filter(|p| blaze_source::photo_library_of(p).is_none())
+                    .collect();
+                *known = Some((changes, others.clone()));
+                others
+            }
+        }
+    }
+
+    /// How many files Rename, Move and Delete beside the photo mean: every checked one, in other folders, too (the owner, 2026-12-30). The Thumbnails panel
+    /// can only show those of its own folder.
+    pub fn checked_count(&self) -> usize {
+        self.selection.len() + self.checked_elsewhere().len()
+    }
+
+    /// "2 of them in other folders", or "" when they're all here. For a line below the number.
+    pub fn checked_elsewhere_words(&self) -> String {
+        let others = self.checked_elsewhere();
+        let number = blaze_hud::hud::format_thousands(others.len() as u64);
+        match (others.len(), self.selection.len()) {
+            (0, _) => String::new(),
+            (1, 0) => "In another folder".into(),
+            (_, 0) => "In other folders".into(),
+            (1, _) => "1 of them in another folder".into(),
+            _ => format!("{number} of them in other folders"),
         }
     }
 
@@ -200,19 +243,30 @@ impl AppCore {
             return words.clone();
         }
         let items = self.selection.items();
-        let noun = if items.iter().all(|&i| self.is_a_photo(i)) {
+        let others = self.checked_elsewhere();
+        // Of a file in another folder there's only its name to go by.
+        let film = |p: &PathBuf| {
+            let ending = p.extension().and_then(|e| e.to_str());
+            ending
+                .and_then(crate::video::VideoContainer::from_extension)
+                .is_some()
+        };
+        let noun = if items.iter().all(|&i| self.is_a_photo(i))
+            && others.iter().all(|p| crate::batch::is_picture(p))
+        {
             "photo"
-        } else if items.iter().all(|&i| self.item_is_video(i)) {
+        } else if items.iter().all(|&i| self.item_is_video(i)) && others.iter().all(film) {
             "video"
-        } else if items.iter().all(|&i| self.source.page(i).is_some()) {
+        } else if items.iter().all(|&i| self.source.page(i).is_some()) && others.is_empty() {
             "page"
         } else {
             "item"
         };
-        let s = if items.len() == 1 { "" } else { "s" };
+        let count = items.len() + others.len();
+        let s = if count == 1 { "" } else { "s" };
         let words = format!(
             "{} {noun}{s}",
-            blaze_hud::hud::format_thousands(items.len() as u64)
+            blaze_hud::hud::format_thousands(count as u64)
         );
         *known = Some((changes, words.clone()));
         words

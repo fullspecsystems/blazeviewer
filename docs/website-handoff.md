@@ -70,6 +70,9 @@ Folder, Undo, deleting or moving files.
 - **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,
   and a second time back. Command-A selects them all for a command. The x under the pointer, or Uncheck All, takes the checks away, and Undo brings them back.
   Checks are never saved. Files on disk only: what's checked in an archive, a PDF or the Photos library is in the Thumbnails panel.
+- **What the commands beside the photo mean:** all checked files, in other folders, too: Rename, Move Checked To, Move Checked to Trash and Uncheck All. The small count in the
+  corner and the bar below the thumbnails have the whole number, with "2 of them in other folders" below it. The panel's own All | Checked shows only those of its folder.
+  Deleting asks first when some are in other folders. In an archive or a photo library it's only what's checked in there.
 - **Checked and selected are two things.** V checks, the checkmark says so, and it goes along from folder to folder. Selected are the blue rows of one list. Right-click has Check,
   Check 12 Files, and Select Checked Files. **All guides that say "selected" for photos with a checkmark need the new word**, and the pictures of those menus.
 - **View Folder** and the button with the eye are beside the filter now, or in a line of their own in a narrow window.

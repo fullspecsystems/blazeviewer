@@ -24,8 +24,13 @@ final class DeleteCommandsTests: XCTestCase {
         XCTAssertEqual(commands([]).map(\.enabled), [false, false, false])
         let file = commands([], file: true, selected: 3)
         XCTAssertEqual(
-            file.map(\.title), ["Move to Trash", "Delete Immediately…", "Move Checked to Trash"])
+            file.map(\.title), ["Move to Trash", "Delete Immediately…", "Move 3 Checked Files to Trash"])
         XCTAssertEqual(file.map(\.enabled), [true, true, true])
+        XCTAssertEqual(commands([], file: true, selected: 0)[2].title, "Move Checked to Trash")
+        // Some are in other folders, so it asks first (#385).
+        let one = MenuBar.deleteCommands(library: [], file: false, selectedFiles: true, selected: 1, elsewhere: true)
+        XCTAssertEqual(one[2].title, "Move 1 Checked File to Trash…")
+        XCTAssertEqual(one.map(\.enabled), [false, false, true])
     }
 
     /// With the keys in Browse it's about the rows there, also with an archive or a photo library in the viewer.

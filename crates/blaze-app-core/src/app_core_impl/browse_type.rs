@@ -16,6 +16,8 @@ const TROUBLE: Duration = Duration::from_secs(3);
 #[derive(Default)]
 pub(crate) struct Typing {
     text: String,
+    /// What was typed before that, if nothing else has been done since.
+    before: String,
     /// When the last letter came.
     last: Option<Instant>,
     found: bool,
@@ -91,13 +93,15 @@ impl AppCore {
 
     fn type_a_letter(&mut self, sign: char, goes_on: bool) {
         let typing = &mut self.browse.typing;
-        if !goes_on {
-            typing.text.clear();
+        if !goes_on && !typing.text.is_empty() {
+            typing.before = std::mem::take(&mut typing.text);
         }
         typing.text.push(sign);
         typing.last = Some(self.now);
         let text = typing.text.clone();
-        let mut row = self.row_that_begins(&text, goes_on);
+        // R once more, after a pause, goes to the next one with R. A whole name that's typed once more stays where it is (Fabio, 2026-12-30).
+        let next = !goes_on && typing.before == text;
+        let mut row = self.row_that_begins(&text, !next);
         // The same letter again and again goes from one to the next, unless there's a name like that.
         if row.is_none() && goes_on && text.chars().all(|c| c == sign) {
             row = self.row_that_begins(&sign.to_string(), false);
@@ -169,13 +173,17 @@ impl AppCore {
         self.browse.typing = Typing::default();
     }
 
-    /// The line goes away again. When to look the next time.
+    /// The line goes away again, but what was typed is known for the next letter. When to look the next time.
     pub(super) fn tick_browse_typing(&mut self) -> Option<Instant> {
         let until = self.browse.typing.until()?;
         if self.now < until {
             return Some(until);
         }
-        self.browse_typed_it();
+        let typing = &mut self.browse.typing;
+        if !typing.text.is_empty() {
+            typing.before = std::mem::take(&mut typing.text);
+        }
+        typing.last = None;
         self.emit_panels_changed();
         None
     }

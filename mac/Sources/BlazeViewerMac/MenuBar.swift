@@ -299,10 +299,13 @@ final class MenuBar: NSObject {
     /// `browsing`: how many rows are selected in Browse while it has the keys. Then Delete is about those, whatever the viewer
     /// shows, and the other two, which are about that, do nothing.
     nonisolated static func deleteCommands(
-        library: [String], file: Bool, selectedFiles: Bool, selected: Int, browsing: Int? = nil
+        library: [String], file: Bool, selectedFiles: Bool, selected: Int, elsewhere: Bool = false, browsing: Int? = nil
     ) -> [DeleteCommand] {
         let ids = ["delete", "delete_permanent", "delete_selected"]
-        let titles = ["Move to Trash", "Delete Immediately…", "Move Checked to Trash"]
+        // How many that is, for some of them may be in a folder that nobody thinks of. Then it asks first, which the dots say.
+        let counts = selectedFiles && selected > 0 && browsing == nil
+        let checked = counts ? "Move \(selected.formatted()) Checked \(selected == 1 ? "File" : "Files") to Trash" : "Move Checked to Trash"
+        let titles = ["Move to Trash", "Delete Immediately…", checked + (counts && elsewhere ? "…" : "")]
         if let browsing {
             return ids.indices.map { DeleteCommand(id: ids[$0], title: titles[$0], enabled: $0 == 0 && browsing > 0) }
         }
@@ -353,7 +356,8 @@ final class MenuBar: NSObject {
     private func syncDelete() {
         let commands = Self.deleteCommands(
             library: deleteInLibrary, file: canQuickSort, selectedFiles: canSortSelected,
-            selected: selectedCount, browsing: model.flatMap { $0.browse.state.hasKeys ? $0.browse.state.selected : nil })
+            selected: selectedCount, elsewhere: model?.selectedElsewhere.isEmpty == false,
+            browsing: model.flatMap { $0.browse.state.hasKeys ? $0.browse.state.selected : nil })
         for command in commands {
             guard let item = items[command.id] else { continue }
             item.isHidden = command.title.isEmpty

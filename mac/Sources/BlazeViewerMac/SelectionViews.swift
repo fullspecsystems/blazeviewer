@@ -229,7 +229,7 @@ struct StripFilterBar: View {
     var body: some View {
         HStack(spacing: 0) {
             segment("All", on: !model.selectedOnly, only: false)
-            segment("Checked", on: model.selectedOnly, only: true, count: model.selectedCount)
+            segment("Checked", on: model.selectedOnly, only: true, count: model.selectedInPanel)
         }
         .frame(height: Self.control)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: Self.corner))
@@ -278,7 +278,7 @@ struct NothingSelectedView: View {
         let key = model.shortcut("toggle_selected")
         VStack(spacing: 8) {
             SelectionMark(size: 26).opacity(0.8)
-            Text("Nothing Checked").font(.headline)
+            Text(model.selectedCount == 0 ? "Nothing Checked" : "Nothing Checked Here").font(.headline)
             Text(
                 key.isEmpty
                     ? "Click the circle on a thumbnail to check it."
@@ -323,6 +323,7 @@ struct SelectionFoot: View {
             .padding(.leading, 4)
             .padding(8)
             .background(Color.primary.opacity(0.05))
+            .help(model.selectedElsewhere)
         } else {
             rows
         }
@@ -335,6 +336,15 @@ struct SelectionFoot: View {
                 header(model.selectedWords, short: false)
                 header(model.selectedWords, short: true)
                 header(model.selectedCount.formatted(), short: true)
+            }
+            // The thumbnails above are only those of this folder, and the commands below are about all of them.
+            if !model.selectedElsewhere.isEmpty {
+                Text(model.selectedElsewhere)
+                    .font(.caption)
+                    .foregroundStyle(Color.panelSecondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 29)
             }
             if model.selectedFiles || model.canChangeLibrary {
                 // Icon and text side by side, or the icon on top where that doesn't fit.
@@ -371,7 +381,7 @@ struct SelectionFoot: View {
     private func deselect(short: Bool) -> some View {
         Button { model.menuAction("deselect_all") } label: {
             Group {
-                if short { Image(systemName: "xmark") } else { Text("Deselect") }
+                if short { Image(systemName: "xmark") } else { Text("Uncheck") }
             }
             .font(.callout)
             .foregroundStyle(Color.panelSecondary)

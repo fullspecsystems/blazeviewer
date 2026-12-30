@@ -63,6 +63,8 @@ with any pre-release suffix carried only by the tag.
   in System Settings, and Mute in Blaze.
 - Photos with a checkmark are called checked now, and selected are the highlighted rows in Browse. The menus say so, too: Check, Show Checked and Uncheck
   All. The keys are the same.
+- Rename, Move and Delete beside the photo are about all checked files now, whichever folders they're in. The menus and the Thumbnails panel say how many there are.
+  Before files in other folders go to the Trash, Blaze asks and says how many folders they're in.
 - Shift-V shows the checked files in Browse instead of the Thumbnails panel, which still has its switch. In archives, PDFs and your Photos library it shows
   them in the panel, as before.
 - The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You

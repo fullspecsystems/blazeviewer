@@ -25,21 +25,69 @@ impl AppCore {
             let path = self.source.path(i)?;
             (blaze_source::photo_library_of(path).is_none()).then(|| (Some(i), path.to_path_buf()))
         });
-        files.collect()
+        let others = self.checked_elsewhere();
+        let others = others.iter().map(|path| (None, path.clone()));
+        files.chain(others).collect()
     }
 
     /// Whether the commands for the selection have anything to work on.
     pub fn can_act_on_selected(&self) -> bool {
         // Discs, which have no file of their own, come before all files. So the last one tells.
         let last = self.selection.items().last().copied();
-        last.is_some_and(|i| self.source.path(i).is_some())
+        last.is_some_and(|i| self.source.path(i).is_some()) || !self.checked_elsewhere().is_empty()
     }
 
     /// Everything that's selected goes to the Trash.
     pub fn trash_selected(&mut self) {
         self.selection.for_rows = false;
         self.flush_pending_delete();
-        self.trash_these(self.selected_files());
+        let files = self.selected_files();
+        if !self.checked_elsewhere().is_empty() {
+            return self.ask_about_other_folders(files);
+        }
+        self.trash_these(files);
+    }
+
+    /// Some of the checked files are in folders that nobody has in view right now, so it says how many there are, and in how many folders (the owner said yes
+    /// to all of them, 2026-12-30). The others go without a question, as ever: Undo brings them back.
+    fn ask_about_other_folders(&mut self, files: Vec<Placed>) {
+        if self.dialog_open || self.quitting() {
+            return;
+        }
+        let files: Vec<PathBuf> = files.into_iter().map(|(_, path)| path).collect();
+        let folders: HashSet<&Path> = files.iter().filter_map(|f| f.parent()).collect();
+        let photos = files.iter().all(|f| is_picture(f));
+        let name = match (&files[..], folders.len()) {
+            ([one], _) => crate::engine::file_name_of(&one.to_string_lossy()),
+            (all, 1) => count(all.len(), photos),
+            (all, n) => format!(
+                "{} in {} folders",
+                count(all.len(), photos),
+                crate::words::number(n)
+            ),
+        };
+        self.forget_delete_question();
+        let many = files.len() > 1;
+        self.selection.to_trash = Some(files);
+        self.dialog_open = true;
+        self.effects.push(contract::CoreEffect::ShowDeleteConfirm {
+            name,
+            many,
+            to_trash: true,
+        });
+    }
+
+    /// The answer to that. Returns false when the question was another one.
+    pub(super) fn answer_trash_checked(&mut self, yes: bool) -> bool {
+        let Some(files) = self.selection.to_trash.take() else {
+            return false;
+        };
+        if yes {
+            self.selection.for_rows = false;
+            // Where they are in the deck may have changed meanwhile.
+            self.trash_these(self.placed(files));
+        }
+        true
     }
 
     /// These files go to the Trash (task #360): the ones somebody has picked in Browse, whether the viewer has them or not.

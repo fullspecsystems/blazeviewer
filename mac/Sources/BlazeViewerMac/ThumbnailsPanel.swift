@@ -108,7 +108,7 @@ struct ThumbnailsPanelView: View {
     private var showBreadcrumb: Bool { !model.breadcrumbPath.isEmpty }
     private var chromeHeight: CGFloat {
         PanelMetrics.headerHeight + 2 + (showBreadcrumb ? breadcrumbHeight : 0)
-            + StripFilterBar.height + 1 + (model.selectedCount > 0 ? (lowWindow ? 48 : 80) : 0)
+            + StripFilterBar.height + 1 + (model.selectedCount > 0 ? (lowWindow ? 48 : model.selectedElsewhere.isEmpty ? 80 : 98) : 0)
     }
     /// Little height to spare: the foot gives some of its own to the thumbnails.
     private var lowWindow: Bool { maxHeight < 430 }
@@ -159,7 +159,7 @@ struct ThumbnailsPanelView: View {
             StripFilterBar(model: model)
             PanelDivider()
 
-            if model.selectedOnly && model.selectedCount == 0 {
+            if model.selectedOnly && model.selectedInPanel == 0 {
                 NothingSelectedView(model: model)
             } else {
                 ScrollViewReader { proxy in
