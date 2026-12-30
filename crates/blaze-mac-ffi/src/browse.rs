@@ -314,6 +314,20 @@ impl AppCoreHandle {
         self.core.browse_forward()
     }
 
+    pub(crate) fn browse_watched_count(&self) -> usize {
+        self.core.browse_watched().len()
+    }
+
+    pub(crate) fn browse_watched_at(&self, i: usize) -> String {
+        let folder = self.core.browse_watched().into_iter().nth(i);
+        folder.map_or(String::new(), |f| f.to_string_lossy().into_owned())
+    }
+
+    pub(crate) fn browse_folder_changed(&mut self, folder: String) {
+        self.core.now = Instant::now();
+        self.core.browse_folder_changed(folder.as_ref());
+    }
+
     pub(crate) fn browse_refresh(&mut self) {
         self.core.now = Instant::now();
         self.core.browse_refresh();
@@ -514,6 +528,84 @@ impl AppCoreHandle {
             name: row.map_or(String::new(), |v| v.name),
             from: from.unwrap_or_default(),
         }
+    }
+
+    pub(crate) fn browse_step_count(&self) -> usize {
+        self.core.browse_crumbs().len()
+    }
+
+    /// Asked once for each place, so nothing is kept for it.
+    pub(crate) fn browse_step(&self, i: usize) -> ffi::BrowseStepFfi {
+        let step = self.core.browse_crumbs().into_iter().nth(i);
+        let kind = step.as_ref().map(|s| s.kind);
+        ffi::BrowseStepFfi {
+            opens: step.as_ref().is_some_and(|s| s.opens),
+            path: step
+                .as_ref()
+                .map_or(String::new(), |s| s.path.to_string_lossy().into_owned()),
+            name: step.map_or(String::new(), |s| s.name),
+            archive: kind == Some(blaze_app_core::fs_tree::CrumbKind::Archive),
+        }
+    }
+
+    pub(crate) fn browse_to_above(&mut self, folder: String) {
+        self.core.now = Instant::now();
+        self.core.browse_to_above(folder.into());
+    }
+
+    pub(crate) fn browse_open_address(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_open_address();
+    }
+
+    pub(crate) fn browse_close_address(&mut self) {
+        self.core.browse_close_address();
+    }
+
+    pub(crate) fn browse_address(&self) -> ffi::BrowseAddressFfi {
+        let field = self.core.browse_address();
+        ffi::BrowseAddressFfi {
+            open: field.open,
+            openings: field.openings,
+            version: field.version,
+            text: field.text,
+            offers: field.offers.len(),
+            chosen: field.chosen.map_or(-1, |i| i as i64),
+            trouble: field.trouble.to_string(),
+        }
+    }
+
+    pub(crate) fn browse_address_offer(&self, i: usize) -> String {
+        self.core
+            .browse_address()
+            .offers
+            .get(i)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn browse_address_typed(&mut self, text: String) {
+        self.core.now = Instant::now();
+        self.core.browse_address_typed(&text);
+    }
+
+    pub(crate) fn browse_address_move(&mut self, back: bool) {
+        self.core.browse_address_move(back);
+    }
+
+    pub(crate) fn browse_address_complete(&mut self) -> String {
+        self.core.now = Instant::now();
+        self.core.browse_address_complete().unwrap_or_default()
+    }
+
+    pub(crate) fn browse_address_go(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_address_go();
+    }
+
+    pub(crate) fn browse_address_pick(&mut self, i: usize) {
+        self.core.now = Instant::now();
+        self.core.browse_address_pick(i);
     }
 
     pub(crate) fn browse_checked_files(&self) -> ffi::BrowseCheckedFfi {

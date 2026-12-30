@@ -63,6 +63,7 @@ final class RenameTests: XCTestCase {
     private var closed = 0
 
     private func pump() {
+        guard let core else { return }
         core.tick()
         while let effect = core.next_effect() {
             switch effect {

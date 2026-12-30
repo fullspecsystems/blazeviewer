@@ -4539,6 +4539,7 @@ impl AppCoreHandle {
                     | Action::Browse
                     | Action::BrowseGrid
                     | Action::BrowseList
+                    | Action::GoToFolder
             ),
             // ⇧⌘E is the menu's.
             None => {
@@ -5729,7 +5730,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
         C::LeaveNativeFullscreen => E::LeaveNativeFullscreen,
         // Esc-teardown step 1: hide before quitting so nothing flashes.
         C::HideWindow => E::HideWindow,
-        C::TrashSound => E::TrashSound,
+        C::TrashSound { undone } => E::TrashSound(undone),
         // A chrome dialog, by kind name. "about" maps to the standard NSApplication
         // about panel (ADR-021's resolved choice); the rest arrive with the NS2 dialogs.
         C::ShowDialog(kind) => {
@@ -6882,8 +6883,8 @@ mod ffi {
         LeaveNativeFullscreen,
         // Hide the window (the Esc-teardown step before Quit).
         HideWindow,
-        // Something has gone to the Trash or has come back: Finder's sound.
-        TrashSound,
+        // Something has gone to the Trash, or has come back (true).
+        TrashSound(bool),
         // The menu check/enabled state changed — pull the new one via menu_state().
         MenuStateChanged,
         // A natively-presented rich panel (Help) changed visibility/content — call
@@ -7014,6 +7015,26 @@ mod ffi {
         folders: usize,
         picked: usize,
         picked_checked: bool,
+    }
+
+    // The address bar (task #380): a folder of the path, and the field for typing one.
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseStepFfi {
+        name: String,
+        path: String,
+        opens: bool,
+        archive: bool,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseAddressFfi {
+        open: bool,
+        openings: u64,
+        version: u64,
+        text: String,
+        offers: usize,
+        chosen: i64,
+        trouble: String,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -7811,6 +7832,10 @@ mod ffi {
         fn browse_back(&mut self) -> bool;
         fn browse_forward(&mut self) -> bool;
         fn browse_refresh(&mut self);
+        // The folders whose changes by other programs the host hears of from the Mac (task #362).
+        fn browse_watched_count(&self) -> usize;
+        fn browse_watched_at(&self, i: usize) -> String;
+        fn browse_folder_changed(&mut self, folder: String);
         fn browse_open(&mut self, version: u64, row: usize) -> bool;
         fn browse_view_folder(&mut self, version: u64, row: i64) -> bool;
         // Several selected rows (task #361). Runs of rows are pairs: the first one, and how many.
@@ -7882,6 +7907,18 @@ mod ffi {
         fn browse_viewing(&self) -> BrowseViewingFfi;
         fn browse_close_viewing(&mut self);
         fn browse_checked_files(&self) -> BrowseCheckedFfi;
+        fn browse_step_count(&self) -> usize;
+        fn browse_step(&self, i: usize) -> BrowseStepFfi;
+        fn browse_to_above(&mut self, folder: String);
+        fn browse_open_address(&mut self);
+        fn browse_close_address(&mut self);
+        fn browse_address(&self) -> BrowseAddressFfi;
+        fn browse_address_offer(&self, i: usize) -> String;
+        fn browse_address_typed(&mut self, text: String);
+        fn browse_address_move(&mut self, back: bool);
+        fn browse_address_complete(&mut self) -> String;
+        fn browse_address_go(&mut self);
+        fn browse_address_pick(&mut self, i: usize);
         fn browse_to_checked(&mut self);
         fn browse_check_picked(&mut self);
         fn uncheck_all_files(&mut self);

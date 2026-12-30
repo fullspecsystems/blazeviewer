@@ -235,6 +235,7 @@ fn leaves_the_photo_alone(action: Action) -> bool {
             | Browse
             | BrowseGrid
             | BrowseList
+            | GoToFolder
             | FolderTree
             | ShowSelected
             | Thumbnails
@@ -434,6 +435,8 @@ mod tests {
                 "ChapterPrev",
                 "AudioNext",
                 "AudioPrev",
+                // This is where Browse goes. The others are about the viewer.
+                "GoToFolder",
             ];
             assert!(
                 playing.contains(&&*name) || !bad.iter().any(|b| name.contains(b)),

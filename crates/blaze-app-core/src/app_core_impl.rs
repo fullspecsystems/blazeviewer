@@ -20,6 +20,7 @@ mod audio_tracks;
 mod background;
 mod batch;
 mod browse;
+pub mod browse_address;
 pub mod browse_checked;
 pub mod browse_counts;
 mod browse_keys;
@@ -31,6 +32,7 @@ mod browse_size;
 mod browse_tiles;
 pub(crate) mod browse_tree;
 pub mod browse_viewing;
+pub(crate) mod browse_watch;
 mod bursts;
 mod chapter_art;
 mod chapters;
@@ -785,6 +787,7 @@ impl AppCore {
             Action::Browse => self.toggle_browse(),
             Action::BrowseGrid => self.browse_as(crate::browse::Layout::Grid),
             Action::BrowseList => self.browse_as(crate::browse::Layout::List),
+            Action::GoToFolder => self.browse_open_address(),
             Action::FolderTree => self.toggle_folder_tree(),
             Action::Thumbnails => self.toggle_thumbnails(),
             Action::ToggleSelected => self.toggle_selected(),
@@ -1007,8 +1010,10 @@ impl AppCore {
                     self.nav_tip.begin_press();
                 }
                 match res {
-                    // Many files are getting their names, and the message says that Esc stops it. That comes before anything else it does.
-                    _ if key == BlazeKey::Escape && !repeat && self.esc_stops_renaming() => {}
+                    // Many files are getting their names, or go somewhere, and the message says that Esc stops it. That comes before anything else it does.
+                    _ if key == BlazeKey::Escape
+                        && !repeat
+                        && (self.esc_stops_renaming() || self.esc_stops_files()) => {}
                     // While Browse has the keys, nothing meant for a row there reaches the photo.
                     _ if self.browse_key(key, mods, repeat) => {}
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
@@ -3039,6 +3044,23 @@ impl AppCore {
         self.pending_uploads.append(&mut staged);
     }
 
+    /// The items whose files may be downloaded, if they're only in the cloud: the one on screen and those that somebody gets to with one step.
+    /// `None`: all that are fetched ahead, while somebody holds a key and photos go by (the owner, 2026-12-29).
+    fn near_items(&self) -> Option<Vec<usize>> {
+        if self.held_nav().is_some() {
+            return None;
+        }
+        let steps = self.selected_window();
+        let mut near = steps.unwrap_or_else(|| prefetch_targets(&self.playlist, 1, 1));
+        near.truncate(3);
+        near.extend(
+            [self.displayed_item, self.target_item, self.compare_pin]
+                .into_iter()
+                .flatten(),
+        );
+        Some(near)
+    }
+
     pub fn request_prefetch(&mut self) {
         self.absorb_results();
         // While a folder scan is streaming in, the random deck regenerates on every batch,
@@ -3649,6 +3671,7 @@ impl AppCore {
         // Selections no live consumer re-asked for this pass drop to Absent —
         // their pool jobs die by level-triggered non-re-emission (review f3).
         self.poster_sel.end_pass();
+        self.pool.set_near(self.near_items());
         self.pool
             .set_targets(self.epoch, self.content_gen, &self.source, &jobs);
     }

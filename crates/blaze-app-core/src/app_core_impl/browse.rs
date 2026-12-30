@@ -286,7 +286,7 @@ impl AppCore {
     }
 
     /// Where Up goes, and which row it comes from there.
-    fn above_browse(&self) -> Option<(PathBuf, PathBuf)> {
+    pub(super) fn above_browse(&self) -> Option<(PathBuf, PathBuf)> {
         let from = match &self.browse.place {
             Place::Folder(folder) => folder.as_path(),
             Place::Deck => (self.disk_container()).or(self.scan_root.as_deref())?,
@@ -331,6 +331,24 @@ impl AppCore {
             self.browse.stale |= paths.iter().filter_map(|p| p.parent()).any(listed);
         }
         self.browse.counts.look_again();
+    }
+
+    /// To a folder above the one that's listed, by a click on its name. As with Up, the focus is on where somebody comes from.
+    pub fn browse_to_above(&mut self, folder: PathBuf) {
+        let from = self.above_browse().map(|(_, from)| from);
+        let from = from.and_then(|f| {
+            let child = f.ancestors().find(|a| a.parent() == Some(&*folder))?;
+            Some(path_id(child))
+        });
+        let Some(id) = from else {
+            return self.browse_to(folder);
+        };
+        self.browse.leave_a_trail();
+        self.go_in_browse(Stop {
+            place: Place::Folder(folder),
+            focus: Some(Spot { entry: 0, id }),
+            ..Default::default()
+        });
     }
 
     pub(super) fn go_in_browse(&mut self, stop: Stop) {
@@ -622,6 +640,15 @@ impl AppCore {
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => (Err(Trouble::Unreadable), Parts::new()),
         };
+        // Read again and found as it was: nothing is drawn anew for that, and whoever is in the middle of something isn't disturbed.
+        let had = self.browse.listing.as_ref();
+        let same = matches!((&read, had), (Ok(now), Some(had)) if now.is_like(had));
+        self.browse_was_read(!same);
+        if same && self.browse.trouble.is_none() {
+            self.browse.reading = None;
+            self.read_for_browse(); // something may have changed in there meanwhile
+            return false;
+        }
         self.browse.parts = parts;
         self.browse.reading = None;
         self.browse.trouble = read.as_ref().err().copied();
@@ -710,9 +737,11 @@ impl AppCore {
         new |= self.drive_browse_tree();
         new |= self.tick_browse_tiles();
         new |= self.tick_browse_counts();
+        new |= self.poll_address();
         if new {
             self.emit_panels_changed();
         }
+        let watch = self.tick_browse_watch();
         // Whoever waits for a drive that takes long doesn't look with every frame.
         let (b, tiles) = (&self.browse, &self.browse.tiles);
         let drives = [
@@ -720,13 +749,16 @@ impl AppCore {
             tiles.asking.as_ref().map(|a| a.asked),
             b.counts.asking.as_ref().map(|a| a.asked),
             b.asking.as_ref().map(|a| a.asked),
+            b.address.asking.as_ref().map(|a| a.asked),
+            b.address.going.as_ref().map(|a| a.asked),
             self.browse_tree_waits(),
         ];
         let soon = b.arranging() || tiles.working();
         let soon = soon || drives.iter().flatten().any(|&asked| now < asked + SOON);
         let next = if soon { self.frame_interval } else { LATER };
         let waiting = soon || drives.iter().any(Option::is_some);
-        waiting.then(|| now + next)
+        let next = waiting.then(|| now + next);
+        next.into_iter().chain(watch).min()
     }
 
     // ── What a host draws ──
@@ -789,7 +821,7 @@ impl AppCore {
         }
     }
 
-    fn browse_title(&self) -> String {
+    pub(super) fn browse_title(&self) -> String {
         let name = |path: &Path| crate::fs_tree::display_name(path);
         match &self.browse.place {
             Place::Folder(folder) => name(folder),

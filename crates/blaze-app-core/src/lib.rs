@@ -47,10 +47,12 @@ pub const APP_IDENT: &str = "BlazeViewer";
 pub const APP_SLUG: &str = "blazeviewer";
 
 pub mod action;
+mod address;
 pub mod animation;
 pub mod app_core;
 pub mod app_core_impl;
 pub mod archive;
+mod copying;
 // The archive-open worker lifecycle (task #126 step 2), the companion to `dir_scan`: one-shot,
 // retrying and secret-bearing where the walk is streaming. Read its privacy note before
 // touching the password path.

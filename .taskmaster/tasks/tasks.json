@@ -2472,8 +2472,8 @@
       {
         "id": 362,
         "title": "Browse: notice what changes in the listed folder",
-        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing.",
-        "status": "pending",
+        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing. 2026-12-29: the core (browse_watch.rs) says which folders to watch and when to read them again; the Mac watches with a dispatch source for each. Owed: Windows with SHChangeNotifyRegister (a handle on the folder would keep others from renaming what it's in), Linux with inotify. Not in it: the viewer's own deck, which still needs Refresh for new files.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           260
@@ -2492,8 +2492,8 @@
       {
         "id": 364,
         "title": "Mac: Next Folder shouldn't walk into folders that macOS guards",
-        "description": "Fabio, 2026-12-29: from a folder in the home folder, Next Folder looks into the siblings one after the other for one with photos. That's ~/Movies, ~/Music, ~/Desktop and so on, and macOS asks for permission over the window, for ~/Music even about Apple Music. Nobody asked Blaze to look there. Skip guarded folders that weren't opened by name (readers.rs knows them, `guarded`), in both directions, and say nothing about it. Not in the way of somebody who opens such a folder themselves.",
-        "status": "pending",
+        "description": "Fabio, 2026-12-29: from a folder in the home folder, Next Folder looks into the siblings one after the other for one with photos. That's ~/Movies, ~/Music, ~/Desktop and so on, and macOS asks for permission over the window, for ~/Music even about Apple Music. Nobody asked Blaze to look there. Skip guarded folders that weren't opened by name (readers.rs knows them, `guarded`), in both directions, and say nothing about it. Not in the way of somebody who opens such a folder themselves. Done 2026-12-29: sibling_target goes over whatever browse_counts::mac_would_ask names, in both directions. From inside such a folder the steps go on in there.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2616,8 +2616,8 @@
       {
         "id": 376,
         "title": "A folder that's only in the cloud: opening one photo downloads about sixty",
-        "description": "Measured by Ember on Windows, 2026-12-29 (c441a425, 100 made-up photos marked offline, window 1280x775 at 125%): opening one photo and leaving it alone reads 62 files, the photo itself, 48 ahead and 13 behind. After ten steps it's 72. The strip and Details read nothing more. So OneDrive or iCloud Drive downloads 61 photos that nobody has asked for. It was always so, but since Browse opens in Pictures on a new installation, and OneDrive often keeps Pictures, many more people will meet it. Suggested: a read-ahead job in the decode pool for a file that's only in the cloud (`browse_counts::only_in_the_cloud`, on the worker) waits unless the file is close to the current photo. While somebody holds the key to blaze, it reads ahead as far as now. The owner decides whether, and whether for 0.12.",
-        "status": "pending",
+        "description": "Measured by Ember on Windows, 2026-12-29 (c441a425, 100 made-up photos marked offline, window 1280x775 at 125%): opening one photo and leaving it alone reads 62 files, the photo itself, 48 ahead and 13 behind. After ten steps it's 72. The strip and Details read nothing more. So OneDrive or iCloud Drive downloads 61 photos that nobody has asked for. It was always so, but since Browse opens in Pictures on a new installation, and OneDrive often keeps Pictures, many more people will meet it. Suggested: a read-ahead job in the decode pool for a file that's only in the cloud (`browse_counts::only_in_the_cloud`, on the worker) waits unless the file is close to the current photo. While somebody holds the key to blaze, it reads ahead as far as now. The owner decides whether, and whether for 0.12. The owner said yes for 0.12. Done 2026-12-29: DecodePool::set_near. A job whose file is only in the cloud stays in the queue unless its item is on screen or one step away, or a key is held. To measure once more on Windows with the 100 offline photos.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2625,8 +2625,8 @@
       {
         "id": 377,
         "title": "Say \"Checked\" everywhere for photos with a check, not \"Selected\"",
-        "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter.",
-        "status": "pending",
+        "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter. 2026-12-29: done in the core and on the Mac, on branch address-bar. Windows and Linux are Ember's.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2652,8 +2652,8 @@
       {
         "id": 380,
         "title": "Browse: an address bar with the folders of the path, which can also be typed into",
-        "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip.",
-        "status": "pending",
+        "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip. 2026-12-29: the owner chose the top (\"Yes, address bar at the top\"). Core (address.rs, app_core_impl/browse_address.rs) and Mac (BrowseAddress.swift) built on branch address-bar; Windows and Linux are Ember's.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2675,6 +2675,17 @@
         "priority": "medium",
         "dependencies": [
           381
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 383,
+        "title": "Small pictures of files that are only in the cloud",
+        "description": "Since #376 nothing far away is downloaded, and Browse has shown only an icon for such files since 0.12 anyway. Both systems keep small pictures of them that cost no download: Quick Look's thumbnails on the Mac (iCloud Drive), IShellItemImageFactory on Windows (OneDrive). Ask those for the tiles of Browse and of the Thumbnails strip, on a worker. Check first that asking really downloads nothing.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          376
         ],
         "subtasks": []
       }

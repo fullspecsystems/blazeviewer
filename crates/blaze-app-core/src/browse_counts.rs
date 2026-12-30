@@ -125,6 +125,21 @@ pub(crate) fn may_look(home: Option<&Path>, listed: &Path, folder: &Path) -> boo
     own.is_some() || !inside
 }
 
+/// Whether the Mac would ask for permission before Blaze can look through all of `folder`, for somebody who's in a folder beside it, in `listed`: another drive,
+/// Desktop, Documents, Downloads, a cloud drive, Library with other programs' data, and Music, where it asks about Apple Music. The home folder has all of them.
+pub(crate) fn mac_would_ask(home: &Path, listed: &Path, folder: &Path) -> bool {
+    !may_look(Some(home), listed, folder)
+        || home.starts_with(folder)
+        || ["Music", "Library"].iter().any(|name| {
+            let own = home.join(name);
+            folder.starts_with(&own) && !listed.starts_with(&own)
+        })
+}
+
+/// The files right in a folder with this name count as being only in the cloud, for tests on a computer without one.
+#[cfg(test)]
+pub(crate) const TEST_CLOUD: &str = "only in the cloud";
+
 /// Folders that belong to a program of Apple's: `Photos Library.photoslibrary`, `Music Library.musiclibrary` and the like.
 fn is_a_library(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -144,6 +159,13 @@ fn stays_closed(folder: &Path) -> bool {
 /// Whether this file is only in the cloud, so that reading it would download it (OneDrive's "online-only", iCloud's
 /// evicted files). Its attributes say so without anything being read. It asks the drive, so never on the app's thread.
 pub(crate) fn only_in_the_cloud(path: &Path) -> bool {
+    #[cfg(test)]
+    if path
+        .parent()
+        .is_some_and(|folder| folder.ends_with(TEST_CLOUD))
+    {
+        return true;
+    }
     std::fs::metadata(path).is_ok_and(|about| in_the_cloud(&about))
 }
 

@@ -477,6 +477,8 @@ pub struct Browse {
     seen: Option<Weak<dyn ItemSource>>,
     pub(crate) tiles: crate::browse_tiles::Tiles,
     pub(crate) counts: crate::browse_counts::FolderCounts,
+    pub(crate) address: crate::address::Bar,
+    pub(crate) watch: crate::app_core_impl::browse_watch::Watch,
     pub(crate) has_keys: bool,
     /// How many tiles there are side by side in the grid.
     pub(crate) columns: usize,
@@ -1007,7 +1009,7 @@ pub(crate) fn file_name(name: &str) -> &str {
 
 /// Append `name` as it's compared: capitals and accents don't count. Macs and some shares store "é" as an "e" and an
 /// accent after it, and a keyboard types one letter.
-fn fold(name: &str, into: &mut String) {
+pub(crate) fn fold(name: &str, into: &mut String) {
     if name.is_ascii() {
         into.extend(name.chars().map(|c| c.to_ascii_lowercase()));
     } else {

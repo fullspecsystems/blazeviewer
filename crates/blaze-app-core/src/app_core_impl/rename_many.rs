@@ -513,7 +513,7 @@ impl AppCore {
         );
         if let Some(b) = self.selection.batches.last_mut() {
             b.names = true;
-            b.said = true; // it says more by itself, below
+            b.said = Some(b.since); // it says more by itself, below
             b.left = 1; // the thread
         }
         let job = Job {

@@ -144,9 +144,19 @@ final class BrowseModel {
     private(set) var types: [BrowseType] = []
     /// The folders pinned in Blaze.
     private(set) var pins: [String] = []
+    /// What other programs do in the folders that are listed (task #362).
+    @ObservationIgnored private(set) lazy var watch = BrowseWatch { [weak self] path in
+        guard let self else { return }
+        self.do { self.core.browse_folder_changed(path) }
+    }
+    @ObservationIgnored private var watched: (version: UInt64, visible: Bool) = (0, false)
     /// `nil`: the viewer has a folder open, or an archive, or an album.
     private(set) var viewing: BrowseViewing?
     private(set) var checkedFiles = BrowseCheckedFiles()
+    /// The folders of the path that's listed, the drive first. Empty for what has none.
+    private(set) var steps: [BrowseStep] = []
+    @ObservationIgnored private var stepsOf: (version: UInt64, folder: String, title: String)?
+    private(set) var address = BrowseAddressState()
     /// The folder, archive or album in the viewer, for the button beside View Folder that leads there (`showCurrent`). "": Browse is there.
     private(set) var viewerName = ""
     /// The folder in the tree that has the eye, as the photo in the viewer has it in the list. "": none.
@@ -262,10 +272,15 @@ final class BrowseModel {
         let c = core.browse_checked_files()
         let checked = new.visible ? BrowseCheckedFiles(count: Int(c.count), here: c.here, folders: Int(c.folders)) : BrowseCheckedFiles()
         if checked != checkedFiles { checkedFiles = checked }
+        if new.visible { readSteps(new) }
         let there = new.visible ? core.browse_viewer_name().toString() : ""
         if there != viewerName { viewerName = there }
         let eye = new.visible ? core.browse_eye_in_tree().toString() : ""
         if eye != eyeInTree { eyeInTree = eye }
+        if watched.version != new.version || watched.visible != new.visible {
+            watched = (new.version, new.visible)
+            watch.watch(Set((0..<Int(core.browse_watched_count())).map { core.browse_watched_at(UInt($0)).toString() }))
+        }
         if let at = nameNow() { naming = path(at) }
         if waitsForAName { beginWanted() }
     }
@@ -560,6 +575,51 @@ final class BrowseModel {
     func showViewing() { self.do { core.browse_all_open() } }
     /// The x of its row: back to the folder somebody was in before, for Browse and the viewer.
     func closeViewing() { self.do { core.browse_close_viewing() } }
+
+    // MARK: The address bar (task #380)
+
+    private func readSteps(_ new: BrowseState) {
+        if stepsOf.map({ $0.version == new.version && $0.folder == new.folder && $0.title == new.title }) != true {
+            stepsOf = (new.version, new.folder, new.title)
+            var all = (0..<Int(core.browse_step_count())).map { i in
+                let s = core.browse_step(UInt(i))
+                return BrowseStep(name: s.name.toString(), path: s.path.toString(), opens: s.opens, isArchive: s.archive)
+            }
+            // As in Finder the path begins with the drive, by its name.
+            let drives = (places?.drives ?? []).filter { d in all.contains { $0.path == d.path } }
+            if let drive = drives.max(by: { $0.path.count < $1.path.count }), let at = all.firstIndex(where: { $0.path == drive.path }) {
+                all[at] = BrowseStep(name: drive.name, path: drive.path, opens: all[at].opens, isArchive: false)
+                all.removeFirst(at)
+            }
+            if all != steps { steps = all }
+        }
+        let a = core.browse_address()
+        guard a.version != address.version || a.open != address.open else { return }
+        address = BrowseAddressState(
+            open: a.open, openings: a.openings, version: a.version, text: a.text.toString(),
+            offers: (0..<Int(a.offers)).map { core.browse_address_offer(UInt($0)).toString() },
+            chosen: a.chosen < 0 ? nil : Int(a.chosen), trouble: a.trouble.toString())
+    }
+
+    /// To a folder of the path, by a click on its name.
+    func goAbove(_ path: String) {
+        self.do {
+            core.browse_take_keys(true)
+            core.browse_to_above(path)
+        }
+    }
+    func openAddress() { self.do { core.browse_open_address() } }
+    func closeAddress() { self.do { core.browse_close_address() } }
+    func addressTyped(_ text: String) { self.do { core.browse_address_typed(text) } }
+    func addressMove(back: Bool) { self.do { core.browse_address_move(back) } }
+    /// Tab: the text with the chosen folder in it. `nil`: there's none to choose.
+    func addressComplete() -> String? {
+        var text = ""
+        self.do { text = core.browse_address_complete().toString() }
+        return text.isEmpty ? nil : text
+    }
+    func addressGo() { self.do { core.browse_address_go() } }
+    func addressPick(_ i: Int) { self.do { core.browse_address_pick(UInt(i)) } }
 
     // MARK: The checked files
 

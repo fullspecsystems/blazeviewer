@@ -365,6 +365,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             #[cfg(any(target_os = "macos", windows))]
             Action::BrowseGrid,
             Action::BrowseList,
+            Action::GoToFolder,
             Action::FolderTree,
             Action::Thumbnails,
             Action::TogglePanels,
@@ -935,6 +936,11 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::BrowseGrid, "Ctrl+Shift+2"),
         #[cfg(not(target_os = "macos"))]
         one(Action::BrowseList, "Ctrl+Shift+6"),
+        // Finder's, and those of Explorer and of most file managers on Linux.
+        #[cfg(target_os = "macos")]
+        one(Action::GoToFolder, "Cmd+Shift+G"),
+        #[cfg(not(target_os = "macos"))]
+        (Action::GoToFolder, vec![p("Ctrl+L"), p("Alt+D")]),
         // The folder-tree overlay — Shift+F beside bare-F fullscreen (distinct chords).
         one(Action::FolderTree, "Shift+F"),
         // The Thumbnails strip — Shift+T beside Shift+F: the left pane's tab pair

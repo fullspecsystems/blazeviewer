@@ -475,6 +475,8 @@ struct Job {
     native_class: bool,
     /// Where it's read from.
     place: Place,
+    /// Its file is only in the cloud, as a thread has found out. It's worth downloading only close by ([`DecodePool::set_near`]).
+    away: bool,
 }
 
 /// A job that a thread is busy with.
@@ -553,6 +555,8 @@ struct Inner {
     /// The content generation of the last `set_targets` (#119): moving it cancels
     /// EVERYTHING (both validity domains die with the deck).
     content_gen: u64,
+    /// The items whose files may be downloaded. `None`: all of them.
+    near: Option<Vec<usize>>,
     shutdown: bool,
     /// TEST ONLY: cumulative log of every enqueued job identity, so scheduler tests
     /// can assert a want was (or was NOT) emitted regardless of how fast a worker
@@ -575,6 +579,16 @@ impl Inner {
     /// How many threads are with jobs that nobody wants.
     fn unwanted(&self) -> usize {
         self.running.iter().filter(|r| r.unwanted.is_some()).count()
+    }
+
+    /// Whether nobody is close enough to an item to have its file downloaded.
+    fn is_far(&self, item: usize) -> bool {
+        self.near.as_ref().is_some_and(|near| !near.contains(&item))
+    }
+
+    /// Whether a job stays in the queue for now, because its file would have to be downloaded.
+    fn leaves(&self, job: &Job) -> bool {
+        job.away && self.is_far(job.key.item)
     }
 
     /// When the next one of those is taken for stuck.
@@ -719,6 +733,7 @@ impl DecodePool {
                 started: 0,
                 epoch: 0,
                 content_gen: 0,
+                near: None,
                 shutdown: false,
                 #[cfg(test)]
                 enqueue_log: Vec::new(),
@@ -758,6 +773,19 @@ impl DecodePool {
     /// fill, or poster walk survives a resize/fullscreen toggle (the toggle storm).
     /// Identity is `(item, purpose, rep_kind)`: a thumb want and a display want for
     /// the same item coexist, and dropping one never cancels the other.
+    /// Files that are only in the cloud (OneDrive, iCloud Drive) are downloaded by being read. Whoever looked at one photo had sixty of them
+    /// downloaded (task #376). So those that are far from it wait here until somebody comes close, or holds a key and all of them come by: `None`.
+    /// It counts from the next [`set_targets`](Self::set_targets) on.
+    pub(crate) fn set_near(&self, near: Option<Vec<usize>>) {
+        self.shared.inner.lock().unwrap().near = near;
+    }
+
+    /// TEST ONLY: what was said last.
+    #[cfg(test)]
+    pub(crate) fn near(&self) -> Option<Vec<usize>> {
+        self.shared.inner.lock().unwrap().near.clone()
+    }
+
     pub fn set_targets(
         &self,
         epoch: u64,
@@ -902,6 +930,7 @@ impl DecodePool {
             last = Some((folder, place.clone()));
             inner.queue.push(Job {
                 place,
+                away: false,
                 password_gen: self.password_gen,
                 key: DecodeKey {
                     item: w.item,
@@ -1004,8 +1033,10 @@ impl DecodePool {
         let inner = self.shared.inner.lock().unwrap();
         // Outstanding once more: a job goes from tracked to outstanding under this lock, and may
         // have done so since the look above, while we waited for it.
-        !inner.queue.is_empty()
-            || !inner.tracked.is_empty()
+        // Nobody waits for what's left in the cloud.
+        let left = inner.queue.iter().filter(|j| inner.leaves(j)).count();
+        inner.queue.len() > left
+            || inner.tracked.len() > left
             || self.shared.outstanding.load(Ordering::Acquire) > 0
     }
 
@@ -1129,7 +1160,7 @@ fn worker_loop(mut counted: Counted) {
         its_file.store(false, Ordering::Relaxed);
         // Wait for a runnable job: one exists, we're under the byte budget, and —
         // for thumb jobs — under the thumb occupancy cap.
-        let job = {
+        let (mut job, far) = {
             let mut inner = shared.inner.lock().unwrap();
             loop {
                 // One too many: those that were stuck are back.
@@ -1148,7 +1179,8 @@ fn worker_loop(mut counted: Counted) {
                             unwanted: None,
                             has_read: its_file.clone(),
                         });
-                        break job;
+                        let far = inner.is_far(job.key.item);
+                        break (job, far);
                     }
                 }
                 // What's waiting may have its turn when somebody is given up on.
@@ -1166,6 +1198,23 @@ fn worker_loop(mut counted: Counted) {
             let mut inner = shared.inner.lock().unwrap();
             untrack(&mut inner, &job);
             finished(&mut inner, &job);
+            drop(inner);
+            shared.cv.notify_all();
+            continue;
+        }
+
+        // Back into the queue with it, if it would have to be downloaded. Only what's far ahead or behind is asked about.
+        let file = far.then(|| job.source.path(job.key.item)).flatten();
+        if file.is_some_and(crate::browse_counts::only_in_the_cloud) {
+            let mut inner = shared.inner.lock().unwrap();
+            finished(&mut inner, &job);
+            match job.cancel.load(Ordering::Acquire) {
+                true => untrack(&mut inner, &job),
+                false => {
+                    job.away = true;
+                    inner.queue.push(job);
+                }
+            }
             drop(inner);
             shared.cv.notify_all();
             continue;
@@ -1355,7 +1404,7 @@ fn best(inner: &Inner, shared: &Shared, now: Instant) -> Option<usize> {
     let mut last: Option<(&Place, Room)> = None; // nearly always the same for all of them
     let mut best: Option<(u32, usize)> = None;
     for (i, job) in queue.iter().enumerate() {
-        if best.is_some_and(|(prio, _)| prio <= job.prio) {
+        if best.is_some_and(|(prio, _)| prio <= job.prio) || inner.leaves(job) {
             continue;
         }
         let room = match last {
@@ -1462,6 +1511,7 @@ mod tests {
             started: 0,
             epoch: 0,
             content_gen: 0,
+            near: None,
             shutdown: false,
             enqueue_log: Vec::new(),
         };
@@ -1486,6 +1536,7 @@ mod tests {
             replay: None,
             native_class: false,
             place: Place::Here,
+            away: false,
         };
         let k = (5, Purpose::Display, blaze_core::RepKind::Original);
         // A fresh job (re-requested after an epoch change) now owns item 5.
@@ -1528,6 +1579,57 @@ mod tests {
         pool.set_targets(1, CG, &src, &targets(&[0, 1, 2, 3]));
         drain_n(&rx, 4);
         assert_eq!(*order.lock().unwrap(), vec![0, 1, 2, 3]);
+    }
+
+    /// Whoever looked at one photo in a cloud folder had sixty of them downloaded (measured by Ember on Windows, 2026-12-29). What's far ahead waits until
+    /// somebody comes close or holds a key, and nobody waits for it meanwhile. Files that are here are read ahead as ever.
+    #[test]
+    fn whats_only_in_the_cloud_waits_until_somebody_comes_close() {
+        let folder = std::path::Path::new("/made up").join(crate::browse_counts::TEST_CLOUD);
+        let away = (0..6).map(|i| folder.join(format!("{i}.jpg")));
+        let here = (6..9).map(|i| format!("/made up/{i}.jpg").into());
+        let src: Arc<dyn ItemSource> =
+            Arc::new(blaze_source::FsSource::new(away.chain(here).collect()));
+        let read = Arc::new(StdMutex::new(Vec::<usize>::new()));
+        let rec = read.clone();
+        let decode: Arc<DecodeFn> = Arc::new(move |_s, item, _, _, _, _| {
+            rec.lock().unwrap().push(item);
+            Ok(image(item, 16))
+        });
+        let (pool, rx) = DecodePool::new(3, 1 << 20, decode);
+        let all = [2, 3, 4, 5, 6, 7, 8, 1, 0];
+        let step = |near: Option<&[usize]>, more: &[usize]| {
+            pool.set_near(near.map(<[usize]>::to_vec));
+            pool.set_targets(1, CG, &src, &targets(&all));
+            let mut got = drain_n(&rx, more.len());
+            got.sort();
+            assert_eq!(got, more);
+            let end = Instant::now() + Duration::from_secs(5);
+            while pool.has_work() {
+                assert!(Instant::now() < end, "it waits for what stays in the cloud");
+                assert!(rx.try_recv().is_err(), "one more was downloaded");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            read.lock().unwrap().len()
+        };
+        assert_eq!(step(Some(&[2, 3, 1]), &[1, 2, 3, 6, 7, 8]), 6);
+        // The same again asks for nothing twice, but for what has been taken and is wanted once more. So only the new ones are wanted now.
+        pool.set_near(Some(vec![3, 4, 2]));
+        pool.set_targets(1, CG, &src, &targets(&[4, 5, 0]));
+        assert_eq!(drain_n(&rx, 1), [4]);
+        // A key is held: all of them come by.
+        pool.set_near(None);
+        pool.set_targets(1, CG, &src, &targets(&[5, 0]));
+        let mut got = drain_n(&rx, 2);
+        got.sort();
+        assert_eq!(got, [0, 5]);
+        // One that nobody wants any more is forgotten.
+        pool.set_near(Some(vec![1]));
+        pool.set_targets(1, CG, &src, &targets(&[5]));
+        std::thread::sleep(Duration::from_millis(20));
+        pool.set_targets(1, CG, &src, &[]);
+        assert!(pool.idle() || !pool.has_work());
+        assert_eq!(read.lock().unwrap().len(), 9);
     }
 
     /// A new 3D model colour outdates the models' decodes but not the deck, so `set_targets`

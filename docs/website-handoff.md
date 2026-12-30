@@ -53,6 +53,22 @@ Folder, Undo, deleting or moving files.
 - **Browse and the viewer:** they go together until somebody goes elsewhere in Browse. Then a button beside View Folder has an eye and the name of
   the viewer's folder, and leads there. The same eye marks the photo in the list and the folder in the tree.
   When the photo is inside a folder that's listed, the eye is right after that folder's name.
+- **The address bar** at the top, in place of the folder's name: the folders of the path from the drive on. A click on one goes there. What doesn't fit is a menu
+  behind "…". A click beside the names, Go > Go to Folder… or Shift-Command-G (Windows and Linux: Ctrl+L, Alt+D) makes a field of it. It takes `~`, paths in
+  quotation marks, `file:` addresses, `..`, and names in the current folder. The arrows and Tab choose a suggested folder, Return goes there, Esc leaves. The
+  path to a file opens its folder with that file. While typing, nothing is suggested for folders that macOS asks about or on drives that nobody has opened
+  yet, so no question appears in the middle of a word. Nothing that's typed is kept.
+- **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,
+  and a second time back. Command-A selects them all for a command. The x under the pointer, or Uncheck All, takes the checks away, and Undo brings them back.
+  Checks are never saved. Files on disk only: what's checked in an archive, a PDF or the Photos library is in the Thumbnails panel.
+- **Checked and selected are two things.** V checks, the checkmark says so, and it goes along from folder to folder. Selected are the blue rows of one list. Right-click has Check,
+  Check 12 Files, and Select Checked Files. **All guides that say "selected" for photos with a checkmark need the new word**, and the pictures of those menus.
+- **View Folder** and the button with the eye are beside the filter now, or in a line of their own in a narrow window.
+- **New files:** what another program saves in the listed folder shows up by itself (the Mac so far; Windows and Linux when Blaze comes to the front).
+- **Progress:** moving, copying or deleting many or large files says how far it is after half a second. Esc stops it, what has arrived stays, and Undo takes
+  it back.
+- **Next Folder on the Mac** goes over folders that macOS asks about: Desktop, Documents, Downloads, Music, Library, cloud drives, other drives. Opened by name they work.
+- **Cloud folders:** looking at a photo downloads that one and its two neighbors, not sixty. Holding a key reads ahead as before.
 - **Grid or list by key:** Command-1 and Command-2 on the Mac, Ctrl+Shift+2 and Ctrl+Shift+6 on Windows. View > Browse as Grid, Browse as List. They open Browse if
   it's closed. Linux has only the list.
 - **Viewing:** several selected files viewed together have a section of their own at the top of the sidebar, "6 Files". Back leads to the folder, and
@@ -70,7 +86,8 @@ Folder, Undo, deleting or moving files.
 
 **Unreleased · Rowan · A sound for the Trash (Mac)**
 
-- Moving something to the Trash, and undoing that, makes the same sound as in Finder: once for a command, however many files. Delete Immediately has none.
+- Moving something to the Trash makes the Mac's own sound for that, and undoing it makes another one, as in Finder: once for a command, however many files.
+  Delete Immediately has none.
 - **Empty Trash… (File menu, Shift-Command-Backspace)** is Finder's command. It empties everything in the Trash, not only what was deleted in Blaze, so it always asks.
   Finder does the work, and the first time macOS asks whether Blaze may control Finder. After a no, it's under Privacy & Security > Automation. Not tried by hand yet:
   whether Finder asks a second time, and whether its own sound comes with it.

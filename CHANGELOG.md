@@ -16,12 +16,19 @@ with any pre-release suffix carried only by the tag.
   its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
 - Command-1 shows Browse as a grid and Command-2 as a list, as in Finder. On Windows it's Ctrl+Shift+2 and Ctrl+Shift+6, as in Explorer. Both are in
   the View menu.
+- On the Mac, files that another program saves in the folder you're browsing show up at once.
+- Moving, copying or deleting many files, or large ones, says how far it is, and Esc stops it. What has arrived stays and can be undone, and the rest
+  stays where it was.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
   folders that aren't downloaded, the number appears once you've opened them.
 - Select several files in Browse to view just those. The sidebar then has a section called Viewing, and Back leads to the folder
   you came from.
+- The top of Browse shows the path. Click a folder in it to go there. Click beside the names, or press Shift-Command-G (Ctrl+L on Windows and Linux), to
+  type or paste a path: folders are suggested as you type, and the path to a photo opens its folder with that photo on screen.
+- All the files you've checked with V are together under Checked in the sidebar, whichever folders they're in. Shift-V leads there from anywhere. Select
+  them there to rename, move or delete them. Point at the entry and click the x to uncheck them all.
 - An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, a button with the name of
   the one you're viewing leads back to it.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
@@ -44,8 +51,12 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
-- On the Mac, moving something to the Trash and undoing that has the same sound as in Finder. It follows Play user interface sound effects
+- On the Mac, moving something to the Trash has a sound, and undoing that has another one, as in Finder. It follows Play user interface sound effects
   in System Settings, and Mute in Blaze.
+- Photos with a checkmark are called checked now, and selected are the highlighted rows in Browse. The menus say so, too: Check, Show Checked and Uncheck
+  All. The keys are the same.
+- Shift-V shows the checked files in Browse instead of the Thumbnails panel, which still has its switch. In archives, PDFs and your Photos library it shows
+  them in the panel, as before.
 - The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You
   can also drop a folder on the window, as before.
 - Keys without Ctrl or Command go by what's printed on them, on every keyboard: on a French keyboard, M mutes from the key marked M. Menus, tooltips, Help and Settings call each key what's printed on it, such as Ù or ^. Linux still shows the US names.
@@ -75,6 +86,10 @@ with any pre-release suffix carried only by the tag.
 - When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once. Photos that are still
   on their way when you open that folder show up in it.
 - On the Mac, holding down Command-Delete moves one photo to the Trash, and not one after another until you let go.
+- In a folder whose files are only in the cloud, as in OneDrive or iCloud Drive, looking at a photo downloads that one and its neighbors. Blaze used to
+  fetch about sixty. While you hold a key to go through them, it still reads far ahead.
+- On the Mac, Next Folder and Previous Folder go over folders that macOS would ask you about, such as Documents or Music. If you open one yourself, they work
+  as usual inside it.
 - Deleting a photo that another program has deleted already goes on to the next one and says so. Before, Blaze asked whether to delete
   it for good, and then said that it couldn't.
 - On the Mac, Esc and Return work again in the transcript's search. Esc leaves the search, and Return plays from what was found.
