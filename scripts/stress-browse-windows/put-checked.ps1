@@ -1,6 +1,8 @@
 # Move and Copy Checked Files Here (task #396): in the File menu, beside the rows and in the menu of a folder's row. The words must be right,
 # the files must go where the words say, and Undo must bring files and checks back.
-param([ValidateSet('here','named','grid','clash','gone','places','newfolder')][string]$Case='here')
+#   -Case bar: the bar at the foot of the list, with -Width points for the whole pane (its buttons are found by the layout in browse_native/mod.rs)
+param([ValidateSet('here','named','grid','clash','gone','places','newfolder','bar')][string]$Case='here',[int]$Width=520)
+$script:PaneWidth=$Width
 . "$PSScriptRoot\common.ps1"
 $c="$BF\c-put-$Case-$PID"; $o=@("== put-checked $Case"); $bad=0; $checks=0
 & "$PSScriptRoot\corpus.ps1" -At "$BF\src-put-$PID" -Big 0|Out-Null; $from=@(Get-ChildItem "$BF\src-put-$PID\bf_a\pic*.png"|ForEach-Object FullName); $k=0
@@ -36,12 +38,12 @@ try{ Start-Bf "$c\one" "put-$Case-$PID" 2100 1300; Start-Sleep 1
   To 'best' 'd.png'; File-Says 'in best' (Two 4 'Here')
   Beside; Expect 'beside the rows' (Of-Popup) (Two 4 'Here'); Pic (Popup) "put-beside-$PID"; $o+="   $(Menu-Pick 'Copy 4*')"
   Files-Are 'copied from beside the rows' 'gone: [] new: [best\a.png, best\c.png, best\same-1.png, best\same-2.png] other content: []'
-  File-Says 'after copying nothing is checked' $none; Pic $Main "put-copied-$PID"
-  Undo-It; Files-Are 'Undo after copying' $same; File-Says 'Undo brings the checks back' (Two 4 'Here')
+  File-Says 'after copying they are still checked' (Two 4 'Here'); Pic $Main "put-copied-$PID"
+  Undo-It; Files-Are 'Undo after copying' $same; File-Says 'after Undo, too' (Two 4 'Here')
   $o+="   $(Cmd 'File>Move 4 Checked Files Here')"
   Files-Are 'moved from the File menu' 'gone: [one\a.png, one\same.png, two\c.png, two\same.png] new: [best\a.png, best\c.png, best\same-1.png, best\same-2.png] other content: []'
   $o+="   listed: $(@(Get-Rows) -join ', ')"; File-Says 'after moving' $none
-  Undo-It; Files-Are 'Undo after moving' $same; File-Says 'Undo brings the checks back' (Two 4 'Here')
+  Undo-It; Files-Are 'Undo after moving' $same; File-Says 'after Undo, too' (Two 4 'Here')
   Beside; $o+="   $(Menu-Pick 'Move 4*')"
   Files-Are 'moved from beside the rows' 'gone: [one\a.png, one\same.png, two\c.png, two\same.png] new: [best\a.png, best\c.png, best\same-1.png, best\same-2.png] other content: []'
   Undo-It; Files-Are 'Undo' $same
@@ -91,6 +93,24 @@ try{ Start-Bf "$c\one" "put-$Case-$PID" 2100 1300; Start-Sleep 1
   Click-Row 'c.png'; Start-Sleep 1; $o+="   a click on c.png, which was just copied there: $(@(Get-Rows) -join ', '); title '$([B]::Text($Main))'"; Pic $Main "put-clicked-$PID"
   Undo-It; Files-Are 'Undo' $same; Start-Sleep -Milliseconds 700; $o+="   listed: $(@(Get-Rows) -join ', ')"
   $t=@([B]::TreeItems($Tree)|Where-Object{$_.Name -like 'Checked*'})[0]; if($t){ [B]::Click($Tree,$t.X,$t.Y); Start-Sleep 1; $o+="   Checked: $(@(Get-Rows) -join ', ')"; File-Says 'in Checked' $none; Beside; Expect 'beside, in Checked' (Of-Popup) $none; Close-Popup; Pic $Main "put-checked-$PID" }else{ $o+='   script: no Checked row' } }
+ 'bar'{   # Without Move and Copy ($noput) the bar has one line at any width.
+  function List-In-Pane { $a=New-Object B+RECT; [void][B]::GetWindowRect($List,[ref]$a); $b=New-Object B+RECT; [void][B]::GetWindowRect($Pane,[ref]$b); $s=[B]::GetDpiForWindow($Main)/96; @{L=($a.L-$b.L)/$s;R=($a.R-$b.L)/$s;B=($a.B-$b.T)/$s;H=($a.B-$a.T)/$s;S=$s} }
+  function Press-Bar($what){ $r=List-In-Pane; $w=$r.R-$r.L; $one=$w -ge 440 -or $script:noput; $y1=$r.B+18; $y2=$y1+30; $x=$r.R-22; $tr=if($one){ @(($x-33),$y1) }else{ @(($r.R-25),$y2) }; $e=($r.R-40-6-($r.L+10)-6)/2
+   $at=switch($what){ 'x'{ @($x,$y1) } 'trash'{ $tr } 'copy'{ if($one){ @(($tr[0]-60),$y1) }else{ @(($r.L+16+1.5*$e),$y2) } } 'move'{ if($one){ @(($tr[0]-155),$y1) }else{ @(($r.L+10+$e/2),$y2) } } }
+   [B]::Click($Pane,[int]($at[0]*$r.S),[int]($at[1]*$r.S)); Start-Sleep -Milliseconds 700 }
+  function Bar-There { (List-In-Pane).H -lt $script:h0-20 }
+  function Bar-Is($what,$want){ $null=Wait-Until {(Bar-There) -eq $want} 2000; Expect "the bar, $what" $(if(Bar-There){'there'}else{'not there'}) $(if($want){'there'}else{'not there'}) }
+  $four='best\a.png, best\c.png, best\same-1.png, best\same-2.png'; $theirs='one\a.png, one\same.png, two\c.png, two\same.png'; $r=List-In-Pane; $script:h0=$r.H; $o+="   the list is $([int]($r.R-$r.L)) points wide and $([int]$r.H) high with the bar"
+  Pic $Main "bar-$PID-two"; Press-Bar 'x'; $script:h0=(List-In-Pane).H; $o+="   without the bar $([int]$script:h0) high"; File-Says 'after the x' $none; Files-Are 'the x changes no file' $same
+  To 'one' 'a.png'; Check-Row 'a.png'; Bar-Is 'one file checked' $true; Check-Row 'same.png'; Pic $Main "bar-$PID-allhere"; Press-Bar 'move'; Files-Are 'Move Here, with all of them in here' $same; Press-Bar 'copy'; Files-Are 'Copy Here, with all of them in here' $same
+  To 'two' 'c.png'; Check-Row 'c.png'; Check-Row 'same.png'; To 'best' 'd.png'; File-Says 'in best' (Two 4 'Here'); Pic $Main "bar-$PID-best"
+  Press-Bar 'copy'; Files-Are 'Copy Here' "gone: [] new: [$four] other content: []"; File-Says 'after the copy they are still checked' (Two 4 'Here'); Bar-Is 'after the copy' $true; Undo-It; Files-Are 'Undo' $same
+  Press-Bar 'move'; Files-Are 'Move Here' "gone: [$theirs] new: [$four] other content: []"; Bar-Is 'after the move' $false; Undo-It; Files-Are 'Undo' $same; Bar-Is 'after Undo' $true
+  Click-Row 'in'; Press-Bar 'move'; Files-Are 'Move Here with the folder in selected' "gone: [$theirs] new: [$four] other content: []"; Undo-It; Files-Are 'Undo' $same; Click-Row 'd.png'
+  Press-Bar 'trash'; $q=[bool](Dialog); Expect 'the trash asks for four' $q $true; if($q){ Pic (Dialog) "bar-$PID-question"; [B]::Key((Dialog),0x1B); Start-Sleep -Milliseconds 700 }; Files-Are 'no' $same; File-Says 'they are still checked' (Two 4 'Here')
+  Press-Bar 'trash'; if(Dialog){ [B]::Key((Dialog),0x0D) }; Files-Are 'yes' "gone: [$theirs] new: [] other content: []"; Bar-Is 'after the trash' $false; $t0=[Environment]::TickCount64; $was=@([B]::BarItems($Main,'Edit'))[0]; $ok=Wait-Until {@([B]::BarItems($Main,'Edit'))[0] -like 'Undo Delete 4*'} 5000; $o+="   once the files were gone Edit said '$was', and $([Environment]::TickCount64-$t0) ms later '$(@([B]::BarItems($Main,'Edit'))[0])'"; Undo-It; Files-Are 'Undo' $same; $o+="   checked after Undo: $(In-File)"
+  $t=@([B]::TreeItems($Tree)|Where-Object{$_.Name -like 'Checked*'})[0]; [B]::Click($Tree,$t.X,$t.Y); Start-Sleep 1; $o+="   in Checked: $(@(Get-Rows) -join ', ')"; Pic $Main "bar-$PID-checked"; Press-Bar 'move'; $script:noput=$true; Press-Bar 'move'; Files-Are 'where Move Here would be, in Checked' $same; Press-Bar 'trash'; Expect 'the trash asks in Checked' ([bool](Dialog)) $true; if(Dialog){ [B]::Key((Dialog),0x1B); Start-Sleep -Milliseconds 600 }; Files-Are 'no' $same; $script:noput=$false
+  To 'best' 'd.png'; Press-Bar 'x'; Bar-Is 'after the x' $false; Click-Row 'd.png'; Check-Row 'd.png'; Press-Bar 'trash'; Expect 'the trash asks for one' ([bool](Dialog)) $false; if(Dialog){ [B]::Key((Dialog),0x1B) }; Files-Are 'one file to the bin' 'gone: [best\d.png] new: [] other content: []'; Undo-It; Files-Are 'Undo' $same }
  'newfolder'{
   To 'plain' 'h.png'; Beside; $o+="   $(Menu-Pick 'New folder')"; if(-not (Wait-Until {(Field $List) -ne [IntPtr]::Zero} 3000)){ $o+='   NO FIELD' }; $o+="   while the name is open: $(In-File)"
   $f=Field $List; [B]::SetText($f,'Fresh & new'); $null=[B]::Send($f,0xB1,11,11); [B]::Key($f,0x0D); $null=Wait-Until {'Fresh & new' -in @(Get-Rows)}; Start-Sleep -Milliseconds 500

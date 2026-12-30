@@ -58,7 +58,7 @@ $other=if($Outside){ Start-ThreadJob -ArgumentList $c,$Seconds,$Seed,$src[0] -Sc
   while([Environment]::TickCount64 -lt $stop){ $d="$c\$(('bf_a','bf_a','bf_b','bf_big')[$r.Next(4)])"
    try{ switch($r.Next(4)){ 0{[IO.File]::Copy($from,"$d\bf$(('0','m','zz')[$r.Next(3)])$($r.Next(1000)).png",$true)} 1{$f=[IO.Directory]::GetFiles($d);if($f.Count -gt 3){[IO.File]::Delete($f[$r.Next($f.Count)])}} 2{$f=[IO.Directory]::GetFiles($d);if($f.Count){[IO.File]::Move($f[$r.Next($f.Count)],"$d\bfmv$($r.Next(100000)).png")}} 3{$x="$d\bfdir$($r.Next(4))";if([IO.Directory]::Exists($x)){[IO.Directory]::Delete($x,$true)}else{$null=[IO.Directory]::CreateDirectory($x)}} }; $n++ }catch{$bad++}
    Start-Sleep -Milliseconds $r.Next(20,700) }; "from outside: $n changes, $bad refused" } }
-try{ while([Environment]::TickCount64 -lt $end){ $script:n++; $a=$deck[$R.Next($deck.Count)]
+try{ while([Environment]::TickCount64 -lt $end){ Stop-If-Used; if($leaving){ throw 'SOMEBODY IS HERE: stopped halfway' }; $script:n++; $a=$deck[$R.Next($deck.Count)]
   try{ & $acts[$a] }catch{ $script:bad++; Say "script: $a line $($_.InvocationInfo.ScriptLineNumber) $($_.Exception.Message)"; if($bad -gt 15 -and $bad*10 -gt $n){$result="SCRIPT BROKEN: $bad of $n steps";break} }
   $P.Refresh(); if($P.HasExited){$result='EXITED 0x{0:X8}' -f $P.ExitCode;break}
   if($R.Next(3)){Pause 0 60}

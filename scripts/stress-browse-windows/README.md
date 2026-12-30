@@ -5,9 +5,11 @@ that Blaze still answers, that the right files changed, and how it closed. Run t
 in `crates/blaze-app/src/browse_native/`.
 
 They post messages to their own test window only. They never move the real mouse and never empty the Recycle Bin. The clipboard
-belongs to whoever uses the PC, so only `commands.ps1 -Case copy` uses it: ask first. It puts back what was there as well as it
-can. Blaze gets a profile of its own, and it's muted.
-The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first.
+belongs to whoever uses the PC, so only `commands.ps1 -Case copy` and some cases of `unmeant.ps1` use it: ask first. They put
+back what was there as well as they can. Blaze gets a profile of its own, and it's muted.
+The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first. On a PC that somebody works
+on, start only after 20 minutes without a key or a move of the mouse, and set `BF_STOP_ON_INPUT` to 1: a test then stops
+halfway as soon as somebody is back, puts back the clipboard and closes its window.
 
 ## Before a release
 
@@ -49,9 +51,13 @@ The test windows do appear on the screen and take the keyboard, so tell whoever 
    | `drive-gone.ps1 -Case` | `copyto`, `moveto`, `copyfrom`, `movefrom`, `keys`, `film`, `song`, `photos`, `step`, `slides`, `list`, `grid`, `pdf`, `zip`, `browse` | A network drive that goes away in the middle and comes back. It's a folder of this PC as drive Q:. `-Media`: a folder with a `film.mp4` of about 100 MB and a `song.wav`. Look at the pictures it takes for the messages. `browse` asks whether Browse notices both by itself, also with `-By subst` |
    | `word-back.ps1` | none | Ctrl+Backspace in the filter, the address and a name in the sidebar |
    | `sidebar.ps1 -Case` | `look`, `random`, `clicks`, `fold`, `stay` | The sidebar with thousands of folders (`-Folders`) while another program makes, deletes and renames some, and somebody clicks, folds, renames and climbs. The rows must be the folders on the disk, in order, none twice. `random` takes `-Seed` and `-Seconds`, `clicks` measures how long a click keeps the window busy (`-Names f14,f7000`: between those). `fold` clicks the arrows. `stay` scrolls to the middle and looks whether the rows in sight stay there. After a click, the highlight, the arrow and the rows under the folder are checked too. |
-   | `put-checked.ps1 -Case` | `here`, `named`, `grid`, `clash`, `gone`, `places`, `newfolder` | Move and Copy Checked Files, from the File menu, beside the rows and on a folder's row: the words, where the files go, names that are taken, Undo, and places that aren't a folder |
+   | `put-checked.ps1 -Case` | `here`, `named`, `grid`, `clash`, `gone`, `places`, `newfolder`, `bar` | Move and Copy Checked Files, from the File menu, beside the rows and on a folder's row: the words, where the files go, names that are taken, Undo, and places that aren't a folder |
    | `together.ps1 -Case` | `eye`, `fold`, `order`, `files`, `outside`, `newfile`, `gone`, `overlap`, `grid`, `tip`, `jump`, `keys`, `lost`, `bydate`, `eyegone`, `three`, `unfold`, `grey`, `rename`, `menus`, `filemenu` | Several folders viewed together, as rows with their files below. Look at the sheet of pictures it makes: the eye is painted, and no program can ask for it. `tip` reads the tooltips, `jump` looks whether the list moves while folders are being selected, `keys` who has the keyboard after a rename, `lost` presses Delete just after another program deleted the selected file. `grey` looks for what takes the blue from the selected row, `menus` right-clicks every row, `filemenu` uses the menu bar while something else is selected than the photo on screen. `-Flat` views folders without their subfolders |
    | `commands.ps1 -Case` | `delete`, `rename`, `advanced`, `copy`, `forever` | One command, every way to give it: the key, the menu bar, the row's menu, the toolbar and the photo's menu, with a folder, one file or two selected while another photo is on screen. `-In checked` and `-In viewed` do it among the checked files and in folders viewed together. `-Only "menu bar,toolbar"` runs only those |
+   | `unmeant.ps1 -Case` | `rowmenu`, `busy`, `lastfolder`, `filter`, `start`, `swap`, `treename`, `undosoon` | Nothing goes that nobody meant: files come, go or are replaced between choosing and the command, while a menu, a question or a name's field is open. `lastfolder`: another program deletes the selected file. `swap`: another file of the same size and time takes its place |
+   | | `undocopy`, `undomove`, `open`, `undolong`, `forgood` | Undo of what was pasted, after somebody has worked in it, put something else there, or has it open. **Uses the clipboard**, and deletes made-up files for good |
+   | | `long`, `big`, `share` | Delete at a path of more than 260 characters, and of folders with 2000 files, a deep path, or an open file in them: into the bin as one item, and back by Undo. `share`: Delete and Undo of a copy on this PC's own share, where there's no bin, so Blaze must ask, and Undo removes only what the original still has. The account must be able to open `\\localhost\C$`. It deletes made-up files for good and stops unless Blaze lists exactly the folder it has made. It uses the **clipboard** |
+   | | `twin`, `own`, `later` | Paste of what Blaze, Explorer or a plain list of files has put on the **clipboard**: exactly those files, moved or copied as the last of them said |
    | `fullscreen.ps1 -Case` | `keys`, `field`, `turns` | Full screen and back with Browse open: the window, the list and an open name are as before. **It takes the whole screen** for some seconds |
    | `address-bar.ps1` | none | Clicks all along the address bar and says which folder each spot leads to |
    | `busy.ps1 -Case` | `new`, `filter` | No core stays busy after New Folder |
@@ -96,6 +102,14 @@ A seed repeats the same choices, but not the same timing, so a crash may need a 
 - A posted click on something that Blaze draws itself (the toolbar, an egui window) gets lost now and then: the real pointer is somewhere else,
   and Windows says so right after the posted move. `[B]::Tap` posts many moves right before it, which helps, but not every time. After a lost click
   the photo may have the keys, so set everything up again before the next try.
+- `InvokeVerb` with an empty verb opens the file in its program. A list handed over as one argument did that, and seven windows with a made-up
+  picture were on somebody's screen. Say which verbs are allowed and stop at any other.
+- `[B]::CtrlKey` sends Ctrl for the test window alone, and now and then Blaze sees only the letter. Look at the effect and press again: `Paste` in
+  `unmeant.ps1` does. V alone checks the photo.
+- The Recycle Bin writes the folder of a file with a path of more than 260 characters in another way, so a search for that folder finds nothing.
+  Count the items, or better, see whether Undo brings the file back.
+- A file that takes a deleted one's name within 15 seconds gets its time of birth, too. Wait 20 seconds for one that's really new.
+- Files that are gone from the disk don't mean that Blaze is done: the next Undo may still be about the step before. Wait for the Edit menu to say it.
 - A command that a menu doesn't have looks like one that did nothing. Look at the menu's items first.
 - `Get-FileHash` needs `-LiteralPath`: `[0-9]` in a name is a wildcard otherwise, and three files that were there looked lost.
 - To see whether a picture is out of date, read the window's own pixels (`[B]::Copy`) and compare them with a forced redraw.
