@@ -5236,6 +5236,7 @@ impl App {
                             a.set_visible(false);
                         }
                     }
+                    contract::CoreEffect::TrashSound => {} // the Mac's
                     contract::CoreEffect::ReportError(msg) => self.open_message(&msg),
                 }
             }

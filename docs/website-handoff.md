@@ -8,12 +8,21 @@ the published manual. Use the Git history of this file for earlier releases.
 
 **Unreleased · Rowan, Ember · Renaming many files at once (all platforms)**
 
-- **Opening it:** in Browse select several files and choose Rename 12 Files… (right-click, F2, or Shift-Return on the Mac). For one file it's Advanced
-  Rename… in the right-click menu. Plain Rename for one file is still the field in the list.
+- **Opening it:** in Browse select several files and choose Rename 12 Files… (right-click, the File menu, F2, or Shift-Return on the Mac). For one file it's
+  Advanced Rename… in the same menus. Plain Rename for one file is still the field in the list.
+- **Without Browse,** or while the photo has the keys: File > Rename… (F2) asks for the new name of the photo on screen in a small dialog, and Advanced
+  Rename… opens the list for it. With checked photos (V) there's one item instead, Rename 12 Checked Files…, and F2 means those, too. It's gray for what can't
+  be renamed: photos in an archive, pages of a PDF, a photo library.
+- **It's a window and holds nothing up:** move it, look at other photos, play a song, delete a file. A click on a row shows that file. A file that's deleted or renamed
+  in Blaze meanwhile leaves the list or changes in it. Rename with other files selected gives the window those, and what was typed stays.
+- **The headings** (Current name, New name, Note) sort the list, and a third click takes that back. That never changes a name or a number. Selected rows can be copied:
+  Command-C or Ctrl+C gives the old and the new name with a tab between, for a spreadsheet. Right-click also has Copy New Names.
+- **Number** takes the name exactly as it's typed: "spice" gives spice01, "spice " with a space gives spice 01.
+- **The presets go by the files:** four for music, four for photos and videos, and three for everything else, such as PDFs: Date modified Name, Folder Counter, Folder - Name.
 - **Four ways:** Replace Text (a `*` is any text, and a box makes it a regular expression), Add Text, Number, and From Metadata with presets.
 - **Fields and Pattern** are two views of the same thing. A field is a capsule with a menu: what to do when a file doesn't have it, and the number of digits.
   A dashed capsule may be left out. Add Field… and a typed `%` list all fields, with what the first file has as an example.
-- **The list** shows every new name first, with a word where there's something to know: Numbered, Skipped, Shortened, No title, In the cloud, Can't be read.
+- **The list** shows every new name first, with a word under Note where there's something to know (click it, or hover, for the whole sentence): Numbered, Skipped, Shortened, No title, In the cloud, Can't be read.
 - **A long one** says how far it is, "Renaming: 2,532 of 10,000. Esc stops.", every second. Esc then stops the renaming and doesn't quit Blaze, and Undo is about the ones
   that were renamed. Whoever quits in the middle, twice, is asked at the next start, as after a crash.
 - **Afterwards** one Undo takes all of it back, new folders included if they're empty. If one file can't be renamed, Blaze asks: Skip This File, Try Again, Stop
@@ -52,6 +61,12 @@ Folder, Undo, deleting or moving files.
 - **Limits to mention:** archives open in the viewer and not in the list. What other programs change shows up when you come back to Blaze. No Redo yet.
 - **Privacy:** which folder Browse was in is not remembered. Your pins, the sidebar, the layout, its sizes and columns, and the order are.
 - **Pictures:** on the Mac with macOS 27 in both themes, and on Windows (`PB_SHOT_BROWSE=1` draws the welcome screen with Browse). Made-up files only.
+
+**Unreleased · Rowan · A sound for the Trash (Mac)**
+
+- Moving something to the Trash, and undoing that, makes the same sound as in Finder: once for a command, however many files. Delete Immediately has none.
+- It follows System Settings > Sound > Play user interface sound effects, and it's off while Blaze is muted. There's no setting of its own. Windows and Linux have no such
+  sound.
 
 **Unreleased · Rowan · A photo library in a folder has a button (Mac)**
 

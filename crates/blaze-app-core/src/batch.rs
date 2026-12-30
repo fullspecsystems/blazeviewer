@@ -115,6 +115,8 @@ pub(crate) struct Batch {
     pub kept: Vec<Placed>,
     /// Where its undo goes ([`crate::undo::UndoStack::reserve`]).
     pub undo_place: u64,
+    /// Its files come back from the Trash.
+    pub from_trash: bool,
     /// Someone has gone to another folder since.
     pub elsewhere: bool,
     pub since: Instant,
@@ -479,6 +481,7 @@ mod tests {
             companions_left: 0,
             kept: Vec::new(),
             undo_place: 0,
+            from_trash: false,
             failed: failed
                 .iter()
                 .map(|w| ((Some(0), PathBuf::new()), w.to_string()))

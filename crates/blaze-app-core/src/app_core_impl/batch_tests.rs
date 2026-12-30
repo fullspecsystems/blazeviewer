@@ -254,6 +254,40 @@ fn a_copy_leaves_the_photos_where_they_are() {
     assert_eq!(r.deck(), ABCDE);
 }
 
+/// The Mac's paper sound: once for a command, however many files it's about, and again when they come back.
+#[test]
+fn the_trash_sounds_once_for_a_command() {
+    let sounds = |r: &mut Rig| {
+        let sound = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::TrashSound);
+        r.core.effects.drain(..).filter(sound).count()
+    };
+    let mut r = rig("sound", &ABCDE);
+    r.select(&["a.jpg", "b.jpg", "e.jpg"]);
+    r.core.dispatch_action(Action::DeleteSelected);
+    assert_eq!(sounds(&mut r), 0, "not before it's done");
+    r.settle();
+    // Elsewhere nothing says where the file is in the tests' own bin, so there's nothing to undo, and Blaze can't tell.
+    if cfg!(target_os = "macos") {
+        assert_eq!(sounds(&mut r), 1);
+        r.core.undo();
+        r.settle();
+        assert_eq!(sounds(&mut r), 1);
+        // Renaming one and taking that back is none.
+        let a = r.core.source.path(0).unwrap().to_path_buf();
+        r.core.rename_file(&a, "z.jpg").unwrap();
+        r.settle();
+        r.core.undo();
+        r.settle();
+        assert_eq!(sounds(&mut r), 0);
+        // Whoever has muted Blaze hears nothing.
+        r.core.settings.mute_live_audio = true;
+        r.select(&["b.jpg"]);
+        r.core.dispatch_action(Action::DeleteSelected);
+        r.settle();
+        assert_eq!(sounds(&mut r), 0);
+    }
+}
+
 #[test]
 fn everything_selected_goes_to_the_trash() {
     let mut r = rig("trash", &ABCDE);

@@ -196,3 +196,18 @@ metadata that could be privacy compromising"):
   then the batch with its Undo and the list for a crash, then the dialog.
 
 - 2026-12-29 · Rowan · plan and mock-ups for the owner. Nothing is built.
+- 2026-12-29, late evening · Rowan · `rename-many`: **the owner's first try, and what came of it** (theirs unless it says otherwise):
+  1. **The list is a window that holds nothing up** (`rename_many.has_window`, Mac `RenamePanel.swift`, the content in `RenameView.swift`). The core sets no
+     `dialog_open` for it and sends no `CloseDialog`: the window goes when `rename_view()` is None. A row that's chosen shows its file (`rename_show`). After any
+     command that changed, moved or deleted files the desk begins again with what's left and with what was typed (`rename_window_looks_again`). A second
+     Rename gives it other files. What another program does to the files meanwhile is only noticed when the renaming comes to that file, with its question.
+  2. **Rename in the File menu,** `Action::Rename` (F2, from the keymap now) and `Action::AdvancedRename`. By the photo a small dialog has its name
+     (`DialogKind::NameFile`, `file_to_name`, `name_file`). With checked photos it's about those, and the menu says how many. In Browse it's the blue rows.
+  3. **Number adds no space of its own.** The name is exactly what's typed.
+  4. **Presets go by the kind of file:** songs, photos and films, and everything else (PDFs, labels, drawings, models, archives). For a mixture those come
+     first that every file has something for. Films have date, place and camera, and nothing of a lens.
+  5. **The headings sort and rows can be copied** (`rename_order`, `rename_copy`). Sorting never changes a name or a number (Giz). A third click goes
+     back to the order that the numbers go by.
+  6. The note is a column of its own and says its sentence on a click, too. Nobody had found the tooltip.
+  **Later, if the owner wants them:** "Count by" in Number, new names pasted in from a list, title and author of PDFs, "Checked" instead of "Selected" in
+  the viewer's menus.

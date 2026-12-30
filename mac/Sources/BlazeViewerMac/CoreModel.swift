@@ -4434,6 +4434,8 @@ final class CoreModel {
             fullscreenHintFromMouse = false
         case .HideWindow:
             hostWindow?.orderOut(nil)
+        case .TrashSound:
+            TrashSound.play()
         case .MenuStateChanged:
             syncSelection()
             menuBar?.sync(core.menu_state())

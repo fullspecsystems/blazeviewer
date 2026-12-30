@@ -393,6 +393,7 @@ impl AppCore {
             companions_left: 0,
             kept: Vec::new(),
             undo_place: self.undo_stack.reserve(),
+            from_trash: false,
             elsewhere: false,
             since: self.now,
             said: false,
@@ -604,6 +605,7 @@ impl AppCore {
             show: b.show.clone(),
             entries: std::mem::take(&mut b.undo),
         });
+        let trashed = undo.is_some();
         undo = undo.or(renames).or_else(|| b.take_later());
         if let Some(undo) = undo.as_mut().filter(|_| b.elsewhere) {
             undo.leave_deck();
@@ -620,6 +622,10 @@ impl AppCore {
             true => std::mem::take(&mut b.returned),
             false => b.stayed(),
         };
+        let came_back = b.from_trash && (!back.is_empty() || !b.folders_there.is_empty());
+        if came_back || b.what == What::Trash && trashed {
+            self.trash_sounds();
+        }
         for moved in &b.folders {
             self.folder_was_renamed(moved);
             self.browse_hears_of(&[moved.from.clone(), moved.to.clone()]);
@@ -854,10 +860,19 @@ impl AppCore {
             _ => false,
         };
         let names = entries.iter().any(named);
+        let deleted = |e: &UndoAction| {
+            use crate::folder_work::FolderWork as F;
+            matches!(
+                e,
+                UndoAction::Deletion { .. } | UndoAction::Folder(F::Restore { .. })
+            )
+        };
+        let from_trash = entries.iter().any(deleted);
         let work: Vec<_> = entries.into_iter().filter_map(work).collect();
         self.open_batch(id, What::Undo, work.len(), photos);
         if let Some(b) = self.selection.batches.last_mut() {
             b.names = names;
+            b.from_trash = from_trash;
             b.show = show;
             b.again = again;
             b.checked = checked;

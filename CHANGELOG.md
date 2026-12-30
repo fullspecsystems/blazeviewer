@@ -29,6 +29,9 @@ with any pre-release suffix carried only by the tag.
   from what's in the files, such as Artist / Album / 01 Title for music, or Year / Month / Date for photos. A list shows every new name
   before anything changes, a slash makes folders, and one Undo brings all the old names back. For one file it's Advanced Rename.
   A long renaming shows how far it is, and Esc stops it.
+- That list has a window of its own, beside the viewer. You can go on looking at photos or playing a song while it's open. Click a row to see
+  that file, click a heading to sort, and copy rows as text.
+- Rename is in the File menu, too, and on F2. It works without Browse: for the photo on screen, or for all the photos you've checked.
 - Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
 - Browse is open when Blaze is new on a computer. After that, it opens again with the first folder you open, or when you start Blaze with
@@ -36,6 +39,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- On the Mac, moving something to the Trash and undoing that has the same sound as in Finder. It follows Play user interface sound effects
+  in System Settings, and Mute in Blaze.
 - The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You
   can also drop a folder on the window, as before.
 - Keys without Ctrl or Command go by what's printed on them, on every keyboard: on a French keyboard, M mutes from the key marked M. Menus, tooltips, Help and Settings call each key what's printed on it, such as Ù or ^. Linux still shows the US names.

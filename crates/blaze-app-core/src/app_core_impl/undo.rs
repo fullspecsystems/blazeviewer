@@ -156,6 +156,7 @@ impl AppCore {
                         let why = crate::console::reason(&e);
                         eprintln!("undo delete: a Live Photo's movie stayed in the bin: {why}");
                     }
+                    self.trash_sounds();
                     self.photo_restored(index.unwrap_or(0), &path, &name);
                 }
                 Err(e) => {

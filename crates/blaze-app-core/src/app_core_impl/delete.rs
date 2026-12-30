@@ -47,6 +47,14 @@ impl AppCore {
         self.displayed_item
     }
 
+    /// Something has gone to the Trash, or has come back from there. The Mac's paper sound goes with it, as in Finder (the owner, 2026-12-29): once for a
+    /// command, and not for what's deleted for good. Somebody who has muted Blaze wants it quiet.
+    pub(super) fn trash_sounds(&mut self) {
+        if !self.effective_mute() {
+            self.effects.push(contract::CoreEffect::TrashSound);
+        }
+    }
+
     /// Whether `path` is a photo library or a file in one, which Blaze never changes (task #256).
     /// Its app keeps a database of those files, and would lose track of the photo. Says so.
     pub(super) fn keeps_photo_library(&mut self, path: &Path) -> bool {
@@ -298,6 +306,7 @@ impl AppCore {
                     handle,
                     movie: None,
                 });
+                self.trash_sounds();
                 ToastIcon::Recycle
             }
             // A bypass-the-bin volume slipped past `will_recycle` and nuked it (Windows/Linux):
