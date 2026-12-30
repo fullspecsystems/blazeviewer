@@ -93,6 +93,9 @@ A seed repeats the same choices, but not the same timing, so a crash may need a 
 - The clipboard may be in another program's hands for a moment, above all in a virtual machine that shares it. Any call can fail
   then, `Clear` as well: try again, and never let such a failure skip the rest of the cleaning up. It cost somebody what they
   had copied.
+- A posted click on something that Blaze draws itself (the toolbar, an egui window) gets lost now and then: the real pointer is somewhere else,
+  and Windows says so right after the posted move. `[B]::Tap` posts many moves right before it, which helps, but not every time. After a lost click
+  the photo may have the keys, so set everything up again before the next try.
 - A command that a menu doesn't have looks like one that did nothing. Look at the menu's items first.
 - `Get-FileHash` needs `-LiteralPath`: `[0-9]` in a name is a wildcard otherwise, and three files that were there looked lost.
 - To see whether a picture is out of date, read the window's own pixels (`[B]::Copy`) and compare them with a forced redraw.
