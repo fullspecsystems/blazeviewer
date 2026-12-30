@@ -615,6 +615,8 @@ struct App {
     drops_arrive: bool,
     /// What File ▸ Rename says now, so that the native items change only when it does.
     rename_menu_shown: std::cell::RefCell<Option<menu::RenameMenu>>,
+    /// Whether Edit ▸ Select All says so now, or Check All.
+    all_label_shown: Option<bool>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     browse_menu_shown: Option<Option<bool>>,
     /// The layout View ▸ Browse as Grid and as List show checked: none while Browse is off screen.
@@ -1475,6 +1477,7 @@ impl App {
             rename_dialog: rename_dialog::RenameDialog::default(),
             drops_arrive: true,
             rename_menu_shown: std::cell::RefCell::new(None),
+            all_label_shown: None,
             browse_menu_shown: None,
             browse_menu_layout: None,
             context_hint_items: None,
@@ -2082,6 +2085,18 @@ impl App {
         self.refresh_browse_menu();
     }
 
+    /// Edit ▸ Check All by the photo, Select All while Browse or a text field has the keys (the owner, 2026-12-30). muda
+    /// has no hook for a menu that's about to open, so it's kept in step as the keys move.
+    fn refresh_all_label(&mut self) {
+        let rows_or_text = self.browse_keys() || self.search.focused || self.browse_filter_typing();
+        if self.all_label_shown != Some(rows_or_text) {
+            if let Some(items) = &self.selection_items {
+                items.set_all_label(&self.core.keymap, rows_or_text);
+                self.all_label_shown = Some(rows_or_text);
+            }
+        }
+    }
+
     /// The native menu's items that go with Browse, when they've changed: with either pane (no native menu on Linux).
     fn refresh_browse_menu(&mut self) {
         self.refresh_rename_menu();
@@ -2461,6 +2476,7 @@ impl App {
             hints.refresh(&self.core.keymap);
         }
         self.menu_state = None;
+        self.all_label_shown = None;
         self.overlay_dirty = true;
         if let Some(w) = self.window.as_ref() {
             w.request_redraw();
@@ -3865,6 +3881,7 @@ impl App {
                     hints.refresh(&self.core.keymap);
                     *labelled = self.core.keymap.clone();
                     self.menu_state = None;
+                    self.all_label_shown = None;
                 }
             }
             let next = self.current_menu_state();
@@ -7017,6 +7034,7 @@ impl ApplicationHandler for App {
         // (`archive_loading` used to be hand-synced here too; it is now a core getter derived from
         // `archive_load` — #131 B.)
         self.core.dialog_open = self.dialog.is_some();
+        self.refresh_all_label();
 
         // The ambient scan-count chip (below the loading pie) while a folder scan streams in.
         // A host-side overlay update, independent of the core photo tick.

@@ -384,6 +384,11 @@ struct Shared {
     picked: (usize, bool),
     /// Some of the rows are checked: a right-click offers Select Checked Files.
     checked: bool,
+    /// How many files are checked, in all folders: the number at the end of the sidebar's Checked entry.
+    checked_files: usize,
+    /// While several rows are selected: how many of them are files, and whether all of those are checked, for the row
+    /// menu's "Check 12 Files" or "Uncheck 12 Files".
+    check_picked: (usize, bool),
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
     /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
@@ -689,6 +694,18 @@ pub(super) fn viewing_menu(owner: HWND, x: i32, y: i32) {
     }
 }
 
+/// The sidebar's Checked entry's right-click: Uncheck All, while something is checked.
+pub(super) fn checked_menu(owner: HWND, x: i32, y: i32) {
+    let on = if SHARED.with(|s| s.borrow().checked_files) > 0 {
+        0
+    } else {
+        MF_GRAYED
+    };
+    if popup(owner, x, y, &[(1, "Uncheck All", on)]) == 1 {
+        push(Event::UncheckAll);
+    }
+}
+
 /// What a right-click on a folder offers, in the tree or in the list (`at`).
 /// The menu's ways of renaming, with these ids: Rename and Advanced Rename… for one, and "Rename 12 Files…" for several
 /// (task #369). The tree's folder (`picked` None) has only Rename.
@@ -711,11 +728,16 @@ fn rename_items(picked: Option<(usize, bool)>, flags: u32) -> Vec<(usize, String
 const RENAME: usize = 6;
 const RENAME_MANY: usize = 7;
 const SELECT_CHECKED: usize = 8;
+const CHECK: usize = 9;
 
-/// Select Checked Files at the end, after a line, while some rows are checked (the owner, 2026-12-29).
-fn select_checked_item(items: &mut Vec<(usize, &str, u32)>) {
+/// Select Checked Files at the end, while some rows are checked (the owner, 2026-12-29): after a line, or right below a
+/// file's Check.
+fn select_checked_item(items: &mut Vec<(usize, &str, u32)>, line: bool) {
     if SHARED.with(|s| s.borrow().checked) {
-        items.extend([(0, "", 0), (SELECT_CHECKED, "Select Checked Files", 0)]);
+        if line {
+            items.push((0, "", 0));
+        }
+        items.push((SELECT_CHECKED, "Select Checked Files", 0));
     }
 }
 
@@ -752,7 +774,7 @@ pub(super) fn folder_menu(
         (COPY, "Copy as path", 0),
     ]);
     if at.is_some() {
-        select_checked_item(&mut items);
+        select_checked_item(&mut items, true);
     }
     match popup(owner, x, y, &items) {
         OPEN => push(match at {
@@ -784,8 +806,16 @@ pub(super) fn folder_menu(
     }
 }
 
-/// What a right-click on a file offers.
-fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At, picked: (usize, bool)) {
+/// What a right-click on a file offers. `check`: its Check or Uncheck, for it or for the selected files it's one of.
+fn file_menu(
+    owner: HWND,
+    x: i32,
+    y: i32,
+    path: Option<&Path>,
+    at: At,
+    picked: (usize, bool),
+    check: &str,
+) {
     const OPEN: usize = 1;
     const SHOW: usize = 4;
     const COPY: usize = 5;
@@ -802,11 +832,14 @@ fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At, picked: (
         (0, "", 0),
         (SHOW, "Show in File Explorer", on),
         (COPY, "Copy as path", on),
+        (0, "", 0),
+        (CHECK, check, on),
     ]);
-    select_checked_item(&mut items);
+    select_checked_item(&mut items, false);
     match (popup(owner, x, y, &items), path) {
         (OPEN, _) => push(Event::Open(at)),
         (SELECT_CHECKED, _) => push(Event::SelectChecked),
+        (CHECK, Some(_)) => push(Event::CheckPicked),
         (RENAME, Some(_)) => push(Event::NamePicked),
         (RENAME_MANY, Some(_)) => push(Event::RenameMany),
         (SHOW, Some(path)) => show_in_explorer(path),
@@ -1693,8 +1726,17 @@ impl NativePane {
             );
             SHARED.with(|s| s.borrow_mut().pretending = false);
         }
-        // Checking a photo changes no selection, and the right-click offers Select Checked Files from then on.
-        SHARED.with(|s| s.borrow_mut().checked = view.checked > 0);
+        // Checking a photo changes no selection, and the right-click offers Select Checked Files from then on; and Check
+        // or Uncheck for the selected files.
+        let check_picked = match view.selected > 1 {
+            true => core.browse_check_count(),
+            false => (0, false),
+        };
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.checked = view.checked > 0;
+            s.check_picked = check_picked;
+        });
         let selection = (view.version, view.selection, view.focus);
         if !renaming && self.selection != Some(selection) {
             self.select(core, &view, self.focus != view.focus);
@@ -2555,7 +2597,9 @@ unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }
             return LRESULT(0);
         }
-        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+        // The buttons too: moved or sized, a button is erased before it's drawn, in white unless it's told otherwise. That
+        // was the white flashing while Browse's edge was dragged (the owner, 2026-12-30).
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             let dark = SHARED.with(|s| s.borrow().dark);
             let c = colors(dark);
             let hdc = HDC(wp.0 as *mut core::ffi::c_void);
@@ -3777,7 +3821,7 @@ unsafe extern "system" fn list_proc(
                     version: version(),
                     row,
                 };
-                let (folder, path, pinned, selected) = SHARED.with(|s| {
+                let (folder, path, pinned, selected, checked) = SHARED.with(|s| {
                     let s = s.borrow();
                     let r = s.rows.get(row);
                     let path = r.and_then(|r| r.path.clone());
@@ -3787,6 +3831,7 @@ unsafe extern "system" fn list_proc(
                         path,
                         pinned,
                         r.is_some_and(|r| r.selected),
+                        r.is_some_and(|r| r.checked),
                     )
                 });
                 // As in Explorer: what's right-clicked is selected, unless it was already, so that the menu's commands
@@ -3803,7 +3848,16 @@ unsafe extern "system" fn list_proc(
                     (true, Some(path)) => {
                         folder_menu(h, x, y, &path, pinned, Some(at), Some(picked))
                     }
-                    (_, path) => file_menu(h, x, y, path.as_deref(), at, picked),
+                    (_, path) => {
+                        // One of several selected: Check is for those; otherwise for this file.
+                        let (many, check_picked) = SHARED
+                            .with(|s| (s.borrow().selected_count > 1, s.borrow().check_picked));
+                        let check = match selected && many {
+                            true => browse_pane::check_words(check_picked.0, check_picked.1),
+                            false => browse_pane::check_words(1, checked),
+                        };
+                        file_menu(h, x, y, path.as_deref(), at, picked, &check)
+                    }
                 }
             } else {
                 view_menu(h, x, y);
@@ -3864,7 +3918,7 @@ fn view_menu(list: HWND, x: i32, y: i32) {
     items.push((DETAILS, "Details", if grid { 0 } else { MF_CHECKED }));
     items.push((0, "", 0));
     items.push((NEW_FOLDER, "New folder", 0));
-    select_checked_item(&mut items);
+    select_checked_item(&mut items, true);
     match popup(list, x, y, &items) {
         DETAILS => push(Event::Layout(Layout::List)),
         SELECT_CHECKED => push(Event::SelectChecked),
@@ -4180,7 +4234,8 @@ unsafe fn paint_pane(h: HWND) {
     // The folder, shortened in the middle as Windows shortens a path.
     SetTextColor(hdc, rgb(c.text));
     let mut r = g.title;
-    if let Some(n) = title.iter().position(|&ch| ch == 0) {
+    // Never with no text: DrawTextW is given the empty slice's dangling pointer then, and reads it to shorten it.
+    if let Some(n) = title.iter().position(|&ch| ch == 0).filter(|&n| n > 0) {
         let mut t = title[..n].to_vec();
         DrawTextW(
             hdc,
@@ -4277,7 +4332,7 @@ unsafe fn paint_pane(h: HWND) {
         right: g.count_right,
         ..g.foot
     };
-    if let Some(n) = foot.iter().position(|&ch| ch == 0) {
+    if let Some(n) = foot.iter().position(|&ch| ch == 0).filter(|&n| n > 0) {
         let mut t = foot[..n].to_vec();
         DrawTextW(
             hdc,

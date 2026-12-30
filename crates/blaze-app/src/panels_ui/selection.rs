@@ -49,21 +49,21 @@ impl Count {
             key => format!("{text} ({key})"),
         };
         let select = if core.selected_here() {
-            "Deselect"
+            "Uncheck"
         } else {
-            "Select"
+            "Check"
         };
         Some(Self {
             number: blaze_hud::hud::format_thousands(n as u64),
             words: core.selection_words(),
             none: n == 0,
             labels: [
-                label("Deselect All".into(), Action::DeselectAll),
+                label("Uncheck All".into(), Action::DeselectAll),
                 label(
                     format!("{select} This {}", core.kind_here()),
                     Action::ToggleSelected,
                 ),
-                label("Show Selected".into(), Action::ShowSelected),
+                label("Show Checked".into(), Action::ShowSelected),
             ],
         })
     }
@@ -201,17 +201,11 @@ fn count(
                 ui.painter().rect_filled(lit, round, fill);
             };
             if clear {
-                part(
-                    0,
-                    rect.left(),
-                    toggle_x,
-                    "Deselect All",
-                    Action::DeselectAll,
-                );
+                part(0, rect.left(), toggle_x, "Uncheck All", Action::DeselectAll);
             }
-            part(1, toggle_x, show_x, "Selected", Action::ToggleSelected);
+            part(1, toggle_x, show_x, "Checked", Action::ToggleSelected);
             if !count.none {
-                let name = format!("{} selected. Show", count.words);
+                let name = format!("{} checked. Show", count.words);
                 part(2, show_x, rect.right(), &name, Action::ShowSelected);
             }
             if clear {
@@ -328,7 +322,7 @@ pub(super) fn circle(
         egui::Sense::click(),
     );
     resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, "Selected")
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, "Checked")
     });
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -360,10 +354,10 @@ pub(super) fn filter_bar(
     let (left, right) = track.split_left_right_at_fraction(0.5);
     let count = core.selection.len();
     let labels = match count {
-        0 => ["All".to_string(), "Selected".to_string()],
+        0 => ["All".to_string(), "Checked".to_string()],
         n => [
             "All".to_string(),
-            format!("Selected {}", blaze_app_core::words::number(n)),
+            format!("Checked {}", blaze_app_core::words::number(n)),
         ],
     };
     for ((seg, label), only) in [left, right].into_iter().zip(&labels).zip([false, true]) {
@@ -397,8 +391,8 @@ pub(super) fn filter_bar(
 pub(super) fn nothing(ui: &mut egui::Ui, p: &Palette, core: &AppCore) {
     let key = core.shortcut_for(Action::ToggleSelected);
     let how = match key.is_empty() {
-        true => "Click the circle on a thumbnail to select it.".to_string(),
-        false => format!("Press {key}, or click the circle on a thumbnail, to select a photo."),
+        true => "Click the circle on a thumbnail to check it.".to_string(),
+        false => format!("Press {key}, or click the circle on a thumbnail, to check a photo."),
     };
     ui.add_space(22.0);
     ui.vertical_centered(|ui| {
@@ -406,7 +400,7 @@ pub(super) fn nothing(ui: &mut egui::Ui, p: &Palette, core: &AppCore) {
         let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(26.0), egui::Sense::hover());
         mark::paint(ui, rect.center(), 26.0);
         ui.add_space(8.0);
-        ui.label(RichText::new("Nothing Selected").size(14.0).color(p.text));
+        ui.label(RichText::new("Nothing Checked").size(14.0).color(p.text));
         ui.add_space(4.0);
         ui.label(RichText::new(how).size(12.5).color(panel_secondary(p)));
     });
@@ -485,7 +479,7 @@ pub(super) fn foot(
     // Deselect, at the right.
     let label = |color| {
         let font = FontId::new(12.5, FontFamily::Proportional);
-        galley(ui, "Deselect", font, color, f32::INFINITY)
+        galley(ui, "Uncheck", font, color, f32::INFINITY)
     };
     let quiet = label(panel_secondary(p));
     let w = if one_line {
@@ -495,7 +489,7 @@ pub(super) fn foot(
     };
     let hit = egui::Rect::from_min_max(egui::pos2(head.right() - w, head.top()), head.max);
     let resp = ui.interact(hit, ui.id().with("deselect"), egui::Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Deselect All"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Uncheck All"));
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -538,7 +532,7 @@ pub(super) fn foot(
     // As much as there's room for.
     let words = core.selection_words();
     let texts = [
-        format!("{words} selected"),
+        format!("{words} checked"),
         words,
         core.selection.len().to_string(),
     ];

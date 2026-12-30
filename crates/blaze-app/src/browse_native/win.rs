@@ -17,6 +17,8 @@ pub const WM_SYSCHAR: u32 = 0x0106;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_CTLCOLOREDIT: u32 = 0x0133;
 pub const WM_CTLCOLORSTATIC: u32 = 0x0138;
+/// The colour a button is erased with before it's drawn.
+pub const WM_CTLCOLORBTN: u32 = 0x0135;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
@@ -147,6 +149,9 @@ pub const TVM_SETEXTENDEDSTYLE: u32 = 0x112C;
 pub const TVM_INSERTITEMW: u32 = 0x1132;
 pub const TVM_GETITEMW: u32 = 0x113E;
 pub const TVSIL_NORMAL: usize = 0;
+pub const TVM_GETIMAGELIST: u32 = 0x1108;
+/// The item is under the pointer (`NMCUSTOMDRAW::uItemState`).
+pub const CDIS_HOT: u32 = 0x40;
 pub const TVE_EXPAND: usize = 0x0002;
 pub const TVGN_FIRSTVISIBLE: usize = 0x0005;
 pub const TVGN_CARET: usize = 0x0009;

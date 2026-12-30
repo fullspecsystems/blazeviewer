@@ -12,8 +12,9 @@ use blaze_app_core::AppCore;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    DrawTextW, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, HGDIOBJ, TRANSPARENT,
+    CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse, SelectObject, SetBkMode,
+    SetTextColor, DT_CENTER, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, PS_SOLID,
+    TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     HTREEITEM, NMCUSTOMDRAW, NMHDR, NMTVCUSTOMDRAW, TVHITTESTINFO, TVINSERTSTRUCTW,
@@ -39,6 +40,8 @@ pub(super) enum Node {
     Heading,
     /// "Viewing": the files viewed together (task #360), at the very top.
     Viewing,
+    /// "Checked": all checked files, the last row of Favorites (the owner, 2026-12-30).
+    Checked,
     /// One of the user's own folders, or a drive: it can be gone to, but not dragged out.
     Place(PathBuf),
     /// The folder above the tree, to begin it there.
@@ -53,7 +56,7 @@ impl Node {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Node::Pin(path) | Node::Folder { path, .. } | Node::Place(path) => Some(path),
-            Node::Pinned | Node::Heading | Node::Up | Node::Viewing => None,
+            Node::Pinned | Node::Heading | Node::Up | Node::Viewing | Node::Checked => None,
         }
     }
 
@@ -75,6 +78,8 @@ pub(super) struct Tree {
     folder: Option<PathBuf>,
     /// What "Viewing" said when the tree was last drawn, and whether Browse was in it.
     viewing: Option<(String, bool)>,
+    /// Whether Browse was in the Checked list when the tree was last drawn.
+    checked_here: bool,
 }
 
 impl Tree {
@@ -83,6 +88,7 @@ impl Tree {
             hwnd,
             items: Vec::new(),
             viewing: None,
+            checked_here: false,
             version: None,
             pins: Vec::new(),
             folder: None,
@@ -101,7 +107,13 @@ impl Tree {
             s.viewing_eye = viewing_eye;
             moved
         });
-        if moved_eye {
+        // The Checked entry's number is drawn over its row: that's drawn again when it's another.
+        let checked = core.browse_checked();
+        let recount = SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            std::mem::replace(&mut s.checked_files, checked.count) != checked.count
+        });
+        if moved_eye || recount {
             // SAFETY: repaint our own control.
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
@@ -114,10 +126,12 @@ impl Tree {
             && self.pins == pins
             && &self.folder == folder
             && self.viewing == viewing
+            && self.checked_here == checked.here
         {
             return;
         }
         self.viewing = viewing.clone();
+        self.checked_here = checked.here;
         let moved = &self.folder != folder;
         self.version = Some(version);
         self.pins = pins.to_vec();
@@ -190,17 +204,28 @@ impl Tree {
         }
         // The user's own folders and the drives, as Explorer's navigation pane has them, with the system's own icons for
         // their kinds; nothing about them is asked of a drive.
+        let mut checked_row = None;
         for (title, places) in [
             ("Favorites", crate::browse_places::favorites()),
             ("Drives", crate::browse_places::drives()),
         ] {
-            if places.is_empty() {
+            // Favorites is there also without any: the Checked entry is its last row.
+            let with_checked = title == "Favorites";
+            if places.is_empty() && !with_checked {
                 continue;
             }
             let header = add(TVI_ROOT, title, folder_icon, true, Node::Heading);
             for place in places {
                 let icon = stock_icon(place.kind).unwrap_or(folder_icon);
                 add(header, &place.name, icon, false, Node::Place(place.path));
+            }
+            if with_checked {
+                // An icon the list doesn't have: the tree keeps the room for it and draws nothing there, and the
+                // check in its circle is painted in that room (`custom_draw`).
+                let row = add(header, "Checked", NO_ICON, false, Node::Checked);
+                if checked.here {
+                    checked_row = Some(row);
+                }
             }
             expand.push(header);
         }
@@ -237,6 +262,7 @@ impl Tree {
         for item in expand {
             send(h, TVM_EXPAND, TVE_EXPAND, item);
         }
+        let viewing_row = viewing_row.or(checked_row);
         send(
             h,
             TVM_SELECTITEM,
@@ -357,6 +383,9 @@ pub(super) unsafe extern "system" fn tree_proc(
                     let click = match &node {
                         Node::Pinned | Node::Heading => None,
                         Node::Viewing => Some(Event::AllOpen),
+                        // Its x, at the end where the number is, unchecks them all.
+                        Node::Checked if on_checked_x(h, x) => Some(Event::UncheckAll),
+                        Node::Checked => Some(Event::ToChecked),
                         Node::Place(path) => Some(Event::TreeClick {
                             path: Some(path.clone()),
                             here: false,
@@ -419,6 +448,10 @@ pub(super) unsafe extern "system" fn tree_proc(
                 super::viewing_menu(h, x, y);
                 return LRESULT(0);
             }
+            if let Some((Node::Checked, _)) = hit(h, x, y) {
+                super::checked_menu(h, x, y);
+                return LRESULT(0);
+            }
             if let Some((node, false)) = hit(h, x, y) {
                 if let Some(path) = node.path() {
                     let pinned = SHARED.with(|s| s.borrow().pins.iter().any(|p| p == path));
@@ -464,14 +497,25 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
                     super::LIGHT.dim
                 });
             }
-            if node.as_ref().is_some_and(has_eye) {
+            if node.as_ref().is_some_and(has_eye) || node == Some(Node::Checked) {
                 return CDRF_NOTIFYPOSTPAINT;
             }
             CDRF_DODEFAULT
         }
         CDDS_ITEMPOSTPAINT => {
-            // The eye after the name of where the viewer is, as the list marks the photo on screen.
             let item = cd.nmcd.dwItemSpec as isize;
+            let node = SHARED.with(|s| {
+                s.borrow()
+                    .tree_nodes
+                    .get(cd.nmcd.lItemlParam.0 as usize)
+                    .cloned()
+            });
+            if node == Some(Node::Checked) {
+                let tree = (*(lp.0 as *const NMHDR)).hwndFrom;
+                paint_checked(cd, tree, item);
+                return CDRF_DODEFAULT;
+            }
+            // The eye after the name of where the viewer is, as the list marks the photo on screen.
             let mut r = RECT::default();
             // TVM_GETITEMRECT takes the item in the rectangle's place and, told so, gives the text's bounds.
             std::ptr::write(&mut r as *mut RECT as *mut isize, item);
@@ -509,6 +553,119 @@ pub(super) unsafe fn custom_draw(lp: LPARAM) -> isize {
             CDRF_DODEFAULT
         }
         _ => CDRF_DODEFAULT,
+    }
+}
+
+/// An index of no icon in the system's list: the tree leaves the room for it, and draws nothing.
+const NO_ICON: i32 = 0x3FFF_FFFF;
+
+/// Whether a click at `x` is on the Checked entry's x, at the end of its row where the number is.
+fn on_checked_x(tree: HWND, x: i32) -> bool {
+    let (count, scale) = SHARED.with(|s| (s.borrow().checked_files, s.borrow().scale));
+    let mut client = RECT::default();
+    // SAFETY: our own control's size.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(tree, &mut client);
+    }
+    count > 0 && x >= client.right - (26.0 * scale) as i32
+}
+
+/// The Checked entry over what the tree drew: a check in a circle of the accent in the icon's room, and at the end of the
+/// row how many, or the x while it's under the pointer. Nothing at the end for none.
+unsafe fn paint_checked(cd: &NMTVCUSTOMDRAW, tree: HWND, item: isize) {
+    let mut text = RECT::default();
+    // TVM_GETITEMRECT takes the item in the rectangle's place and, told so, gives the text's bounds.
+    std::ptr::write(&mut text as *mut RECT as *mut isize, item);
+    if send(tree, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize) == 0 {
+        return;
+    }
+    let (dark, scale, count, font, small) = SHARED.with(|s| {
+        let s = s.borrow();
+        (
+            s.dark,
+            s.scale,
+            s.checked_files,
+            s.icon_font,
+            s.small_icon_font,
+        )
+    });
+    let hdc = cd.nmcd.hdc;
+    // The icon's room: the size of the list's small icons, just before the name.
+    let images = send(tree, TVM_GETIMAGELIST, TVSIL_NORMAL, 0);
+    let (mut w, mut h) = (16, 16);
+    if images != 0 {
+        let list = windows::Win32::UI::Controls::HIMAGELIST(images);
+        let _ =
+            windows::Win32::UI::Controls::ImageList_GetIconSize(list, Some(&mut w), Some(&mut h));
+    }
+    let side = (w.min(h) as f64 * 0.9) as i32;
+    let right = text.left - (3.0 * scale) as i32;
+    let left = right - w + (w - side) / 2;
+    let top = (text.top + text.bottom - side) / 2;
+    let brush = CreateSolidBrush(super::rgb(super::accent()));
+    let pen = CreatePen(PS_SOLID, 1, super::rgb(super::accent()));
+    let (ob, op) = (
+        SelectObject(hdc, HGDIOBJ(brush.0)),
+        SelectObject(hdc, HGDIOBJ(pen.0)),
+    );
+    let _ = Ellipse(hdc, left, top, left + side, top + side);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+    SetBkMode(hdc, TRANSPARENT);
+    let old = SelectObject(hdc, HGDIOBJ(small as *mut core::ffi::c_void));
+    SetTextColor(hdc, super::rgb(0xFFFFFF));
+    let mut at = RECT {
+        left,
+        top,
+        right: left + side,
+        bottom: top + side,
+    };
+    let check = wide("\u{E73E}"); // Segoe Fluent Icons: CheckMark
+    DrawTextW(
+        hdc,
+        &mut check.clone()[..check.len() - 1],
+        &mut at,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(hdc, old);
+    if count == 0 {
+        return;
+    }
+    // At the end of the row: how many, or the x under the pointer.
+    let mut client = RECT::default();
+    let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(tree, &mut client);
+    let pad = (8.0 * scale) as i32;
+    let mut end = RECT {
+        left: text.right,
+        right: client.right - pad,
+        ..text
+    };
+    let dim = if dark {
+        super::DARK.dim
+    } else {
+        super::LIGHT.dim
+    };
+    SetTextColor(hdc, super::rgb(dim));
+    if cd.nmcd.uItemState.0 & CDIS_HOT != 0 {
+        let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+        let x = wide("\u{E711}"); // Segoe Fluent Icons: Cancel
+        DrawTextW(
+            hdc,
+            &mut x.clone()[..x.len() - 1],
+            &mut end,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(hdc, old);
+    } else {
+        let words = wide(&crate::browse_pane::group(count));
+        DrawTextW(
+            hdc,
+            &mut words.clone()[..words.len() - 1],
+            &mut end,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
     }
 }
 

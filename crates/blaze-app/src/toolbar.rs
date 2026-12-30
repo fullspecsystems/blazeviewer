@@ -136,7 +136,8 @@ fn group_w(buttons: usize) -> f32 {
 /// everything the plan must fit *before* it considers the optional groups.
 fn base_width() -> f32 {
     let slideshow_w = BTN + LABEL_W; // Images icon + the fixed-width interval label
-    let left_always = group_w(2)        // nav
+    let left_always = BTN + GROUP_GAP   // Browse, a group of its own at the left
+        + group_w(2)                    // nav
         + BTN + slideshow_w             // playback (play + slideshow)
         + BTN                           // delete
         + group_w(3); // panels (info / details / tree)
@@ -350,6 +351,25 @@ pub fn toolbar(
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(ITEM_GAP, 0.0);
 
+                // ── Browse — at the very left, where it opens, as on the Mac (the owner, 2026-12-30) ──
+                if let Some(open) = st.browse {
+                    if icon_button(
+                        ui,
+                        &p,
+                        Icon::Browse,
+                        open,
+                        true,
+                        false,
+                        None,
+                        &tip("Browse", Action::Browse),
+                    )
+                    .clicked()
+                    {
+                        actions.push(PanelAction::ToggleBrowse);
+                    }
+                    ui.add_space(GROUP_GAP - ITEM_GAP);
+                }
+
                 // ── Nav (prev / next) — hold to blaze ──
                 nav_btn(
                     ui,
@@ -530,23 +550,6 @@ pub fn toolbar(
                 // group; the plain-`i` bottom info line sits in the middle; the circled-`i` info
                 // panel (Details/EXIF) closes the group on the right. (Owner icon spec 2026-07-13.)
                 ui.add_space(GROUP_GAP - ITEM_GAP);
-                // Browse leads the group, as on the Mac's toolbar, where it's part of the app.
-                if let Some(open) = st.browse {
-                    if icon_button(
-                        ui,
-                        &p,
-                        Icon::Browse,
-                        open,
-                        true,
-                        false,
-                        None,
-                        &tip("Browse", Action::Browse),
-                    )
-                    .clicked()
-                    {
-                        actions.push(PanelAction::ToggleBrowse);
-                    }
-                }
                 if icon_button(
                     ui,
                     &p,
