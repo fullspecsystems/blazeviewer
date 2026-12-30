@@ -190,6 +190,34 @@ fn a_question_waits_for_its_answer() {
     assert_eq!(trip.now(), ["a.jpg=a.jpg", "ax.jpg=mine", "bx.jpg=b.jpg"]);
 }
 
+/// Quitting is an answer, too: no more of them. It waited for good, because nobody was there to answer.
+#[test]
+fn quitting_answers_the_question() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.rename_many(trip.at(&["a.jpg", "b.jpg", "c.jpg"]), vec![]);
+    core.rename_ask(regex("$", "x"), Duplicates::Number);
+    until(&mut core, "the plan", |c| c.rename_can_go());
+    std::fs::write(trip.0.join("bx.jpg"), "mine").unwrap();
+    core.rename_go();
+    let asks = |c: &mut AppCore| {
+        let question =
+            |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::ShowRenameQuestion { .. });
+        c.effects.iter().any(question)
+    };
+    until(&mut core, "the question", asks);
+    assert!(core.dialog_open && !core.may_quit());
+    assert!(!core.dialog_open);
+    let closed = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::CloseDialog);
+    assert!(core.effects.iter().any(closed));
+    until(&mut core, "the end", |c| {
+        c.poll_exit() == crate::app_core::QuitWait::No
+    });
+    assert_eq!(
+        trip.now(),
+        ["ax.jpg=a.jpg", "b.jpg=b.jpg", "bx.jpg=mine", "c.jpg=c.jpg"]
+    );
+}
+
 /// A folder, and what the viewer has open in there.
 #[test]
 fn folders_get_new_names_with_what_is_in_them() {

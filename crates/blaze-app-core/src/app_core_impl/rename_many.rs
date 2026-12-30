@@ -38,6 +38,8 @@ pub struct RenameMany {
     looked: bool,
     /// Somebody is to be asked about `left` as soon as no other dialog is up.
     to_ask: bool,
+    /// The question about a file that can't be renamed is open, and the thread waits for its answer.
+    asks: bool,
 }
 
 struct Work {
@@ -578,9 +580,20 @@ impl AppCore {
 
     /// The answer to [`ShowRenameQuestion`](contract::CoreEffect::ShowRenameQuestion).
     pub fn rename_answer(&mut self, answer: Answer) {
+        self.rename_many.asks = false;
         if let Some(work) = &self.rename_many.work {
             work.renaming.answer(answer);
             self.close_rename_dialog();
+        }
+    }
+
+    /// Somebody quits instead of answering. Blaze waited for the answer then, and said that it was finishing the files (Armin, 2026-12-30).
+    pub(super) fn quitting_answers_renaming(&mut self) {
+        if std::mem::take(&mut self.rename_many.asks) {
+            if let Some(work) = &self.rename_many.work {
+                work.renaming.stop_and_quit();
+                self.close_rename_dialog();
+            }
         }
     }
 
@@ -668,6 +681,7 @@ impl AppCore {
             return self.rename_answer(Answer::Stop);
         }
         let (title, text) = words::question(&q.name, &q.why, q.done, work.all);
+        self.rename_many.asks = true;
         self.dialog_open = true;
         self.effects
             .push(contract::CoreEffect::ShowRenameQuestion { title, text });

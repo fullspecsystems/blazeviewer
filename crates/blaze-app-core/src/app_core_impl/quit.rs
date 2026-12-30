@@ -85,6 +85,7 @@ impl AppCore {
         {
             return true;
         }
+        self.quitting_answers_renaming();
         // A photo library gets a few seconds from here (`library_changes_unsaved` says what came of it).
         self.library_quit_asked();
         self.show_files_left();
