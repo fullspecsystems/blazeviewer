@@ -590,8 +590,11 @@ final class BrowseNameCell: NSTableCellView {
     /// The check's size in points. It has to be readable on a picture of 16 points, and not cover one of 64.
     private var badge: CGFloat = 12
     private let arrow = NSButton()
-    /// The photo in the viewer has an eye where a folder has its triangle (`BrowseMark`).
+    /// The photo in the viewer has an eye where a folder has its triangle (`BrowseMark`). A folder that the photo is somewhere inside of has it after its
+    /// name, as in the sidebar (the owner, 2026-12-29).
     private let eye = NSImageView()
+    private var eyeAtArrow: NSLayoutConstraint?
+    private var eyeAfterName: NSLayoutConstraint?
     private var indent: NSLayoutConstraint?
     /// How far the check hangs below the picture.
     private var drop: NSLayoutConstraint?
@@ -639,6 +642,10 @@ final class BrowseNameCell: NSTableCellView {
         let nameToEnd = name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2)
         let nameToCount = name.trailingAnchor.constraint(lessThanOrEqualTo: count.leadingAnchor, constant: -6)
         (self.nameToEnd, self.nameToCount) = (nameToEnd, nameToCount)
+        // In the middle between the row's edge and the picture, which it would nearly touch otherwise (the owner, 2026-12-29).
+        let eyeAtArrow = eye.centerXAnchor.constraint(equalTo: arrow.centerXAnchor, constant: -1)
+        self.eyeAtArrow = eyeAtArrow
+        eyeAfterName = eye.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 5)
         let onIconDown = onIcon.centerYAnchor.constraint(equalTo: image.centerYAnchor)
         self.onIconDown = onIconDown
         let drop = check.bottomAnchor.constraint(equalTo: image.bottomAnchor, constant: 2)
@@ -650,8 +657,7 @@ final class BrowseNameCell: NSTableCellView {
             arrow.heightAnchor.constraint(equalTo: heightAnchor),
             arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
             // In the triangle's room, so it's in front of its own picture at any depth and takes none from the name.
-            // In the middle between the row's edge and the picture, which it would nearly touch otherwise (the owner, 2026-12-29).
-            eye.centerXAnchor.constraint(equalTo: arrow.centerXAnchor, constant: -1),
+            eyeAtArrow,
             eye.centerYAnchor.constraint(equalTo: centerYAnchor),
             image.leadingAnchor.constraint(equalTo: arrow.trailingAnchor, constant: 1),
             image.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -705,7 +711,7 @@ final class BrowseNameCell: NSTableCellView {
         name.stringValue = row.name
         toolTip = row.folder.isEmpty ? row.name : "\(row.folder)/\(row.name)"
         check.isHidden = !row.checked
-        eye.isHidden = !(row.here && !row.isFolder && BrowseMark.now == .eye)
+        placeEye(row.here && BrowseMark.now == .eye)
         badge = size < 24 ? 10 : size < 40 ? 12 : 14
         // In a low row there's no room below the picture, and the outline of the photo in the viewer runs there.
         drop?.constant = size < 24 ? 0 : 2
@@ -719,10 +725,21 @@ final class BrowseNameCell: NSTableCellView {
 
     /// While a key is held only this changes, and the core isn't asked for the row: whether its photo is in the viewer.
     func mark(here: Bool) {
-        let hidden = !(here && arrow.isHidden && BrowseMark.now == .eye)
-        guard eye.isHidden != hidden else { return }
-        eye.isHidden = hidden
-        if !hidden { paint() } // a hidden eye isn't painted
+        let shown = here && BrowseMark.now == .eye
+        guard eye.isHidden == shown else { return }
+        placeEye(shown)
+        if shown { paint() } // a hidden eye isn't painted
+    }
+
+    private func placeEye(_ shown: Bool) {
+        eye.isHidden = !shown
+        // A folder's name gives way to it at its end, if it has to, and never moves.
+        let after = shown && !arrow.isHidden
+        guard eyeAfterName?.isActive != after else { return }
+        (after ? eyeAtArrow : eyeAfterName)?.isActive = false
+        (after ? eyeAfterName : eyeAtArrow)?.isActive = true
+        nameToEnd?.constant = after ? -20 : -2
+        nameToCount?.constant = after ? -24 : -6
     }
 
     private func paint() {

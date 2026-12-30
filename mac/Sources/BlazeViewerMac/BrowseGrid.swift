@@ -205,7 +205,7 @@ final class BrowseTile: NSView, NSDraggingSource {
         text.textColor = selected && strong ? .alternateSelectedControlTextColor : .labelColor
         toolTip = r.folder.isEmpty ? r.name : "\(r.folder)/\(r.name)"
         ring.isHidden = !(outlined && BrowseMark.now == .outline)
-        let marked = r.here && !r.isFolder && BrowseMark.now == .eye
+        let marked = r.here && BrowseMark.now == .eye
         (eye.isHidden, ground.isHidden) = (!marked, !marked)
         check.isHidden = !r.checked
         // A number that isn't known draws nothing, and 0 is a number.
@@ -224,7 +224,7 @@ final class BrowseTile: NSView, NSDraggingSource {
     /// While a key is held only what's painted changes, and the core isn't asked for the row: whether this is the photo
     /// in the viewer, and whether it's selected. `alone`: nothing else is.
     func follow(here: Bool, selected: Bool, alone: Bool) {
-        let marked = here && !folder && BrowseMark.now == .eye
+        let marked = here && BrowseMark.now == .eye
         if eye.isHidden == marked { (eye.isHidden, ground.isHidden) = (!marked, !marked) }
         let outlined = here && !(selected && alone) && BrowseMark.now == .outline
         if ring.isHidden == outlined { ring.isHidden = !outlined }

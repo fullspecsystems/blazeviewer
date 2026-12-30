@@ -855,7 +855,7 @@ impl AppCore {
                 is_folder: true,
                 folder: String::new(),
                 checked: false,
-                here: false,
+                here: self.is_around_the_photo(row),
                 depth,
                 is_open: self.browse.layout == Layout::List
                     && listing.folder(entry).is_some_and(open),
@@ -871,7 +871,8 @@ impl AppCore {
                 is_folder: false,
                 folder: String::new(),
                 checked: self.checked_in(folder, listing, entry),
-                here: on_screen.is_some() && on_screen == deck.path(item),
+                here: on_screen.is_some() && on_screen == deck.path(item)
+                    || listing.is_archive(entry) && self.is_around_the_photo(row),
                 depth,
                 is_open: false,
                 is_archive: listing.is_archive(entry),
@@ -951,12 +952,50 @@ impl AppCore {
             return Default::default();
         };
         let here = rows.listing().and_then(|l| self.on_screen_in(l));
+        let here = here.and_then(|e| rows.row_of(e));
+        let here = here.or_else(|| self.row_around_the_photo(&rows));
         let focus = self.browse.focus.as_ref().map(|f| f.entry);
         crate::browse::Follow {
             version: self.browse.version,
-            here: here.and_then(|e| rows.row_of(e)),
+            here,
             focus: focus.and_then(|e| rows.row_of(e)),
         }
+    }
+
+    /// The photo on screen has no row, but it's somewhere in a folder that has one, or in an archive: that row says where somebody is (the owner,
+    /// 2026-12-29: the viewer goes through folders below by itself). The nearest one, when a folder that's open in the list is around it as well.
+    ///
+    /// Asked with every frame, also while a key is held. The answer is the same for all photos of a folder, so it's kept.
+    fn row_around_the_photo(&self, rows: &Rows) -> Option<usize> {
+        let Place::Folder(folder) = &self.browse.place else {
+            return None;
+        };
+        let photo = self.displayed_item.and_then(|i| self.source.path(i));
+        let place = match self.displayed_item {
+            Some(_) => self.archive_on_disk().or_else(|| photo?.parent())?,
+            None => return None,
+        };
+        let version = self.browse.version;
+        let mut known = self.browse.around.borrow_mut();
+        if let Some((v, p, row)) = &*known {
+            if *v == version && p == place {
+                return *row;
+            }
+        }
+        let listing = rows.listing()?;
+        let inside = |p: &&Path| *p != folder.as_path() && p.starts_with(folder);
+        let row = place
+            .ancestors()
+            .take_while(inside)
+            .find_map(|p| rows.row_of(listing.entry_of(p)?));
+        *known = Some((version, place.to_path_buf(), row));
+        row
+    }
+
+    /// Whether this row is the photo's folder or archive, for a row that isn't the photo's own.
+    fn is_around_the_photo(&self, row: usize) -> bool {
+        let follow = &self.browse.follow;
+        follow.version == self.browse.version && follow.here == Some(row)
     }
 
     /// Another photo is on screen. **The focus goes along if it was on the one before**, whatever moved the viewer.

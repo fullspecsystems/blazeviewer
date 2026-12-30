@@ -659,6 +659,7 @@ fn random_walk(facts_come_along: bool) {
         looks_undisturbed(&core, &before, film, &format!("step {step}"));
         let view = core.browse_view();
         let folder = view.folder.clone().unwrap();
+        core.tick_browse(core.now); // where the mark is
         let open = &core.browse.open;
         let there = |folder: &Path, wanted: bool| {
             let entries = std::fs::read_dir(folder).unwrap().flatten();
@@ -729,16 +730,17 @@ fn random_walk(facts_come_along: bool) {
             let above = file.ancestors().skip(1).take_while(|f| **f != folder);
             file.starts_with(&folder) && above.into_iter().all(|f| open.contains(f))
         };
+        // The photo's own row has the mark, or else the nearest folder around it that has one.
+        let photo = core.source.path(1).unwrap().to_path_buf();
+        let mut around = photo.ancestors();
+        let marked = around.find(|p| want.iter().any(|(w, _)| w == p));
+        let marked = marked.map(Path::to_path_buf);
         let mut shown = 0;
         for (row, (file, _)) in want.iter().enumerate() {
             let row = core.browse_row(row).unwrap();
             assert_eq!(row.is_folder, file.is_dir());
             assert_eq!(row.checked, checked.contains(file), "{step}: {file:?}");
-            assert_eq!(
-                row.here,
-                Some(&**file) == core.source.path(1),
-                "{step}: {file:?}"
-            );
+            assert_eq!(row.here, marked.as_ref() == Some(file), "{step}: {file:?}");
             shown += usize::from(row.checked);
         }
         assert_eq!(
@@ -959,6 +961,55 @@ fn browse_keeps_up_while_photos_go_by() {
     core.displayed_item = Some(1);
     core.tick_browse(core.now);
     assert_eq!(core.browse_follow().here, row(&core, "b.jpg"));
+}
+
+/// The viewer goes through the folders below by itself. The row that leads to the photo has the mark then, and the list stays where it is (the owner,
+/// 2026-12-29: "Gives a sense of where you are").
+#[test]
+fn a_folder_has_the_mark_of_a_photo_inside_it() {
+    let (_dir, root) = tree(&[
+        "trip/a.jpg",
+        "trip/day 1/b.jpg",
+        "trip/day 2/c.jpg",
+        "trip/day 2/deep/er/d.jpg",
+        "trip/day 20/e.jpg",
+    ]);
+    let mut core = viewing_where(&root, "trip", true, 0);
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    let marked = |core: &mut AppCore, file: &str| -> Vec<String> {
+        let path = root.join("trip").join(file);
+        core.displayed_item = core.index_of_path(&path);
+        assert!(core.displayed_item.is_some(), "{file}");
+        core.tick_browse(core.now);
+        let follow = core.browse_follow();
+        let rows = (0..core.browse_view().rows).map(|r| (r, core.browse_row(r).unwrap()));
+        let here: Vec<(usize, Row)> = rows.filter(|(_, row)| row.here).collect();
+        assert_eq!(follow.here, here.first().map(|(r, _)| *r), "{file}");
+        here.into_iter().map(|(_, row)| row.name).collect()
+    };
+    let before = core.browse_view().folder;
+    for (file, row) in [
+        ("a.jpg", "a.jpg"),
+        ("day 1/b.jpg", "day 1"),
+        ("day 2/c.jpg", "day 2"),
+        ("day 2/deep/er/d.jpg", "day 2"),
+        ("day 20/e.jpg", "day 20"),
+        ("a.jpg", "a.jpg"),
+    ] {
+        assert_eq!(marked(&mut core, file), [row], "{file}");
+    }
+    assert_eq!(core.browse_view().folder, before);
+    // Opened in the list, the folder leaves the mark to what's in it.
+    core.browse_focus(at(&core, "day 2", 0));
+    core.browse_unfold(true);
+    settle(&mut core);
+    assert_eq!(marked(&mut core, "day 2/c.jpg"), ["c.jpg"]);
+    assert_eq!(marked(&mut core, "day 2/deep/er/d.jpg"), ["deep"]);
+    // Somewhere else, nothing has it.
+    core.browse_to(root.join("trip/day 1"));
+    settle(&mut core);
+    assert!(marked(&mut core, "day 2/c.jpg").is_empty());
 }
 
 /// Beside the last one or at the other end: it's found, and nothing else is.

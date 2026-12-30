@@ -437,6 +437,9 @@ pub struct Browse {
     pub(crate) followed: bool,
     /// Where the photo on screen was found last. The next one is mostly beside it.
     pub(crate) near: std::cell::Cell<usize>,
+    /// The row of the folder around the photo on screen: for which rows, for photos of which folder, and which one it is.
+    #[allow(clippy::type_complexity)]
+    pub(crate) around: std::cell::RefCell<Option<(u64, std::path::PathBuf, Option<usize>)>>,
     /// The item that the host last marked as the one on screen.
     pub(crate) on_screen: (u64, Option<usize>),
     /// The last check that was clicked, for Shift.
