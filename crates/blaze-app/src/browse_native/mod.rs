@@ -473,6 +473,8 @@ struct Shared {
     opens_tip: String,
     /// Its window, which the tooltip knows it by.
     viewed_button: isize,
+    /// Back, Forward and Up, by their windows, with their tooltips (the same words as the egui pane's).
+    nav_tips: Vec<(isize, &'static str)>,
     /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
     browse_chords: Vec<blaze_app_core::KeyChord>,
     /// The filter took a key down for Browse: the character it makes isn't typed.
@@ -1168,6 +1170,8 @@ pub struct NativePane {
     /// A name the core refused while the pane still showed older rows: its field opens again on its file's row with the
     /// next sync.
     refused: Option<Kept>,
+    /// The places of the main window left uncovered for the overlay's popups ([`uncover`](Self::uncover)).
+    uncovered: Vec<(i32, i32, i32, i32)>,
 }
 
 impl NativePane {
@@ -1309,6 +1313,7 @@ impl NativePane {
             });
             let mut me = NativePane {
                 refused: None,
+                uncovered: Vec::new(),
                 pane,
                 list,
                 header,
@@ -1407,11 +1412,23 @@ impl NativePane {
             );
             let viewed = self.button(ID_SHOW_CURRENT);
             add(TTF_IDISHWND | TTF_SUBCLASS, viewed.0 as usize);
+            let nav: Vec<(isize, &'static str)> = [
+                (ID_BACK, "Back (Alt+Left)"),
+                (ID_FORWARD, "Forward (Alt+Right)"),
+                (ID_UP, "Up (Alt+Up)"),
+            ]
+            .into_iter()
+            .map(|(id, words)| (self.button(id).0 as isize, words))
+            .collect();
+            for (button, _) in &nav {
+                add(TTF_IDISHWND | TTF_SUBCLASS, *button as usize);
+            }
             add(TTF_SUBCLASS, TIP_CLOSE_VIEWING);
             SHARED.with(|s| {
                 let mut s = s.borrow_mut();
                 s.tip = tip.0 as isize;
                 s.viewed_button = viewed.0 as isize;
+                s.nav_tips = nav;
             });
         }
     }
@@ -2357,6 +2374,59 @@ impl NativePane {
     /// `at` is the row its file has now in the core's rows (`browse_row_of`). If the pane still shows older ones, the field
     /// opens with the next sync, on the row the file has then: opened on a row number of other rows, it took another
     /// file's name and gave that file the next one (Armin, 2026-12-30).
+    /// Leave these places of the main window (physical pixels) uncovered: the overlay's tooltips and menus there are drawn
+    /// in the main window, under the pane, and would be hidden by it. The pane's window region has holes for them.
+    pub fn uncover(&mut self, places: &[(i32, i32, i32, i32)]) {
+        use windows::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, SetWindowRgn, HRGN, RGN_DIFF,
+        };
+        let mut r = RECT::default();
+        // SAFETY: our own window's place, in its parent's client area.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.pane, &mut r);
+            let mut corner = POINT {
+                x: r.left,
+                y: r.top,
+            };
+            let root = hwnd(SHARED.with(|s| s.borrow().root));
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(root, &mut corner);
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            r = RECT {
+                left: corner.x,
+                top: corner.y,
+                right: corner.x + w,
+                bottom: corner.y + h,
+            };
+        }
+        // Only those over the pane, in its own pixels.
+        let over: Vec<(i32, i32, i32, i32)> = places
+            .iter()
+            .filter(|p| p.0 < r.right && p.2 > r.left && p.1 < r.bottom && p.3 > r.top)
+            .map(|p| (p.0 - r.left, p.1 - r.top, p.2 - r.left, p.3 - r.top))
+            .collect();
+        if over == self.uncovered {
+            return;
+        }
+        // SAFETY: regions made here; the window owns the one it's given.
+        unsafe {
+            if over.is_empty() {
+                let _ = SetWindowRgn(self.pane, None, true);
+            } else {
+                let whole = CreateRectRgn(0, 0, r.right - r.left, r.bottom - r.top);
+                for p in &over {
+                    let hole = CreateRectRgn(p.0, p.1, p.2, p.3);
+                    let _ = CombineRgn(Some(whole), Some(whole), Some(hole), RGN_DIFF);
+                    let _ = DeleteObject(HGDIOBJ(hole.0));
+                }
+                if SetWindowRgn(self.pane, Some(whole), true) == 0 {
+                    let _ = DeleteObject(HGDIOBJ(whole.0));
+                }
+                let _: HRGN = whole;
+            }
+        }
+        self.uncovered = over;
+    }
+
     pub fn rename_refused(&mut self, what: Renaming) {
         let Renaming::Row { at, text, .. } = &what else {
             self.open_field(what);
@@ -3736,6 +3806,9 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 fn tip_text(id: usize) -> String {
     SHARED.with(|s| {
         let s = s.borrow();
+        if let Some((_, words)) = s.nav_tips.iter().find(|(b, _)| *b == id as isize) {
+            return words.to_string();
+        }
         if id as isize == s.viewed_button && s.viewed_button != 0 {
             return s.viewed_tip.clone().unwrap_or_default();
         }

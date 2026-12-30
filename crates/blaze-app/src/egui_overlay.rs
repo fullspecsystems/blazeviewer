@@ -126,6 +126,28 @@ impl EguiOverlay {
         at.is_some_and(|id| id.order > egui::Order::Middle)
     }
 
+    /// Where its menus, tooltips and other popups are, in physical pixels of the window: what's above the panels. The
+    /// native Browse pane, a window of its own over the picture, leaves those places uncovered, or they'd be under it.
+    pub fn popup_rects(&self) -> Vec<(i32, i32, i32, i32)> {
+        let ppp = self.ctx.pixels_per_point();
+        self.ctx.memory(|m| {
+            let visible = m.areas().visible_layer_ids();
+            m.layer_ids()
+                .filter(|l| l.order > egui::Order::Middle && visible.contains(l))
+                .filter_map(|l| m.area_rect(l.id))
+                .filter(|r| r.is_positive())
+                .map(|r| {
+                    (
+                        (r.min.x * ppp).floor() as i32,
+                        (r.min.y * ppp).floor() as i32,
+                        (r.max.x * ppp).ceil() as i32,
+                        (r.max.y * ppp).ceil() as i32,
+                    )
+                })
+                .collect()
+        })
+    }
+
     pub fn owns_mouse(
         &self,
         consumed: bool,
