@@ -208,7 +208,7 @@ fn the_number_beside_the_photo_is_that_of_the_list() {
     assert_eq!(core.checked_count(), core.browse_checked().count);
     assert_eq!((core.checked_count(), core.checked_to_rename()), (3, 3));
     assert_eq!(core.selection_words(), "3 photos");
-    assert_eq!(core.checked_elsewhere_words(), "2 of them in other folders");
+    assert_eq!(core.checked_elsewhere_words(), "2 in other folders");
     assert_eq!(core.selection_count_here(), Some(3));
     assert_eq!(
         core.selection.len(),

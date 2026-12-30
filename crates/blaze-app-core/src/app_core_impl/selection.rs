@@ -221,7 +221,7 @@ impl AppCore {
         self.selection.len() + self.checked_elsewhere().len()
     }
 
-    /// "2 of them in other folders", or "" when they're all here. For a line below the number.
+    /// "2 in other folders", or "" when they're all here. For a line below the number, also in a narrow panel.
     pub fn checked_elsewhere_words(&self) -> String {
         let others = self.checked_elsewhere();
         let number = blaze_hud::hud::format_thousands(others.len() as u64);
@@ -229,8 +229,8 @@ impl AppCore {
             (0, _) => String::new(),
             (1, 0) => "In another folder".into(),
             (_, 0) => "In other folders".into(),
-            (1, _) => "1 of them in another folder".into(),
-            _ => format!("{number} of them in other folders"),
+            (1, _) => "1 in another folder".into(),
+            _ => format!("{number} in other folders"),
         }
     }
 

@@ -616,7 +616,7 @@ final class CoreModel {
     /// The checked files that commands mean, in other folders, too. And those that the Thumbnails panel can show, which are the ones of its folder.
     private(set) var selectedCount = 0
     private(set) var selectedInPanel = 0
-    /// "2 of them in other folders", or "".
+    /// "2 in other folders", or "".
     private(set) var selectedElsewhere = ""
     private(set) var selectedOnly = false
     /// "Move to…", or "Copy to…" when all of Quick Sort's folders get copies.

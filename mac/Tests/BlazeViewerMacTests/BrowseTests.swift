@@ -941,6 +941,63 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(browse.state.visible)
     }
 
+    /// #385: beside the photo, the commands mean the checked files of other folders, too. So the bar below the thumbnails has the whole number and says so, and the
+    /// panel's own count is that of its folder.
+    func testTheCheckedFilesOfOtherFoldersCount() throws {
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let browse = model.browse
+        func until(_ what: String, _ done: () -> Bool) {
+            let end = Date.now + 10
+            while !done() {
+                guard Date.now < end else { return XCTFail("waiting for \(what)") }
+                model.pump()
+                browse.refresh()
+                RunLoop.main.run(until: .now + 0.005)
+            }
+        }
+        func go(_ folder: String) {
+            browse.openAddress()
+            browse.addressTyped(root.appending(path: folder).path)
+            browse.addressGo()
+            until(folder) { !browse.address.open && !browse.state.reading && browse.state.folder.hasSuffix(folder) && browse.state.rows > 0 }
+        }
+        func file(_ n: Int) throws -> Int { try XCTUnwrap((0..<browse.state.rows).filter { !browse.row($0).isFolder }.dropFirst(n).first) }
+        browse.toggle()
+        go("Rome")
+        let shown = try file(0)
+        browse.click(shown)
+        until("a photo") { browse.row(shown).here }
+        browse.check(path: root.appending(path: "Rome/\(browse.row(shown).name)").path, near: shown)
+        go("Iceland")
+        for n in 0..<2 { browse.check(path: root.appending(path: "Iceland/\(browse.row(try file(n)).name)").path, near: try file(n)) }
+        until("three checks") { model.selectedCount == 3 }
+        XCTAssertEqual(browse.checkedFiles.count, 3)
+        XCTAssertEqual(model.selectedInPanel, 1)
+        XCTAssertEqual(model.selectedWords, "3 photos")
+        XCTAssertEqual(model.selectedElsewhere, "2 in other folders")
+        for width in [150, 190, 260] as [CGFloat] {
+            let view = NSHostingView(
+                rootView: SelectionFoot(model: model, oneLine: false).frame(width: width).background(Color(nsColor: .windowBackgroundColor)))
+            view.frame = NSRect(origin: .zero, size: view.fittingSize)
+            // The thumbnails above get what the panel reckons is left (`ThumbnailsPanel.chromeHeight`).
+            XCTAssertLessThanOrEqual(view.fittingSize.height, width < 160 ? 110 : 98, "\(width)")
+            XCTAssertGreaterThan(view.fittingSize.height, 86, "\(width)")
+            guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else { continue }
+            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = view
+            RunLoop.main.run(until: .now + 0.1)
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to).appending(path: "foot-\(Int(width)).png"))
+        }
+        browse.uncheckAll()
+        until("none") { model.selectedCount == 0 }
+        XCTAssertEqual(model.selectedElsewhere, "")
+        browse.toggle()
+    }
+
     /// The folder the viewer is in has the eye in the sidebar's tree, at the row the core names, and nowhere else. Among
     /// files viewed together it's at their row instead. The button's name is the same folder's.
     func testTheEyeInTheTreeGoesWithTheViewer() throws {
