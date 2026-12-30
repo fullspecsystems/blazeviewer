@@ -16,6 +16,7 @@ with any pre-release suffix carried only by the tag.
   its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
 - Command-1 shows Browse as a grid and Command-2 as a list, as in Finder. On Windows it's Ctrl+Shift+2 and Ctrl+Shift+6, as in Explorer. Both are in
   the View menu.
+- On the Mac, files that another program saves in the folder you're browsing show up at once.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud

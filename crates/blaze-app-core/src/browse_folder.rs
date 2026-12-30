@@ -64,6 +64,27 @@ impl Listing {
         }
     }
 
+    /// Whether it's the same as this one: the same names in the same folders, and as large and as old as they were.
+    pub fn is_like(&self, other: &Listing) -> bool {
+        let same_facts = match (&self.facts, &other.facts) {
+            (Some(a), Some(b)) => a == b,
+            _ => false, // nobody knows
+        };
+        let names = || (0..self.len()).all(|e| self.path_of(e) == other.path_of(e));
+        self.len() == other.len()
+            && self.folders.len() == other.folders.len()
+            && self.whole == other.whole
+            && self.above == other.above
+            && same_facts
+            && names()
+    }
+
+    fn path_of(&self, entry: usize) -> Option<&Path> {
+        self.folder(entry)
+            .map(|f| f.path.as_path())
+            .or_else(|| self.path(entry))
+    }
+
     /// The open folder that an entry is in. `None` when it's in the one that's listed.
     pub fn above(&self, entry: usize) -> Option<usize> {
         *self.above.as_ref()?.get(entry)?

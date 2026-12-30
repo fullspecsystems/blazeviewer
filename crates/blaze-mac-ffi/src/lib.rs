@@ -7800,6 +7800,10 @@ mod ffi {
         fn browse_back(&mut self) -> bool;
         fn browse_forward(&mut self) -> bool;
         fn browse_refresh(&mut self);
+        // The folders whose changes by other programs the host hears of from the Mac (task #362).
+        fn browse_watched_count(&self) -> usize;
+        fn browse_watched_at(&self, i: usize) -> String;
+        fn browse_folder_changed(&mut self, folder: String);
         fn browse_open(&mut self, version: u64, row: usize) -> bool;
         fn browse_view_folder(&mut self, version: u64, row: i64) -> bool;
         // Several selected rows (task #361). Runs of rows are pairs: the first one, and how many.

@@ -2472,8 +2472,8 @@
       {
         "id": 362,
         "title": "Browse: notice what changes in the listed folder",
-        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing.",
-        "status": "pending",
+        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing. 2026-12-29: the core (browse_watch.rs) says which folders to watch and when to read them again; the Mac watches with a dispatch source for each. Owed: Windows with SHChangeNotifyRegister (a handle on the folder would keep others from renaming what it's in), Linux with inotify. Not in it: the viewer's own deck, which still needs Refresh for new files.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           260

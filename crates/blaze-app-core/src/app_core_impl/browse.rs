@@ -611,6 +611,15 @@ impl AppCore {
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => (Err(Trouble::Unreadable), Parts::new()),
         };
+        // Read again and found as it was: nothing is drawn anew for that, and whoever is in the middle of something isn't disturbed.
+        let had = self.browse.listing.as_ref();
+        let same = matches!((&read, had), (Ok(now), Some(had)) if now.is_like(had));
+        self.browse_was_read(!same);
+        if same && self.browse.trouble.is_none() {
+            self.browse.reading = None;
+            self.read_for_browse(); // something may have changed in there meanwhile
+            return false;
+        }
         self.browse.parts = parts;
         self.browse.reading = None;
         self.browse.trouble = read.as_ref().err().copied();
@@ -702,6 +711,7 @@ impl AppCore {
         if new {
             self.emit_panels_changed();
         }
+        let watch = self.tick_browse_watch();
         // Whoever waits for a drive that takes long doesn't look with every frame.
         let (b, tiles) = (&self.browse, &self.browse.tiles);
         let drives = [
@@ -715,7 +725,8 @@ impl AppCore {
         let soon = soon || drives.iter().flatten().any(|&asked| now < asked + SOON);
         let next = if soon { self.frame_interval } else { LATER };
         let waiting = soon || drives.iter().any(Option::is_some);
-        waiting.then(|| now + next)
+        let next = waiting.then(|| now + next);
+        next.into_iter().chain(watch).min()
     }
 
     // ── What a host draws ──
