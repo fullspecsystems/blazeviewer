@@ -320,7 +320,7 @@ struct FolderTreePanelView: View {
     @ViewBuilder
     private func badge(_ row: FolderTreeRow) -> some View {
         if row.count >= 0 {
-            Text("\(row.count)")
+            Text(row.count.formatted())
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

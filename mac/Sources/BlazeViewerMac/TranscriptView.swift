@@ -152,7 +152,7 @@ struct TranscriptView: View {
                 } else if let trouble = model.speech.trouble {
                     Text(trouble)
                 } else if !search.text.isEmpty {
-                    Text(search.total == 0 ? "Not found" : search.total == 1 ? "1 place" : "\(search.total) places")
+                    Text(search.found)
                 } else if hasText {
                     if let heard = model.speakersHeard { FillingCircle(part: heard) }
                     Text(model.transcriptStatus)
@@ -299,7 +299,10 @@ struct TranscriptSearch: Equatable {
     private(set) var places: [Place] = []
     private(set) var total = 0
 
-    var number: String? { places.isEmpty ? nil : "\(at + 1) of \(total)" }
+    var number: String? { places.isEmpty ? nil : "\((at + 1).formatted()) of \(total.formatted())" }
+
+    /// In how many places it is. A single letter is said tens of thousands of times in a book.
+    var found: String { total == 0 ? "Not found" : total == 1 ? "1 place" : "\(total.formatted()) places" }
 
     /// With `stay`, more of the text has come in, and the place that's chosen should stay that.
     mutating func look(_ found: (total: Int, places: [Place]), stay: Bool = false) {

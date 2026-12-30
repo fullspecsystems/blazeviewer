@@ -236,7 +236,15 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(search.number, "1 of 4")
         // Only the first thousand are listed.
         search.look((60_213, places))
-        XCTAssertEqual(search.number, "1 of 60213")
+        // A large number is written as the Mac writes one: "60,213" here.
+        let many = 60_213.formatted()
+        XCTAssertNotEqual(many, "60213", "this Mac puts something between the thousands")
+        XCTAssertEqual(search.number, "1 of \(many)")
+        XCTAssertEqual(search.found, "\(many) places")
+        search.look((1, [places[0]]))
+        XCTAssertEqual(search.found, "1 place")
+        search.look((0, []))
+        XCTAssertEqual(search.found, "Not found")
     }
 
     func testSomebodyWhoScrollsAwayIsLeftAloneUntilTheyComeBack() {

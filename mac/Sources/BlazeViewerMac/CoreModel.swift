@@ -95,16 +95,21 @@ final class CoreModel {
 
     // MARK: The list of albums (task #258)
 
-    var albumSheetTitle: String {
-        let photos = choosingCount == 1 ? "" : " \(choosingCount) Photos"
-        return choosingKey.isEmpty ? "Add\(photos) to Album" : "Album for the Key"
+    var albumSheetTitle: String { Self.albumSheetTitle(count: choosingCount, key: choosingKey) }
+
+    /// "Add 12 Photos to Album", or what the sheet is called when it's for a number key.
+    nonisolated static func albumSheetTitle(count: Int, key: String) -> String {
+        let photos = count == 1 ? "" : " \(count.formatted()) Photos"
+        return key.isEmpty ? "Add\(photos) to Album" : "Album for the Key"
     }
 
     /// Only a key that has no album yet needs a word about what happens.
-    var albumSheetNote: String {
-        guard !choosingKey.isEmpty else { return "" }
-        let now = choosingCount == 1 ? "This photo is" : "\(choosingCount) photos are"
-        return "\(now) added now. From then on, \(choosingKey) adds to that album."
+    var albumSheetNote: String { Self.albumSheetNote(count: choosingCount, key: choosingKey) }
+
+    nonisolated static func albumSheetNote(count: Int, key: String) -> String {
+        guard !key.isEmpty else { return "" }
+        let now = count == 1 ? "This photo is" : "\(count.formatted()) photos are"
+        return "\(now) added now. From then on, \(key) adds to that album."
     }
 
     /// The albums photos can go into. Empty when no library is open that can be changed.

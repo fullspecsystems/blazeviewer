@@ -260,7 +260,7 @@ struct StripFilterBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(only ? "Selected, \(count)" : label)
+        .accessibilityLabel(only ? "Selected, \(count.formatted())" : label)
         .accessibilityAddTraits(on ? .isSelected : [])
         .help(only ? model.withShortcut("Show Selected", "show_selected") : "")
     }
@@ -309,7 +309,7 @@ struct SelectionFoot: View {
                 SelectionMark(size: 18)
                 ViewThatFits(in: .horizontal) {
                     count(model.selectedWords)
-                    count("\(model.selectedCount)")
+                    count(model.selectedCount.formatted())
                 }
                 Spacer(minLength: 4)
                 if model.selectedFiles || model.canChangeLibrary {
@@ -334,7 +334,7 @@ struct SelectionFoot: View {
                 header("\(model.selectedWords) selected", short: false)
                 header(model.selectedWords, short: false)
                 header(model.selectedWords, short: true)
-                header("\(model.selectedCount)", short: true)
+                header(model.selectedCount.formatted(), short: true)
             }
             if model.selectedFiles || model.canChangeLibrary {
                 // Icon and text side by side, or the icon on top where that doesn't fit.

@@ -3,6 +3,19 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class AlbumChoiceTests: XCTestCase {
+    /// The sheet says for how many photos it is, and a large number is written as the Mac writes one.
+    func testTheSheetSaysHowManyPhotos() {
+        let many = 12_000.formatted()
+        XCTAssertNotEqual(many, "12000", "this Mac puts something between the thousands")
+        XCTAssertEqual(CoreModel.albumSheetTitle(count: 1, key: ""), "Add to Album")
+        XCTAssertEqual(CoreModel.albumSheetTitle(count: 12, key: ""), "Add 12 Photos to Album")
+        XCTAssertEqual(CoreModel.albumSheetTitle(count: 12_000, key: ""), "Add \(many) Photos to Album")
+        XCTAssertEqual(CoreModel.albumSheetTitle(count: 12_000, key: "3"), "Album for the Key")
+        XCTAssertEqual(CoreModel.albumSheetNote(count: 12_000, key: ""), "")
+        XCTAssertEqual(CoreModel.albumSheetNote(count: 1, key: "3"), "This photo is added now. From then on, 3 adds to that album.")
+        XCTAssertEqual(CoreModel.albumSheetNote(count: 12_000, key: "3"), "\(many) photos are added now. From then on, 3 adds to that album.")
+    }
+
     func testTypingFindsAnAlbumByItsNameAndItsFolders() {
         let rome = AlbumChoiceRow(id: "1", title: "Rome, été", inside: "Trips / Italy", key: "")
         for typed in ["", "rom", "ROME", "trips rome", "ital ete", "  rome  "] {
