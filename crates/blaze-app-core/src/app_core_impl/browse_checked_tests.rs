@@ -260,18 +260,27 @@ fn deleting_them_says_in_how_many_folders() {
     done(&mut core);
     assert_eq!((there(), core.checked_count()), (0, 0));
     assert!(root.join("trip/day 2/d.jpg").exists() && root.join("trip/b.jpg").exists());
-    core.undo();
-    done(&mut core);
-    assert_eq!(there(), 3);
-    assert_eq!(core.checked_count(), 3, "checked, as they were");
-    // Only those in view: no question, as ever.
+    // Only the Mac's made-up Trash gives anything back.
+    if cfg!(target_os = "macos") {
+        core.undo();
+        done(&mut core);
+        assert_eq!(there(), 3);
+        assert_eq!(core.checked_count(), 3, "checked, as they were");
+    }
+}
+
+/// Everybody sees those, so there's no question, as ever.
+#[test]
+fn deleting_the_checked_ones_in_view_asks_nothing() {
+    let (_dir, root, mut core) = beside_the_photo();
     core.uncheck_all_files();
     core.dispatch_action(Action::ToggleSelected);
     core.effects.clear();
     core.trash_selected();
     assert_eq!(asked(&mut core), None);
     done(&mut core);
-    assert_eq!(there(), 2);
+    assert!(!root.join("trip/a.jpg").exists());
+    assert!(root.join("trip/day 1/c.jpg").exists() && root.join("trip/day 2/e.jpg").exists());
 }
 
 #[test]

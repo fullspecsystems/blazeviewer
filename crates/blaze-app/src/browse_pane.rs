@@ -199,6 +199,7 @@ pub enum Event {
 
 /// The heading over the rows: the folder's path as Explorer's address bar has it, or else what's listed by its name (an
 /// archive, an album), or everything the viewer has open.
+#[cfg(any(windows, test))] // the pane on Linux has the address bar in its place
 pub fn heading_text(view: &blaze_app_core::browse::View) -> String {
     match &view.folder {
         Some(folder) => folder.display().to_string(),
