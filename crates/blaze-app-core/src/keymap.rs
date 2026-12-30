@@ -596,6 +596,7 @@ impl Keymap {
             (&[Action::RotateCcw], &[&["Shift+R"]]),
         ];
         let quit: (&[Action], &[&[&str]]) = (&[Action::Quit], &[&["Esc"]]);
+        self.migrate_quick_sort();
         let now = Keymap::defaults();
         for (actions, old) in before.into_iter().chain([quit]) {
             let untouched = actions.iter().zip(old).all(|(&action, old)| {
@@ -614,6 +615,35 @@ impl Keymap {
             }
             self.rebuild_index();
         }
+    }
+
+    /// Quick Sort's first keys were the bare digits until 0.12, and Shift with them was for slots 8 to 14. Each slot that still has its old key gets its new one, or none if
+    /// somebody uses that for something else.
+    fn migrate_quick_sort(&mut self) {
+        let old = |slot: usize| match slot {
+            0..=6 => KeyChord::parse(&format!("{}", slot + 1)),
+            7..=13 => KeyChord::parse(&format!("Shift+{}", slot - 6)),
+            _ => None,
+        };
+        let untouched: Vec<_> = (0..crate::quick_sort::SLOT_COUNT)
+            .filter(|&slot| {
+                let has = self.bindings_for(Action::QuickSort(slot as u8));
+                old(slot).is_some_and(|old| has == [old])
+            })
+            .map(|slot| Action::QuickSort(slot as u8))
+            .collect();
+        for &action in &untouched {
+            self.by_action.insert(action, Vec::new());
+        }
+        self.rebuild_index();
+        let now = Keymap::defaults();
+        for action in untouched {
+            let free = |chord: &&KeyChord| self.action_for(chord).is_none();
+            let chords = now.bindings_for(action).iter().filter(free).copied();
+            let chords = chords.collect();
+            self.by_action.insert(action, chords);
+        }
+        self.rebuild_index();
     }
 
     /// The action bound to `chord`, if any (the input-dispatch lookup).
@@ -655,8 +685,20 @@ impl Keymap {
             Action::PlayPause if space_toggles_video => {
                 primary(Action::Next).or_else(|| primary(Action::PlayPause))
             }
-            // In Browse's list a bare V leads to a name, and the menu is the same in both places. So it names the key that checks in either (task #384).
-            Action::ToggleSelected => self.works_in_a_list(action).or_else(|| primary(action)),
+            // In Browse's list a bare V leads to a name, and the menu is the same in both places. So it names the key that works in either (task #384): a combination works
+            // everywhere, and a bare key is for viewing (the owner, 2026-12-30).
+            Action::ToggleSelected
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ScaleFit
+            | Action::ScaleFill
+            | Action::ToggleOriginal
+            | Action::RotateCw
+            | Action::RotateCcw => self.works_in_a_list(action).or_else(|| primary(action)),
+            // It has none of its own, and from anywhere else 0 goes there.
+            Action::ScaleOriginal => {
+                primary(action).or_else(|| self.menu_hint(Action::ToggleOriginal, false))
+            }
             _ => primary(action),
         }
     }
@@ -1192,13 +1234,11 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
     v
 }
 
-/// Quick Sort's default chords (task #136): slots 1–7 on the bare digits `1`–`7`, slots 8–14
-/// on `Shift+1`–`Shift+7`, and every slot past that unbound.
+/// Quick Sort's default chords (task #136): `Shift+1`–`Shift+9` and `Shift+0` for slots 1–10, and every slot past that unbound.
 ///
-/// **Why the first bank stops at seven:** `8`/`9`/`0` are already Fit / Fill / Toggle-1:1
-/// above. The shifted digits are entirely free, which is what makes a second bank possible
-/// without displacing anything — and because a chord matches the **physical** key plus
-/// modifier flags, `Shift+1` is a real chord on every layout rather than `!` on some of them.
+/// **Why not the bare digits**, which the first seven had until 0.12: a bare letter or number never moves a file (the owner, 2026-12-30). Somebody who types "2026" for a name
+/// while the photo has the keys would file four photos. `1`–`5` are kept free for ratings. A chord matches the **physical** key plus modifier flags, so `Shift+1` is a real
+/// chord on every layout rather than `!` on some of them.
 ///
 /// **No numpad secondaries**, though a one-handed numpad sort is the obvious wish — and this
 /// is the feature that would want it most. Two things block it, both real: `BlazeKey`'s numpad
@@ -1213,10 +1253,9 @@ fn quick_sort_bindings() -> Vec<(Action, Vec<KeyChord>)> {
     let p = |s: &str| KeyChord::parse(s).expect("default chord must parse");
     (0..crate::quick_sort::SLOT_COUNT)
         .map(|slot| {
-            let chords = match slot {
-                0..=6 => vec![p(&format!("{}", slot + 1))],
-                7..=13 => vec![p(&format!("Shift+{}", slot - 6))],
-                _ => vec![],
+            let chords = match slot < crate::quick_sort::DEFAULT_BOUND_SLOTS {
+                true => vec![p(&format!("Shift+{}", (slot + 1) % 10))],
+                false => vec![],
             };
             (Action::QuickSort(slot as u8), chords)
         })
@@ -1350,13 +1389,36 @@ mod tests {
         let km = saved("version = 2", &[("recursive", &format!("[\"{main}+0\"]"))]);
         assert_eq!(of(&km, &format!("{main}+0")), Some(Action::Recursive));
         assert_eq!(of(&km, "0"), Some(Action::ToggleOriginal));
+        // Quick Sort's old keys, of which somebody has changed the third and uses Shift+2 for something else.
+        let mut slots = String::from("version = 2\n[keys]\nmute_live_audio = [\"Shift+2\"]\n");
+        for slot in 0..14 {
+            let shift = if slot < 7 { "" } else { "Shift+" };
+            let key = match slot {
+                2 => "F3".to_string(),
+                _ => format!("{shift}{}", slot % 7 + 1),
+            };
+            slots += &format!("{} = [\"{key}\"]\n", Action::QuickSort(slot).id());
+        }
+        let slots = slots.replace("Shift+2\"]\nquick_sort_10", "F4\"]\nquick_sort_10");
+        let km = Keymap::from_config(&slots).0;
+        let sorts = |slot| Some(Action::QuickSort(slot));
+        assert_eq!(
+            (of(&km, "Shift+1"), of(&km, "Shift+4")),
+            (sorts(0), sorts(3))
+        );
+        assert_eq!((of(&km, "F3"), of(&km, "Shift+3")), (sorts(2), None));
+        assert_eq!(of(&km, "Shift+2"), Some(Action::MuteLiveAudio));
+        assert_eq!(
+            (of(&km, "Shift+8"), of(&km, "Shift+0")),
+            (sorts(7), sorts(9))
+        );
+        assert_eq!((of(&km, "1"), of(&km, "7")), (None, None));
         // Removed on purpose.
         let km = saved("version = 2", &[("quit", "[]")]);
         assert_eq!((of(&km, "Esc"), of(&km, "Ctrl+Q")), (None, None));
     }
 
-    /// Looking at a photo has the usual combinations beside the bare keys, and both do the same (the owner, 2026-12-30). The bare ones come first: they're what the
-    /// menus teach.
+    /// Looking at a photo has the usual combinations beside the bare keys, and both do the same (the owner, 2026-12-30).
     #[test]
     fn command_or_ctrl_does_what_the_bare_key_does() {
         let km = Keymap::defaults();
@@ -1379,10 +1441,6 @@ mod tests {
         ] {
             assert_eq!(of(key), Some(action), "{key}");
             assert_eq!(of(&format!("{main}+{key}")), Some(action), "{main}+{key}");
-            assert!(
-                !km.menu_hint(action, false).unwrap().logo
-                    && !km.menu_hint(action, false).unwrap().ctrl
-            );
         }
         let left = if cfg!(target_os = "macos") {
             "Cmd+L"
@@ -1473,10 +1531,19 @@ mod tests {
         assert_eq!(only_v.menu_hint(Action::ToggleSelected, false), chord("V"));
         assert_eq!(km.menu_hint(Action::PlayPause, false), chord("P"));
         assert_eq!(km.menu_hint(Action::SkipNext, false), chord("Shift+Space"));
-        assert_eq!(
-            km.menu_hint(Action::RotateCw, false),
-            km.slot(Action::RotateCw, 0)
-        );
+        let mac = cfg!(target_os = "macos");
+        let main = if mac { "Cmd" } else { "Ctrl" };
+        for (action, key) in [
+            (Action::RotateCw, "R"),
+            (Action::ZoomIn, "="),
+            (Action::ScaleFit, "9"),
+            (Action::ScaleOriginal, "0"),
+        ] {
+            let both = chord(&format!("{main}+{key}"));
+            assert_eq!(km.menu_hint(action, false), both, "{action:?}");
+        }
+        // The others that only have a bare key show that.
+        assert_eq!(km.menu_hint(Action::CompareToggle, false), chord("Y"));
     }
 
     /// Task #142: over a live video the keys bound to Next pause instead of navigating
@@ -2204,35 +2271,46 @@ mod subtitle_key_tests {
 mod quick_sort_binding_tests {
     use super::*;
 
-    /// The digit keys must actually resolve to a Quick Sort action — the whole feature is
-    /// unreachable if they don't, and no other test walks chord → action for these.
+    /// The keys must actually resolve to a Quick Sort action — the whole feature is unreachable if they don't, and no other test walks chord → action for these.
     #[test]
-    fn the_digit_bank_resolves_to_its_slots() {
+    fn shift_and_a_digit_resolve_to_the_slots() {
         let km = Keymap::defaults();
-        for slot in 0u8..7 {
-            let chord = KeyChord::parse(&format!("{}", slot + 1)).expect("digit parses");
-            assert_eq!(
-                km.action_for(&chord),
-                Some(Action::QuickSort(slot)),
-                "bare digit {} must file into slot {}",
-                slot + 1,
-                slot + 1
-            );
+        let of = |keys: &str| km.action_for(&KeyChord::parse(keys).unwrap());
+        for slot in 0u8..10 {
+            let keys = format!("Shift+{}", (slot + 1) % 10);
+            assert_eq!(of(&keys), Some(Action::QuickSort(slot)), "{keys}");
         }
-        for slot in 7u8..14 {
-            let chord = KeyChord::parse(&format!("Shift+{}", slot - 6)).expect("chord parses");
-            assert_eq!(km.action_for(&chord), Some(Action::QuickSort(slot)));
+        for slot in 10..crate::quick_sort::SLOT_COUNT {
+            assert!(km.bindings_for(Action::QuickSort(slot as u8)).is_empty());
+        }
+        // Free for ratings.
+        for digit in 1..=7 {
+            assert_eq!(of(&digit.to_string()), None, "{digit}");
         }
     }
 
-    /// And the shifted bank must not collide with the bare one.
+    /// A bare letter or number never moves, copies or deletes a file: somebody types a name, and the photo has the keys (the owner, 2026-12-30).
     #[test]
-    fn shift_digit_is_a_distinct_chord_from_the_bare_digit() {
+    fn no_bare_letter_or_number_does_anything_to_a_file() {
         let km = Keymap::defaults();
-        assert_ne!(
-            km.action_for(&KeyChord::parse("1").unwrap()),
-            km.action_for(&KeyChord::parse("Shift+1").unwrap())
-        );
+        for key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".chars() {
+            let action = km.action_for(&KeyChord::parse(&key.to_string()).unwrap());
+            let does = action.is_some_and(|a| {
+                matches!(
+                    a,
+                    Action::QuickSort(_)
+                        | Action::Delete
+                        | Action::DeletePermanent
+                        | Action::DeleteSelected
+                        | Action::Rename
+                        | Action::AdvancedRename
+                        | Action::SaveRotation
+                        | Action::Export
+                        | Action::Quit
+                )
+            });
+            assert!(!does, "{key}: {action:?}");
+        }
     }
 }
 

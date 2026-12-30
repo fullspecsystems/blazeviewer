@@ -873,7 +873,8 @@ fn a_number_key_asks_once_which_album_it_is_for() {
     };
     r.core.dispatch_action(Action::QuickSort(2));
     assert!(asked(&mut r));
-    assert_eq!(r.core.choosing_for(), (1, "3".into()));
+    let key = r.core.shortcut_for(Action::QuickSort(2));
+    assert_eq!(r.core.choosing_for(), (1, key.clone()));
     let names: Vec<_> = r
         .core
         .album_choices()
@@ -885,7 +886,7 @@ fn a_number_key_asks_once_which_album_it_is_for() {
     choose(&mut r, AlbumChosen::Album("p".into()));
     assert_eq!(r.said(), "Added to Puffins");
     assert_eq!(r.holds(album("p")), "bdfa");
-    assert_eq!(r.core.album_choices()[0].key, "3");
+    assert_eq!(r.core.album_choices()[0].key, key);
     // From now on it's one key.
     asked(&mut r);
     r.core.dispatch_action(Action::QuickSort(2));

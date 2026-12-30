@@ -5,6 +5,9 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 
 ## Rules
 
+**A combination works everywhere, and a bare key is for viewing** (the owner, 2026-12-30: "a good one"). It's in `AGENTS.md`, so that everybody follows it. Menus show the combination.
+A bare letter or number never does anything to a file.
+
 1. **Nothing is taken away.** Bare letters stay for the photo. Whoever has their own keys in `keymap.toml` keeps them.
 2. **What's about files, windows, panels and the app also has a combination**, and the menus show that one.
 3. **The system's own meaning comes first.** Where Finder, Preview, Explorer or Photos has a shortcut for the same thing, that's the one.
@@ -44,8 +47,10 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 - **No Ctrl+W:** Blaze has one window.
 - **Command-Return and Ctrl+Enter beside the photo only export in Export mode.** Outside it they do nothing. In Browse's list they're View.
 - **Panels get no new keys for now.** That whole system may change a lot.
-- **1 to 5 may be wanted for star ratings later** (task #405). Quick Sort has 1 to 7 for its first seven folders and Shift with 1 to 7 for the
-  next seven, so its first ones would have to share those, or go to the function keys.
+- **Quick Sort is Shift with 1 to 9 and 0**, for the first ten folders. It was 1 to 7, and Shift with 1 to 7 for folders 8 to 14. The owner: accidentally moving files by typing numbers "would be
+  pretty annoying". Not Command or Ctrl, which have other meanings with numbers, such as the view in the browser. Folders 11 to 16 have no key out of the box. A bare number says which
+  keys it is now, where a folder is set up, until 1 to 5 mean something else.
+- **1 to 5 are kept free for star ratings** (task #405).
 - Turning a photo with Command or Ctrl works from Browse's list, and the keys stay there. The button in the toolbar still hands the keys to the photo.
 - In Browse's list Command or Ctrl with + and - still changes the size of the pictures, and without it zooms the photo.
 - A saved `keymap.toml` gets the new keys where somebody hadn't changed the old ones (version 3 of the file).

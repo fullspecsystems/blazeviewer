@@ -91,6 +91,16 @@ Keep controls discoverable and dismissible. Default to centred fit without cropp
 actions across keys, menus, toolbar and context menus. Treat the keymap as authoritative.
 Check empty, loading, error, paused, resized and fullscreen states where applicable.
 
+- **Shortcuts: a combination works everywhere, and a bare key is for viewing.** Combinations with Command
+  or Ctrl do the same beside the photo and while a list has the keys. Bare letters and numbers belong to
+  the photo, because in Browse's list they find a name. So:
+  - Whatever people want in both places has a combination, and menus show that one. A bare key may do the same.
+    No new command gets only a bare key.
+  - A bare letter or number never moves, copies, renames or deletes a file. 1 to 5 are kept free for ratings.
+  - Esc closes Blaze at once, in the file browser too. Only a dialog, typing and work that would be sad to
+    lose come first.
+  - Use what the system's own programs use, don't add a second key where there are enough, and try French and
+    German keyboards. All keys and decisions are in the [shortcuts plan](.taskmaster/docs/shortcuts-plan.md).
 - **Mac** uses native SwiftUI/AppKit conventions. Before Mac UI design or review, read the
   [Mac app skill](.claude/skills/mac-arsed-mac-app/SKILL.md) and the
   [native UI plan](.taskmaster/docs/macos-native-ui-plan.md).

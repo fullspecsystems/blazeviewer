@@ -1023,7 +1023,11 @@ impl AppCore {
                     // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
                     // Export…) comes first.
                     _ if self.export_key(key, mods, repeat, res) => {}
-                    KeyResolution::Ignore => {}
+                    KeyResolution::Ignore => {
+                        if !repeat && mods == contract::Modifiers::NONE {
+                            self.quick_sort_has_moved(key);
+                        }
+                    }
                     KeyResolution::OneShot(Action::Quit) if key == BlazeKey::Escape => {
                         self.escape_pressed()
                     }

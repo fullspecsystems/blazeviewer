@@ -248,7 +248,7 @@ pub enum Action {
     /// ([`slot_number`](Action::slot_number)), which is why the index is carried rather than
     /// the label — a binding names a *slot*, not whatever folder is in it today.
     ///
-    /// Defaults: `1`–`7` for slots 1–7, `Shift+1`–`Shift+7` for slots 8–14; the rest ship
+    /// Defaults: `Shift+1`–`Shift+9` and `Shift+0` for slots 1–10; the rest ship
     /// unbound (see [`crate::quick_sort::DEFAULT_BOUND_SLOTS`]).
     QuickSort(u8),
     // Application.

@@ -2165,7 +2165,7 @@ final class CoreModel {
         _ = placeKeys
         let album = !row.ownAlbum.isEmpty
         let its = core.key_of_place(album ? row.ownAlbum : row.folder, album)
-        return quickSortSlots().prefix(7).filter { !$0.chord.isEmpty }.map { slot in
+        return quickSortSlots().prefix(10).filter { !$0.chord.isEmpty }.map { slot in
             let i = Int(slot.index)
             let other = album ? core.album_slot_title(UInt(i)).toString() : slot.displayLabel
             let taken = its != Int64(i) && !other.isEmpty

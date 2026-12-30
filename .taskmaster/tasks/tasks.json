@@ -2910,7 +2910,7 @@
       {
         "id": 405,
         "title": "Star ratings, without breaking the privacy promise",
-        "description": "The owner, 2026-12-30, for later than 0.12: a way to rate photos, maybe with 1 to 5. How to do it while Blaze keeps no record of what somebody has viewed is open. A rating is something people do on purpose, so it could be written where other programs read it (xmp:Rating in the photo or in a sidecar file), and only then. Quick Sort uses 1 to 7 today and Shift with 1 to 7 for folders 8 to 14, so its first folders would have to share those or go to the function keys.",
+        "description": "The owner, 2026-12-30, for later than 0.12: a way to rate photos, maybe with 1 to 5. How to do it while Blaze keeps no record of what somebody has viewed is open. A rating is something people do on purpose, so it could be written where other programs read it (xmp:Rating in the photo or in a sidecar file), and only then. Quick Sort moved to Shift with the numbers on 2026-12-30, so 1 to 5 are free.",
         "status": "pending",
         "priority": "low",
         "dependencies": [

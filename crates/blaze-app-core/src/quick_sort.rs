@@ -47,13 +47,12 @@ use crate::undo::{folder_is_there, UndoAction};
 /// Settings ▸ Shortcuts.
 pub const SLOT_COUNT: usize = 16;
 
-/// How many slots ship with a default key: `1`–`7` for slots 1–7, `Shift+1`–`Shift+7` for
-/// slots 8–14. `8`/`9`/`0` are already Fit / Fill / Toggle-1:1 (`keymap.rs`), which is what
-/// bounds the first bank at seven; the shifted bank is free.
+/// How many slots ship with a default key: `Shift+1`–`Shift+9` and `Shift+0`. Until 0.12 the first seven had the bare digits. Those file a photo when somebody types a name
+/// while the photo has the keys, and `1`–`5` are kept free for ratings (the owner, 2026-12-30).
 ///
 /// Chords are matched on the **physical** key plus modifier flags (`KeyChord`), so `Shift+1`
 /// is a real chord on every layout — it never has to become `!`.
-pub const DEFAULT_BOUND_SLOTS: usize = 14;
+pub const DEFAULT_BOUND_SLOTS: usize = 10;
 
 /// A slot that ships with a chord must exist. Checked at **compile** time rather than in a
 /// test: raising `DEFAULT_BOUND_SLOTS` past `SLOT_COUNT` should fail the build, not wait for
@@ -186,8 +185,8 @@ pub fn menu_rows(
         .collect()
 }
 
-/// How many keys a folder's right-click menu offers (task #286): `1` to `7`, as on the Mac.
-pub const FOLDER_MENU_KEYS: usize = 7;
+/// How many keys a folder's right-click menu offers (task #286): all that have one out of the box, as on the Mac.
+pub const FOLDER_MENU_KEYS: usize = DEFAULT_BOUND_SLOTS;
 
 /// One row of a folder's **Quick Sort Key** menu (task #286).
 #[derive(Clone, Debug, PartialEq, Eq)]

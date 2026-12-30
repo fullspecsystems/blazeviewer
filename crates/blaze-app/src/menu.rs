@@ -1427,10 +1427,19 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
 
     // Scale mode is a one-of-three group; recursive/fullscreen are toggles. All five
     // are checkable so the View menu shows the current state (handles returned below).
-    let fit = check_item(ids::FIT, "Fit\t9");
-    let fill = check_item(ids::FILL, "Crop to Fill\t8");
-    let original = check_item(ids::ORIGINAL, "Original 1:1\t0");
-    let recursive = check_item(ids::RECURSIVE, "Recursive (This Folder)\tAlt+R");
+    let fit = check_item(ids::FIT, &labeled(keymap, "Fit", Action::ScaleFit));
+    let fill = check_item(
+        ids::FILL,
+        &labeled(keymap, "Crop to Fill", Action::ScaleFill),
+    );
+    let original = check_item(
+        ids::ORIGINAL,
+        &labeled(keymap, "Original 1:1", Action::ScaleOriginal),
+    );
+    let recursive = check_item(
+        ids::RECURSIVE,
+        &labeled(keymap, "Recursive (This Folder)", Action::Recursive),
+    );
     // Show archives as browsable folder doors (task #104) — unbound by default, so no hint.
     let show_archives = check_item(ids::SHOW_ARCHIVES, "Archives");
     // View ▸ Show: what browsing lists besides pictures and videos. Audio Files only while
@@ -1472,8 +1481,8 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &fill,
         &original,
         &sep(),
-        &item(ids::ZOOM_IN, "Zoom In\t="),
-        &item(ids::ZOOM_OUT, "Zoom Out\t-"),
+        &item(ids::ZOOM_IN, &labeled(keymap, "Zoom In", Action::ZoomIn)),
+        &item(ids::ZOOM_OUT, &labeled(keymap, "Zoom Out", Action::ZoomOut)),
         &sep(),
         &fullscreen,
         &recursive,
@@ -1972,22 +1981,27 @@ pub fn menu_bar_spec(
         MenuGroup {
             title: "View",
             items: vec![
-                check(MenuAction::Fit, "Fit\t8", true, s.scale == ScaleMode::Fit),
+                check(
+                    MenuAction::Fit,
+                    &l("Fit", Action::ScaleFit),
+                    true,
+                    s.scale == ScaleMode::Fit,
+                ),
                 check(
                     MenuAction::Fill,
-                    "Crop to Fill\t9",
+                    &l("Crop to Fill", Action::ScaleFill),
                     true,
                     s.scale == ScaleMode::Fill,
                 ),
                 check(
                     MenuAction::Original,
-                    "Original 1:1\t0",
+                    &l("Original 1:1", Action::ScaleOriginal),
                     true,
                     s.scale == ScaleMode::Original,
                 ),
                 sep(),
-                item(MenuAction::ZoomIn, "Zoom In\t=", true),
-                item(MenuAction::ZoomOut, "Zoom Out\t-", true),
+                item(MenuAction::ZoomIn, &l("Zoom In", Action::ZoomIn), true),
+                item(MenuAction::ZoomOut, &l("Zoom Out", Action::ZoomOut), true),
                 sep(),
                 check(
                     MenuAction::Fullscreen,
@@ -1997,7 +2011,7 @@ pub fn menu_bar_spec(
                 ),
                 check(
                     MenuAction::Recursive,
-                    "Recursive (This Folder)\tAlt+R",
+                    &l("Recursive (This Folder)", Action::Recursive),
                     true,
                     s.recursive,
                 ),

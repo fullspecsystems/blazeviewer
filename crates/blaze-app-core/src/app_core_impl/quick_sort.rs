@@ -21,7 +21,7 @@ use super::*;
 use crate::quick_sort::{SortDone, SortJob, SortMode, SortQueue, SortWork, UndoError};
 
 impl AppCore {
-    /// **Quick Sort** (`1`–`7`, `Shift+1`–`Shift+7`): file the displayed photo into slot
+    /// **Quick Sort** (`Shift+1`–`Shift+9`, `Shift+0`): file the displayed photo into slot
     /// `index`'s folder (0-based — the user-facing number is one more).
     ///
     /// Refuses, with an honest toast, everything that has no file to move: an unconfigured
@@ -336,6 +336,32 @@ impl AppCore {
         }
     }
 
+    /// A bare digit, which filed a photo until 0.12. Somebody who goes through hundreds of them has to hear that nothing is filed any more. Only where there's a
+    /// folder for it, and only while the digit does nothing else.
+    pub(super) fn quick_sort_has_moved(&mut self, key: crate::blaze_key::BlazeKey) {
+        use crate::blaze_key::BlazeKey::*;
+        let digits = [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7];
+        let Some(slot) = digits.iter().position(|&d| d == key) else {
+            return;
+        };
+        let set = match self.library_can_change() {
+            true => self
+                .settings
+                .album_slots
+                .get(slot)
+                .is_some_and(|a| !a.is_empty()),
+            false => self
+                .settings
+                .quick_sort
+                .get(slot)
+                .is_some_and(|s| s.folder.is_some()),
+        };
+        let keys = self.shortcut_for(Action::QuickSort(slot as u8));
+        if set && !keys.is_empty() {
+            self.show_toast(&format!("Quick Sort is {keys} now"));
+        }
+    }
+
     // ── A folder's right-click menu in the Folders panel (task #286) ─────────────────────────
     // The Mac has the same four through its bridge (`key_of_place` / `set_key_of_place`).
 
@@ -388,13 +414,17 @@ mod tests {
         let (mine, other) = (Path::new("/p/Mine"), Path::new("/p/Portraits"));
         configure(&mut core, 3, other, SortMode::Move);
         let rows = core.folder_keys(mine);
-        let titles: Vec<_> = rows.iter().map(|r| r.title.as_str()).collect();
-        assert_eq!(titles, ["1", "2", "3", "4 (Portraits)", "5", "6", "7"]);
+        let key = |i| core.shortcut_for(Action::QuickSort(i));
+        let titles: Vec<_> = rows.iter().map(|r| r.title.clone()).collect();
+        let mut keys: Vec<_> = (0..10).map(key).collect();
+        keys[3] += " (Portraits)";
+        assert_eq!(titles, keys);
+        let second = key(1);
         assert!(rows.iter().all(|r| !r.on));
 
         core.set_folder_key(mine, Some(1));
         let rows = core.folder_keys(mine);
-        assert!(rows[1].on && rows[1].title == "2", "{rows:?}");
+        assert!(rows[1].on && rows[1].title == second, "{rows:?}");
         assert_eq!(core.settings.quick_sort[1].folder.as_deref(), Some(mine));
 
         // Another key moves it, and it leaves what that slot did with a photo alone.
@@ -911,6 +941,50 @@ mod tests {
         assert!(!core.work_pending());
     }
 
+    fn press_with(core: &mut AppCore, key: BlazeKey, shift: bool) {
+        let mods = contract::Modifiers {
+            shift,
+            ..contract::Modifiers::NONE
+        };
+        core.handle(contract::CoreEvent::KeyDown {
+            key,
+            mods,
+            repeat: false,
+        });
+        core.handle(contract::CoreEvent::KeyUp { key });
+    }
+
+    /// Somebody types "2026" for a name while the photo has the keys. Nothing is filed, and whoever sorted with the bare digits hears which keys it is now.
+    #[test]
+    fn a_bare_digit_files_nothing_and_says_which_keys_do() {
+        let t = TempTree::new("bare");
+        let a = t.write("src/a.jpg", "a");
+        let mut core = test_core();
+        configure(&mut core, 1, &t.path("out"), SortMode::Move);
+        core.source = Arc::new(FsSource::new(vec![a.clone()]));
+        core.mark_resolved(0);
+        let said = |core: &mut AppCore| core.toast_native.take().map(|t| t.message);
+        // Three has no folder, and 9 is Fit.
+        for key in [BlazeKey::Digit3, BlazeKey::Digit9] {
+            press_with(&mut core, key, false);
+            let said = said(&mut core).unwrap_or_default();
+            assert!(!said.contains("Quick Sort"), "{said}");
+        }
+        press_with(&mut core, BlazeKey::Digit2, false);
+        let keys = core.shortcut_for(Action::QuickSort(1));
+        assert_eq!(said(&mut core), Some(format!("Quick Sort is {keys} now")));
+        assert!(core.quick_sort_queue.is_none() && a.exists());
+        press_with(&mut core, BlazeKey::Digit2, true);
+        settle(&mut core);
+        assert!(t.path("out/a.jpg").exists());
+        // The person's own key for it, and nothing to say.
+        let own = crate::KeyChord::parse("2").unwrap();
+        core.keymap.set_slot(Action::MuteLiveAudio, 1, own);
+        said(&mut core);
+        press_with(&mut core, BlazeKey::Digit2, false);
+        assert!(!said(&mut core).unwrap_or_default().contains("Quick Sort"));
+    }
+
     #[test]
     fn rapid_sort_keys_cannot_file_the_next_photo_before_it_appears() {
         let t = TempTree::new("rapid");
@@ -922,14 +996,7 @@ mod tests {
         core.source = Arc::new(FsSource::new(vec![a, b.clone()]));
         core.mark_resolved(0);
 
-        let press = |core: &mut AppCore, key| {
-            core.handle(contract::CoreEvent::KeyDown {
-                key,
-                mods: contract::Modifiers::NONE,
-                repeat: false,
-            });
-            core.handle(contract::CoreEvent::KeyUp { key });
-        };
+        let press = |core: &mut AppCore, key| press_with(core, key, true);
         press(&mut core, BlazeKey::Digit1);
         press(&mut core, BlazeKey::Digit1);
         settle(&mut core);
