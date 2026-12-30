@@ -597,34 +597,33 @@ impl Action {
             Action::DescribeImage => "Describe image",
             Action::AskImage => "Ask about image",
             Action::CopyDescription => "Copy AI description",
-            // The platform-idiomatic name (Finder on macOS, File Explorer elsewhere) —
+            // The platform-idiomatic name (Finder, File Explorer, or the file manager of a Linux desktop) —
             // the menu bar sets its own label too; this feeds the keybindings editor / help.
             Action::RevealInFileManager => {
-                #[cfg(target_os = "macos")]
-                {
+                if cfg!(target_os = "macos") {
                     "Show in Finder"
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
+                } else if cfg!(windows) {
                     "Show in File Explorer"
+                } else {
+                    "Show in File Manager"
                 }
             }
             Action::SaveRotation => "Save rotation",
             Action::Export => "Export…",
             Action::ExportMode => "Export mode",
             Action::RevealLastExport => {
-                #[cfg(target_os = "macos")]
-                {
+                if cfg!(target_os = "macos") {
                     "Show last export in Finder"
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
+                } else if cfg!(windows) {
                     "Show last export in File Explorer"
+                } else {
+                    "Show last export in File Manager"
                 }
             }
             // On the Mac they're also about photos in a library (task #258).
             Action::Delete if cfg!(target_os = "macos") => "Move to Trash, or out of an album",
-            Action::Delete => "Delete to Recycle Bin",
+            Action::Delete if cfg!(windows) => "Delete to Recycle Bin",
+            Action::Delete => "Move to Trash",
             Action::DeletePermanent if cfg!(target_os = "macos") => {
                 "Delete permanently, or from the library"
             }
@@ -647,7 +646,8 @@ impl Action {
             Action::SelectAll => "Check all",
             Action::DeselectAll => "Uncheck all",
             Action::DeleteSelected if cfg!(target_os = "macos") => "Delete checked",
-            Action::DeleteSelected => "Delete checked to Recycle Bin",
+            Action::DeleteSelected if cfg!(windows) => "Delete checked to Recycle Bin",
+            Action::DeleteSelected => "Move checked to Trash",
             Action::Rename => "Rename",
             Action::AdvancedRename => "Advanced rename",
             Action::AddToAlbum => "Add to album",

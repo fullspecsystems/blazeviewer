@@ -158,10 +158,10 @@ impl AppCore {
             |a: Action, b: Action| format!("{} / {}", self.help_shortcut(a), self.help_shortcut(b));
         let row = |desc: &str, shortcut: String| (desc.to_string(), shortcut);
         // Platform wording for the trash action (the shortcut itself comes from `help_shortcut`).
-        #[cfg(target_os = "macos")]
-        let trash = "Move to Trash";
-        #[cfg(not(target_os = "macos"))]
-        let trash = "Delete to Recycle Bin";
+        let trash = match cfg!(windows) {
+            true => "Delete to Recycle Bin",
+            false => "Move to Trash",
+        };
         // In a photo library they're about that, and there may be only one.
         let deletes = self.delete_titles().map(|t| t.map(sentence_case));
         let (trash, for_good) = match deletes {
@@ -1245,6 +1245,19 @@ mod tests {
         core.dispatch_action(Action::TogglePanels); // Tab again reveals
         assert!(!core.panels.hidden);
         assert!(core.info_line_visible());
+    }
+
+    /// Explorer and the Recycle Bin are Windows'. Linux had them in the list of shortcuts and in Help until 2026-12-30.
+    #[test]
+    fn only_windows_has_its_own_words() {
+        let core = test_core();
+        let help = core.help_panel().sections;
+        let rows = help.into_iter().flat_map(|s| s.rows).map(|(what, _)| what);
+        let labels = Action::ALL.iter().map(|a| a.label().to_string());
+        let all: Vec<String> = rows.chain(labels).collect();
+        let theirs = |w: &&String| w.contains("Explorer") || w.contains("Recycle Bin");
+        let found: Vec<&String> = all.iter().filter(theirs).collect();
+        assert_eq!(!found.is_empty(), cfg!(windows), "{found:?}");
     }
 
     #[cfg(target_os = "macos")]
