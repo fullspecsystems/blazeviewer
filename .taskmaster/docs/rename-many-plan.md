@@ -181,7 +181,9 @@ metadata that could be privacy compromising"):
   **From 10,000 files on a card** (Fabio, the same evening): quitting twice in the middle left 2,532 new names, and nothing knew of it. Now the list stays when
   Blaze goes before the end. A long renaming says how far it is every second, and Esc stops it instead of quitting (not an Undo: the rest would have none).
   While photos are read, the rows of long lists are made anew three times a second and not sixteen.
-  **Owed:** the rest of Fabio's look at the Mac's dialog (the looks); many folders at once are followed one by one in the viewer.
+  **Last look of that day** (Fabio, release build of b9238d91, 10,000 photos): stopping with Esc, Undo of 2,554 names, quitting twice in the middle, the question at the
+  next start and all old names back, the smallest window at the screen's edge, and a Hebrew name with a number. All right.
+  **Owed:** the owner's own try on the Mac and on Windows, a capsule dragged with a real mouse, typing with an input method on Windows; many folders at once are followed one by one in the viewer.
 
 - 2026-12-29, night · Rowan · `rename-many`: `rename_fields.rs` reads songs' tags, photos and films (`blaze_tags::shot`: the date by the clock of the
   place, else the index in UTC) on four workers. A film has no width and height yet. The owner asked for "a hell of a test suite": every script and
