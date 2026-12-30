@@ -106,7 +106,7 @@ pub struct Talk<'a> {
 
 const STILL_THERE: &str = "Another file still has that name.";
 /// As when a drive is pulled out. Then it's the same with all the others.
-const FOLDER_GONE: &str = "Its folder isn't there any more.";
+const FOLDER_GONE: &str = "Its folder isn't there anymore.";
 
 /// Why something couldn't be done, in words for the person.
 fn words(e: &io::Error) -> String {
@@ -114,7 +114,7 @@ fn words(e: &io::Error) -> String {
     match e.kind() {
         _ if in_use => "Another program is using it.".into(),
         io::ErrorKind::AlreadyExists => "Something with the new name is there already.".into(),
-        io::ErrorKind::NotFound => "It isn't there any more.".into(),
+        io::ErrorKind::NotFound => "It isn't there anymore.".into(),
         io::ErrorKind::PermissionDenied => "You don't have permission to change it.".into(),
         io::ErrorKind::ReadOnlyFilesystem => "The disk can't be written to.".into(),
         io::ErrorKind::StorageFull => "The disk is full.".into(),

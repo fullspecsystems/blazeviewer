@@ -891,13 +891,21 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(try high(BrowsePane.leastList), lines(4), accuracy: 1, "a line each")
         // A click on a row changes what's in the viewer and what View says. The bar is as high after it as before, at
         // every width, or the list would move under the pointer.
+        // What View says is never cut: it was "View…Folders" (Fabio, 2026-12-30).
+        for says in ["View Folder", "View 3 Folders", "View 12,345 Folders"] {
+            let wide = (says as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width
+            for width: CGFloat in [BrowseBar.inLine, 501, 660, 1200] {
+                let there = bar(long, says)(width).words
+                XCTAssertGreaterThanOrEqual(there.loads, wide, "\(says) at \(width)")
+                XCTAssertGreaterThanOrEqual(there.there, 20)
+            }
+        }
         for width: CGFloat in [660, 501, BrowseBar.inLine, 395, 300, 225, BrowsePane.leastList] {
             let usual = try high(width)
             XCTAssertEqual(try drawn(bar(""), width: width).height, usual, "without the viewer's button at \(width)")
             XCTAssertEqual(try drawn(bar("Rome"), width: width).height, usual, "with a short name at \(width)")
             XCTAssertEqual(
-                try drawn(bar(long, "View \u{201C}1_Primary photos of the trip\u{201D}"), width: width).height, usual,
-                "with a long name on View at \(width)")
+                try drawn(bar(long, "View 12,345 Folders"), width: width).height, usual, "with the longest words on View at \(width)")
         }
     }
 

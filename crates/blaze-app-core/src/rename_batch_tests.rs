@@ -266,7 +266,7 @@ fn whats_in_the_way_stays() {
         [
             "Something with the new name is there already.",
             "A file is where its new folder should be.",
-            "It isn't there any more."
+            "It isn't there anymore."
         ]
     );
 }
