@@ -790,7 +790,14 @@ final class BrowseTests: XCTestCase {
 
     /// The folder somebody is in always stays, and the nearest ones before those that are far.
     func testWhatDoesntFitIsBehindTheEllipsis() {
-        let names = ["Macintosh HD", "Users", "me", "Pictures", "Trips", "Iceland"]
+        var path = ""
+        let steps = ["Macintosh HD", "Users", "me", "Pictures", "Trips", "Iceland"].map { name in
+            path = path.isEmpty ? "/" : (path as NSString).appendingPathComponent(name)
+            return BrowseStep(name: name, path: path, opens: name != "Iceland", isArchive: false)
+        }
+        let names = BrowseAddress.pieces(steps)
+        XCTAssertEqual(names.map { $0.slash + $0.name }.joined(), "/Users/me/Pictures/Trips/Iceland", "the path as it's typed")
+        XCTAssertEqual(BrowseAddress.pieces([steps[0]]).map(\.name), ["Macintosh HD"], "a slash alone would say little")
         XCTAssertEqual(BrowseAddress.hidden(names, into: 900), 0)
         XCTAssertEqual(BrowseAddress.hidden(names, into: 10), 5)
         XCTAssertEqual(BrowseAddress.hidden([], into: 100), 0)
@@ -806,7 +813,8 @@ final class BrowseTests: XCTestCase {
     func testTheAddressBar() throws {
         open("Iceland")
         XCTAssertEqual(browse.steps.last?.name, "Iceland")
-        XCTAssertEqual(browse.steps.first?.name, "Macintosh HD", "the drive by its name")
+        XCTAssertEqual(browse.steps.first?.path, "/")
+        XCTAssertEqual(browse.steps.first?.name, "Macintosh HD", "what its button says")
         XCTAssertFalse(browse.steps.last!.opens)
         let above = try XCTUnwrap(browse.steps.dropLast().last)
         XCTAssertTrue(above.opens)
@@ -818,9 +826,10 @@ final class BrowseTests: XCTestCase {
 
         // In a window: the field has the keys and the whole path selected.
         let bar = { [browse] in BrowseBar(browse: browse!, state: browse!.state, viewing: nil, viewerName: "", width: 501) }
-        let view = NSHostingView(rootView: bar().frame(width: 501, height: 400, alignment: .top))
+        let view = NSHostingView(rootView: bar().frame(width: 501, height: 400, alignment: .top).background(.white))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 501, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
         window.contentView = view
         func settle() {
             for _ in 0..<20 {
@@ -854,6 +863,90 @@ final class BrowseTests: XCTestCase {
         wait("Rome") { BrowsePane.title(browse.state) == "Rome" && !browse.address.open }
         settle()
         XCTAssertNil(field(), "the names are back")
+
+        // Not a letter moves when the names become a field: only the frame, the caret and the selection are new.
+        browse.openAddress()
+        settle()
+        let its = try XCTUnwrap(field())
+        let line: CGRect = its.convert(its.bounds, to: view).insetBy(dx: -6, dy: 0) // the hosting view counts from the top
+        browse.closeAddress()
+        settle()
+        func text() throws -> ClosedRange<Int> {
+            field()?.currentEditor()?.selectedRange = NSRange(location: 0, length: 0)
+            (field()?.currentEditor() as? NSTextView)?.insertionPointColor = .clear
+            settle()
+            let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: picture)
+            let scale = picture.pixelsWide / Int(view.bounds.width)
+            let ground = try XCTUnwrap(picture.colorAt(x: Int(line.minX) * scale, y: Int(line.midY) * scale)?.usingColorSpace(.deviceRGB))
+            let isInk = { (x: Int, y: Int) -> Bool in
+                guard let c = picture.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return abs(c.brightnessComponent * c.alphaComponent - ground.brightnessComponent * ground.alphaComponent) > 0.12
+            }
+            let across = Int(line.minX + 1) * scale..<Int(line.maxX - 1) * scale
+            let down = Int(line.minY + 2) * scale..<Int(line.maxY - 2) * scale
+            let columns = across.filter { x in down.contains { y in isInk(x, y) } }
+            if let shots = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] {
+                let name = (browse.address.open ? "address-field" : "address-names") + (browse.state.folder.count < 20 ? "-short" : "")
+                try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shots).appending(path: name + ".png"))
+            }
+            return try XCTUnwrap(columns.first)...XCTUnwrap(columns.last)
+        }
+        // Too long for the bar: both show its end.
+        let names = try text()
+        browse.openAddress()
+        settle()
+        let typed = try text()
+        XCTAssertLessThanOrEqual(abs(names.upperBound - typed.upperBound), 2, "the last letter: \(names) and \(typed)")
+        browse.closeAddress()
+        // One that fits.
+        let listed = browse.state.folder
+        browse.goAbove("/private/tmp")
+        wait("a short path") { browse.state.folder == "/private/tmp" }
+        settle()
+        let short = try text()
+        browse.openAddress()
+        settle()
+        let shortTyped = try text()
+        let itsCoordinator = try XCTUnwrap(field()?.delegate as? BrowseAddressField.Coordinator)
+        XCTAssertTrue(itsCoordinator.watches, "a click elsewhere is noticed with a short path, too")
+        XCTAssertLessThanOrEqual(abs(short.lowerBound - shortTyped.lowerBound), 1, "the first letter: \(short) and \(shortTyped)")
+        XCTAssertLessThanOrEqual(abs(short.upperBound - shortTyped.upperBound), 1, "and the last one")
+        browse.closeAddress()
+        browse.back()
+        wait("back") { browse.state.folder == listed }
+        settle()
+
+        // A click elsewhere puts the names back, though nothing there takes the keyboard. One on the scroll bar doesn't.
+        browse.openAddress()
+        settle()
+        let open = try XCTUnwrap(field() as? BrowseAddressText)
+        let coordinator = try XCTUnwrap(open.delegate as? BrowseAddressField.Coordinator)
+        let press = { (at: NSPoint) in
+            let event = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            coordinator.clicked(try XCTUnwrap(event), open)
+        }
+        try press(open.convert(NSPoint(x: open.bounds.midX, y: open.bounds.midY), to: nil))
+        XCTAssertTrue(browse.address.open, "a click in the text is for the caret")
+        browse.pointerIsAtAnEdge = true
+        try press(NSPoint(x: 250, y: 40))
+        XCTAssertTrue(browse.address.open)
+        browse.pointerIsAtAnEdge = false
+        try press(NSPoint(x: 250, y: 40))
+        settle()
+        XCTAssertFalse(browse.address.open)
+        XCTAssertNil(field())
+        XCTAssertFalse(coordinator.watches, "and nobody watches after it")
+
+        // And whoever goes somewhere else isn't typing any more.
+        browse.openAddress()
+        settle()
+        browse.back()
+        wait("back") { BrowsePane.title(browse.state) == "Iceland" }
+        XCTAssertFalse(browse.address.open)
+        browse.forward()
+        wait("forward") { BrowsePane.title(browse.state) == "Rome" }
 
         // Esc, and a path that leads nowhere.
         browse.openAddress()

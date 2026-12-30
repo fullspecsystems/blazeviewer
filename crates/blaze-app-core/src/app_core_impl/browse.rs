@@ -352,6 +352,7 @@ impl AppCore {
     }
 
     pub(super) fn go_in_browse(&mut self, stop: Stop) {
+        self.browse_close_address(); // whoever goes somewhere else isn't typing where to go any more
         self.browse.go(stop);
         self.browse.strayed = self.browse.place != self.place_of_viewer();
         self.follow_in_browse();

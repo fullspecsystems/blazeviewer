@@ -193,6 +193,8 @@ final class BrowseModel {
     @ObservationIgnored private let core: AppCoreHandle
     /// The pointer is at the edge of a panel, where a press changes its width.
     @ObservationIgnored var pointerIsAtAnEdge = false
+    /// The folders offered below the address field.
+    @ObservationIgnored weak var offersPlace: NSView?
     /// Have the core go on, and take in what it says.
     @ObservationIgnored private let pump: () -> Void
     @ObservationIgnored private var columns = 1
@@ -589,11 +591,9 @@ final class BrowseModel {
                 let s = core.browse_step(UInt(i))
                 return BrowseStep(name: s.name.toString(), path: s.path.toString(), opens: s.opens, isArchive: s.archive)
             }
-            // As in Finder the path begins with the drive, by its name.
-            let drives = (places?.drives ?? []).filter { d in all.contains { $0.path == d.path } }
-            if let drive = drives.max(by: { $0.path.count < $1.path.count }), let at = all.firstIndex(where: { $0.path == drive.path }) {
-                all[at] = BrowseStep(name: drive.name, path: drive.path, opens: all[at].opens, isArchive: false)
-                all.removeFirst(at)
+            // The bar shows the path as it's typed, but the drive's own name is what its button and the menu say.
+            if let top = all.first, let drive = places?.drives.first(where: { $0.path == top.path }) {
+                all[0] = BrowseStep(name: drive.name, path: top.path, opens: top.opens, isArchive: false)
             }
             if all != steps { steps = all }
         }

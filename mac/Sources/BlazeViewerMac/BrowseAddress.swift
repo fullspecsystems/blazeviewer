@@ -34,11 +34,11 @@ struct BrowseAddress: View {
     let title: String
 
     private static let font = NSFont.systemFont(ofSize: 13)
-    private static let strong = NSFont.systemFont(ofSize: 13, weight: .semibold)
-    /// The chevron, the button for what doesn't fit, and the room around a name.
-    private static let (between, dots, around): (CGFloat, CGFloat, CGFloat) = (11, 24, 10)
-    /// The folder at the beginning, and the edges.
-    private static let edges: CGFloat = 8 + 20 + 8
+    /// Where the text begins and ends, with the names as in the field: a click changes nothing but the frame and the caret (the owner, 2026-12-30: "minimize
+    /// layout shift").
+    static let edge: CGFloat = 10
+    /// The button for what doesn't fit.
+    private static let dots: CGFloat = 20
     static let row: CGFloat = 26
 
     private var shape: some InsettableShape { RoundedRectangle(cornerRadius: 8, style: .continuous) }
@@ -47,7 +47,9 @@ struct BrowseAddress: View {
         GeometryReader { room in
             Group {
                 if browse.address.open {
-                    BrowseAddressField(browse: browse, asked: browse.address.openings).padding(.horizontal, 8)
+                    BrowseAddressField(browse: browse, asked: browse.address.openings)
+                        .padding(.leading, Self.edge)
+                        .padding(.trailing, Self.edge - BrowseAddressCell.end)
                 } else {
                     names(room.size.width)
                 }
@@ -69,35 +71,30 @@ struct BrowseAddress: View {
 
     // MARK: The names
 
+    /// The path as text, in one piece and in the field's font, so that every letter is where it is in the field. The folders are buttons on top of it. What
+    /// doesn't fit is cut off at the beginning, as in the field, which shows its end.
     @ViewBuilder private func names(_ width: CGFloat) -> some View {
         let steps = browse.steps
-        let hidden = Self.hidden(steps.map(\.name), into: width - Self.edges)
+        let room = width - 2 * Self.edge
+        let path = Self.pieces(steps)
+        let hidden = Self.hidden(path, into: room)
+        let over = max(0, Self.end(path) - room)
         HStack(spacing: 0) {
-            if !steps.isEmpty {
-                Image(nsImage: BrowseIcon.folder).resizable().frame(width: 17, height: 17).padding(.trailing, 1).accessibilityHidden(true)
+            if steps.isEmpty {
+                Text(title).lineLimit(1).truncationMode(.middle)
+            } else {
+                let before = over > 0 ? Self.dots : 0
+                if over > 0 { more(Array(steps.prefix(hidden))) }
+                Text(Self.text(path)).fixedSize()
+                    .accessibilityHidden(true)
+                    .overlay(alignment: .leading) { buttons(path, from: over + before) }
+                    .frame(width: max(0, room - before), alignment: over > 0 ? .trailing : .leading)
+                    .mask { fade(over > 0) }
             }
-            if hidden > 0 {
-                more(Array(steps.prefix(hidden)))
-                chevron
-            }
-            ForEach(Array(steps.enumerated().dropFirst(hidden)), id: \.offset) { i, step in
-                if step.opens {
-                    Button { browse.goAbove(step.path) } label: { Text(step.name).lineLimit(1) }
-                        .buttonStyle(StepStyle())
-                        .fixedSize()
-                        .help("Go to “\(step.name)”")
-                    if i < steps.count - 1 { chevron }
-                } else {
-                    // An archive that somebody is in a folder of is a step, too, and leads nowhere.
-                    here(step.name)
-                    if i < steps.count - 1 { chevron }
-                }
-            }
-            if steps.isEmpty { here(title) }
             Spacer(minLength: 0)
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 4)
+        .font(Font(Self.font))
+        .padding(.horizontal, Self.edge)
         .frame(width: width, height: BrowsePane.bar, alignment: .leading)
         .contentShape(shape)
         .onTapGesture { browse.openAddress() }
@@ -108,17 +105,69 @@ struct BrowseAddress: View {
         .accessibilityAction(named: "Go to Folder…") { browse.openAddress() }
     }
 
-    private func here(_ name: String) -> some View {
-        Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle).padding(.horizontal, Self.around / 2)
+    /// Where the text is cut off it fades out. Everywhere else it may reach over its own edges, as the buttons do.
+    private func fade(_ cut: Bool) -> some View {
+        HStack(spacing: 0) {
+            if cut { LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 8) }
+            Color.black
+        }
+        .padding(.leading, cut ? 0 : -Self.edge)
+        .padding(.trailing, -Self.edge)
     }
 
-    private var chevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 8, weight: .bold))
-            .foregroundStyle(.tertiary)
-            .frame(width: Self.between)
-            .accessibilityHidden(true)
+    /// `from`: where the text that can be seen begins.
+    private func buttons(_ path: [Piece], from: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            ForEach(path.filter { $0.step.opens && $0.at + $0.width > from + 8 }, id: \.step.path) { piece in
+                // A little more than the name, over the slashes. The first slash alone would be hard to hit.
+                let more: CGFloat = piece.step.path == "/" ? 6 : 3
+                let at = max(piece.at - more, from > 0 ? from : -more)
+                Button { browse.goAbove(piece.step.path) } label: { Color.clear }
+                    .buttonStyle(StepStyle())
+                    .frame(width: piece.at + piece.width + more - at, height: 21)
+                    .offset(x: at)
+                    .help("Go to “\(piece.step.name)”")
+                    .accessibilityLabel(piece.step.name)
+            }
+        }
     }
+
+    /// A folder's name in the text: where it begins, and how wide it is.
+    struct Piece {
+        let step: BrowseStep
+        /// With the slash before it, if it has one.
+        let slash: String
+        let name: String
+        let at, width: CGFloat
+    }
+
+    static func pieces(_ steps: [BrowseStep]) -> [Piece] {
+        var (all, text) = ([Piece](), "")
+        for step in steps {
+            // This Mac's own drive is the first slash. Only where there's nothing else it's called by its name.
+            let name = step.path == "/" && steps.count > 1 ? "/" : step.name
+            let slash = text.isEmpty || text.hasSuffix("/") ? "" : "/"
+            let at = wide(text + slash)
+            text += slash + name
+            all.append(Piece(step: step, slash: slash, name: name, at: at, width: wide(text) - at))
+        }
+        return all
+    }
+
+    /// The folders above are fainter than the one somebody is in. Not a bolder one: it would be wider than in the field.
+    private static func text(_ path: [Piece]) -> AttributedString {
+        var all = AttributedString()
+        for (i, piece) in path.enumerated() {
+            var (slash, name) = (AttributedString(piece.slash), AttributedString(piece.name))
+            slash.foregroundColor = Color(nsColor: .tertiaryLabelColor)
+            name.foregroundColor = Color(nsColor: i == path.count - 1 ? .labelColor : .secondaryLabelColor)
+            all += slash + name
+        }
+        return all
+    }
+
+    static func wide(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+    private static func end(_ path: [Piece]) -> CGFloat { path.last.map { $0.at + $0.width } ?? 0 }
 
     /// The folders that there's no room for, the nearest first, as a menu behind an ellipsis.
     private func more(_ steps: [BrowseStep]) -> some View {
@@ -130,7 +179,7 @@ struct BrowseAddress: View {
                 .disabled(!step.opens)
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold))
+            Image(systemName: "ellipsis").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -149,9 +198,6 @@ struct BrowseAddress: View {
 
             var body: some View {
                 configuration.label
-                    .font(.system(size: 13))
-                    .padding(.horizontal, BrowseAddress.around / 2)
-                    .frame(height: 21)
                     .background {
                         RoundedRectangle(cornerRadius: 5)
                             .fill(.primary.opacity(configuration.isPressed ? 0.18 : pointed ? 0.1 : 0))
@@ -163,23 +209,11 @@ struct BrowseAddress: View {
         }
     }
 
-    /// How many of the first folders don't fit. The last one always stays, shortened if it must be, and what's near it is worth more than what's far.
-    static func hidden(_ names: [String], into width: CGFloat) -> Int {
-        func wide(_ i: Int) -> CGFloat {
-            let font = i == names.count - 1 ? strong : font
-            return ceil((names[i] as NSString).size(withAttributes: [.font: font]).width) + around
-        }
-        guard var first = names.indices.last else { return 0 }
-        var used = wide(first)
-        while first > 0 {
-            let more = wide(first - 1) + between
-            // Whatever is left out needs the ellipsis.
-            let dots = first - 1 > 0 ? Self.dots + between : 0
-            if used + more + dots > width { break }
-            used += more
-            first -= 1
-        }
-        return first
+    /// How many of the first folders can't be seen as a whole, for the menu behind the ellipsis. Never the last one: that's where somebody is.
+    static func hidden(_ path: [Piece], into room: CGFloat) -> Int {
+        let over = end(path) - room
+        guard over > 0, let last = path.indices.last else { return 0 }
+        return path.indices.first { path[$0].at >= over + dots } ?? last
     }
 }
 
@@ -191,10 +225,32 @@ extension View {
 }
 
 /// A class of its own, for `CoreModel.forward` to know it by.
-final class BrowseAddressText: NSTextField {}
+final class BrowseAddressText: NSTextField {
+    override class var cellClass: AnyClass? {
+        get { BrowseAddressCell.self }
+        set {}
+    }
+}
+
+/// The text is typed in a view that's wider than the field, and what's outside the field isn't drawn: at the end of a long path half a letter was missing, and
+/// the caret. So it's as much narrower here.
+final class BrowseAddressCell: NSTextFieldCell {
+    /// From the end of a long text to the end of the field.
+    static let end: CGFloat = 2.5
+
+    private func inside(_ rect: NSRect) -> NSRect { NSRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - 4), height: rect.height) }
+
+    override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
+        super.edit(withFrame: inside(rect), in: view, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int) {
+        super.select(withFrame: inside(rect), in: view, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
 
 /// The text itself. The core hears of every letter and never writes over it, but for Tab.
-private struct BrowseAddressField: NSViewRepresentable {
+struct BrowseAddressField: NSViewRepresentable {
     let browse: BrowseModel
     /// Read here, so that SwiftUI comes back with another opening.
     let asked: UInt64
@@ -225,15 +281,52 @@ private struct BrowseAddressField: NSViewRepresentable {
         DispatchQueue.main.async {
             field.window?.makeFirstResponder(field)
             field.currentEditor()?.selectAll(nil)
+            context.coordinator.watchClicks(beside: field)
+            showEnd(of: field)
         }
     }
+
+    /// A long path shows its end, where the names were.
+    private func showEnd(of field: NSTextField) {
+        guard let editor = field.currentEditor() as? NSTextView, let clip = editor.superview as? NSClipView else { return }
+        // It has made itself as wide as the text without the room on both sides of it, and half of the last letter was missing.
+        let wide = ceil(BrowseAddress.wide(field.stringValue)) + 2 * (editor.textContainer?.lineFragmentPadding ?? 0)
+        guard wide > clip.bounds.width else { return }
+        editor.setFrameSize(NSSize(width: wide, height: editor.frame.height))
+        clip.scroll(to: NSPoint(x: wide - clip.bounds.width, y: clip.bounds.minY))
+    }
+
+    static func dismantleNSView(_ field: BrowseAddressText, coordinator: Coordinator) { coordinator.end() }
 
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         private let browse: BrowseModel
         var opening: UInt64?
+        private var clicks: Any?
+        var watches: Bool { clicks != nil }
 
         init(_ browse: BrowseModel) { self.browse = browse }
+
+        /// The list, the sidebar and the photo never take the keyboard, so a click there wouldn't end the typing: the field kept the caret and the letters,
+        /// beside a row that looked selected (the owner, 2026-12-30). So any click elsewhere puts the names back, and then does what it does.
+        func watchClicks(beside field: BrowseAddressText) {
+            guard clicks == nil else { return }
+            clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self, weak field] event in
+                MainActor.assumeIsolated { if let field { self?.clicked(event, field) } }
+                return event
+            }
+        }
+
+        func clicked(_ event: NSEvent, _ field: BrowseAddressText) {
+            let isIn = { (view: NSView?) in view.map { $0.window === event.window && $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) } == true }
+            guard browse.address.open, !isIn(field.superview), !isIn(field), !isIn(browse.offersPlace), !Press.onlyMoves(event, browse) else { return }
+            browse.closeAddress()
+        }
+
+        func end() {
+            if let clicks { NSEvent.removeMonitor(clicks) }
+            clicks = nil
+        }
 
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
@@ -274,6 +367,10 @@ private struct BrowseOffers: View {
     let browse: BrowseModel
 
     var body: some View {
+        offers.background { OffersPlace(browse: browse) }
+    }
+
+    @ViewBuilder private var offers: some View {
         let address = browse.address
         if !address.trouble.isEmpty {
             Label(address.trouble, systemImage: "exclamationmark.triangle.fill")
@@ -331,4 +428,17 @@ private struct BrowseOffers: View {
                 .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
         }
     }
+}
+
+/// Where the offers are, for a click to be known as one on them.
+private struct OffersPlace: NSViewRepresentable {
+    let browse: BrowseModel
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        browse.offersPlace = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }
