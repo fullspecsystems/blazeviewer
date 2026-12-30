@@ -119,8 +119,10 @@ fn how(keys: MODIFIERKEYS_FLAGS) -> Put {
 /// The files and folders in what's dragged from another program, a folder's path ending in a separator. A ZIP is a
 /// file, though the shell calls it a folder too: it's a stream as well.
 pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
+    // Only a plain list of files (CF_HDROP), as Blaze itself puts on the clipboard, isn't a shell item array on every
+    // Windows: the call failed, and Blaze couldn't paste what it had copied (Armin). Then the list itself is read.
     let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) else {
-        return Vec::new();
+        return dropped_files(data);
     };
     let count = items.GetCount().unwrap_or(0);
     (0..count)
@@ -140,6 +142,36 @@ pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
             })
         })
         .collect()
+}
+
+/// The files of a plain list (CF_HDROP), as they're written there. Which are folders isn't known without asking the
+/// drive; the clipboard's own list (`file_clipboard::recognised`) and Browse's rows mark those it knows.
+unsafe fn dropped_files(data: &IDataObject) -> Vec<PathBuf> {
+    use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+    use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    let format = FORMATETC {
+        cfFormat: CF_HDROP.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    let Ok(mut medium) = data.GetData(&format) else {
+        return Vec::new();
+    };
+    let drop = HDROP(medium.u.hGlobal.0);
+    let count = DragQueryFileW(drop, u32::MAX, None);
+    let files = (0..count)
+        .filter_map(|i| {
+            let len = DragQueryFileW(drop, i, None) as usize;
+            let mut name = vec![0u16; len + 1];
+            let got = DragQueryFileW(drop, i, Some(&mut name)) as usize;
+            (got > 0).then(|| PathBuf::from(String::from_utf16_lossy(&name[..got])))
+        })
+        .collect();
+    ReleaseStgMedium(&mut medium);
+    files
 }
 
 /// A path as the core compares it: without the separator that marks a folder.
@@ -476,6 +508,60 @@ impl IDropTarget_Impl for Target_Impl {
 
 #[cfg(test)]
 mod tests {
+    /// A data object with only a plain list of files (CF_HDROP), as Blaze itself puts on the clipboard.
+    unsafe fn plain_list(paths: &[PathBuf]) -> IDataObject {
+        use windows::Win32::System::Com::{
+            DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+        };
+        use windows::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+        use windows::Win32::System::Ole::CF_HDROP;
+        use windows::Win32::UI::Shell::SHCreateDataObject;
+        let blob = super::super::drag::drop_files(paths);
+        let data: IDataObject = SHCreateDataObject(None, None, None::<&IDataObject>).unwrap();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, blob.len()).unwrap();
+        let to = GlobalLock(memory) as *mut u8;
+        std::ptr::copy_nonoverlapping(blob.as_ptr(), to, blob.len());
+        let _ = GlobalUnlock(memory);
+        let format = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        let medium = STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: memory },
+            pUnkForRelease: std::mem::ManuallyDrop::new(None),
+        };
+        data.SetData(&format, &medium, true).unwrap();
+        data
+    }
+
+    /// Only a plain list of files is read too: on some Windows the shell makes no items of it, and Blaze couldn't paste
+    /// what it had copied (Armin). Both ways give the same files.
+    #[test]
+    fn a_plain_list_of_files_is_read() {
+        let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<PathBuf> = ["a.jpg", "b c.png"]
+            .iter()
+            .map(|n| dir.path().join(n))
+            .collect();
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let data = unsafe { plain_list(&files) };
+        assert_eq!(unsafe { dropped_files(&data) }, files, "the list itself");
+        assert_eq!(
+            unsafe { files_of(&data) },
+            files,
+            "by way of the shell, or the list"
+        );
+    }
+
     use super::*;
 
     #[test]
