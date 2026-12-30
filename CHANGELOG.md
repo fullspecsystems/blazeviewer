@@ -59,6 +59,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- Names with accents are sorted beside their letters, as in Finder and Explorer: Äpfel comes after apfel, and not after zebra. That's also the order in which
+  photos follow each other.
 - On the Mac, moving something to the Trash has a sound, and undoing that has another one, as in Finder. It follows Play user interface sound effects
   in System Settings, and Mute in Blaze.
 - Photos with a checkmark are called checked now, and selected are the highlighted rows in Browse. The menus say so, too: Check, Show Checked and Uncheck
