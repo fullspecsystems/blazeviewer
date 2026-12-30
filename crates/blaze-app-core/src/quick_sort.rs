@@ -24,6 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::delete::NotTrashed;
 use crate::file_stamp::FileStamp;
 use crate::folder_work::{FolderJob, FolderWork};
 use crate::rename::respelled;
@@ -1595,15 +1596,15 @@ impl std::fmt::Debug for SortQueue {
     }
 }
 
-fn to_trash(path: &Path) -> Result<(), String> {
+fn to_trash(path: &Path) -> Result<(), NotTrashed> {
     if cfg!(test) {
-        return Err("tests leave the real Trash alone".into());
+        return Err(NotTrashed::NoBin("tests leave the real Trash alone".into()));
     }
     // Windows can be told to delete for good instead, and `recycle` then reports success.
     if !crate::delete::will_recycle(path) {
-        return Err("this drive has no Recycle Bin".into());
+        return Err(NotTrashed::NoBin("this drive has no Recycle Bin".into()));
     }
-    crate::delete::recycle(path).map(drop)
+    crate::delete::try_recycle(path).map(drop)
 }
 
 /// Reverse a Copy — take back the files it made. The originals never moved, so there is nothing
@@ -1611,10 +1612,11 @@ fn to_trash(path: &Path) -> Result<(), String> {
 ///
 /// A copy that was edited since is the user's work, so then everything is kept. Otherwise the
 /// copies go to the Trash (`trash`). Where there is no Trash, a copy is removed only if its
-/// original is still there and unchanged too, so nothing is lost.
+/// original is still there and unchanged too, so nothing is lost. When the Trash is there and it
+/// didn't work, the copy stays, and Undo can be tried again.
 fn undo_copy(
     files: &[SortedFile],
-    trash: impl Fn(&Path) -> Result<(), String>,
+    trash: impl Fn(&Path) -> Result<(), NotTrashed>,
 ) -> Result<(), UndoError> {
     // One the user already removed needs no undoing.
     let present: Vec<&SortedFile> = files.iter().filter(|c| c.to.exists()).collect();
@@ -1634,8 +1636,10 @@ fn undo_copy(
             kept = true;
             continue;
         }
-        let Err(e) = trash(&copy.to) else {
-            continue;
+        let e = match trash(&copy.to) {
+            Ok(()) => continue,
+            Err(NotTrashed::Failed(e)) => return Err(UndoError::Failed(e)),
+            Err(NotTrashed::NoBin(e)) => e,
         };
         if copy.original_changed() {
             return Err(UndoError::Failed(e));
@@ -2675,7 +2679,7 @@ mod tests {
 
     #[test]
     fn with_no_trash_a_copy_is_removed_only_while_its_original_is_unchanged() {
-        let no_trash = |_: &Path| Err("no Trash here".to_string());
+        let no_trash = |_: &Path| Err(NotTrashed::NoBin("no Trash here".to_string()));
         let t = TempTree::new("undo_no_trash");
         let (src, outcome) = copied(&t);
         undo_copy(&outcome.files, no_trash).expect("undo");
@@ -2685,6 +2689,26 @@ mod tests {
         std::fs::remove_file(&src).expect("the original goes");
         assert!(undo_copy(&outcome.files, no_trash).is_err());
         assert!(t.path("out/a.jpg").exists(), "the last copy is kept");
+    }
+
+    /// The Trash is there, and it didn't work: somebody stopped it, or another program has the file open. That's no permission to delete anything for good.
+    #[test]
+    fn a_copy_stays_when_the_trash_only_failed() {
+        let t = TempTree::new("undo_stopped");
+        let (_, outcome) = copied(&t);
+        let stopped = |_: &Path| Err(NotTrashed::Failed("the delete was stopped".into()));
+        let undone = undo_copy(&outcome.files, stopped);
+        assert_eq!(
+            undone,
+            Err(UndoError::Failed("the delete was stopped".into()))
+        );
+        assert!(t.path("out/a.jpg").exists() && t.path("out/a.txt").exists());
+        // And it can be tried again.
+        undo_copy(&outcome.files, |path| {
+            std::fs::remove_file(path).map_err(|e| NotTrashed::Failed(e.to_string()))
+        })
+        .expect("undo");
+        assert!(!t.path("out/a.jpg").exists());
     }
 
     #[test]
@@ -2703,7 +2727,7 @@ mod tests {
         let undone = undo_copy(&outcome.files, |path| {
             assert!(path.ends_with("a.jpg"), "only the photo");
             t.write("out/a.txt", "hours of retouching");
-            std::fs::remove_file(path).map_err(|e| e.to_string())
+            std::fs::remove_file(path).map_err(|e| NotTrashed::Failed(e.to_string()))
         });
         assert_eq!(undone, Err(UndoError::Changed));
         let label = std::fs::read_to_string(t.path("out/a.txt")).unwrap();
@@ -2720,7 +2744,7 @@ mod tests {
         let copy = t.write("out/a.jpg", "old");
         t.write("src/a.jpg", "another photo");
         let filed = [SortedFile::new(&src, before, &copy)];
-        let no_trash = |_: &Path| Err("no Trash here".to_string());
+        let no_trash = |_: &Path| Err(NotTrashed::NoBin("no Trash here".to_string()));
         assert!(undo_copy(&filed, no_trash).is_err());
         assert!(copy.exists());
     }
