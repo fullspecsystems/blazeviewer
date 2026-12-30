@@ -572,6 +572,16 @@ impl RenameDialog {
         .inner
     }
 
+    /// Beside labelled fields, a control without a label of its own: an empty one of the same size above it, so that it
+    /// lines up with the fields (JD, 2026-12-30: a fixed gap left Add Field and "after the name" higher than the fields).
+    fn unlabelled<R>(ui: &mut egui::Ui, p: &Palette, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        ui.vertical(|ui| {
+            ui.label(RichText::new(" ").color(p.text_secondary).size(12.5));
+            body(ui)
+        })
+        .inner
+    }
+
     fn replace(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal(|ui| {
             let button = 110.0;
@@ -617,8 +627,7 @@ impl RenameDialog {
                 self.after_text(ui, &out, Editor::With);
             });
             ui.add_space(SPACE_3 - SPACE_2);
-            ui.vertical(|ui| {
-                ui.add_space(19.0);
+            Self::unlabelled(ui, p, |ui| {
                 self.add_field_button(ui, Editor::With);
             });
         });
@@ -705,8 +714,7 @@ impl RenameDialog {
                 }
                 self.frame_ids.push(field.id);
             });
-            ui.vertical(|ui| {
-                ui.add_space(19.0);
+            Self::unlabelled(ui, p, |ui| {
                 egui::ComboBox::from_id_salt("rename_where")
                     .selected_text(if self.add_after {
                         "after the name"

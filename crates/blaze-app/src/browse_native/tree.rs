@@ -12,9 +12,8 @@ use blaze_app_core::AppCore;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse, SelectObject, SetBkMode,
-    SetTextColor, DT_CENTER, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, PS_SOLID,
-    TRANSPARENT,
+    CreateSolidBrush, DeleteObject, DrawTextW, SelectObject, SetBkMode, SetTextColor, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     HTREEITEM, NMCUSTOMDRAW, NMHDR, NMTVCUSTOMDRAW, TVHITTESTINFO, TVINSERTSTRUCTW,
@@ -930,15 +929,9 @@ unsafe fn paint_checked(cd: &NMTVCUSTOMDRAW, tree: HWND, item: isize) {
     if send(tree, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize) == 0 {
         return;
     }
-    let (dark, scale, count, font, small) = SHARED.with(|s| {
+    let (dark, scale, count, font) = SHARED.with(|s| {
         let s = s.borrow();
-        (
-            s.dark,
-            s.scale,
-            s.checked_files,
-            s.icon_font,
-            s.small_icon_font,
-        )
+        (s.dark, s.scale, s.checked_files, s.icon_font)
     });
     let hdc = cd.nmcd.hdc;
     // The icon's room: the size of the list's small icons, just before the name.
@@ -953,34 +946,17 @@ unsafe fn paint_checked(cd: &NMTVCUSTOMDRAW, tree: HWND, item: isize) {
     let right = text.left - (3.0 * scale) as i32;
     let left = right - w + (w - side) / 2;
     let top = (text.top + text.bottom - side) / 2;
-    let brush = CreateSolidBrush(super::rgb(super::accent()));
-    let pen = CreatePen(PS_SOLID, 1, super::rgb(super::accent()));
-    let (ob, op) = (
-        SelectObject(hdc, HGDIOBJ(brush.0)),
-        SelectObject(hdc, HGDIOBJ(pen.0)),
-    );
-    let _ = Ellipse(hdc, left, top, left + side, top + side);
-    SelectObject(hdc, ob);
-    SelectObject(hdc, op);
-    let _ = DeleteObject(HGDIOBJ(brush.0));
-    let _ = DeleteObject(HGDIOBJ(pen.0));
-    SetBkMode(hdc, TRANSPARENT);
-    let old = SelectObject(hdc, HGDIOBJ(small as *mut core::ffi::c_void));
-    SetTextColor(hdc, super::rgb(0xFFFFFF));
-    let mut at = RECT {
+    // A check in a disc of the accent, as the rows' checks are, both smooth.
+    let at = RECT {
         left,
         top,
         right: left + side,
         bottom: top + side,
     };
-    let check = wide("\u{E73E}"); // Segoe Fluent Icons: CheckMark
-    DrawTextW(
-        hdc,
-        &mut check.clone()[..check.len() - 1],
-        &mut at,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-    );
-    SelectObject(hdc, old);
+    super::draw_disc(hdc, at, side, super::accent());
+    let check = ((side as f64) * 0.56).round() as i32;
+    super::draw_icon(hdc, at, check, 0xFFFFFF, blaze_ui::icon::Icon::Check);
+    SetBkMode(hdc, TRANSPARENT);
     if count == 0 {
         return;
     }

@@ -43,7 +43,7 @@ use windows::Win32::Globalization::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontIndirectW, CreatePen, CreateSolidBrush, DeleteObject,
-    DrawTextW, Ellipse, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, RoundRect,
+    DrawTextW, EndPaint, FillRect, GetTextExtentPoint32W, InvalidateRect, RoundRect,
     ScreenToClient, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DT_CENTER, DT_LEFT,
     DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT,
     HGDIOBJ, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
@@ -464,8 +464,13 @@ struct Shared {
     grid_cell: (i32, i32, i32, i32),
     /// What the View button says.
     view_label: String,
-    /// The name of where the viewer is, for the button that leads there; none while the photo is among the rows.
+    /// What Go to Viewed says: its words, or "" for the eye alone in a narrow pane; none while what's in the viewer is
+    /// among the rows, and there's no button.
     current_label: Option<String>,
+    /// Its tooltip, which names what's in the viewer.
+    viewed_tip: Option<String>,
+    /// Its window, which the tooltip knows it by.
+    viewed_button: isize,
     /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
     browse_chords: Vec<blaze_app_core::KeyChord>,
     /// The filter took a key down for Browse: the character it makes isn't typed.
@@ -1021,7 +1026,7 @@ fn copy_path(owner: HWND, path: &Path) {
     }
 }
 
-/// What the pane was last laid out for: its rectangle, the tree's width, the types, Show current photo and the sidebar.
+/// What the pane was last laid out for: its rectangle, the tree's width, the types, Go to Viewed and the sidebar.
 type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool));
 
 /// The pane and its controls.
@@ -1315,8 +1320,14 @@ impl NativePane {
                 TTF_IDISHWND | TTF_SUBCLASS,
                 self.button(ID_VIEW_FOLDER).0 as usize,
             );
+            let viewed = self.button(ID_SHOW_CURRENT);
+            add(TTF_IDISHWND | TTF_SUBCLASS, viewed.0 as usize);
             add(TTF_SUBCLASS, TIP_CLOSE_VIEWING);
-            SHARED.with(|s| s.borrow_mut().tip = tip.0 as isize);
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.tip = tip.0 as isize;
+                s.viewed_button = viewed.0 as isize;
+            });
         }
     }
 
@@ -1483,14 +1494,8 @@ impl NativePane {
         }
     }
 
-    /// `current_w`: the width of the button that leads to the viewer, or 0 without one.
-    fn layout(
-        &mut self,
-        rect: (i32, i32, i32, i32),
-        types_on: bool,
-        current_w: i32,
-        sidebar: bool,
-    ) {
+    /// `current`: whether there's Go to Viewed, which leads to what's in the viewer.
+    fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, current: bool, sidebar: bool) {
         let viewing = SHARED.with(|s| s.borrow().viewing_row.is_some());
         let key = (
             rect.0,
@@ -1499,7 +1504,7 @@ impl NativePane {
             rect.3,
             self.tree_width,
             types_on,
-            current_w,
+            i32::from(current),
             (sidebar, viewing),
         );
         if self.layout_key == Some(key) {
@@ -1544,10 +1549,30 @@ impl NativePane {
         let types_x = as_list_x - self.px(8.0) - types_w;
         Self::place(self.button(ID_TYPES), types_x, line, types_w, field_h);
         let view_w = self.view_w.max(self.px(108.0));
-        let most_current = self.px(150.0);
+        // Go to Viewed's words, beside its eye, are never cut; the bar's lines don't depend on whether it's there.
+        let words_w = self.text_width(AppCore::GO_TO_VIEWED) + self.px(40.0);
         let least_filter = self.px(140.0);
         let own_line =
-            types_x - self.px(8.0) - pad - view_w - most_current - self.px(12.0) < least_filter;
+            types_x - self.px(8.0) - pad - view_w - words_w - self.px(12.0) < least_filter;
+        // Only where the two can't stand side by side on their line is it the eye alone, with the name in its tooltip (the
+        // owner, 2026-12-30: "it could just become the eye in a narrow pane").
+        let eye_alone = own_line && right - pad < words_w + self.px(6.0) + view_w;
+        let current_w = match (current, eye_alone) {
+            (false, _) => 0,
+            (true, false) => words_w,
+            (true, true) => field_h,
+        };
+        let label = current.then(|| match eye_alone {
+            false => AppCore::GO_TO_VIEWED.to_string(),
+            true => String::new(),
+        });
+        if SHARED.with(|s| s.borrow().current_label != label) {
+            SHARED.with(|s| s.borrow_mut().current_label = label);
+            // SAFETY: repaint our own button.
+            unsafe {
+                let _ = InvalidateRect(Some(self.button(ID_SHOW_CURRENT)), None, true);
+            }
+        }
         let (view_y, view_right) = if own_line {
             (line + field_h + self.px(6.0), right)
         } else {
@@ -1555,7 +1580,7 @@ impl NativePane {
         };
         let view_x = view_right - view_w;
         Self::place(self.button(ID_VIEW_FOLDER), view_x, view_y, view_w, field_h);
-        // Where the viewer is, beside View folder (the owner, 2026-12-29): the eye and its folder's name.
+        // Go to Viewed, beside View folder.
         let current_x = view_x - self.px(6.0) - current_w;
         let current = self.button(ID_SHOW_CURRENT);
         Self::place(current, current_x, view_y, current_w, field_h);
@@ -1953,22 +1978,16 @@ impl NativePane {
                 s.browse_chords = chords.to_vec();
             }
         });
-        // The button that leads to the viewer: as wide as its words, within what the bar has for it.
-        let current = core.browse_viewer_name();
-        let current_w = match &current {
-            Some(name) => {
-                let w = self.text_width(name) + self.px(40.0);
-                w.clamp(self.px(90.0), self.px(220.0))
+        // Go to Viewed, which leads to what's in the viewer: there only while that isn't among the rows. Its tooltip names
+        // it; its words never change (the owner, 2026-12-30).
+        let viewed_tip = core.browse_viewed_tip();
+        let current = viewed_tip.is_some();
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.viewed_tip != viewed_tip {
+                s.viewed_tip = viewed_tip;
             }
-            None => 0,
-        };
-        if SHARED.with(|s| s.borrow().current_label != current) {
-            SHARED.with(|s| s.borrow_mut().current_label = current.clone());
-            // SAFETY: repaint our own button.
-            unsafe {
-                let _ = InvalidateRect(Some(self.button(ID_SHOW_CURRENT)), None, true);
-            }
-        }
+        });
         if SHARED.with(|s| s.borrow().columns_changed) {
             self.layout_key = None;
         }
@@ -1980,7 +1999,7 @@ impl NativePane {
             self.layout(
                 (0, top as i32, (width as i32).min(size.0 as i32), height),
                 types_on,
-                current_w,
+                current,
                 core.browse_sidebar(),
             );
         }
@@ -3628,6 +3647,9 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 fn tip_text(id: usize) -> String {
     SHARED.with(|s| {
         let s = s.borrow();
+        if id as isize == s.viewed_button && s.viewed_button != 0 {
+            return s.viewed_tip.clone().unwrap_or_default();
+        }
         if id == TIP_CLOSE_VIEWING {
             return match &s.viewing_from {
                 Some(from) => format!("Close these and go back to \u{201C}{from}\u{201D}"),
@@ -4120,37 +4142,23 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                     ((icon.bottom - icon.top) * 3 / 5).clamp(8, (14.0 * scale) as i32)
                 };
                 let (x, y) = (icon.right - side, icon.bottom - side);
-                let brush = CreateSolidBrush(rgb(accent()));
-                let pen = CreatePen(PS_SOLID, (scale.round() as i32).max(1), rgb(c.back));
-                let (ob, op) = (
-                    SelectObject(hdc, HGDIOBJ(brush.0)),
-                    SelectObject(hdc, HGDIOBJ(pen.0)),
-                );
                 if checked {
-                    let _ = Ellipse(hdc, x, y, x + side, y + side);
-                    let glyph = wide("\u{E73E}");
-                    let old = SelectObject(hdc, HGDIOBJ(small as *mut core::ffi::c_void));
-                    SetBkMode(hdc, TRANSPARENT);
-                    SetTextColor(hdc, rgb(0xFFFFFF));
-                    let mut r = RECT {
+                    let at = RECT {
                         left: x,
                         top: y,
                         right: x + side,
                         bottom: y + side,
                     };
-                    let n = glyph.len() - 1;
-                    DrawTextW(
-                        hdc,
-                        &mut glyph.clone()[..n],
-                        &mut r,
-                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                    );
-                    SelectObject(hdc, old);
+                    ringed_disc(hdc, at, side, accent(), c.back, scale);
+                    // A larger share of a small badge, or the check is too thin to see in the list.
+                    let share = if side < (20.0 * scale) as i32 {
+                        0.68
+                    } else {
+                        0.56
+                    };
+                    let check = (side as f64 * share).round() as i32;
+                    draw_icon(hdc, at, check, 0xFFFFFF, blaze_ui::icon::Icon::Check);
                 }
-                SelectObject(hdc, ob);
-                SelectObject(hdc, op);
-                let _ = DeleteObject(HGDIOBJ(brush.0));
-                let _ = DeleteObject(HGDIOBJ(pen.0));
             }
             if let Some(n) = count.filter(|_| folder) {
                 paint_count(hdc, hwnd(list), row, icon, grid, n, dark, scale, small);
@@ -4320,21 +4328,13 @@ unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, fo
     if grid {
         let side = (22.0 * scale) as i32;
         let (x, y) = (icon.left, icon.bottom - side);
-        let brush = CreateSolidBrush(rgb(0x2B2B2B));
-        let pen = CreatePen(
-            PS_SOLID,
-            (scale.round() as i32).max(1),
-            rgb(colors(dark).back),
-        );
-        let (ob, op) = (
-            SelectObject(hdc, HGDIOBJ(brush.0)),
-            SelectObject(hdc, HGDIOBJ(pen.0)),
-        );
-        let _ = Ellipse(hdc, x, y, x + side, y + side);
-        SelectObject(hdc, ob);
-        SelectObject(hdc, op);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
-        let _ = DeleteObject(HGDIOBJ(pen.0));
+        let at = RECT {
+            left: x,
+            top: y,
+            right: x + side,
+            bottom: y + side,
+        };
+        ringed_disc(hdc, at, side, 0x2B2B2B, colors(dark).back, scale);
         let r = RECT {
             left: x,
             top: y,
@@ -5013,12 +5013,53 @@ pub(super) unsafe fn draw_icon(
     }) else {
         return;
     };
+    let coverage: Vec<u8> = white.chunks_exact(4).map(|p| p[3]).collect();
+    blend_coverage(hdc, r, side, color, &coverage);
+}
+
+/// A disc, `side` pixels across, centred in `r`, in `color`, with smooth edges: GDI's `Ellipse` has none, and at the
+/// size of a small icon it came out as an octagon (JD, 2026-12-30, of Checked's).
+pub(super) unsafe fn draw_disc(hdc: HDC, r: RECT, side: i32, color: u32) {
+    let side = side.clamp(2, 256);
+    blend_coverage(hdc, r, side, color, &disc_coverage(side));
+}
+
+/// A badge: a disc of `fill` with a thin ring of `ring` round it (the background, to part it from the picture), smooth.
+pub(super) unsafe fn ringed_disc(hdc: HDC, r: RECT, side: i32, fill: u32, ring: u32, scale: f64) {
+    let width = (scale.round() as i32).max(1);
+    draw_disc(hdc, r, side, ring);
+    draw_disc(hdc, r, side - 2 * width, fill);
+}
+
+/// How much of each pixel of a `side` square a disc filling it covers, 0 to 255, from 4 × 4 samples in each.
+fn disc_coverage(side: i32) -> Vec<u8> {
+    let n = side as usize;
+    let radius = side as f64 / 2.0;
+    let mut out = Vec::with_capacity(n * n);
+    for y in 0..n {
+        for x in 0..n {
+            let mut inside = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let dx = x as f64 + (sx as f64 + 0.5) / 4.0 - radius;
+                    let dy = y as f64 + (sy as f64 + 0.5) / 4.0 - radius;
+                    inside += u32::from(dx * dx + dy * dy <= radius * radius);
+                }
+            }
+            out.push((inside * 255 / 16) as u8);
+        }
+    }
+    out
+}
+
+/// `color` put over `hdc`, a `side` square centred in `r`, as much in each pixel as `coverage` says.
+unsafe fn blend_coverage(hdc: HDC, r: RECT, side: i32, color: u32, coverage: &[u8]) {
     let (red, green, blue) = ((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
-    // Premultiplied BGRA, the eye's coverage in its alpha.
-    let pixels: Vec<u32> = white
-        .chunks_exact(4)
-        .map(|p| {
-            let a = u32::from(p[3]);
+    // Premultiplied BGRA, the coverage in its alpha.
+    let pixels: Vec<u32> = coverage
+        .iter()
+        .map(|&a| {
+            let a = u32::from(a);
             (a << 24) | ((red * a / 255) << 16) | ((green * a / 255) << 8) | (blue * a / 255)
         })
         .collect();
@@ -5857,7 +5898,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     } else {
         (d.rcItem.bottom - d.rcItem.top) / 5
     };
-    // The eye of Show Current is painted, not a letter of the icon font: as wide as it is tall.
+    // The eye of Go to Viewed is painted, not a letter of the icon font: as wide as it is tall.
     let eye = (id == ID_SHOW_CURRENT)
         .then(|| ((d.rcItem.bottom - d.rcItem.top) as f64 * 0.42).round() as i32);
     let glyph_w = |f: isize, s: &[u16]| match eye {
@@ -6016,7 +6057,7 @@ unsafe fn paint_pane(h: HWND) {
             None,
         );
     }
-    // The count, as Explorer's status bar has it, in the room the slider and Show current photo leave.
+    // The count, as Explorer's status bar has it, in the room the slider leaves.
     SetTextColor(hdc, rgb(c.dim));
     let mut r = RECT {
         left: g.foot.left + (g.foot.bottom - g.foot.top) / 2,
