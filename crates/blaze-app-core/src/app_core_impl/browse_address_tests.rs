@@ -167,6 +167,7 @@ fn the_path_to_a_file() {
     assert_eq!(core.browse_row(at).unwrap().name, "b.jpg");
     assert!(core.settings.last_folder.is_none(), "somebody looks around");
     // One that Blaze can't show: its folder at least.
+    core.native_toast = true;
     go(
         &mut core,
         &root.join("Trips/2026/notes.docx").display().to_string(),

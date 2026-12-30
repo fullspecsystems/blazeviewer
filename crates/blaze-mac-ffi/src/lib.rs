@@ -7017,6 +7017,26 @@ mod ffi {
         picked_checked: bool,
     }
 
+    // The address bar (task #380): a folder of the path, and the field for typing one.
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseStepFfi {
+        name: String,
+        path: String,
+        opens: bool,
+        archive: bool,
+    }
+
+    #[swift_bridge(swift_repr = "struct")]
+    struct BrowseAddressFfi {
+        open: bool,
+        openings: u64,
+        version: u64,
+        text: String,
+        offers: usize,
+        chosen: i64,
+        trouble: String,
+    }
+
     #[swift_bridge(swift_repr = "struct")]
     struct BrowseFollowFfi {
         version: u64,
@@ -7883,6 +7903,18 @@ mod ffi {
         fn browse_viewing(&self) -> BrowseViewingFfi;
         fn browse_close_viewing(&mut self);
         fn browse_checked_files(&self) -> BrowseCheckedFfi;
+        fn browse_step_count(&self) -> usize;
+        fn browse_step(&self, i: usize) -> BrowseStepFfi;
+        fn browse_to_above(&mut self, folder: String);
+        fn browse_open_address(&mut self);
+        fn browse_close_address(&mut self);
+        fn browse_address(&self) -> BrowseAddressFfi;
+        fn browse_address_offer(&self, i: usize) -> String;
+        fn browse_address_typed(&mut self, text: String);
+        fn browse_address_move(&mut self, back: bool);
+        fn browse_address_complete(&mut self) -> String;
+        fn browse_address_go(&mut self);
+        fn browse_address_pick(&mut self, i: usize);
         fn browse_to_checked(&mut self);
         fn browse_check_picked(&mut self);
         fn uncheck_all_files(&mut self);

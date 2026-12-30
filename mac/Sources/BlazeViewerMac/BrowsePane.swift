@@ -93,40 +93,8 @@ struct BrowsePane: View {
     // MARK: - The bar
 
     private func bar(_ state: BrowseState) -> some View {
-        VStack(spacing: 6) {
-            BrowseHead(
-                state: state, viewing: browse.viewing, viewerName: browse.viewerName,
-                back: { browse.back() }, forward: { browse.forward() }, up: { browse.up() },
-                view: { browse.viewPicked() }, showCurrent: { browse.showCurrent() })
-            HStack(spacing: 8) {
-                BrowseFilterField(browse: browse, asked: browse.filterAsked)
-                BrowseTypes(browse: browse)
-                HStack(spacing: 0) {
-                    look("square.grid.2x2", "Grid", "As pictures", state.grid) { browse.setGrid(true) }
-                    look("list.bullet", "List", "As a list", !state.grid) { browse.setGrid(false) }
-                }
-                .padding(2)
-                .browseGlass(Capsule())
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-    }
-
-    /// As Finder marks its views: grey behind the one it is, not blue.
-    private func look(
-        _ icon: String, _ name: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .frame(width: 30, height: Self.bar - 4)
-                .background { if on { Capsule().fill(.quaternary) } }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        BrowseBar(browse: browse, state: state, viewing: browse.viewing, viewerName: browse.viewerName, width: list + (hasTree ? tree + 1 : 0))
+            .zIndex(2) // the offers of the address bar lie over the list
     }
 
     static func title(_ state: BrowseState) -> String { state.title }
@@ -207,34 +175,35 @@ struct BrowsePane: View {
     }
 }
 
-/// The first line of Browse's bar: Back and Forward, Up, the heading, and two buttons with words, the one that leads to
-/// where the viewer is and the one that loads into it.
+/// Browse's bar. Its first line leads somewhere: Back and Forward, Up, and the address (task #380). The second one is about what's listed: the filter, the
+/// types, two buttons with words, the one that leads to where the viewer is and the one that loads into it, and the list or the grid.
 ///
-/// Those two never become an icon alone, however narrow the pane is (the owner, 2026-12-29, who took a reticle without
-/// words for the button that resets the zoom). When everything doesn't fit in one line, the folder's name is shortened in
-/// the middle first, and after that the two buttons go into a line of their own below the heading. In the narrowest
-/// pane, where the two can't stand side by side with any words left, each has a line.
+/// Those two never become an icon alone, however narrow the pane is (the owner, 2026-12-29, who took a reticle without words for the button that resets the
+/// zoom). When there's no room for them, the folder's name is shortened first, and after that they have a line of their own. In the narrowest pane, where the
+/// two can't stand side by side with any words left, each has one.
 ///
-/// How many lines it is goes by the pane's width and the heading alone. It's measured as if the viewer's button were
-/// there and with the other button's words at their usual length, because a click on a row changes both: the photo goes
-/// into the viewer, and View says the row's name. Nothing may move under that click, or its second half opens another row.
-struct BrowseHead: View {
+/// How many lines it is goes by the pane's width alone. The room is reckoned as if the viewer's button were there and with the other button's words at their
+/// usual length, because a click on a row changes both: the photo goes into the viewer, and View says the row's name. Nothing may move under that click, or
+/// its second half opens another row.
+struct BrowseBar: View {
+    let browse: BrowseModel
     let state: BrowseState
     let viewing: BrowseViewing?
     /// The folder, archive or album in the viewer. "": Browse is there, and there's no button for it.
     let viewerName: String
-    var back: () -> Void = {}
-    var forward: () -> Void = {}
-    var up: () -> Void = {}
-    var view: () -> Void = {}
-    var showCurrent: () -> Void = {}
+    let width: CGFloat
 
-    /// How short the viewer's folder may get in its button before the buttons go below: a few letters and the dots.
+    /// How short the viewer's folder may get in its button before the buttons have a line of their own: a few letters and the dots.
     static let leastName: CGFloat = 48
     /// How wide "View Folder" is, which is what the other button says when nothing is selected.
     static let usualWords: CGFloat = 76
-    /// The room the viewer's button needs at its shortest: its edges, the eye and that name.
+    /// The room the viewer's button needs at its shortest: its edges, the eye and that name. And the other one.
     static let leastThere: CGFloat = 11 + 20 + 5 + leastName + 11
+    static let usualLoads: CGFloat = 11 + 20 + 5 + usualWords + 11
+    /// From this width on the two are in the line of the filter, which keeps enough room for a word. Beside it are the types and the two looks.
+    static let inLine: CGFloat = 16 + 104 + 8 + 40 + 8 + leastThere + 6 + usualLoads + 8 + 64
+    /// From this one on they're at least side by side.
+    static let sideBySide: CGFloat = 16 + leastThere + 6 + usualLoads
 
     /// Among the files that are viewed together (task #361) Back says where it leads, and what can't be done there isn't
     /// offered: there's no folder above them, and they're in the viewer already.
@@ -242,57 +211,67 @@ struct BrowseHead: View {
     private var views: Bool { among == nil || state.canView }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            // One line. The name counts as short as it may get there, so it's shortened before anything moves.
+        VStack(spacing: 6) {
             HStack(spacing: 6) {
                 steps
-                heading.layoutPriority(1)
-                Spacer(minLength: 8)
-                thereOrItsRoom
-                if views { loads(measured: true) }
+                BrowseAddress(browse: browse, title: BrowsePane.title(state))
             }
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    steps
-                    heading
+            .zIndex(1)
+            if width < Self.sideBySide {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    if views { loads(measured: false) }
+                }
+                .frame(height: BrowsePane.bar)
+                HStack(spacing: 0) {
+                    if !viewerName.isEmpty { there }
                     Spacer(minLength: 0)
                 }
-                ViewThatFits(in: .horizontal) {
+                .frame(height: BrowsePane.bar)
+            } else if width < Self.inLine {
+                HStack(spacing: 6) {
+                    if !viewerName.isEmpty { there }
+                    Spacer(minLength: 0)
+                    if views { loads(measured: false) }
+                }
+                .frame(height: BrowsePane.bar)
+            }
+            HStack(spacing: 8) {
+                // The one field in every width, or it would lose what's typed and the keys while somebody makes the pane wider.
+                BrowseFilterField(browse: browse, asked: browse.filterAsked).frame(minWidth: 80)
+                BrowseTypes(browse: browse)
+                if width >= Self.inLine {
                     HStack(spacing: 6) {
-                        thereOrItsRoom
-                        Spacer(minLength: 0)
-                        if views { loads(measured: true) }
-                    }
-                    // A line each. The viewer's has its room also while there's no button, as above.
-                    VStack(spacing: 6) {
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            if views { loads(measured: false) }
-                        }
-                        .frame(height: BrowsePane.bar)
-                        HStack(spacing: 0) {
-                            if !viewerName.isEmpty { there(ideal: nil) }
-                            Spacer(minLength: 0)
-                        }
-                        .frame(height: BrowsePane.bar)
+                        if !viewerName.isEmpty { there.frame(maxWidth: 190).fixedSize(horizontal: false, vertical: true) }
+                        if views { loads(measured: true).layoutPriority(1) }
                     }
                 }
+                HStack(spacing: 0) {
+                    look("square.grid.2x2", "Grid", "As pictures (⌘1)", state.grid) { browse.setGrid(true) }
+                    look("list.bullet", "List", "As a list (⌘2)", !state.grid) { browse.setGrid(false) }
+                }
+                .padding(2)
+                .browseGlass(Capsule())
             }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
     }
 
-    /// The viewer's button, or the room it would need at its shortest. The room gives way to everything else, so it
-    /// only counts when the line is measured.
-    @ViewBuilder private var thereOrItsRoom: some View {
-        if viewerName.isEmpty {
-            Color.clear
-                .frame(minWidth: 0, idealWidth: Self.leastThere, maxWidth: Self.leastThere)
-                .frame(height: 1)
-                .layoutPriority(-1)
-                .accessibilityHidden(true)
-        } else {
-            there(ideal: Self.leastName)
+    /// As Finder marks its views: grey behind the one it is, not blue.
+    private func look(
+        _ icon: String, _ name: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 30, height: BrowsePane.bar - 4)
+                .background { if on { Capsule().fill(.quaternary) } }
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @ViewBuilder private var steps: some View {
@@ -300,34 +279,25 @@ struct BrowseHead: View {
             if let among, !among.from.isEmpty, state.canGoBack {
                 back(to: among)
             } else {
-                step("chevron.backward", "Back", "⌘[", state.canGoBack, back)
+                step("chevron.backward", "Back", "⌘[", state.canGoBack) { browse.back() }
             }
             Divider().frame(height: 15)
-            step("chevron.forward", "Forward", "⌘]", state.canGoForward, forward)
+            step("chevron.forward", "Forward", "⌘]", state.canGoForward) { browse.forward() }
         }
         .browseGlass(Capsule())
         if among == nil || state.canGoUp {
-            step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp, up)
+            step("arrow.up", "Enclosing Folder", "⌘↑", state.canGoUp) { browse.up() }
                 .browseGlass(Circle())
         }
     }
 
-    private var heading: some View {
-        Text(BrowsePane.title(state))
-            .font(.headline)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .padding(.leading, 4)
-            .help(state.folder)
-    }
-
     /// Where the viewer is, when Browse is somewhere else: the eye that marks the photo in the list, and the folder's
-    /// name. A click lists that folder. `ideal`: how wide the name counts when the line is measured.
-    private func there(ideal: CGFloat?) -> some View {
-        Button(action: showCurrent) {
+    /// name. A click lists that folder.
+    private var there: some View {
+        Button { browse.showCurrent() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "eye")
-                Text(viewerName).lineLimit(1).truncationMode(.middle).frame(idealWidth: ideal)
+                Text(viewerName).lineLimit(1).truncationMode(.middle)
             }
             .padding(.horizontal, 11)
             .frame(height: BrowsePane.bar)
@@ -340,12 +310,12 @@ struct BrowseHead: View {
     }
 
     /// What's selected, or the folder that's listed when nothing is. The core says which, in the button's words.
-    /// `measured`: the words count as long as "View Folder" when the line is measured, whatever they say.
+    /// `measured`: it shares its line with the filter, so a long name of a folder is shortened.
     private func loads(measured: Bool) -> some View {
-        Button(action: view) {
+        Button { browse.viewPicked() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "photo")
-                Text(state.opens).lineLimit(1).truncationMode(.middle).frame(idealWidth: measured ? Self.usualWords : nil)
+                Text(state.opens).lineLimit(1).truncationMode(.middle).frame(maxWidth: measured ? 150 : nil)
             }
             .padding(.horizontal, 11)
             .frame(height: BrowsePane.bar)
@@ -361,7 +331,7 @@ struct BrowseHead: View {
 
     /// Back with the name of the folder it leads to, as a navigation bar has it.
     private func back(to viewing: BrowseViewing) -> some View {
-        Button(action: back) {
+        Button { browse.back() } label: {
             HStack(spacing: 3) {
                 Image(systemName: "chevron.backward").font(.system(size: 14, weight: .medium))
                 Text(viewing.from).lineLimit(1).truncationMode(.middle)

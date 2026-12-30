@@ -905,6 +905,7 @@ final class MenuBar: NSObject {
                 next.keyEquivalentModifierMask = [.command]
                 return next
             }(),
+        ] + (BrowseModel.isOn ? [sep(), item("go_to_folder", "Go to Folder…")] : []) + [
             {
                 let prev = item(
                     "prev_month", "Previous Month", key: "\u{F702}", mods: [.command, .option])
