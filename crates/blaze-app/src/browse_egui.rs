@@ -52,6 +52,8 @@ pub struct EguiBrowse {
     shown: Option<u64>,
     /// Whether the rows of this version each say their own folder ("Viewing", from several folders).
     many_folders: Option<(u64, bool)>,
+    /// What the selection's commands are about, for the context menu: asked once for each version of the rows and selection.
+    picked: Option<((u64, usize), (usize, bool))>,
     /// The sidebar's width once somebody has dragged its edge, in points.
     side_w: Option<f32>,
     /// The places above the folders, and when they were read.
@@ -1279,14 +1281,33 @@ fn rows(
                 && resp
                     .interact_pointer_pos()
                     .is_some_and(|p| arrow_rect.expand(2.0).contains(p));
-            let one = !r.selected || view.selected <= 1;
-            resp.context_menu(|ui| {
-                if ui.add_enabled(one, egui::Button::new("Rename")).clicked() {
-                    if !r.selected {
-                        events.push(Event::Click(at));
+            // One of several selected means all of them: the dialog (task #369). Otherwise that row alone.
+            let picked = match r.selected && view.selected > 1 {
+                true => {
+                    let key = (version, view.selected);
+                    match state.picked {
+                        Some((k, picked)) if k == key => picked,
+                        _ => {
+                            let picked = (core.browse_trash_count(), core.browse_picks_folders());
+                            state.picked = Some((key, picked));
+                            picked
+                        }
                     }
-                    events.push(Event::NamePicked);
-                    ui.close_menu();
+                }
+                false => (1, r.is_folder),
+            };
+            resp.context_menu(|ui| {
+                for (item, label) in browse_pane::rename_items(picked.0, picked.1) {
+                    if ui.button(label).clicked() {
+                        if !r.selected {
+                            events.push(Event::Click(at));
+                        }
+                        events.push(match item {
+                            browse_pane::RenameItem::One => Event::NamePicked,
+                            browse_pane::RenameItem::Many => Event::RenameMany,
+                        });
+                        ui.close_menu();
+                    }
                 }
                 if ui.button("New folder").clicked() {
                     events.push(Event::NewFolder);

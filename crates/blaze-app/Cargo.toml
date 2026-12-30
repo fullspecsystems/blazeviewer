@@ -59,6 +59,8 @@ blaze-render = { workspace = true }
 blaze-hud = { workspace = true }
 # The design-system crate (tokens + components) backing our egui dialogs.
 blaze-ui = { workspace = true }
+# Patterns for renaming many files (task #369): the rename dialog's capsules come from its pieces.
+blaze-pattern = { path = "../blaze-pattern" }
 # The CLI parser (task #78): clap Cli → blaze_app_core::LaunchOverrides. A shared lib crate so
 # the macOS FFI host can link the same parser later; re-exports clap for error handling here.
 blaze-cli = { workspace = true }

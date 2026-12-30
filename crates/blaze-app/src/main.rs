@@ -81,12 +81,14 @@ mod md;
 mod menu;
 mod panels_ui;
 mod passing;
+mod pattern_row;
 #[cfg(all(
     unix,
     not(target_os = "macos"),
     any(feature = "livephoto", feature = "ffvideo")
 ))]
 mod pulse;
+mod rename_dialog;
 mod render_monitor;
 mod reveal;
 mod save_dialog;
@@ -608,6 +610,8 @@ struct App {
     browse_menu_keys: Option<bool>,
     /// Whether Browse was on screen when the pane was last brought up to date.
     browse_synced: Option<bool>,
+    /// The dialog for renaming many files (task #369): what somebody typed in it stays while Blaze runs.
+    rename_dialog: rename_dialog::RenameDialog,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     #[cfg(windows)]
     browse_menu_shown: Option<Option<bool>>,
@@ -1462,6 +1466,7 @@ impl App {
             #[cfg(windows)]
             browse_menu_keys: None,
             browse_synced: None,
+            rename_dialog: rename_dialog::RenameDialog::default(),
             #[cfg(windows)]
             browse_menu_shown: None,
             context_hint_items: None,
@@ -4338,7 +4343,11 @@ impl App {
                     ..
                 }
             );
-        if close {
+        // Esc in the rename dialog closes its list of fields or a capsule's menu first (task #369).
+        let rename_keeps = !matches!(event, WindowEvent::CloseRequested)
+            && self.dialog.as_ref().map(|d| d.kind()) == Some(dialog::DialogKind::RenameMany)
+            && self.rename_dialog.wants_esc();
+        if close && !rename_keeps {
             let kind = self.dialog.as_ref().map(|d| d.kind());
             self.route_dialog_outcome(DialogOutcome::Dismissed(kind));
             return;
@@ -4353,10 +4362,16 @@ impl App {
         // #104): applied *live* (behind the dialog) once the `d` borrow is released, so it's
         // independent of which window closes the modal or whether OK is ever clicked.
         let mut optout_change: Option<bool> = None;
+        let mut rename_choice: Option<(dialog::DialogKind, usize, bool)> = None;
         // Disjoint fields, borrowed apart: the Settings preview needs the core's rasterizer
         // while the dialog window is borrowed mutably. Destructuring is what makes that
         // legal — `self.dialog.as_mut()` alongside `self.core.subtitles` would not be.
-        let App { dialog, core, .. } = self;
+        let App {
+            dialog,
+            core,
+            rename_dialog,
+            ..
+        } = self;
         if let Some(d) = dialog.as_mut() {
             let repaint = d.on_event(&event);
             match &event {
@@ -4372,7 +4387,30 @@ impl App {
                     if d.kind() == dialog::DialogKind::Settings {
                         d.speech_rows = core.speech_model_rows();
                     }
-                    d.render(core.subtitles.rasterizer_mut());
+                    // The rename dialog (task #369): what was typed goes to the core, what it has comes back, and the dialog
+                    // is lent to the frame.
+                    let renaming = d.kind() == dialog::DialogKind::RenameMany;
+                    if renaming {
+                        if !rename_dialog.began() {
+                            rename_dialog.begin(core);
+                        }
+                        rename_dialog.refresh(core);
+                    }
+                    d.render(
+                        core.subtitles.rasterizer_mut(),
+                        renaming.then_some(&mut *rename_dialog),
+                    );
+                    if renaming {
+                        for action in rename_dialog.take_actions() {
+                            match action {
+                                rename_dialog::Action::Go => core.rename_go(),
+                                rename_dialog::Action::Cancel => core.rename_cancel(),
+                            }
+                        }
+                        // What was typed this frame is asked of the core at once, for the next frame to show.
+                        rename_dialog.refresh(core);
+                    }
+                    rename_choice = d.take_choice().map(|c| (d.kind(), c, d.remember));
                     for action in d.take_speech_actions() {
                         use dialog::SpeechAction as S;
                         match action {
@@ -4392,6 +4430,27 @@ impl App {
                         d.request_redraw();
                     }
                 }
+            }
+        }
+        // A question about renaming many files was answered (task #369). The core closes it.
+        if let Some((kind, choice, alike)) = rename_choice {
+            use blaze_app_core::app_core_impl::rename_many::AfterCrash;
+            use blaze_app_core::rename_batch::Answer;
+            match kind {
+                dialog::DialogKind::RenameQuestion => self.core.rename_answer(match choice {
+                    0 if alike => Answer::SkipAlike,
+                    0 => Answer::Skip,
+                    1 => Answer::Again,
+                    _ => Answer::Stop,
+                }),
+                dialog::DialogKind::RenameInterrupted => {
+                    self.core.rename_after_crash(match choice {
+                        0 => AfterCrash::PutBack,
+                        1 => AfterCrash::Finish,
+                        _ => AfterCrash::Leave,
+                    })
+                }
+                _ => {}
             }
         }
         // Apply the archive opt-out the moment its checkbox changed — before any close path,
@@ -4815,6 +4874,12 @@ impl App {
                     // new variants a compile error.
                     contract::CoreEffect::PanelsChanged => {
                         self.overlay_dirty = true;
+                        // The rename dialog shows a new plan as soon as there is one (task #369).
+                        if let Some(d) = self.dialog.as_ref() {
+                            if d.kind() == dialog::DialogKind::RenameMany {
+                                d.request_redraw();
+                            }
+                        }
                         // Browse shown or put away by the core, from its key in the keymap: the pane follows.
                         if browse_pane::kind().is_some()
                             && self.browse_synced != Some(self.core.browse_visible())
@@ -4845,11 +4910,25 @@ impl App {
                     } => {
                         self.open_confirm_delete(&name, many, to_trash);
                     }
-                    // Only for a host that has the dialog (`rename_many.has_dialog`, task #369), which this one hasn't yet.
-                    contract::CoreEffect::ShowRenameQuestion { .. } => {
-                        self.core.rename_answer(blaze_app_core::rename_batch::Answer::Stop);
+                    // Renaming many files (task #369): one can't be renamed, or an earlier renaming was interrupted.
+                    contract::CoreEffect::ShowRenameQuestion { title, text } => {
+                        self.pending_dialog = Some(DialogRequest::Simple {
+                            kind: dialog::DialogKind::RenameQuestion,
+                            message: format!("{title}\n{text}"),
+                            password_error: String::new(),
+                            archive_optout: false,
+                            store_url: None,
+                        });
                     }
-                    contract::CoreEffect::ShowRenameInterrupted { .. } => {}
+                    contract::CoreEffect::ShowRenameInterrupted { title, text } => {
+                        self.pending_dialog = Some(DialogRequest::Simple {
+                            kind: dialog::DialogKind::RenameInterrupted,
+                            message: format!("{title}\n{text}"),
+                            password_error: String::new(),
+                            archive_optout: false,
+                            store_url: None,
+                        });
+                    }
                     contract::CoreEffect::ShowQuitPrompt { message } => {
                         self.pending_dialog = Some(DialogRequest::Simple {
                             kind: dialog::DialogKind::QuitPrompt,
@@ -4877,7 +4956,12 @@ impl App {
                         self.open_codec_offer(&message, &store_url);
                     }
                     // Close the open dialog window (NS0 5.6 — the ubiquitous dialog-outcome close).
-                    contract::CoreEffect::CloseDialog => self.dialog = None,
+                    contract::CoreEffect::CloseDialog => {
+                        if self.dialog.as_ref().map(|d| d.kind()) == Some(dialog::DialogKind::RenameMany) {
+                            self.rename_dialog.end();
+                        }
+                        self.dialog = None;
+                    }
                     // Put the password dialog into its "Checking…" state while validating.
                     contract::CoreEffect::SetDialogChecking => {
                         if let Some(d) = self.dialog.as_mut() {
@@ -7035,10 +7119,9 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         contract::DialogKind::GoToDate
         | contract::DialogKind::ChooseAlbum
         | contract::DialogKind::NameAlbum => None,
-        // Not here yet (task #369), so nobody opens it: `rename_many.has_dialog`.
-        contract::DialogKind::RenameMany
-        | contract::DialogKind::RenameQuestion
-        | contract::DialogKind::RenameInterrupted => None,
+        contract::DialogKind::RenameMany => Some(dialog::DialogKind::RenameMany),
+        contract::DialogKind::RenameQuestion => Some(dialog::DialogKind::RenameQuestion),
+        contract::DialogKind::RenameInterrupted => Some(dialog::DialogKind::RenameInterrupted),
         contract::DialogKind::ExportSize => Some(dialog::DialogKind::ExportSize),
         contract::DialogKind::QuitPrompt => Some(dialog::DialogKind::QuitPrompt),
         contract::DialogKind::LoseSelection => Some(dialog::DialogKind::LoseSelection),
@@ -7067,6 +7150,9 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::QuitPrompt => contract::DialogKind::QuitPrompt,
         dialog::DialogKind::LoseSelection => contract::DialogKind::LoseSelection,
         dialog::DialogKind::CopyPrompt => contract::DialogKind::CopyPrompt,
+        dialog::DialogKind::RenameMany => contract::DialogKind::RenameMany,
+        dialog::DialogKind::RenameQuestion => contract::DialogKind::RenameQuestion,
+        dialog::DialogKind::RenameInterrupted => contract::DialogKind::RenameInterrupted,
     }
 }
 
@@ -7589,6 +7675,8 @@ fn main() {
         startup_settings,
         &overrides,
     );
+    // This shell has the dialog for renaming many files (task #369), and its questions.
+    app.core.rename_many.has_dialog = true;
     // Hand the deferred open (archive or folder scan) to the app; `resumed` fires it once
     // the window and engine are up.
     if deferred {

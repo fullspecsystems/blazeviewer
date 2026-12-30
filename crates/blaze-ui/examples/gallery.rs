@@ -29,6 +29,7 @@ struct Gallery {
     fullscreen: bool,
     scale_mode: usize,
     tab: usize,
+    shown_as: usize,
     letterbox: [f32; 3],
     text: String,
     password: String,
@@ -47,6 +48,7 @@ impl Default for Gallery {
             fullscreen: false,
             scale_mode: 0,
             tab: 0,
+            shown_as: 0,
             letterbox: [0.05, 0.05, 0.06],
             text: String::new(),
             password: String::new(),
@@ -179,6 +181,9 @@ impl Gallery {
                 (2, "Shortcuts", Some(blaze_ui::icon::Icon::Keyboard)),
             ],
         );
+
+        blaze_ui::section_label(ui, p, "Segmented (a choice in a row of controls)");
+        blaze_ui::segmented(ui, p, &mut self.shown_as, &[(0, "Fields"), (1, "Pattern")]);
 
         blaze_ui::section_label(ui, p, "Toggle");
         ui.horizontal(|ui| {

@@ -379,6 +379,9 @@ struct Shared {
     pressed: Option<At>,
     /// How many rows are selected: the photo on screen has no outline when its row is the only one.
     selected_count: usize,
+    /// How many the selection's commands are about, as the core counts them, and whether folders are among them: "Rename 12
+    /// Items…".
+    picked: (usize, bool),
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
     /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
@@ -673,6 +676,28 @@ pub(super) fn viewing_menu(owner: HWND, x: i32, y: i32) {
 }
 
 /// What a right-click on a folder offers, in the tree or in the list (`at`).
+/// The menu's ways of renaming, with these ids: Rename and Advanced Rename… for one, and "Rename 12 Files…" for several
+/// (task #369). The tree's folder (`picked` None) has only Rename.
+fn rename_items(picked: Option<(usize, bool)>, flags: u32) -> Vec<(usize, String, u32)> {
+    let Some((count, folders)) = picked else {
+        return vec![(RENAME, "Rename".into(), flags)];
+    };
+    browse_pane::rename_items(count, folders)
+        .into_iter()
+        .map(|(item, label)| {
+            let id = match item {
+                browse_pane::RenameItem::One => RENAME,
+                browse_pane::RenameItem::Many => RENAME_MANY,
+            };
+            (id, label, flags)
+        })
+        .collect()
+}
+
+const RENAME: usize = 6;
+const RENAME_MANY: usize = 7;
+
+/// `picked`: how many the menu's commands are about, and whether folders are among them; `None` in the tree.
 pub(super) fn folder_menu(
     owner: HWND,
     x: i32,
@@ -680,24 +705,30 @@ pub(super) fn folder_menu(
     path: &Path,
     pinned: bool,
     at: Option<At>,
-    one: bool,
+    picked: Option<(usize, bool)>,
 ) {
     const OPEN: usize = 1;
     const VIEW: usize = 2;
     const PIN: usize = 3;
     const SHOW: usize = 4;
     const COPY: usize = 5;
-    const RENAME: usize = 6;
-    let items = [
+    let renames = rename_items(picked, 0);
+    let mut items: Vec<(usize, &str, u32)> = vec![
         (OPEN, "Open", 0),
         (VIEW, "View folder", 0),
         (PIN, if pinned { "Unpin" } else { "Pin" }, 0),
         (0, "", 0),
-        (RENAME, "Rename", if one { 0 } else { MF_GRAYED }),
+    ];
+    items.extend(
+        renames
+            .iter()
+            .map(|(id, label, flags)| (*id, label.as_str(), *flags)),
+    );
+    items.extend([
         (0, "", 0),
         (SHOW, "Show in File Explorer", 0),
         (COPY, "Copy as path", 0),
-    ];
+    ]);
     match popup(owner, x, y, &items) {
         OPEN => push(match at {
             Some(at) => Event::Open(at),
@@ -718,6 +749,7 @@ pub(super) fn folder_menu(
             Some(_) => Event::NamePicked,
             None => Event::NameTreeFolder(path.to_path_buf()),
         }),
+        RENAME_MANY => push(Event::RenameMany),
         PIN if pinned => push(Event::Unpin(path.to_path_buf())),
         PIN => push(Event::Pin(path.to_path_buf())),
         SHOW => show_in_explorer(path),
@@ -727,24 +759,28 @@ pub(super) fn folder_menu(
 }
 
 /// What a right-click on a file offers.
-fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At, one: bool) {
+fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At, picked: (usize, bool)) {
     const OPEN: usize = 1;
     const SHOW: usize = 4;
     const COPY: usize = 5;
-    const RENAME: usize = 6;
     let on = if path.is_some() { 0 } else { MF_GRAYED };
-    let items = [
-        (OPEN, "Open", 0),
-        (0, "", 0),
-        // One row at a time: grey when the row is one of several selected (the owner, 2026-12-29).
-        (RENAME, "Rename", if one { on } else { MF_GRAYED }),
+    // One file has its field in the list and Advanced Rename…; several have the dialog (the owner, 2026-12-29).
+    let renames = rename_items(Some(picked), on);
+    let mut items: Vec<(usize, &str, u32)> = vec![(OPEN, "Open", 0), (0, "", 0)];
+    items.extend(
+        renames
+            .iter()
+            .map(|(id, label, flags)| (*id, label.as_str(), *flags)),
+    );
+    items.extend([
         (0, "", 0),
         (SHOW, "Show in File Explorer", on),
         (COPY, "Copy as path", on),
-    ];
+    ]);
     match (popup(owner, x, y, &items), path) {
         (OPEN, _) => push(Event::Open(at)),
         (RENAME, Some(_)) => push(Event::NamePicked),
+        (RENAME_MANY, Some(_)) => push(Event::RenameMany),
         (SHOW, Some(path)) => show_in_explorer(path),
         (COPY, Some(path)) => copy_path(owner, path),
         _ => {}
@@ -2102,6 +2138,10 @@ impl NativePane {
                 send(self.list, LVM_ENSUREVISIBLE, row, 0);
             }
         }
+        let picked = match view.selected > 1 {
+            true => (core.browse_trash_count(), core.browse_picks_folders()),
+            false => (view.selected, false),
+        };
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             s.rows.iter_mut().for_each(|r| r.selected = false);
@@ -2111,6 +2151,7 @@ impl NativePane {
                 }
             }
             s.selected_count = view.selected;
+            s.picked = picked;
         });
         self.focus = view.focus;
         // SAFETY: repaint our own control: the outline at the photo on screen goes by the selection.
@@ -3586,11 +3627,16 @@ unsafe extern "system" fn list_proc(
                 if !selected {
                     push(Event::Click(at));
                 }
-                // A row outside the selection is that row alone; one of several selected can't be renamed.
-                let one = !selected || SHARED.with(|s| s.borrow().selected_count) <= 1;
+                // A row outside the selection is that row alone; one of several selected means all of them.
+                let picked = match selected {
+                    true => SHARED.with(|s| s.borrow().picked),
+                    false => (1, folder),
+                };
                 match (folder, path) {
-                    (true, Some(path)) => folder_menu(h, x, y, &path, pinned, Some(at), one),
-                    (_, path) => file_menu(h, x, y, path.as_deref(), at, one),
+                    (true, Some(path)) => {
+                        folder_menu(h, x, y, &path, pinned, Some(at), Some(picked))
+                    }
+                    (_, path) => file_menu(h, x, y, path.as_deref(), at, picked),
                 }
             } else {
                 view_menu(h, x, y);
