@@ -753,6 +753,35 @@ fn a_name_is_asked_for_once() {
     assert_eq!(named(&mut core).as_deref(), Some(new));
 }
 
+/// A new folder is undone while somebody is in it. Browse goes back to where it was made, and the sidebar has no row for it (Fabio, 2026-12-30: it stayed there, and
+/// said that the folder isn't there anymore).
+#[test]
+fn undoing_a_new_folder_leads_out_of_it() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_take_keys(true);
+    core.browse_new_folder().unwrap();
+    done(&mut core);
+    let new = root.join("trip").join(crate::folder_work::UNTITLED);
+    core.browse_to(new.clone());
+    settle(&mut core);
+    assert_eq!(core.browse_view().folder, Some(new.clone()));
+    core.undo();
+    done(&mut core);
+    assert!(!new.exists());
+    assert_eq!(core.browse_view().folder, Some(root.join("trip")));
+    assert_eq!(row_there(&core, crate::folder_work::UNTITLED), None);
+    let tree: Vec<_> = core
+        .browse_tree_rows()
+        .iter()
+        .map(|r| r.name.to_string())
+        .collect();
+    assert!(
+        !tree.contains(&crate::folder_work::UNTITLED.to_string()),
+        "{tree:?}"
+    );
+}
+
 fn row_there(core: &AppCore, name: &str) -> Option<usize> {
     (0..core.browse_view().rows).find(|&r| core.browse_row(r).unwrap().name == name)
 }

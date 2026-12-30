@@ -306,6 +306,13 @@ final class RenameTests: XCTestCase {
                 XCTAssertTrue(text === all.min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }, "Find, not Replace with")
             }
         }
+        // A click on another way takes the field away that had the keys, and the first one of the new way has them.
+        for way in RenameModel.Way.allCases {
+            rename.way = way
+            laidOut()
+            let text = try XCTUnwrap(panel.firstResponder as? NSTextView, "\(way)")
+            XCTAssertTrue(text.isEditable && text.window === panel, "\(way)")
+        }
         for size in [RenameView.size, RenameView.least] {
             panel.setContentSize(size)
             let table = try XCTUnwrap(views(try XCTUnwrap(panel.contentView)).compactMap { $0 as? NSTableView }.first)

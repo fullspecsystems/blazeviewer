@@ -191,6 +191,7 @@ impl Batch {
                 (format!("New folder {now}"), Some(FolderWork::Remove { at }))
             }
             FolderWork::Remove { at } => {
+                self.folders_gone.push(at.clone());
                 let parent = at.parent().unwrap_or(&at).to_path_buf();
                 let back = FolderWork::New {
                     parent,

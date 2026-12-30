@@ -2795,6 +2795,24 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 395,
+        "title": "Browse: folders that are only open in the sidebar don't hear of changes",
+        "description": "Found by Armin, 2026-12-30: a folder that's open in the sidebar's tree, while another one is listed, doesn't show what another program adds or takes away in it, because browse_watched covers the listed folder and those open in the list. Finder and Explorer update them. Watching them costs a handle each, so there has to be a limit, and network drives stay out as for the list. Until then going to the folder, or coming back to Blaze, reads it again.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 396,
+        "title": "Browse: move or copy what's checked into the folder that's listed",
+        "description": "Found by Fabio as a newcomer, 2026-12-30: after checking photos and making a new folder for them, no command brings them there. File > Move Checked To only offers the Quick Sort folders, and without any it says No Folders Configured. Dropping them on the folder works. Idea: two commands, \"Move 3 Checked Files Here\" and \"Copy 3 Checked Files Here\", in the menu of the list's empty part and in File, for the folder that's listed. It's visible UI, so the owner decides first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

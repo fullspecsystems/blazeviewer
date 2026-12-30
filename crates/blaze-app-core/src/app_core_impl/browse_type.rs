@@ -163,8 +163,7 @@ impl AppCore {
 
     /// The shortcut that checks files in the list, where a bare letter belongs to a name.
     pub fn browse_check_key(&self) -> Option<String> {
-        let keys = self.keymap.bindings_for(Action::ToggleSelected);
-        let chord = keys.iter().find(|k| k.ctrl || k.logo || k.alt);
+        let chord = self.keymap.works_in_a_list(Action::ToggleSelected);
         chord.map(|k| k.shortcut_label())
     }
 

@@ -561,6 +561,54 @@ final class BrowseTests: XCTestCase {
         }
     }
 
+    /// Whoever clicks a photo's row, a picture of the grid or a folder in the sidebar has left the filter, and types a name or a command there (Fabio, 2026-12-30).
+    func testAClickInTheListLeavesTheFilter() throws {
+        open("Iceland")
+        let (list, table, _) = try aList()
+        let window = try XCTUnwrap(table.window)
+        let filter = NSSearchField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        table.addSubview(filter)
+        let typing = { window.makeFirstResponder(filter); XCTAssertNotNil(filter.currentEditor()) }
+        for row in [1, -1] {
+            typing()
+            list.click(row: row)
+            XCTAssertNil(filter.currentEditor(), "a click on row \(row)")
+            XCTAssertTrue(browse.state.hasKeys)
+        }
+        typing()
+        list.click(row: 2, with: .command)
+        XCTAssertNil(filter.currentEditor())
+        // Text that somebody only reads keeps what's selected in it.
+        let text = NSTextView(frame: filter.frame)
+        table.addSubview(text)
+        window.makeFirstResponder(text)
+        list.click(row: 1)
+        XCTAssertTrue(window.firstResponder === text)
+    }
+
+    /// Edit > Redo is for text that has one. It could always be chosen and did nothing (Fabio, 2026-12-30).
+    func testRedoIsOnlyForText() throws {
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        MenuBar.nameRedo(redo, nil)
+        XCTAssertFalse(redo.isEnabled, "nobody types")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        text.allowsUndo = true
+        window.contentView = text
+        window.makeFirstResponder(text)
+        text.insertText("Norway", replacementRange: NSRange(location: 0, length: 0))
+        text.breakUndoCoalescing()
+        MenuBar.nameRedo(redo, text)
+        XCTAssertFalse(redo.isEnabled, "nothing has been undone yet")
+        text.undoManager?.undo()
+        MenuBar.nameRedo(redo, text)
+        XCTAssertTrue(redo.isEnabled)
+        MenuBar.nameRedo(redo, nil)
+        XCTAssertFalse(redo.isEnabled)
+        XCTAssertEqual(redo.title, "Redo")
+    }
+
     /// A song's card keeps what it says when its drive goes and the window gets another size, which has its picture made again (Fabio, 2026-12-30).
     func testASongKeepsItsCard() throws {
         let (songs, away) = (root.appending(path: "Songs"), root.appending(path: "away"))

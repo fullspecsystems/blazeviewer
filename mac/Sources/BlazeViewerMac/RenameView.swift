@@ -10,6 +10,8 @@ struct RenameView: View {
     @Bindable var rename: RenameModel
     /// How many files, and where they are: the window's title.
     var titled: (String, String) -> Void = { _, _ in }
+    /// Another way was chosen, with other fields.
+    var changed: () -> Void = {}
     /// The fields are as tall as the button beside them, whatever that is on this macOS.
     @State private var buttonHeight: CGFloat = 24
 
@@ -58,6 +60,7 @@ struct RenameView: View {
         }
         .padding(20)
         .frame(minWidth: Self.least.width, idealWidth: Self.size.width, minHeight: Self.least.height, idealHeight: Self.size.height)
+        .onChange(of: rename.way) { changed() }
         .onChange(of: [rename.state.title, rename.state.place], initial: true) { _, new in
             if rename.state.shown { titled(new[0], new[1]) }
         }
