@@ -68,6 +68,8 @@ impl AppCore {
             ToastIcon::AudioTrack => Some(icon::assets::VOLUME),
             ToastIcon::AudioTrackFailed => Some(icon::assets::VOLUME_SLASH),
             ToastIcon::Sorted => Some(icon::assets::FOLDER_DOWN),
+            ToastIcon::Renamed => Some(icon::assets::PENCIL),
+            ToastIcon::NewFolder => Some(icon::assets::FOLDER_PLUS),
         };
         if let Some(hud) = self.hud.as_ref() {
             // A little of the window stays free on both sides.

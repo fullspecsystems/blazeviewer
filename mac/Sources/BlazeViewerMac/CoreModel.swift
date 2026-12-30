@@ -3235,6 +3235,8 @@ final class CoreModel {
         // and it pairs with the Quick Sort tab's own tray icon. (There is no
         // `folder.badge.arrow.down` in SF Symbols; checked.)
         case 16: return "tray.and.arrow.down.fill"  // Sorted into a folder
+        case 17: return "pencil"  // Renamed
+        case 18: return "folder.fill.badge.plus"  // A new folder
         default: return nil  // None
         }
     }

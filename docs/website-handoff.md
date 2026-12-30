@@ -77,6 +77,7 @@ Folder, Undo, deleting or moving files.
 - **Move 3 Checked Files Here, Copy 3 Checked Files Here:** in the File menu, and by right-clicking an empty part of the list or the grid. They're about the folder that's listed. With a folder
   selected, as right after New Folder, they say "to “Best”" and go there, as they do in the menu of a folder's row. What's been moved or copied isn't checked any more, and Undo brings both back. (On all three systems.)
 - **View Folder's tooltip** says what the button loads: "Load everything in this folder into the viewer", or the name of the selected folder. With a photo selected it named the photo.
+- **The message after renaming** has a pencil, and the one after New Folder a folder with a plus. Both had the sign for "moved into a folder".
 - **The Linux menus say "Show in File Manager"** and "Show Last Export in File Manager". They said File Explorer, which is a program on Windows.
 - **Browse on Linux:** the edge between the browser and the picture can be dragged, and Ctrl+click and Shift+click select several rows, as on the Mac and Windows.
 - **Several folders viewed together** are rows of the list, open, with their files below. The grid has all of their pictures side by side.

@@ -249,6 +249,10 @@ pub enum ToastIcon {
     /// a bin glyph on a *successful file* reads as "deleted", which is exactly the wrong
     /// thing to flash at someone who just moved a photo somewhere on purpose.
     Sorted = 16,
+    /// Files or a folder have another name (the owner, 2026-12-30: it had the folder with the arrow, and nothing went anywhere).
+    Renamed = 17,
+    /// A new folder was made.
+    NewFolder = 18,
 }
 
 impl ToastIcon {

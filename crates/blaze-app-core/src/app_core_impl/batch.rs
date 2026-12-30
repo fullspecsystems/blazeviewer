@@ -809,7 +809,9 @@ impl AppCore {
                 let icon = match b.what {
                     What::Trash => ToastIcon::Recycle,
                     What::Delete => ToastIcon::Delete,
-                    What::File { .. } | What::Rename | What::NewFolder => ToastIcon::Sorted,
+                    What::File { .. } => ToastIcon::Sorted,
+                    What::Rename => ToastIcon::Renamed,
+                    What::NewFolder => ToastIcon::NewFolder,
                     What::Undo => ToastIcon::Undo,
                 };
                 self.show_toast_icon(&one.unwrap_or_else(|| b.finished()), icon);

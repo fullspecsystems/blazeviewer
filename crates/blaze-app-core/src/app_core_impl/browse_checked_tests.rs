@@ -429,3 +429,29 @@ fn undoing_a_copy_of_what_is_checked_brings_the_checks_back() {
     assert!(!root.join("best/c.jpg").exists() && root.join("other/c.jpg").exists());
     assert_eq!(core.browse_checked().count, 2);
 }
+
+/// A renamed file has a pencil beside the message, and a new folder one of its own. Both had the folder with the arrow, as if something had gone into it.
+#[test]
+fn a_new_name_and_a_new_folder_have_their_own_signs() {
+    use crate::ToastIcon;
+    let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg", "best/d.jpg"]);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.native_toast = true;
+    let sign = |core: &AppCore| core.toast_native.as_ref().map(|t| t.icon);
+    let a = row(&core, "a.jpg");
+    core.browse_rename(a, "Harbour.jpg").unwrap();
+    done(&mut core);
+    assert_eq!(said(&core), "Renamed to Harbour.jpg");
+    assert_eq!(sign(&core), Some(ToastIcon::Renamed));
+    core.browse_new_folder().unwrap();
+    done(&mut core);
+    assert_eq!(sign(&core), Some(ToastIcon::NewFolder), "{}", said(&core));
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    let b = row(&core, "b.jpg");
+    assert!(core.browse_check(b, false));
+    assert!(core.browse_put_checked(Some(&root.join("best")), true));
+    done(&mut core);
+    assert_eq!(sign(&core), Some(ToastIcon::Sorted), "{}", said(&core));
+}

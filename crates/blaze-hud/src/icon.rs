@@ -62,6 +62,10 @@ pub mod assets {
     /// *successful file* reads as "deleted", which is alarming for an operation that moved
     /// the photo somewhere on purpose.
     pub const FOLDER_DOWN: &str = include_str!("../icons/folder-arrow-down.svg");
+    /// A new folder was made.
+    pub const FOLDER_PLUS: &str = include_str!("../icons/folder-plus.svg");
+    /// Files or a folder have another name.
+    pub const PENCIL: &str = include_str!("../icons/pencil.svg");
     /// Up caret — the folder tree's clickable "n more above" paging marker.
     pub const CARET_UP: &str = include_str!("../icons/caret-up.svg");
     /// Down caret — the folder tree's clickable "n more below" paging marker.
