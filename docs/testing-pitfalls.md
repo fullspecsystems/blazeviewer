@@ -16,6 +16,11 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   window's rectangle with `GetSystemMetrics(SM_CYSCREEN)` and `SM_CXSCREEN`, or give the test window a fixed size and place
   that fit. `PrintWindow` with `PW_RENDERFULLCONTENT` asks the window for its own pixels and isn't affected, which makes
   it a good second opinion. (Hit 2026-12-26: it looked like subtitles turning the letterbox white, in 0.8.0 too.)
+- **The picture stays at the window's old size, with black to the right and below, after a test moves or sizes the window:**
+  the capture API's copy of the window can lag a second or two behind a `SetWindowPos`, while the window has long been
+  drawn at its new size. It also hides a message (toast) drawn meanwhile. `PrintWindow` with `PW_RENDERFULLCONTENT` shows
+  the window as it is; or wait two seconds after a move before capturing. (Hit 2026-12-30: it looked like the viewer
+  stopped drawing after a dialog closed.)
 - **The picture area and toolbar white, while the menu and other window parts are drawn:** check which graphics adapter
   drives that monitor (`EnumDisplayDevices`: each `\\.\DISPLAYn` names its adapter). A Vulkan window *made* on a monitor
   of the board's own graphics, while Blaze draws on the card, showed nothing until the fix in `render_monitor.rs`; one made

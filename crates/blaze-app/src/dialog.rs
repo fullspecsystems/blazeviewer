@@ -91,6 +91,10 @@ pub enum DialogKind {
     RenameQuestion,
     /// Blaze had stopped in the middle of renaming: Put Old Names Back, Finish Renaming or Leave as It Is.
     RenameInterrupted,
+    /// Rename for the file on screen (task #369): its name, selected without its ending, a line for what's wrong with
+    /// what's typed, and Rename/Cancel. Rename surfaces as [`take_confirm_result`](DialogWindow::take_confirm_result)
+    /// `Some(true)` with the name via [`take_submitted_name`](DialogWindow::take_submitted_name).
+    NameFile,
 }
 
 /// Which section of the Settings dialog is showing. Edits auto-save live across every
@@ -609,6 +613,12 @@ pub struct DialogWindow {
     choice: Option<usize>,
     /// The title the window has, for a dialog whose title changes (the rename dialog's file count).
     title: String,
+    /// The name typed in [`DialogKind::NameFile`], why it can't be that one (from the core), whether its part before the
+    /// ending is still to be selected, and the one that was submitted.
+    name_input: String,
+    name_error: Option<String>,
+    name_select: bool,
+    submitted_name: Option<String>,
 }
 
 /// The title bar's buttons. A dialog that can't be resized has only Close, as Windows' own
@@ -648,7 +658,8 @@ fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
         DialogKind::RenameMany => (780.0, 620.0, true, "Rename".to_string()),
         DialogKind::RenameQuestion | DialogKind::RenameInterrupted => {
             (500.0, 240.0, false, blaze_app_core::APP_NAME.to_string())
-        } // A touch taller than Loading for the extra current-folder line under the count.
+        }
+        DialogKind::NameFile => (480.0, 200.0, false, "Rename".to_string()), // A touch taller than Loading for the extra current-folder line under the count.
     }
 }
 
@@ -929,6 +940,7 @@ impl DialogWindow {
                     | DialogKind::AskImage
                     | DialogKind::GoToPage
                     | DialogKind::ExportSize
+                    | DialogKind::NameFile
             ),
             next_repaint: None,
             progress: None,
@@ -936,6 +948,14 @@ impl DialogWindow {
             remember: false,
             choice: None,
             title: String::new(),
+            name_input: if kind == DialogKind::NameFile {
+                message.to_string()
+            } else {
+                String::new()
+            },
+            name_error: None,
+            name_select: kind == DialogKind::NameFile,
+            submitted_name: None,
             archive_optout_polled: false,
             store_url: None,
         };
@@ -1200,6 +1220,18 @@ impl DialogWindow {
     /// `raster` is the **app's** subtitle rasterizer, lent for the Settings preview — never
     /// one of this window's own. See [`PreviewCtx`]. `None` while the font worker is still
     /// building it (or for any dialog that isn't Settings).
+    /// The name typed in [`DialogKind::NameFile`] when Rename was clicked, once.
+    pub fn take_submitted_name(&mut self) -> Option<String> {
+        self.submitted_name.take()
+    }
+
+    /// Why that name can't be it: the dialog stays, with this under the field.
+    pub fn set_name_error(&mut self, why: String) {
+        self.name_error = Some(why);
+        self.focus_password = true;
+        self.request_redraw();
+    }
+
     /// The button chosen in a question with three, once: 0 is the default one.
     pub fn take_choice(&mut self) -> Option<usize> {
         self.choice.take()
@@ -1254,6 +1286,9 @@ impl DialogWindow {
         let remember = &mut self.remember;
         let mut confirm_click: Option<bool> = None;
         let mut choice: Option<usize> = None;
+        let name_input = &mut self.name_input;
+        let name_error = &mut self.name_error;
+        let name_select = &mut self.name_select;
         let mut full_output = ctx.run(raw_input, |ctx| match kind {
             DialogKind::About => {
                 refresh_about_logo(ctx, dark_ui, about_logo);
@@ -1350,6 +1385,9 @@ impl DialogWindow {
                     None,
                 );
             }
+            DialogKind::NameFile => {
+                confirm_click = name_dialog(ctx, name_input, name_error, name_select, take_focus);
+            }
         });
         if choice.is_some() {
             self.choice = choice;
@@ -1399,6 +1437,10 @@ impl DialogWindow {
             // On Ask, snapshot the typed question for the core to run through describe.
             if confirm_click == Some(true) && kind == DialogKind::AskImage {
                 self.submitted_ask = Some(self.ask_input.clone());
+            }
+            // On Rename, the name as typed, for the core to try.
+            if confirm_click == Some(true) && kind == DialogKind::NameFile {
+                self.submitted_name = Some(self.name_input.clone());
             }
             // On OK, the typed size (out-of-range entries never enable OK).
             if confirm_click == Some(true) && kind == DialogKind::ExportSize {
@@ -1869,6 +1911,80 @@ fn quit_dialog(ctx: &egui::Context, message: &str, remember: &mut bool) -> Optio
                 ui.add_space(pbui::GAP);
                 ui.checkbox(remember, "Remember my choice");
             });
+        });
+    result
+}
+
+/// Rename for the file on screen (task #369): the name, its part before the ending selected at first, as in Browse's row; a
+/// line under it says what's wrong with what's typed, from the core's rules while typing and from the core after Rename.
+fn name_dialog(
+    ctx: &egui::Context,
+    input: &mut String,
+    error: &mut Option<String>,
+    select: &mut bool,
+    take_focus: bool,
+) -> Option<bool> {
+    let mut result = None;
+    let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+    let trouble = blaze_app_core::name_trouble(input);
+    let can = trouble.is_none();
+    button_bar(ctx, "name_bar", |ui| {
+        if pbui::secondary_button(ui, "Cancel").clicked() {
+            result = Some(false);
+        }
+        let rename = ui
+            .add_enabled_ui(can, |ui| pbui::primary_button(ui, &p, "Rename"))
+            .inner;
+        if rename.clicked() {
+            result = Some(true);
+        }
+    });
+    egui::CentralPanel::default()
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            ui.label(egui::RichText::new("Name").size(MSG_SIZE));
+            ui.add_space(8.0);
+            let id = egui::Id::new("name_file_field");
+            if std::mem::take(select) {
+                // The name without its ending is selected, so that typing replaces just that.
+                let stem = match input.rfind('.') {
+                    Some(dot) if dot > 0 => input[..dot].chars().count(),
+                    _ => input.chars().count(),
+                };
+                let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(stem),
+                    )));
+                state.store(ctx, id);
+            }
+            let before = input.clone();
+            let resp = ui.add(
+                pbui::text_field(ui, input, "")
+                    .id(id)
+                    .desired_width(f32::INFINITY),
+            );
+            if take_focus {
+                resp.request_focus();
+            }
+            if *input != before {
+                *error = None;
+            }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && can {
+                result = Some(true);
+            }
+            // One row, always laid out, so that a message doesn't move anything.
+            ui.add_space(8.0);
+            let why = error.as_deref().or(trouble);
+            ui.colored_label(
+                match why {
+                    Some(_) => egui::Color32::from_rgb(220, 90, 90),
+                    None => egui::Color32::TRANSPARENT,
+                },
+                why.unwrap_or(" "),
+            );
         });
     result
 }
@@ -4736,6 +4852,74 @@ mod tests {
 #[cfg(test)]
 mod about_layout_tests {
     use super::*;
+
+    /// Rename for the file on screen: its name is selected without the ending, a name that can't be says why and can't be
+    /// chosen, and Return renames with a good one (task #369).
+    #[test]
+    fn the_name_is_selected_without_its_ending_and_checked() {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        blaze_ui::apply_style(&ctx, true);
+        let (mut input, mut error, mut select) = ("Trip 01.jpg".to_string(), None, true);
+        let run =
+            |input: &mut String, error: &mut Option<String>, select: &mut bool, events, focus| {
+                let raw = egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(480.0, 200.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = None;
+                let _ = ctx.run(raw, |ctx| {
+                    out = name_dialog(ctx, input, error, select, focus)
+                });
+                out
+            };
+        assert_eq!(
+            run(&mut input, &mut error, &mut select, Vec::new(), true),
+            None
+        );
+        let _ = run(&mut input, &mut error, &mut select, Vec::new(), false);
+        let id = egui::Id::new("name_file_field");
+        let range =
+            egui::text_edit::TextEditState::load(&ctx, id).and_then(|s| s.cursor.char_range());
+        let ends = range.map(|r| {
+            (
+                r.primary.index.min(r.secondary.index),
+                r.primary.index.max(r.secondary.index),
+            )
+        });
+        assert_eq!(ends, Some((0, 7)), "\"Trip 01\" is selected, not \".jpg\"");
+        // Typing replaces it.
+        let typed = vec![egui::Event::Text("Lake?".into())];
+        let _ = run(&mut input, &mut error, &mut select, typed, false);
+        assert_eq!(input, "Lake?.jpg");
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        if cfg!(windows) {
+            assert!(blaze_app_core::name_trouble(&input).is_some());
+            let out = run(
+                &mut input,
+                &mut error,
+                &mut select,
+                vec![enter.clone()],
+                false,
+            );
+            assert_eq!(out, None, "a name Windows refuses can't be chosen");
+            let _ = run(&mut input, &mut error, &mut select, Vec::new(), true);
+        }
+        input = "Lake.jpg".into();
+        let _ = run(&mut input, &mut error, &mut select, Vec::new(), true);
+        let out = run(&mut input, &mut error, &mut select, vec![enter], false);
+        assert_eq!(out, Some(true), "Return renames");
+    }
 
     /// Lay the card out exactly as `DialogWindow` does — same width, same CentralPanel, same
     /// fonts — and report the height it wants.

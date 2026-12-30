@@ -614,6 +614,8 @@ struct App {
     rename_dialog: rename_dialog::RenameDialog,
     /// Files dropped on the window arrive here: winit has drops on Windows and X11, not yet on Wayland (task #375).
     drops_arrive: bool,
+    /// What File ▸ Rename says now, so that the native items change only when it does.
+    rename_menu_shown: std::cell::RefCell<Option<menu::RenameMenu>>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     #[cfg(windows)]
     browse_menu_shown: Option<Option<bool>>,
@@ -661,6 +663,9 @@ struct App {
     /// The open egui dialog window (Settings / About), or `None`. At most one at a
     /// time; its events are routed by window id in `window_event`.
     dialog: Option<dialog::DialogWindow>,
+    /// The rename window (task #369), beside the viewer and holding nothing up: its own slot, so that the viewer, Browse
+    /// and the other dialogs go on while it's open. It waits, as the viewer does, while `dialog` asks something.
+    rename_window: Option<dialog::DialogWindow>,
     // Both worker handles and their generation counters now live on `AppCore` (task #126):
     // `core.dir_scan`, `core.archive_load`, and the single `core.bg` generation space they
     // share — which is what lets the core cancel a displaced worker of EITHER kind itself,
@@ -1470,6 +1475,7 @@ impl App {
             browse_synced: None,
             rename_dialog: rename_dialog::RenameDialog::default(),
             drops_arrive: true,
+            rename_menu_shown: std::cell::RefCell::new(None),
             #[cfg(windows)]
             browse_menu_shown: None,
             context_hint_items: None,
@@ -1478,6 +1484,7 @@ impl App {
             menu_state: None,
             menu_attached: false,
             dialog: None,
+            rename_window: None,
             pending_launch: None,
             live_audio: None,
             video_audio: None,
@@ -1914,6 +1921,40 @@ impl App {
             .then(|| self.core.browse_sidebar())
     }
 
+    /// File ▸ Rename and Advanced Rename as they are now (task #369).
+    fn rename_menu(&self) -> menu::RenameMenu {
+        let keys = self.browse_keys();
+        let selected = if keys {
+            self.core.browse_view().selected
+        } else {
+            0
+        };
+        let picked = match selected > 1 {
+            true => (
+                self.core.browse_trash_count(),
+                self.core.browse_picks_folders(),
+            ),
+            false => (selected, false),
+        };
+        let checked = if keys {
+            0
+        } else {
+            self.core.checked_to_rename()
+        };
+        menu::rename_menu(keys, selected, picked, self.core.can_modify_file(), checked)
+    }
+
+    /// The native File menu's Rename items, when they've changed (no native menu on Linux: there it does nothing).
+    fn refresh_rename_menu(&self) {
+        let now = self.rename_menu();
+        if self.rename_menu_shown.borrow().as_ref() != Some(&now) {
+            if let Some(items) = &self.selection_items {
+                items.set_rename(&self.core.keymap, &now);
+                *self.rename_menu_shown.borrow_mut() = Some(now);
+            }
+        }
+    }
+
     fn browse_keys(&self) -> bool {
         browse_pane::kind().is_some()
             && self.core.browse_on_screen()
@@ -2038,6 +2079,7 @@ impl App {
             if let Some(pane) = self.browse_native.as_mut() {
                 pane.sync(&mut self.core, (size.width, size.height), top, width, scale);
             }
+            self.refresh_rename_menu();
             // Edit ▸ Select Checked Files goes by whether Browse has the keys, which isn't in the menu's state.
             let keys = self.browse_keys();
             if self.browse_menu_keys != Some(keys) {
@@ -2365,6 +2407,7 @@ impl App {
                     self.core.disc_menu_id() != 0,
                     self.browse_keys(),
                     self.browse_menu_shown(),
+                    &self.rename_menu(),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -2781,6 +2824,7 @@ impl App {
                 self.core.disc_menu_id() != 0,
                 self.browse_keys(),
                 self.browse_menu_shown(),
+                &self.rename_menu(),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -3947,6 +3991,7 @@ impl App {
         if let Some(items) = &self.selection_items {
             items.refresh(&self.core.keymap, state);
         }
+        self.refresh_rename_menu();
         // Edit ▸ Undo title + enabled state (Windows appends the `\tCtrl+Z` hint).
         if let Some(it) = self.undo_item.as_ref() {
             let base = state.undo.as_deref().unwrap_or("Undo");
@@ -4234,15 +4279,29 @@ impl App {
     /// Open (or focus, if already open) one of our egui dialog windows. Only one
     /// dialog is shown at a time; requesting a different kind replaces it.
     fn open_dialog(&mut self, kind: dialog::DialogKind) {
+        // The rename window again: it's about other files now. It takes their presets and keeps what was typed.
+        if kind == dialog::DialogKind::RenameMany {
+            if let Some(w) = self.rename_window.as_ref() {
+                self.rename_dialog.begin(&self.core);
+                w.focus();
+                w.request_redraw();
+                return;
+            }
+        }
         if let Some(d) = self.dialog.as_ref() {
             if d.kind() == kind {
                 d.focus();
                 return;
             }
         }
+        // Rename for the file on screen begins with its name.
+        let message = match kind {
+            dialog::DialogKind::NameFile => self.core.file_to_name().unwrap_or_default(),
+            _ => String::new(),
+        };
         self.pending_dialog = Some(DialogRequest::Simple {
             kind,
-            message: String::new(),
+            message,
             password_error: String::new(),
             archive_optout: false,
             store_url: None,
@@ -4319,6 +4378,39 @@ impl App {
             archive_optout,
             store_url: None,
         });
+    }
+
+    /// An event for the rename window. It goes through [`dialog_event`](Self::dialog_event) with the window lent to the
+    /// dialog's slot, which is empty then: while that slot asks something, the rename window only draws, and a click on it
+    /// brings the question forward.
+    fn rename_window_event(&mut self, event: WindowEvent) {
+        if let Some(asking) = self.dialog.as_ref() {
+            match &event {
+                WindowEvent::RedrawRequested | WindowEvent::Resized(_) => {}
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                } => return asking.focus(),
+                _ => return,
+            }
+        }
+        let asking = self.dialog.take();
+        self.dialog = self.rename_window.take();
+        self.dialog_event(event);
+        self.rename_window = std::mem::replace(&mut self.dialog, asking);
+    }
+
+    /// The rename window goes when there's nothing more in it: renamed, cancelled, or its files gone (task #369).
+    fn follow_rename_window(&mut self) {
+        let Some(w) = self.rename_window.as_ref() else {
+            return;
+        };
+        if self.core.rename_view().is_none() {
+            self.rename_window = None;
+            self.rename_dialog.end();
+        } else {
+            w.request_redraw();
+        }
     }
 
     /// Route an event for the dialog window (egui owns it). Esc / close button
@@ -4428,6 +4520,11 @@ impl App {
                             match action {
                                 rename_dialog::Action::Go => core.rename_go(),
                                 rename_dialog::Action::Cancel => core.rename_cancel(),
+                                rename_dialog::Action::Show(n) => core.rename_show(n, false),
+                                rename_dialog::Action::Copy(rows, only_new) => {
+                                    rename_dialog.copy(core.rename_copy(&rows, only_new));
+                                    d.request_redraw();
+                                }
                             }
                         }
                         // What was typed this frame is asked of the core at once, for the next frame to show.
@@ -4502,6 +4599,21 @@ impl App {
             if shown != prev_shown {
                 self.core.rescan_current_folder();
             }
+        }
+        // Rename for the file on screen (task #369): the core tries the name; what's wrong with it stays in the dialog, and a
+        // good one has closed it. Cancel is the same as Esc.
+        if let (Some(confirmed), Some(dialog::DialogKind::NameFile)) = (answer, kind) {
+            if !confirmed {
+                self.route_dialog_outcome(DialogOutcome::Dismissed(kind));
+                return;
+            }
+            let name = self.dialog.as_mut().and_then(|d| d.take_submitted_name());
+            if let Err(why) = self.core.name_file(name.as_deref().unwrap_or_default()) {
+                if let Some(d) = self.dialog.as_mut() {
+                    d.set_name_error(why);
+                }
+            }
+            return;
         }
         if let Some(confirmed) = answer {
             // Turn the button answer into an outcome, extracting any egui-side payload here
@@ -4897,12 +5009,8 @@ impl App {
                     // new variants a compile error.
                     contract::CoreEffect::PanelsChanged => {
                         self.overlay_dirty = true;
-                        // The rename dialog shows a new plan as soon as there is one (task #369).
-                        if let Some(d) = self.dialog.as_ref() {
-                            if d.kind() == dialog::DialogKind::RenameMany {
-                                d.request_redraw();
-                            }
-                        }
+                        // The rename window shows a new plan as soon as there is one, and goes with the last (task #369).
+                        self.follow_rename_window();
                         // Browse shown or put away by the core, from its key in the keymap: the pane follows.
                         if browse_pane::kind().is_some()
                             && self.browse_synced != Some(self.core.browse_visible())
@@ -4980,9 +5088,6 @@ impl App {
                     }
                     // Close the open dialog window (NS0 5.6 — the ubiquitous dialog-outcome close).
                     contract::CoreEffect::CloseDialog => {
-                        if self.dialog.as_ref().map(|d| d.kind()) == Some(dialog::DialogKind::RenameMany) {
-                            self.rename_dialog.end();
-                        }
                         self.dialog = None;
                     }
                     // Put the password dialog into its "Checking…" state while validating.
@@ -5306,7 +5411,11 @@ impl App {
                         d.set_password_error(&password_error);
                     }
                 }
-                self.dialog = dlg;
+                if kind == dialog::DialogKind::RenameMany {
+                    self.rename_window = dlg;
+                } else {
+                    self.dialog = dlg;
+                }
             }
             DialogRequest::Loading { message, progress } => {
                 let mut dlg = dialog::DialogWindow::open(
@@ -5662,6 +5771,12 @@ impl ApplicationHandler for App {
         // Events for our egui dialog window go to egui, not the photo viewer.
         if self.dialog.as_ref().map(|d| d.id()) == Some(id) {
             self.dialog_event(event);
+            self.drain_effects(event_loop);
+            return;
+        }
+        // And the rename window's to it: its keys never reach the viewer (task #369).
+        if self.rename_window.as_ref().map(|d| d.id()) == Some(id) {
+            self.rename_window_event(event);
             self.drain_effects(event_loop);
             return;
         }
@@ -6890,15 +7005,15 @@ impl ApplicationHandler for App {
         // hover fade only advances when a frame is requested) and surface its next repaint
         // deadline. Host-side — a second winit window + egui, which the macOS host renders
         // natively instead.
-        let dialog_repaint = self.dialog.as_ref().and_then(|d| d.repaint_at());
-        if let Some(at) = dialog_repaint {
-            if now >= at {
-                if let Some(d) = self.dialog.as_ref() {
-                    d.request_redraw();
-                }
+        // Both windows' next repaints: one that's due is asked for now, and the loop wakes for the soonest still to come.
+        let mut dialog_wake: Option<Instant> = None;
+        for d in self.dialog.iter().chain(self.rename_window.iter()) {
+            match d.repaint_at() {
+                Some(at) if now >= at => d.request_redraw(),
+                Some(at) => dialog_wake = Some(dialog_wake.map_or(at, |w| w.min(at))),
+                None => {}
             }
         }
-        let dialog_wake = dialog_repaint.filter(|&at| at > now);
 
         // Precision-touchpad gestures (task #158): step the Direct Manipulation viewport while a
         // gesture runs and feed what it produced to the core the way the Mac's trackpad does, a
@@ -7145,11 +7260,11 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         // For photo libraries, which this shell doesn't open.
         contract::DialogKind::GoToDate
         | contract::DialogKind::ChooseAlbum
-        | contract::DialogKind::NameAlbum
-        | contract::DialogKind::NameFile => None,
+        | contract::DialogKind::NameAlbum => None,
         contract::DialogKind::RenameMany => Some(dialog::DialogKind::RenameMany),
         contract::DialogKind::RenameQuestion => Some(dialog::DialogKind::RenameQuestion),
         contract::DialogKind::RenameInterrupted => Some(dialog::DialogKind::RenameInterrupted),
+        contract::DialogKind::NameFile => Some(dialog::DialogKind::NameFile),
         contract::DialogKind::ExportSize => Some(dialog::DialogKind::ExportSize),
         contract::DialogKind::QuitPrompt => Some(dialog::DialogKind::QuitPrompt),
         contract::DialogKind::LoseSelection => Some(dialog::DialogKind::LoseSelection),
@@ -7181,6 +7296,7 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::RenameMany => contract::DialogKind::RenameMany,
         dialog::DialogKind::RenameQuestion => contract::DialogKind::RenameQuestion,
         dialog::DialogKind::RenameInterrupted => contract::DialogKind::RenameInterrupted,
+        dialog::DialogKind::NameFile => contract::DialogKind::NameFile,
     }
 }
 
@@ -7712,6 +7828,7 @@ fn main() {
     );
     // This shell has the dialog for renaming many files (task #369), and its questions.
     app.core.rename_many.has_dialog = true;
+    app.core.rename_many.has_window = true;
     // Hand the deferred open (archive or folder scan) to the app; `resumed` fires it once
     // the window and engine are up.
     if deferred {

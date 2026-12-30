@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use blaze_app_core::app_core_impl::rename_many::{RenameRow, RenameView};
+use blaze_app_core::app_core_impl::rename_many::{RenameRow, RenameView, SortRows};
 use blaze_app_core::rename_many::{Duplicates, Way};
 use blaze_app_core::AppCore;
 use blaze_ui::icon::{self, Icon};
@@ -29,6 +29,10 @@ pub enum Tab {
 pub enum Action {
     Go,
     Cancel,
+    /// The viewer shows this row's file (its number in the plan).
+    Show(usize),
+    /// These rows' names to the clipboard: the old and the new, or only the new (`true`).
+    Copy(Vec<usize>, bool),
 }
 
 /// A field that a name can have, as Add Field lists it, with what the first file has for it.
@@ -69,9 +73,21 @@ pub struct RenameDialog {
     row: PatternRow,
 
     view: Option<RenameView>,
-    /// The rows of this plan that have been asked for: those in sight, and a few around them.
-    rows: Vec<Option<RenameRow>>,
-    rows_for: Option<(u64, bool)>,
+    /// The rows of this plan that have been asked for, by their numbers: those in sight, and a few around them.
+    rows: std::collections::HashMap<usize, RenameRow>,
+    rows_for: Option<u64>,
+    /// The numbers of the rows in the order the list shows them (`AppCore::rename_order`), and what it's for.
+    order: Vec<usize>,
+    order_for: Option<(u64, bool, SortRows, bool)>,
+    sort: SortRows,
+    down: bool,
+    /// The selected rows, by their numbers, and where a Shift-click goes from (a place in `order`).
+    selected: std::collections::BTreeSet<usize>,
+    pick_from: Option<usize>,
+    /// The row whose sentence is open, after a click on its word.
+    said: Option<usize>,
+    /// Names from the core for the clipboard, put there with the next frame.
+    to_copy: Option<String>,
     /// The rows the list showed in the last frame.
     shown: std::ops::Range<usize>,
     presets: Vec<(String, String)>,
@@ -130,8 +146,16 @@ impl Default for RenameDialog {
             only_marked: false,
             row: PatternRow::default(),
             view: None,
-            rows: Vec::new(),
+            rows: Default::default(),
             rows_for: None,
+            order: Vec::new(),
+            order_for: None,
+            sort: SortRows::AsListed,
+            down: false,
+            selected: Default::default(),
+            pick_from: None,
+            said: None,
+            to_copy: None,
             shown: 0..40,
             presets: Vec::new(),
             fields: Vec::new(),
@@ -174,6 +198,11 @@ impl RenameDialog {
     /// The dialog has opened, for other files than the last time.
     pub fn begin(&mut self, core: &AppCore) {
         self.began = true;
+        // Other files may be in it now, with other numbers.
+        self.selected.clear();
+        self.pick_from = None;
+        self.said = None;
+        self.order_for = None;
         // So that one can type at once, as on the Mac: in the way's first text field, or at the end of the pattern's row.
         self.focus_first = true;
         self.only_marked = false;
@@ -239,24 +268,33 @@ impl RenameDialog {
         if view.marked == 0 && self.only_marked && view.trouble.is_empty() && view.can_go {
             self.only_marked = false;
         }
-        let key = (view.version, self.only_marked);
-        let count = if self.only_marked {
-            view.marked
-        } else {
-            view.rows
-        };
-        if self.rows_for != Some(key) {
-            self.rows = vec![None; count];
-            self.rows_for = Some(key);
+        if self.rows_for != Some(view.version) {
+            // Files may have gone meanwhile, and the rows' numbers with them.
+            if self.rows.len() != view.rows || self.selected.iter().any(|&n| n >= view.rows) {
+                self.selected.clear();
+                self.pick_from = None;
+                self.said = None;
+            }
+            self.rows.clear();
+            self.rows_for = Some(view.version);
             // The fields' examples come from the first file, which may only now be read.
             self.all_fields = fields_of(core, "");
             self.fields_for = None;
         }
+        let order_key = (view.version, self.only_marked, self.sort, self.down);
+        if self.order_for != Some(order_key) {
+            self.order = core.rename_order(self.only_marked, self.sort, self.down);
+            self.order_for = Some(order_key);
+        }
         // Only what can be seen is asked for: a folder may have thousands, and a new plan comes with every file read.
+        let count = self.order.len();
         let near = self.shown.start.saturating_sub(40)..(self.shown.end + 40).min(count);
-        for n in near {
-            if self.rows[n].is_none() {
-                self.rows[n] = core.rename_row(n, self.only_marked);
+        for at in near {
+            let n = self.order[at];
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.rows.entry(n) {
+                if let Some(row) = core.rename_row(n, false) {
+                    slot.insert(row);
+                }
             }
         }
         let words = match &self.after_percent {
@@ -276,6 +314,11 @@ impl RenameDialog {
 
     pub fn take_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.actions)
+    }
+
+    /// Names from the core for the clipboard (after [`Action::Copy`]).
+    pub fn copy(&mut self, text: String) {
+        self.to_copy = Some(text);
     }
 
     fn duplicates(&self) -> Duplicates {
@@ -684,28 +727,66 @@ impl RenameDialog {
 
     /// Every file: the name it has, and the one it gets.
     fn list(&mut self, ui: &mut egui::Ui, p: &Palette, height: f32) {
+        if let Some(text) = self.to_copy.take() {
+            ui.ctx().copy_text(text);
+        }
         let (outer, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
         ui.painter()
             .rect(outer, 6.0, p.card, Stroke::new(1.0_f32, p.card_stroke));
         let head_h = 26.0;
         let old_w = (outer.width() * 0.34).clamp(120.0, 300.0);
+        // The note is a column of its own, as on the Mac, so that sorting by it brings the same ones together.
+        let note_w = (outer.width() * 0.2).clamp(120.0, 170.0);
+        let note_x = outer.right() - note_w;
         let head = Rect::from_min_size(outer.min, egui::vec2(outer.width(), head_h));
         let small = FontId::proportional(12.5);
-        ui.painter().text(
-            egui::pos2(head.left() + 12.0, head.center().y),
-            Align2::LEFT_CENTER,
-            "Current name",
-            small.clone(),
-            p.text_secondary,
-        );
-        ui.painter().text(
-            egui::pos2(head.left() + 12.0 + old_w, head.center().y),
-            Align2::LEFT_CENTER,
-            "New name",
-            small,
-            p.text_secondary,
-        );
+        // A click on a heading sorts by it, the next one the other way, and a third goes back to the order as listed, as
+        // Browse's do. It never changes a name or a number.
+        for (title, by, x0, x1) in [
+            (
+                "Current name",
+                SortRows::Current,
+                head.left(),
+                head.left() + old_w,
+            ),
+            ("New name", SortRows::New, head.left() + old_w, note_x),
+            ("Note", SortRows::Mark, note_x, head.right()),
+        ] {
+            let cell =
+                Rect::from_min_max(egui::pos2(x0, head.top()), egui::pos2(x1, head.bottom()));
+            let resp = ui.interact(cell, ui.id().with(("rename_head", title)), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(
+                    cell.shrink(1.0),
+                    4.0,
+                    p.control_hover.gamma_multiply(0.5),
+                );
+            }
+            let words = ui.painter().text(
+                egui::pos2(x0 + 12.0, head.center().y),
+                Align2::LEFT_CENTER,
+                title,
+                small.clone(),
+                p.text_secondary,
+            );
+            if self.sort == by {
+                let arrow = if self.down {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronUp
+                };
+                let at = Rect::from_center_size(
+                    egui::pos2(words.right() + 10.0, head.center().y),
+                    egui::Vec2::splat(9.0),
+                );
+                icon::paint_tinted(ui, at, arrow, p.text_secondary);
+            }
+            if resp.clicked() {
+                (self.sort, self.down) = next_sort(self.sort, self.down, by);
+                ui.ctx().request_repaint();
+            }
+        }
         ui.painter().hline(
             outer.x_range(),
             head.bottom(),
@@ -716,28 +797,157 @@ impl RenameDialog {
             outer.max - egui::vec2(1.0, 1.0),
         );
         let row_h = 26.0;
-        let rows = &self.rows;
         let mut shown = self.shown.clone();
+        let mut clicked: Option<(usize, egui::Modifiers, bool)> = None;
+        let mut menu: Option<bool> = None;
+        let mut said_rect = None;
+        let order = std::mem::take(&mut self.order);
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(body), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt(("rename_list", self.only_marked))
                 .auto_shrink([false, false])
-                .show_rows(ui, row_h, rows.len(), |ui, range| {
+                .show_rows(ui, row_h, order.len(), |ui, range| {
                     shown = range.clone();
-                    for n in range {
+                    for at in range {
+                        let n = order[at];
                         let (cell, resp) = ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), row_h),
-                            Sense::hover(),
+                            Sense::click(),
                         );
-                        if let Some(row) = &rows[n] {
-                            row_ui(ui, p, row, cell, old_w, resp);
+                        if self.selected.contains(&n) {
+                            let fill = if p.dark {
+                                p.accent.gamma_multiply(0.35)
+                            } else {
+                                p.accent.gamma_multiply(0.22)
+                            };
+                            ui.painter()
+                                .rect_filled(cell.shrink2(egui::vec2(3.0, 1.0)), 4.0, fill);
                         }
+                        let Some(row) = self.rows.get(&n) else {
+                            continue;
+                        };
+                        let word = row_ui(ui, p, row, cell, old_w, note_x, &resp);
+                        if self.said == Some(n) {
+                            said_rect = word.map(|w| (w, row.sentence.clone()));
+                        }
+                        if resp.clicked() {
+                            let on_word = word
+                                .zip(resp.interact_pointer_pos())
+                                .is_some_and(|(w, at)| w.contains(at));
+                            clicked = Some((at, ui.input(|i| i.modifiers), on_word));
+                        }
+                        if resp.secondary_clicked() && !self.selected.contains(&n) {
+                            self.selected = [n].into();
+                            self.pick_from = Some(at);
+                        }
+                        resp.context_menu(|ui| {
+                            if ui.button("Copy").clicked() {
+                                menu = Some(false);
+                                ui.close_menu();
+                            }
+                            if ui.button("Copy New Names").clicked() {
+                                menu = Some(true);
+                                ui.close_menu();
+                            }
+                        });
                     }
                 });
         });
+        self.order = order;
+        if let Some((at, mods, on_word)) = clicked {
+            let n = self.order[at];
+            if on_word {
+                self.said = if self.said == Some(n) { None } else { Some(n) };
+            } else {
+                self.said = None;
+                self.select(at, mods);
+            }
+        } else if self.said.is_some() && ui.input(|i| i.pointer.any_click()) {
+            self.said = None;
+        }
+        // Its sentence, under the word that was clicked, as the tooltip says it.
+        if let Some((word, sentence)) = said_rect {
+            egui::Area::new(egui::Id::new("rename_said"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(
+                    word.left().min(body.right() - 330.0),
+                    word.bottom() + 4.0,
+                ))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).fill(p.card).show(ui, |ui| {
+                        ui.set_max_width(320.0);
+                        ui.add(egui::Label::new(sentence).wrap());
+                    });
+                });
+        }
+        if let Some(only_new) = menu {
+            self.actions
+                .push(Action::Copy(self.selected_in_order(), only_new));
+        }
+        self.list_keys(ui);
         if shown != self.shown {
             self.shown = shown;
             // The rows that have come into sight are asked for before the next frame.
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// A click on the row at this place in the list: with Ctrl it's added or taken away, with Shift the rows from the
+    /// last one are selected; and the viewer shows its file.
+    fn select(&mut self, at: usize, mods: egui::Modifiers) {
+        let n = self.order[at];
+        if mods.command {
+            if !self.selected.remove(&n) {
+                self.selected.insert(n);
+            }
+            self.pick_from = Some(at);
+        } else if mods.shift {
+            let from = self.pick_from.unwrap_or(at);
+            let (a, b) = (from.min(at), from.max(at));
+            self.selected = self.order[a..=b].iter().copied().collect();
+        } else {
+            self.selected = [n].into();
+            self.pick_from = Some(at);
+        }
+        self.actions.push(Action::Show(n));
+    }
+
+    /// The selected rows in the order the list shows them.
+    fn selected_in_order(&self) -> Vec<usize> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|n| self.selected.contains(n))
+            .collect()
+    }
+
+    /// Up and Down go through the list, and Ctrl+C copies what's selected, while no text field has the caret. They never
+    /// reach the viewer: this is a window of its own.
+    fn list_keys(&mut self, ui: &egui::Ui) {
+        if self.selected.is_empty() || ui.memory(|m| m.focused().is_some()) || self.adding {
+            return;
+        }
+        let (up, down, copy) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+            )
+        });
+        if copy {
+            self.actions
+                .push(Action::Copy(self.selected_in_order(), false));
+        }
+        let Some(at) = self.pick_from.filter(|&a| a < self.order.len()) else {
+            return;
+        };
+        let to = match (up, down) {
+            (true, false) => at.checked_sub(1),
+            (false, true) => (at + 1 < self.order.len()).then_some(at + 1),
+            _ => None,
+        };
+        if let Some(to) = to {
+            self.select(to, egui::Modifiers::NONE);
             ui.ctx().request_repaint();
         }
     }
@@ -1070,8 +1280,26 @@ pub fn fit_middle(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> String {
     cut(lo)
 }
 
-/// One row of the list: the name now, then the folders and the name it gets, with its word on the right.
-fn row_ui(ui: &egui::Ui, p: &Palette, r: &RenameRow, cell: Rect, old_w: f32, resp: egui::Response) {
+/// The next order after a click on this heading: by it, then the other way, then as listed.
+fn next_sort(sort: SortRows, down: bool, by: SortRows) -> (SortRows, bool) {
+    match (sort == by, down) {
+        (false, _) => (by, false),
+        (true, false) => (by, true),
+        (true, true) => (SortRows::AsListed, false),
+    }
+}
+
+/// One row of the list: the name now, then the folders and the name it gets, with its word on the right. Returns where its
+/// word is, for a click on it to say its sentence.
+fn row_ui(
+    ui: &egui::Ui,
+    p: &Palette,
+    r: &RenameRow,
+    cell: Rect,
+    old_w: f32,
+    note_x: f32,
+    resp: &egui::Response,
+) -> Option<Rect> {
     let painter = ui.painter();
     let font = FontId::proportional(13.5);
     let mid = cell.center().y;
@@ -1083,24 +1311,32 @@ fn row_ui(ui: &egui::Ui, p: &Palette, r: &RenameRow, cell: Rect, old_w: f32, res
         old,
         p.text,
     );
-    // The word, and its icon, on the right.
-    let mut right = cell.right() - 10.0;
+    // The note, its icon and its word, in a column of its own on the right.
+    let right = note_x - 4.0;
+    let mut word_rect = None;
     if !r.word.is_empty() {
         let color = match r.stays {
             true => Color32::from_rgb(0xE8, 0x96, 0x3C),
             false => Color32::from_rgb(0x5A, 0x9A, 0xF0),
         };
-        let word = painter.layout_no_wrap(r.word.clone(), FontId::proportional(12.5), color);
-        let wx = right - word.size().x;
-        let icon_rect = Rect::from_center_size(egui::pos2(wx - 10.0, mid), egui::Vec2::splat(12.0));
+        let small = FontId::proportional(12.5);
+        let icon_rect =
+            Rect::from_center_size(egui::pos2(note_x + 18.0, mid), egui::Vec2::splat(12.0));
+        let wx = icon_rect.right() + 6.0;
+        let room = cell.right() - 10.0 - wx;
+        let text = fit_middle(&r.word, room, |t| width_of(ui, t, &small));
+        let word = painter.layout_no_wrap(text, small, color);
         icon::paint_tinted(
             ui,
             icon_rect,
             if r.stays { Icon::Warning } else { Icon::Info },
             color,
         );
+        word_rect = Some(Rect::from_min_max(
+            egui::pos2(icon_rect.left() - 4.0, cell.top()),
+            egui::pos2(wx + word.size().x + 4.0, cell.bottom()),
+        ));
         painter.galley(egui::pos2(wx, mid - word.size().y / 2.0), word, color);
-        right = icon_rect.left() - 8.0;
     }
     // The new name: its folders in gray, then the name, with an added number in the accent. Without room the folders are
     // shortened first, in the middle, and the name only when they're gone, so that its end stays in sight.
@@ -1167,7 +1403,8 @@ fn row_ui(ui: &egui::Ui, p: &Palette, r: &RenameRow, cell: Rect, old_w: f32, res
         true => whole,
         false => format!("{whole}\n{}", r.sentence),
     };
-    resp.on_hover_text(tip);
+    resp.clone().on_hover_text(tip);
+    word_rect
 }
 
 #[cfg(test)]
@@ -1278,6 +1515,95 @@ mod tests {
         frame(&mut d, &ctx, vec![esc]);
         assert!(!ctx.memory(|m| m.any_popup_open()));
         assert!(!d.wants_esc(), "the next Esc is the dialog's");
+    }
+
+    /// A heading sorts by it, the next click the other way, and a third goes back to the order as listed; another
+    /// heading begins with its own.
+    #[test]
+    fn a_heading_sorts_then_turns_then_lets_go() {
+        let mut at = (SortRows::AsListed, false);
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            at = next_sort(at.0, at.1, SortRows::New);
+            seen.push(at);
+        }
+        assert_eq!(
+            seen,
+            [
+                (SortRows::New, false),
+                (SortRows::New, true),
+                (SortRows::AsListed, false)
+            ]
+        );
+        assert_eq!(
+            next_sort(SortRows::New, true, SortRows::Mark),
+            (SortRows::Mark, false)
+        );
+    }
+
+    /// The dialog with these rows, in this order, and nothing with the caret.
+    fn listed(order: Vec<usize>) -> RenameDialog {
+        let mut d = opened(Tab::Replace, false);
+        d.focus_first = false;
+        for &n in &order {
+            d.rows.insert(n, RenameRow::default());
+        }
+        d.order = order;
+        d
+    }
+
+    /// A click selects a row and shows its file; Ctrl adds or takes away, and Shift selects from the last one in the
+    /// order the list shows, which needn't be the files' own.
+    #[test]
+    fn rows_are_selected_as_in_a_list_and_show_their_file() {
+        let mut d = listed(vec![3, 1, 0, 2]);
+        d.select(1, egui::Modifiers::NONE);
+        assert_eq!(d.selected_in_order(), [1]);
+        d.select(3, egui::Modifiers::SHIFT);
+        assert_eq!(
+            d.selected_in_order(),
+            [1, 0, 2],
+            "from the second to the last as shown"
+        );
+        d.select(2, egui::Modifiers::COMMAND);
+        assert_eq!(d.selected_in_order(), [1, 2]);
+        d.select(0, egui::Modifiers::COMMAND);
+        assert_eq!(d.selected_in_order(), [3, 1, 2]);
+        let shown: Vec<_> = d
+            .take_actions()
+            .into_iter()
+            .map(|a| match a {
+                Action::Show(n) => n,
+                _ => panic!("only Show"),
+            })
+            .collect();
+        assert_eq!(shown, [1, 2, 0, 3], "each click shows its row's file");
+    }
+
+    /// Down goes to the next row and shows its file, and Ctrl+C copies what's selected in the list's order: the rename
+    /// window's keys, which never reach the viewer.
+    #[test]
+    fn the_lists_keys_move_and_copy() {
+        let (ctx, mut d) = (context(), listed(vec![2, 0, 1]));
+        frame(&mut d, &ctx, Vec::new());
+        d.select(0, egui::Modifiers::NONE);
+        let _ = d.take_actions();
+        let down = egui::Event::Key {
+            key: egui::Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut d, &ctx, vec![down]);
+        assert!(matches!(d.take_actions()[..], [Action::Show(0)]));
+        d.select(2, egui::Modifiers::SHIFT);
+        let _ = d.take_actions();
+        frame(&mut d, &ctx, vec![egui::Event::Copy]);
+        match &d.take_actions()[..] {
+            [Action::Copy(rows, false)] => assert_eq!(rows, &[0, 1]),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// A long name is shortened in the middle, so that its end stays in sight; one that fits stays as it is.

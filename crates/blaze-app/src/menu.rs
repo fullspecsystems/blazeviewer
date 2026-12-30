@@ -626,7 +626,9 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
                 | Action::ShowSelected
                 | Action::SelectAll
                 | Action::DeselectAll
-                | Action::DeleteSelected),
+                | Action::DeleteSelected
+                | Action::Rename
+                | Action::AdvancedRename),
             ) => MenuAction::Selection(a),
             _ => {
                 let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
@@ -994,7 +996,67 @@ pub fn enable_sort_selected(sub: &Submenu, files: bool) {
 
 /// The items for the selection (task #259), kept for their labels and states.
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+/// File ▸ Rename and Advanced Rename (the owner, 2026-12-30), as they are now: about the file on screen while the photo has
+/// the keys, about what's selected while Browse has them, and only the dialog's own words for several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameMenu {
+    pub rename: String,
+    /// `None`: there's no Advanced Rename now (several are selected, and Rename is the dialog).
+    pub advanced: Option<String>,
+    pub enabled: bool,
+}
+
+/// What [`RenameMenu`] says. `browse_keys`: Browse has the keys; `selected`: its selected rows; `picked`: how many the
+/// selection's commands are about, and whether folders are among them; `can_modify`: the file on screen can be renamed;
+/// `checked`: the checked files, which Rename by the photo is about when there are some (the owner, 2026-12-29).
+pub fn rename_menu(
+    browse_keys: bool,
+    selected: usize,
+    picked: (usize, bool),
+    can_modify: bool,
+    checked: usize,
+) -> RenameMenu {
+    let advanced = Some("Advanced Rename\u{2026}".to_string());
+    match (browse_keys, selected) {
+        (false, _) if checked > 0 => RenameMenu {
+            rename: format!(
+                "Rename {} Checked {}\u{2026}",
+                blaze_app_core::words::number(checked),
+                if checked == 1 { "File" } else { "Files" }
+            ),
+            advanced: None,
+            enabled: true,
+        },
+        (false, _) => RenameMenu {
+            rename: "Rename\u{2026}".into(),
+            advanced,
+            enabled: can_modify,
+        },
+        (true, n) if n > 1 => RenameMenu {
+            rename: format!(
+                "{}\u{2026}",
+                blaze_app_core::rename_words::rename(
+                    if picked.0 > 1 { picked.0 } else { n },
+                    picked.1
+                )
+            ),
+            advanced: None,
+            enabled: true,
+        },
+        (true, n) => RenameMenu {
+            rename: "Rename".into(),
+            advanced,
+            enabled: n == 1,
+        },
+    }
+}
+
 pub struct SelectionItems {
+    /// File ▸ Rename and Advanced Rename, and the File menu they're in, as Advanced Rename comes and goes.
+    rename: MenuItem,
+    advanced: MenuItem,
+    advanced_in: std::cell::Cell<bool>,
+    file: std::cell::RefCell<Option<Submenu>>,
     toggle: MenuItem,
     show: CheckMenuItem,
     all: MenuItem,
@@ -1020,6 +1082,10 @@ impl SelectionItems {
         };
         let show = Action::ShowSelected;
         Self {
+            rename: new(Action::Rename, "Rename\u{2026}"),
+            advanced: new(Action::AdvancedRename, "Advanced Rename\u{2026}"),
+            advanced_in: std::cell::Cell::new(true),
+            file: std::cell::RefCell::new(None),
             toggle: new(Action::ToggleSelected, "Select"),
             show: check_item(show.id(), &labeled(keymap, "Show Selected", show)),
             all: new(Action::SelectAll, "Select All"),
@@ -1056,6 +1122,33 @@ impl SelectionItems {
 
 #[cfg_attr(not(windows), allow(dead_code))] // as with `build_menu`
 impl SelectionItems {
+    /// File ▸ Rename and Advanced Rename as they are now (see [`rename_menu`]).
+    pub fn set_rename(&self, keymap: &Keymap, r: &RenameMenu) {
+        self.rename
+            .set_text(labeled(keymap, &r.rename, Action::Rename));
+        self.rename.set_enabled(r.enabled);
+        if let Some(words) = &r.advanced {
+            self.advanced
+                .set_text(labeled(keymap, words, Action::AdvancedRename));
+            self.advanced.set_enabled(r.enabled);
+        }
+        let wanted = r.advanced.is_some();
+        if wanted == self.advanced_in.get() {
+            return;
+        }
+        if let Some(file) = self.file.borrow().as_ref() {
+            if wanted {
+                let at = file.items().iter().position(|i| i.id() == self.rename.id());
+                if let Some(at) = at {
+                    let _ = file.insert(&self.advanced, at + 1);
+                }
+            } else {
+                let _ = file.remove(&self.advanced);
+            }
+            self.advanced_in.set(wanted);
+        }
+    }
+
     /// Select Checked Files is there to be chosen while Browse has the keys (task #361).
     pub fn browse_has_keys(&self, keys: bool) {
         self.checked.set_enabled(keys);
@@ -1107,6 +1200,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let quick_sort = Submenu::new("Quick Sort", true);
     let selection = SelectionItems::new(keymap);
     let file = Submenu::new("&File", true);
+    *selection.file.borrow_mut() = Some(file.clone());
     let _ = file.append_items(&[
         &item(ids::OPEN_FILE, "Open File…\tO"),
         &item(ids::OPEN_FOLDER, "Open Folder…\tShift+O"),
@@ -1119,6 +1213,8 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &quick_sort,
         &selection.sort,
         &sep(),
+        &selection.rename,
+        &selection.advanced,
         &item(ids::DELETE, "Delete\tDel"),
         &item(ids::DELETE_PERMANENTLY, "Delete Permanently\tShift+Del"),
         &selection.delete,
@@ -1501,6 +1597,7 @@ pub fn menu_bar_spec(
     has_titles: bool,
     browse_keys: bool,
     browse_shown: Option<bool>,
+    rename: &RenameMenu,
 ) -> Vec<MenuGroup> {
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
@@ -1575,6 +1672,21 @@ pub fn menu_bar_spec(
                     s.reveal_enabled,
                 ),
                 sep(),
+                item(
+                    MenuAction::Selection(Action::Rename),
+                    &l(&rename.rename, Action::Rename),
+                    rename.enabled,
+                ),
+            ]
+            .into_iter()
+            .chain(rename.advanced.as_ref().map(|words| {
+                item(
+                    MenuAction::Selection(Action::AdvancedRename),
+                    &l(words, Action::AdvancedRename),
+                    rename.enabled,
+                )
+            }))
+            .chain([
                 item(MenuAction::Delete, "Delete\tDel", s.file_actions_enabled),
                 item(
                     MenuAction::DeletePermanently,
@@ -1590,7 +1702,8 @@ pub fn menu_bar_spec(
                 item(MenuAction::Settings, "Settings…\tCtrl+,", true),
                 sep(),
                 item(MenuAction::Exit, "Exit\tEsc", true),
-            ],
+            ])
+            .collect(),
         },
         MenuGroup {
             title: "Edit",
@@ -2569,6 +2682,39 @@ mod tests {
         assert_eq!(
             labeled(&cleared, "Next Frame", Action::FrameNext),
             "Next Frame"
+        );
+    }
+
+    /// File ▸ Rename: the file on screen while the photo has the keys; in Browse one row with Advanced Rename beside it, and
+    /// for several only the dialog, in its own words (task #369).
+    #[test]
+    fn rename_in_the_file_menu() {
+        let photo = rename_menu(false, 0, (0, false), true, 0);
+        assert_eq!(
+            (
+                photo.rename.as_str(),
+                photo.advanced.as_deref(),
+                photo.enabled
+            ),
+            ("Rename\u{2026}", Some("Advanced Rename\u{2026}"), true)
+        );
+        assert!(
+            !rename_menu(false, 0, (0, false), false, 0).enabled,
+            "a page or a file in an archive"
+        );
+        let one = rename_menu(true, 1, (1, false), false, 0);
+        assert_eq!((one.rename.as_str(), one.enabled), ("Rename", true));
+        assert!(one.advanced.is_some());
+        let none = rename_menu(true, 0, (0, false), true, 0);
+        assert!(!none.enabled, "nothing selected");
+        let many = rename_menu(true, 12, (12, false), false, 0);
+        assert_eq!(
+            (many.rename.as_str(), many.advanced),
+            ("Rename 12 Files\u{2026}", None)
+        );
+        assert_eq!(
+            rename_menu(true, 3, (3, true), false, 0).rename,
+            "Rename 3 Items\u{2026}"
         );
     }
 
