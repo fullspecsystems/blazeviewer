@@ -2648,6 +2648,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 380,
+        "title": "Browse: an address bar with the folders of the path, which can also be typed into",
+        "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
