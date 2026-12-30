@@ -1699,6 +1699,13 @@ pub struct FailReason {
     pub store_codec: Option<blaze_decode::video::StoreCodec>,
 }
 
+impl FailReason {
+    /// The file has gone, or its drive. That's no fault of the file.
+    pub fn isnt_there(&self) -> bool {
+        [crate::quick_sort::GONE, crate::quick_sort::DRIVE_GONE].contains(&self.text.as_str())
+    }
+}
+
 impl From<&str> for FailReason {
     fn from(text: &str) -> Self {
         FailReason {

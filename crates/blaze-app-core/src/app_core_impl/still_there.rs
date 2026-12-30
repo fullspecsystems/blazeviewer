@@ -5,6 +5,7 @@
 //! The drive is asked on one of the readers' threads. One that never answers costs nothing but that.
 
 use super::*;
+use crate::quick_sort::{DRIVE_GONE, GONE};
 use std::io::ErrorKind;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -13,6 +14,41 @@ pub struct StillThere {
     asking: Option<(PathBuf, Receiver<bool>)>,
     /// What has been said to be gone, so that it isn't said again each time.
     told: Option<PathBuf>,
+    wont_play: Option<WontPlay>,
+    lost: Lost,
+}
+
+/// Photos that couldn't be read because they aren't there. While the card of one is up, Blaze looks again now and then, and when they're back, they come by
+/// themselves (Armin, 2026-12-30: with the drive back they stayed errors).
+#[derive(Default)]
+struct Lost {
+    asking: Option<(usize, Receiver<Looked>)>,
+    /// Some weren't there when one was looked for last.
+    some: bool,
+    again: Option<Instant>,
+}
+
+struct Looked {
+    missing: Option<&'static str>,
+    /// The folder that was opened is there, and only one inside it isn't.
+    others: bool,
+}
+
+/// A film or song that can't be played, or not any further.
+struct WontPlay {
+    item: usize,
+    what: &'static str,
+    why: String,
+    /// The reason, if the file isn't there.
+    answer: Receiver<Option<&'static str>>,
+    until: Instant,
+}
+
+/// Whether a file can't be read because it isn't there. **Asks the drive.**
+fn missing(path: &Path) -> Option<&'static str> {
+    let gone = std::fs::metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound);
+    let folder = path.parent().is_some_and(Path::is_dir);
+    gone.then_some(if folder { GONE } else { DRIVE_GONE })
 }
 
 /// Whether another program has deleted or moved the file. A drive that's away has no folder, either, and that's something else.
@@ -43,14 +79,198 @@ impl AppCore {
         });
     }
 
+    /// The system says that the drive at this path has gone. Apple's player doesn't notice: the picture stood still, its clock ran on, and at the end it said that
+    /// the film was over (2026-12-30). The others hear of it when they read. One that's in memory plays on.
+    pub fn a_drive_has_gone(&mut self, at: &Path) {
+        self.trees_lose(at);
+        self.look_again_on(at);
+        let native = self.video.as_ref().and_then(ActiveVideoBackend::as_native);
+        let Some((item, session)) = native.map(|p| (p.item, p.session_id)) else {
+            return;
+        };
+        if self.source.path(item).is_some_and(|p| p.starts_with(at)) {
+            self.native_video_failed(session.0, DRIVE_GONE.into(), false);
+        }
+    }
+
+    /// A drive is there, or there again: what's listed from it is read anew, and photos that couldn't be read get another try.
+    pub fn a_drive_has_come(&mut self, at: &Path) {
+        // An empty folder may have been read where it was.
+        self.trees_lose(at);
+        self.trees_gain(at);
+        self.look_again_on(at);
+        self.still_there.lost.again = None;
+    }
+
+    fn look_again_on(&mut self, drive: &Path) {
+        if (self.browse_view().folder).is_some_and(|f| f.starts_with(drive)) {
+            self.browse_refresh();
+        }
+        self.emit_panels_changed();
+    }
+
+    /// `what` can't be played, and `why`. If its file isn't there, that's the reason, and not what the player calls it. A slideshow goes on without a word.
+    pub(super) fn say_why_it_wont_play(&mut self, item: usize, what: &'static str, why: &str) {
+        if self.slides_move() {
+            return;
+        }
+        let Some(path) = self.viewed_from(item) else {
+            return self.show_toast(why);
+        };
+        let (tell, answer) = std::sync::mpsc::channel();
+        self.still_there.wont_play = Some(WontPlay {
+            item,
+            what,
+            why: why.to_string(),
+            answer,
+            until: self.now + Duration::from_secs(1),
+        });
+        let place = crate::readers::Place::to_list(path.parent().unwrap_or(&path));
+        self.tree_readers.run(place, Default::default(), move || {
+            let _ = tell.send(missing(&path));
+        });
+    }
+
+    /// The card of a photo that can't be shown is up: is its file there at all? One question at a time, however fast they go by.
+    pub(super) fn look_for_the_file(&mut self, item: usize) {
+        if self.still_there.lost.asking.is_some() {
+            return;
+        }
+        let Some(path) = self.viewed_from(item) else {
+            return;
+        };
+        let root = self.scan_root.clone();
+        let (tell, answer) = std::sync::mpsc::channel();
+        self.still_there.lost.asking = Some((item, answer));
+        let place = crate::readers::Place::to_list(path.parent().unwrap_or(&path));
+        self.tree_readers.run(place, Default::default(), move || {
+            let missing = missing(&path);
+            let others = missing.is_some() && root.is_some_and(|r| r.is_dir());
+            let _ = tell.send(Looked { missing, others });
+        });
+    }
+
+    fn tick_lost(&mut self, now: Instant) -> Option<Instant> {
+        const SOON: Duration = Duration::from_millis(50);
+        const AGAIN: Duration = Duration::from_secs(2);
+        let lost = &mut self.still_there.lost;
+        if let Some((item, answer)) = &lost.asking {
+            let (item, looked) = match answer.try_recv() {
+                Err(TryRecvError::Empty) => return Some(now + SOON),
+                Err(TryRecvError::Disconnected) => (*item, None),
+                Ok(looked) => (*item, Some(looked)),
+            };
+            (lost.asking, lost.again) = (None, Some(now + AGAIN));
+            if let Some(looked) = looked {
+                self.looked_for(item, looked);
+            }
+        }
+        let card = self.displayed_item.filter(|i| self.failed.contains(i));
+        let item = card.filter(|_| self.still_there.lost.some)?;
+        let named = |r: &crate::engine::FailReason| r.isnt_there();
+        // Another one than was asked about says what's wrong at once.
+        let known = self.failed_reason.get(&item).is_some_and(named);
+        let again = self.still_there.lost.again.filter(|&t| known && now < t);
+        if again.is_none() {
+            self.look_for_the_file(item);
+        }
+        Some(again.unwrap_or(now + SOON))
+    }
+
+    fn looked_for(&mut self, item: usize, looked: Looked) {
+        let first = !std::mem::replace(&mut self.still_there.lost.some, looked.missing.is_some());
+        let Some(reason) = looked.missing else {
+            if !first {
+                self.try_the_lost_again();
+            }
+            return;
+        };
+        if let Some(said) = self
+            .failed_reason
+            .get_mut(&item)
+            .filter(|r| r.text != reason)
+        {
+            said.text = reason.into();
+            // Its picture may be missing while the film itself plays.
+            if self.displayed_item == Some(item) && self.video.is_none() {
+                let title = self.window_title(item);
+                self.effects.push(contract::CoreEffect::SetTitle(title));
+                self.emit_panels_changed();
+                self.draw();
+            }
+        }
+        if reason != DRIVE_GONE {
+            return;
+        }
+        let folder = self
+            .viewed_from(item)
+            .and_then(|p| Some(p.parent()?.to_path_buf()));
+        if first && folder.is_some() && self.browse_view().folder == folder {
+            self.browse_refresh(); // its rows aren't there, either
+        }
+        if self.slideshow.on && !looked.others {
+            self.slideshow.toggle();
+            self.show_toast(&format!("Slideshow stopped. {DRIVE_GONE}"));
+        }
+    }
+
+    /// The drive is back. What's really broken fails again, and then it's left alone.
+    fn try_the_lost_again(&mut self) {
+        let failed: Vec<usize> = self
+            .failed
+            .iter()
+            .chain(&self.thumbs.failed)
+            .copied()
+            .collect();
+        failed.into_iter().for_each(|item| self.retry_recover(item));
+        if self.video.is_none() {
+            self.presented_epoch = None;
+        }
+        self.request_prefetch();
+        self.browse_refresh();
+        self.draw();
+    }
+
+    /// The file that an item comes from: its own, or its archive.
+    fn viewed_from(&self, item: usize) -> Option<PathBuf> {
+        let archive = self.archive_on_disk().map(Path::to_path_buf);
+        archive.or_else(|| Some(self.source.path(item)?.to_path_buf()))
+    }
+
+    /// When to look again. A drive that doesn't answer gets a second, and then what the player says is all there is.
+    fn tick_wont_play(&mut self, now: Instant) -> Option<Instant> {
+        const AGAIN: Duration = Duration::from_millis(20);
+        let asked = self.still_there.wont_play.as_ref()?;
+        let reason = match asked.answer.try_recv() {
+            Err(TryRecvError::Empty) if now < asked.until => return Some(now + AGAIN),
+            answer => answer.ok().flatten(),
+        };
+        let WontPlay {
+            item, what, why, ..
+        } = self.still_there.wont_play.take()?;
+        if Some(item) == self.displayed_item && !self.slides_move() {
+            self.show_toast(&reason.map_or(why, |reason| format!("{what}. {reason}")));
+        }
+        None
+    }
+
     /// The file on screen, or the archive that it's in.
     fn viewed_on_disk(&self) -> Option<PathBuf> {
         let archive = self.archive_on_disk().map(Path::to_path_buf);
-        archive.or_else(|| Some(self.source.path(self.displayed_item?)?.to_path_buf()))
+        archive.or_else(|| self.viewed_from(self.displayed_item?))
     }
 
     /// Take in the answer. When to look again, if there's none yet.
     pub(super) fn tick_still_there(&mut self, now: Instant) -> Option<Instant> {
+        let wakes = [
+            self.tick_wont_play(now),
+            self.tick_lost(now),
+            self.tick_came_back(now),
+        ];
+        wakes.into_iter().flatten().min()
+    }
+
+    fn tick_came_back(&mut self, now: Instant) -> Option<Instant> {
         const AGAIN: Duration = Duration::from_millis(100);
         let (_, answer) = self.still_there.asking.as_ref()?;
         let gone = match answer.try_recv() {
@@ -190,5 +410,120 @@ mod tests {
         core.browse.lost_archive = Some(paths[0].clone());
         assert_eq!(look(&mut core), None);
         assert_eq!(core.browse.lost_archive.as_ref(), Some(&paths[0]));
+    }
+
+    fn film(drive: &Path) -> AppCore {
+        let mut core = crate::app_core_impl::test_support::core_with_a_native_video();
+        core.source = Arc::new(FsSource::new(vec![drive.join("film.mp4")]));
+        core.native_toast = true;
+        core
+    }
+
+    fn said(core: &mut AppCore) -> Option<String> {
+        let end = Instant::now() + Duration::from_secs(10);
+        while core.tick_still_there(core.now).is_some() {
+            assert!(Instant::now() < end);
+            std::thread::yield_now();
+        }
+        core.toast_native.as_ref().map(|t| t.message.clone())
+    }
+
+    /// Apple's player goes on as if nothing had happened, with its last picture. So the system's word ends the film.
+    #[test]
+    fn a_film_ends_with_its_drive_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let drive = dir.path().join("Trips");
+        let mut core = film(&drive);
+        core.a_drive_has_gone(&dir.path().join("Trip"));
+        assert!(core.video.is_some(), "another drive");
+        core.a_drive_has_come(&drive);
+        assert!(core.video.is_some());
+        core.a_drive_has_gone(&drive);
+        assert!(core.video.is_none());
+        let stops = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::StopVideo { .. });
+        assert!(core.effects.iter().any(stops));
+        assert_eq!(
+            said(&mut core).as_deref(),
+            Some("Can't play this video. The drive or folder isn't there anymore.")
+        );
+    }
+
+    /// What the player says is worth something only while the file is there. Whoever has gone on hears nothing of it.
+    #[test]
+    fn why_it_wont_play() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = film(dir.path());
+        let what = "Can't play this video";
+        core.say_why_it_wont_play(0, what, "FFmpeg read: Input/output error");
+        assert_eq!(
+            said(&mut core).as_deref(),
+            Some("Can't play this video. It's no longer there.")
+        );
+        std::fs::write(dir.path().join("film.mp4"), "x").unwrap();
+        core.say_why_it_wont_play(0, what, "No codec for this");
+        assert_eq!(said(&mut core).as_deref(), Some("No codec for this"));
+        core.toast_native = None;
+        core.say_why_it_wont_play(0, what, "No codec for this");
+        core.displayed_item = None;
+        assert_eq!(said(&mut core), None);
+    }
+
+    /// The card says what's wrong in plain words, and when the drive is back the photos come by themselves, without anybody opening the folder again.
+    #[test]
+    fn photos_come_back_with_their_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let (there, away) = (dir.path().join("Trips"), dir.path().join("away"));
+        std::fs::create_dir(&there).unwrap();
+        let mut core = test_core();
+        let paths: Vec<_> = (0..5).map(|n| there.join(format!("{n}.jpg"))).collect();
+        paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
+        core.source = Arc::new(FsSource::new(paths));
+        core.playlist = Playlist::new(5, 0).with_cursor(1);
+        core.target_item = Some(1);
+        std::fs::rename(&there, &away).unwrap();
+        let fail = |core: &mut AppCore, item: usize| {
+            let e = blaze_decode::DecodeError::Corrupt("read error: os error 2".into());
+            core.failed.insert(item);
+            core.failed_reason
+                .insert(item, crate::engine::fail_reason(&e));
+            core.retry.fail(item, true, true);
+        };
+        (0..5).for_each(|item| fail(&mut core, item));
+        core.present_failed(1);
+        let title = |core: &AppCore| {
+            let titles = core.effects.iter().rev().find_map(|e| match e {
+                contract::CoreEffect::SetTitle(title) => Some(title.clone()),
+                _ => None,
+            });
+            titles.unwrap()
+        };
+        let until = |core: &mut AppCore, so: &dyn Fn(&AppCore) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !so(core) {
+                assert!(Instant::now() < end);
+                core.now += Duration::from_millis(50);
+                core.tick_still_there(core.now);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let says = |item: usize| move |core: &AppCore| core.failed_reason[&item].text == DRIVE_GONE;
+        until(&mut core, &says(1));
+        assert_eq!(title(&core), "1.jpg (2/5)", "no decode error");
+        core.present_failed(2);
+        until(&mut core, &says(2));
+        assert_eq!(core.failed.len(), 5);
+        std::fs::rename(&away, &there).unwrap();
+        until(&mut core, &|core| core.failed.is_empty());
+        assert!(core.failed_reason.is_empty() && !core.target_caught_up());
+        // One that's broken, with its file there, is asked about once, and that's it.
+        fail(&mut core, 1);
+        core.present_failed(1);
+        let end = Instant::now() + Duration::from_secs(10);
+        while let Some(at) = core.tick_still_there(core.now) {
+            assert!(Instant::now() < end, "it stays quiet");
+            core.now = at;
+            std::thread::yield_now();
+        }
+        assert!(core.failed.contains(&1));
     }
 }

@@ -499,9 +499,15 @@ impl Batch {
         if !self.later.is_empty() {
             return Some(format!("{n} couldn't be {what}. {NOT_THERE}"));
         }
-        // One reason for all of them is worth saying.
+        // One reason for all of them is worth saying. When a drive goes, the first file may fail before its folder is known to be gone.
         let same = self.failed.iter().all(|(_, why)| why == first);
-        let why = crate::quick_sort::reason(first).filter(|_| same);
+        let mut reasons = (self.failed.iter()).map(|(_, why)| crate::quick_sort::reason(why));
+        let gone = Some(crate::quick_sort::DRIVE_GONE);
+        let lost = reasons.clone().any(|r| r == gone) && reasons.all(|r| r.is_none() || r == gone);
+        let why = match lost {
+            true => gone,
+            false => crate::quick_sort::reason(first).filter(|_| same),
+        };
         let why = why.map_or(String::new(), |why| format!(". {why}"));
         Some(format!("{n} couldn't be {what}{why}"))
     }

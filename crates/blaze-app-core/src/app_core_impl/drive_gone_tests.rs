@@ -226,6 +226,53 @@ fn a_drive_torn_away() {
     }
 }
 
+/// A heavy film and an hour of sound, in the middle of them. BLAZE_TORN_FILM: an MKV that's much larger than what's read ahead.
+#[cfg(feature = "ffvideo")]
+#[test]
+#[ignore = "tears a disk image away under a film, on the Mac"]
+fn a_drive_torn_away_under_a_film() {
+    let Some(theirs) = std::env::var_os("BLAZE_TORN_FILM") else {
+        return eprintln!("BLAZE_TORN_FILM isn't set");
+    };
+    let drive = Drive::new("40g");
+    let film = drive.at.join("film.mkv");
+    std::fs::copy(theirs, &film).unwrap();
+    let mut core = test_support::test_core();
+    core.native_toast = true;
+    core.source = Arc::new(blaze_source::FsSource::new(vec![film]));
+    core.displayed_item = Some(0);
+    core.toggle_play_pause();
+    let began = Instant::now();
+    let (mut torn, mut heard, mut state) = (None, None, None);
+    while began.elapsed() < Duration::from_secs(25) {
+        core.now = Instant::now();
+        core.tick();
+        core.poll_video();
+        let now = core.session_ref().map(|v| v.session.state());
+        if state != Some(now) {
+            eprintln!("{:?}: {now:?}", began.elapsed());
+            state = Some(now);
+        }
+        if torn.is_none() && began.elapsed() > Duration::from_secs(4) {
+            drive.gone();
+            torn = Some(Instant::now());
+            eprintln!("{:?}: gone", began.elapsed());
+        }
+        let said = core.toast_native.as_ref().map(|t| t.message.clone());
+        if said != heard {
+            eprintln!("{:?}: {said:?}", began.elapsed());
+            heard = said;
+            if torn.is_some() {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The mount point stays here, as an empty folder.
+    let why = "Can't play this video. It's no longer there.";
+    assert_eq!(heard.as_deref(), Some(why));
+}
+
 /// A film that's larger than what's free there. It ends, says why, and leaves nothing.
 #[test]
 #[ignore = "fills a disk image, on the Mac"]

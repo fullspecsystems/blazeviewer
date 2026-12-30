@@ -225,6 +225,33 @@ fn the_eye_in_the_tree_is_where_the_viewer_is() {
     assert_eq!(core.browse_viewer_name().as_deref(), Some("x.jpg"));
 }
 
+/// A drive goes and comes back while its folder is listed: the list and the tree know it both times, without anybody asking for it (Fabio, 2026-12-30).
+#[test]
+fn a_drive_that_goes_and_comes_back() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/other", 0);
+    core.browse_to(root.join("home/trip"));
+    wait(&mut core);
+    let there = rows(&core);
+    let tree_there = drawn(&core);
+    assert!(!there.is_empty() && tree_there.iter().any(|l| l.contains("in")));
+    let (drive, away) = (root.join("home/trip"), root.join("away"));
+    std::fs::rename(&drive, &away).unwrap();
+    core.a_drive_has_gone(&drive);
+    wait(&mut core);
+    assert!(rows(&core).is_empty());
+    assert_eq!(
+        core.browse_view().trouble.as_deref(),
+        Some("This folder isn’t there anymore")
+    );
+    std::fs::rename(&away, &drive).unwrap();
+    core.a_drive_has_come(&drive);
+    wait(&mut core);
+    assert_eq!(rows(&core), there);
+    assert_eq!(core.browse_view().trouble, None);
+    assert_eq!(drawn(&core), tree_there);
+}
+
 /// While a key is held the photos may come from other folders, and the list waits. Then there's no eye, rather than one at the wrong folder, and it's back when
 /// the key is let go of (Giz, 2026-12-30).
 #[test]

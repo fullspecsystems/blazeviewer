@@ -328,6 +328,7 @@ fn folder(names: &[&str]) -> AppCore {
     let mut core = test_core();
     core.native_toast = true;
     core.source = photos_named(names);
+    core.scan_root = Some(std::env::temp_dir()); // one that's there, or the slideshow ends
     core.playlist = Playlist::new(names.len(), 0).with_cursor(0);
     core.targets = vec![0];
     core.target_item = Some(0);
@@ -448,7 +449,7 @@ fn a_gif_with_a_very_slow_picture_is_shown_in_full() {
     run(&mut core, 7900);
     assert_eq!(core.displayed_item, Some(0));
     assert!(core.playback.is_some(), "it still moves");
-    run(&mut core, 1300);
+    run(&mut core, 800); // the next one can't be read, so it's up for a second
     assert_eq!(core.playlist.current(), Some(1));
 }
 

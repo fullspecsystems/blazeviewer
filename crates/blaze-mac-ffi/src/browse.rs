@@ -95,6 +95,16 @@ impl AppCoreHandle {
         self.core.browse_set_sidebar(on);
     }
 
+    pub(crate) fn a_drive_has_gone(&mut self, at: String) {
+        self.core.now = Instant::now();
+        self.core.a_drive_has_gone(Path::new(&at));
+    }
+
+    pub(crate) fn a_drive_has_come(&mut self, at: String) {
+        self.core.now = Instant::now();
+        self.core.a_drive_has_come(Path::new(&at));
+    }
+
     pub(crate) fn came_to_front(&mut self) {
         self.core.now = Instant::now();
         self.core.came_to_front();

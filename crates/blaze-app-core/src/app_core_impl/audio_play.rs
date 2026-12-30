@@ -434,6 +434,7 @@ impl AppCore {
             }
             _ => a.heard = None,
         }
+        let item = a.item;
         let s = &mut a.session;
         let before = s.state().clone();
         match sample.state {
@@ -530,7 +531,7 @@ impl AppCore {
                 )
             });
             if let State::Failed(why) = &after {
-                self.show_toast(why);
+                self.say_why_it_wont_play(item, "Can't play this file", why);
                 self.emit_panels_changed(); // its bar is gone
             }
             self.update_video_progress();
@@ -620,12 +621,13 @@ impl AppCore {
             .audio_play
             .as_mut()
             .expect("audio_now said there is one");
+        let item = a.item;
         a.session.tick(now);
         let after = Some(a.session.state().clone());
         self.flush_audio();
         if before != after {
             if let Some(State::Failed(why)) = &after {
-                self.show_toast(why);
+                self.say_why_it_wont_play(item, "Can't play this file", why);
                 self.emit_panels_changed(); // its bar is gone
             }
             self.update_video_progress();

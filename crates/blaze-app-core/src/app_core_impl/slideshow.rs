@@ -333,4 +333,41 @@ mod tests {
             "a lost key-up can't strand a hold"
         );
     }
+
+    /// Photos that can't be read go by calmly, one each second, and when their folder has gone, the slideshow ends and says so.
+    #[test]
+    fn slides_that_cant_be_read_dont_flicker_and_a_drive_thats_gone_ends_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Trips");
+        std::fs::create_dir(&folder).unwrap();
+        let mut core = running_slideshow();
+        let paths = (0..5).map(|n| folder.join(format!("{n}.jpg"))).collect();
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(paths));
+        core.scan_root = Some(folder.clone());
+        core.native_toast = true;
+        let answered = |core: &mut AppCore| {
+            let end = Instant::now() + secs(10.0);
+            while core.tick_still_there(core.now).is_some() {
+                assert!(Instant::now() < end);
+                std::thread::yield_now();
+            }
+        };
+        core.now += secs(2.0); // the first slide has had its time
+        core.present_failed(1);
+        let broken = core.now;
+        let due = |core: &AppCore, after: f64| {
+            let from = core.slideshow.dwell_anchor(core.last_present).unwrap();
+            core.slideshow.is_due(broken + secs(after) - from)
+        };
+        assert!(!due(&core, 0.9) && due(&core, 1.0));
+        answered(&mut core);
+        assert!(core.slideshow.on, "the others may be there");
+        std::fs::remove_dir(&folder).unwrap();
+        core.present_failed(2);
+        answered(&mut core);
+        assert!(!core.slideshow.on);
+        let said = core.toast_native.as_ref().map(|t| t.message.as_str());
+        let why = "Slideshow stopped. The drive or folder isn't there anymore.";
+        assert_eq!(said, Some(why));
+    }
 }

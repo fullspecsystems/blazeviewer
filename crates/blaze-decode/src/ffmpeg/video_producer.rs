@@ -2065,4 +2065,37 @@ mod dovi_tests {
             }
         );
     }
+
+    /// A drive that's torn away in the middle. That's an error, and not the end of the film (2026-12-30).
+    #[test]
+    fn a_film_that_cant_be_read_any_further_isnt_over() {
+        let dir = std::env::temp_dir().join(format!("blaze-torn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video");
+        let films = [
+            "longgop.mkv",
+            "shortgop.mkv",
+            "seek-gop.m2ts",
+            "disc-still.m2ts",
+            "fields.mpg",
+            "fields-bff.avi",
+            "deep_seek_black_lead.mp4",
+        ];
+        let ends = films.map(|name| {
+            let (stem, ending) = name.rsplit_once('.').unwrap();
+            let torn = dir.join(format!("{stem}.torn.{ending}"));
+            std::fs::copy(fixtures.join(name), &torn).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let film = Reader::open(&VideoInput::Path(torn), None, stop, Default::default());
+            let end = film.and_then(|(mut film, _)| loop {
+                if film.read_frame()?.is_none() {
+                    break Ok(());
+                }
+            });
+            (name, end)
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(ends.iter().all(|(_, end)| end.is_err()), "{ends:#?}");
+    }
 }

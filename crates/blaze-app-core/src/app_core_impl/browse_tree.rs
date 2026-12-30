@@ -297,6 +297,17 @@ impl AppCore {
         }
     }
 
+    /// A folder has come, in both trees, where they have the one that it's in.
+    pub(super) fn trees_gain(&mut self, folder: &Path) {
+        if let Some(t) = &mut self.browse.tree {
+            t.tree.put_folder(folder);
+            t.tree.nobody_is_here(); // the one that's listed opens again with the next tick
+        }
+        if let Some(tree) = &mut self.fs_tree {
+            tree.put_folder(folder);
+        }
+    }
+
     /// A folder has another name, in both trees: this one, and the one in the Folders panel.
     pub(super) fn trees_follow(&mut self, m: &crate::folder_work::Moved) {
         if let Some(t) = &mut self.browse.tree {

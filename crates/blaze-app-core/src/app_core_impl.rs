@@ -4411,6 +4411,10 @@ impl AppCore {
     /// image up — the exact bug the owner hit. A brief black frame while blazing *past* a
     /// corrupt file is the acceptable cost; nav never stalls (the item is marked resolved).
     pub fn present_failed(&mut self, item: usize) {
+        if self.slideshow.on && self.displayed_item != Some(item) {
+            self.slideshow.stumble(self.now);
+        }
+        self.look_for_the_file(item);
         // Terminal at this epoch: a corrupt target counts as "resolved" so readiness
         // (`target_caught_up`) doesn't leave the loading pie spinning forever on it.
         self.mark_resolved(item);
@@ -4419,7 +4423,7 @@ impl AppCore {
         let error = if self
             .failed_reason
             .get(&item)
-            .is_some_and(|r| r.nothing_to_show)
+            .is_some_and(|r| r.nothing_to_show || r.isnt_there())
             // A library's photo that hasn't come yet isn't broken.
             || self.source.remote()
         {

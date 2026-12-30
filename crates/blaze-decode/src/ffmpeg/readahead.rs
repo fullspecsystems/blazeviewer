@@ -54,18 +54,35 @@ pub trait ByteSource: Send + 'static {
 pub struct FileSource {
     file: std::fs::File,
     len: u64,
+    /// TEST ONLY: from here on nothing can be read. A name with ".torn." in it has that after the first half.
+    #[cfg(test)]
+    torn: Option<u64>,
 }
 
 impl FileSource {
     pub fn open(path: &std::path::Path) -> io::Result<FileSource> {
         let file = std::fs::File::open(path)?;
         let len = file.metadata()?.len();
-        Ok(FileSource { file, len })
+        Ok(FileSource {
+            file,
+            len,
+            #[cfg(test)]
+            torn: path.to_string_lossy().contains(".torn.").then_some(len / 2),
+        })
     }
 }
 
 impl ByteSource for FileSource {
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(test)]
+        let buf = match self.torn {
+            Some(end) if offset >= end => return Err(io::Error::from_raw_os_error(5)),
+            Some(end) => {
+                let n = buf.len().min((end - offset) as usize);
+                &mut buf[..n]
+            }
+            None => buf,
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;

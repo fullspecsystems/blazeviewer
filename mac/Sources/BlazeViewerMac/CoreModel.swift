@@ -678,6 +678,7 @@ final class CoreModel {
     @ObservationIgnored private var metricsObserver: NSObjectProtocol?
     @ObservationIgnored private var keyLossObserver: NSObjectProtocol?
     @ObservationIgnored private var frontObserver: NSObjectProtocol?
+    @ObservationIgnored private var driveObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var keyGainObserver: NSObjectProtocol?
     @ObservationIgnored private var menuTrackObservers: [NSObjectProtocol] = []
     /// Open menus being tracked (menu bar or context menu). While non-zero,
@@ -999,6 +1000,13 @@ final class CoreModel {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameToFront() }
+        }
+        for (name, there) in [(NSWorkspace.didUnmountNotification, false), (NSWorkspace.didMountNotification, true)] {
+            let observer = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let at = (note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.path else { return }
+                MainActor.assumeIsolated { self?.aDrive(at, there: there) }
+            }
+            driveObservers.append(observer)
         }
         keyLossObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,
@@ -5975,6 +5983,15 @@ final class CoreModel {
         kick()
         drainEffects()
     }
+
+    /// A drive has gone, or it's there. Apple's player doesn't notice the first: it goes on with its last picture.
+    func aDrive(_ at: String, there: Bool) {
+        if there { core.a_drive_has_come(at) } else { core.a_drive_has_gone(at) }
+        kick()
+        drainEffects()
+        syncToolbar()
+    }
+
     func nativeVideoFailed(_ sessionId: UInt64, error: String, recoverable: Bool) {
         // A `recoverable` demux/codec failure retries through the FFmpeg session
         // core-side before any error surfaces (task #84 §8a level 2).
