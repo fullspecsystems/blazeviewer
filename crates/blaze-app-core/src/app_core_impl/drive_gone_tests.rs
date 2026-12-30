@@ -1,5 +1,5 @@
 //! A drive that's torn away in the middle of it: whatever Blaze was doing there ends with a message, and no file is lost. With a real second volume, a disk image
-//! that `hdiutil` takes away by force, so it's for the Mac, and by hand:
+//! that `hdiutil` takes away by force, or on Windows a network drive. It's to be run by hand:
 //! `cargo test -p blaze-app-core --lib -- --ignored --nocapture a_drive_torn_away`
 
 use super::browse::folder_tests::{tree, viewing};
@@ -13,6 +13,7 @@ struct Drive {
     at: PathBuf,
 }
 
+#[cfg(target_os = "macos")]
 impl Drive {
     fn new(size: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -57,6 +58,7 @@ impl Drive {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for Drive {
     fn drop(&mut self) {
         let mut detach = Command::new("hdiutil");
@@ -64,6 +66,59 @@ impl Drop for Drive {
             .args(["detach", "-quiet", "-force"])
             .arg(&self.at)
             .status();
+    }
+}
+
+/// On Windows a network drive that's a folder of this PC, over its own share. Taking it away cuts what's open there, too.
+#[cfg(windows)]
+impl Drive {
+    const LETTER: &'static str = "Q:";
+
+    fn new(_: &str) -> Self {
+        // Somebody's own Q: can be offline and still be theirs. It has to be free, because the end of the test disconnects it.
+        let theirs = Command::new("net")
+            .args(["use", Self::LETTER])
+            .output()
+            .unwrap();
+        let free = !theirs.status.success() && !Path::new("Q:\\").exists();
+        assert!(free, "Q: is in use here");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("share")).unwrap();
+        let drive = Drive {
+            dir,
+            at: PathBuf::from("Q:\\"),
+        };
+        drive.back();
+        drive
+    }
+
+    fn back(&self) {
+        let here = std::path::absolute(self.dir.path().join("share")).unwrap();
+        let here = here.to_string_lossy().replacen(':', "$", 1);
+        let share = format!(r"\\localhost\{here}");
+        let made = Command::new("net")
+            .args(["use", Self::LETTER, &share, "/persistent:no"])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+
+    fn gone(&self) {
+        let cut = Command::new("net")
+            .args(["use", Self::LETTER, "/delete", "/y"])
+            .output()
+            .unwrap();
+        assert!(cut.status.success(), "{cut:?}");
+        assert!(!self.at.exists());
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Drive {
+    fn drop(&mut self) {
+        let _ = Command::new("net")
+            .args(["use", Self::LETTER, "/delete", "/y"])
+            .output();
     }
 }
 
@@ -78,13 +133,34 @@ fn names(folder: &Path) -> Vec<String> {
 
 /// A film of so many GB, which takes no room here.
 fn film(at: &Path) {
-    std::fs::File::create(at).unwrap().set_len(FILM).unwrap();
+    let file = std::fs::File::create(at).unwrap();
+    #[cfg(windows)]
+    {
+        drop(file);
+        let sparse = Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(at)
+            .output()
+            .unwrap();
+        assert!(sparse.status.success(), "{sparse:?}");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(at)
+            .unwrap()
+            .set_len(FILM)
+            .unwrap();
+    }
+    #[cfg(not(windows))]
+    file.set_len(FILM).unwrap();
 }
 
+#[cfg(not(windows))]
 const FILM: u64 = 12 << 30;
+#[cfg(windows)]
+const FILM: u64 = 5 << 30;
 
 #[test]
-#[ignore = "tears a disk image away, on the Mac"]
+#[ignore = "tears a drive away: a disk image on the Mac, Q: on Windows"]
 fn a_drive_torn_away() {
     let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg"]);
     let drive = Drive::new("40g");
@@ -162,7 +238,7 @@ fn a_drive_torn_away() {
         );
         assert!(!core.batch_running(), "{what}: it never ended");
         // Its mount point stays here, as an empty folder. On a Mac it goes with the drive.
-        let why = match what.contains("from it") {
+        let why = match cfg!(target_os = "macos") && what.contains("from it") {
             true => "It's no longer there.",
             false => "The drive or folder isn't there anymore.",
         };
@@ -274,6 +350,7 @@ fn a_drive_torn_away_under_a_film() {
 }
 
 /// A film that's larger than what's free there. It ends, says why, and leaves nothing.
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "fills a disk image, on the Mac"]
 fn a_drive_thats_full() {
