@@ -448,6 +448,9 @@ impl AppCore {
     /// What the button for [`browse_view_picked`](Self::browse_view_picked) says: what it opens, and whether there's anything.
     pub(super) fn browse_opens_words(&self) -> (String, bool) {
         let words = match (self.browse_opens(), &self.browse.picks.many) {
+            (Opens::Nothing, _) if self.browse.place == Place::Checked => {
+                return ("View Files".into(), false)
+            }
             (Opens::Nothing, _) => return ("View Folder".into(), false),
             (Opens::Listed, _) => "View Folder".into(),
             (Opens::Found(1), _) => "View 1 File".into(),

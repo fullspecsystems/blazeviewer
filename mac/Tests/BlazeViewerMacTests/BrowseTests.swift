@@ -259,12 +259,13 @@ final class BrowseTests: XCTestCase {
                 case .place(let place, let pinned): place.name + (pinned ? "*" : "")
                 case .folder(let i): "/" + self.browse.treeRow(i).name
                 case .viewing(let viewing): "<" + viewing.name + ">"
+                case .checked: "Checked"
                 }
             }
         }
         let marked = { table.selectedRowIndexes.map { said()[$0] } }
-        XCTAssertEqual(Array(said().prefix(6)), ["[Favorites]", "Rome", "Pictures", "[Pinned]", "[Locations]", "Macintosh HD"])
-        XCTAssertEqual(said()[6], "[Folders]")
+        XCTAssertEqual(Array(said().prefix(7)), ["[Favorites]", "Rome", "Pictures", "Checked", "[Pinned]", "[Locations]", "Macintosh HD"])
+        XCTAssertEqual(said()[7], "[Folders]")
         XCTAssertEqual(marked(), ["/Iceland"])
 
         // A pin, and another one before it.
@@ -272,14 +273,14 @@ final class BrowseTests: XCTestCase {
         browse.pin(iceland)
         browse.pin(root.path, at: 0)
         side.show(browse.state)
-        XCTAssertEqual(Array(said()[3...6]), ["[Pinned]", "Pictures*", "Iceland*", "[Locations]"])
+        XCTAssertEqual(Array(said()[4...7]), ["[Pinned]", "Pictures*", "Iceland*", "[Locations]"])
         XCTAssertEqual(marked(), ["Iceland*", "/Iceland"], "wherever it is")
         // Where a folder that's dropped lands: among the pins, never in the tree.
         XCTAssertEqual(side.pinPlace(0), 0)
-        XCTAssertEqual(side.pinPlace(5), 1)
-        XCTAssertEqual(side.pinPlace(6), 2)
-        XCTAssertEqual(side.pinPlace(8), 2)
-        XCTAssertNil(side.pinPlace(9), "a drag that ends where it began")
+        XCTAssertEqual(side.pinPlace(6), 1)
+        XCTAssertEqual(side.pinPlace(7), 2)
+        XCTAssertEqual(side.pinPlace(9), 2)
+        XCTAssertNil(side.pinPlace(10), "a drag that ends where it began")
 
         // A favorite is listed with a click, and the viewer hears of it with a double-click.
         browse.goTo(root.appending(path: "Rome").path)
@@ -293,7 +294,7 @@ final class BrowseTests: XCTestCase {
         browse.unpin(iceland)
         browse.unpin(root.path)
         side.show(browse.state)
-        XCTAssertEqual(Array(said()[3...4]), ["[Pinned]", "[Locations]"])
+        XCTAssertEqual(Array(said()[4...5]), ["[Pinned]", "[Locations]"])
     }
 
     /// By the address alone, for a drive may be asleep.
@@ -573,7 +574,7 @@ final class BrowseTests: XCTestCase {
             try XCTUnwrap(table.view(atColumn: 0, row: entry, makeIfNecessary: true) as? BrowseFolderCell)
         }
         func says() throws -> [String] {
-            try cell().subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+            try cell().subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue).sorted()
         }
         show()
         XCTAssertEqual(side.rows[entry], .checked(BrowseCheckedFiles()))
@@ -590,7 +591,7 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(core.browse_check(browse.state.version, 0, false))
         browse.refresh()
         show()
-        XCTAssertEqual(try says(), ["Checked", "2"])
+        XCTAssertEqual(try says(), ["2", "Checked"])
         XCTAssertEqual(try cell().accessibilityLabel(), "Checked, 2")
 
         browse.showChecked()
@@ -598,7 +599,8 @@ final class BrowseTests: XCTestCase {
         show()
         XCTAssertEqual(names(), ["Geyser.jpg", "Fountain.jpg"])
         XCTAssertEqual(table.selectedRowIndexes, [entry], "marked: Browse lists them")
-        XCTAssertEqual((browse.state.title, browse.state.opens, browse.checkedFiles.folders), ("Checked", "View 2 Files", 2))
+        XCTAssertEqual([browse.state.title, browse.state.opens], ["Checked", "View 2 Files"])
+        XCTAssertEqual(browse.checkedFiles.folders, 2)
         XCTAssertEqual(BrowsePane.count(browse.state, listsChecked: true), "2 items")
         browse.pickRows(browse.state.version, [0, 1], keep: false)
         XCTAssertEqual(BrowsePane.count(browse.state, listsChecked: true), "2 items, 2 selected")
@@ -814,6 +816,7 @@ final class BrowseTests: XCTestCase {
                 case .folder(let n): "tree: " + browse.treeRow(n).name
                 case .place(let place, _): "place: " + place.name
                 case .viewing(let viewing): "viewing: " + viewing.name
+                case .checked: "checked"
                 case .head, .pins: "a heading"
                 }
             }
@@ -3500,12 +3503,14 @@ final class BrowseTests: XCTestCase {
             ("checkedlist", 700, {
                 self.browse.setGrid(false)
                 self.browse.listWidth = 480
+                for i in [2, 5] { _ = self.core.browse_check(self.browse.state.version, UInt(i), false) }
                 self.open("Rome")
                 _ = self.core.browse_check(self.browse.state.version, 0, false)
                 self.browse.showChecked()
-                self.wait("checked") { self.browse.checkedFiles.here && self.browse.state.rows == 2 }
-                self.browse.pickRows(self.browse.state.version, [0, 1], keep: false)
+                self.wait("checked") { self.browse.checkedFiles.here && self.browse.state.rows == 4 }
+                self.browse.click(1)
             }),
+            ("checkedpicked", 700, { self.browse.pickRows(self.browse.state.version, [0, 1, 2, 3], keep: false) }),
             ("checkedempty", 700, {
                 self.browse.uncheckAll()
                 self.wait("none") { self.browse.checkedFiles.count == 0 }

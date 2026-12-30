@@ -92,6 +92,8 @@ fn unchecking_and_undoing_that() {
         .trouble
         .expect("how something gets there");
     assert!(says.starts_with("Nothing is checked. Press V"), "{says}");
+    let view = core.browse_view();
+    assert_eq!((&*view.opens, view.can_view), ("View Files", false));
     core.undo();
     settle(&mut core);
     assert_eq!(names(&core), ["a.jpg", "e.jpg"]);
