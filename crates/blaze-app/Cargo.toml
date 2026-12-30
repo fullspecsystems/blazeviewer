@@ -133,6 +133,8 @@ ureq = { version = "3", features = ["json"] }
 sha2 = "0.10"
 # D-Bus, to keep the screen on during a video (src/display_awake.rs). GTK already brings it.
 gio = "0.18"
+# inotify, for new files showing up in Browse by themselves (src/browse_watch.rs). Already in the lockfile.
+libc = "0.2"
 
 # Win32 for: pointing the window icon at the exe's multi-size .ico (crisp small
 # title-bar icon, vs winit downscaling one big image), and the native menu later.

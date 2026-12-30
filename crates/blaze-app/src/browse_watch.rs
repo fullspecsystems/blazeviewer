@@ -1,0 +1,522 @@
+//! New files show up in Browse by themselves (task #362): the folders the core names ([`AppCore::browse_watched`]) are
+//! watched, and when the system says something in one changed, the core hears it ([`AppCore::browse_folder_changed`]),
+//! gathers and reads it.
+//!
+//! On Windows a folder on a fixed drive is read with `ReadDirectoryChangesW` through a handle that allows every sharing, so
+//! that it and the folders it's in can still be renamed; elsewhere the shell says what was done through it, holding nothing
+//! open, so a stick can always be ejected. Everything happens on a thread of its own with its own message-only window, so
+//! that a drive that takes its time never holds up the app. On Linux it's inotify, read on
+//! a thread of its own. Either wakes the app's loop, which takes what changed at its next turn ([`Watcher::take`]).
+//!
+//! [`AppCore::browse_watched`]: blaze_app_core::AppCore::browse_watched
+//! [`AppCore::browse_folder_changed`]: blaze_app_core::AppCore::browse_folder_changed
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// What changed since the app last asked, by folder.
+type Changed = Arc<Mutex<Vec<PathBuf>>>;
+
+pub struct Watcher {
+    changed: Changed,
+    watched: Vec<PathBuf>,
+    platform: platform::Watch,
+}
+
+impl Watcher {
+    /// Start watching nothing yet. `wake` wakes the app's loop, from the watch thread.
+    pub fn start(wake: impl Fn() + Send + 'static) -> Option<Self> {
+        let changed = Changed::default();
+        let platform = platform::Watch::start(changed.clone(), Box::new(wake))?;
+        Some(Self {
+            changed,
+            watched: Vec::new(),
+            platform,
+        })
+    }
+
+    /// Watch these folders now, and only these.
+    pub fn watch(&mut self, folders: Vec<PathBuf>) {
+        if folders != self.watched {
+            self.watched = folders.clone();
+            self.platform.watch(folders);
+        }
+    }
+
+    /// The folders in which something changed since the last time, each once.
+    pub fn take(&self) -> Vec<PathBuf> {
+        let mut changed =
+            std::mem::take(&mut *self.changed.lock().unwrap_or_else(|e| e.into_inner()));
+        changed.sort();
+        changed.dedup();
+        changed
+    }
+}
+
+/// Note a change in `folder`, and wake the app if it wasn't already told.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn note(changed: &Changed, folder: PathBuf, wake: &(dyn Fn() + Send)) {
+    let mut list = changed.lock().unwrap_or_else(|e| e.into_inner());
+    let first = list.is_empty();
+    list.push(folder);
+    drop(list);
+    if first {
+        wake();
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    //! Nothing is held open, so that the folder and the folders it's in can always be renamed, deleted or ejected: any
+    //! handle on a folder kept the one above it from being renamed, even with every sharing allowed, and so did the
+    //! shell's own watching of what other programs do (`SHCNRF_InterruptLevel`). On a fixed drive the folder's last
+    //! change is looked at every so often, which NTFS moves when anything in it is added, deleted or renamed: one cheap
+    //! question, on this thread. Elsewhere, a USB stick, a card or a network drive, which a question could wake, the shell
+    //! says what was done through it.
+    use super::{note, Changed};
+    use std::cell::RefCell;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Path, PathBuf, Prefix};
+    use std::sync::{Arc, Mutex};
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA,
+    };
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{
+        ILCreateFromPathW, ILFree, SHCNRF_NewDelivery, SHCNRF_ShellLevel,
+        SHChangeNotification_Lock, SHChangeNotification_Unlock, SHChangeNotifyDeregister,
+        SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetPathFromIDListEx, GPFIDL_DEFAULT,
+        SHCNE_CREATE, SHCNE_DELETE, SHCNE_MKDIR, SHCNE_RENAMEFOLDER, SHCNE_RENAMEITEM, SHCNE_RMDIR,
+        SHCNE_UPDATEDIR, SHCNE_UPDATEITEM,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, MsgWaitForMultipleObjectsEx,
+        PeekMessageW, PostMessageW, RegisterClassExW, HWND_MESSAGE, MSG, MWMO_INPUTAVAILABLE,
+        PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_QUIT, WNDCLASSEXW,
+    };
+
+    /// The shell's word that something changed.
+    const WM_CHANGED: u32 = WM_APP + 1;
+    /// Other folders to watch are waiting in `Watch::wanted`.
+    const WM_WATCH: u32 = WM_APP + 2;
+    const DRIVE_FIXED: u32 = 3;
+    /// How often a folder on a fixed drive is looked at.
+    const EVERY_MS: u32 = 1500;
+
+    pub struct Watch {
+        window: isize,
+        wanted: Arc<Mutex<Option<Vec<PathBuf>>>>,
+    }
+
+    /// How a folder is watched: its last change, looked at now and then, or the shell's word.
+    enum Way {
+        Look(Option<u64>),
+        Shell(u32, *mut ITEMIDLIST),
+    }
+
+    /// The watch thread's own: what's watched, and where to say what changed.
+    struct Here {
+        changed: Changed,
+        wake: Box<dyn Fn() + Send>,
+        wanted: Arc<Mutex<Option<Vec<PathBuf>>>>,
+        watched: Vec<(PathBuf, Way)>,
+    }
+
+    thread_local! {
+        static HERE: RefCell<Option<Here>> = const { RefCell::new(None) };
+    }
+
+    impl Watch {
+        pub fn start(changed: Changed, wake: Box<dyn Fn() + Send>) -> Option<Self> {
+            let wanted = Arc::new(Mutex::new(None));
+            let (tell, told) = std::sync::mpsc::channel();
+            let thread_wanted = wanted.clone();
+            std::thread::Builder::new()
+                .name("browse-watch".into())
+                .spawn(move || {
+                    // SAFETY: a message-only window of this thread's own, and its loop, which also runs the reads'
+                    // completions (an alertable wait).
+                    unsafe {
+                        let class = w!("BlazeBrowseWatch");
+                        let wc = WNDCLASSEXW {
+                            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                            lpfnWndProc: Some(proc),
+                            lpszClassName: class,
+                            ..Default::default()
+                        };
+                        RegisterClassExW(&wc);
+                        let window = CreateWindowExW(
+                            WINDOW_EX_STYLE(0),
+                            class,
+                            PCWSTR::null(),
+                            WINDOW_STYLE(0),
+                            0,
+                            0,
+                            0,
+                            0,
+                            Some(HWND_MESSAGE),
+                            None,
+                            None,
+                            None,
+                        );
+                        let Ok(window) = window else {
+                            let _ = tell.send(0isize);
+                            return;
+                        };
+                        HERE.with(|h| {
+                            *h.borrow_mut() = Some(Here {
+                                changed,
+                                wake,
+                                wanted: thread_wanted,
+                                watched: Vec::new(),
+                            })
+                        });
+                        let _ = tell.send(window.0 as isize);
+                        let mut msg = MSG::default();
+                        loop {
+                            let woke = MsgWaitForMultipleObjectsEx(
+                                None,
+                                EVERY_MS,
+                                QS_ALLINPUT,
+                                MWMO_INPUTAVAILABLE,
+                            );
+                            // WAIT_TIMEOUT: time to look at the folders.
+                            if woke.0 == 0x102 && std::panic::catch_unwind(look).is_err() {
+                                eprintln!(
+                                    "browse-watch: a panic was caught while looking at a folder"
+                                );
+                            }
+                            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                                if msg.message == WM_QUIT {
+                                    return;
+                                }
+                                DispatchMessageW(&msg);
+                            }
+                        }
+                    }
+                })
+                .ok()?;
+            let window = told.recv().ok().filter(|&w| w != 0)?;
+            Some(Watch { window, wanted })
+        }
+
+        pub fn watch(&mut self, folders: Vec<PathBuf>) {
+            *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = Some(folders);
+            // SAFETY: a message to the watch thread's own window.
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(self.window as *mut core::ffi::c_void)),
+                    WM_WATCH,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain(Some(0)).collect()
+    }
+
+    /// Whether the folder is on a fixed drive of this computer, as its letter's drive type says.
+    fn on_a_fixed_drive(folder: &Path) -> bool {
+        let Some(Component::Prefix(prefix)) = folder.components().next() else {
+            return false;
+        };
+        let letter = match prefix.kind() {
+            Prefix::Disk(l) | Prefix::VerbatimDisk(l) => l,
+            _ => return false, // a share, or a device
+        };
+        let root = wide(Path::new(&format!("{}:\\", char::from(letter))));
+        // SAFETY: a drive's root, ending in a nul. Only its kind, not what's on it.
+        unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_FIXED }
+    }
+
+    /// The watch thread's window.
+    unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match msg {
+            WM_WATCH => {
+                if std::panic::catch_unwind(|| unsafe { rewatch(h) }).is_err() {
+                    eprintln!("browse-watch: a panic was caught while watching other folders");
+                }
+                LRESULT(0)
+            }
+            WM_CHANGED => {
+                if std::panic::catch_unwind(|| unsafe { shell_changed(wp, lp) }).is_err() {
+                    eprintln!("browse-watch: a panic was caught while reading a change");
+                }
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(h, msg, wp, lp),
+        }
+    }
+
+    /// Let go of the folders no longer wanted, and watch those that are new.
+    unsafe fn rewatch(h: HWND) {
+        HERE.with(|here| {
+            let mut here = here.borrow_mut();
+            let Some(here) = here.as_mut() else {
+                return;
+            };
+            let Some(wanted) = here.wanted.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                return;
+            };
+            here.watched.retain(|(path, way)| {
+                let keep = wanted.contains(path);
+                if !keep {
+                    if let Way::Shell(id, pidl) = way {
+                        let _ = SHChangeNotifyDeregister(*id);
+                        ILFree(Some(*pidl as *const ITEMIDLIST));
+                    }
+                }
+                keep
+            });
+            for folder in wanted {
+                if here.watched.iter().any(|(p, _)| *p == folder) {
+                    continue;
+                }
+                let way = match on_a_fixed_drive(&folder) {
+                    true => Some(Way::Look(last_change(&folder))),
+                    false => shell_for(h, &folder),
+                };
+                if let Some(way) = way {
+                    here.watched.push((folder, way));
+                }
+            }
+        });
+    }
+
+    /// When anything in the folder was last added, deleted or renamed, as its own last change says. Nothing is kept open.
+    fn last_change(folder: &Path) -> Option<u64> {
+        let path = wide(folder);
+        let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
+        // SAFETY: a path of ours, ending in a nul, and a struct for the answer.
+        let ok = unsafe {
+            GetFileAttributesExW(
+                PCWSTR(path.as_ptr()),
+                GetFileExInfoStandard,
+                (&mut data as *mut WIN32_FILE_ATTRIBUTE_DATA).cast(),
+            )
+        };
+        let t = data.ftLastWriteTime;
+        ok.is_ok()
+            .then(|| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime))
+    }
+
+    /// Look at the folders on fixed drives: each whose last change moved, or that went away, is told.
+    fn look() {
+        HERE.with(|here| {
+            let mut here = here.borrow_mut();
+            let Some(here) = here.as_mut() else {
+                return;
+            };
+            let mut moved = Vec::new();
+            for (folder, way) in here.watched.iter_mut() {
+                if let Way::Look(seen) = way {
+                    let now = last_change(folder);
+                    if now != *seen {
+                        *seen = now;
+                        moved.push(folder.clone());
+                    }
+                }
+            }
+            for folder in moved {
+                note(&here.changed, folder, here.wake.as_ref());
+            }
+        });
+    }
+
+    /// Elsewhere: what's done through the shell, without holding anything open.
+    unsafe fn shell_for(h: HWND, folder: &Path) -> Option<Way> {
+        let path = wide(folder);
+        let pidl = ILCreateFromPathW(PCWSTR(path.as_ptr()));
+        if pidl.is_null() {
+            return None;
+        }
+        let entry = SHChangeNotifyEntry {
+            pidl,
+            fRecursive: false.into(),
+        };
+        let events = SHCNE_CREATE.0
+            | SHCNE_DELETE.0
+            | SHCNE_MKDIR.0
+            | SHCNE_RMDIR.0
+            | SHCNE_RENAMEITEM.0
+            | SHCNE_RENAMEFOLDER.0
+            | SHCNE_UPDATEDIR.0
+            | SHCNE_UPDATEITEM.0;
+        let sources = SHCNRF_ShellLevel | SHCNRF_NewDelivery;
+        let id = SHChangeNotifyRegister(h, sources, events as i32, WM_CHANGED, 1, &entry);
+        if id == 0 {
+            ILFree(Some(pidl as *const ITEMIDLIST));
+            return None;
+        }
+        Some(Way::Shell(id, pidl))
+    }
+
+    /// The shell says what changed: the folder of each item, or the folder itself, is told.
+    unsafe fn shell_changed(wp: WPARAM, lp: LPARAM) {
+        let mut pidls: *mut *mut ITEMIDLIST = std::ptr::null_mut();
+        let mut event = 0i32;
+        let lock = SHChangeNotification_Lock(
+            HANDLE(wp.0 as *mut core::ffi::c_void),
+            lp.0 as u32,
+            Some(&mut pidls),
+            Some(&mut event),
+        );
+        if lock.is_invalid() || pidls.is_null() {
+            return;
+        }
+        let mut folders = Vec::new();
+        for i in 0..2 {
+            let pidl = *pidls.add(i);
+            if pidl.is_null() {
+                continue;
+            }
+            let mut path = vec![0u16; 32768];
+            if !SHGetPathFromIDListEx(pidl as *const ITEMIDLIST, &mut path, GPFIDL_DEFAULT)
+                .as_bool()
+            {
+                continue;
+            }
+            let n = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+            let path = PathBuf::from(String::from_utf16_lossy(&path[..n]));
+            let folder = match event as u32 & SHCNE_UPDATEDIR.0 != 0 {
+                true => Some(path),
+                false => path.parent().map(Path::to_path_buf),
+            };
+            folders.extend(folder);
+        }
+        let _ = SHChangeNotification_Unlock(lock);
+        HERE.with(|here| {
+            if let Some(here) = here.borrow().as_ref() {
+                for folder in folders {
+                    note(&here.changed, folder, here.wake.as_ref());
+                }
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::{note, Changed};
+    use std::collections::HashMap;
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    pub struct Watch {
+        fd: i32,
+        /// Each watch's number and the folder it's for, shared with the reading thread.
+        watches: Arc<Mutex<HashMap<i32, PathBuf>>>,
+    }
+
+    impl Watch {
+        pub fn start(changed: Changed, wake: Box<dyn Fn() + Send>) -> Option<Self> {
+            // SAFETY: a new inotify instance, closed when the process ends.
+            let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+            if fd < 0 {
+                return None;
+            }
+            let watches: Arc<Mutex<HashMap<i32, PathBuf>>> = Arc::default();
+            let read_watches = watches.clone();
+            std::thread::Builder::new()
+                .name("browse-watch".into())
+                .spawn(move || {
+                    let mut buf = vec![0u8; 64 * 1024];
+                    loop {
+                        // SAFETY: reading events into a buffer of ours.
+                        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+                        if n <= 0 {
+                            if std::io::Error::last_os_error().kind()
+                                == std::io::ErrorKind::Interrupted
+                            {
+                                continue;
+                            }
+                            return;
+                        }
+                        let mut at = 0usize;
+                        let head = std::mem::size_of::<libc::inotify_event>();
+                        while at + head <= n as usize {
+                            // SAFETY: an event the kernel wrote at `at`, read unaligned.
+                            let event: libc::inotify_event =
+                                unsafe { std::ptr::read_unaligned(buf.as_ptr().add(at).cast()) };
+                            let folder = read_watches
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .get(&event.wd)
+                                .cloned();
+                            if let Some(folder) = folder {
+                                note(&changed, folder, wake.as_ref());
+                            }
+                            at += head + event.len as usize;
+                        }
+                    }
+                })
+                .ok()?;
+            Some(Watch { fd, watches })
+        }
+
+        /// On a thread of its own: adding a watch asks the drive, and the app's thread never does.
+        pub fn watch(&mut self, folders: Vec<PathBuf>) {
+            let (fd, watches) = (self.fd, self.watches.clone());
+            let _ = std::thread::Builder::new()
+                .name("browse-watch-add".into())
+                .spawn(move || rewatch(fd, &watches, folders));
+        }
+    }
+
+    fn rewatch(fd: i32, watches: &Mutex<HashMap<i32, PathBuf>>, folders: Vec<PathBuf>) {
+        {
+            let mut watches = watches.lock().unwrap_or_else(|e| e.into_inner());
+            watches.retain(|wd, path| {
+                let keep = folders.contains(path);
+                if !keep {
+                    // SAFETY: a watch of ours.
+                    unsafe { libc::inotify_rm_watch(fd, *wd) };
+                }
+                keep
+            });
+            let mask = libc::IN_CREATE
+                | libc::IN_DELETE
+                | libc::IN_MOVED_FROM
+                | libc::IN_MOVED_TO
+                | libc::IN_CLOSE_WRITE
+                | libc::IN_ATTRIB
+                | libc::IN_ONLYDIR;
+            for folder in folders {
+                if watches.values().any(|p| *p == folder) {
+                    continue;
+                }
+                let Ok(path) = CString::new(folder.as_os_str().as_bytes()) else {
+                    continue;
+                };
+                // SAFETY: a watch on a path of ours, for this instance.
+                let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) };
+                if wd >= 0 {
+                    watches.insert(wd, folder);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+mod platform {
+    use super::Changed;
+    use std::path::PathBuf;
+
+    pub struct Watch;
+
+    impl Watch {
+        pub fn start(_changed: Changed, _wake: Box<dyn Fn() + Send>) -> Option<Self> {
+            None
+        }
+
+        pub fn watch(&mut self, _folders: Vec<PathBuf>) {}
+    }
+}

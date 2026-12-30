@@ -641,7 +641,7 @@ fn address(
     }
     state.address_focused = resp.has_focus() || opened;
     // The offers below it, over the list: eight at most, then it scrolls; or why Return led nowhere.
-    if a.offers.is_empty() && a.trouble.is_empty() {
+    if a.offers.is_empty() && a.trouble.is_empty() && !a.looking {
         state.offers_rect = None;
         return;
     }
@@ -656,6 +656,21 @@ fn address(
                 .show(ui, |ui| {
                     ui.set_width(rect.width() - 6.0);
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    // Return a while ago, and the drive hasn't answered yet.
+                    if a.looking {
+                        let (row, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 26.0),
+                            Sense::hover(),
+                        );
+                        ui.painter().text(
+                            egui::pos2(row.left() + 8.0, row.center().y),
+                            Align2::LEFT_CENTER,
+                            blaze_app_core::app_core_impl::browse_address::LOOKING,
+                            FontId::proportional(TEXT),
+                            p.text,
+                        );
+                        return;
+                    }
                     if !a.trouble.is_empty() {
                         let (row, _) = ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), 26.0),
