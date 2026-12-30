@@ -1,0 +1,18 @@
+# Ctrl+Backspace in the filter, the address and a name in the sidebar: the word before the caret goes, or the selection, and
+# no invisible U+007F stays. In the list's own field, open and waiting to open again, watch.ps1 -Case gapkeys has it.
+. "$PSScriptRoot\common.ps1"
+$c="$BF\c-word-$PID"; $o=@('== word-back'); $checks=0; $bad=0; [void][IO.Directory]::CreateDirectory("$c\bftop\one two.three")
+function Show-It($t){ -join($t.ToCharArray()|ForEach-Object{ if([int]$_ -lt 32 -or [int]$_ -gt 126){'<{0:X4}>' -f [int]$_}else{"$_"} }) }
+# From and to: the selection, by default the caret at the end. Presses: how often the key comes.
+function Try-In($what,$f,$text,$want,[int]$from=-1,[int]$to=-1,[int]$presses=1){ [B]::SetText($f,$text); if($from -lt 0){$from=$text.Length;$to=$from}; $null=[B]::Send($f,0xB1,$from,$to); Start-Sleep -Milliseconds 100; foreach($i in 1..$presses){[B]::Post($f,0x102,0x7F,1)}; Start-Sleep -Milliseconds 250
+ $got=[B]::Text($f); $script:checks++; $right=[string]::Equals($got,$want,"Ordinal"); if(-not $right){$script:bad++}; $script:o+="   ${what}: '$text' ($from-$to$(if($presses -gt 1){", $presses times"})) becomes '$(Show-It $got)'$(if(-not $right){", WRONG, should be '$want'"})" }
+try{ Start-Bf "$c\bftop" "word-$PID" 1700 1200; Start-Sleep 2
+ $e=Ctl 4; Try-In 'filter' $e 'one two' 'one '; Try-In 'filter' $e 'one' ''; Try-In 'filter' $e 'one two' 'one ' 4 7; Try-In 'filter' $e 'one two' 'one two' 0 0; Try-In 'filter' $e 'C:\Users\Public' ''; [B]::SetText($e,''); Start-Sleep -Milliseconds 500
+ if(-not (Open-Address)){throw 'the address field did not open'}; $e=Ctl 12; Try-In 'address' $e 'C:\one two' 'C:\one '; Try-In 'address' $e 'C:\one two' 'C:\ two' 3 6; Try-In 'address' $e 'C:\Users\Public' 'C:\Users\';
+ Try-In 'address' $e 'C:\Users\Public' 'C:\' -presses 2; Try-In 'address' $e 'C:\Users\Public' '' -presses 3; Try-In 'address' $e 'C:\Users\Public' '' -presses 5; Try-In 'address' $e 'C:/Users/Public' 'C:/Users/'; Try-In 'address' $e '\\localhost\my photos\' '\\localhost\my '
+ Try-In 'address' $e '\\localhost\my photos\' '\\localhost\' -presses 2; Try-In 'address' $e 'C:\Users\Public' 'C:\Public' 9 9; Try-In 'address' $e 'C:\a.b-c_d' 'C:\a.b-c_'; [B]::Key($e,0x1B); Start-Sleep -Milliseconds 400
+ if(-not [B]::Find($Tree,'one two.three')){Go "$c\bftop"; Start-Sleep 1}; $null=[B]::Send($Tree,0x1114,0,[B]::Find($Tree,'one two.three').H); Start-Sleep -Milliseconds 200; $r=[B]::InSight($Tree)|Where-Object Name -ceq 'one two.three'|Select-Object -First 1
+ [B]::Post($Tree,0x204,2,[B]::XY($r.X+6,$r.Y)); [B]::Post($Tree,0x205,0,[B]::XY($r.X+6,$r.Y)); $null=Menu-Pick 'Rename*'; if(-not (Wait-Until {(Field $Tree) -ne [IntPtr]::Zero} 2000)){throw 'no field in the sidebar'}
+ $f=Field $Tree; Try-In 'sidebar' $f 'one two.three' 'one two.'; Try-In 'sidebar' $f 'one two.three' 'one o.three' 6 6; Try-In 'sidebar' $f 'one two.three' 'onhree' 2 9; Try-In 'sidebar' $f 'one two.three' 'one two.three' 0 0; Try-In 'sidebar' $f 'one new' 'one '
+ [B]::SetText($f,'four five'); $null=[B]::Send($f,0xB1,9,9); [B]::Post($f,0x102,0x7F,1); foreach($k in 'six'.ToCharArray()){[B]::Post($f,0x102,[int]$k,1)}; Start-Sleep -Milliseconds 200; [B]::Key($f,0x0D); Start-Sleep 1; $checks++; $now=@([IO.Directory]::GetDirectories("$c\bftop")|ForEach-Object{Show-It ([IO.Path]::GetFileName($_))}) -join ', '; if(-not [string]::Equals($now,"four six","Ordinal")){$bad++; $now+=", WRONG, should be 'four six'"}; $o+="   'four five', Ctrl+Backspace, 'six' and Return: the folder is called $now" }
+catch{$o+="script: line $($_.InvocationInfo.ScriptLineNumber) $_"; $bad++} finally{ if($P){$o+=(Stop-Bf) -join ' '}; $o+="$checks checks, $bad WRONG"; $o -join "`n"; [IO.Directory]::Delete($c,$true) }

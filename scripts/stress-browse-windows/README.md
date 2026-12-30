@@ -1,0 +1,119 @@
+# Stress tests for Browse on Windows
+
+These scripts start Blaze on made-up pictures, use Browse's native pane the way somebody in a hurry would, and check
+that Blaze still answers, that the right files changed, and how it closed. Run them before a release and after changes
+in `crates/blaze-app/src/browse_native/`.
+
+They post messages to their own test window only. They never move the real mouse, never use Copy or Cut (the clipboard
+belongs to whoever uses the PC), and never empty the Recycle Bin. Blaze gets a profile of its own, and it's muted.
+The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first.
+
+## Before a release
+
+1. Build with assertions, overflow checks and symbols. In Git Bash, from the repository root:
+
+   ```sh
+   CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
+   CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+   pwsh -NoProfile -File scripts/build-windows.ps1 -Release
+   ```
+
+2. Copy `blazeviewer.exe`, `blazeviewer.pdb` and the DLLs from `target/release` to a folder named after the commit, so
+   that the next build doesn't replace them. Then, in PowerShell 7:
+
+   ```powershell
+   $env:BF_EXE = 'D:\builds\abc1234\blazeviewer.exe'   # required
+   $env:BF_WORK = 'D:\browse-tests'                     # optional; a temporary folder otherwise
+   ```
+
+   Each script prints the name of the build's folder. Check it: a run on the wrong build looks like any other.
+
+3. The random part, at least four seeds, with new numbers each time. These may run side by side:
+
+   ```powershell
+   .\random.ps1 -Seed 201 -Seconds 40 -Big 300 -Address
+   .\random.ps1 -Seed 205 -Seconds 40 -Big 300 -Address -Outside   # while another program changes files
+   ```
+
+4. The fixed part, one after the other:
+
+   | Script | Cases | What it checks |
+   |---|---|---|
+   | `delete.ps1 -Case` | `one`, `several`, `field`, `fielddel`, `sortfilter`, `reverse` | Delete and Undo, with an open field and while the order changes. Leaves a few made-up files in the Recycle Bin. |
+   | `rename.ps1 -Only` | `1` to `4` | A rename never lands on another file or folder |
+   | `fields.ps1 -Case` | `theme`, `gone`, `stay` | Light and dark with a field open, a network drive that goes away, a server that never answers |
+   | `watch.ps1 -Case` | `shows`, `hidden`, `naming`, `newfolder`, `address`, `menu`, `select`, `folder`, `grow`, `twins`, `camera`, `return`, `scrollbar`, `confirm`, `shrink`, `waiting`, `gapkeys`, `gapends` | Files that other programs add, delete, rename or go on writing, while something is going on in Browse. `grow` takes `-Grow` seconds, `-Name`, `-Above` files and `-Stall from,to`, `camera` takes `-Control` (no files) and `-Pace` in ms, `scrollbar` takes `-Type` to type half the name before and the rest after. `waiting` presses random keys (`-Seed`, `-Presses`, `-Extra Arrows`, `Emoji`, `Tab` or `Esc`) while files keep coming in, `gapkeys` compares keys in an open field with the same keys while it waits to open again. `-Front` puts Blaze in front first |
+   | `rename-window.ps1 -Seed` | any number | Random use of the window that renames several files at once. `-Outside`: another program moves some of them away and back. `-Regex`: with regular expressions |
+   | `rename-cases.ps1 -Case` | `gone`, `long`, `many`, `leak` | The same window: files that go or whose new name is taken meanwhile, very long names, thousands of files, what Windows counts after 30 openings |
+   | `drive-gone.ps1 -Case` | `copyto`, `moveto`, `copyfrom`, `movefrom`, `keys`, `film`, `song`, `photos`, `step`, `slides`, `list`, `grid`, `pdf`, `zip`, `browse` | A network drive that goes away in the middle and comes back. It's a folder of this PC as drive Q:. `-Media`: a folder with a `film.mp4` of about 100 MB and a `song.wav`. Look at the pictures it takes for the messages. `browse` asks whether Browse notices both by itself, also with `-By subst` |
+   | `word-back.ps1` | none | Ctrl+Backspace in the filter, the address and a name in the sidebar |
+   | `sidebar.ps1 -Case` | `look`, `random`, `clicks`, `fold`, `stay` | The sidebar with thousands of folders (`-Folders`) while another program makes, deletes and renames some, and somebody clicks, folds, renames and climbs. The rows must be the folders on the disk, in order, none twice. `random` takes `-Seed` and `-Seconds`, `clicks` measures how long a click keeps the window busy (`-Names f14,f7000`: between those). `fold` clicks the arrows. `stay` scrolls to the middle and looks whether the rows in sight stay there. After a click, the highlight, the arrow and the rows under the folder are checked too. |
+   | `put-checked.ps1 -Case` | `here`, `named`, `grid`, `clash`, `gone`, `places`, `newfolder` | Move and Copy Checked Files, from the File menu, beside the rows and on a folder's row: the words, where the files go, names that are taken, Undo, and places that aren't a folder |
+   | `together.ps1 -Case` | `eye`, `fold`, `order`, `files`, `outside`, `newfile`, `gone`, `overlap`, `grid`, `tip`, `jump`, `keys`, `lost`, `bydate`, `eyegone`, `three`, `unfold`, `grey`, `rename`, `menus`, `filemenu` | Several folders viewed together, as rows with their files below. Look at the sheet of pictures it makes: the eye is painted, and no program can ask for it. `tip` reads the tooltips, `jump` looks whether the list moves while folders are being selected, `keys` who has the keyboard after a rename, `lost` presses Delete just after another program deleted the selected file. `grey` looks for what takes the blue from the selected row, `menus` right-clicks every row, `filemenu` uses the menu bar while something else is selected than the photo on screen. `-Flat` views folders without their subfolders |
+   | `address-bar.ps1` | none | Clicks all along the address bar and says which folder each spot leads to |
+   | `busy.ps1 -Case` | `new`, `filter` | No core stays busy after New Folder |
+
+## Reading the results
+
+- `EXITED 0xC000041D`: a panic or a bad call inside a window procedure. Windows may keep no crash record of it.
+- `HANG`: the main thread didn't answer for several seconds.
+- `slow-<seed>.txt` in the work folder: the main thread's stacks at the first answer slower than 400 ms (ARM64 only).
+- `gone`, `new`, `other content`: every file compared with how it was before. Each one has content of its own, so two
+  files that swapped names show up.
+- `script:` lines and `SCRIPT BROKEN` are faults of the script. Whatever came after them wasn't tested.
+
+A seed repeats the same choices, but not the same timing, so a crash may need a few tries to come back.
+
+## Traps
+
+- **Prove that a test can fail.** The random part was tried on a build from before a known crash. Four seeds of four
+  crashed it, but some other seeds didn't, so a single clean run says little.
+- **A test that quietly does nothing looks like a pass.** Renames were skipped for many runs, and arrow keys did nothing,
+  before anybody looked at whether they had any effect. Check the effect, not only that nothing broke.
+- Two fixed tests at once take the keyboard from each other, and the address field closes when that happens.
+- Leave the PC alone meanwhile. With a build running beside them, clicks get lost and closing takes seconds.
+- Keys need a scan code and the extended bit, or winit ignores them: use `[B]::Key`, `[B]::Down` and `[B]::Up`.
+- winit drops a pointer move to where the pointer already was. For egui windows, post the move, the press and the release
+  together, at a slightly different spot each time.
+- Places in Settings are written for 100% and multiplied by the window's own scale. Ask the window for it: a scale that
+  was assumed sent every click a little beside its target. `fields.ps1` checks that each click did something.
+- The list ends a name's field by itself when its scroll bar appears and whenever it scrolls, also when files come in above
+  the first visible row. Whether a test sees that depends on how many rows fit, so `scrollbar` asks the list for its room.
+  `-Ways "wheel;window lower"` runs only those. Set `BF_SYNC` to a time in Unix ms to run
+  `camera`, `return`, `twins` or `scrollbar` in several windows at once: they begin and end together.
+- To type into an egui window, use `Type-In`: the key must go up a little after it went down, or winit gives it no letter.
+- Esc in an empty filter closes Blaze, by design. Type something first.
+- "No field opened" can mean that another menu came up. Print the menu's items before looking for the reason elsewhere.
+- `Wait-Until` has a parameter `$c`, and what it's given runs inside it: write `$script:c` in there for your own.
+- With five checked files or more, Blaze asks before it closes, which looks as if it were stuck. Uncheck them first.
+- While the pane's edge is held, Windows sends the real pointer's place in between the posted moves. Change the window's width instead: the picture keeps 240 points.
+- `Get-FileHash` needs `-LiteralPath`: `[0-9]` in a name is a wildcard otherwise, and three files that were there looked lost.
+- To see whether a picture is out of date, read the window's own pixels (`[B]::Copy`) and compare them with a forced redraw.
+- Text that a script sets in a field isn't typing: Blaze notes the field's text after a key or a caret move. `Put` sets the
+  text and then the caret, so that a field which comes back has it.
+- Click in the sidebar only on folders of your own, found by name: a fixed spot was somebody's Desktop once. `Rename-Key` does
+  nothing when the file isn't in the list.
+- Whether Blaze is in front matters: leaving it for another program gives a name only if it was in front when the field opened.
+  Test windows mostly stay behind. `-Front` asks Windows for it, which can refuse (it did when another program was in
+  front), so trust only a run that says `Blaze in front: True`. It takes the screen: not while
+  somebody is working there.
+- A field that the list ends stays shut only for a moment, so a key posted "in the gap" mostly comes too late. `gapkeys` puts
+  the message that ends the field and the key into the queue one right after the other.
+- A menu takes the keyboard from every other test window, which ends a name's field there. A key posted to a field that
+  has just been closed is lost, which a real key wouldn't be: `camera` counts those and sends them again.
+- A test window that closes hands the keyboard to the next one, and Blaze reads its folder again when it comes to the front.
+  So something that should happen by itself is tested alone, or the log says when Blaze came to the front, as in `grow`.
+- Windows keeps a growing file's size in its folder as it was until the file is closed, or until somebody opens it.
+  Asking the file for its size in a test would change what Blaze sees, so `grow` only lists the folder.
+- `PrintWindow` shows a control's unpainted corners black. That can be a real fault: look at the screen.
+- `subst` makes a drive letter that Windows announces like a real drive's, coming and going, and needs no admin rights.
+  `drive-gone.ps1 -Case browse -By subst` uses it. What's open on it stays open, so for a drive torn away use the share.
+- Blaze watches the listed folder and those open in the list. A folder that's only open in the sidebar is read again when
+  somebody goes there, so `sidebar.ps1` compares it with the disk only then.
+- Read a tree with thousands of rows in one go in C# (`[B]::Walk`), and don't pipe the rows one by one.
+- `-ceq` and `-cne` in PowerShell pass over invisible characters such as U+007F. Compare names with
+  `[string]::Equals($a,$b,"Ordinal")` where those matter.
+- In PowerShell an alias wins over a function, names ignore case (`$c` and `$C` are one, and a parameter `-Also` is the same as a variable `$also` further down), and `'x'*30,'y'` isn't the list
+  that it looks like.
+- `fields.ps1 -Case gone` connects drive Q: to a folder of this PC and disconnects it again. It stops if Q: is in use. It
+  needs an account that may open `\\localhost\C$`.
