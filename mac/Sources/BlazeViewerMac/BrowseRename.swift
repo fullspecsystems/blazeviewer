@@ -142,28 +142,9 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
     func clicked(_ event: NSEvent) {
         guard isOpen else { return }
         if event.window === field.window, field.frame.contains(table.convert(event.locationInWindow, from: nil)) { return }
-        if isNoAnswer(event) { return }
+        // It says nothing about the name, which may be half typed.
+        if Press.onlyMoves(event, model) { return }
         take(staying: false)
-    }
-
-    /// A press that only scrolls or changes a size: on a scroll bar, a slider, or the edge of a panel or a column. It says nothing about the name, which may be
-    /// half typed, so the field stays.
-    private func isNoAnswer(_ event: NSEvent) -> Bool {
-        if model.pointerIsAtAnEdge { return true }
-        guard let content = event.window?.contentView else { return false }
-        let point = (content.superview ?? content).convert(event.locationInWindow, from: nil)
-        var view = content.hitTest(point)
-        while let now = view {
-            if now is NSScroller || now is NSSlider { return true }
-            if let header = now as? NSTableHeaderView { return Self.isAtAColumnsEdge(header.convert(event.locationInWindow, from: nil), header) }
-            view = now.superview
-        }
-        return false
-    }
-
-    private static func isAtAColumnsEdge(_ point: NSPoint, _ header: NSTableHeaderView) -> Bool {
-        let columns = 0..<(header.tableView?.numberOfColumns ?? 0)
-        return columns.contains { abs(header.headerRect(ofColumn: $0).maxX - point.x) <= 4 }
     }
 
     // MARK: The field's keys

@@ -5,7 +5,7 @@
 use super::compare::path_id;
 use super::*;
 use crate::browse::{At, Named, Place, Rows, Spot};
-use crate::browse_picks::{short, Many, Pick};
+use crate::browse_picks::{Many, Pick};
 use crate::words::number;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -483,11 +483,7 @@ impl AppCore {
                 };
                 format!("View {} {what}", number(n))
             }
-            (Opens::Picked, None) => {
-                let name = self.browse.focus.as_ref().map(|f| PathBuf::from(&f.id));
-                let name = name.map(|p| crate::fs_tree::display_name(&p));
-                format!("View “{}”", short(&name.unwrap_or_default()))
-            }
+            (Opens::Picked, None) => "View Folder".into(),
         };
         (words, true)
     }

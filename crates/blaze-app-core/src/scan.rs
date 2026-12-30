@@ -587,6 +587,37 @@ pub fn collect_images(
     }
 }
 
+/// Without what comes with a folder that was chosen as well.
+pub(crate) fn apart(roots: Vec<PathBuf>, recursive: bool) -> Vec<PathBuf> {
+    if roots.len() < 2 {
+        return roots;
+    }
+    let all: std::collections::HashSet<_> = roots.iter().cloned().collect();
+    let above = |r: &Path| match recursive {
+        true => r.ancestors().skip(1).any(|a| all.contains(a)),
+        false => false,
+    };
+    let beside = |r: &Path| r.parent().is_some_and(|p| all.contains(p)) && !r.is_dir();
+    let mut seen = std::collections::HashSet::new();
+    let mut apart = Vec::new();
+    for r in roots {
+        if !above(&r) && !beside(&r) && seen.insert(r.clone()) {
+            apart.push(r);
+        }
+    }
+    apart
+}
+
+/// What names are shown relative to, and the folder that can be read again. Several that were opened together have none of the second.
+pub(crate) fn root_of(roots: &[PathBuf]) -> (PathBuf, Option<PathBuf>) {
+    let here = || PathBuf::from(".");
+    match roots {
+        [] => (here(), None),
+        [one] => (one.clone(), Some(one.clone())),
+        [first, ..] => (first.parent().map_or_else(here, Path::to_path_buf), None),
+    }
+}
+
 /// Execute an [`open::OpenPlan`]'s [`Source`]: scan the roots (or filter the
 /// explicit list) into the ordered image paths to play. Returns the paths, the
 /// root for relative-path display, the scan root (for `Ctrl+R`; `None` for an
@@ -598,19 +629,30 @@ pub fn resolve_source(
 ) -> (Vec<PathBuf>, PathBuf, Option<PathBuf>, bool) {
     match source {
         Source::Scan { roots, recursive } => {
-            let mut paths = Vec::new();
-            for r in roots {
-                collect_images(r, *recursive, shown, progress, &mut paths);
-            }
+            let roots = apart(roots.clone(), *recursive);
+            let together = roots.len() > 1;
+            let all = |shown: Shown| {
+                let mut paths = Vec::new();
+                for r in &roots {
+                    if together && !r.is_dir() {
+                        let shows = admits_library_file(r, shown.with_audio());
+                        paths.extend(shows.then(|| r.clone()));
+                        continue;
+                    }
+                    let mut inside = Vec::new();
+                    collect_images(r, *recursive, shown, progress, &mut inside);
+                    inside.sort_by(|a, b| path_cmp(a, b));
+                    paths.append(&mut inside);
+                }
+                paths
+            };
+            let mut paths = all(shown);
             if paths.is_empty() && !shown.audio {
                 // Nothing but songs, so they aren't in the way of anything.
-                for r in roots {
-                    collect_images(r, *recursive, shown.with_audio(), progress, &mut paths);
-                }
+                paths = all(shown.with_audio());
             }
-            paths.sort_by(|a, b| path_cmp(a, b));
-            let root = roots.first().cloned().unwrap_or_else(|| PathBuf::from("."));
-            (paths, root, roots.first().cloned(), *recursive)
+            let (root, scan_root) = root_of(&roots);
+            (paths, root, scan_root, *recursive)
         }
         Source::Explicit(files) => {
             let paths: Vec<PathBuf> = files
@@ -772,6 +814,7 @@ pub fn stream_scan(
     let mut filter = CompanionFilter::new(target.clone());
     // Never steal the selection from an explicit file or multi-root open.
     let discover = roots.len() == 1 && target.is_none();
+    let together = roots.len() > 1;
     let mut features: Titles = Vec::new();
     // A folder of discs is a shelf: each disc in it is an item. A folder that starts with files
     // of its own is an ordinary one, and its folders aren't searched for discs (#202).
@@ -796,6 +839,16 @@ pub fn stream_scan(
     // A recognized disc is one browsable unit even in flat mode. Walk its
     // assets last so any files alongside BDMV keep their normal positions.
     'outer: while let Some(r) = roots.next().or_else(|| disc_assets.take()) {
+        if together && !r.is_dir() {
+            // A file among folders. Somebody has chosen this one, so it may be a song.
+            if admits_library_file(&r, shown.with_audio()) {
+                for p in filter.push(r) {
+                    progress.incr_found();
+                    paths.push(p);
+                }
+            }
+            continue;
+        }
         let assets = !features.is_empty(); // only a single disc gets a second round
         let inside = discover
             && !assets
@@ -2641,5 +2694,32 @@ mod scan_timing {
         poster("DURING SCAN");
         stop.store(true, Ordering::Relaxed);
         let _ = walker.join();
+    }
+
+    /// What's in a folder that was chosen as well comes with that one, and once.
+    #[test]
+    fn nothing_is_opened_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |p: &str| dir.path().join(p);
+        std::fs::create_dir_all(path("a/deep")).unwrap();
+        std::fs::create_dir(path("b")).unwrap();
+        for file in ["a/1.jpg", "a/deep/2.jpg", "b/3.jpg"] {
+            std::fs::write(path(file), "x").unwrap();
+        }
+        let all = |names: &[&str]| names.iter().map(|n| path(n)).collect::<Vec<_>>();
+        let chosen = all(&["b", "a/deep", "a", "a/1.jpg", "b"]);
+        assert_eq!(apart(chosen.clone(), true), all(&["b", "a"]));
+        assert_eq!(apart(chosen.clone(), false), all(&["b", "a/deep", "a"]));
+        for (recursive, source) in [true, false].map(|r| (r, chosen.clone())) {
+            let roots = source;
+            let source = Source::Scan { roots, recursive };
+            let (paths, root, scan_root, _) = resolve_source(&source, Shown::ALL, None);
+            let expected = match recursive {
+                true => all(&["b/3.jpg", "a/1.jpg", "a/deep/2.jpg"]),
+                false => all(&["b/3.jpg", "a/deep/2.jpg", "a/1.jpg"]),
+            };
+            assert_eq!(paths, expected, "recursive: {recursive}");
+            assert_eq!((&*root, scan_root), (dir.path(), None));
+        }
     }
 }

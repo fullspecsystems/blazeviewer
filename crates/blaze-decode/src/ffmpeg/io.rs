@@ -518,11 +518,7 @@ impl<'a> FfInput<'a> {
             if !ra.is_null() {
                 drop(Box::from_raw(ra)); // Ring::drop signals the filler out
             }
-            return Err(format!(
-                "couldn't open the video ({}): {}",
-                input.display_name(),
-                ff::Error::from(rc)
-            ));
+            return Err(format!("Can't play this video: {}", ff::Error::from(rc)));
         }
         Ok(FfInput {
             ctx: Some(ff::format::context::Input::wrap(ps_mut)),

@@ -232,6 +232,13 @@ impl Slideshow {
         self.on && since_shown >= self.interval
     }
 
+    /// The slide can't be shown. The next one comes after a second, or sooner if they're faster than that. Without a time of its own it was due at once: a hundred
+    /// error cards went by in a second when a drive had gone (Fabio, 2026-12-30).
+    pub fn stumble(&mut self, now: Instant) {
+        let rest = self.interval.saturating_sub(Duration::from_secs(1));
+        self.adjusted_at = now.checked_sub(rest).or(Some(now));
+    }
+
     /// The instant the current slide's dwell counts from: the later of when it was
     /// presented (`last_present`) and the last interval change.
     pub fn dwell_anchor(&self, last_present: Option<Instant>) -> Option<Instant> {

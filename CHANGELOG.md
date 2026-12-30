@@ -88,6 +88,13 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Several folders opened or dropped together all open, as one set, also with files among them. Before, only the first folder opened, or only the files.
+- On the Mac, View > Hide Toolbar says Show Toolbar when the toolbar is hidden.
+- On the Mac, the edges of the panels can be grabbed every time, and the pointer always shows it.
+- A video whose drive is disconnected stops and says why. On the Mac it stood still while its time ran on. Photos that couldn't be read come back by
+  themselves when the drive does, and a slideshow stops with a message instead of racing through error cards.
+- When a drive is disconnected or a server goes away in the middle of moving or copying, Blaze says so and doesn't try the rest one by one. The files stay
+  where they are, and half a file left on the drive goes with the next copy.
 - A large video sent to another drive with a Quick Sort key says how far it is, and Esc stops it. Before, Esc quit Blaze or did nothing.
 - Quitting a second time while a large file is copied no longer leaves half of the file behind.
 - The Details panel shows the year of WMA, WavPack, Monkey's Audio and TTA files that were made with FFmpeg.

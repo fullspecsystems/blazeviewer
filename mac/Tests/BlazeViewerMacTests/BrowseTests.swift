@@ -260,7 +260,6 @@ final class BrowseTests: XCTestCase {
                 case .pins: "[Pinned]"
                 case .place(let place, let pinned): place.name + (pinned ? "*" : "")
                 case .folder(let i): "/" + self.browse.treeRow(i).name
-                case .viewing(let viewing): "<" + viewing.name + ">"
                 case .checked: "Checked"
                 }
             }
@@ -513,22 +512,9 @@ final class BrowseTests: XCTestCase {
         wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
         show()
         let viewing = try XCTUnwrap(browse.viewing)
-        XCTAssertEqual(Array(side.rows.prefix(3)), [.head("Viewing"), .viewing(viewing), .head("Favorites")])
-        XCTAssertEqual(table.selectedRowIndexes, [1], "marked: Browse lists them")
-        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
-        XCTAssertEqual(cell.textField?.stringValue, "2 Files")
-        XCTAssertTrue(cell.close.isHidden, "the x is only there under the pointer")
-        cell.pointed = true
-        XCTAssertFalse(cell.close.isHidden)
-        XCTAssertEqual(cell.close.toolTip, "Back to Iceland")
-        XCTAssertEqual(cell.accessibilityCustomActions()?.map(\.name), ["Back to Iceland"], "and the row says it, too")
-        cell.pointed = false
-        XCTAssertTrue(cell.close.isHidden)
-        // No other row has one, also not the one this view shows next.
-        let other = try XCTUnwrap(table.view(atColumn: 0, row: 3, makeIfNecessary: true) as? BrowseFolderCell)
-        other.pointed = true
-        XCTAssertTrue(other.close.isHidden)
-        XCTAssertEqual(other.accessibilityCustomActions()?.count ?? 0, 0)
+        XCTAssertEqual(side.rows.first, .head("Favorites"), "it's above the part that scrolls, and none of its rows")
+        XCTAssertEqual(table.selectedRowIndexes, [], "nothing in there is listed")
+        XCTAssertEqual(BrowseViewingRow.closeHelp(viewing), "Close these and go back to “Iceland”")
 
         // The line at the bottom has the core's words there.
         XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), "2 files from Iceland")
@@ -539,21 +525,127 @@ final class BrowseTests: XCTestCase {
         browse.back()
         wait("the folder again") { browse.state.rows > 2 && browse.viewing?.here == false }
         show()
-        XCTAssertFalse(table.selectedRowIndexes.contains(1))
+        XCTAssertFalse(table.selectedRowIndexes.isEmpty)
         XCTAssertEqual(BrowsePane.count(browse.state, browse.viewing), BrowsePane.count(browse.state))
         browse.showViewing()
         wait("there again") { browse.state.rows == 2 && browse.viewing?.here == true }
         show()
-        XCTAssertEqual(table.selectedRowIndexes, [1])
 
         // The x: back to the folder for good.
-        let again = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
-        again.pointed = true
-        again.close.performClick(nil)
+        browse.closeViewing()
         wait("the folder, for good") { browse.viewing == nil && browse.state.rows > 2 }
         show()
         XCTAssertEqual(side.rows.first, .head("Favorites"))
-        XCTAssertFalse(side.rows.contains { if case .viewing = $0 { true } else { false } })
+    }
+
+    /// The edge between Browse and the photo, and the sidebar's: from 4 points inside to 8 outside, every press there moves it, at any height, and the pointer says
+    /// so with every move (the owner, 2026-12-30: "half the time I can't grab it").
+    func testTheEdgesAreGrabbedEveryTime() throws {
+        open("Iceland")
+        wait("the tree") { browse.treeCount > 2 }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        browse.listWidth = 400
+        browse.treeWidth = 200
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900).frame(height: 420).frame(width: 1000, alignment: .leading))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        func settle() {
+            for _ in 0..<10 {
+                core.tick()
+                browse.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            view.layoutSubtreeIfNeeded()
+        }
+        settle()
+        func all(_ v: NSView) -> [ResizeEdge] { (v as? ResizeEdge).map { [$0] } ?? v.subviews.flatMap(all) }
+        func edges() -> [ResizeEdge] { all(view).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX } }
+        XCTAssertEqual(edges().count, 2)
+        func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: 1))
+        }
+        for (i, name) in ["the sidebar's", "Browse's"].enumerated() {
+            let width = { i == 0 ? self.browse.treeWidth : self.browse.listWidth }
+            for by in stride(from: CGFloat(-12), through: 12, by: 1) {
+                let edge = edges()[i]
+                // Where the line is, by the widths.
+                let line = edge.convert(edge.bounds, to: nil).minX + ResizeEdge.inside
+                let (x, y) = (line + by + 0.5, by.truncatingRemainder(dividingBy: 2) == 0 ? CGFloat(20) : 300)
+                let there = by >= -4 && by < 8
+                XCTAssertEqual(edge.takes(try event(.mouseMoved, x, y)), there, "\(name) edge, \(by) points from it")
+                XCTAssertEqual(browse.pointerIsAtAnEdge, false, "that's the other model's")
+                XCTAssertEqual(model.desiredCursor == .resizeLeftRight, there)
+                let was = width()
+                XCTAssertEqual(edge.takes(try event(.leftMouseDown, x, y)), there)
+                XCTAssertEqual(edge.takes(try event(.leftMouseDragged, x + 9, y + 200)), there, "wherever the pointer goes now")
+                XCTAssertEqual(edge.takes(try event(.leftMouseUp, x + 9, y + 200)), there)
+                XCTAssertEqual(width(), was + (there ? 9 : 0), accuracy: 0.5, "\(name) edge, \(by) points from it")
+                settle()
+                if there { i == 0 ? (browse.treeWidth = was) : (browse.listWidth = was) }
+                settle()
+            }
+        }
+        // The line itself is where the pane ends.
+        let last = edges()[1]
+        XCTAssertEqual(last.convert(last.bounds, to: nil).minX + ResizeEdge.inside, 200 + 1 + 400, accuracy: 1)
+        // No narrower than it may be, and nothing that began elsewhere.
+        let x = last.convert(last.bounds, to: nil).midX
+        XCTAssertFalse(last.takes(try event(.leftMouseDragged, x, 100)))
+        XCTAssertTrue(last.takes(try event(.leftMouseDown, x, 100)))
+        XCTAssertTrue(last.takes(try event(.leftMouseDragged, 5, 100)))
+        XCTAssertTrue(last.takes(try event(.leftMouseUp, 5, 100)))
+        XCTAssertGreaterThanOrEqual(browse.listWidth, 100)
+    }
+
+    /// The row of what's viewed together comes in above the part of the sidebar that scrolls. Whoever has scrolled down there still sees the same rows in the
+    /// same place, and whoever is at the top sees the top (the owner, 2026-12-30: "it could also be annoying to scroll it on behalf of the user").
+    func testTheRowOfWhatsViewedTogetherMovesNothing() throws {
+        open("Iceland")
+        wait("the tree") { browse.treeCount > 2 }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 760).frame(height: 230))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 230), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        func settle() {
+            for _ in 0..<20 {
+                core.tick()
+                browse.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            view.layoutSubtreeIfNeeded()
+        }
+        settle()
+        func find(_ v: NSView) -> BrowseSideScroll? { v as? BrowseSideScroll ?? v.subviews.lazy.compactMap(find).first }
+        let scroll = try XCTUnwrap(find(view))
+        let table = try XCTUnwrap(scroll.documentView as? NSTableView)
+        /// Where a row is in the window.
+        func place(_ row: Int) -> CGFloat { table.convert(table.rect(ofRow: row), to: nil).maxY }
+        func viewTwo() {
+            let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
+            browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
+            browse.viewPicked()
+            wait("those two") { browse.viewing?.here == true && browse.state.rows == 2 }
+            settle()
+        }
+        XCTAssertGreaterThan(table.frame.height, scroll.frame.height + 100, "there's something to scroll")
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 40))
+        let (before, height) = (place(5), scroll.frame.height)
+        viewTwo()
+        XCTAssertEqual(scroll.frame.height, height - BrowseViewingRow.height - 1, accuracy: 0.5)
+        XCTAssertEqual(place(5), before, accuracy: 0.5, "it hasn't moved")
+        browse.closeViewing()
+        wait("the folder") { browse.viewing == nil && browse.state.rows > 2 }
+        settle()
+        XCTAssertEqual(place(5), before, accuracy: 0.5, "and again")
+        // From the top it stays at the top.
+        scroll.contentView.scroll(to: .zero)
+        viewTwo()
+        XCTAssertEqual(scroll.contentView.bounds.minY, 0)
     }
 
     /// The checked files have an entry at the end of Favorites that's always there, with their number, and lead to a list of their own from every folder
@@ -790,9 +882,20 @@ final class BrowseTests: XCTestCase {
 
     /// The folder somebody is in always stays, and the nearest ones before those that are far.
     func testWhatDoesntFitIsBehindTheEllipsis() {
-        let names = ["Macintosh HD", "Users", "me", "Pictures", "Trips", "Iceland"]
+        var path = ""
+        let steps = ["Macintosh HD", "Users", "me", "Pictures", "Trips", "Iceland"].map { name in
+            path = path.isEmpty ? "/" : (path as NSString).appendingPathComponent(name)
+            return BrowseStep(name: name, path: path, opens: name != "Iceland", isArchive: false)
+        }
+        let names = BrowseAddress.pieces(steps)
+        XCTAssertEqual(names.map(\.name), ["Users", "me", "Pictures", "Trips", "Iceland"], "the drive is the first slash")
+        XCTAssertEqual(names.map { $0.chevron == nil }, [true, false, false, false, false])
+        for (one, next) in zip(names, names.dropFirst()) {
+            XCTAssertEqual(next.at - (one.at + one.width), 10, accuracy: 0.6, "between \(one.name) and \(next.name)")
+        }
+        XCTAssertEqual(BrowseAddress.pieces([steps[0]]).map(\.name), ["Macintosh HD"], "a slash alone would say little")
         XCTAssertEqual(BrowseAddress.hidden(names, into: 900), 0)
-        XCTAssertEqual(BrowseAddress.hidden(names, into: 10), 5)
+        XCTAssertEqual(BrowseAddress.hidden(names, into: 10), 4)
         XCTAssertEqual(BrowseAddress.hidden([], into: 100), 0)
         var last = names.count
         for width in stride(from: 40 as CGFloat, through: 900, by: 5) {
@@ -806,7 +909,8 @@ final class BrowseTests: XCTestCase {
     func testTheAddressBar() throws {
         open("Iceland")
         XCTAssertEqual(browse.steps.last?.name, "Iceland")
-        XCTAssertEqual(browse.steps.first?.name, "Macintosh HD", "the drive by its name")
+        XCTAssertEqual(browse.steps.first?.path, "/")
+        XCTAssertEqual(browse.steps.first?.name, "Macintosh HD", "what its button says")
         XCTAssertFalse(browse.steps.last!.opens)
         let above = try XCTUnwrap(browse.steps.dropLast().last)
         XCTAssertTrue(above.opens)
@@ -818,9 +922,10 @@ final class BrowseTests: XCTestCase {
 
         // In a window: the field has the keys and the whole path selected.
         let bar = { [browse] in BrowseBar(browse: browse!, state: browse!.state, viewing: nil, viewerName: "", width: 501) }
-        let view = NSHostingView(rootView: bar().frame(width: 501, height: 400, alignment: .top))
+        let view = NSHostingView(rootView: bar().frame(width: 501, height: 400, alignment: .top).background(.white))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 501, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
         window.contentView = view
         func settle() {
             for _ in 0..<20 {
@@ -854,6 +959,92 @@ final class BrowseTests: XCTestCase {
         wait("Rome") { BrowsePane.title(browse.state) == "Rome" && !browse.address.open }
         settle()
         XCTAssertNil(field(), "the names are back")
+
+        // Not a letter moves when the names become a field: only the frame, the caret and the selection are new.
+        browse.openAddress()
+        settle()
+        let its = try XCTUnwrap(field())
+        let line: CGRect = its.convert(its.bounds, to: view).insetBy(dx: -1, dy: 0) // the hosting view counts from the top
+        browse.closeAddress()
+        settle()
+        func text() throws -> ClosedRange<Int> {
+            field()?.currentEditor()?.selectedRange = NSRange(location: 0, length: 0)
+            (field()?.currentEditor() as? NSTextView)?.insertionPointColor = .clear
+            settle()
+            let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: picture)
+            let scale = picture.pixelsWide / Int(view.bounds.width)
+            let ground = try XCTUnwrap(picture.colorAt(x: Int(line.minX) * scale, y: Int(line.midY) * scale)?.usingColorSpace(.deviceRGB))
+            let isInk = { (x: Int, y: Int) -> Bool in
+                guard let c = picture.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return abs(c.brightnessComponent * c.alphaComponent - ground.brightnessComponent * ground.alphaComponent) > 0.12
+            }
+            let across = Int(line.minX + 1) * scale..<Int(line.maxX - 1) * scale
+            let down = Int(line.midY - 4) * scale..<Int(line.midY + 4) * scale // not the round corners
+            let columns = across.filter { x in down.contains { y in isInk(x, y) } }
+            if let shots = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] {
+                let name = (browse.address.open ? "address-field" : "address-names") + (browse.state.folder.count < 20 ? "-short" : "")
+                try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shots).appending(path: name + ".png"))
+            }
+            return try XCTUnwrap(columns.first)...XCTUnwrap(columns.last)
+        }
+        // Too long for the bar: both show its end.
+        let names = try text()
+        browse.openAddress()
+        settle()
+        let typed = try text()
+        XCTAssertLessThanOrEqual(abs(names.upperBound - typed.upperBound), 2, "the last letter: \(names) and \(typed)")
+        browse.closeAddress()
+        // One that fits.
+        let listed = browse.state.folder
+        browse.goAbove("/private/tmp")
+        wait("a short path") { browse.state.folder == "/private/tmp" }
+        settle()
+        let short = try text()
+        browse.openAddress()
+        settle()
+        let shortTyped = try text()
+        let itsCoordinator = try XCTUnwrap(field()?.delegate as? BrowseAddressField.Coordinator)
+        XCTAssertTrue(itsCoordinator.watches, "a click elsewhere is noticed with a short path, too")
+        // The field has the first slash before it.
+        let slash = Int((BrowseAddress.spaced("/").size().width * CGFloat(try XCTUnwrap(view.window?.backingScaleFactor))).rounded())
+        XCTAssertLessThanOrEqual(abs(short.lowerBound - shortTyped.lowerBound - slash), 2, "the first letter: \(short) and \(shortTyped)")
+        XCTAssertLessThanOrEqual(abs(short.upperBound - shortTyped.upperBound), 1, "and the last one")
+        browse.closeAddress()
+        browse.back()
+        wait("back") { browse.state.folder == listed }
+        settle()
+
+        // A click elsewhere puts the names back, though nothing there takes the keyboard. One on the scroll bar doesn't.
+        browse.openAddress()
+        settle()
+        let open = try XCTUnwrap(field() as? BrowseAddressText)
+        let coordinator = try XCTUnwrap(open.delegate as? BrowseAddressField.Coordinator)
+        let press = { (at: NSPoint) in
+            let event = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            coordinator.clicked(try XCTUnwrap(event), open)
+        }
+        try press(open.convert(NSPoint(x: open.bounds.midX, y: open.bounds.midY), to: nil))
+        XCTAssertTrue(browse.address.open, "a click in the text is for the caret")
+        browse.pointerIsAtAnEdge = true
+        try press(NSPoint(x: 250, y: 40))
+        XCTAssertTrue(browse.address.open)
+        browse.pointerIsAtAnEdge = false
+        try press(NSPoint(x: 250, y: 40))
+        settle()
+        XCTAssertFalse(browse.address.open)
+        XCTAssertNil(field())
+        XCTAssertFalse(coordinator.watches, "and nobody watches after it")
+
+        // And whoever goes somewhere else isn't typing any more.
+        browse.openAddress()
+        settle()
+        browse.back()
+        wait("back") { BrowsePane.title(browse.state) == "Iceland" }
+        XCTAssertFalse(browse.address.open)
+        browse.forward()
+        wait("forward") { BrowsePane.title(browse.state) == "Rome" }
 
         // Esc, and a path that leads nowhere.
         browse.openAddress()
@@ -1026,7 +1217,6 @@ final class BrowseTests: XCTestCase {
                 return switch side.rows[i] {
                 case .folder(let n): "tree: " + browse.treeRow(n).name
                 case .place(let place, _): "place: " + place.name
-                case .viewing(let viewing): "viewing: " + viewing.name
                 case .checked: "checked"
                 case .head, .pins: "a heading"
                 }
@@ -1042,20 +1232,13 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(eyes(), ["tree: Iceland"])
         XCTAssertEqual(browse.viewerName, "", "Browse is there: no button")
 
-        // Files viewed together: the eye is at their row.
+        // Files viewed together: they have a row of their own, above these.
         let files = (0..<browse.state.rows).filter { !browse.row($0).isFolder }
         browse.pickRows(browse.state.version, [files[0], files[2]], keep: false)
         browse.viewPicked()
         wait("just those") { browse.state.rows == 2 && browse.viewing?.here == true }
         show()
-        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
-        // Under the pointer the x is there instead, in the same place.
-        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? BrowseFolderCell)
-        cell.pointed = true
-        XCTAssertEqual(eyes(), [])
-        XCTAssertFalse(cell.close.isHidden)
-        cell.pointed = false
-        XCTAssertEqual(eyes(), ["viewing: 2 Files"])
+        XCTAssertEqual(eyes(), [], "none of the folders is what's in the viewer")
     }
 
     // MARK: How much is in a folder (task #365)
@@ -3833,8 +4016,17 @@ final class BrowseTests: XCTestCase {
                 self.browse.addressGo()
                 self.wait("trouble") { !self.browse.address.trouble.isEmpty }
             }),
-            ("checkedlist", 700, {
+            ("viewing", 700, {
                 self.browse.closeAddress()
+                self.browse.listWidth = 480
+                let files = (0..<self.browse.state.rows).filter { !self.browse.row($0).isFolder }
+                self.browse.pickRows(self.browse.state.version, [files[0], files[2]], keep: false)
+                self.browse.viewPicked()
+                self.wait("those two") { self.browse.viewing?.here == true && self.browse.state.rows == 2 }
+            }),
+            ("checkedlist", 700, {
+                self.browse.closeViewing()
+                self.wait("the folder") { self.browse.viewing == nil && self.browse.state.rows > 2 }
                 self.browse.setGrid(false)
                 self.browse.listWidth = 480
                 for i in [2, 5] { _ = self.core.browse_check(self.browse.state.version, UInt(i), false) }

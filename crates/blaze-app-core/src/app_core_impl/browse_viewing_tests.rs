@@ -201,3 +201,101 @@ fn a_thousand_files_have_a_comma() {
         ("1,001 Files", "1,001 files from many")
     );
 }
+
+/// The walk that was asked for, to its end.
+fn walked(core: &mut AppCore) {
+    let effects = std::mem::take(&mut core.effects);
+    let asked = effects.into_iter().find_map(|e| match e {
+        contract::CoreEffect::BeginDirScan {
+            source,
+            cursor,
+            remember_folder,
+        } => Some((source, cursor, remember_folder)),
+        _ => None,
+    });
+    let (source, cursor, remember) = asked.expect("a walk");
+    core.begin_dir_scan(source, cursor, remember);
+    let end = Instant::now() + Duration::from_secs(10);
+    while core.dir_scan.is_some() {
+        assert!(Instant::now() < end);
+        core.poll_dir_scan();
+        std::thread::yield_now();
+    }
+    shown(core);
+    settle(core);
+}
+
+fn deck(core: &AppCore, root: &Path) -> Vec<String> {
+    let paths = (0..core.source.len()).map(|i| core.source.path(i).unwrap());
+    let names = paths.map(|p| {
+        p.strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    });
+    names.collect()
+}
+
+/// "View 3 Folders" opened only the first of them, and "View 5 Items" only the files (the owner, 2026-12-30: "a bit of a lie"). All of it opens, in the order of
+/// the list, and "Viewing" says what it is.
+#[test]
+fn folders_are_viewed_together_too() {
+    let files = [
+        "trip/b/2.jpg",
+        "trip/b/10.jpg",
+        "trip/b/deep/3.jpg",
+        "trip/a/1.jpg",
+        "trip/c/5.jpg",
+        "trip/z.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.settings.recursive = false;
+    let choose = |core: &mut AppCore, names: &[&str]| {
+        core.browse_focus(at(core, names[0], 0));
+        names[1..].iter().for_each(|n| toggle(core, n));
+        assert!(core.browse_view_picked());
+        walked(core);
+    };
+    choose(&mut core, &["b", "a"]);
+    let from_two = ["trip/a/1.jpg", "trip/b/2.jpg", "trip/b/10.jpg"];
+    assert_eq!(deck(&core, &root), from_two);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!(
+        (&*row.name, &*row.says, row.here),
+        ("2 Folders", "3 files from 2 folders", true)
+    );
+    assert_eq!(row.from.as_deref(), Some("trip"));
+    assert_eq!(core.settings.last_folder, None, "there's no one folder");
+    // With what's in the folders below, as for one folder, and what has come since.
+    std::fs::write(root.join("trip/a/new.jpg"), "x").unwrap();
+    core.toggle_recursive();
+    walked(&mut core);
+    assert_eq!(
+        deck(&core, &root),
+        [
+            "trip/a/1.jpg",
+            "trip/a/new.jpg",
+            "trip/b/2.jpg",
+            "trip/b/10.jpg",
+            "trip/b/deep/3.jpg"
+        ]
+    );
+    assert_eq!(core.browse_viewing().unwrap().name, "2 Folders");
+    // The x: the folder from before, in the viewer, too.
+    core.browse_close_viewing();
+    walked(&mut core);
+    assert_eq!(core.scan_root, Some(root.join("trip")));
+    assert_eq!(core.browse_viewing(), None);
+    assert_eq!(core.browse_view().folder, Some(root.join("trip")));
+    // A file among them.
+    core.settings.recursive = false;
+    choose(&mut core, &["c", "z.jpg"]);
+    assert_eq!(deck(&core, &root), ["trip/c/5.jpg", "trip/z.jpg"]);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!(
+        (&*row.name, &*row.says),
+        ("2 Items", "2 files from 2 items")
+    );
+}

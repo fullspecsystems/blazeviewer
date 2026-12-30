@@ -93,7 +93,7 @@ impl AppCore {
 
     /// Whether the first of these folders is there turns out when it's read, and then it's the next one's turn. Asking first
     /// would hold everything up when its drive doesn't answer.
-    fn begin_browse_in(&mut self, mut folders: Vec<PathBuf>) {
+    pub(super) fn begin_browse_in(&mut self, mut folders: Vec<PathBuf>) {
         if folders.is_empty() {
             return;
         }
@@ -255,7 +255,7 @@ impl AppCore {
         }
         self.browse.leave_a_trail();
         let filter = String::new();
-        self.go_in_browse(Stop {
+        self.step_in_browse(Stop {
             place,
             filter,
             ..Default::default()
@@ -266,7 +266,7 @@ impl AppCore {
     pub fn browse_all_open(&mut self) {
         if self.browse.place != Place::Deck {
             self.browse.leave_a_trail();
-            self.go_in_browse(Stop::default());
+            self.step_in_browse(Stop::default());
         }
     }
 
@@ -277,7 +277,7 @@ impl AppCore {
         };
         self.browse.leave_a_trail();
         let id = path_id(&from);
-        self.go_in_browse(Stop {
+        self.step_in_browse(Stop {
             place: Place::Folder(folder),
             focus: Some(Spot { entry: 0, id }),
             ..Default::default()
@@ -302,7 +302,7 @@ impl AppCore {
             return false;
         };
         self.browse.forward.push(self.browse.stop());
-        self.go_in_browse(stop);
+        self.step_in_browse(stop);
         true
     }
 
@@ -311,7 +311,7 @@ impl AppCore {
             return false;
         };
         self.browse.back.push(self.browse.stop());
-        self.go_in_browse(stop);
+        self.step_in_browse(stop);
         true
     }
 
@@ -344,11 +344,18 @@ impl AppCore {
             return self.browse_to(folder);
         };
         self.browse.leave_a_trail();
-        self.go_in_browse(Stop {
+        self.step_in_browse(Stop {
             place: Place::Folder(folder),
             focus: Some(Spot { entry: 0, id }),
             ..Default::default()
         });
+    }
+
+    /// A step that somebody takes. Whoever goes somewhere else isn't typing where to go any more. Browse's own steps leave the address field alone: with Go to
+    /// Folder it opens, and only then finds out where it begins.
+    pub(super) fn step_in_browse(&mut self, stop: Stop) {
+        self.browse_close_address();
+        self.go_in_browse(stop);
     }
 
     pub(super) fn go_in_browse(&mut self, stop: Stop) {
@@ -702,6 +709,7 @@ impl AppCore {
             return None;
         }
         self.follow_in_browse();
+        self.tick_browse_eye();
         self.browse.arriving &= self.scanning;
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();
@@ -1314,7 +1322,10 @@ impl AppCore {
     /// being read again isn't one.
     fn something_opens(&self) -> bool {
         let scan = self.dir_scan.as_ref().filter(|_| !self.scan_bootstrapped);
-        let another = scan.is_some_and(|s| s.root.is_some() && s.root != self.scan_root);
+        let another = scan.is_some_and(|s| {
+            let several = !s.together.is_empty() && s.together != self.browse.together;
+            several || s.root.is_some() && s.root != self.scan_root
+        });
         self.opening.is_some() || another || self.bg.active_is_archive()
     }
 

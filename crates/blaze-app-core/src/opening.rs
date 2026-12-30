@@ -73,14 +73,10 @@ fn sort(looked: Vec<(bool, PathBuf)>) -> LaunchInput {
         [_] => return LaunchInput::Files(paths),
         _ => {}
     }
-    // Folders among several files are left out. If there's nothing else, the first one opens.
-    let first = paths[0].clone();
-    let mut folder = folders.into_iter();
-    paths.retain(|_| folder.next() == Some(false));
-    if paths.is_empty() {
-        LaunchInput::Directory(first)
-    } else {
-        LaunchInput::Files(paths)
+    // Only the first folder opened once, and folders among files were left out, though the button said "View 3 Folders" (the owner, 2026-12-30).
+    match folders.contains(&true) {
+        true => LaunchInput::Together(paths),
+        false => LaunchInput::Files(paths),
     }
 }
 
@@ -183,9 +179,14 @@ mod tests {
         std::fs::write(&photo, "").unwrap();
         let of = |paths: &[&PathBuf]| classify(paths.iter().map(|p| p.to_path_buf()).collect());
         assert_eq!(of(&[&two]), LaunchInput::Directory(two.clone()));
-        assert_eq!(of(&[&one, &two]), LaunchInput::Directory(one.clone()));
-        let files = LaunchInput::Files(vec![photo.clone()]);
-        assert_eq!(of(&[&one, &photo, &two]), files);
+        let all = |paths: &[&PathBuf]| paths.iter().map(|p| p.to_path_buf()).collect();
+        assert_eq!(of(&[&one, &two]), LaunchInput::Together(all(&[&one, &two])));
+        let three = [&one, &photo, &two];
+        assert_eq!(of(&three), LaunchInput::Together(all(&three)));
+        assert_eq!(
+            of(&[&photo, &photo]),
+            LaunchInput::Files(all(&[&photo, &photo]))
+        );
     }
 
     /// Task #256: it's a folder on disk, but opens like a file, alone or in a drop.
@@ -221,6 +222,10 @@ mod tests {
         for setting in [true, false] {
             assert!(!deep(&file, setting, None), "one file, setting {setting}");
             assert_eq!(deep(&folder, setting, None), setting, "a folder");
+            let both = plan(vec![folder.clone(), folder.clone()], setting, None);
+            let as_set =
+                matches!(both.source, Source::Scan { recursive, .. } if recursive == setting);
+            assert!(as_set, "and several");
             for typed in [true, false] {
                 assert_eq!(deep(&file, setting, Some(typed)), typed);
                 assert_eq!(deep(&folder, setting, Some(typed)), typed);

@@ -15,8 +15,6 @@ enum BrowseSideRow: Equatable {
     case place(BrowsePlace, pinned: Bool)
     /// Its number in the tree.
     case folder(Int)
-    /// The files that are viewed together (task #361): a place of their own, at the very top.
-    case viewing(BrowseViewing)
     /// The checked files, below Favorites (the owner, 2026-12-29).
     case checked(BrowseCheckedFiles)
 
@@ -26,7 +24,6 @@ enum BrowseSideRow: Equatable {
     @MainActor static func all(_ model: BrowseModel) -> [BrowseSideRow] {
         made += 1
         var rows: [BrowseSideRow] = []
-        if let viewing = model.viewing { rows += [.head("Viewing"), .viewing(viewing)] }
         let tree = (0..<model.treeCount).map(BrowseSideRow.folder)
         guard let places = model.places else { return rows + tree }
         rows.append(.head("Favorites"))
@@ -269,20 +266,6 @@ final class BrowseFolderCell: NSTableCellView {
         busy.stopAnimation(nil)
     }
 
-    /// The files that are viewed together. Its x leads back to the folder somebody came from, for good.
-    func show(_ viewing: BrowseViewing, close: @escaping () -> Void) {
-        toggled = nil
-        // They're what the viewer has, so the eye is here and not in the tree.
-        closes(close, help: BrowseSidebar.backHelp(viewing), eye: true)
-        name.stringValue = viewing.name
-        name.textColor = .labelColor
-        indent?.constant = -6
-        toolTip = viewing.says
-        icon.image = browseSymbol("rectangle.stack", size: 14, .controlAccentColor)
-        arrow.isHidden = true
-        busy.stopAnimation(nil)
-    }
-
     /// The checked files. Its x takes all checks away, and Undo brings them back.
     func show(_ checked: BrowseCheckedFiles, close: @escaping () -> Void) {
         toggled = nil
@@ -302,6 +285,29 @@ final class BrowseFolderCell: NSTableCellView {
     @objc private func pressClose() { closed?() }
 }
 
+/// Its top edge can move without what's in it.
+final class BrowseSideScroll: NSScrollView {
+    private var by: CGFloat = 0
+
+    /// With the next change of its height, which comes with this one in the same turn. From the very top it stays there: whoever is there sees the beginning.
+    func keepsInPlace(_ by: CGFloat) {
+        guard contentView.bounds.minY > 0 else { return }
+        self.by = by
+        DispatchQueue.main.async { [weak self] in self?.by = 0 }
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let changes = size.height != frame.height
+        let y = contentView.bounds.minY
+        super.setFrameSize(size)
+        guard changes, by != 0, let document = documentView else { return }
+        let most = max(0, document.frame.height - contentView.bounds.height)
+        contentView.scroll(to: NSPoint(x: contentView.bounds.minX, y: min(max(0, y + by), most)))
+        reflectScrolledClipView(contentView)
+        by = 0
+    }
+}
+
 struct BrowseSidebar: NSViewRepresentable {
     let model: BrowseModel
     /// Read here, so that SwiftUI comes back when they change.
@@ -314,7 +320,7 @@ struct BrowseSidebar: NSViewRepresentable {
         places = [model.places?.favorites ?? [], model.places?.drives ?? []]
     }
 
-    /// What the x of the files viewed together says, and Back while Browse lists them.
+    /// What Back says while Browse lists files that are viewed together.
     static func backHelp(_ viewing: BrowseViewing) -> String { viewing.from.isEmpty ? "Back" : "Back to \(viewing.from)" }
 
     func makeCoordinator() -> Coordinator { Coordinator(model) }
@@ -334,12 +340,15 @@ struct BrowseSidebar: NSViewRepresentable {
             var above: String
             var pins: [String]
             var places: [[BrowsePlace]]
-            var viewing: BrowseViewing?
+            /// The eye isn't in the tree then.
+            var viewing: Bool
             var checked: BrowseCheckedFiles
             var eye: String
         }
         private var from: From?
         private var folder: String?
+        /// The last one that isn't this one.
+        private var before: String?
         /// The folder that's listed has no row in the tree yet. When it has one, it's scrolled to.
         private var awaited = false
 
@@ -368,7 +377,7 @@ struct BrowseSidebar: NSViewRepresentable {
             let menu = NSMenu()
             menu.delegate = self
             table.menu = menu
-            let scroll = NSScrollView()
+            let scroll = BrowseSideScroll()
             scroll.documentView = table
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -385,12 +394,21 @@ struct BrowseSidebar: NSViewRepresentable {
         func show(_ now: BrowseState) {
             let new = From(
                 tree: now.tree, above: now.above, pins: model.pins,
-                places: [model.places?.favorites ?? [], model.places?.drives ?? []], viewing: model.viewing,
+                places: [model.places?.favorites ?? [], model.places?.drives ?? []], viewing: model.viewing != nil,
                 checked: model.checkedFiles, eye: model.eyeInTree)
             let (other, moved) = (new != from, folder != now.folder)
             guard other || moved else { return }
+            // The row of what's viewed together comes above the part that scrolls, or it goes. What somebody sees there stays where it is.
+            if let from, from.viewing != new.viewing, let scroll = table.enclosingScrollView as? BrowseSideScroll {
+                scroll.keepsInPlace(new.viewing ? BrowseViewingRow.height + 1 : -BrowseViewingRow.height - 1)
+            }
             if other { (from, rows) = (new, BrowseSideRow.all(model)) }
-            if moved { (folder, awaited) = (now.folder, true) }
+            if moved {
+                // Back from what's viewed together to the folder from before: whoever has scrolled here meanwhile stays there.
+                awaited = !now.folder.isEmpty && now.folder != before
+                if let folder, !folder.isEmpty { before = folder }
+                folder = now.folder
+            }
             table.reloadData()
             let here = IndexSet(rows.indices.filter { isHere(rows[$0], now.folder) })
             table.selectRowIndexes(here, byExtendingSelection: false)
@@ -420,7 +438,6 @@ struct BrowseSidebar: NSViewRepresentable {
             switch row {
             case .folder(let i): model.treeRow(i).here
             case .place(let place, _): place.path == folder
-            case .viewing(let viewing): viewing.here
             case .checked(let checked): checked.here
             case .head, .pins: false
             }
@@ -434,7 +451,7 @@ struct BrowseSidebar: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             switch rows[row] {
             case .head, .pins: row == 0 ? 24 : 32
-            case .place, .folder, .viewing, .checked: 26
+            case .place, .folder, .checked: 26
             }
         }
 
@@ -461,10 +478,6 @@ struct BrowseSidebar: NSViewRepresentable {
                 // Among files viewed together the eye is at their row.
                 let eye = model.viewing == nil && !model.eyeInTree.isEmpty && r.path == model.eyeInTree
                 cell.show(r, eye: eye) { [model] in model.toggleTree(r) }
-                return cell
-            case .viewing(let viewing):
-                let cell: BrowseFolderCell = made("folder")
-                cell.show(viewing) { [model] in model.closeViewing() }
                 return cell
             case .checked(let checked):
                 let cell: BrowseFolderCell = made("checked") // one of its own, since only this one has a label to be read out
@@ -493,7 +506,6 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.clickTree(model.treeRow(i))
             case .place(let place, _): model.goTo(place.path)
-            case .viewing: model.showViewing()
             case .checked: model.showChecked()
             case .head, .pins, nil: model.takeKeys()
             }
@@ -503,7 +515,7 @@ struct BrowseSidebar: NSViewRepresentable {
             switch pointedAt {
             case .folder(let i): model.openTree(model.treeRow(i))
             case .place(let place, _): model.openPlace(place.path)
-            case .head, .pins, .viewing, .checked, nil: break
+            case .head, .pins, .checked, nil: break
             }
         }
 
@@ -521,7 +533,7 @@ struct BrowseSidebar: NSViewRepresentable {
             let path = switch row {
             case .folder(let i): model.treeRow(i).path
             case .place(let place, _): place.path
-            case .head, .pins, .viewing, .checked: ""
+            case .head, .pins, .checked: ""
             }
             return path.isEmpty ? nil : path
         }

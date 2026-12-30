@@ -424,7 +424,8 @@ pub fn commit_file(
 pub(crate) fn commit_no_clobber(temp: &Path, dest: &Path) -> Result<(), WriteError> {
     match std::fs::hard_link(temp, dest) {
         Ok(()) => {
-            let _ = std::fs::remove_file(temp);
+            // The file has arrived. If its drive goes right now, this name goes with the next command (Armin, 2026-12-30).
+            crate::copying::take_away(temp);
             return Ok(());
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {

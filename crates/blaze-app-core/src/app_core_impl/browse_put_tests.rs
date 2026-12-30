@@ -182,7 +182,7 @@ fn a_folder_thats_gone_takes_nothing() {
     done(&mut core);
     assert!(root.join("trip/a.jpg").is_file() && !root.join("other").exists());
     assert!(
-        said(&core).contains("folder can't be opened"),
+        said(&core).ends_with("The drive or folder isn't there anymore."),
         "{}",
         said(&core)
     );

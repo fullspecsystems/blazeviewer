@@ -352,7 +352,7 @@ impl AppCore {
         };
         let shows = crate::scan::admits_library_file(&file, crate::scan::Shown::ALL);
         self.browse.leave_a_trail();
-        self.go_in_browse(crate::browse::Stop {
+        self.step_in_browse(crate::browse::Stop {
             place: Place::Folder(folder),
             focus: shows.then(|| crate::browse::Spot {
                 entry: 0,

@@ -234,56 +234,140 @@ struct PanelHeader: View {
     }
 }
 
-/// A drag strip on a panel's inner edge that resizes its width. `sign` is +1 for a
-/// trailing edge (a leading-anchored panel — the folder tree — widens dragging right) or
-/// -1 for a leading edge (a trailing-anchored panel — the Inspector — widens dragging
-/// left). Shows the horizontal-resize cursor; clamps to `[minWidth, maxWidth]`.
+/// The edge of a panel, to make it wider or narrower. `sign` is +1 for a trailing edge (the folder tree is wider when it's dragged to the right) or -1 for a
+/// leading one (Details). Clamps to `[minWidth, maxWidth]`.
+///
+/// It was a clear strip with a hover and a drag of its own, and half the time it couldn't be grabbed (the owner, 2026-12-30): what's outside the panel lies
+/// over the photo, an AppKit view, and didn't always get the pointer; inside, the list's scroll bar was in the way; and the pointer's sign was set once, on
+/// entering, so whoever set theirs after that won. [`ResizeEdge`] goes by where the pointer is, and by nothing else.
 struct ResizeHandle: View {
     let model: CoreModel
     @Binding var width: CGFloat
     let minWidth: CGFloat
     let maxWidth: CGFloat
     let sign: CGFloat
-    @State private var startWidth: CGFloat?
-
-    /// Total grab-strip width. Big enough that an invisible border target isn't fiddly,
-    /// but trimmed back once the resize cursor reliably shows across the whole strip
-    /// (which made the old 18pt feel oversized).
-    private let hitWidth: CGFloat = 12
-    /// How far the strip pokes *past* the panel edge into the transparent inset gap, so
-    /// aiming right at the visible border lands inside the zone (not on its outer lip —
-    /// which is what made the old edge-aligned strip feel one-pixel wide). The rest stays
-    /// inside the panel, so hover/drag still works even where the outside sliver can't be
-    /// hit-tested. `sign` points the poke outward: +x past a trailing edge, −x past a leading one.
-    private let outset: CGFloat = 5
 
     var body: some View {
-        Rectangle()
-            .fill(Color.clear)
-            .frame(width: hitWidth)
-            .contentShape(Rectangle())
-            // Route through the model, not a bare `NSCursor.set()` — the canvas re-asserts
-            // `desiredCursor` on every cursorUpdate (even under the panel), which would
-            // otherwise stomp a directly-set resize cursor back to the arrow instantly.
-            .onHover { inside in model.setPanelResizeCursor(inside) }
-            // `.global`, not the default `.local`: the handle is anchored to the very edge it
-            // resizes, so it moves *with* the panel as `width` changes. A local translation is
-            // then measured against a frame that shifts under it — each frame's resize cancels
-            // the last, and the width flip-flops between two values (a visible drag flicker).
-            // Global (window) space is fixed, so the translation is the raw pointer delta and
-            // the width converges.
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        let base = startWidth ?? width
-                        if startWidth == nil { startWidth = width }
-                        width = min(max(base + sign * value.translation.width, minWidth), maxWidth)
-                    }
-                    .onEnded { _ in startWidth = nil }
-            )
-            // Straddle the border: shift outward by `outset` so the strip centers nearer the
-            // edge line. `.offset` moves the hit region without disturbing the panel's layout.
-            .offset(x: sign * outset)
+        Strip(model: model, width: $width, minWidth: minWidth, maxWidth: maxWidth, sign: sign)
+            .frame(width: ResizeEdge.inside + ResizeEdge.outside)
+            .offset(x: sign * ResizeEdge.outside)
+            .accessibilityHidden(true)
+    }
+
+    private struct Strip: NSViewRepresentable {
+        let model: CoreModel
+        @Binding var width: CGFloat
+        let minWidth: CGFloat
+        let maxWidth: CGFloat
+        let sign: CGFloat
+
+        func makeNSView(context: Context) -> ResizeEdge { ResizeEdge() }
+
+        func updateNSView(_ view: ResizeEdge, context: Context) {
+            view.point = { [weak model] at in model?.setPanelResizeCursor(at) }
+            // The folders offered below the address field can reach over it.
+            view.isFree = { [weak model] event in
+                guard let offers = model?.browse.offersPlace, offers.window === event.window else { return true }
+                return !offers.bounds.contains(offers.convert(event.locationInWindow, from: nil))
+            }
+            view.width = { width }
+            view.resize = { from, by in width = min(max(from + sign * by, minWidth), maxWidth) }
+        }
+
+        static func dismantleNSView(_ view: ResizeEdge, coordinator: ()) { view.end() }
+    }
+}
+
+/// A strip along an edge that hears of the pointer before anything that lies there does.
+final class ResizeEdge: NSView {
+    /// Little of it inside, where a scroll bar may be, and more outside, where there's nothing to press.
+    static let (inside, outside): (CGFloat, CGFloat) = (4, 8)
+
+    /// The pointer is at the edge, or not any more.
+    var point: (Bool) -> Void = { _ in }
+    /// Something in the same window may lie over it.
+    var isFree: (NSEvent) -> Bool = { _ in true }
+    var width: () -> CGFloat = { 0 }
+    var resize: (_ from: CGFloat, _ by: CGFloat) -> Void = { _, _ in }
+
+    private var drag: (width: CGFloat, x: CGFloat)?
+    private var pointed = false
+    private var events: Any?
+
+    /// Whoever is below it gets everything that isn't taken by `takes`.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        end()
+        guard window != nil else { return }
+        events = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .cursorUpdate, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) {
+            [weak self] event in
+            var taken = false
+            MainActor.assumeIsolated { taken = self?.takes(event) == true }
+            return taken ? nil : event
+        }
+    }
+
+    func end() {
+        if let events { NSEvent.removeMonitor(events) }
+        (events, drag) = (nil, nil)
+        points(false)
+    }
+
+    /// So that the pointer is reported here at all, whatever lies on top.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { _ = takes(event) }
+    override func mouseMoved(with event: NSEvent) { _ = takes(event) }
+    override func cursorUpdate(with event: NSEvent) { _ = takes(event) }
+    override func mouseExited(with event: NSEvent) { if drag == nil { points(false) } }
+
+    /// Whether it's about this edge, and nobody else has to hear of it.
+    func takes(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, !isHiddenOrHasHiddenAncestor else { return false }
+        if let drag {
+            switch event.type {
+            case .leftMouseDragged:
+                resize(drag.width, event.locationInWindow.x - drag.x)
+                point(true)
+            case .leftMouseUp:
+                self.drag = nil
+                points(isAt(event))
+            default: point(true)
+            }
+            return true
+        }
+        guard isAt(event), isFree(event) else {
+            points(false)
+            return false
+        }
+        switch event.type {
+        case .leftMouseDown:
+            // The window's width can be a hair off what's on screen, so it goes from where it is, by how far the pointer moves.
+            drag = (width(), event.locationInWindow.x)
+            points(true)
+            return true
+        case .leftMouseDragged, .leftMouseUp: return false // that began somewhere else
+        default:
+            points(true)
+            return true
+        }
+    }
+
+    private func isAt(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
+
+    /// Said again with every move, since others set theirs as well. That it has left is said once.
+    private func points(_ at: Bool) {
+        guard at || pointed else { return }
+        pointed = at
+        point(at)
     }
 }
 

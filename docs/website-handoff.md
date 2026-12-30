@@ -62,11 +62,17 @@ Folder, Undo, deleting or moving files.
 - **Rename, new:** *Capitals* and *Extension* below the list, for all four ways and by themselves (Common form: .jpeg, .jpe and .jfif to .jpg, .tiff to .tif, .mpeg to .mpg,
   .aiff to .aif; two files with one name never come out the same, one is marked "Still .jpeg"). What Find has found is highlighted in both names. With Regular
   expression on, each ( ) has a color, `\1` is the same as `$1`, and a ? lists the common signs. "Duplicate names" is called "Duplicates" now. On all three systems. On Windows and Linux, a name in Hebrew, Arabic or the like is shown without the colors.
-- **The address bar** at the top, in place of the folder's name: the folders of the path from the drive on. A click on one goes there. What doesn't fit is a menu
-  behind "…". A click beside the names, Go > Go to Folder… or Shift-Command-G (Windows and Linux: Ctrl+L, Alt+D) makes a field of it. It takes `~`, paths in
-  quotation marks, `file:` addresses, `..`, and names in the current folder. The arrows and Tab choose a suggested folder, Return goes there, Esc leaves. The
-  path to a file opens its folder with that file. While typing, nothing is suggested for folders that macOS asks about or on drives that nobody has opened
+- **The address bar** at the top, in place of the folder's name: a folder icon and the names of the path with narrow chevrons between them, "Users > me > Pictures", and every one is a button (since 2026-12-30
+  without the drive's name, so pictures with "Macintosh HD >" are out of date; Windows and Linux follow). A click beside them makes a field of it, and the names stay where they are. A click on one goes
+  there. What doesn't fit is a menu behind "…". A click beside the names, Go > Go to Folder… or Shift-Command-G (Windows and Linux: Ctrl+L, Alt+D) makes a field of it. It takes `~`, paths in
+  quotation marks, `file:` addresses, `..`, and names in the current folder. The arrows and Tab choose a suggested folder, Return goes there, Esc or a click
+  elsewhere leaves. The path to a file opens its folder with that file. While typing, nothing is suggested for folders that macOS asks about or on drives that nobody has opened
   yet, so no question appears in the middle of a word. Nothing that's typed is kept.
+- **Viewing:** what's in the viewer and isn't one folder has a row of its own at the top of the sidebar: "Viewing 6 Files", "Viewing 3 Folders", or "Viewing 5 Items"
+  for a mixture. It stays there while the sidebar scrolls (the Mac first, Windows and Linux follow; it was a heading with an entry before, so older pictures are out of date). A click lists them. The x closes them and
+  goes back to the folder from before, in the viewer, too.
+- **View Folder / View 3 Folders / View 6 Files / View 5 Items:** the button never has a folder's name in it now. Several folders open together, each with its subfolders if Include
+  Subfolders is on.
 - **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,
   and a second time back. Command-A selects them all for a command. The x under the pointer, or Uncheck All, takes the checks away, and Undo brings them back.
   Checks are never saved. Files on disk only: what's checked in an archive, a PDF or the Photos library is in the Thumbnails panel.

@@ -464,14 +464,18 @@ pub struct Browse {
     /// Several files are being opened together, and Browse goes to them. Where somebody was when they did that.
     pub(crate) viewed: bool,
     pub(crate) viewed_from: Option<Stop>,
-    /// From how many folders the viewer's files are, and which is the first, for that deck.
-    pub(crate) deck_folders: std::cell::RefCell<Option<(u64, usize, PathBuf)>>,
+    /// The folders, or folders and files, that somebody has opened together, in their order. Empty for anything else that's in the viewer.
+    pub(crate) together: Vec<PathBuf>,
+    /// Where the viewer's files are from, for that deck.
+    pub(crate) deck_from:
+        std::cell::RefCell<Option<crate::app_core_impl::browse_viewing::DeckFrom>>,
     /// What was selected here, once the rows are there.
     pub(crate) picks_wanted: Option<Vec<String>>,
     /// What somebody wants to type a name for. The host asks for its row ([`crate::AppCore::browse_name_now`]).
     pub(crate) name_wanted: Option<String>,
     /// What the host moves with every photo that goes by, and that it has moved something since it last had a whole view.
     pub(crate) follow: Follow,
+    pub(crate) eye: crate::app_core_impl::browse_tree::Eye,
     pub(crate) followed: bool,
     /// For which of the selection's `changes` the checked files were listed last, and the folder that all of them are below.
     pub(crate) checked_at: Option<u64>,

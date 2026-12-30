@@ -51,4 +51,22 @@ final class FullScreenShortcutTests: XCTestCase {
         XCTAssertEqual(FullScreenShortcut.current(in: NSMenu()), "")
         XCTAssertEqual(FullScreenShortcut.label(key: "", modifiers: .command), "")
     }
+
+    /// Seen by the owner on 2026-12-30: it said "Hide Toolbar" with the toolbar hidden.
+    func testTheToolbarsMenuItemsSayWhatTheyDo() {
+        let (hide, customize) = (NSMenuItem(), NSMenuItem())
+        let toolbar = NSToolbar(identifier: "test")
+        toolbar.allowsUserCustomization = true
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.toolbar = toolbar
+        func said(_ toolbar: NSToolbar?) -> [String] {
+            MenuBar.nameToolbarItems(hide, customize, toolbar: toolbar)
+            return [hide.title, hide.isEnabled ? "on" : "off", customize.isEnabled ? "on" : "off"]
+        }
+        XCTAssertEqual(said(toolbar), ["Hide Toolbar", "on", "on"])
+        toolbar.isVisible = false
+        XCTAssertEqual(said(toolbar), ["Show Toolbar", "on", "off"])
+        XCTAssertEqual(said(nil), ["Hide Toolbar", "off", "off"], "a window without one, like Settings")
+    }
 }

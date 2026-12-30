@@ -108,6 +108,8 @@ pub use waveform_zoom::{WaveformStrip, WaveformView, WaveformZoom};
 mod beside_tests;
 #[cfg(test)]
 mod details_read_tests;
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod drive_gone_tests;
 #[cfg(test)]
 mod opening_tests;
 #[cfg(all(test, feature = "ffprobe"))]
@@ -1348,6 +1350,8 @@ impl AppCore {
             let start = first.then(|| self.launch_start_index(&*resolved.source));
             let start = start.flatten().unwrap_or(resolved.start);
             let remember = self.dir_scan.as_ref().is_none_or(|s| s.remember_folder);
+            let scan = self.dir_scan.as_ref();
+            self.browse.together = scan.map(|s| s.together.clone()).unwrap_or_default();
             self.install_playlist(
                 resolved.source,
                 resolved.root,
@@ -1356,7 +1360,10 @@ impl AppCore {
                 start,
                 remember,
             );
-        } else if self.archive_scope.is_some() || resolved.scan_root != self.scan_root {
+        } else if self.archive_scope.is_some()
+            || resolved.scan_root != self.scan_root
+            || resolved.root != self.root
+        {
             // Cross-deck open race (Codex-diagnosed 2026-07-17): a folder-scan worker keeps
             // running when an *archive* open (a different worker type, so it doesn't supersede
             // the scan) installs a new deck. A late cumulative batch from that still-alive scan
@@ -3999,9 +4006,11 @@ impl AppCore {
     /// a GPU derive is cheap enough to run with a key still down on a tap.
     fn sharpen_candidate(&self) -> Option<usize> {
         let d = self.displayed_item?;
+        // While the card is up that says it can't be shown, nothing gets any sharper, and the loading disc went on beside it (Armin, 2026-12-30).
         (self.display_slot(d).is_some()
             && self.preview_resident.contains(&d)
-            && !self.upgrade_done.contains(&d))
+            && !self.upgrade_done.contains(&d)
+            && !self.failure_presented())
         .then_some(d)
     }
 
@@ -4409,6 +4418,10 @@ impl AppCore {
     /// image up — the exact bug the owner hit. A brief black frame while blazing *past* a
     /// corrupt file is the acceptable cost; nav never stalls (the item is marked resolved).
     pub fn present_failed(&mut self, item: usize) {
+        if self.slideshow.on && self.displayed_item != Some(item) {
+            self.slideshow.stumble(self.now);
+        }
+        self.look_for_the_file(item);
         // Terminal at this epoch: a corrupt target counts as "resolved" so readiness
         // (`target_caught_up`) doesn't leave the loading pie spinning forever on it.
         self.mark_resolved(item);
@@ -4417,7 +4430,7 @@ impl AppCore {
         let error = if self
             .failed_reason
             .get(&item)
-            .is_some_and(|r| r.nothing_to_show)
+            .is_some_and(|r| r.nothing_to_show || r.isnt_there())
             // A library's photo that hasn't come yet isn't broken.
             || self.source.remote()
         {
@@ -7215,6 +7228,18 @@ mod tests {
         let img = staged[0].result.as_ref().expect("tile pixels");
         assert!(img.is_preview, "upgradeable, never definitive");
         assert_eq!((img.width, img.height), (64, 36));
+    }
+
+    /// Its small picture was there, and then its drive went: the card is up, and nothing is on its way any more.
+    #[test]
+    fn no_loading_disc_beside_the_card_of_a_photo_that_cant_be_read() {
+        let mut core = stuck_preview_core();
+        core.held.clear();
+        assert_eq!(core.sharpen_now(), Some(0), "it still gets sharper");
+        core.failed.insert(0);
+        core.failed_reason.insert(0, "gone".into());
+        core.present_failed(0);
+        assert_eq!(core.sharpen_now(), None);
     }
 
     #[test]

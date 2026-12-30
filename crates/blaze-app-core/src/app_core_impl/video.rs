@@ -673,7 +673,7 @@ impl AppCore {
         } else {
             error
         };
-        self.say_it_wont_play(&msg);
+        self.say_why_it_wont_play(item, "Can't play this video", &msg);
     }
 
     /// Start video playback of `item` (task #79 phase 4 / task #84 §8a): a fresh
@@ -1460,6 +1460,18 @@ impl AppCore {
         }
     }
 
+    /// P goes on from there, when its drive is back.
+    fn keep_place_of_a_broken_film(&mut self) {
+        let Some(film) = self.session_ref() else {
+            return;
+        };
+        let length = self.timeline_duration(film.item, film.session.duration);
+        let plays = film.session.has_started() && !film.parked && !film.clip.is_live_photo();
+        if let Some(length) = length.filter(|_| plays) {
+            self.note_video_position(film.item, film.movie_position(self.now), length);
+        }
+    }
+
     /// Shell → core: the macOS native player's current position (task #94.2). The
     /// core holds no native clock, so the shell reports it each pump; this folds it
     /// into the resume map so returning to the item resumes where it left off. Only
@@ -1874,7 +1886,10 @@ impl AppCore {
                         .session_ref()
                         .and_then(|v| v.session.error.clone())
                         .unwrap_or_else(|| "Video playback failed".into());
-                    let parked = self.video.take().filter(ActiveVideoBackend::parked);
+                    self.keep_place_of_a_broken_film();
+                    let film = self.video.take();
+                    let item = film.as_ref().map(ActiveVideoBackend::item);
+                    let parked = film.filter(ActiveVideoBackend::parked);
                     self.effects.push(contract::CoreEffect::StopVideoAudio);
                     if let Some(film) = parked {
                         // Nobody asked for it, as in `native_video_failed`. P says what's wrong.
@@ -1890,7 +1905,10 @@ impl AppCore {
                                     store_url: codec.store_url(),
                                 })
                         }
-                        None => self.say_it_wont_play(&msg),
+                        None => {
+                            let item = item.or(self.displayed_item).unwrap_or_default();
+                            self.say_why_it_wont_play(item, "Can't play this video", &msg);
+                        }
                     }
                 }
                 // Ended parks on the last presented frame; P replays.
@@ -4226,7 +4244,15 @@ mod tests {
         let sid = core.native_video_session_id();
         core.native_video_failed(sid, "The file couldn't be opened".into(), false);
         assert!(core.video.is_none(), "no fallback for missing-file/DRM");
-        assert!(core.toast_native.is_some(), "the error surfaces at once");
+        let end = Instant::now() + Duration::from_secs(10);
+        while core.tick_still_there(core.now).is_some() {
+            assert!(Instant::now() < end);
+        }
+        let said = core.toast_native.as_ref().map(|t| t.message.as_str());
+        assert_eq!(
+            said,
+            Some("Can't play this video. The drive or folder isn't there anymore.")
+        );
     }
 
     /// Owner-reported: the info line showed no playback row during video playback.
@@ -4546,6 +4572,9 @@ mod tests {
                 .unwrap();
             core.poll_video();
             assert!(core.video.is_none(), "the failed session is gone");
+            while core.tick_still_there(core.now).is_some() {
+                std::thread::yield_now(); // whether its file is there
+            }
             let offer = core.effects.iter().find_map(|e| match e {
                 contract::CoreEffect::OfferCodecExtension { message, store_url } => {
                     Some((message.clone(), store_url.clone()))

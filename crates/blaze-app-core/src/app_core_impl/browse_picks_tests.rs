@@ -287,7 +287,7 @@ fn view_opens_what_is_selected() {
     );
     assert_eq!(opened(&mut core), Some(vec![trip.clone()]));
     core.browse_focus(at(&core, "out"));
-    assert_eq!(says(&core), "View “out”");
+    assert_eq!(says(&core), "View Folder", "which one is in the blue row");
     assert!(core.browse_view_picked());
     assert_eq!(opened(&mut core), Some(vec![trip.join("out")]));
     core.browse_click(at(&core, "d.jpg"));
@@ -833,9 +833,10 @@ fn deleting_the_photo_on_screen_shows_the_next_one() {
     assert_eq!(selected(&core), ["d.jpg"]);
 }
 
-/// Long names don't make the button any wider.
+/// Long names don't make a message any longer.
 #[test]
 fn a_long_name_is_cut_in_the_middle() {
+    use crate::browse_picks::short;
     assert_eq!(short("Iceland 2025"), "Iceland 2025");
     let long = short("Photographs from the long way around Iceland");
     assert_eq!(long, "Photographs …und Iceland");

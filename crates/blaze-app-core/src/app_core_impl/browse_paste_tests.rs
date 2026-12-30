@@ -174,6 +174,37 @@ fn nothing_happens_without_a_word() {
     assert!(copied(&mut core).is_none());
 }
 
+/// The folder goes before the files get their turn, as with a drive that's pulled out. They aren't tried one by one, which on a server that's gone takes for
+/// ever, it says why, and nobody makes that folder anew.
+#[test]
+fn a_folder_that_goes_away_ends_the_command() {
+    let (_dir, root, mut core) = start();
+    let (bulk, there) = (root.join("bulk"), root.join("other"));
+    std::fs::create_dir(&bulk).unwrap();
+    let film = bulk.join("film.slow.mp4");
+    std::fs::write(&film, vec![1; 17 << 20]).unwrap();
+    let files: Vec<PathBuf> = (0..30).map(|n| bulk.join(format!("{n}.jpg"))).collect();
+    files.iter().for_each(|f| std::fs::write(f, b"x").unwrap());
+    // A film keeps the queue busy meanwhile.
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    assert!(core.browse_paste(vec![film], false));
+    core.browse_to(there.clone());
+    settle(&mut core);
+    assert!(core.browse_paste(files.clone(), true));
+    std::fs::rename(&there, root.join("away")).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while core.batch_running() && std::time::Instant::now() < end {
+        core.quick_sort_queue().meter.stop_now();
+        core.tick();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let said = core.toast_native.as_ref().unwrap().message.clone();
+    let why = "30 photos couldn't be moved to other. The drive or folder isn't there anymore.";
+    assert_eq!(said, why);
+    assert!(files.iter().all(|f| f.exists()) && !there.exists());
+}
+
 /// A folder that's half copied when somebody presses Esc is taken away again, and it says so (Fabio, 2026-12-30: he saw no word of it).
 #[test]
 fn esc_stops_the_copy_of_a_folder() {

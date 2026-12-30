@@ -7803,6 +7803,9 @@ mod ffi {
         fn started_with_nothing(&mut self);
         // Blaze is the app in front again: files may have come, or gone, meanwhile.
         fn came_to_front(&mut self);
+        // What macOS says about a drive, by its path: it has gone, also torn away, or it's there.
+        fn a_drive_has_gone(&mut self, at: String);
+        fn a_drive_has_come(&mut self, at: String);
         // Esc in the filter's field: what's typed goes first, and with nothing in it Blaze quits as by the photo.
         fn browse_escape(&mut self);
         // Files dropped on a folder, from Browse or another program. how: 0 as usual (moved on the same drive, copied from another), 1 move,

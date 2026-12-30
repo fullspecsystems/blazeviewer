@@ -70,6 +70,8 @@ pub struct DirScanState {
     pub(crate) remember_folder: bool,
     /// The folder it began in, and whether it goes on below that.
     pub(crate) root: Option<std::path::PathBuf>,
+    /// Or the several that somebody has opened together.
+    pub(crate) together: Vec<std::path::PathBuf>,
     pub(crate) recursive: bool,
 }
 
@@ -95,6 +97,7 @@ impl DirScanState {
             name,
             remember_folder: false,
             root: None,
+            together: Vec::new(),
             recursive: false,
         }
     }

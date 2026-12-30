@@ -123,7 +123,7 @@ impl AppCore {
                 if e.kind() == std::io::ErrorKind::InvalidData {
                     self.show_toast("Can't save rotation: this photo's metadata couldn't be read");
                 } else {
-                    self.show_toast("Save failed");
+                    self.say_why_it_wont_play(item, "Save failed", "Save failed");
                 }
             }
         }

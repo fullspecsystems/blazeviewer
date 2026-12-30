@@ -2759,6 +2759,33 @@
           387
         ],
         "subtasks": []
+      },
+      {
+        "id": 391,
+        "title": "A drive or share that goes away must never crash or hang Blaze",
+        "description": "The owner, 2026-12-30: \"we definitely don't want to crash if we're copying files and a drive disconnects or we lose access to a network share or whatever.\" Tried with a disk image torn away by force on the Mac (drive_gone_tests.rs, ignored, run by hand): copying and moving a film to it and from it, 400 photos, and a folder. Found and fixed: on the Mac a write error, also from a full disk, made copyfile try again for ever (the callback has to answer COPYFILE_ERR with QUIT); no reason was given; every remaining file was still tried; and the half file stayed on the drive (it goes with the next command now). Files aren't mapped into memory, which would crash. The real app was tried on the Mac by Fabio (disk image) and on Windows by Armin (a share cut with net use, 215 rounds): no crash, no hang, no lost file. Fixed after that: Apple's player doesn't notice that its file has gone (its clock runs on over the last picture), so the Mac passes on what the system says about drives (a_drive_has_gone, a_drive_has_come in still_there.rs), which also has Browse's list and tree look again; what can't be played or shown says that the file or drive isn't there; photos that failed are looked for every two seconds while a card is up, and come back; a slideshow gives a photo that can't be read a second and ends when its folder has gone; a temporary name left by commit_no_clobber goes with the next command. Left: WM_DEVICECHANGE on Windows for the same two calls (Ember), Linux, a server that goes silent instead of being cut (needs a person, or admin rights for a firewall rule), and a real stick pulled out by hand.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 392,
+        "title": "File operations: a proper queue with progress, speed and time left",
+        "description": "The owner, 2026-12-30: they'd like a reasonably good job of copying, with a proper queue, a progress display and a time estimate, and have ForkLift, which is better at this than Finder in most ways. For later: it isn't what Blaze Viewer is about at the moment. Today: one file after the other in the order of the commands, a message with a percentage or \"12 of 60\", and Esc stops. To design with a mock-up first: a small panel with every command, pause and stop for each, speed and time left (measured over some seconds, by drive), what failed and why with Try Again, and conflicts asked about once for all of them. Commands between different drives could run side by side.",
+        "status": "deferred",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 393,
+        "title": "Browse: what's viewed together lists its folders as rows",
+        "description": "Since 2026-12-30 several folders open as one deck, and the \"Viewing\" row says \"3 Folders\". A click on it lists all of their files in one long list, with a Folder column. Giz suggested, told to the owner and not answered yet: list those three folders as rows (and files that were chosen beside them), so that somebody sees what they chose and can go into each one. The core knows them (browse.together). Browse's Deck place takes an entry's number for the item's, so this needs a listing of its own, as the checked files have.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

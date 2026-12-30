@@ -28,6 +28,8 @@ pub enum LaunchInput {
     Files(Vec<PathBuf>),
     /// A directory (folder picker, dropped folder, "Open with" on a folder).
     Directory(PathBuf),
+    /// Several folders, or folders among files, in the order they were chosen in.
+    Together(Vec<PathBuf>),
     /// A single archive file (a `.zip`, double-clicked or dropped) to view the
     /// images inside. The shim classifies this; the bytes never hit disk.
     Archive(PathBuf),
@@ -36,7 +38,7 @@ pub enum LaunchInput {
 /// Where a playlist's paths come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// Scan these roots for supported images (recursively iff `recursive`).
+    /// Scan these roots for supported images (recursively iff `recursive`). Among several of them there can be files.
     Scan {
         roots: Vec<PathBuf>,
         recursive: bool,
@@ -83,6 +85,13 @@ pub fn plan(input: LaunchInput) -> OpenPlan {
         LaunchInput::Directory(dir) => OpenPlan {
             source: Source::Scan {
                 roots: vec![dir],
+                recursive: true,
+            },
+            cursor: Cursor::First,
+        },
+        LaunchInput::Together(roots) => OpenPlan {
+            source: Source::Scan {
+                roots,
                 recursive: true,
             },
             cursor: Cursor::First,
@@ -139,7 +148,7 @@ pub fn plan(input: LaunchInput) -> OpenPlan {
 /// whatever the choice, as the manual says. The shells' launch path uses this, so a cold
 /// launch with one file matches opening it while Blaze is already running.
 pub fn plan_with(input: LaunchInput, folder_recursive: bool) -> OpenPlan {
-    let folder = matches!(input, LaunchInput::Directory(_));
+    let folder = matches!(input, LaunchInput::Directory(_) | LaunchInput::Together(_));
     let mut plan = plan(input);
     if folder {
         if let Source::Scan { recursive, .. } = &mut plan.source {
