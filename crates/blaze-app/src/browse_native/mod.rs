@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use blaze_app_core::browse::{At, Layout, Sort, SortBy};
+use blaze_app_core::browse::{At, Layout, Named, Sort, SortBy};
 use blaze_app_core::media::Media;
 use blaze_app_core::AppCore;
 use windows::core::{w, PCWSTR, PWSTR};
@@ -333,6 +333,9 @@ const MARK: Mark = Mark::Eye;
 pub enum Renaming {
     Row {
         at: At,
+        /// The file or folder itself: the field finds its row again by it (`AppCore::browse_row_of`), never by the row
+        /// number or the name alone, and the name goes to it.
+        what: Named,
         text: String,
         folder: bool,
         why: Option<String>,
@@ -342,6 +345,14 @@ pub enum Renaming {
         text: String,
         why: Option<String>,
     },
+}
+
+/// A name's field while the rows are told to the list again, or after the core refused its name: what it was for, what
+/// was typed and the selection in it (as `EM_GETSEL` gives it).
+pub struct Kept {
+    what: Renaming,
+    typed: String,
+    sel: isize,
 }
 
 /// A box being drawn over the rows.
@@ -478,6 +489,21 @@ struct Shared {
     /// The name of the row whose field is open, as it was when it opened: the field ends when that file isn't on its row
     /// any more.
     renaming_name: Option<Vec<u16>>,
+    /// Somebody gave the name in the field that's open: Return, Tab, or a click or the keyboard going elsewhere on purpose.
+    /// Only then does a field's name go to the core. The list and the tree end a field by themselves, too (when the rows
+    /// are told again, a scroll bar comes or goes, the size changes, somebody scrolls), and hand over what was typed so far:
+    /// that once gave a file a half-typed name, or another file's row the name (Armin, 2026-12-30).
+    field_confirmed: bool,
+    /// Esc: the field ends without a name.
+    field_escaped: bool,
+    /// A mouse button went down on the rows of the list or the tree, and the control is taking it in now: if that ends a
+    /// field, somebody clicked elsewhere on purpose.
+    pressing: bool,
+    /// The field's text and selection (`EM_GETSEL`), as they were when it was last seen: at Return, Tab, or losing the
+    /// keyboard.
+    field_seen: Option<(String, isize)>,
+    /// A field that ended by itself, nobody having given its name: it opens again with the next sync, on its file's row.
+    reopen: Option<Kept>,
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
     /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
@@ -1032,6 +1058,9 @@ pub struct NativePane {
     tree_width: i32,
     /// Icon and type name by extension, read from the registry once.
     kinds: HashMap<String, (i32, Vec<u16>)>,
+    /// A name the core refused while the pane still showed older rows: its field opens again on its file's row with the
+    /// next sync.
+    refused: Option<Kept>,
 }
 
 impl NativePane {
@@ -1172,6 +1201,7 @@ impl NativePane {
                 s.columns_changed = true;
             });
             let mut me = NativePane {
+                refused: None,
                 pane,
                 list,
                 header,
@@ -1952,8 +1982,23 @@ impl NativePane {
 
         // Rows told to the list again end a name's field there: what was typed is kept, and it opens again with its file.
         let kept = self.field_kept(view.version);
+        let refused = self.refused.take();
+        let ended = SHARED.with(|s| s.borrow_mut().reopen.take());
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
-        self.field_follows(view.version, kept);
+        self.field_follows(core, view.version, kept);
+        self.field_follows(core, view.version, refused);
+        match ended {
+            Some(Kept {
+                what: Renaming::Tree { path, .. },
+                typed,
+                ..
+            }) => self.open_field(Renaming::Tree {
+                path,
+                text: typed,
+                why: None,
+            }),
+            ended => self.field_follows(core, view.version, ended),
+        }
         // Files dragged over the pane from another program: the core says what dropping them there would do.
         let question = SHARED.with(|s| {
             let s = s.borrow();
@@ -1972,7 +2017,9 @@ impl NativePane {
         SHARED.with(|s| s.borrow_mut().listed_folder = view.folder.clone());
         // Somebody wants to type a row's name: its field opens, once.
         if let Some(at) = core.browse_name_now() {
-            self.rename_row(at);
+            if let Some(what) = core.browse_named(at) {
+                self.rename_row(at, what);
+            }
         }
         let follow = core.browse_follow();
         // The owner, 2026-12-29: while the photo has the keys, the list goes along to the photo's row, by as little as it
@@ -2028,7 +2075,7 @@ impl NativePane {
     /// Open the field for a row, to rename its file or folder (task #360): when the core says somebody wants to type its
     /// name (F2, the menu, a new folder). The rows are shown by then: the core says so of the version it has, and the
     /// pane takes that one in the same turn, before.
-    fn rename_row(&mut self, at: At) {
+    fn rename_row(&mut self, at: At, what: Named) {
         let (version, text, folder) = SHARED.with(|s| {
             let s = s.borrow();
             let r = s.rows.get(at.row);
@@ -2043,6 +2090,7 @@ impl NativePane {
         };
         self.open_field(Renaming::Row {
             at,
+            what,
             text,
             folder,
             why: None,
@@ -2050,8 +2098,31 @@ impl NativePane {
     }
 
     /// The core couldn't give the name: the field opens again with what was typed, and why not beside it.
+    /// `at` is the row its file has now in the core's rows (`browse_row_of`). If the pane still shows older ones, the field
+    /// opens with the next sync, on the row the file has then: opened on a row number of other rows, it took another
+    /// file's name and gave that file the next one (Armin, 2026-12-30).
     pub fn rename_refused(&mut self, what: Renaming) {
-        self.open_field(what);
+        let Renaming::Row { at, text, .. } = &what else {
+            self.open_field(what);
+            return;
+        };
+        let (at, typed) = (*at, text.clone());
+        // The part before the ending selected, as when a field opens.
+        let end = match typed.rfind('.') {
+            Some(dot) if dot > 0 && !matches!(what, Renaming::Row { folder: true, .. }) => {
+                typed[..dot].encode_utf16().count()
+            }
+            _ => typed.encode_utf16().count(),
+        } as isize;
+        let kept = Kept {
+            what,
+            typed,
+            sel: end << 16,
+        };
+        match SHARED.with(|s| s.borrow().version) == at.version {
+            true => self.reopen(at, kept),
+            false => self.refused = Some(kept),
+        }
     }
 
     /// The list's own field for a name has three traps, each of which cost an evening (2026-12-30):
@@ -2063,12 +2134,25 @@ impl NativePane {
     ///   isn't the file's name. A field opened with something typed must begin with the file's own name and have the typed
     ///   text put in as typing would (`EM_REPLACESEL`).
     fn open_field(&mut self, what: Renaming) {
+        // Only on the rows the pane shows: a row number of other rows is another file.
+        if let Renaming::Row { at, .. } = &what {
+            if SHARED.with(|s| s.borrow().version) != at.version {
+                return;
+            }
+        }
         // The keyboard to the control first: a field that's open still ends with the row it was opened for, keeping what
         // was typed, as a click elsewhere does. Told the new row before, it gave that row the other one's name.
         let control = match &what {
             Renaming::Row { .. } => self.list,
             Renaming::Tree { .. } => self.tree.hwnd,
         };
+        // A field that's still open was left for this one on purpose (F2 or Rename on another): it gives its name. And a
+        // field that ended by itself doesn't come back over this one.
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.field_confirmed |= s.renaming.is_some();
+            s.reopen = None;
+        });
         // SAFETY: the keyboard to our own control.
         unsafe { set_focus(control) };
         SHARED.with(|s| {
@@ -2101,78 +2185,108 @@ impl NativePane {
         }
     }
 
-    /// What a name's field holds, before the rows are told to the list again: its row, whether it's a folder's, the file's
-    /// own name, what was typed and the selection in it. `None` without a field, or when the rows aren't others.
-    fn field_kept(&self, version: u64) -> Option<(At, bool, Vec<u16>, String, isize)> {
-        let (at, folder, name) = SHARED.with(|s| {
-            let s = s.borrow();
-            match (&s.renaming, &s.renaming_name) {
-                (Some(Renaming::Row { at, folder, .. }), Some(name)) if at.version != version => {
-                    Some((*at, *folder, name.clone()))
-                }
+    /// A name's field before the rows are told to the list again, which ends any field there: what it's for, what was typed
+    /// and the selection. It's taken out of `renaming` first, so that if the list ends it with a name meanwhile, that name
+    /// goes nowhere (Armin once saw a name given that way while files came in). `None` without a field, or when the rows
+    /// aren't others.
+    fn field_kept(&self, version: u64) -> Option<Kept> {
+        let what = SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            match &s.renaming {
+                Some(Renaming::Row { at, .. }) if at.version != version => s.renaming.take(),
                 _ => None,
             }
         })?;
         let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
         if edit.is_invalid() {
+            SHARED.with(|s| s.borrow_mut().renaming_name = None);
             return None;
         }
-        Some((at, folder, name, text_of(edit), send(edit, EM_GETSEL, 0, 0)))
+        Some(Kept {
+            what,
+            typed: text_of(edit),
+            sel: send(edit, EM_GETSEL, 0, 0),
+        })
     }
 
-    /// The rows are others now: a name's field stays with its file (Armin: a file that sorts above it came in, as a camera
-    /// or a download does while the watcher reads the folder, and the field closed with what was typed). Its file on the
-    /// same row, the field stays; on another row, or ended by the list as the rows were told again, it opens there with
-    /// what was typed and the selection it had. When the file has gone, the field ends as Esc ends it.
-    fn field_follows(&mut self, version: u64, kept: Option<(At, bool, Vec<u16>, String, isize)>) {
-        let Some((at, folder, name, typed, sel)) = kept else {
+    /// The rows are others now: a name's field stays with its file, which the core finds by itself (`browse_row_of`), not
+    /// by its row or its name: a file of the same name in an open folder once took the field (Armin, 2026-12-30). On the
+    /// same row the field stays; on another, or ended by the list as the rows were told again, it opens there with what
+    /// was typed and the selection it had. When the file isn't listed any more, the field ends as Esc ends it.
+    fn field_follows(&mut self, core: &AppCore, version: u64, kept: Option<Kept>) {
+        let Some(kept) = kept else {
             return;
         };
-        let now = SHARED.with(|s| {
-            let s = s.borrow();
-            match s.rows.get(at.row).is_some_and(|r| r.name == name) {
-                true => Some(at.row),
-                false => (0..s.rows.len())
-                    .filter(|&i| s.rows[i].name == name)
-                    .min_by_key(|&i| i.abs_diff(at.row)),
+        let Renaming::Row { at, what, .. } = &kept.what else {
+            return;
+        };
+        let now = core
+            .browse_row_of(what)
+            .filter(|now| now.version == version);
+        let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
+        let still_open = !edit.is_invalid();
+        if still_open && now.is_some_and(|now| now.row == at.row) {
+            let mut back = kept.what;
+            if let Renaming::Row { at, .. } = &mut back {
+                at.version = version;
             }
-        });
-        let still_open = SHARED.with(|s| matches!(s.borrow().renaming, Some(Renaming::Row { .. })));
-        if still_open && now == Some(at.row) {
-            SHARED.with(|s| {
-                if let Some(Renaming::Row { at, .. }) = s.borrow_mut().renaming.as_mut() {
-                    at.version = version;
-                }
-            });
+            SHARED.with(|s| s.borrow_mut().renaming = Some(back));
             return;
         }
-        // With no row set, the old field, if it's still open, ends without a name as the keyboard goes to the list.
-        SHARED.with(|s| s.borrow_mut().renaming = None);
-        let Some(row) = now else {
-            if still_open {
-                send(self.list, LVM_CANCELEDITLABEL, 0, 0);
+        if still_open {
+            // SAFETY: the keyboard away from the old field, which ends it at once; with no row set, its name goes nowhere.
+            unsafe { set_focus(self.list) };
+        }
+        match now {
+            Some(now) => self.reopen(now, kept),
+            None => {
+                SHARED.with(|s| s.borrow_mut().renaming_name = None);
+                self.give_back_focus();
             }
+        }
+    }
+
+    /// The field opens on this row, which its file has now, with what was typed and the selection. It opens with the file's
+    /// own name, and what was typed replaces that as typing would: the list gives no name for a field whose text is still
+    /// what it began with, so Return would have ended it like Esc.
+    fn reopen(&mut self, at: At, kept: Kept) {
+        let Renaming::Row {
+            what, folder, why, ..
+        } = kept.what
+        else {
+            return;
+        };
+        let own = SHARED.with(|s| {
+            let s = s.borrow();
+            (s.version == at.version)
+                .then(|| s.rows.get(at.row).map(|r| r.file_name.clone()))
+                .flatten()
+        });
+        let Some(own) = own else {
             SHARED.with(|s| s.borrow_mut().renaming_name = None);
             self.give_back_focus();
             return;
         };
-        // SAFETY: the keyboard away from the old field, which ends it, to the list.
-        unsafe { set_focus(self.list) };
-        // It opens with the file's own name, and what was typed replaces that as typing would: the list gives no name for
-        // a field whose text is still what it began with, so Return would have ended it like Esc.
-        let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
         self.open_field(Renaming::Row {
-            at: At { version, row },
-            text: String::from_utf16_lossy(&name[..n]),
+            at,
+            what,
+            text: own,
             folder,
-            why: None,
+            why: why.clone(),
         });
         let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
-        let typed = wide(&typed);
+        if edit.is_invalid() {
+            return;
+        }
+        let typed = wide(&kept.typed);
         send(edit, EM_SETSEL, 0, -1);
         send(edit, EM_REPLACESEL, 1, typed.as_ptr() as isize);
-        let (from, to) = (sel & 0xFFFF, (sel >> 16) & 0xFFFF);
+        let (from, to) = (kept.sel & 0xFFFF, (kept.sel >> 16) & 0xFFFF);
         send(edit, EM_SETSEL, from as usize, to);
+        // What was typed replaced the text, and with it what's said beside the field: why the core refused it says again.
+        if let Some(why) = why {
+            balloon(edit, Some(&why));
+        }
     }
 
     /// Open the field for a folder of the tree, from its right-click menu.
@@ -3094,6 +3208,13 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let _ = InvalidateRect(Some(h), Some(&bar), false);
             }
         }
+        WM_APP_FIELD_HOOK => {
+            let edit = HWND(wp.0 as *mut core::ffi::c_void);
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(edit)).as_bool() {
+                let _ = SetWindowSubclass(edit, Some(name_field_proc), 9, 0);
+            }
+            return LRESULT(0);
+        }
         WM_APP_BOUNCE => {
             // A field being typed in keeps the keyboard.
             let (root, renaming) =
@@ -3264,19 +3385,44 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
             let info = &*(lp.0 as *const NMLVDISPINFOW);
             let typed = (!info.item.pszText.is_null())
                 .then(|| info.item.pszText.to_string().unwrap_or_default());
-            let (renaming, own) = SHARED.with(|s| {
+            let (renaming, own, confirmed, escaped, seen) = SHARED.with(|s| {
                 let mut s = s.borrow_mut();
-                (s.renaming.take(), s.renaming_name.take())
+                (
+                    s.renaming.take(),
+                    s.renaming_name.take(),
+                    std::mem::take(&mut s.field_confirmed),
+                    std::mem::take(&mut s.field_escaped),
+                    s.field_seen.take(),
+                )
             });
-            if let (Some(name), Some(Renaming::Row { at, text, .. })) = (typed, renaming) {
-                // Against the file's own name: a field that followed its file opened with what was typed already.
-                let own = own.map(|w| {
-                    let n = w.iter().position(|&c| c == 0).unwrap_or(w.len());
-                    String::from_utf16_lossy(&w[..n])
-                });
-                if name != own.unwrap_or(text) {
-                    push(Event::Rename { at, name });
+            let own = own.map(|w| {
+                let n = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+                String::from_utf16_lossy(&w[..n])
+            });
+            match renaming {
+                // Somebody gave the name: it goes to the file itself. What the field showed counts, as the list gives no
+                // name for a text that's still what the field began with.
+                Some(Renaming::Row { what, text, .. }) if confirmed => {
+                    let name = seen.map(|(t, _)| t).or(typed);
+                    if let Some(name) = name.filter(|n| *n != own.unwrap_or(text)) {
+                        push(Event::Rename { what, name });
+                    }
                 }
+                // The list ended it by itself: nobody gave a name, and the field comes back with what was typed.
+                Some(row @ Renaming::Row { .. }) if !escaped => {
+                    let (typed, sel) = match seen {
+                        Some(seen) => seen,
+                        None => (typed.or(own).unwrap_or_default(), 0),
+                    };
+                    SHARED.with(|s| {
+                        s.borrow_mut().reopen = Some(Kept {
+                            what: row,
+                            typed,
+                            sel,
+                        })
+                    });
+                }
+                _ => {}
             }
             field_closed();
             Some(0) // the control keeps nothing: the rows are the core's
@@ -3844,6 +3990,21 @@ pub(super) unsafe fn field_opened(edit: HWND, text: &str, folder: bool, why: Opt
         crate::darkmode::allow_for_window(edit.0 as isize);
         let _ = SetWindowTheme(edit, w!("DarkMode_CFD"), PCWSTR::null());
     }
+    SHARED.with(|s| {
+        let mut s = s.borrow_mut();
+        s.field_confirmed = false;
+        s.field_escaped = false;
+        s.field_seen = None;
+    });
+    // Later, not now: the list puts its own window procedure on the field after this, and that one ends the field at
+    // Return before ours would hear of it. Posted, it's there before the next key.
+    let pane = SHARED.with(|s| s.borrow().pane);
+    let _ = PostMessageW(
+        Some(hwnd(pane)),
+        WM_APP_FIELD_HOOK,
+        WPARAM(edit.0 as usize),
+        LPARAM(0),
+    );
     let _ = set_window_text(edit, PCWSTR(wide(text).as_ptr()));
     let end = match text.rfind('.') {
         Some(dot) if !folder && dot > 0 => text[..dot].encode_utf16().count(),
@@ -4137,11 +4298,40 @@ unsafe extern "system" fn list_proc(
     id: usize,
     data: usize,
 ) -> LRESULT {
+    let _pressing = Pressing::on(msg);
     guarded(
         "list_proc",
         || unsafe { DefSubclassProc(h, msg, wp, lp) },
         || unsafe { list_proc_body(h, msg, wp, lp, id, data) },
     )
+}
+
+/// While the list or the tree takes in a mouse button going down on its rows: `Shared::pressing`. Not the scroll bars,
+/// whose presses come as `WM_NC…` messages: scrolling never gives a name.
+pub(super) struct Pressing(bool);
+
+impl Pressing {
+    pub(super) fn on(msg: u32) -> Pressing {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+        };
+        let down = matches!(
+            msg,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK
+        );
+        if down {
+            SHARED.with(|s| s.borrow_mut().pressing = true);
+        }
+        Pressing(down)
+    }
+}
+
+impl Drop for Pressing {
+    fn drop(&mut self) {
+        if self.0 {
+            SHARED.with(|s| s.borrow_mut().pressing = false);
+        }
+    }
 }
 
 /// The list itself: clicks are answered from a hit test so that it never takes the keyboard, a row can be dragged out,
@@ -4156,6 +4346,15 @@ unsafe fn list_proc_body(
 ) -> LRESULT {
     let (x, y) = point_of(lp);
     let version = || SHARED.with(|s| s.borrow().version);
+    // No scrolling while a name's field is open: the list would end the field, and scrolling is never somebody giving the
+    // name (Rowan, 2026-12-30: a brush over the touchpad mustn't name a file). The wheel does nothing until it's done.
+    const WM_MOUSEWHEEL: u32 = 0x020A;
+    const WM_MOUSEHWHEEL: u32 = 0x020E;
+    if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL)
+        && SHARED.with(|s| matches!(s.borrow().renaming, Some(Renaming::Row { .. })))
+    {
+        return LRESULT(0);
+    }
     if msg == WM_PAINT {
         // What the list says when there are no rows, drawn here: the list's own empty text is grey italic on black in the
         // dark theme, all but invisible, and there's no saying otherwise.
@@ -4451,6 +4650,84 @@ fn columns_menu(list: HWND) {
 }
 
 /// [`filter_proc_body`], with a panic in it caught ([`super::guarded`]).
+/// A name's field, of the list or the tree: whether somebody gave its name, and what's in it (see `Shared::field_confirmed`).
+unsafe extern "system" fn name_field_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    guarded(
+        "name_field_proc",
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+        || unsafe { name_field_body(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn name_field_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    const VK_TAB: usize = 0x09;
+    const VK_RETURN: usize = 0x0D;
+    const VK_ESCAPE: usize = 0x1B;
+    let seen = || (text_of(h), send(h, EM_GETSEL, 0, 0));
+    match msg {
+        WM_KEYDOWN if wp.0 == VK_RETURN => {
+            let seen = seen();
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.field_confirmed = true;
+                s.field_seen = Some(seen);
+            });
+        }
+        // Tab gives the name too, as on the Mac. The field doesn't end at a Tab by itself: the keyboard goes to the list,
+        // which ends it.
+        WM_KEYDOWN if wp.0 == VK_TAB => {
+            let seen = seen();
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.field_confirmed = true;
+                s.field_seen = Some(seen);
+            });
+            if let Ok(owner) = windows::Win32::UI::WindowsAndMessaging::GetParent(h) {
+                set_focus(owner);
+            }
+            return LRESULT(0);
+        }
+        WM_CHAR if wp.0 == VK_TAB => return LRESULT(0),
+        WM_KEYDOWN if wp.0 == VK_ESCAPE => SHARED.with(|s| s.borrow_mut().field_escaped = true),
+        // The keyboard goes elsewhere. On purpose when it goes anywhere but the list or tree the field is in, or when a
+        // mouse button is down on the rows of that list or tree (a click on another row). When the list or tree ends the
+        // field by itself, it takes the keyboard back without a click: no name then.
+        WM_KILLFOCUS => {
+            let to = HWND(wp.0 as *mut core::ffi::c_void);
+            let owner = windows::Win32::UI::WindowsAndMessaging::GetParent(h).unwrap_or_default();
+            let pressing = SHARED.with(|s| s.borrow().pressing);
+            let on_purpose = to != owner && (!to.is_invalid() || away_from_blaze(h)) || pressing;
+            let seen = seen();
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.field_confirmed |= on_purpose;
+                s.field_seen = Some(seen);
+            });
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY => {
+            let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(h, Some(name_field_proc), 9);
+        }
+        _ => {}
+    }
+    DefSubclassProc(h, msg, wp, lp)
+}
+
+/// The keyboard left for another program (Alt+Tab, a click in another window): Blaze's window isn't in front any more.
+unsafe fn away_from_blaze(h: HWND) -> bool {
+    let ours = windows::Win32::UI::WindowsAndMessaging::GetAncestor(
+        h,
+        windows::Win32::UI::WindowsAndMessaging::GA_ROOT,
+    );
+    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != ours
+}
+
 unsafe extern "system" fn filter_proc(
     h: HWND,
     msg: u32,

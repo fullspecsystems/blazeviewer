@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use blaze_app_core::browse::{At, SortBy};
+use blaze_app_core::browse::{At, Named, SortBy};
 use blaze_app_core::AppCore;
 use blaze_ui::icon::{self, Icon};
 use blaze_ui::Palette;
@@ -92,7 +92,11 @@ const MARK: Mark = Mark::Eye;
 
 /// A row's file or folder being renamed: what's in its field, and why the core refused the last try, if it did.
 pub struct Renaming {
-    pub at: At,
+    /// The file or folder itself: its field is drawn on the row it has now ([`AppCore::browse_row_of`], asked each frame),
+    /// and the name goes to it wherever that is.
+    pub what: Named,
+    /// Its row in the last frame.
+    pub at: Option<At>,
     pub text: String,
     pub folder: bool,
     pub why: Option<String>,
@@ -103,11 +107,12 @@ pub struct Renaming {
 }
 
 impl Renaming {
-    pub fn new(at: At, text: String, folder: bool, why: Option<String>) -> Self {
+    pub fn new(what: Named, text: String, why: Option<String>) -> Self {
         Renaming {
-            at,
+            folder: what.is_folder(),
+            what,
+            at: None,
             text,
-            folder,
             why,
             fresh: true,
             focused: false,
@@ -169,6 +174,15 @@ pub fn pane(
         egui::pos2(width.min(screen.width()), screen.bottom()),
     );
     let view = core.browse_view();
+    // A name's field goes with its file when the rows change, and ends when the file isn't listed any more. Not while the
+    // folder is being read, when there may be no rows for a moment.
+    if let Some(n) = state.renaming.as_mut() {
+        n.at = core.browse_row_of(&n.what);
+        if n.at.is_none() && !view.reading && !view.pending {
+            state.renaming = None;
+            events.push(Event::TakeKeys(true));
+        }
+    }
     if !state.filter_focused && state.filter != view.filter {
         state.filter = view.filter.clone();
     }
@@ -1194,7 +1208,8 @@ fn name_field(
     let Some(n) = state.renaming.as_mut() else {
         return;
     };
-    let id = egui::Id::new(("browse_rename", n.at.version, n.at.row));
+    // Made of the file, not of its row: the caret stays when the row moves.
+    let id = egui::Id::new(("browse_rename", format!("{:?}", n.what)));
     let edit = egui::TextEdit::singleline(&mut n.text)
         .id(id)
         .font(FontId::proportional(TEXT))
@@ -1250,14 +1265,21 @@ fn name_field(
         state.renaming = None;
         events.push(Event::TakeKeys(true));
     } else if resp.lost_focus() {
-        // Return gives the name, and so does a click elsewhere, as in Explorer.
-        let n = state.renaming.take().expect("renaming");
-        let _ = enter;
-        events.push(Event::Rename {
-            at: n.at,
-            name: n.text,
-        });
-        events.push(Event::TakeKeys(true));
+        // Return gives the name, and so do Tab, a click elsewhere, or another field taking the keys, as in Explorer. Losing
+        // them for any other reason gives no name (Rowan, 2026-12-30: a half-typed name once went to a file that way): the
+        // field takes the keys back.
+        let (tab, pressed) = ui.input(|i| (i.key_pressed(egui::Key::Tab), i.pointer.any_pressed()));
+        let elsewhere = ui.memory(|m| m.focused().is_some_and(|f| f != id));
+        if enter || tab || pressed || elsewhere {
+            let n = state.renaming.take().expect("renaming");
+            events.push(Event::Rename {
+                what: n.what,
+                name: n.text,
+            });
+            events.push(Event::TakeKeys(true));
+        } else {
+            resp.request_focus();
+        }
     }
     let _ = p;
 }
@@ -1554,7 +1576,7 @@ fn rows(
             let editing = state
                 .renaming
                 .as_ref()
-                .is_some_and(|n| n.at == At { version, row });
+                .is_some_and(|n| n.at == Some(At { version, row }));
             if editing {
                 name_field(ui, p, state, name_rect, events);
             } else {

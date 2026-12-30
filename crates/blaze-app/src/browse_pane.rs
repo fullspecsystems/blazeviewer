@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 use std::path::PathBuf;
 
-use blaze_app_core::browse::{At, Layout, Sort, SortBy};
+use blaze_app_core::browse::{At, Layout, Named, Sort, SortBy};
 use blaze_app_core::browse_picks::Pick;
 use blaze_app_core::media::Types;
 use blaze_app_core::AppCore;
@@ -98,7 +98,9 @@ pub enum Event {
     /// A row's file or folder gets the name typed in its field (task #360). What the core says if it can't is said
     /// beside the field, which comes back for another try.
     Rename {
-        at: At,
+        /// The file or folder itself, as its field opened: its row may be another by the time the name comes, and a row
+        /// number or a name alone once gave the name to another file (Armin, 2026-12-30).
+        what: Named,
         name: String,
     },
     /// The same for a folder of the tree, by its path.
@@ -368,7 +370,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
             keep,
         } => _ = core.browse_pick_rows(version, &rows, keep),
         // The shell takes these itself, to show what went wrong beside the field; here only for a pane without one.
-        Event::Rename { at, name } => _ = core.browse_rename(at, &name),
+        Event::Rename { what, name } => _ = core.browse_rename_it(&what, &name),
         Event::RenameFolder { path, name } => _ = core.rename_folder(&path, &name),
         Event::NamePicked => core.browse_name_picked(),
         Event::Escape => core.browse_escape(),

@@ -379,6 +379,7 @@ pub(super) unsafe extern "system" fn tree_proc(
     id: usize,
     data: usize,
 ) -> LRESULT {
+    let _pressing = super::Pressing::on(msg);
     super::guarded(
         "tree_proc",
         || unsafe { DefSubclassProc(h, msg, wp, lp) },
@@ -748,11 +749,40 @@ pub(super) unsafe fn label_edit(code: u32, lp: LPARAM) -> isize {
     let info = &*(lp.0 as *const NMTVDISPINFOW);
     let typed =
         (!info.item.pszText.is_null()).then(|| info.item.pszText.to_string().unwrap_or_default());
-    SHARED.with(|s| s.borrow_mut().renaming = None);
-    if let (Some(name), Some(Renaming::Tree { path, text, .. })) = (typed, renaming) {
-        if name != text {
-            push(Event::RenameFolder { path, name });
+    let (confirmed, escaped, seen) = SHARED.with(|s| {
+        let mut s = s.borrow_mut();
+        s.renaming = None;
+        (
+            std::mem::take(&mut s.field_confirmed),
+            std::mem::take(&mut s.field_escaped),
+            s.field_seen.take(),
+        )
+    });
+    // A name goes to the core only if somebody gave it, as in the list (`Shared::field_confirmed`); a field the tree ended by
+    // itself comes back with what was typed.
+    match renaming {
+        Some(Renaming::Tree { path, text, .. }) if confirmed => {
+            let name = seen.map(|(t, _)| t).or(typed);
+            if let Some(name) = name.filter(|n| *n != text) {
+                push(Event::RenameFolder { path, name });
+            }
         }
+        Some(Renaming::Tree { path, text, why }) if !escaped => {
+            let typed = seen.map(|(t, _)| t).or(typed).unwrap_or(text);
+            let what = Renaming::Tree {
+                path,
+                text: typed.clone(),
+                why,
+            };
+            SHARED.with(|s| {
+                s.borrow_mut().reopen = Some(super::Kept {
+                    what,
+                    typed,
+                    sel: 0,
+                })
+            });
+        }
+        _ => {}
     }
     field_closed();
     0

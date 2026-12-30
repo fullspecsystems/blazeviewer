@@ -2004,23 +2004,28 @@ impl App {
                     self.browse_width_set = true;
                     self.refresh_chrome_inset();
                 }
-                // A name typed in a field (task #360): if the core can't give it, the field opens again with what was
-                // typed, and why not beside it.
-                browse_pane::Event::Rename { at, name } => {
-                    if let Err(why) = self.core.browse_rename(at, &name) {
-                        let folder = self.core.browse_row(at.row).is_some_and(|r| r.is_folder);
+                // A name typed in a field (task #360) goes to the file itself, wherever its row is by now: the rows may be others since the field
+                // opened. If the core can't give it, the field opens again on that file's row; when the file has gone,
+                // there's only the message.
+                browse_pane::Event::Rename { what, name } => {
+                    if let Err(why) = self.core.browse_rename_it(&what, &name) {
+                        let Some(at) = self.core.browse_row_of(&what) else {
+                            self.core.show_toast(&why);
+                            continue;
+                        };
                         #[cfg(windows)]
                         if let Some(pane) = self.browse_native.as_mut() {
                             pane.rename_refused(browse_native::Renaming::Row {
                                 at,
                                 text: name.clone(),
-                                folder,
+                                folder: what.is_folder(),
+                                what: what.clone(),
                                 why: Some(why.clone()),
                             });
                         }
                         if browse_pane::kind() == Some(browse_pane::Kind::Egui) {
                             self.browse_egui.renaming =
-                                Some(browse_egui::Renaming::new(at, name, folder, Some(why)));
+                                Some(browse_egui::Renaming::new(what, name, Some(why)));
                         }
                     }
                 }
@@ -2078,9 +2083,9 @@ impl App {
         // pane asks the same in its own sync.
         if browse_pane::kind() == Some(browse_pane::Kind::Egui) {
             if let Some(at) = self.core.browse_name_now() {
-                if let Some(r) = self.core.browse_row(at.row) {
-                    self.browse_egui.renaming =
-                        Some(browse_egui::Renaming::new(at, r.name, r.is_folder, None));
+                if let Some(what) = self.core.browse_named(at) {
+                    let name = what.name();
+                    self.browse_egui.renaming = Some(browse_egui::Renaming::new(what, name, None));
                     self.browse_redraw();
                 }
             }
