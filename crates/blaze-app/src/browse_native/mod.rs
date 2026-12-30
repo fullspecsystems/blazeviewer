@@ -475,6 +475,9 @@ struct Shared {
     check_picked: (usize, bool),
     /// Check's shortcut, shown in the row menu.
     check_hint: String,
+    /// The name of the row whose field is open, as it was when it opened: the field ends when that file isn't on its row
+    /// any more.
+    renaming_name: Option<Vec<u16>>,
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
     /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
@@ -1948,6 +1951,7 @@ impl NativePane {
         self.words(&view);
 
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
+        self.field_follows(view.version);
         // Files dragged over the pane from another program: the core says what dropping them there would do.
         let question = SHARED.with(|s| {
             let s = s.borrow();
@@ -2057,7 +2061,14 @@ impl NativePane {
         };
         // SAFETY: the keyboard to our own control.
         unsafe { set_focus(control) };
-        SHARED.with(|s| s.borrow_mut().renaming = Some(what.clone()));
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.renaming_name = match &what {
+                Renaming::Row { at, .. } => s.rows.get(at.row).map(|r| r.name.clone()),
+                Renaming::Tree { .. } => None,
+            };
+            s.renaming = Some(what.clone());
+        });
         // SAFETY: the keyboard to our own control, which a field needs, and the field opened on it.
         unsafe {
             match &what {
@@ -2077,6 +2088,38 @@ impl NativePane {
                     }
                 }
             }
+        }
+    }
+
+    /// The rows are others now: a name's field stays while its file is still on its row, and ends as Esc ends it when the
+    /// file has gone, or moved to another row (Armin: deleted from the menu, its field stayed, on the next file's row).
+    fn field_follows(&mut self, version: u64) {
+        let gone = SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(Renaming::Row { at, .. }) = s.renaming.clone() else {
+                return false;
+            };
+            if at.version == version {
+                return false;
+            }
+            let same = s
+                .rows
+                .get(at.row)
+                .zip(s.renaming_name.as_ref())
+                .is_some_and(|(r, name)| r.name == *name);
+            if same {
+                if let Some(Renaming::Row { at, .. }) = s.renaming.as_mut() {
+                    at.version = version;
+                }
+                return false;
+            }
+            s.renaming = None;
+            s.renaming_name = None;
+            true
+        });
+        if gone {
+            send(self.list, LVM_CANCELEDITLABEL, 0, 0);
+            self.give_back_focus();
         }
     }
 
@@ -2626,11 +2669,12 @@ impl NativePane {
                         names: a.offers.clone(),
                         chosen: a.chosen,
                         trouble: a.trouble.to_string(),
+                        looking: a.looking,
                         top,
                     };
                     s.offers.clone()
                 });
-                if offers.names.is_empty() && offers.trouble.is_empty() {
+                if offers.names.is_empty() && offers.trouble.is_empty() && !offers.looking {
                     let _ = show_window(self.offers, SW_HIDE);
                 } else {
                     let h = address::offers_height(&offers, self.scale);

@@ -51,6 +51,8 @@ pub(super) struct Offers {
     pub names: Vec<String>,
     pub chosen: Option<usize>,
     pub trouble: String,
+    /// Return has been pressed a while ago and the drive hasn't answered: "Looking for this folder…".
+    pub looking: bool,
     /// The first row in sight, when there are more than fit.
     pub top: usize,
 }
@@ -392,7 +394,8 @@ unsafe fn offers_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 )
             });
             let row = top + (y.max(0) / row_h.max(1)) as usize;
-            if !trouble && row < n {
+            let looking = SHARED.with(|s| s.borrow().offers.looking);
+            if !trouble && !looking && row < n {
                 push(Event::AddressPick(row));
             }
             return LRESULT(0);
@@ -428,12 +431,26 @@ unsafe fn paint_offers(h: HWND) {
     let px = |points: f64| (points * scale).round() as i32;
     let mut client = RECT::default();
     let _ = GetClientRect(h, &mut client);
+    // The corners outside the rounding in the pane's background: the window class has no brush, so they'd be black.
+    let back = CreateSolidBrush(rgb(c.back));
+    FillRect(hdc, &client, HBRUSH(back.0));
+    let _ = DeleteObject(HGDIOBJ(back.0));
     round_rect(hdc, client, c.field, c.edge, px(6.0));
     SetBkMode(hdc, TRANSPARENT);
     let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
     let row_h = row_height(scale);
     let pad = px(10.0);
-    if !offers.trouble.is_empty() {
+    if offers.looking {
+        SetTextColor(hdc, rgb(c.text));
+        let mut r = RECT {
+            left: pad,
+            right: client.right - pad,
+            top: 0,
+            bottom: row_h,
+        };
+        let looking = blaze_app_core::app_core_impl::browse_address::LOOKING;
+        draw(hdc, looking, &mut r, (DT_LEFT | DT_END_ELLIPSIS).0);
+    } else if !offers.trouble.is_empty() {
         let mut sign = RECT {
             left: pad,
             right: pad + px(16.0),
@@ -531,7 +548,7 @@ pub(super) const OFFERS_CLASS: windows::core::PCWSTR = w!("BlazeBrowseOffers");
 
 /// Its height for these offers: a row for each in sight, or one for why Return led nowhere.
 pub(super) fn offers_height(offers: &Offers, scale: f64) -> i32 {
-    let rows = if offers.trouble.is_empty() {
+    let rows = if offers.trouble.is_empty() && !offers.looking {
         offers.names.len().min(MOST_OFFERS)
     } else {
         1

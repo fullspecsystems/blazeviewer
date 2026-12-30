@@ -119,6 +119,13 @@ impl Tree {
                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, false);
             }
         }
+        // Not while one of its folders is being renamed: filling it again would take the field away, as the folder renamed
+        // just before comes back under its new name (Armin). It's filled when the field has ended.
+        let editing =
+            SHARED.with(|s| matches!(s.borrow().renaming, Some(super::Renaming::Tree { .. })));
+        if editing {
+            return;
+        }
         let version = core.browse_tree_version();
         let pins = core.browse_pins();
         let viewing = core.browse_viewing().map(|v| (v.name, v.here));

@@ -63,6 +63,7 @@ mod browse_egui;
 mod browse_native;
 mod browse_pane;
 mod browse_places;
+mod browse_watch;
 mod clipboard;
 #[cfg(windows)]
 mod darkmode;
@@ -619,6 +620,8 @@ struct App {
     all_label_shown: Option<bool>,
     /// Whether the core knows the fixed drives yet, for the address bar's offers.
     told_own_drives: bool,
+    /// The folders Browse lists are watched for new files (task #362).
+    browse_watch: Option<browse_watch::Watcher>,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     browse_menu_shown: Option<Option<bool>>,
     /// The layout View ▸ Browse as Grid and as List show checked: none while Browse is off screen.
@@ -1481,6 +1484,7 @@ impl App {
             rename_menu_shown: std::cell::RefCell::new(None),
             all_label_shown: None,
             told_own_drives: false,
+            browse_watch: None,
             browse_menu_shown: None,
             browse_menu_layout: None,
             context_hint_items: None,
@@ -2059,6 +2063,10 @@ impl App {
             return;
         }
         self.browse_synced = Some(self.core.browse_visible());
+        // The folders Browse watches for new files (task #362): the watcher re-registers only when they're others.
+        if let Some(watch) = self.browse_watch.as_mut() {
+            watch.watch(self.core.browse_watched());
+        }
         // The fixed drives, where the address bar may offer folders, told once (task #380).
         if !std::mem::replace(&mut self.told_own_drives, true) {
             self.core.browse_may_offer_in(browse_places::own_drives());
@@ -6850,6 +6858,12 @@ impl ApplicationHandler for App {
         // instead of calling `Instant::now()`, so all timing this tick is consistent.
         self.core.now = Instant::now();
         let now = self.core.now;
+        // Something changed in a folder Browse watches (task #362): the core gathers it and reads the folder.
+        if let Some(watch) = self.browse_watch.as_ref() {
+            for folder in watch.take() {
+                self.core.browse_folder_changed(&folder);
+            }
+        }
         // A speech model downloading (task #305): its row in Settings moves on. The core's tick wakes the loop
         // for it, a few times a second.
         if self.core.speech_downloading() {
@@ -7904,6 +7918,11 @@ fn main() {
     // This shell has the dialog for renaming many files (task #369), and its questions.
     app.core.rename_many.has_dialog = true;
     app.core.rename_many.has_window = true;
+    // New files show up in Browse by themselves (task #362): the watch thread wakes the loop, which takes them.
+    let proxy = event_loop.create_proxy();
+    app.browse_watch = browse_watch::Watcher::start(move || {
+        let _ = proxy.send_event(());
+    });
     // Hand the deferred open (archive or folder scan) to the app; `resumed` fires it once
     // the window and engine are up.
     if deferred {
