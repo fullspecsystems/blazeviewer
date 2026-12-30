@@ -1872,6 +1872,24 @@ impl NativePane {
         self.tree.sync(core, &view.folder);
         self.sync_address(core, &view);
         SHARED.with(|s| s.borrow_mut().pins = core.browse_pins().to_vec());
+        // The rows told to the list again (in `rows`, below) may end a name's field there: what was typed is kept first, and
+        // it opens again with its file after `rows_in_view`.
+        let kept = self.field_kept(view.version);
+        // With fewer rows, or its file on another row, the field ends now, without a name, before the list hears of the
+        // rows, and opens again after: the list ended it by itself on a row that had gone, or kept it and stayed scrolled
+        // past its start, drawing nothing (Armin, 2026-12-30). Not drawn meanwhile, so it doesn't flicker.
+        let hidden = kept.as_ref().is_some_and(|k| {
+            let Renaming::Row { at, what, .. } = &k.what else {
+                return false;
+            };
+            let fewer = view.rows < SHARED.with(|s| s.borrow().rows.len());
+            fewer || core.browse_row_of(what).map(|now| now.row) != Some(at.row)
+        });
+        if hidden {
+            send(self.list, WM_SETREDRAW, 0, 0);
+            // SAFETY: the keyboard to our own list, which ends its field; with no row set, its name goes nowhere.
+            unsafe { set_focus(self.list) };
+        }
         if self.version != Some(view.version) {
             self.version = Some(view.version);
             self.rows(core, view.rows, view.version);
@@ -1880,6 +1898,7 @@ impl NativePane {
             self.marks = None;
             if let Some(top) = view.top {
                 self.scroll_to_top(top);
+                self.top_in_rows(view.rows);
             }
         }
         self.grid_columns(core, grid);
@@ -1982,12 +2001,17 @@ impl NativePane {
         }
         self.words(&view);
 
-        // Rows told to the list again end a name's field there: what was typed is kept, and it opens again with its file.
-        let kept = self.field_kept(view.version);
         let refused = self.refused.take();
         let ended = SHARED.with(|s| s.borrow_mut().reopen.take());
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
         self.field_follows(core, view.version, kept);
+        if hidden {
+            send(self.list, WM_SETREDRAW, 1, 0);
+            // SAFETY: repaint our own control, its field with it.
+            unsafe {
+                let _ = InvalidateRect(Some(self.list), None, true);
+            }
+        }
         self.field_follows(core, view.version, refused);
         match ended {
             Some(Kept {
@@ -2129,8 +2153,9 @@ impl NativePane {
     }
 
     /// The list's own field for a name has three traps, each of which cost an evening (2026-12-30):
-    /// - Telling the list its rows again (`LVM_SETITEMCOUNT`, as `rows_in_view` does) ends any field that's open, without a
-    ///   name. Keep what was typed before that, and open the field again after ([`field_kept`](Self::field_kept)).
+    /// - Telling the list its rows again (`LVM_SETITEMCOUNT`, in `rows`) may end a field that's open, or keep it and stay
+    ///   scrolled past its start, drawing nothing. Keep what was typed before that, end the field when there are fewer
+    ///   rows or its file moved, and open it again after ([`field_kept`](Self::field_kept)).
     /// - `LVM_CANCELEDITLABEL` arrives late: sent while another field opens, it ends the new one. Move the keyboard instead,
     ///   which ends the old field at once, with no row set so that its name goes nowhere.
     /// - The list gives no name (`pszText` null, as for Esc) when the field's text is still what it began with, even if that
@@ -2540,10 +2565,35 @@ impl NativePane {
             s.arrows = arrows;
         });
         send(self.list, LVM_SETITEMCOUNT, count, LVSICF_NOSCROLL);
+        self.top_in_rows(count);
         // SAFETY: repaint our own control.
         unsafe {
             let _ = InvalidateRect(Some(self.list), None, false);
         }
+    }
+
+    /// The list's top row is one of its rows: at least the first, and at most the first of the last page. Told fewer rows
+    /// while a name's field was open, the list once stayed scrolled past its start (its top row -3) and drew nothing, for
+    /// good (Armin, 2026-12-30). Moved by pixels from where it really is, which also mends a top row below 0.
+    fn top_in_rows(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let top = send(self.list, LVM_GETTOPINDEX, 0, 0);
+        let page = send(self.list, LVM_GETCOUNTPERPAGE, 0, 0).max(1);
+        let last_page = (count as isize - page).max(0);
+        let want = top.clamp(0, last_page);
+        if want == top {
+            return;
+        }
+        // The height of a row, from the first one.
+        let mut r = RECT {
+            left: 0, // LVIR_BOUNDS
+            ..Default::default()
+        };
+        send(self.list, LVM_GETITEMRECT, 0, &mut r as *mut RECT as isize);
+        let row = (r.bottom - r.top).max(1) as isize;
+        send(self.list, LVM_SCROLL, 0, (want - top) * row);
     }
 
     /// The system's icon and type name for a kind of file, by its extension alone.

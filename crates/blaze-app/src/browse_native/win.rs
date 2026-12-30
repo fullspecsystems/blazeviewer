@@ -73,6 +73,8 @@ pub const LVM_GETHEADER: u32 = 0x101F;
 pub const LVM_SETTEXTCOLOR: u32 = 0x1024;
 pub const LVM_SETTEXTBKCOLOR: u32 = 0x1026;
 pub const LVM_GETTOPINDEX: u32 = 0x1027;
+/// Scrolls the rows by so many pixels (lParam), from where they are.
+pub const LVM_SCROLL: u32 = 0x1014;
 pub const LVM_GETCOUNTPERPAGE: u32 = 0x1028;
 pub const LVM_GETORIGIN: u32 = 0x1029;
 pub const LVM_SETITEMSTATE: u32 = 0x102B;
