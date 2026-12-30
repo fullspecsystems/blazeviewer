@@ -16,7 +16,7 @@ with any pre-release suffix carried only by the tag.
   its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
 - Command-1 shows Browse as a grid and Command-2 as a list, as in Finder. On Windows it's Ctrl+Shift+2 and Ctrl+Shift+6, as in Explorer. Both are in
   the View menu.
-- Files that another program saves in the folder you're browsing show up by themselves: at once on the Mac and on Linux, and within about
+- What another program adds, deletes or renames in the folder you're browsing shows up by itself: at once on the Mac and on Linux, and within about
   two seconds on Windows. On a USB stick, a card or a network drive, Windows shows what Explorer does there, and everything else when you come back to Blaze.
 - Moving, copying or deleting many files, or large ones, says how far it is, and Esc stops it. What has arrived stays and can be undone, and the rest
   stays where it was.

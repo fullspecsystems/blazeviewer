@@ -3707,8 +3707,16 @@ final class BrowseTests: XCTestCase {
         let new = root.appending(path: "Iceland/A new one.jpg")
         try picture(2).write(to: new)
         wait("the new file") { names().contains("A new one.jpg") }
-        try FileManager.default.moveItem(at: new, to: root.appending(path: "Rome/A new one.jpg"))
-        wait("it's gone") { !names().contains("A new one.jpg") }
+        let renamed = root.appending(path: "Iceland/Another name.jpg")
+        try FileManager.default.moveItem(at: new, to: renamed)
+        wait("the new name") { names().contains("Another name.jpg") && !names().contains("A new one.jpg") }
+        try FileManager.default.moveItem(at: renamed, to: root.appending(path: "Rome/A new one.jpg"))
+        wait("it's gone") { !names().contains("Another name.jpg") }
+        let brief = root.appending(path: "Iceland/A brief one.jpg")
+        try picture(2).write(to: brief)
+        wait("one more") { names().contains("A brief one.jpg") }
+        try FileManager.default.removeItem(at: brief)
+        wait("deleted") { !names().contains("A brief one.jpg") }
         open("Rome")
         wait("the other folder instead") { browse.watch.paths.allSatisfy { $0.hasSuffix("/Rome") } }
         core.browse_show(false)
