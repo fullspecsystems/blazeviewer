@@ -2790,7 +2790,7 @@
       {
         "id": 394,
         "title": "Browse's sidebar: thousands of subfolders, and every tree under its drive",
-        "description": "Found by Ember on Windows, 2026-12-30, with a folder of about 7,000 subfolders: the sidebar has 7,600 rows then, and all of them are made anew each time the core reads another folder, 0.5 to 1 s each time. Typing came late and lost its capitals. It happens whenever somebody opens such a folder in the tree, and it's why the tree on Windows only hangs under its drive when it already begins there. The rows should change where something has changed, and only those in sight should cost anything. The Mac, measured 2026-12-30 with 7,000 folders in a debug build: 50 to 100 ms at a time, two or three times for each folder that's opened, nearly all of it in the list's rows and not in the core (testManyFoldersInTheSidebar with BLAZE_MANY_FOLDERS=7000). No freeze, but more than a frame. Linux isn't measured yet. Windows is done (Ember, 2026-12-30): only the rows between the first and last difference are replaced, so a folder added beside 7,000 takes 23 ms, and listing them the first time 0.55 s, once. Nearly all of the time was the tree control taking rows in. Left: every tree on Windows under its drive, as the owner asked (it was left out for this, and comes after they've tried the version of 2026-12-30), Linux measured, and the Mac's 50 to 100 ms if anybody ever notices. Armin, 2026-12-30, on the ARM64 VM: 507 checks in random runs with 3,000 and 7,000 folders, none wrong. A click on a folder far from the current one keeps the window busy for up to 467 ms with 7,000 folders, and one beside it for 3 to 13 ms (Ember has the times).",
+        "description": "Found by Ember on Windows, 2026-12-30, with a folder of about 7,000 subfolders: the sidebar has 7,600 rows then, and all of them are made anew each time the core reads another folder, 0.5 to 1 s each time. Typing came late and lost its capitals. It happens whenever somebody opens such a folder in the tree, and it's why the tree on Windows only hangs under its drive when it already begins there. The rows should change where something has changed, and only those in sight should cost anything. The Mac, measured 2026-12-30 with 7,000 folders in a debug build: 50 to 100 ms at a time, two or three times for each folder that's opened, nearly all of it in the list's rows and not in the core (testManyFoldersInTheSidebar with BLAZE_MANY_FOLDERS=7000). No freeze, but more than a frame. Linux isn't measured yet. Windows is done (Ember, 2026-12-30): only the rows between the first and last difference are replaced, so a folder added beside 7,000 takes 23 ms, and listing them the first time 0.55 s, once. Nearly all of the time was the tree control taking rows in. Left: every tree on Windows under its drive, as the owner asked (it was left out for this, and comes after they've tried the version of 2026-12-30), Linux measured, and the Mac's 50 to 100 ms if anybody ever notices. Armin, 2026-12-30, on the ARM64 VM: 507 checks in random runs with 3,000 and 7,000 folders, none wrong. A click on a folder far from the current one keeps the window busy for up to 467 ms with 7,000 folders, and one beside it for 3 to 13 ms (Ember has the times). And all of it once more the same day: rows are matched by what they are now (align), so only those that came or went change. Armin with 500, 3,000 and 7,000 folders: 181 random checks, none wrong, a click far away 3 ms, and between two far apart folders with folders in them 31 to 44 ms (was 345).",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
@@ -2811,6 +2811,15 @@
         "description": "Found by Fabio as a newcomer, 2026-12-30: after checking photos and making a new folder for them, no command brings them there. File > Move Checked To only offers the Quick Sort folders, and without any it says No Folders Configured. Dropping them on the folder works. Idea: two commands, \"Move 3 Checked Files Here\" and \"Copy 3 Checked Files Here\", in the menu of the list's empty part and in File, for the folder that's listed. It's visible UI, so the owner decides first.",
         "status": "pending",
         "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 397,
+        "title": "Browse on Windows: the sidebar moves when folders far above are deleted by another program",
+        "description": "Found by Armin, 2026-12-30, in every build since 36c565e6 and probably before: when another program deletes folders above the rows in sight, the sidebar moves by that many rows. What's in sight should stay where it is, as the Mac's sidebar does (BrowseSideScroll.keepsInPlace).",
+        "status": "pending",
+        "priority": "low",
         "dependencies": [],
         "subtasks": []
       }
