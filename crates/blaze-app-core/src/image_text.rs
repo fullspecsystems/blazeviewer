@@ -68,7 +68,7 @@ impl ImageText {
         match (self.lines.is_empty(), self.qr.len()) {
             (false, 0) => {
                 let n: usize = self.lines.iter().map(|l| l.chars().count()).sum();
-                format!("Copied {n} characters")
+                format!("Copied {} characters", crate::words::number(n))
             }
             (false, n) => format!("Copied text + {}", codes(n)),
             (true, n) => format!("Copied {}", codes(n)),
@@ -600,6 +600,11 @@ mod tests {
         assert_eq!(
             result(&["a", "b"], &["Hello"]).copy_toast(),
             "Copied text + 2 QR codes"
+        );
+        let page = "x".repeat(1_250);
+        assert_eq!(
+            result(&[], &[&page, &page]).copy_toast(),
+            "Copied 2,500 characters"
         );
         assert_eq!(result(&["a"], &[]).copy_toast(), "Copied 1 QR code");
         assert_eq!(result(&["a", "b"], &[]).copy_toast(), "Copied 2 QR codes");

@@ -246,7 +246,7 @@ impl AppCore {
             .displayed_item
             .and_then(|i| self.source.page(i).map(|p| (i, p)))
         {
-            let position = format!("{} of {count}", page + 1);
+            let position = format!("{} of {}", pages(page + 1), pages(count));
             let text = match self.source.page_label(i) {
                 Some(label) => format!("{label} ({position})"),
                 None => position,
@@ -257,13 +257,18 @@ impl AppCore {
                 text
             }
         } else if !line {
-            count.to_string()
+            pages(count)
         } else if count == 1 {
             "1 page".into()
         } else {
-            format!("{count} pages")
+            format!("{} pages", pages(count))
         }
     }
+}
+
+/// How many pages, or which of them, with commas between the thousands.
+fn pages(n: u32) -> String {
+    crate::words::number(n as usize)
 }
 
 #[cfg(test)]
@@ -297,6 +302,13 @@ mod readout_tests {
             c.info_line_content().unwrap(),
             "report.pdf · 12 pages · PDF"
         );
+        // A long one has its comma, as a line and as a row of Details.
+        c.current.as_mut().unwrap().pages = Some(1_200);
+        assert_eq!(
+            c.info_line_content().unwrap(),
+            "report.pdf · 1,200 pages · PDF"
+        );
+        assert_eq!(c.pdf_position(1_200, false), "1,200");
         c.current.as_mut().unwrap().pages = Some(1);
         assert_eq!(c.info_line_main().unwrap(), "report.pdf · 1 page");
         assert_eq!(c.play_hint_kind(), 0);

@@ -87,7 +87,7 @@ pub(crate) fn short_list(all: &[String]) -> String {
     let shown = shown.collect::<Vec<_>>().join(", ");
     match all.len().checked_sub(MOST) {
         None | Some(0) => shown,
-        Some(more) => format!("{shown} and {more} more"),
+        Some(more) => format!("{shown} and {} more", crate::words::number(more)),
     }
 }
 
@@ -118,6 +118,17 @@ pub fn human_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_says_how_many_more() {
+        let fonts = |n: usize| -> Vec<String> { (0..n).map(|i| format!("F{i}")).collect() };
+        assert_eq!(short_list(&fonts(2)), "F0, F1");
+        assert_eq!(short_list(&fonts(8)), "F0, F1, F2, F3, F4, F5 and 2 more");
+        assert_eq!(
+            short_list(&fonts(1_206)),
+            "F0, F1, F2, F3, F4, F5 and 1,200 more"
+        );
+    }
 
     #[test]
     fn human_bytes_reads_like_a_file_manager() {

@@ -4,6 +4,7 @@ use std::sync::mpsc::TryRecvError;
 
 use super::*;
 use crate::opening::{all_here, find, Answer, Found, Opening};
+use crate::words::number;
 
 impl AppCore {
     /// Open paths from the launch, a drop, the Open dialog or another program. `typed` is a launch's `--recursive` or
@@ -91,9 +92,13 @@ impl AppCore {
             (0, _) => {}
             (_, 1) => self.show_toast(&format!("Couldn't find \u{201c}{name}\u{201d}")),
             (n, of) if n == of => {
-                self.show_toast(&format!("Couldn't find any of the {of} files"));
+                self.show_toast(&format!("Couldn't find any of the {} files", number(of)));
             }
-            (n, of) => self.show_toast(&format!("Couldn't find {n} of the {of} files")),
+            (n, of) => self.show_toast(&format!(
+                "Couldn't find {} of the {} files",
+                number(n),
+                number(of)
+            )),
         }
     }
 

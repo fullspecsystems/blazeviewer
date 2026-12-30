@@ -1222,7 +1222,7 @@ mod tests {
         assert_eq!(crate::meta::short_list(&names(6)), "F1, F2, F3, F4, F5, F6");
         assert_eq!(
             crate::meta::short_list(&names(9000)),
-            "F1, F2, F3, F4, F5, F6 and 8994 more"
+            "F1, F2, F3, F4, F5, F6 and 8,994 more"
         );
     }
 

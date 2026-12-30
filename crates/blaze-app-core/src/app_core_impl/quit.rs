@@ -6,6 +6,7 @@
 use super::*;
 use crate::app_core::QuitWait;
 use crate::settings::EscFullscreen;
+use crate::words::number;
 
 /// From this many selected photos on, quitting asks first. The owner's number (task #275): one or two
 /// are selected again before the question is read.
@@ -24,13 +25,13 @@ impl AppCore {
         let what = if elsewhere == 0 && here == self.selection.len() {
             self.selection_words()
         } else {
-            format!("{} items", here + elsewhere)
+            format!("{} items", number(here + elsewhere))
         };
         let where_to = match elsewhere {
             0 => String::new(),
             n if here == 0 && n == 1 => ", in another folder or library".into(),
             _ if here == 0 => ", in other folders or libraries".into(),
-            n => format!(", {n} of them in other folders or libraries"),
+            n => format!(", {} of them in other folders or libraries", number(n)),
         };
         let message = format!("{what} are selected{where_to}. If you quit, the selection is lost.");
         self.effects
@@ -152,18 +153,8 @@ impl AppCore {
     }
 
     fn show_files_left(&mut self) {
-        let left = self.files_left();
-        let what = match left {
-            n if n == self.library_changes_waiting() => match n {
-                1 => "a change to your library".into(),
-                n => format!("{n} changes to your library"),
-            },
-            1 => "1 file".into(),
-            n => format!("{n} files"),
-        };
-        self.show_toast(&format!(
-            "Finishing {what}, then quitting. Quit again to stop."
-        ));
+        let words = finishing(self.files_left(), self.library_changes_waiting());
+        self.show_toast(&words);
     }
 
     /// The answer to [`ShowQuitPrompt`](contract::CoreEffect::ShowQuitPrompt). `remember` makes
@@ -199,6 +190,20 @@ impl AppCore {
     }
 }
 
+/// What's said while Blaze finishes what it has begun, before it quits. `left`: how many files or changes that is, and
+/// `changes`: how many of them are changes to the library.
+fn finishing(left: usize, changes: usize) -> String {
+    let what = match left {
+        n if n == changes => match n {
+            1 => "a change to your library".into(),
+            n => format!("{} changes to your library", number(n)),
+        },
+        1 => "1 file".into(),
+        n => format!("{} files", number(n)),
+    };
+    format!("Finishing {what}, then quitting. Quit again to stop.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::test_core;
@@ -231,6 +236,30 @@ mod tests {
             E::ShowQuitPrompt { message } => Some(message.as_str()),
             _ => None,
         })
+    }
+
+    /// "Finishing 8917 files, then quitting." was what Esc said in the middle of renaming 10,000 (the test Mac, 2026-12-29).
+    #[test]
+    fn what_is_left_is_said_with_commas() {
+        let quit = "then quitting. Quit again to stop.";
+        assert_eq!(finishing(1, 0), format!("Finishing 1 file, {quit}"));
+        assert_eq!(finishing(10, 0), format!("Finishing 10 files, {quit}"));
+        assert_eq!(
+            finishing(8_917, 0),
+            format!("Finishing 8,917 files, {quit}")
+        );
+        assert_eq!(
+            finishing(1, 1),
+            format!("Finishing a change to your library, {quit}")
+        );
+        assert_eq!(
+            finishing(1_200, 1_200),
+            format!("Finishing 1,200 changes to your library, {quit}")
+        );
+        assert_eq!(
+            finishing(1_201, 1_200),
+            format!("Finishing 1,201 files, {quit}")
+        );
     }
 
     #[test]

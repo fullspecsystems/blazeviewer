@@ -176,3 +176,28 @@ fn it_counts_what_is_left() {
     assert_eq!((&*row.name, &*row.says), ("1 File", "1 file from trip"));
     assert_eq!(rows(&core), ["b.jpg"]);
 }
+
+/// The button, the row for them and the line under the list all say how many, and a large number has its comma: "View 10000
+/// Files" stood beside "10,000 items" (the test Mac, 2026-12-29).
+#[test]
+fn a_thousand_files_have_a_comma() {
+    let names: Vec<String> = (0..1_001).map(|i| format!("many/p{i:04}.jpg")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (_dir, root) = tree(&names);
+    let mut core = viewing(&root, "many", 0);
+    core.persist_prefs = false;
+    settle(&mut core);
+    core.browse_click(at(&core, "p0000.jpg", 0));
+    assert!(core.browse_pick_all());
+    assert_eq!(core.browse_view().selected, 1_001);
+    assert_eq!(core.browse_view().opens, "View 1,001 Files");
+    assert!(core.browse_view_picked());
+    opened(&mut core);
+    shown(&mut core);
+    settle(&mut core);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!(
+        (&*row.name, &*row.says),
+        ("1,001 Files", "1,001 files from many")
+    );
+}

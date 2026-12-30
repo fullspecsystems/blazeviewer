@@ -168,17 +168,7 @@ pub fn presets(kinds: Kinds) -> Vec<(&'static str, &'static str)> {
 }
 
 /// "1,200"
-pub fn number(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
+pub use crate::words::number;
 
 /// "1 File", "1,200 Files", or "12 Items" when there are folders among them.
 fn things(n: usize, folders: bool) -> String {

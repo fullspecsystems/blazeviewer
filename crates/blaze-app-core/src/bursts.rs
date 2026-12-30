@@ -10,6 +10,7 @@
 
 use crate::batch::count;
 use crate::library_change::{Changed, PhotoId};
+use crate::words::number;
 use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
@@ -99,17 +100,24 @@ pub(crate) fn deleted(did: &Changed, size: Option<usize>, photos: bool) -> Optio
     if asked == 1 {
         return Some(match size {
             _ if gone == 0 => "Photos kept it in its burst. Delete it again to remove it.".into(),
-            Some(size) if size == gone => format!("Deleted a burst of {gone}. It's {there}."),
-            Some(size) if size > gone => {
-                format!("Deleted {gone} of the {size} photos in this burst. They're {there}.")
+            Some(size) if size == gone => {
+                format!("Deleted a burst of {}. It's {there}.", number(gone))
             }
-            _ => format!("Deleted {gone} photos from a burst. They're {there}."),
+            Some(size) if size > gone => format!(
+                "Deleted {} of the {} photos in this burst. They're {there}.",
+                number(gone),
+                number(size)
+            ),
+            _ => format!(
+                "Deleted {} photos from a burst. They're {there}.",
+                number(gone)
+            ),
         });
     }
     let kept = match did.stayed.len() {
         0 => String::new(),
         1 => " 1 is still in its burst.".into(),
-        n => format!(" {n} are still in their bursts."),
+        n => format!(" {} are still in their bursts.", number(n)),
     };
     let them = if gone == 1 { "It's" } else { "They're" };
     Some(match (gone, did.with_it.is_empty()) {
@@ -139,6 +147,24 @@ mod tests {
             deleted(&did, size, true).unwrap_or_default()
         };
         assert_eq!(said(3, 0, 0, None), "", "nothing special");
+        // Large ones have commas.
+        assert_eq!(
+            said(1, 1_199, 0, Some(1_200)),
+            "Deleted a burst of 1,200. It's in Recently Deleted in Photos."
+        );
+        assert_eq!(
+            said(1, 1_199, 0, Some(2_000)),
+            "Deleted 1,200 of the 2,000 photos in this burst. They're in Recently Deleted in Photos."
+        );
+        assert_eq!(
+            said(1, 1_199, 0, None),
+            "Deleted 1,200 photos from a burst. They're in Recently Deleted in Photos."
+        );
+        assert_eq!(
+            said(2_000, 1_000, 1_500, None),
+            "Deleted 3,000 photos, with all in bursts. They're in Recently Deleted in Photos. \
+             1,500 are still in their bursts."
+        );
         assert_eq!(
             said(1, 29, 0, Some(30)),
             "Deleted a burst of 30. It's in Recently Deleted in Photos."

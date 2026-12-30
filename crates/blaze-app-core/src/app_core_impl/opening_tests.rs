@@ -478,6 +478,21 @@ fn what_isnt_there_takes_nothings_place() {
     assert_eq!(core.source.name(0), "x.jpg");
     let none = "Couldn't find any of the 3 files";
     assert_eq!(said(&core).as_deref(), Some(none));
+    // Many: the number has its comma.
+    let many: Vec<PathBuf> = (0..1_200)
+        .map(|i| gone[0].with_file_name(format!("m{i}.jpg")))
+        .collect();
+    core.toast_native = None;
+    core.open_paths(many.clone(), None);
+    end(&mut core);
+    let none = "Couldn't find any of the 1,200 files";
+    assert_eq!(said(&core).as_deref(), Some(none));
+    core.toast_native = None;
+    core.open_paths([many, open.clone()].concat(), None);
+    until(&mut core, |c| {
+        said(c).as_deref() == Some("Couldn't find 1,200 of the 1,202 files")
+    });
+    core.toast_native = None;
     // Some of them are there.
     let some = [gone.clone(), open.clone()].concat();
     core.open_paths(some, None);

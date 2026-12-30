@@ -6,6 +6,7 @@
 //! when we asked.
 
 use crate::batch::count;
+use crate::words::number;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -299,10 +300,12 @@ impl Change {
                     _ => many("Added", format!("to {album}")),
                 };
                 match there {
-                    0 => format!("{first}. {gone} {} {left}.", is(gone)),
+                    0 => format!("{first}. {} {} {left}.", number(gone), is(gone)),
                     _ => format!(
-                        "{first}. {there} {} in {album} already, and {gone} {} {left}.",
+                        "{first}. {} {} in {album} already, and {} {} {left}.",
+                        number(there),
                         is(there),
+                        number(gone),
                         is(gone)
                     ),
                 }
@@ -316,8 +319,9 @@ impl Change {
                 let rest = asked - n;
                 let were = if rest == 1 { "was" } else { "were" };
                 format!(
-                    "{}. {rest} {were} in it already.",
-                    many("Added", format!("to {album}"))
+                    "{}. {} {were} in it already.",
+                    many("Added", format!("to {album}")),
+                    number(rest)
                 )
             }
             Self::Add { .. } => many("Added", format!("to {album}")),
@@ -388,9 +392,12 @@ pub fn unsaved(unsent: &[Unanswered], sent: &[Unanswered]) -> Vec<String> {
                 Some(name) => (format!("the rotation of {name}"), false),
                 None => ("a rotation".into(), false),
             },
-            (many, true) => (format!("{} rotations", many.len()), true),
+            (many, true) => (format!("{} rotations", number(many.len())), true),
             ([_], false) => ("a change to your library".into(), false),
-            (many, false) => (format!("{} changes to your library", many.len()), true),
+            (many, false) => (
+                format!("{} changes to your library", number(many.len())),
+                true,
+            ),
         })
     };
     let mut lines = Vec::new();
@@ -628,5 +635,30 @@ mod tests {
         assert_eq!(delete.undo_title("", &did("ab"), true), None);
         let title = add("abc").undo_title("Puffins", &did("ab"), true);
         assert_eq!(title.as_deref(), Some("Add 2 photos to Puffins"));
+        // Large ones have commas.
+        let many = |n: usize| -> Vec<PhotoId> { (0..n).map(|i| i.to_string().into()).collect() };
+        let add = Change::Add {
+            photos: many(5_000),
+            to: "p".into(),
+        };
+        let went = |n: usize, missing: u32| Changed {
+            photos: many(n),
+            missing,
+            ..Changed::default()
+        };
+        assert_eq!(
+            add.said("Puffins", &went(3_000, 0), true),
+            "Added 3,000 photos to Puffins. 2,000 were in it already."
+        );
+        assert_eq!(
+            add.said("Puffins", &went(1_500, 1_200), true),
+            "Added 1,500 photos to Puffins. 2,300 are in Puffins already, and 1,200 are no longer in your library."
+        );
+        assert_eq!(
+            add.said("Puffins", &went(3_800, 1_200), true),
+            "Added 3,800 photos to Puffins. 1,200 are no longer in your library."
+        );
+        let title = add.undo_title("Puffins", &went(3_000, 0), true);
+        assert_eq!(title.as_deref(), Some("Add 3,000 photos to Puffins"));
     }
 }

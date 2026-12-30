@@ -7,6 +7,7 @@ use crate::file_stamp::FileStamp;
 use crate::folder_work::{Done, FolderWork, Moved};
 use crate::quick_sort::SortMode;
 use crate::undo::UndoAction;
+use crate::words::number;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -125,7 +126,7 @@ pub(crate) struct Batch {
 pub(crate) fn count(n: usize, photos: bool) -> String {
     let word = if photos { "photo" } else { "item" };
     let s = if n == 1 { "" } else { "s" };
-    format!("{n} {word}{s}")
+    format!("{} {word}{s}", number(n))
 }
 
 const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
@@ -362,19 +363,28 @@ impl Batch {
         parts.extend(match self.movies_left {
             0 => None,
             1 if undoing => Some(format!("1 Live Photo video is still in the {TRASH}")),
-            n if undoing => Some(format!("{n} Live Photo videos are still in the {TRASH}")),
+            n if undoing => Some(format!(
+                "{} Live Photo videos are still in the {TRASH}",
+                number(n)
+            )),
             1 => Some("1 Live Photo video couldn't be deleted".to_string()),
-            n => Some(format!("{n} Live Photo videos couldn't be deleted")),
+            n => Some(format!(
+                "{} Live Photo videos couldn't be deleted",
+                number(n)
+            )),
         });
         parts.extend(match self.copies_left {
             0 => None,
             1 => Some("1 sorted copy couldn't be removed".to_string()),
-            n => Some(format!("{n} sorted copies couldn't be removed")),
+            n => Some(format!("{} sorted copies couldn't be removed", number(n))),
         });
         parts.extend(match self.companions_left {
             0 => None,
             1 => Some("1 file that belongs with them stayed behind".to_string()),
-            n => Some(format!("{n} files that belong with them stayed behind")),
+            n => Some(format!(
+                "{} files that belong with them stayed behind",
+                number(n)
+            )),
         });
         if parts.is_empty() {
             return None;
@@ -391,7 +401,7 @@ impl Batch {
         let of = count(self.total, self.photos);
         let n = match self.failed.len() {
             all if all == self.total => of,
-            some => format!("{some} of {of}"),
+            some => format!("{} of {of}", number(some)),
         };
         let what = match &self.what {
             What::Trash => format!("moved to the {TRASH}"),
@@ -477,6 +487,33 @@ mod tests {
             since: Instant::now(),
             said: false,
         }
+    }
+
+    /// A card with 10,000 files said "Bringing back 10000 photos…" where the dialog had said "Rename 10,000 Files"
+    /// (the test Mac, 2026-12-29).
+    #[test]
+    fn large_counts_have_commas() {
+        assert_eq!(count(999, true), "999 photos");
+        assert_eq!(count(10_000, true), "10,000 photos");
+        assert_eq!(count(1_234_567, false), "1,234,567 items");
+        let b = batch(What::Undo, 10_000, &[]);
+        assert_eq!(b.working(), "Bringing back 10,000 photos…");
+        assert_eq!(b.finished(), "10,000 photos back where they were");
+        let b = batch(What::Trash, 10_000, &[]);
+        assert_eq!(b.working(), format!("Moving 10,000 photos to the {TRASH}…"));
+        assert_eq!(b.title(), "Delete 10,000 Photos");
+        let mut b = batch(What::Delete, 5_000, &[]);
+        (b.movies_left, b.copies_left, b.companions_left) = (1_200, 1_300, 1_400);
+        assert_eq!(
+            b.problem().unwrap(),
+            "5,000 photos deleted. 1,200 Live Photo videos couldn't be deleted. \
+             1,300 sorted copies couldn't be removed. 1,400 files that belong with them stayed behind"
+        );
+        let b = batch(What::Delete, 5_000, &["x"; 1_500]);
+        assert_eq!(
+            b.problem().unwrap(),
+            "1,500 of 5,000 photos couldn't be deleted"
+        );
     }
 
     #[test]

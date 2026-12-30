@@ -5,6 +5,7 @@
 use super::*;
 use crate::browse::{At, Place, Rows, Spot};
 use crate::browse_picks::{short, Many, Pick};
+use crate::words::number;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -140,7 +141,7 @@ impl AppCore {
             } else {
                 "files aren't"
             };
-            self.show_toast(&format!("{others} checked {files} listed here"));
+            self.show_toast(&format!("{} checked {files} listed here", number(others)));
         }
     }
 
@@ -436,14 +437,14 @@ impl AppCore {
             (Opens::Nothing, _) => return ("View Folder".into(), false),
             (Opens::Listed, _) => "View Folder".into(),
             (Opens::Found(1), _) => "View 1 File".into(),
-            (Opens::Found(n), _) => format!("View {n} Files"),
+            (Opens::Found(n), _) => format!("View {} Files", number(n)),
             (Opens::Picked, Some(many)) => {
                 let (n, what) = match (many.files(), many.folders) {
                     (n, 0) => (n, "Files"),
                     (0, n) => (n, "Folders"),
                     (a, b) => (a + b, "Items"),
                 };
-                format!("View {n} {what}")
+                format!("View {} {what}", number(n))
             }
             (Opens::Picked, None) => {
                 let name = self.browse.focus.as_ref().map(|f| PathBuf::from(&f.id));

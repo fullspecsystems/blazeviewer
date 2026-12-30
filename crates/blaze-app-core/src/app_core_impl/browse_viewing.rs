@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::browse::Place;
+use crate::words::number;
 
 /// The row in the sidebar.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -33,7 +34,7 @@ impl AppCore {
         };
         let place = match folders {
             1 => crate::fs_tree::display_name(&first),
-            n => format!("{n} folders"),
+            n => format!("{} folders", number(n)),
         };
         let from = self.browse.viewed_from.as_ref();
         let from = from.and_then(|stop| match &stop.place {
@@ -41,10 +42,10 @@ impl AppCore {
             Place::Deck => None,
         });
         Some(Viewing {
-            name: format!("{files} {word}"),
+            name: format!("{} {word}", number(files)),
             here: self.browse.place == Place::Deck,
             folders,
-            says: format!("{files} {words} from {place}"),
+            says: format!("{} {words} from {place}", number(files)),
             from,
         })
     }
