@@ -28,6 +28,8 @@ pub const WM_RBUTTONUP: u32 = 0x0205;
 pub const WM_CAPTURECHANGED: u32 = 0x0215;
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const WM_APP_BOUNCE: u32 = 0x8000 + 0x260;
+/// A name's field has opened: its own window procedure goes on it now (wParam: the field), after the list's or tree's.
+pub const WM_APP_FIELD_HOOK: u32 = 0x8000 + 0x261;
 
 pub const MK_SHIFT: usize = 0x0004;
 pub const MK_CONTROL: usize = 0x0008;
