@@ -3,6 +3,8 @@ import SwiftUI
 
 /// The sheet for renaming many files (task #369), as in the mock-up the owner chose: a way to make the names, the names it makes, and one button.
 struct RenameSheet: View {
+    static let size = CGSize(width: 780, height: 600)
+
     @Bindable var rename: RenameModel
 
     var body: some View {
@@ -53,7 +55,7 @@ struct RenameSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 780, height: 600)
+        .frame(width: Self.size.width, height: Self.size.height)
     }
 
     /// What can be typed here, or what's wrong with what was typed.
@@ -285,9 +287,13 @@ struct RenameNewName: View {
         folders.split(separator: "/").map { Self.apart(String($0)) + " / " }.joined()
     }
 
-    private var name: Text {
-        let name = Text("\u{2068}\(head)") + Text(number).foregroundStyle(.blue).bold() + Text("\(tail)\u{2069}")
-        return changes ? name : name.foregroundStyle(.secondary)
+    /// The whole name is one piece of text, with its number in blue. As three pieces, each of them was laid out from left to right, and a Hebrew
+    /// name with a number read the other way round from the same name without one.
+    var name: AttributedString {
+        var added = AttributedString(number)
+        added.foregroundColor = .blue
+        added.inlinePresentationIntent = .stronglyEmphasized
+        return AttributedString("\u{2068}\(head)") + added + AttributedString("\(tail)\u{2069}")
     }
 
     var body: some View {
@@ -295,7 +301,7 @@ struct RenameNewName: View {
             HStack(spacing: 0) {
                 // Without enough room it's the folders that are shortened, and the name only when they're gone.
                 if !folders.isEmpty { Text(above).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                name.lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                Text(name).foregroundStyle(changes ? .primary : .secondary).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             }
             .help(folders + head + number + tail)
             Spacer(minLength: 0)
@@ -310,5 +316,25 @@ struct RenameNewName: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(folders + head + number + tail)
         .accessibilityValue(sentence)
+    }
+}
+
+extension NSWindow {
+    /// A sheet hangs from the middle of its window, also where that's off the screen. So a window that's smaller than its sheet moves as far as
+    /// the sheet needs, and no further.
+    func makeRoom(for sheet: CGSize) {
+        guard let visible = screen?.visibleFrame, !styleMask.contains(.fullScreen) else { return }
+        let move = Self.room(for: sheet, below: contentLayoutRect.maxY, of: frame, on: visible)
+        if move != .zero { setFrameOrigin(NSPoint(x: frame.minX + move.width, y: frame.minY + move.height)) }
+    }
+
+    /// `top`: where the sheet hangs from, counted from the window's bottom.
+    static func room(for sheet: CGSize, below top: CGFloat, of window: NSRect, on visible: NSRect) -> CGSize {
+        let (left, bottom) = (window.midX - sheet.width / 2, window.minY + top - sheet.height)
+        let right = min(0, visible.maxX - left - sheet.width)
+        let across = left < visible.minX ? visible.minX - left : right
+        // The title bar stays where somebody can reach it.
+        let up = max(0, min(visible.minY - bottom, visible.maxY - window.maxY))
+        return CGSize(width: across, height: up)
     }
 }

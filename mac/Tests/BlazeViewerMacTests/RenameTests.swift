@@ -188,6 +188,45 @@ final class RenameTests: XCTestCase {
         until("the files") { (try? names().contains("x 4021.jpg")) == true }
     }
 
+    /// The sheet is larger than the smallest window. It mustn't hang off the screen.
+    func testTheWindowMakesRoomForTheSheet() {
+        let screen = NSRect(x: 0, y: 70, width: 1440, height: 1000)
+        func move(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 550, _ h: CGFloat = 412) -> CGSize {
+            NSWindow.room(for: RenameSheet.size, below: h - 52, of: NSRect(x: x, y: y, width: w, height: h), on: screen)
+        }
+        XCTAssertEqual(move(400, 600), .zero)
+        XCTAssertEqual(move(20, 600), CGSize(width: 95, height: 0), "off the left")
+        XCTAssertEqual(move(880, 600), CGSize(width: -105, height: 0), "off the right")
+        XCTAssertEqual(move(400, 200), CGSize(width: 0, height: 110), "off the bottom")
+        XCTAssertEqual(move(100, 70, 1240, 1000), .zero, "a large window stays")
+        XCTAssertEqual(move(400, 620, 550, 420).height, 0)
+        XCTAssertEqual(NSWindow.room(for: CGSize(width: 780, height: 1200), below: 360, of: NSRect(x: 400, y: 600, width: 550, height: 412), on: screen).height, 58, "its title bar stays on the screen")
+    }
+
+    /// One piece of text, so that the Mac puts a right-to-left name in order with its number in it.
+    func testANameWithANumberIsOneText() throws {
+        try photo("שיר.jpg", "2026:08:01 10:00:00", nil)
+        try photo("שיר-1.jpg", "2026:08:01 10:00:00", nil)
+        browse.refresh()
+        core.browse_show(true)
+        core.browse_to(root.path)
+        until("the list") { browse.refresh(); return browse.state.rows == 8 && !browse.state.reading }
+        browse.pickRows(browse.state.version, IndexSet(0..<8), keep: false)
+        core.browse_rename_picked()
+        until("the sheet") { dialogs.last == "rename_many" }
+        rename.begin()
+        rename.way = .replace
+        rename.find = "-1"
+        rename.with = ""
+        until("a number") { rename.refresh(); return (0..<8).contains { !rename.row($0).number.toString().isEmpty } }
+        let numbered = try XCTUnwrap((0..<8).map { RenameNewName(row: rename.row($0)) }.first { !$0.number.isEmpty })
+        XCTAssertEqual(String(numbered.name.characters), "\u{2068}שיר 2.jpg\u{2069}")
+        XCTAssertEqual(numbered.name.runs.filter { $0.foregroundColor == .blue }.count, 1)
+        if let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] {
+            try shoot(RenameSheet(rename: rename), "rename-hebrew-light", false, to)
+        }
+    }
+
     // MARK: The editor
 
     private func editor(_ text: String) throws -> (PatternTextView, NSWindow) {

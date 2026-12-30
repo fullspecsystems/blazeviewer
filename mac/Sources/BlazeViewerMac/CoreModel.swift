@@ -2644,6 +2644,7 @@ final class CoreModel {
             activeSheet = .albumName
         case "rename_many":
             rename.begin()
+            hostWindow?.makeRoom(for: RenameSheet.size)
             activeSheet = .rename
         case "rename_question":
             presentRenameQuestion(core.dialog_message().toString())
