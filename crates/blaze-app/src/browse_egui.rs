@@ -57,6 +57,15 @@ pub struct EguiBrowse {
     /// And for its Check: how many of the selected rows are files, and whether all of them are checked, asked again when
     /// the rows, the selection or the checks change.
     check_picked: Option<(CheckKey, (usize, bool))>,
+    /// The address field's text from the core, for the next frame: after Tab.
+    address_text: Option<String>,
+    /// The address field (task #380): what's typed, the core's openings it was set up for, whether it has the keyboard,
+    /// and its offers' place and version as last drawn.
+    address: String,
+    address_openings: Option<u64>,
+    address_focused: bool,
+    offers_rect: Option<Rect>,
+    offers_version: Option<u64>,
     /// The sidebar's width once somebody has dragged its edge, in points.
     side_w: Option<f32>,
     /// The places above the folders, and when they were read.
@@ -107,9 +116,16 @@ impl Renaming {
 }
 
 impl EguiBrowse {
+    /// Tab in the address field: the chosen offer went in, and this is the field's text now.
+    pub fn set_address_text(&mut self, text: String) {
+        self.address_text = Some(text);
+    }
+
     /// A field of the pane has the keyboard: the filter, or a row's name.
     pub fn typing(&self) -> bool {
-        self.filter_focused || self.renaming.as_ref().is_some_and(|r| r.focused)
+        self.filter_focused
+            || self.address_focused
+            || self.renaming.as_ref().is_some_and(|r| r.focused)
     }
 }
 
@@ -165,8 +181,8 @@ pub fn pane(
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.set_width(rect.width());
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                bar(ui, &p, core, &view, events);
-                filter(ui, &p, state, events);
+                bar(ui, &p, core, &view, state, events);
+                filter(ui, &p, core, &view, state, events);
                 // The sidebar beside the rows, while there's room for both; the line between them can be dragged.
                 let body_h = (ui.available_height() - FOOT_H).max(0.0);
                 let total = ui.available_width();
@@ -260,6 +276,7 @@ fn bar(
     p: &Palette,
     core: &AppCore,
     view: &blaze_app_core::browse::View,
+    state: &mut EguiBrowse,
     events: &mut Vec<Event>,
 ) {
     ui.add_space(PAD);
@@ -303,87 +320,130 @@ fn bar(
             ui.add_space(2.0);
         }
         ui.add_space(6.0);
-        // View, at the right: what the button says it opens (the selected folder or files, or the folder listed).
-        let opens = if view.opens.is_empty() {
-            "View folder".to_string()
-        } else {
-            view.opens.clone()
-        };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(opens.clone(), FontId::proportional(TEXT), p.text);
-        let view_w = (galley.size().x + 24.0).clamp(80.0, 220.0);
-        // Where the viewer is, beside View (the owner, 2026-12-29): the eye and the name, never the eye alone.
-        let current = core.browse_viewer_name().map(|name| {
-            let galley = ui
-                .painter()
-                .layout_no_wrap(name, FontId::proportional(TEXT), p.accent);
-            let w = (galley.size().x + 40.0).clamp(90.0, 220.0);
-            (galley, w)
-        });
-        let current_w = current.as_ref().map_or(0.0, |(_, w)| *w + 6.0);
-        let text = browse_pane::heading_text(view);
-        let width = (ui.available_width() - PAD - view_w - 8.0 - current_w).max(0.0);
-        ui.add_sized(
-            egui::vec2(width, 32.0),
-            egui::Label::new(egui::RichText::new(text).size(TEXT).color(p.text)).truncate(),
-        );
-        ui.add_space(8.0);
-        if let Some((galley, w)) = current {
-            let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(r, 4.0, p.control_hover);
-            }
-            let eye = Rect::from_center_size(
-                egui::pos2(r.left() + 16.0, r.center().y),
-                egui::Vec2::splat(14.0),
-            );
-            icon::paint_tinted(ui, eye, Icon::Eye, p.accent);
-            let text = Rect::from_min_max(
-                egui::pos2(eye.right() + 6.0, r.top()),
-                egui::pos2(r.right() - 6.0, r.bottom()),
-            );
-            ui.painter().with_clip_rect(text).galley(
-                egui::pos2(text.left(), r.center().y - galley.size().y / 2.0),
-                galley,
-                p.accent,
-            );
-            if resp.on_hover_text("Show current photo").clicked() {
-                events.push(Event::ShowCurrent);
-            }
-            ui.add_space(6.0);
-        }
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(view_w, 32.0), Sense::click());
-        let on = view.can_view;
-        if on && resp.hovered() {
-            ui.painter().rect_filled(r, 4.0, p.control_hover);
-        }
-        let tint = if on {
-            p.text
-        } else {
-            p.text_secondary.gamma_multiply(0.5)
-        };
-        let label = ui
-            .painter()
-            .layout(opens, FontId::proportional(TEXT), tint, view_w - 12.0);
-        let at = egui::pos2(
-            r.center().x - label.size().x.min(view_w - 12.0) / 2.0,
-            r.center().y - label.size().y / 2.0,
-        );
-        ui.painter()
-            .with_clip_rect(r.shrink(6.0))
-            .galley(at, label, tint);
-        if on && resp.on_hover_text("View (Ctrl+Enter)").clicked() {
-            events.push(Event::ViewPicked);
-        }
+        // The address bar in all the width there is (task #380).
+        address(ui, p, core, state, events);
     });
 }
 
-fn filter(ui: &mut egui::Ui, p: &Palette, state: &mut EguiBrowse, events: &mut Vec<Event>) {
+/// The widths of the button with the eye (none without one) and of View, beside the filter.
+fn view_widths(ui: &egui::Ui, core: &AppCore, view: &blaze_app_core::browse::View) -> (f32, f32) {
+    let opens = if view.opens.is_empty() {
+        "View folder".to_string()
+    } else {
+        view.opens.clone()
+    };
+    let wide = |t: String| {
+        ui.painter()
+            .layout_no_wrap(t, FontId::proportional(TEXT), Color32::WHITE)
+            .size()
+            .x
+    };
+    let view_w = (wide(opens) + 24.0).clamp(80.0, 220.0);
+    let current_w = core
+        .browse_viewer_name()
+        .map_or(0.0, |name| (wide(name) + 40.0).clamp(90.0, 220.0) + 6.0);
+    (current_w, view_w)
+}
+
+/// Where the viewer is, and View, beside the filter or on a line of their own (task #380).
+fn view_buttons(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    core: &AppCore,
+    view: &blaze_app_core::browse::View,
+    events: &mut Vec<Event>,
+) {
+    // View, at the right: what the button says it opens (the selected folder or files, or the folder listed).
+    let opens = if view.opens.is_empty() {
+        "View folder".to_string()
+    } else {
+        view.opens.clone()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(opens.clone(), FontId::proportional(TEXT), p.text);
+    let view_w = (galley.size().x + 24.0).clamp(80.0, 220.0);
+    // Where the viewer is, beside View (the owner, 2026-12-29): the eye and the name, never the eye alone.
+    let current = core.browse_viewer_name().map(|name| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(name, FontId::proportional(TEXT), p.accent);
+        let w = (galley.size().x + 40.0).clamp(90.0, 220.0);
+        (galley, w)
+    });
+    let current_w = current.as_ref().map_or(0.0, |(_, w)| *w + 6.0);
+    let _ = current_w;
+    if let Some((galley, w)) = current {
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, 4.0, p.control_hover);
+        }
+        let eye = Rect::from_center_size(
+            egui::pos2(r.left() + 16.0, r.center().y),
+            egui::Vec2::splat(14.0),
+        );
+        icon::paint_tinted(ui, eye, Icon::Eye, p.accent);
+        let text = Rect::from_min_max(
+            egui::pos2(eye.right() + 6.0, r.top()),
+            egui::pos2(r.right() - 6.0, r.bottom()),
+        );
+        ui.painter().with_clip_rect(text).galley(
+            egui::pos2(text.left(), r.center().y - galley.size().y / 2.0),
+            galley,
+            p.accent,
+        );
+        if resp.on_hover_text("Show current photo").clicked() {
+            events.push(Event::ShowCurrent);
+        }
+        ui.add_space(6.0);
+    }
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(view_w, 30.0), Sense::click());
+    let on = view.can_view;
+    if on && resp.hovered() {
+        ui.painter().rect_filled(r, 4.0, p.control_hover);
+    }
+    let tint = if on {
+        p.text
+    } else {
+        p.text_secondary.gamma_multiply(0.5)
+    };
+    let label = ui
+        .painter()
+        .layout(opens, FontId::proportional(TEXT), tint, view_w - 12.0);
+    let at = egui::pos2(
+        r.center().x - label.size().x.min(view_w - 12.0) / 2.0,
+        r.center().y - label.size().y / 2.0,
+    );
+    ui.painter()
+        .with_clip_rect(r.shrink(6.0))
+        .galley(at, label, tint);
+    if on && resp.on_hover_text("View (Ctrl+Enter)").clicked() {
+        events.push(Event::ViewPicked);
+    }
+}
+
+fn filter(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    core: &AppCore,
+    view: &blaze_app_core::browse::View,
+    state: &mut EguiBrowse,
+    events: &mut Vec<Event>,
+) {
     ui.add_space(PAD);
+    // The eye and View get a line of their own when the filter would be too narrow beside them, as far as the pane's width
+    // says: what the eye names changes with each photo, and the bar's height mustn't.
+    let (_, view_w) = view_widths(ui, core, view);
+    let own_line = ui.available_width() - 2.0 * PAD - view_w - 150.0 - 12.0 < 140.0;
     ui.horizontal(|ui| {
         ui.add_space(PAD);
-        let width = ui.available_width() - 2.0 * PAD - 16.0;
+        let (current_w, view_w) = view_widths(ui, core, view);
+        let beside = if own_line {
+            0.0
+        } else {
+            current_w + view_w + 8.0
+        };
+        let width = ui.available_width() - 2.0 * PAD - 16.0 - beside;
         let field =
             blaze_ui::text_field(ui, &mut state.filter, "Filter by name").desired_width(width);
         let resp = ui.add(field);
@@ -425,9 +485,245 @@ fn filter(ui: &mut egui::Ui, p: &Palette, state: &mut EguiBrowse, events: &mut V
                 events.push(Event::Escape);
             }
         }
-        let _ = p;
+        if !own_line {
+            ui.add_space(8.0);
+            view_buttons(ui, p, core, view, events);
+        }
     });
+    if own_line {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let (current_w, view_w) = view_widths(ui, core, view);
+            ui.add_space((ui.available_width() - PAD - current_w - view_w).max(0.0));
+            view_buttons(ui, p, core, view, events);
+        });
+    }
     ui.add_space(PAD);
+}
+
+/// Browse's address bar (task #380): the path's folders in a light rounded field, each leading there, and a click beside
+/// them or on the current one makes it a field, with the folders that fit offered below it.
+fn address(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    core: &AppCore,
+    state: &mut EguiBrowse,
+    events: &mut Vec<Event>,
+) {
+    let width = (ui.available_width() - PAD).max(40.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::hover());
+    ui.painter()
+        .rect(rect, 16.0, p.card, Stroke::new(1.0_f32, p.card_stroke));
+    let a = core.browse_address();
+    let id = egui::Id::new("browse_address_field");
+    if !a.open {
+        state.address_focused = false;
+        state.offers_rect = None;
+        let crumbs = core.browse_crumbs();
+        // Under the names, so that a name gets its own click and the room beside them this one.
+        let beside = ui.interact(rect, id.with("bar"), Sense::click());
+        let inner = Rect::from_min_max(
+            rect.min + egui::vec2(10.0, 0.0),
+            rect.max - egui::vec2(10.0, 0.0),
+        );
+        if crumbs.is_empty() {
+            let title = core.browse_view().title;
+            ui.painter().with_clip_rect(inner).text(
+                egui::pos2(inner.left() + 4.0, inner.center().y),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::proportional(TEXT),
+                p.text,
+            );
+            if beside.clicked() {
+                events.push(Event::OpenAddress);
+            }
+            return;
+        }
+        let steps: Vec<blaze_ui::breadcrumb::Step> = crumbs
+            .iter()
+            .map(|c| blaze_ui::breadcrumb::Step {
+                label: &c.name,
+                icon: match c.kind {
+                    blaze_app_core::fs_tree::CrumbKind::Archive => Icon::Archive,
+                    _ => Icon::Folder,
+                },
+                opens: c.opens,
+                id: egui::Id::new(("browse_crumb", &c.path)),
+            })
+            .collect();
+        match blaze_ui::breadcrumb::breadcrumb(ui, p, inner, &steps, false) {
+            Some(i) if crumbs[i].opens => events.push(Event::ToAbove(crumbs[i].path.clone())),
+            _ if beside.clicked() => events.push(Event::OpenAddress),
+            _ => {}
+        }
+        return;
+    }
+    // The field: the core's text when it opens, all of it selected; and after Tab.
+    let opened = state.address_openings != Some(a.openings);
+    if opened {
+        state.address_openings = Some(a.openings);
+        state.address = a.text.clone();
+    }
+    let caret_to_end = match state.address_text.take() {
+        Some(text) => {
+            state.address = text;
+            true
+        }
+        None => false,
+    };
+    // Its keys, before the field sees them: Tab takes the chosen offer (and never moves on), Up and Down go through the
+    // offers, Return goes, also with Ctrl, which is never Export here, and Esc closes it.
+    let mut went = false;
+    if ui.memory(|m| m.has_focus(id)) {
+        use egui::{Key, Modifiers};
+        let (tab, up, down, enter, esc) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::Tab),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(Modifiers::NONE, Key::Enter)
+                    || i.consume_key(Modifiers::COMMAND, Key::Enter),
+                i.consume_key(Modifiers::NONE, Key::Escape),
+            )
+        });
+        if tab {
+            events.push(Event::AddressComplete);
+        }
+        if up || down {
+            events.push(Event::AddressMove(up));
+        }
+        if enter {
+            events.push(Event::AddressGo);
+            went = true;
+        }
+        if esc {
+            events.push(Event::CloseAddress);
+            went = true;
+        }
+    }
+    let inner = Rect::from_min_max(
+        rect.min + egui::vec2(16.0, 0.0),
+        rect.max - egui::vec2(12.0, 0.0),
+    );
+    let edit = egui::TextEdit::singleline(&mut state.address)
+        .id(id)
+        .frame(false)
+        .font(FontId::proportional(TEXT))
+        .text_color(p.text)
+        .desired_width(inner.width())
+        .vertical_align(egui::Align::Center);
+    let resp = ui.put(inner, edit);
+    if opened || caret_to_end {
+        let mut s = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        let n = state.address.chars().count();
+        let from = if opened { 0 } else { n };
+        s.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(from),
+            egui::text::CCursor::new(n),
+        )));
+        s.store(ui.ctx(), id);
+        resp.request_focus();
+    }
+    if resp.changed() {
+        events.push(Event::AddressTyped(state.address.clone()));
+    }
+    // A click somewhere else closes it; on an offer it's that offer's.
+    let on_offers = ui
+        .input(|i| i.pointer.interact_pos())
+        .zip(state.offers_rect)
+        .is_some_and(|(at, r)| r.contains(at));
+    if resp.lost_focus() && !went && !on_offers {
+        events.push(Event::CloseAddress);
+    }
+    if on_offers && resp.lost_focus() {
+        resp.request_focus();
+    }
+    state.address_focused = resp.has_focus() || opened;
+    // The offers below it, over the list: eight at most, then it scrolls; or why Return led nowhere.
+    if a.offers.is_empty() && a.trouble.is_empty() {
+        state.offers_rect = None;
+        return;
+    }
+    let shown = egui::Area::new(id.with("offers"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::pos2(rect.left(), rect.bottom() + 2.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .fill(p.card)
+                .stroke(Stroke::new(1.0_f32, p.card_stroke))
+                .inner_margin(egui::Margin::same(3.0))
+                .show(ui, |ui| {
+                    ui.set_width(rect.width() - 6.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    if !a.trouble.is_empty() {
+                        let (row, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 26.0),
+                            Sense::hover(),
+                        );
+                        let sign = Rect::from_center_size(
+                            egui::pos2(row.left() + 14.0, row.center().y),
+                            egui::Vec2::splat(13.0),
+                        );
+                        icon::paint_tinted(
+                            ui,
+                            sign,
+                            Icon::Warning,
+                            Color32::from_rgb(0xE8, 0x96, 0x3C),
+                        );
+                        ui.painter().text(
+                            egui::pos2(sign.right() + 8.0, row.center().y),
+                            Align2::LEFT_CENTER,
+                            a.trouble,
+                            FontId::proportional(TEXT),
+                            p.text,
+                        );
+                        return;
+                    }
+                    // As tall as its rows, up to eight; then it scrolls.
+                    let tall = a.offers.len().min(8) as f32 * 26.0;
+                    egui::ScrollArea::vertical()
+                        .max_height(tall)
+                        .min_scrolled_height(tall)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (i, name) in a.offers.iter().enumerate() {
+                                let (row, resp) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 26.0),
+                                    Sense::click(),
+                                );
+                                let chosen = a.chosen == Some(i);
+                                if chosen || resp.hovered() {
+                                    ui.painter().rect_filled(row, 4.0, p.control_hover);
+                                }
+                                if chosen && state.offers_version != Some(a.version) {
+                                    resp.scroll_to_me(None);
+                                }
+                                ui.painter().with_clip_rect(row).text(
+                                    egui::pos2(row.left() + 8.0, row.center().y),
+                                    Align2::LEFT_CENTER,
+                                    name,
+                                    FontId::proportional(TEXT),
+                                    p.text,
+                                );
+                                if chosen {
+                                    ui.painter().text(
+                                        egui::pos2(row.right() - 8.0, row.center().y),
+                                        Align2::RIGHT_CENTER,
+                                        "Tab or Enter",
+                                        FontId::proportional(TEXT - 1.0),
+                                        p.text_secondary,
+                                    );
+                                }
+                                if resp.clicked() {
+                                    events.push(Event::AddressPick(i));
+                                }
+                            }
+                        });
+                });
+        });
+    state.offers_version = Some(a.version);
+    state.offers_rect = Some(shown.response.rect);
 }
 
 fn header(

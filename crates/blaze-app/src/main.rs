@@ -617,6 +617,8 @@ struct App {
     rename_menu_shown: std::cell::RefCell<Option<menu::RenameMenu>>,
     /// Whether Edit ▸ Select All says so now, or Check All.
     all_label_shown: Option<bool>,
+    /// Whether the core knows the fixed drives yet, for the address bar's offers.
+    told_own_drives: bool,
     /// And whether Browse was on screen, with its sidebar, for New Folder and Show Sidebar.
     browse_menu_shown: Option<Option<bool>>,
     /// The layout View ▸ Browse as Grid and as List show checked: none while Browse is off screen.
@@ -1478,6 +1480,7 @@ impl App {
             drops_arrive: true,
             rename_menu_shown: std::cell::RefCell::new(None),
             all_label_shown: None,
+            told_own_drives: false,
             browse_menu_shown: None,
             browse_menu_layout: None,
             context_hint_items: None,
@@ -2035,6 +2038,16 @@ impl App {
                         }
                     }
                 }
+                // Tab in the address field (task #380): the chosen offer goes in, and the field gets the new text.
+                browse_pane::Event::AddressComplete => {
+                    if let Some(text) = self.core.browse_address_complete() {
+                        #[cfg(windows)]
+                        if let Some(pane) = self.browse_native.as_mut() {
+                            pane.set_address_text(&text);
+                        }
+                        self.browse_egui.set_address_text(text);
+                    }
+                }
                 event => browse_pane::apply(&mut self.core, event),
             }
         }
@@ -2046,6 +2059,10 @@ impl App {
             return;
         }
         self.browse_synced = Some(self.core.browse_visible());
+        // The fixed drives, where the address bar may offer folders, told once (task #380).
+        if !std::mem::replace(&mut self.told_own_drives, true) {
+            self.core.browse_may_offer_in(browse_places::own_drives());
+        }
         if self.content_insets_px() != self.core.content_insets {
             self.refresh_chrome_inset();
         }
@@ -6141,6 +6158,12 @@ impl ApplicationHandler for App {
                 // new viewport. egui already recorded the new size from the same event above
                 // (the `track` branch), so the re-layout reflows correctly.
                 self.handle_resized(size.width, size.height);
+                // Browse's native pane goes with the window while it's dragged to another size, as the picture does: the
+                // app's own turn waits until the drag ends (the owner, 2026-12-30: "looks kind of janky").
+                #[cfg(windows)]
+                if self.browse_native.is_some() {
+                    self.sync_browse();
+                }
                 // Restored at the size it had: `handle_resized` redraws only for a new fit, so
                 // nothing would be presented, and the window kept the pale frame Windows shows
                 // while it restores, without the toolbar, until the pointer moved (task #348).

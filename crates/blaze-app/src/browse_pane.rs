@@ -137,6 +137,22 @@ pub enum Event {
     UncheckAll,
     /// A row menu's Check or Uncheck: for the selected files.
     CheckPicked,
+    /// The address bar (task #380): a folder of the path was clicked, or one from its "…".
+    ToAbove(PathBuf),
+    /// A click beside the names, or on the current one: the field in their place.
+    OpenAddress,
+    /// Esc in the field, or a click elsewhere: the names are back.
+    CloseAddress,
+    /// What's in the field now.
+    AddressTyped(String),
+    /// Up or Down in the field: to the offer before or after (`true`: before).
+    AddressMove(bool),
+    /// Tab: the chosen offer goes into the field. The shell gives the field its new text.
+    AddressComplete,
+    /// Return in the field.
+    AddressGo,
+    /// An offer was clicked.
+    AddressPick(usize),
     /// A drag of Browse's edge (`pane`) or of its sidebar's has ended: the width it left, in points, to be kept.
     KeepWidths {
         pane: Option<f32>,
@@ -360,6 +376,18 @@ pub fn apply(core: &mut AppCore, event: Event) {
         }
         Event::UncheckAll => core.uncheck_all_files(),
         Event::CheckPicked => core.browse_check_picked(),
+        Event::ToAbove(path) => {
+            core.browse_take_keys(true);
+            core.browse_to_above(path);
+        }
+        Event::OpenAddress => core.browse_open_address(),
+        Event::CloseAddress => core.browse_close_address(),
+        Event::AddressTyped(text) => core.browse_address_typed(&text),
+        Event::AddressMove(back) => core.browse_address_move(back),
+        // The shell's own (`App::browse_events`), as the field's text is the shell's; here only for a pane without one.
+        Event::AddressComplete => _ = core.browse_address_complete(),
+        Event::AddressGo => core.browse_address_go(),
+        Event::AddressPick(i) => core.browse_address_pick(i),
         Event::KeepWidths { pane, sidebar } => core.browse_keep_widths(pane, sidebar),
         Event::KeepColumns(columns) => core.browse_keep_columns(columns),
         Event::AllOpen => {

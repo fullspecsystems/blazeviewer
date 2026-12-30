@@ -37,6 +37,20 @@ pub fn drives() -> Vec<Place> {
     platform::drives()
 }
 
+/// The drives in this computer, where the address bar may offer folders before somebody has gone there (task #380): the
+/// fixed ones only. A network drive or a USB stick isn't woken by somebody typing.
+pub fn own_drives() -> Vec<std::path::PathBuf> {
+    let mut own: Vec<std::path::PathBuf> = drives()
+        .into_iter()
+        .filter(|d| d.kind == Kind::Drive)
+        .map(|d| d.path)
+        .collect();
+    if cfg!(unix) && !own.iter().any(|p| p.as_os_str() == "/") {
+        own.insert(0, std::path::PathBuf::from("/"));
+    }
+    own
+}
+
 #[cfg(windows)]
 mod platform {
     use super::{Kind, Place};
