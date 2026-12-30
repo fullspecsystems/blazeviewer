@@ -116,6 +116,8 @@ pub fn checked_words(list_points: f32) -> [&'static str; 2] {
 // The egui pane, the only one on Linux, doesn't do all of it yet.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum Event {
+    /// Quit's key with Ctrl (Ctrl+Q) while one of the pane's fields had the keyboard: Blaze quits, as from anywhere.
+    Quit,
     /// A button of the bar for checked files (task #396). The keys stay where they are.
     Checked(CheckedButton),
     /// A row menu's Delete: exactly what the menu was about when it opened, whatever is listed or selected by now
@@ -507,6 +509,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
             CheckedButton::Trash => core.browse_trash_checked(),
             CheckedButton::Uncheck => core.uncheck_all_files(),
         },
+        Event::Quit => core.dispatch_action(blaze_app_core::Action::Quit),
         Event::PutChecked { into, moving } => _ = core.browse_put_checked(into.as_deref(), moving),
         Event::NewFolder => {
             if let Err(why) = core.browse_new_folder() {
