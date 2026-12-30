@@ -286,8 +286,10 @@ impl Planner {
     }
 
     fn work(&mut self, hear: &Receiver<(u64, Way, Duplicates)>, publish: &dyn Fn(Plan)) {
-        // How long to let new files gather before all rows are made again: rather longer than that takes.
-        let mut patience = Duration::from_millis(60);
+        // How long to let new files gather before all rows are made again: rather longer than that takes. With many files the host has a long
+        // list to lay out each time, too, and nobody reads ten thousand names sixteen times a second. Whoever types is answered at once.
+        let least = Duration::from_millis(if self.files.len() > 500 { 300 } else { 60 });
+        let mut patience = least;
         loop {
             let mut asked = match self.reading {
                 None => match hear.recv() {
@@ -314,7 +316,7 @@ impl Planner {
             };
             let clock = Instant::now();
             self.compute(answers);
-            patience = Duration::from_millis(60).max(clock.elapsed() * 3);
+            patience = least.max(clock.elapsed() * 3);
             publish(self.plan.clone());
         }
     }

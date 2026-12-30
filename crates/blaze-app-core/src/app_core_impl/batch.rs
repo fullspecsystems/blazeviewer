@@ -14,7 +14,7 @@ use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRAS
 use std::collections::{HashMap, HashSet};
 
 /// How long a command may take before it says that it's at work.
-const SAY_AFTER: Duration = Duration::from_millis(500);
+pub(super) const SAY_AFTER: Duration = Duration::from_millis(500);
 
 impl AppCore {
     /// The selected files that a command can work on, with their places in the deck. Things without

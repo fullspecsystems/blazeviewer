@@ -263,6 +263,18 @@ pub fn only_marked(n: usize) -> String {
     }
 }
 
+/// While it takes a while. Esc doesn't stop an Undo.
+pub fn working(done: usize, all: usize, undoes: bool) -> String {
+    match undoes {
+        true => format!(
+            "Putting back old names: {} of {}",
+            number(done),
+            number(all)
+        ),
+        false => format!("Renaming: {} of {}. Esc stops.", number(done), number(all)),
+    }
+}
+
 /// What came of it, for the message afterwards.
 pub fn finished(renamed: usize, all: usize, skipped: usize) -> String {
     let files = |n: usize| {

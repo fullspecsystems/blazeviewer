@@ -29,6 +29,8 @@ enum Say {
 
 pub struct Renaming {
     stop: Arc<AtomicBool>,
+    /// Blaze is going, and with it the Undo. So what's half done then is asked about at the next start, as after a crash.
+    quits: Arc<AtomicBool>,
     hear: Receiver<Say>,
     /// Dropped to say Stop.
     answers: Option<Sender<Answer>>,
@@ -46,9 +48,10 @@ impl Renaming {
         let (tell, hear) = channel();
         let (answers, answer) = channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
+        let quits = Arc::new(AtomicBool::new(false));
+        let (stopped, gone) = (stop.clone(), quits.clone());
         let work = move || {
-            let end = begin(job, &stopped, &tell, &answer);
+            let end = begin(job, &stopped, &gone, &tell, &answer);
             let _ = tell.send(Say::End(end));
         };
         std::thread::Builder::new()
@@ -56,6 +59,7 @@ impl Renaming {
             .spawn(work)?;
         Ok(Renaming {
             stop,
+            quits,
             hear,
             answers: Some(answers),
             done: 0,
@@ -78,9 +82,21 @@ impl Renaming {
         }
     }
 
+    /// Finish the one it's at, and then no more. What's done has an Undo.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// The same because Blaze is going.
+    pub fn stop_and_quit(&self) {
+        self.quits.store(true, Ordering::Relaxed);
+        self.stop();
+        self.answer(Answer::Stop);
+    }
+
     /// Finish the one it's at, and wait for that. `None`: it takes longer than somebody wants to wait. Then the list stays for the next start.
     pub fn end_now(&mut self, timeout: Duration) -> Option<Result<Outcome, String>> {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop_and_quit();
         self.answers = None;
         let until = Instant::now() + timeout;
         loop {
@@ -100,6 +116,7 @@ impl Renaming {
 fn begin(
     job: Job,
     stop: &AtomicBool,
+    quits: &AtomicBool,
     tell: &Sender<Say>,
     answer: &Receiver<Answer>,
 ) -> Result<Outcome, String> {
@@ -123,8 +140,10 @@ fn begin(
     };
     let out = run(&job.units, &mut talk, list.as_mut());
     remove_empty(job.undoes.as_deref().unwrap_or_default());
-    // One that's neither here nor there is the only reason to keep it: a drive that was pulled out comes back.
-    if !out.renamed.iter().any(|u| u.counts == 0) {
+    // It stays when one is neither here nor there, as a drive that was pulled out comes back, and when Blaze goes before it's done.
+    let odd = out.renamed.iter().any(|u| u.counts == 0);
+    let gone = out.stopped && quits.load(Ordering::Relaxed);
+    if !odd && !gone {
         list.into_iter().for_each(List::end);
         job.left.into_iter().for_each(Left::end);
     }

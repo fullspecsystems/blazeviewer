@@ -14,6 +14,8 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Fields and Pattern** are two views of the same thing. A field is a capsule with a menu: what to do when a file doesn't have it, and the number of digits.
   A dashed capsule may be left out. Add Field… and a typed `%` list all fields, with what the first file has as an example.
 - **The list** shows every new name first, with a word where there's something to know: Numbered, Skipped, Shortened, No title, In the cloud, Can't be read.
+- **A long one** says how far it is, "Renaming: 2,532 of 10,000. Esc stops.", every second. Esc then stops the renaming and doesn't quit Blaze, and Undo is about the ones
+  that were renamed. Whoever quits in the middle, twice, is asked at the next start, as after a crash.
 - **Afterwards** one Undo takes all of it back, new folders included if they're empty. If one file can't be renamed, Blaze asks: Skip This File, Try Again, Stop
   Renaming. After a crash in the middle the next start asks once whether to put the old names back or to finish.
 - **Privacy, for the page about that:** while it's renaming, and only then, a list with the old and new names is on the disk, so that a crash can be put right. It's

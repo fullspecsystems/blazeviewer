@@ -37,6 +37,9 @@ struct Work {
     batch: u64,
     all: usize,
     why: Why,
+    /// When it began, and when somebody was last told how far it is.
+    since: Instant,
+    told: Option<Instant>,
     /// To try the Undo once more, if nothing came of it.
     units: Vec<Unit>,
     made: Vec<PathBuf>,
@@ -290,6 +293,7 @@ impl AppCore {
         );
         if let Some(b) = self.selection.batches.last_mut() {
             b.names = true;
+            b.said = true; // it says more by itself, below
             b.left = 1; // the thread
         }
         let job = Job {
@@ -306,6 +310,8 @@ impl AppCore {
                     batch,
                     all,
                     why,
+                    since: self.now,
+                    told: None,
                     units,
                     made,
                 });
@@ -364,6 +370,7 @@ impl AppCore {
                 self.emit_panels_changed();
             }
         }
+        self.tell_how_far();
         let Some(news) = self
             .rename_many
             .work
@@ -382,12 +389,48 @@ impl AppCore {
         }
     }
 
+    /// How far it is, every second, when it takes long enough to wonder. Quitting has a message of its own.
+    fn tell_how_far(&mut self) {
+        let now = self.now;
+        if self.dialog_open || self.quitting() {
+            return;
+        }
+        let Some(work) = &mut self.rename_many.work else {
+            return;
+        };
+        let due = match work.told {
+            None => work.since + super::batch::SAY_AFTER,
+            Some(told) => told + Duration::from_secs(1),
+        };
+        if now < due {
+            return;
+        }
+        work.told = Some(now);
+        let done = work.renaming.done.min(work.all);
+        let text = words::working(done, work.all, work.why != Why::Rename);
+        self.show_toast(&text);
+    }
+
+    /// Esc while many files get their names: no more of them. The ones that have theirs can be undone. An Undo isn't stopped that way, or the
+    /// rest of it would have none. `true`: there was something to stop.
+    pub(super) fn esc_stops_renaming(&mut self) -> bool {
+        let work = self.rename_many.work.as_ref();
+        let Some(work) = work.filter(|w| w.why == Why::Rename && !self.quitting()) else {
+            return false;
+        };
+        work.renaming.stop();
+        true
+    }
+
     fn ask_about(&mut self, q: Question) {
         let Some(work) = &self.rename_many.work else {
             return;
         };
         // Whoever is leaving wants no questions. What's done is done, and the others keep their names.
-        if self.quitting() || !self.rename_many.has_dialog {
+        if self.quitting() {
+            return work.renaming.stop_and_quit();
+        }
+        if !self.rename_many.has_dialog {
             return self.rename_answer(Answer::Stop);
         }
         let (title, text) = words::question(&q.name, &q.why, q.done, work.all);

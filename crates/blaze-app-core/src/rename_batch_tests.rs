@@ -1523,3 +1523,54 @@ fn a_blaze_killed_twice_can_be_undone_or_finished() {
     );
     assert!(bad.is_empty(), "{}", bad.join("\\n"));
 }
+
+/// Blaze goes while files get their names, and nobody waits for the rest. The Undo goes with it, so the list stays and the next start asks (Fabio,
+/// 2026-12-29: 2,532 of 10,000 had new names, and nothing knew). Somebody who only stops it still has the Undo, and needs no list.
+#[test]
+fn what_quitting_leaves_half_done_is_asked_about() {
+    use crate::rename_work::{Job, News, Renaming};
+    for quits in [true, false] {
+        let f = Folder::new();
+        let units = f.units(&["a", "b", "c"].map(|n| (s(n), format!("{n}{n}"), ONE)));
+        f.make(&units);
+        let before = f.all();
+        // It asks about the second one, so it's in the middle for certain.
+        std::fs::remove_file(&units[1].files[0].from).unwrap();
+        let lists = f.0.join("lists");
+        let job = Job {
+            units: units.clone(),
+            undoes: None,
+            lists: Some(lists.clone()),
+            left: None,
+        };
+        let mut renaming = Renaming::start(job).unwrap();
+        while !matches!(renaming.poll(), Some(News::Question(_))) {
+            std::thread::yield_now();
+        }
+        let out = if quits {
+            let end = renaming.end_now(std::time::Duration::from_secs(10));
+            end.unwrap().unwrap()
+        } else {
+            renaming.stop();
+            renaming.answer(Answer::Skip);
+            loop {
+                match renaming.poll() {
+                    Some(News::End(end)) => break end.unwrap(),
+                    _ => std::thread::yield_now(),
+                }
+            }
+        };
+        assert!(out.stopped);
+        assert_eq!(names(&f), "aa.jpg=a.jpg c.jpg=c.jpg");
+        assert_eq!(f.lists(), usize::from(quits));
+        let (left, _) = Left::to_ask_about(&lists);
+        assert_eq!(left.is_some(), quits);
+        if let Some(left) = left {
+            go(&mut Real, &back(&left.renamed), never);
+            left.end();
+            let mut after = f.all();
+            after.insert(s("b.jpg"), s("b.jpg"));
+            assert_eq!(after, before);
+        }
+    }
+}

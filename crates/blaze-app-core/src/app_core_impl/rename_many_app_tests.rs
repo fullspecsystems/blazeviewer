@@ -403,6 +403,46 @@ fn two_interrupted_ones_are_asked_about_one_after_the_other() {
     }
 }
 
+/// A long one says how far it is, and Esc stops it there. Nothing quits, and Undo is about the ones that were renamed.
+#[test]
+fn a_long_one_says_how_far_it_is_and_esc_stops_it() {
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.native_toast = true;
+    let all = trip.at(&["a.jpg", "b.jpg", "c.jpg"]);
+    core.rename_many(all, vec![]);
+    core.rename_ask(regex("$", "x"), Duplicates::Number);
+    until(&mut core, "the plan", |c| c.rename_can_go());
+    // The second one is gone by now, so it asks there, and nobody answers for a while.
+    std::fs::remove_file(trip.0.join("b.jpg")).unwrap();
+    core.rename_go();
+    until(&mut core, "the question", |c| c.dialog_open);
+    core.dialog_open = false;
+    core.now += Duration::from_secs(1);
+    core.poll_renaming();
+    let said = |c: &AppCore| c.toast_native.as_ref().map(|t| t.message.clone());
+    assert_eq!(said(&core).as_deref(), Some("Renaming: 1 of 3. Esc stops."));
+    core.effects.clear();
+    let (key, mods) = (crate::BlazeKey::Escape, contract::Modifiers::NONE);
+    core.show_browse(true);
+    core.browse_take_keys(true);
+    core.handle(contract::CoreEvent::KeyDown {
+        key,
+        mods,
+        repeat: false,
+    });
+    core.dialog_open = true;
+    core.rename_answer(Answer::Skip);
+    finish(&mut core);
+    assert_eq!(trip.now(), ["ax.jpg=a.jpg", "c.jpg=c.jpg"]);
+    assert!(!core.quitting());
+    let quits = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::ShellFlowAction(_));
+    assert!(!core.effects.iter().any(quits));
+    assert!(core.browse.visible);
+    core.undo();
+    finish(&mut core);
+    assert_eq!(trip.now(), ["a.jpg=a.jpg", "c.jpg=c.jpg"]);
+}
+
 #[test]
 fn it_says_what_came_of_it() {
     let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg", "c.jpg"]);
