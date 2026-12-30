@@ -111,7 +111,7 @@ pub enum Action {
     SaveRotation,
     /// File ▸ Export… (task #89): enter Export mode, or — in it — export the item on screen
     /// with the panel's settings (the save dialog follows). `⇧⌘E` on the Mac menu,
-    /// `Ctrl+Enter` (`⌘↩`) as keys.
+    /// `Ctrl+Enter` (`⌘↩`) as keys, in the mode only.
     Export,
     /// Enter / leave Export mode (task #89, rung 2) — `E`. The mode puts the export panel
     /// (format, quality, size, metadata) in the Inspector's place.

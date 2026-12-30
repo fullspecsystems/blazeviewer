@@ -270,7 +270,14 @@ impl AppCore {
                     row("Copy file path", sc(Action::CopyPath)),
                     row("Save rotation", sc(Action::SaveRotation)),
                     row("Export mode", sc(Action::ExportMode)),
-                    row("Export…", sc(Action::Export)),
+                    row(
+                        // The Mac's is the menu's, which opens the panel as well. Elsewhere the key only works in it.
+                        match cfg!(target_os = "macos") {
+                            true => "Export…",
+                            false => "Export: export with these settings",
+                        },
+                        sc(Action::Export),
+                    ),
                     // In Export mode `Y` flicks between the export and the original (rung 3).
                     row("Export: show the original", sc(Action::CompareToggle)),
                     row("Check or uncheck", sc(Action::ToggleSelected)),

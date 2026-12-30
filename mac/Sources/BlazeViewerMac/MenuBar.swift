@@ -798,7 +798,7 @@ final class MenuBar: NSObject {
             sep(),
             item("save_rotation", "Save Rotation", key: "s", enabled: false),
             // Image export (task #89). ⇧⌘E is Photos' Export shortcut: it enters Export mode,
-            // or — in it — exports (⌘↩ does the same through the keymap); bare E toggles the
+            // or — in it — exports (⌘↩ does that, too, through the keymap); bare E toggles the
             // mode.
             item("export", "Export…", key: "e", mods: [.command, .shift], enabled: false),
             // The menu route to the export notice's click — works after the pill is gone.

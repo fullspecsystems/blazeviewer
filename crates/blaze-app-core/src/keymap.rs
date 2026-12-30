@@ -983,7 +983,7 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         (Action::RevealInFileManager, vec![]),
         one(Action::SaveRotation, "Ctrl+S"),
         // Export (task #89): bare E — the owner's pick — toggles Export mode (rung 2);
-        // ⌘↩ / Ctrl+Enter enters it, or exports in it (Ask About Image's submit precedent).
+        // ⌘↩ / Ctrl+Enter exports in it, and only there (Ask About Image's submit precedent).
         // ⌘ on the Mac (the platform's commit chord; the menu also carries the Photos-style
         // ⇧⌘E), Ctrl elsewhere — never Win+Enter, which starts Narrator.
         (Action::ExportMode, usual("Ctrl+E", &["E"])),

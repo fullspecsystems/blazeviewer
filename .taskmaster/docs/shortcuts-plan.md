@@ -42,6 +42,7 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 - The bare keys stay. 0 going there and back, and R with Shift-R, are the ones the owner uses most. With Command or Ctrl each key does the same as without, so there's one thing to
   learn. That's why it's Ctrl+0 and not Ctrl+1 for actual size on Windows.
 - **No Ctrl+W:** Blaze has one window.
+- **Command-Return and Ctrl+Enter beside the photo only export in Export mode.** Outside it they do nothing. In Browse's list they're View.
 - **Panels get no new keys for now.** That whole system may change a lot.
 - **1 to 5 may be wanted for star ratings later** (task #405). Quick Sort has 1 to 7 for its first seven folders and Shift with 1 to 7 for the
   next seven, so its first ones would have to share those, or go to the function keys.
@@ -53,7 +54,6 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 
 - PageUp and PageDown for the pages while a PDF is open. PageUp leaves the document today. Everywhere else they stay with the folders: going from file to file has enough keys (the
   owner asked, 2026-12-30).
-- Command-Return and Ctrl+Enter beside the photo only while the Export panel is open.
 - J, K and L for films and songs.
 - Whether Quick Sort from the list is wanted at all. Its commands say "The keys are in the file list" there today.
 - On a French PC keyboard, - is on the 6 key, and the number row goes by its place. So zooming out takes the number pad there, with Ctrl and without. The same was true before.

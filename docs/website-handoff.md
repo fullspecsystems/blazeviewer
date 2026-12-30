@@ -61,6 +61,7 @@ Folder, Undo, deleting or moving files.
 - **Combinations for looking at a photo**, beside the bare keys, which stay. Mac: Command with + and - (zoom), 9 (fit), 0 (actual size and back), 8 (crop to fill), R (rotate
   right) and L (rotate left). Windows and Linux: Ctrl with the same keys, and Ctrl+Shift+R for rotate left. They also work while Browse's list has the keys, where + and -
   change the size of the pictures. **End** goes to the last photo (Go > Last Photo). **Ctrl+Q** closes Blaze on Windows and Linux; Esc still does everywhere.
+  **Command-Return** (Ctrl+Enter) exports only while the Export panel is open, and no longer opens it: that's E, Shift-Command-E on the Mac and Ctrl+E on Windows and Linux.
   **Three keys have changed:** Fit is 9 (was 8), Crop to Fill is 8 (was 9), and Recursive is Alt+R on Windows and Linux (was Ctrl+R, still Control-R on the Mac).
   Guides: Keyboard shortcuts, Zoom and Pan, Folders (Recursive), and every place with 8, 9 or Ctrl+R in it.
 - **The usual shortcuts on Windows and Linux**, beside the letters, which stay: Ctrl+O, Ctrl+Shift+O, Ctrl+E (Export), Ctrl+I (Show Detailed Info, as Command-I on the Mac), F1 (the shortcuts). The menus show these

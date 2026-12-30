@@ -1322,7 +1322,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let save_rotation = MenuItem::with_id(ids::SAVE_ROTATION, "Save Rotation\tCtrl+S", false, None);
     // Disabled until an item is displayed (toggled at runtime, task #89). Enters Export
     // mode (`E` toggles it); in the mode, exports.
-    // Ctrl+Enter does it, too, and exports at once where the panel is open.
+    // Ctrl+Enter exports where the panel is open, and only there.
     let export = labeled(keymap, "Export…", Action::ExportMode);
     let export = MenuItem::with_id(ids::EXPORT, export, false, None);
     // Disabled until something was exported this session (toggled at runtime).

@@ -2,8 +2,8 @@
 //! [`crate::export_panel`] (settings, prefs, the panel model, the key layer); the write path
 //! is [`crate::export`] + `app_core_impl/export.rs`. Paired per the two-halves rule.
 //!
-//! `E` toggles the mode; File ▸ Export… (`⇧⌘E`) and `⌘↩` / `Ctrl+Enter` enter it, or — in
-//! it — export with the panel's settings. The panel's controls call the `export_set_*`
+//! `E` toggles the mode; File ▸ Export… (`⇧⌘E`) enters it, or — in
+//! it — exports with the panel's settings. The panel's controls call the `export_set_*`
 //! methods; the shells re-pull [`AppCore::export_panel`] on `PanelsChanged`.
 
 use super::*;
@@ -48,7 +48,7 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
-    /// File ▸ Export… / `⌘↩` (`Action::Export`): enter the mode, or — in it — export.
+    /// File ▸ Export… (`Action::Export`): enter the mode, or — in it — export. `⌘↩` / `Ctrl+Enter` only does the latter.
     pub fn export_enter_or_commit(&mut self) {
         if self.export_mode_active() {
             self.export_commit();
@@ -386,7 +386,10 @@ impl AppCore {
     ) -> bool {
         use crate::blaze_key::BlazeKey;
         if !self.export_mode_active() {
-            return false;
+            // Command-Return is the last step of an export and never the first (the owner, 2026-12-30): in Browse's list it's View, and somebody who thinks that the
+            // list has the keys gets no panel for it. Another key that somebody has given Export opens the panel, as the menu does.
+            return matches!(key, BlazeKey::Enter | BlazeKey::NumpadEnter)
+                && matches!(res, contract::KeyResolution::OneShot(Action::Export));
         }
         // Export… is the panel's highlighted button, so Enter presses it, whatever the key does
         // elsewhere (task #241).
@@ -567,6 +570,30 @@ mod tests {
         assert!(!core.export.busy(), "and doesn't export yet");
         core.handle(CoreEvent::MenuAction(Action::Export));
         assert!(core.export.busy(), "in the mode it exports");
+    }
+
+    /// Command-Return, or Ctrl+Enter, exports in the mode and does nothing outside it.
+    #[test]
+    fn command_return_only_exports_in_the_mode() {
+        let main = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        for enter in ["Enter", "NumpadEnter"] {
+            let mut core = core_on(&["a.jpg"]);
+            key(&mut core, &format!("{main}+{enter}"));
+            assert!(!core.export_mode_active() && !core.export.busy(), "{enter}");
+            key(&mut core, "E");
+            key(&mut core, &format!("{main}+{enter}"));
+            assert!(core.export.busy(), "{enter}");
+        }
+        // Somebody's own key for it goes on as it did.
+        let mut core = core_on(&["a.jpg"]);
+        let own = crate::KeyChord::parse("F9").unwrap();
+        core.keymap.set_slot(Action::Export, 0, own);
+        key(&mut core, "F9");
+        assert!(core.export_mode_active());
     }
 
     #[test]
