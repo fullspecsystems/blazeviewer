@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use blaze_pattern::{composed, Step};
 
-use crate::rename_batch::{aside, blocks, moves, new_tag, unit_of, Move, Unit};
+use crate::rename_batch::{aside, blocks, moves, new_tag, remove_empty, unit_of, Move, Unit};
 
 const BEGINS: &str = "Blaze is renaming";
 const VERSION: u32 = 1;
@@ -364,8 +364,22 @@ impl Left {
         }))
     }
 
+    /// The newest one that somebody has to choose about, and whether there are older ones, which may be about the same files. Those that came to
+    /// nothing or to their end go without a question, with the folders that were made for nothing.
+    pub fn to_ask_about(folder: &Path) -> (Option<Left>, bool) {
+        let mut left = Left::find(folder).into_iter();
+        while let Some(one) = left.next() {
+            if one.is_half_done() {
+                return (Some(one), left.next().is_some());
+            }
+            remove_empty(&one.made);
+            one.end();
+        }
+        (None, false)
+    }
+
     /// Some are done and some aren't. Otherwise nobody has to choose anything.
-    pub fn is_half_done(&self) -> bool {
+    fn is_half_done(&self) -> bool {
         !self.renamed.is_empty() && !self.waiting.is_empty()
     }
 

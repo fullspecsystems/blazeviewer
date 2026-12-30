@@ -26,7 +26,7 @@ pub struct RenameMany {
     /// There are older ones. They're looked at again after this one, which may be about the same files.
     older: Option<PathBuf>,
     lists: PathBuf,
-    looking: Option<Receiver<Vec<Left>>>,
+    looking: Option<Receiver<(Option<Left>, bool)>>,
     looked: bool,
     /// Somebody is to be asked about `left` as soon as no other dialog is up.
     to_ask: bool,
@@ -496,19 +496,10 @@ impl AppCore {
         }
         let found = self.rename_many.looking.as_ref().map(|l| l.try_recv());
         match found {
-            Some(Ok(left)) => {
+            Some(Ok((left, older))) => {
                 self.rename_many.looking = None;
-                let mut left = left.into_iter();
-                let first = left.by_ref().find_map(|l| match l.is_half_done() {
-                    true => Some(l),
-                    false => {
-                        l.end();
-                        None
-                    }
-                });
-                let older = left.next().map(|_| self.rename_many.lists.clone());
-                self.rename_many.older = older;
-                self.rename_many.left = first;
+                self.rename_many.older = older.then(|| self.rename_many.lists.clone());
+                self.rename_many.left = left;
                 self.ask_about_an_interrupted_one();
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
@@ -521,7 +512,7 @@ impl AppCore {
     pub(super) fn look_for_lists_in(&mut self, folder: PathBuf) {
         self.rename_many.lists = folder.clone();
         let (tell, hear) = std::sync::mpsc::channel();
-        let work = move || _ = tell.send(Left::find(&folder));
+        let work = move || _ = tell.send(Left::to_ask_about(&folder));
         if std::thread::Builder::new()
             .name("rename-lists".into())
             .spawn(work)

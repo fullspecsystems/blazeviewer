@@ -418,3 +418,68 @@ fn it_says_what_came_of_it() {
     finish(&mut core);
     assert_eq!(toast(&core), "Put 3 old names back");
 }
+
+/// Folders that a renaming made are its own, and they go when they're empty and nothing is left to choose. Found with two real kills in
+/// a row (`a_blaze_killed_twice_can_be_undone_or_finished`, 1 of 400 rounds): the second Blaze had put every name back and was killed
+/// before it removed the folders. The third found two lists with nothing half done, ended both, and the empty folders stayed.
+/// The same after one kill: a folder is made right before its first file goes there, and Blaze ends in between.
+#[test]
+fn folders_made_for_nothing_dont_stay_after_a_crash() {
+    use crate::rename_batch::Move;
+    use crate::rename_list::List;
+    for undo in [false, true] {
+        let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+        let name = format!("blaze-folders-{}-{undo}", std::process::id());
+        let lists = std::env::temp_dir().join(name);
+        let unit = |n: &str| Unit {
+            leaves: n.into(),
+            takes: format!("new/in/{n}"),
+            files: vec![Move {
+                from: trip.0.join(format!("{n}.jpg")),
+                to: trip.0.join(format!("New/In/{n}.jpg")),
+            }],
+            counts: 1,
+        };
+        let units = ["a", "b"].map(unit);
+        let made = [trip.0.join("New"), trip.0.join("New/In")];
+        match undo {
+            // It made the folders and ended before the first file went there.
+            false => {
+                drop(List::begin(&lists, &units, None).unwrap());
+                std::fs::create_dir_all(&made[1]).unwrap();
+            }
+            // Or it was an Undo that had put both files back, and ended before it removed the folders.
+            true => {
+                std::fs::create_dir_all(&made[1]).unwrap();
+                for unit in &units {
+                    std::fs::rename(&unit.files[0].from, &unit.files[0].to).unwrap();
+                }
+                let back: Vec<Unit> = units.iter().rev().map(Unit::back).collect();
+                drop(List::begin(&lists, &back, Some(&made)).unwrap());
+                for unit in &back {
+                    std::fs::rename(&unit.files[0].from, &unit.files[0].to).unwrap();
+                }
+            }
+        }
+        assert!(
+            made[1].is_dir() && trip.0.join("a.jpg").is_file() && trip.0.join("b.jpg").is_file()
+        );
+        core.look_for_lists_in(lists.clone());
+        until(&mut core, "a look", |c| !c.rename_many.busy());
+        assert!(
+            core.rename_many.left.is_none(),
+            "there's nothing to choose, undo {undo}"
+        );
+        finish(&mut core);
+        assert_eq!(
+            std::fs::read_dir(&lists).unwrap().count(),
+            0,
+            "the list is gone, undo {undo}"
+        );
+        assert!(
+            !made[0].exists(),
+            "the folders that were made for nothing are gone, undo {undo}"
+        );
+        let _ = std::fs::remove_dir_all(&lists);
+    }
+}
