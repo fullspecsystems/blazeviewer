@@ -66,6 +66,9 @@ pub struct EguiBrowse {
     address_focused: bool,
     offers_rect: Option<Rect>,
     offers_version: Option<u64>,
+    /// What only scrolls or changes a size when it's pressed, as last drawn: the scroll bars, the line beside the sidebar, the pane's edge and the slider. Such a
+    /// press says nothing about a name that's being typed.
+    handles: Vec<Rect>,
     /// The sidebar's width once somebody has dragged its edge, in points.
     side_w: Option<f32>,
     /// The places above the folders, and when they were read.
@@ -163,6 +166,7 @@ pub fn pane(
     events: &mut Vec<Event>,
 ) {
     let p = Palette::new(dark);
+    let mut handles = Vec::new();
     let back = if dark {
         Color32::from_gray(0x19)
     } else {
@@ -215,13 +219,14 @@ pub fn pane(
                     let side = Rect::from_min_size(top, egui::vec2(side_w, body_h));
                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(side), |ui| {
                         ui.set_clip_rect(side.intersect(rect));
-                        sidebar(ui, &p, core, state, &view, events);
+                        handles.extend(sidebar(ui, &p, core, state, &view, events));
                     });
                     let split = Rect::from_min_size(
                         egui::pos2(side.right(), side.top()),
                         egui::vec2(SPLIT, body_h),
                     );
                     let drag = ui.interact(split, ui.id().with("browse_split"), Sense::drag());
+                    handles.push(split);
                     if drag.hovered() || drag.dragged() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     }
@@ -252,7 +257,7 @@ pub fn pane(
                     ui.set_clip_rect(list.intersect(rect));
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                     header(ui, &p, view.sort, view.list_size.clamp(16.0, 64.0), events);
-                    rows(ui, &p, core, state, &view, events);
+                    handles.extend(rows(ui, &p, core, state, &view, events));
                 });
                 ui.allocate_new_ui(
                     egui::UiBuilder::new().max_rect(Rect::from_min_max(
@@ -262,13 +267,14 @@ pub fn pane(
                     |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                         let viewing = core.browse_viewing().filter(|v| v.here);
-                        foot(
+                        let slider = foot(
                             ui,
                             &p,
                             &view,
                             viewing.as_ref().map(|v| v.says.as_str()),
                             events,
                         );
+                        handles.push(slider);
                     },
                 );
             });
@@ -282,6 +288,10 @@ pub fn pane(
                 events.push(Event::TakeKeys(true));
             }
         });
+    // The pane's own edge, which is the window's to drag, a little to both sides.
+    let edge = Rect::from_x_y_ranges(rect.right() - 6.0..=rect.right() + 6.0, rect.y_range());
+    handles.push(edge);
+    state.handles = handles;
 }
 
 /// Back, Forward, Up and the folder.
@@ -849,7 +859,7 @@ fn sidebar(
     state: &mut EguiBrowse,
     view: &blaze_app_core::browse::View,
     events: &mut Vec<Event>,
-) {
+) -> Option<Rect> {
     // The places are read now and then, as a drive can come and go; nothing in them asks a drive anything.
     let stale = state
         .places_at
@@ -861,7 +871,7 @@ fn sidebar(
     let pins = core.browse_pins().to_vec();
     let here = view.folder.clone();
     let viewing = core.browse_viewing();
-    egui::ScrollArea::vertical()
+    let out = egui::ScrollArea::vertical()
         .id_salt("browse_side")
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -977,6 +987,7 @@ fn sidebar(
                 pin_menu(&resp.row, &path, pins.contains(&path), events);
             }
         });
+    scroll_bar(ui, &out)
 }
 
 /// The sidebar's Checked entry (the owner, 2026-12-30): always there, how many at its end, nothing for none. A click lists
@@ -1272,17 +1283,14 @@ fn name_field(
         // Return gives the name, and so do Tab, a click elsewhere, or another field taking the keys, as in Explorer. Losing
         // them for any other reason gives no name (Rowan, 2026-12-30: a half-typed name once went to a file that way): the
         // field takes the keys back.
-        // Nor does the scroll bar: that's scrolling, and no scrolling gives a name.
-        let list = ui.clip_rect();
-        let bar = &ui.spacing().scroll;
-        let bar = list.right() - bar.bar_width - bar.bar_outer_margin;
-        let on_the_bar = |at: egui::Pos2| list.contains(at) && at.x >= bar;
+        // Nor does a press that only scrolls or changes a size.
+        let on_a_handle = |at: egui::Pos2| state.handles.iter().any(|h| h.contains(at));
         let (tab, pressed) = ui.input(|i| {
             let pressed = i.pointer.any_pressed();
             let at = i.pointer.interact_pos();
             (
                 i.key_pressed(egui::Key::Tab),
-                pressed && !at.is_some_and(on_the_bar),
+                pressed && !at.is_some_and(on_a_handle),
             )
         });
         let elsewhere = ui.memory(|m| m.focused().is_some_and(|f| f != id));
@@ -1308,7 +1316,7 @@ fn foot(
     view: &blaze_app_core::browse::View,
     says: Option<&str>,
     events: &mut Vec<Event>,
-) {
+) -> Rect {
     use blaze_app_core::browse::Layout;
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), FOOT_H), Sense::hover());
     ui.painter()
@@ -1386,6 +1394,15 @@ fn foot(
         FontId::proportional(TEXT),
         p.text_secondary,
     );
+    slider
+}
+
+/// Where the scroll bar of what was just drawn is, if there's more than fits.
+fn scroll_bar<T>(ui: &egui::Ui, out: &egui::scroll_area::ScrollAreaOutput<T>) -> Option<Rect> {
+    let (inner, style) = (out.inner_rect, &ui.spacing().scroll);
+    let width = style.bar_width + style.bar_outer_margin;
+    let bar = Rect::from_x_y_ranges(inner.right() - width..=inner.right(), inner.y_range());
+    (out.content_size.y > inner.height()).then_some(bar)
 }
 
 fn rows(
@@ -1395,7 +1412,7 @@ fn rows(
     state: &mut EguiBrowse,
     view: &blaze_app_core::browse::View,
     events: &mut Vec<Event>,
-) {
+) -> Option<Rect> {
     let count = view.rows;
     let version = view.version;
     // Asked once for each version of the rows: it goes over the files being viewed.
@@ -1854,6 +1871,7 @@ fn rows(
     if state.dates.len() > 4096 {
         state.dates.retain(|(v, _), _| *v == version);
     }
+    scroll_bar(ui, &out)
 }
 
 #[cfg(test)]
@@ -2017,8 +2035,14 @@ mod tests {
         }
         b.is_open("pic 05.jpg", "Half.jpg");
         assert_eq!(b.state.offset, offset);
-        b.press(egui::pos2(SIZE.x - 4.0, 300.0));
+        b.press(egui::pos2(SIZE.x - 9.0, 300.0));
         b.is_open("pic 05.jpg", "Half.jpg");
+        // What only changes a size: the slider, the pane's edge and the line beside the sidebar.
+        for at in b.state.handles.clone() {
+            b.press(at.center());
+            b.is_open("pic 05.jpg", "Half.jpg");
+        }
+        assert_eq!(b.state.handles.len(), 4, "with the scroll bar");
         // A frame without the pane: egui takes the keyboard from a field that isn't there.
         let _ = b.ctx.run(egui::RawInput::default(), |_| {});
         b.is_open("pic 05.jpg", "Half.jpg");

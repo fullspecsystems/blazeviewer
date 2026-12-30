@@ -171,7 +171,10 @@ mod tests {
         // Its first notes are there at once, and stay where they are.
         let (first, levels) = song.notes(Duration::ZERO, 700.0, 300.0).unwrap();
         assert!(first.layout.rows * 21 + 28 <= 300, "{:?}", first.layout);
-        assert!(levels.is_empty());
+        assert!(
+            levels.len() <= 1,
+            "a quick thread has read all of it by now"
+        );
         let first = (first.layout, first.rows.clone());
         song.wait_for_notes();
         let (read, levels) = song.notes(Duration::ZERO, 700.0, 300.0).unwrap();

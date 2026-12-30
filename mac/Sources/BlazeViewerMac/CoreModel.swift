@@ -4777,6 +4777,7 @@ final class CoreModel {
     /// re-assertion agree instead of fight. Restores the arrow on exit.
     func setPanelResizeCursor(_ active: Bool) {
         panelResizeCursorActive = active
+        browse.pointerIsAtAnEdge = active
         desiredCursor = active ? .resizeLeftRight : .arrow
         desiredCursor.set()
     }
