@@ -43,6 +43,10 @@ pub const EN_CHANGE: u32 = 0x0300;
 pub const BS_OWNERDRAW: u32 = 0x000B;
 pub const ES_AUTOHSCROLL: u32 = 0x0080;
 pub const EM_SETSEL: u32 = 0x00B1;
+/// Where an edit's selection begins and ends, in the low and high words.
+pub const EM_GETSEL: u32 = 0x00B0;
+/// The selection in an edit replaced, as typing replaces it.
+pub const EM_REPLACESEL: u32 = 0x00C2;
 pub const EM_SETCUEBANNER: u32 = 0x1501;
 pub const ODS_SELECTED: u32 = 0x0001;
 pub const ODS_DISABLED: u32 = 0x0004;
