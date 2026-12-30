@@ -624,7 +624,7 @@ impl AppCore {
         };
         let came_back = b.from_trash && (!back.is_empty() || !b.folders_there.is_empty());
         if came_back || b.what == What::Trash && trashed {
-            self.trash_sounds();
+            self.trash_sounds(came_back);
         }
         for moved in &b.folders {
             self.folder_was_renamed(moved);

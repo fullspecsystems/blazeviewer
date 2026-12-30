@@ -562,8 +562,8 @@ pub enum CoreEffect {
     SetWindowMode(WindowMode),
     /// Hide the window (Esc teardown step, before exit).
     HideWindow,
-    /// A file has gone to the Trash, or has come back. On the Mac there's a sound for it. Windows and Linux have none.
-    TrashSound,
+    /// A file has gone to the Trash, or with `undone` has come back. The Mac has a sound for each. Windows and Linux have none.
+    TrashSound { undone: bool },
     /// Quit the application (clean teardown — privacy #6).
     Quit,
     /// Open the native file picker (images + archives filter) at `start_dir`. The shell
