@@ -926,10 +926,18 @@ pub fn resolve_key_down(
     mods: Modifiers,
     repeat: bool,
 ) -> KeyResolution {
+    let action = keymap.action_for(&mods.chord_with(key));
+    // With Command or Ctrl it's a step for each press, and for each repeat by the system. macOS says nothing when a key is let go of that was pressed with Command,
+    // and a photo that goes on being zoomed until then would never stop.
+    if let Some(zoom @ (Action::ZoomIn | Action::ZoomOut)) =
+        action.filter(|_| mods.ctrl || mods.logo)
+    {
+        return KeyResolution::OneShot(zoom);
+    }
     if repeat {
         return KeyResolution::Ignore;
     }
-    match keymap.action_for(&mods.chord_with(key)) {
+    match action {
         None => KeyResolution::Ignore,
         Some(action) => match action.kind() {
             ActionKind::OneShot => KeyResolution::OneShot(action),
@@ -1047,6 +1055,32 @@ mod tests {
     }
 
     #[test]
+    fn zoom_with_command_or_ctrl_goes_in_steps() {
+        let km = Keymap::defaults();
+        let mac = cfg!(target_os = "macos");
+        let with = Modifiers {
+            ctrl: !mac,
+            logo: mac,
+            ..Modifiers::NONE
+        };
+        for (key, zoom) in [
+            (BlazeKey::Equal, Action::ZoomIn),
+            (BlazeKey::Minus, Action::ZoomOut),
+        ] {
+            for repeat in [false, true] {
+                let step = KeyResolution::OneShot(zoom);
+                assert_eq!(resolve_key_down(&km, key, with, repeat), step);
+            }
+            let held = KeyResolution::HeldStart(zoom);
+            assert_eq!(resolve_key_down(&km, key, Modifiers::NONE, false), held);
+            assert_eq!(
+                resolve_key_down(&km, key, Modifiers::NONE, true),
+                KeyResolution::Ignore
+            );
+        }
+    }
+
+    #[test]
     fn resolve_key_down_ignores_unbound_and_repeats() {
         let km = Keymap::defaults();
         // Unbound bare key (J has no default binding; D is now Describe).
@@ -1065,7 +1099,7 @@ mod tests {
     fn resolve_key_down_never_lets_a_cmd_chord_fall_through_to_a_bare_key() {
         // The ⌘ guarantee at the input seam: ⌘S is unbound in the default keymap (Save
         // lives on the menu's ⌘S), so it resolves to Ignore — it must NOT fire bare `S`
-        // (Slideshow). Same for ⌘R / ⌘O vs bare R / O.
+        // (Slideshow). Same for ⌘O vs bare O.
         let km = Keymap::defaults();
         let cmd = Modifiers {
             logo: true,
@@ -1080,7 +1114,7 @@ mod tests {
             KeyResolution::OneShot(Action::SlideshowToggle),
         );
         assert_eq!(
-            resolve_key_down(&km, BlazeKey::KeyR, cmd, false),
+            resolve_key_down(&km, BlazeKey::KeyO, cmd, false),
             KeyResolution::Ignore,
         );
     }

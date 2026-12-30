@@ -133,6 +133,11 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
             {
                 continue;
             }
+            // With Command or Ctrl they turn what's on screen, from here too (the owner, 2026-12-30).
+            let turns = matches!(action, Action::RotateCw | Action::RotateCcw);
+            if turns && (chord.logo || chord.ctrl) {
+                continue;
+            }
             // Command-Return is View in here (the owner, 2026-12-29), and Export's by the photo.
             if action == Action::Export {
                 let keys = Enter == chord.code || NumpadEnter == chord.code;
@@ -162,6 +167,35 @@ fn no_command_reaches_the_photo_while_browse_has_the_keys() {
         }
         assert_eq!(files(), there, "{action:?}");
     }
+}
+
+/// Command-R turns what's on screen, and the keys stay in the list: Delete after it is about the row there. So do the other combinations for how a photo is looked
+/// at, except + and -, which change the size of the pictures in here.
+#[test]
+fn with_command_the_photo_turns_from_the_list() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 1);
+    core.browse_take_keys(true);
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    let item = core.displayed_item.unwrap();
+    let main = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    press(&mut core, "R");
+    assert!(core.rotations.is_empty(), "a letter is a name's");
+    press(&mut core, &format!("{main}+R"));
+    assert_eq!(core.rotations.get(&item), Some(&Rotation::default().cw()));
+    press(&mut core, chord("Cmd+L", "Ctrl+Shift+R"));
+    assert!(core.rotations.is_empty(), "and back");
+    press(&mut core, &format!("{main}+0"));
+    assert_eq!(core.view.mode, ScaleMode::Original);
+    press(&mut core, &format!("{main}+0"));
+    assert_eq!(core.view.mode, ScaleMode::Fit, "0 goes there and back");
+    assert!(core.browse_view().has_keys);
+    assert_eq!(core.displayed_item, Some(item));
 }
 
 /// The one that has the eye, when nothing is selected beside it. The dialog says which file it is before anything happens to that.

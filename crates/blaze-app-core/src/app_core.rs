@@ -817,10 +817,10 @@ pub struct AppCore {
     pub content_gen: u64,
     /// The root the playlist was opened from — for showing paths relative to it.
     pub root: PathBuf,
-    /// The directory the current playlist was scanned from (enables the `Ctrl+R` recursive
+    /// The directory the current playlist was scanned from (enables the `Recursive` command's
     /// toggle + re-scan). `None` for an explicit file list.
     pub scan_root: Option<PathBuf>,
-    /// Whether the current scan-based playlist is recursive (`Ctrl+R` toggles).
+    /// Whether the current scan-based playlist is recursive (`Recursive` toggles).
     pub recursive: bool,
     /// Whether a directory scan is streaming the playlist in. **Core-owned since #126** — every
     /// production write is in the core (`dir_scan`/`background`/`finish_scan`); the shells only

@@ -58,6 +58,11 @@ Folder, Undo, deleting or moving files.
   to the next one, and a space in the middle of a name is part of it. So **bare letters and numbers are no shortcuts while the list has the keys** (its selected rows are blue
   then). What still works there: everything with Command, Ctrl or a function key, Space for the next photo and Backspace for the previous one, + and -, /, Shift-V. Return on a photo gives the keys to the
   photo, as a click on it does. **New shortcut:** Command-K, Ctrl+K on Windows and Linux, for Check, beside V. Every guide that lists shortcuts needs a sentence about it.
+- **Combinations for looking at a photo**, beside the bare keys, which stay. Mac: Command with + and - (zoom), 9 (fit), 0 (actual size and back), 8 (crop to fill), R (rotate
+  right) and L (rotate left). Windows and Linux: Ctrl with the same keys, and Ctrl+Shift+R for rotate left. They also work while Browse's list has the keys, where + and -
+  change the size of the pictures. **End** goes to the last photo (Go > Last Photo). **Ctrl+Q** closes Blaze on Windows and Linux; Esc still does everywhere.
+  **Three keys have changed:** Fit is 9 (was 8), Crop to Fill is 8 (was 9), and Recursive is Alt+R on Windows and Linux (was Ctrl+R, still Control-R on the Mac).
+  Guides: Keyboard shortcuts, Zoom and Pan, Folders (Recursive), and every place with 8, 9 or Ctrl+R in it.
 - **The usual shortcuts on Windows and Linux**, beside the letters, which stay: Ctrl+O, Ctrl+Shift+O, Ctrl+E (Export), Ctrl+I (Show Detailed Info, as Command-I on the Mac), F1 (the shortcuts). The menus show these
   now. The Mac had its own in the menus already. Pictures of Windows menus with a bare O, Shift+O, E, I or / beside a command are out of date.
 - **Rename, new:** *Capitals* and *Extension* below the list, for all four ways and by themselves (Common form: .jpeg, .jpe and .jfif to .jpg, .tiff to .tif, .mpeg to .mpg,

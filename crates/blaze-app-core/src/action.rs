@@ -190,6 +190,8 @@ pub enum Action {
     GoToPage,
     /// Back to where the list begins: the newest photo of a library's album, the first of anything else.
     GoToFirst,
+    /// The other end of it: the oldest photo of a library's album, the last of anything else.
+    GoToLast,
     /// Go to the next sibling folder (⌘→ / Alt+→).
     NextFolder,
     Fullscreen,
@@ -332,6 +334,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::PrevFolder,
     Action::GoToPage,
     Action::GoToFirst,
+    Action::GoToLast,
     Action::NextFolder,
     Action::Fullscreen,
     Action::Recursive,
@@ -518,6 +521,7 @@ impl Action {
             Action::PrevFolder => "prev_folder",
             Action::GoToPage => "go_to_page",
             Action::GoToFirst => "go_to_first",
+            Action::GoToLast => "go_to_last",
             Action::NextFolder => "next_folder",
             Action::Fullscreen => "fullscreen",
             Action::Recursive => "recursive",
@@ -665,6 +669,8 @@ impl Action {
             Action::GoToPage => "Go to page",
             Action::GoToFirst if cfg!(target_os = "macos") => "Go to first or newest photo",
             Action::GoToFirst => "Go to first photo",
+            Action::GoToLast if cfg!(target_os = "macos") => "Go to last or oldest photo",
+            Action::GoToLast => "Go to last photo",
             Action::NextFolder => "Next folder",
             // A named feature (Title Case, like Apple's "Enter Full Screen") — our
             // borderless speed mode, deliberately distinct from the OS's native full screen.

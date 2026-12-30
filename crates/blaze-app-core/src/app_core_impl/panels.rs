@@ -306,6 +306,13 @@ impl AppCore {
                         sc(Action::GoToFirst),
                     ),
                     row(
+                        match self.source.remote() {
+                            true => "Oldest photo",
+                            false => "Last photo",
+                        },
+                        sc(Action::GoToLast),
+                    ),
+                    row(
                         "Previous / next folder",
                         two(Action::PrevFolder, Action::NextFolder),
                     ),

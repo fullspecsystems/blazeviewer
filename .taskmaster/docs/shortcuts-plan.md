@@ -22,32 +22,40 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 | Shortcuts | / | | F1 |
 | Check | V | Command-K | Ctrl+K |
 
-## Proposed, for the owner to decide
+## The owner's decisions of 2026-12-30
 
-| Command | Now | Mac | Windows and Linux | Why |
-|---|---|---|---|---|
-| Rotate right, left | R, Shift-R | Command-R, Command-L | Ctrl+R, Ctrl+Shift+R | Preview's, and Photos' on Windows |
-| Include subfolders | Ctrl+R everywhere | keep | Alt+R | Makes room for Rotate. Changes a key that people may know |
-| Zoom in, out | =, - | Command-+, Command-- | Ctrl++, Ctrl+- | As in every program. In Browse's list they already change the size of the pictures |
-| Fit, 1:1 | 8, 0 | Command-9, Command-0 | Ctrl+0, Ctrl+1 | Preview's, and Photos' on Windows. They differ, like the systems |
-| Folders, Thumbnails, Details, Transcript | Shift-F, Shift-T, I, W | Option-Command-1 to 4 | Alt+1 to Alt+4 | One row of keys for the panels. Nobody guesses W |
-| Quick Sort | 1 to 7 | Option-1 to 7 | Ctrl+2 to Ctrl+8, or none | In the list the numbers belong to a name now. It would move the selected rows |
+"I think that Blaze Viewer should always be very fast and immediate to close, which relates somewhat to my privacy mandate."
 
-Only by the photo, so a letter is enough: full screen (F, with F11, Globe-F and Control-Command-F beside it), Compare (Y), Random (X, Z), Slideshow (S, `[`, `]`), text in the
-image (T), Describe and Ask (D, Shift-D), Play (P, with Space), Mute (M), Subtitles (C), audio track (A), single frames and speed (`,` `.`), Fill (9).
+| Command | Bare key | Mac | Windows and Linux |
+|---|---|---|---|
+| Zoom in, out | =, - | Command-+, Command-- | Ctrl++, Ctrl+- |
+| Actual size **and back** | 0 | Command-0 | Ctrl+0 |
+| Fit | 9 (was 8) | Command-9 | Ctrl+9 |
+| Crop to Fill | 8 (was 9) | Command-8 | Ctrl+8 |
+| Rotate right | R | Command-R | Ctrl+R |
+| Rotate left | Shift-R | Command-L | Ctrl+Shift+R |
+| Recursive | | Control-R, as before | Alt+R (was Ctrl+R) |
+| Last photo | End | | |
+| Quit | Esc | Command-Q, as before | Ctrl+Q |
 
-## Decided on 2026-12-30
+- **Esc closes Blaze at once, with the file browser open too.** That's settled. The exceptions are a dialog, typing, and changes that would be very sad to lose.
+- The bare keys stay. 0 going there and back, and R with Shift-R, are the ones the owner uses most. With Command or Ctrl each key does the same as without, so there's one thing to
+  learn. That's why it's Ctrl+0 and not Ctrl+1 for actual size on Windows.
+- **No Ctrl+W:** Blaze has one window.
+- **Panels get no new keys for now.** That whole system may change a lot.
+- **1 to 5 may be wanted for star ratings later** (task #405). Quick Sort has 1 to 7 for its first seven folders and Shift with 1 to 7 for the
+  next seven, so its first ones would have to share those, or go to the function keys.
+- Turning a photo with Command or Ctrl works from Browse's list, and the keys stay there. The button in the toolbar still hands the keys to the photo.
+- In Browse's list Command or Ctrl with + and - still changes the size of the pictures, and without it zooms the photo.
+- A saved `keymap.toml` gets the new keys where somebody hadn't changed the old ones (version 3 of the file).
 
-- **No Ctrl+Q and no Ctrl+W on Windows and Linux.** The owner: Ctrl+Q isn't a common key for that on Windows, and Ctrl+W is about windows, of which Blaze has one. "I never felt like it was missing here, unless we start doing an MDI type interface."
-- Every shortcut gets a review now, for what the app has become, while there are hardly any users. The full proposal with ten decisions is with the owner.
+## Open, for the owner to decide
 
-## Open
-
-- Esc with the file browser open: today it closes Blaze. Proposed: only in the plain viewer.
-- PageUp and PageDown from file to file instead of folder to folder, and End for the last file.
+- PageUp and PageDown from file to file instead of folder to folder.
 - Command-Return and Ctrl+Enter beside the photo only while the Export panel is open.
 - J, K and L for films and songs.
-
 - Whether Quick Sort from the list is wanted at all. Its commands say "The keys are in the file list" there today.
-- Ctrl+1 for 1:1 and Ctrl+2 to Ctrl+8 for Quick Sort are too close to each other. If both are wanted, one of them needs other keys.
-- Every proposal still has to be tried on a French and a German keyboard (#353: a shortcut is the key that prints the letter).
+- On a French PC keyboard, - is on the 6 key, and the number row goes by its place. So zooming out takes the number pad there, with Ctrl and without. The same was true before.
+
+Only by the photo, so a letter is enough: full screen (F, with F11, Globe-F and Control-Command-F beside it), Compare (Y), Random (X, Z), Slideshow (S, `[`, `]`), text in the
+image (T), Describe and Ask (D, Shift-D), Play (P, with Space), Mute (M), Subtitles (C), audio track (A), single frames and speed (`,` `.`).

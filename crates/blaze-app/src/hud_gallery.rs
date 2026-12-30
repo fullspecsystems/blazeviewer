@@ -543,7 +543,7 @@ fn help_sections() -> Vec<hud::ShortcutSection> {
         sec(
             "View & Zoom",
             &[
-                ("Fit to screen", "8"),
+                ("Fit to screen", "9"),
                 ("Zoom out / in", "- / ="),
                 ("Pan", "\u{2190} \u{2191} \u{2193} \u{2192}"),
                 ("Rotate right / left", "R / \u{21e7}R"),

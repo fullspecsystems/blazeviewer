@@ -206,6 +206,21 @@ impl AppCore {
         }
     }
 
+    /// And to its other end: the oldest photo of a library's album, among those that are here by now, and the last of anything else.
+    pub(super) fn go_to_last(&mut self) {
+        if self.among_selected() {
+            if let Some(last) = self.selection.items().iter().copied().max() {
+                self.thumb_jump(last);
+            }
+        } else if self.source.remote() && !self.in_burst() {
+            if let Some(i) = crate::dates::oldest(self.taken(), self.album_order() == 0) {
+                self.thumb_jump(i);
+            }
+        } else if let Some(last) = self.source.len().checked_sub(1) {
+            self.thumb_jump(last);
+        }
+    }
+
     /// The arrow in the row of the open album, which leads to its newest photo: 1 = that's further up
     /// the list, 2 = further down, 0 = this is it.
     pub fn newest_arrow(&self) -> u8 {

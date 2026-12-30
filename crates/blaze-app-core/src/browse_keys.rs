@@ -174,6 +174,13 @@ pub fn of_key(
         End if plain => Meaning::Last,
         Enter | NumpadEnter if plain => Meaning::Open,
         Escape if plain => Meaning::Leave,
+        // It turns what's on screen, and only there until somebody saves it. The keys stay here. A button for it beside the photo hands them over, as every other
+        // one does, so this isn't in `leaves_the_photo_alone`.
+        _ if (mods.logo || mods.ctrl)
+            && matches!(action, Some(Action::RotateCw | Action::RotateCcw)) =>
+        {
+            Meaning::Viewer
+        }
         _ => action.map_or(Meaning::Nothing, of_command),
     }
 }

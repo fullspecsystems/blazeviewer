@@ -824,6 +824,7 @@ impl AppCore {
                 self.effects.extend(show);
             }
             Action::GoToFirst => self.go_to_first(),
+            Action::GoToLast => self.go_to_last(),
             Action::NextFolder => self.open_sibling_cmd(1),
             Action::SlideshowToggle => self.toggle_slideshow(),
             // Menu clicks jump between round values; the keys never get here (they

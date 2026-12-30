@@ -342,6 +342,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::Random,
             Action::RandomPrev,
             Action::GoToFirst,
+            Action::GoToLast,
             Action::PanLeft,
             Action::PanRight,
             Action::PanUp,
@@ -485,8 +486,9 @@ pub struct Keymap {
     by_action: HashMap<Action, Vec<KeyChord>>,
 }
 
-/// What `keymap.toml` says it is. 1, or nothing: before 0.11.1, when a key that a later Blaze added could be missing.
-const VERSION: i64 = 2;
+/// What `keymap.toml` says it is. 1, or nothing: before 0.11.1, when a key that a later Blaze added could be missing. 2: before 0.12, when nothing about looking at a
+/// photo had a combination with Command or Ctrl.
+const VERSION: i64 = 3;
 
 impl Keymap {
     /// The built-in defaults (today's hardcoded bindings). Always valid.
@@ -522,9 +524,12 @@ impl Keymap {
         // A newer file lacks one of these keys only because somebody cleared it (task #248).
         let table = text.parse::<toml::Table>().unwrap_or_default();
         let version = table.get("version").and_then(toml::Value::as_integer);
-        if version.unwrap_or(1) < VERSION {
+        if version.unwrap_or(1) < 2 {
             km.migrate_seek_chords();
             km.migrate_fullscreen_f();
+        }
+        if version.unwrap_or(1) < 3 {
+            km.migrate_combinations();
         }
         (km, warnings)
     }
@@ -569,6 +574,46 @@ impl Keymap {
             }
         }
         self.rebuild_index();
+    }
+
+    /// A saved keymap has every action in it, so it would keep the keys of before 0.12 for good, although nobody chose them. What somebody did choose stays, and
+    /// nothing gets a key that's in use.
+    fn migrate_combinations(&mut self) {
+        let recursive = if cfg!(target_os = "macos") {
+            ""
+        } else {
+            "Ctrl+R"
+        };
+        let before: [(&[Action], &[&[&str]]); 7] = [
+            (&[Action::ZoomIn], &[&["=", "Shift+=", "NumpadAdd"]]),
+            (&[Action::ZoomOut], &[&["-", "NumpadSubtract"]]),
+            // They change places, so it's both or neither.
+            (&[Action::ScaleFit, Action::ScaleFill], &[&["8"], &["9"]]),
+            (&[Action::ToggleOriginal], &[&["0"]]),
+            // Before the ones that turn a photo: Ctrl+R is one of theirs now.
+            (&[Action::Recursive], &[&[recursive]]),
+            (&[Action::RotateCw], &[&["R"]]),
+            (&[Action::RotateCcw], &[&["Shift+R"]]),
+        ];
+        let quit: (&[Action], &[&[&str]]) = (&[Action::Quit], &[&["Esc"]]);
+        let now = Keymap::defaults();
+        for (actions, old) in before.into_iter().chain([quit]) {
+            let untouched = actions.iter().zip(old).all(|(&action, old)| {
+                let old: Option<Vec<_>> = old.iter().map(|s| KeyChord::parse(s)).collect();
+                old.is_some_and(|old| self.bindings_for(action) == old)
+            });
+            if !untouched {
+                continue;
+            }
+            for &action in actions {
+                let free =
+                    |chord: &&KeyChord| self.action_for(chord).is_none_or(|a| actions.contains(&a));
+                let chords = now.bindings_for(action).iter().filter(free).copied();
+                let chords = chords.collect();
+                self.by_action.insert(action, chords);
+            }
+            self.rebuild_index();
+        }
     }
 
     /// The action bound to `chord`, if any (the input-dispatch lookup).
@@ -838,6 +883,13 @@ fn chord_strings(value: &toml::Value) -> Option<Vec<String>> {
 fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
     let p = |s: &str| KeyChord::parse(s).expect("default chord must parse");
     let one = |a: Action, s: &str| (a, vec![p(s)]);
+    let main = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    // The bare key, and the same with Command or Ctrl.
+    let both = |a: Action, s: &str| (a, vec![p(s), p(&format!("{main}+{s}"))]);
     let (previous_chapter, next_chapter) = if cfg!(target_os = "macos") {
         ("Cmd+Shift+Left", "Cmd+Shift+Right")
     } else {
@@ -863,15 +915,40 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::PanUp, "Up"),
         one(Action::PanDown, "Down"),
         // `Shift+=` is `+` on a US layout: the key people reach for (task #153 owner ask).
-        (Action::ZoomIn, vec![p("="), p("Shift+="), p("NumpadAdd")]),
-        (Action::ZoomOut, vec![p("-"), p("NumpadSubtract")]),
-        one(Action::ScaleFit, "8"),
-        one(Action::ScaleFill, "9"),
-        one(Action::ToggleOriginal, "0"),
+        // **With Command or Ctrl each of these does the same as without** (the owner, 2026-12-30), so they also work while Browse's list has the keys, where a bare
+        // number or letter is a name's. There the ones for zooming change the size of the pictures, as in Finder and Explorer.
+        (Action::ZoomIn, {
+            let with = |key: &str| p(&format!("{main}+{key}"));
+            vec![
+                p("="),
+                with("="),
+                p("Shift+="),
+                with("Shift+="),
+                p("NumpadAdd"),
+                with("NumpadAdd"),
+            ]
+        }),
+        (Action::ZoomOut, {
+            let with = |key: &str| p(&format!("{main}+{key}"));
+            vec![
+                p("-"),
+                with("-"),
+                p("NumpadSubtract"),
+                with("NumpadSubtract"),
+            ]
+        }),
+        // 9 fits and 0 is 1:1, as in Preview. Until 0.12 it was 8 that fitted. 0 goes to 1:1 **and back**, in both ways.
+        both(Action::ScaleFill, "8"),
+        both(Action::ScaleFit, "9"),
+        both(Action::ToggleOriginal, "0"),
         // ScaleOriginal is menu-only (the keyboard's `0` toggles); no default key.
         (Action::ScaleOriginal, vec![]),
-        one(Action::RotateCw, "R"),
-        one(Action::RotateCcw, "Shift+R"),
+        // The bare ones are the owner's muscle memory. Preview has Command-R and Command-L, and Photos on Windows has Ctrl+R. Ctrl+L is the address bar's there.
+        both(Action::RotateCw, "R"),
+        #[cfg(target_os = "macos")]
+        (Action::RotateCcw, vec![p("Shift+R"), p("Cmd+L")]),
+        #[cfg(not(target_os = "macos"))]
+        both(Action::RotateCcw, "Shift+R"),
         // Flicker compare (task #43): one bare key flips, its shifted twin manages
         // the pin — mirroring the R / Shift+R rotate pairing.
         one(Action::CompareToggle, "Y"),
@@ -1009,6 +1086,7 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
             },
         ),
         one(Action::GoToFirst, "Home"),
+        one(Action::GoToLast, "End"),
         (Action::PrevFolder, vec![p("Alt+Left"), p("PageUp")]),
         (Action::NextFolder, vec![p("Alt+Right"), p("PageDown")]),
         // Quick Full Screen (our borderless speed mode, distinct from the OS's native
@@ -1027,7 +1105,11 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
                 vec![p("F"), p("F11"), p("Alt+Enter")]
             },
         ),
+        // Ctrl+R turns the picture on Windows and Linux.
+        #[cfg(target_os = "macos")]
         one(Action::Recursive, "Ctrl+R"),
+        #[cfg(not(target_os = "macos"))]
+        one(Action::Recursive, "Alt+R"),
         // Show/hide archives as folder doors (task #104) — View-menu only, no default key.
         (Action::ShowArchives, vec![]),
         (Action::ShowAudio, vec![]),
@@ -1100,7 +1182,11 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // Documentation and About have no default keys.
         (Action::Documentation, vec![]),
         (Action::About, vec![]),
+        // One finger closes Blaze, wherever somebody is (the owner). Ctrl+Q is for those who look for it, above all on Linux. The Mac's Command-Q is the menu's.
+        #[cfg(target_os = "macos")]
         one(Action::Quit, "Esc"),
+        #[cfg(not(target_os = "macos"))]
+        (Action::Quit, vec![p("Esc"), p("Ctrl+Q")]),
     ];
     v.extend(quick_sort_bindings());
     v
@@ -1208,6 +1294,115 @@ mod tests {
                     assert_eq!(first, KeyChord::parse(combination).unwrap());
                 }
             }
+        }
+    }
+
+    /// Somebody who has once saved their shortcuts gets the new ones, too, and keeps what they chose.
+    #[test]
+    fn a_saved_keymap_gets_the_combinations() {
+        let mac = cfg!(target_os = "macos");
+        let recursive = if mac { "Ctrl+R" } else { "Alt+R" };
+        let old = [
+            ("zoom_in", "[\"=\", \"Shift+=\", \"NumpadAdd\"]"),
+            ("zoom_out", "[\"-\", \"NumpadSubtract\"]"),
+            ("scale_fit", "[\"8\"]"),
+            ("scale_fill", "[\"9\"]"),
+            ("toggle_original", "[\"0\"]"),
+            ("rotate_cw", "[\"R\"]"),
+            ("rotate_ccw", "[\"Shift+R\"]"),
+            ("recursive", "[\"Ctrl+R\"]"),
+            ("quit", "[\"Esc\"]"),
+        ];
+        let saved = |version: &str, but: &[(&str, &str)]| {
+            let line = |&(id, keys): &(&str, &str)| {
+                let keys = but.iter().find(|b| b.0 == id).map_or(keys, |b| b.1);
+                format!("{id} = {keys}\n")
+            };
+            let keys: String = old.iter().map(line).collect();
+            Keymap::from_config(&format!("{version}\n[keys]\n{keys}")).0
+        };
+        let of = |km: &Keymap, keys: &str| km.action_for(&KeyChord::parse(keys).unwrap());
+        let main = if mac { "Cmd" } else { "Ctrl" };
+        for version in ["", "version = 2"] {
+            assert_eq!(saved(version, &[]), Keymap::defaults(), "{version:?}");
+        }
+        // This version's file is what somebody wants.
+        let km = saved("version = 3", &[]);
+        assert_eq!(of(&km, &format!("{main}+0")), None);
+        assert_eq!(of(&km, "8"), Some(Action::ScaleFit));
+        // Their own key for one of them stays, and the two that change places stay where they are.
+        let km = saved(
+            "version = 2",
+            &[("scale_fill", "[\"F6\"]"), ("rotate_cw", "[\"F7\"]")],
+        );
+        assert_eq!(of(&km, "8"), Some(Action::ScaleFit));
+        assert_eq!(
+            (of(&km, "F6"), of(&km, "9")),
+            (Some(Action::ScaleFill), None)
+        );
+        assert_eq!(
+            (of(&km, "F7"), of(&km, "R")),
+            (Some(Action::RotateCw), None)
+        );
+        assert_eq!(of(&km, recursive), Some(Action::Recursive));
+        assert_eq!(of(&km, &format!("{main}+0")), Some(Action::ToggleOriginal));
+        // A combination they use for something else stays with that.
+        let km = saved("version = 2", &[("recursive", &format!("[\"{main}+0\"]"))]);
+        assert_eq!(of(&km, &format!("{main}+0")), Some(Action::Recursive));
+        assert_eq!(of(&km, "0"), Some(Action::ToggleOriginal));
+        // Removed on purpose.
+        let km = saved("version = 2", &[("quit", "[]")]);
+        assert_eq!((of(&km, "Esc"), of(&km, "Ctrl+Q")), (None, None));
+    }
+
+    /// Looking at a photo has the usual combinations beside the bare keys, and both do the same (the owner, 2026-12-30). The bare ones come first: they're what the
+    /// menus teach.
+    #[test]
+    fn command_or_ctrl_does_what_the_bare_key_does() {
+        let km = Keymap::defaults();
+        let of = |keys: &str| km.action_for(&KeyChord::parse(keys).unwrap());
+        let main = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        for (key, action) in [
+            ("=", Action::ZoomIn),
+            ("Shift+=", Action::ZoomIn),
+            ("NumpadAdd", Action::ZoomIn),
+            ("-", Action::ZoomOut),
+            ("NumpadSubtract", Action::ZoomOut),
+            ("8", Action::ScaleFill),
+            ("9", Action::ScaleFit),
+            ("0", Action::ToggleOriginal),
+            ("R", Action::RotateCw),
+        ] {
+            assert_eq!(of(key), Some(action), "{key}");
+            assert_eq!(of(&format!("{main}+{key}")), Some(action), "{main}+{key}");
+            assert!(
+                !km.menu_hint(action, false).unwrap().logo
+                    && !km.menu_hint(action, false).unwrap().ctrl
+            );
+        }
+        let left = if cfg!(target_os = "macos") {
+            "Cmd+L"
+        } else {
+            "Ctrl+Shift+R"
+        };
+        assert_eq!(
+            (of("Shift+R"), of(left)),
+            (Some(Action::RotateCcw), Some(Action::RotateCcw))
+        );
+        assert_eq!(
+            (of("Home"), of("End")),
+            (Some(Action::GoToFirst), Some(Action::GoToLast))
+        );
+        assert_eq!(of("Esc"), Some(Action::Quit));
+        if !cfg!(target_os = "macos") {
+            assert_eq!(
+                (of("Ctrl+Q"), of("Ctrl+L")),
+                (Some(Action::Quit), Some(Action::GoToFolder))
+            );
         }
     }
 
@@ -1514,8 +1709,7 @@ mod tests {
         assert_ne!(chord("S"), chord("Cmd+S"));
         assert_eq!(km.action_for(&chord("S")), Some(Action::SlideshowToggle));
         assert_eq!(km.action_for(&chord("Cmd+S")), None);
-        // Likewise ⌘R / ⌘O don't trigger the bare Rotate / Open actions.
-        assert_eq!(km.action_for(&chord("Cmd+R")), None);
+        // Likewise ⌘O doesn't trigger the bare Open action.
         assert_eq!(km.action_for(&chord("Cmd+O")), None);
     }
 
@@ -1572,7 +1766,12 @@ mod tests {
         assert_eq!(km.action_for(&chord("Ctrl+C")), Some(Action::Copy));
         assert_eq!(km.action_for(&chord("Shift+R")), Some(Action::RotateCcw));
         assert_eq!(km.action_for(&chord("R")), Some(Action::RotateCw));
-        assert_eq!(km.action_for(&chord("Ctrl+R")), Some(Action::Recursive));
+        let recursive = if cfg!(target_os = "macos") {
+            "Ctrl+R"
+        } else {
+            "Alt+R"
+        };
+        assert_eq!(km.action_for(&chord(recursive)), Some(Action::Recursive));
         assert_eq!(km.action_for(&chord("Alt+Enter")), Some(Action::Fullscreen));
         assert_eq!(km.action_for(&chord("Space")), Some(Action::Next));
         assert_eq!(km.action_for(&chord("D")), Some(Action::DescribeImage));

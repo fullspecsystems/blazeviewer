@@ -1718,6 +1718,11 @@ fn an_arrow_leads_to_the_newest_photo() {
         r.pass(50);
         assert_eq!((r.at().1.as_deref(), to(&r)), (Some("b"), 0));
     }
+    // It's the oldest one, too.
+    r.jump("f");
+    r.core.dispatch_action(Action::GoToLast);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("b"));
     // An album without dates has no newest photo.
     r.core.click_collection(album("3"));
     r.settle();
@@ -1736,6 +1741,9 @@ fn an_arrow_leads_to_the_newest_photo() {
     r.core.dispatch_action(Action::GoToFirst);
     r.pass(50);
     assert_eq!(r.at().1.as_deref(), Some("c"));
+    r.core.dispatch_action(Action::GoToLast);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("e"));
 }
 
 /// The panel draws all its rows anew, so it mustn't hear of every photo that flies by.
@@ -1757,9 +1765,9 @@ fn the_panel_only_hears_when_the_arrow_changes() {
     assert_eq!(heard, 1);
 }
 
-/// In a folder it's the first photo.
+/// In a folder it's the first photo, and End goes to the last.
 #[test]
-fn home_goes_to_the_first_photo_of_a_folder() {
+fn home_and_end_go_to_the_first_and_the_last_photo_of_a_folder() {
     let mut core = test_core();
     core.source = five_photos();
     core.playlist = Playlist::new(5, 0).with_cursor(3);
@@ -1767,6 +1775,11 @@ fn home_goes_to_the_first_photo_of_a_folder() {
     core.dispatch_action(Action::GoToFirst);
     assert_eq!(core.playlist.current(), Some(0));
     assert_eq!(core.newest_arrow(), 0);
+    core.dispatch_action(Action::GoToLast);
+    assert_eq!(core.playlist.current(), Some(4));
+    let mut empty = test_core();
+    empty.dispatch_action(Action::GoToLast);
+    assert_eq!(empty.playlist.current(), None);
 }
 
 /// What has come since joins by itself. A Refresh doesn't wait for the next step.

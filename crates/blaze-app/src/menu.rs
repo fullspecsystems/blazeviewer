@@ -113,6 +113,7 @@ pub mod ids {
     pub const PREV_FOLDER: &str = "prev_folder";
     pub const GO_TO_PAGE: &str = "go_to_page";
     pub const GO_TO_FIRST: &str = "go_to_first";
+    pub const GO_TO_LAST: &str = "go_to_last";
     pub const NEXT_FOLDER: &str = "next_folder";
 
     pub const NEXT: &str = "next";
@@ -428,6 +429,7 @@ pub enum MenuAction {
     PrevFolder,
     GoToPage,
     GoToFirst,
+    GoToLast,
     NextFolder,
     Next,
     Previous,
@@ -538,6 +540,7 @@ impl MenuAction {
             MenuAction::PrevFolder => Action::PrevFolder,
             MenuAction::GoToPage => Action::GoToPage,
             MenuAction::GoToFirst => Action::GoToFirst,
+            MenuAction::GoToLast => Action::GoToLast,
             MenuAction::NextFolder => Action::NextFolder,
             MenuAction::Next => Action::Next,
             MenuAction::Previous => Action::Prev,
@@ -628,6 +631,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         PREV_FOLDER => MenuAction::PrevFolder,
         GO_TO_PAGE => MenuAction::GoToPage,
         GO_TO_FIRST => MenuAction::GoToFirst,
+        GO_TO_LAST => MenuAction::GoToLast,
         NEXT_FOLDER => MenuAction::NextFolder,
         NEXT => MenuAction::Next,
         PREVIOUS => MenuAction::Previous,
@@ -1423,10 +1427,10 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
 
     // Scale mode is a one-of-three group; recursive/fullscreen are toggles. All five
     // are checkable so the View menu shows the current state (handles returned below).
-    let fit = check_item(ids::FIT, "Fit\t8");
-    let fill = check_item(ids::FILL, "Crop to Fill\t9");
+    let fit = check_item(ids::FIT, "Fit\t9");
+    let fill = check_item(ids::FILL, "Crop to Fill\t8");
     let original = check_item(ids::ORIGINAL, "Original 1:1\t0");
-    let recursive = check_item(ids::RECURSIVE, "Recursive (This Folder)\tCtrl+R");
+    let recursive = check_item(ids::RECURSIVE, "Recursive (This Folder)\tAlt+R");
     // Show archives as browsable folder doors (task #104) — unbound by default, so no hint.
     let show_archives = check_item(ids::SHOW_ARCHIVES, "Archives");
     // View ▸ Show: what browsing lists besides pictures and videos. Audio Files only while
@@ -1513,6 +1517,10 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &item(
             ids::GO_TO_FIRST,
             &labeled(keymap, "First Photo", Action::GoToFirst),
+        ),
+        &item(
+            ids::GO_TO_LAST,
+            &labeled(keymap, "Last Photo", Action::GoToLast),
         ),
         &sep(),
         &item(
@@ -1989,7 +1997,7 @@ pub fn menu_bar_spec(
                 ),
                 check(
                     MenuAction::Recursive,
-                    "Recursive (This Folder)\tCtrl+R",
+                    "Recursive (This Folder)\tAlt+R",
                     true,
                     s.recursive,
                 ),
@@ -2096,6 +2104,11 @@ pub fn menu_bar_spec(
                 item(
                     MenuAction::GoToFirst,
                     &l("First Photo", Action::GoToFirst),
+                    true,
+                ),
+                item(
+                    MenuAction::GoToLast,
+                    &l("Last Photo", Action::GoToLast),
                     true,
                 ),
                 sep(),
@@ -3043,6 +3056,7 @@ mod tests {
             Some(MenuAction::TogglePanels)
         );
         assert_eq!(action_for(ids::GO_TO_FIRST), Some(MenuAction::GoToFirst));
+        assert_eq!(action_for(ids::GO_TO_LAST), Some(MenuAction::GoToLast));
         assert_eq!(action_for(ids::NEXT), Some(MenuAction::Next));
         assert_eq!(action_for(ids::PREVIOUS), Some(MenuAction::Previous));
         assert_eq!(action_for(ids::RANDOM), Some(MenuAction::Random));

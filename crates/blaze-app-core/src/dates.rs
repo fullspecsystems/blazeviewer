@@ -600,6 +600,13 @@ pub fn newest(taken: impl Iterator<Item = Option<i64>>, newest_first: bool) -> O
     dated.max_by_key(key).map(|(_, i)| i)
 }
 
+/// The oldest one. Of several from the same second, the one furthest to the end where the oldest are.
+pub fn oldest(taken: impl Iterator<Item = Option<i64>>, newest_first: bool) -> Option<usize> {
+    let dated = taken.enumerate().filter_map(|(i, t)| Some((t?, i)));
+    let key = |&(t, i): &(i64, usize)| (t, if newest_first { usize::MAX - i } else { i });
+    dated.min_by_key(key).map(|(_, i)| i)
+}
+
 /// The first photo of the next month in the list, or of the one before. A month without photos isn't
 /// in the list, and photos without a date are passed over.
 ///

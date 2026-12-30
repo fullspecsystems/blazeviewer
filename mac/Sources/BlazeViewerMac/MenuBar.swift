@@ -201,6 +201,7 @@ final class MenuBar: NSObject {
         "next_folder": ("Next Folder", "Next Album"),
         "go_to_page": ("Go to Page…", "Go to Date/Time…"),
         "go_to_first": ("First Photo", "Newest Photo"),
+        "go_to_last": ("Last Photo", "Oldest Photo"),
     ]
     /// Commands that make no sense in a photo library, or don't work there yet.
     static let notInLibrary: Set<String> = [
@@ -243,7 +244,7 @@ final class MenuBar: NSObject {
         if !burstIn.isEmpty {
             // Up is where the burst is, and it starts with its first photo.
             items["open_parent"]?.title = burstIn
-            items["go_to_first"]?.title = Self.titles["go_to_first"]?.folder ?? ""
+            for id in ["go_to_first", "go_to_last"] { items[id]?.title = Self.titles[id]?.folder ?? "" }
         }
         for id in Self.notInLibrary {
             items[id]?.isEnabled = !library
@@ -942,6 +943,7 @@ final class MenuBar: NSObject {
         main.addItem(submenu("Go", [
             item("go_to_page", "Go to Page…", enabled: false),
             item("go_to_first", "First Photo"),
+            item("go_to_last", "Last Photo"),
             sep(),
             {
                 let up = item("open_parent", "Enclosing Folder", key: "\u{F700}")

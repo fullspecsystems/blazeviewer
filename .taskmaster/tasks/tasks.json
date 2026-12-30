@@ -2714,7 +2714,7 @@
       {
         "id": 386,
         "title": "A second set of shortcuts with Command or Ctrl, for what works everywhere",
-        "description": "The owner, 2026-12-30: \"I suspect that I'm going to have to revisit a lot of the hotkeys and make them modifier combos.\" Proposed: bare letters stay with what's about the photo, and what's about files, windows and the app gets the usual combination as well, which works in Browse's list, too (Ctrl+O is missing on Windows and Linux). First a table of all shortcuts with a proposal for each, checked against the systems' own and the French and German layouts. The owner decides on it before anything changes. The table is in .taskmaster/docs/shortcuts-plan.md. Ctrl+O, Ctrl+Shift+O, Ctrl+E, Ctrl+I and F1 are in since 2026-12-30.",
+        "description": "The owner, 2026-12-30: \"I suspect that I'm going to have to revisit a lot of the hotkeys and make them modifier combos.\" Proposed: bare letters stay with what's about the photo, and what's about files, windows and the app gets the usual combination as well, which works in Browse's list, too (Ctrl+O is missing on Windows and Linux). First a table of all shortcuts with a proposal for each, checked against the systems' own and the French and German layouts. The owner decides on it before anything changes. The table is in .taskmaster/docs/shortcuts-plan.md. Ctrl+O, Ctrl+Shift+O, Ctrl+E, Ctrl+I and F1 are in since 2026-12-30. The owner's decisions of 2026-12-30 are in the plan: combinations for zoom, fit, actual size and rotate, End, Ctrl+Q, and Esc stays as it is. Three questions are open there.",
         "status": "in-progress",
         "priority": "high",
         "dependencies": [
@@ -2905,6 +2905,17 @@
         "status": "pending",
         "priority": "low",
         "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 405,
+        "title": "Star ratings, without breaking the privacy promise",
+        "description": "The owner, 2026-12-30, for later than 0.12: a way to rate photos, maybe with 1 to 5. How to do it while Blaze keeps no record of what somebody has viewed is open. A rating is something people do on purpose, so it could be written where other programs read it (xmp:Rating in the photo or in a sidecar file), and only then. Quick Sort uses 1 to 7 today and Shift with 1 to 7 for folders 8 to 14, so its first folders would have to share those or go to the function keys.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          386
+        ],
         "subtasks": []
       }
     ],

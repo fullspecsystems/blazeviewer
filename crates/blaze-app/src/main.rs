@@ -18,7 +18,7 @@
 //!   8 / 9       scaling mode: fit / fill (all prefetched)
 //!   0           toggle original 1:1 ↔ fit
 //!   r / Shift+R rotate 90° clockwise / counter-clockwise (per-image, RAM-only)
-//!   Ctrl+R      toggle recursive subfolder scan (keeps the current photo)
+//!   Alt+R       toggle recursive subfolder scan (keeps the current photo)
 //!   o / Shift+O open file(s) / open a folder (native picker)
 //!   F11 / Alt+Enter  toggle fullscreen <-> windowed
 //!   i / Shift+I info panel (path · WxH · codec) / full-EXIF "nerd" panel

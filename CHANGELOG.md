@@ -36,6 +36,10 @@ with any pre-release suffix carried only by the tag.
   the photo, letters are shortcuts as before. Space and Backspace go to the next and the previous photo in both. Return hands the keys to the photo you've selected, and Command-K (Ctrl+K on Windows and Linux) checks files in both places.
 - On Windows and Linux, the usual shortcuts work beside the letters: Ctrl+O and Ctrl+Shift+O open a file and a folder, Ctrl+E is Export, Ctrl+I shows the detailed info, and F1
   shows the shortcuts.
+- **More shortcuts with Command or Ctrl**, beside the ones you know. Zoom with Command and + or -, fit the photo with Command-9, see it at its actual size with
+  Command-0, and turn it with Command-R and Command-L. On Windows and Linux it's Ctrl, with Ctrl+Shift+R to turn it left. They work in Browse's list, too, where + and -
+  change the size of the pictures.
+- End goes to the last photo, as Home goes to the first. Ctrl+Q closes Blaze on Windows and Linux.
 - An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, Go to Viewed
   leads back to it.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
@@ -74,6 +78,9 @@ with any pre-release suffix carried only by the tag.
   them in the panel, as before.
 - The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You
   can also drop a folder on the window, as before.
+- **Fit is 9 now, and Crop to Fill is 8.** They've changed places, so that 9 and 0 are fit and actual size with Command or Ctrl and without, as in Preview. 0 still goes to actual
+  size and back.
+- On Windows and Linux, Recursive (This Folder) is Alt+R now, and Ctrl+R turns the photo. On the Mac it's still Control-R. Shortcuts you've changed in Settings stay as they are.
 - Keys without Ctrl or Command go by what's printed on them, on every keyboard: on a French keyboard, M mutes from the key marked M. Menus, tooltips, Help and Settings call each key what's printed on it, such as Ù or ^. Linux still shows the US names.
 - On a French or German keyboard, a key that the keyboard doesn't print, and whose place prints another shortcut's sign, can't be pressed there any more: Keyboard Shortcuts (/), and on a German keyboard also Slideshow Slower (]). Both are in the menus, and can be given another key in Settings > Shortcuts. Z and X, for random photos, aren't side by side on a French keyboard any more.
 - A single-key shortcut you recorded on a non-US keyboard may now be on the key that prints its letter. If one moved, record it again in Settings > Shortcuts.
