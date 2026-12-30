@@ -1329,15 +1329,8 @@ fn links() {
 /// the app uses, and its questions are skipped. Lists with nothing to choose are ended. `false`: there was none to answer.
 fn answer_what_is_left(lists: &Path, put_back: bool, begun: Option<&Path>) -> bool {
     use crate::rename_work::{Job, News, Renaming};
-    let mut found = Left::find(lists).into_iter();
-    let first = found.by_ref().find_map(|l| match l.is_half_done() {
-        true => Some(l),
-        false => {
-            l.end();
-            None
-        }
-    });
-    drop(found); // older ones are looked at again afterwards
+    // Older ones are looked at again afterwards.
+    let (first, _) = Left::to_ask_about(lists);
     let Some(left) = first else {
         return false;
     };
