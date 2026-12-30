@@ -1096,8 +1096,9 @@ struct BrowseList: NSViewRepresentable {
         private var begins: (() -> Void)?
 
         private func scroll(to row: Int) {
-            let y = table.rect(ofRow: row).minY - scroll.contentView.contentInsets.top
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            // The table keeps a little room above its first row. Without it the row would touch the headings (Fabio, 2026-12-30).
+            let above = row == 0 ? 0 : table.rect(ofRow: row).minY
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: above - scroll.contentView.contentInsets.top))
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 

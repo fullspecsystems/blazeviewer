@@ -702,6 +702,12 @@ impl AppCore {
         }
         self.browse.parts = parts;
         self.browse.reading = None;
+        if let (true, Ok(_)) = (self.browse.is_nested(), &read) {
+            let b = &mut self.browse;
+            let there = b.parts.get(Path::new("")).map_or(0, |top| top.len());
+            let all = crate::browse_folder::first_level(&b.together).count();
+            b.nested_gone = all.saturating_sub(there);
+        }
         self.browse.trouble = read.as_ref().err().copied();
         self.browse.listing = read.ok();
         if !self.browse.stale {

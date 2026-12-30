@@ -44,7 +44,11 @@ impl AppCore {
             1 => format!("1 {what}"),
             n => format!("{} {what}s", number(n)),
         };
+        // Without those that aren't there any more, as far as the list has seen.
         let chosen = self.browse.together.len();
+        let chosen = chosen
+            .saturating_sub(self.browse.nested_gone)
+            .max(chosen.min(1));
         let (name, place) = match (chosen, from.chosen_files) {
             (0, _) => (
                 count(files, "File"),

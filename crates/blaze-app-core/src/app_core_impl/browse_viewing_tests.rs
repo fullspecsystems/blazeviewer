@@ -523,6 +523,43 @@ fn a_folder_in_another_one_is_listed_once() {
     assert_eq!(listed(&core).iter().filter(|r| r.contains('<')).count(), 1);
 }
 
+/// And the viewer has each photo once, with and without the folders below, also one that was chosen by itself (Armin, 2026-12-30: "1/7" for four photos).
+#[test]
+fn the_viewer_has_no_photo_twice() {
+    let files = [
+        "trip/b/1.jpg",
+        "trip/b/deep/2.jpg",
+        "trip/b/deep/3.jpg",
+        "trip/b/deep/in/4.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let chosen = ["b", "b/deep", "b/deep/2.jpg"].map(|n| root.join("trip").join(n));
+    let mut inner_first = chosen.clone();
+    inner_first.reverse();
+    for (recursive, order) in [
+        (true, &chosen),
+        (false, &chosen),
+        (true, &inner_first),
+        (false, &inner_first),
+    ] {
+        let mut core = viewing(&root, "trip/b", 0);
+        core.persist_prefs = false;
+        core.settings.recursive = recursive;
+        core.open_paths(order.to_vec(), None);
+        walked(&mut core);
+        let mut has = deck(&core, &root);
+        let first = has[0].clone();
+        has.sort();
+        let all = if recursive { &files[..] } else { &files[..3] };
+        assert_eq!(has, all, "{recursive} {order:?}");
+        let begins = match order == &chosen || recursive {
+            true => "trip/b/1.jpg",
+            false => "trip/b/deep/2.jpg",
+        };
+        assert_eq!(first, begins);
+    }
+}
+
 /// Folders that somebody has folded stay so, also all of them, whichever way they come back to the list.
 #[test]
 fn folded_folders_stay_folded() {
@@ -545,6 +582,12 @@ fn folded_folders_stay_folded() {
     assert!(core.browse_back());
     settle(&mut core);
     assert_eq!(listed(&core), ["a <", "b"], "Back");
+    // Go to Viewed while a filter hides the photo: the filter goes, and that's all.
+    core.browse_set_filter("2");
+    settle(&mut core);
+    core.browse_show_current();
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a <", "b"], "Go to Viewed with a filter");
     // Others are open again.
     core.open_paths(vec![root.join("trip/b"), root.join("trip/c")], None);
     walked(&mut core);
@@ -574,12 +617,20 @@ fn a_folder_viewed_with_others_can_go_and_come_back() {
     std::fs::rename(trip.join("a"), root.join("away")).unwrap();
     hears(&mut core);
     assert_eq!(listed(&core), ["b", "  2.jpg"]);
+    // And so does the name of them all (Fabio, 2026-12-30: it said "3 Folders" over two), also from elsewhere.
+    assert_eq!(core.browse_viewing().unwrap().name, "1 Folder");
+    core.browse_to(trip.join("b"));
+    settle(&mut core);
+    assert_eq!(core.browse_viewing().unwrap().name, "1 Folder");
+    core.browse_all_open();
+    settle(&mut core);
     std::fs::rename(root.join("away"), trip.join("a")).unwrap();
     hears(&mut core);
     assert_eq!(
         listed(&core).first().map(|r| r.trim_end_matches(" <")),
         Some("a")
     );
+    assert_eq!(core.browse_viewing().unwrap().name, "2 Folders");
     for name in ["a", "b"] {
         std::fs::rename(trip.join(name), root.join(name)).unwrap();
     }

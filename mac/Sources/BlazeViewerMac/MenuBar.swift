@@ -340,6 +340,8 @@ final class MenuBar: NSObject {
     }
 
     static func allTitle(rows: Bool, text: Bool) -> String { rows || text ? "Select All" : "Check All" }
+    /// And its counterpart: in the list it's about the blue rows, and the checks stay (Fabio, 2026-12-30: it said Uncheck All there and didn't).
+    static func noneTitle(rows: Bool) -> String { rows ? "Deselect All" : "Uncheck All" }
 
     private func syncRename() {
         let browse = model?.browse
@@ -1104,6 +1106,8 @@ extension MenuBar: NSMenuDelegate {
             pickChecked?.isEnabled = browse.hasKeys && browse.checked > 0
             // By the photo Command-A checks them all. In Browse it selects rows, and in a field text.
             items["select_all"]?.title = Self.allTitle(rows: browse.hasKeys, text: TextFocus.view != nil)
+            items["deselect_all"]?.title = Self.noneTitle(rows: browse.hasKeys)
+            items["deselect_all"]?.isEnabled = browse.hasKeys ? browse.selected > 0 : selectedCount > 0
             return
         }
         if let titlesMenu, menu === titlesMenu.supermenu {

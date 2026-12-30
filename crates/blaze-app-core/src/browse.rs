@@ -468,6 +468,8 @@ pub struct Browse {
     pub(crate) together: Vec<PathBuf>,
     /// For which of those the list has its folders open ([`is_nested`](Self::is_nested)).
     pub(crate) nested_for: Vec<PathBuf>,
+    /// How many of them weren't there any more when the list was read last.
+    pub(crate) nested_gone: usize,
     /// Those that were viewed together when somebody left their list, and which folders were open in it then.
     pub(crate) nested_left: Option<(Vec<PathBuf>, BTreeSet<PathBuf>)>,
     /// Where the viewer's files are from, for that deck.

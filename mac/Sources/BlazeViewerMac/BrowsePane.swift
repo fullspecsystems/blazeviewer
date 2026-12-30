@@ -313,6 +313,9 @@ struct BrowseBar: View {
                 Image(systemName: "photo")
                 Text(state.opens).lineLimit(1).minimumScaleFactor(tight ? 0.8 : 1).fixedSize(horizontal: !tight, vertical: false)
             }
+            // The same for "View Folder" as for "View 12 Folders". Its words change with every row somebody selects and with every letter of the filter, and the button
+            // beside it moved to where this one had been (Fabio, 2026-12-30: "I clicked that by mistake").
+            .frame(minWidth: tight ? 0 : Self.usualWords + 25)
             .padding(.horizontal, tight ? 8 : Self.edge)
             .frame(height: BrowsePane.bar)
             .contentShape(Capsule())

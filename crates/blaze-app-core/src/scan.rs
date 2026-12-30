@@ -815,6 +815,7 @@ pub fn stream_scan(
     // Never steal the selection from an explicit file or multi-root open.
     let discover = roots.len() == 1 && target.is_none();
     let together = roots.len() > 1;
+    let roots = apart(roots, recursive); // or what's in two of them comes twice
     let mut features: Titles = Vec::new();
     // A folder of discs is a shelf: each disc in it is an item. A folder that starts with files
     // of its own is an ordinary one, and its folders aren't searched for discs (#202).

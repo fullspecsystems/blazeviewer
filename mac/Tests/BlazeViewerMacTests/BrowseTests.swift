@@ -916,6 +916,8 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowseMenu.checkTitle(12, checked: true), "Uncheck 12 Files")
         XCTAssertEqual(MenuBar.allTitle(rows: true, text: false), "Select All")
         XCTAssertEqual(MenuBar.allTitle(rows: false, text: false), "Check All")
+        XCTAssertEqual(MenuBar.noneTitle(rows: true), "Deselect All")
+        XCTAssertEqual(MenuBar.noneTitle(rows: false), "Uncheck All")
     }
 
     /// Among files viewed together from several folders the list says which folder each is from, in a column that's there

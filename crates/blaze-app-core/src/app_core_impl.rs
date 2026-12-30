@@ -1352,6 +1352,7 @@ impl AppCore {
             let remember = self.dir_scan.as_ref().is_none_or(|s| s.remember_folder);
             let scan = self.dir_scan.as_ref();
             self.browse.together = scan.map(|s| s.together.clone()).unwrap_or_default();
+            self.browse.nested_gone = 0;
             self.install_playlist(
                 resolved.source,
                 resolved.root,
