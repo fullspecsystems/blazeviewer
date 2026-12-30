@@ -239,6 +239,17 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   tick that ends by starting a scan or an archive has to ask for one more. The Mac asks `work_pending` again afterwards,
   which hides it (see `the_app_stays_awake_for_what_the_answer_starts`). (Found in review 2026-12-27.)
 
+## Files on Windows
+
+- **A file that replaces another within 15 seconds gets the old one's creation time.** NTFS "file name tunneling": when a
+  file is deleted or renamed and another is made with the same name in that folder soon after, it takes the first one's
+  creation time (and short name), for programs that save by way of a temporary file. So a creation time never proves it's
+  the same file: a test that swaps a file and expects the change to be noticed passes on a Mac and fails on Windows. The
+  file's number (its file ID, with the volume's serial) tells them apart there; on FAT and exFAT, where that number isn't
+  stable, the time does once the 15 seconds are over. The window is `MaximumTunnelEntryAgeInSeconds` under
+  `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`. (Hit 2026-12-30: a replaced file in a copied folder wasn't
+  noticed, only on Windows.)
+
 ## Timings
 
 - **A CI build on the same machine spoils any measurement.** The self-hosted runners build and test on the development
