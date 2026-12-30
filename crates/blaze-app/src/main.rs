@@ -6869,6 +6869,18 @@ impl ApplicationHandler for App {
             for folder in watch.take() {
                 self.core.browse_folder_changed(&folder);
             }
+            // A drive came or went (a USB stick, a card): the list and the tree hear of it at once, and the sidebar's
+            // drives are asked about again.
+            let drives = watch.take_drives();
+            if !drives.is_empty() {
+                browse_places::drives_changed();
+            }
+            for (root, came) in drives {
+                match came {
+                    true => self.core.a_drive_has_come(&root),
+                    false => self.core.a_drive_has_gone(&root),
+                }
+            }
         }
         // A speech model downloading (task #305): its row in Settings moves on. The core's tick wakes the loop
         // for it, a few times a second.
