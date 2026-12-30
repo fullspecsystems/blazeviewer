@@ -10,6 +10,8 @@ struct RenameView: View {
     @Bindable var rename: RenameModel
     /// How many files, and where they are: the window's title.
     var titled: (String, String) -> Void = { _, _ in }
+    /// The fields are as tall as the button beside them, whatever that is on this macOS.
+    @State private var buttonHeight: CGFloat = 24
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -81,9 +83,10 @@ struct RenameView: View {
     private var replace: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .bottom, spacing: 12) {
-                labelled("Find") { PatternEditor(text: $rename.find, model: rename, label: "Find").framed() }
-                labelled("Replace with") { PatternEditor(text: $rename.with, model: rename, label: "Replace with").framed() }
+                labelled("Find") { PatternEditor(text: $rename.find, model: rename, height: buttonHeight, label: "Find").framed() }
+                labelled("Replace with") { PatternEditor(text: $rename.with, model: rename, height: buttonHeight, label: "Replace with").framed() }
                 AddFieldButton(rename: rename)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if $0 > 0 { buttonHeight = $0 } }
             }
             Toggle("Regular expression", isOn: $rename.regex)
         }

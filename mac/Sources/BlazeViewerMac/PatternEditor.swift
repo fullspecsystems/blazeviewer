@@ -9,6 +9,8 @@ struct PatternEditor: NSViewRepresentable {
     /// Fields are capsules.
     var capsules = false
     var lines = 1
+    /// As tall as what's beside it, for a field of one line.
+    var height: CGFloat?
     let label: String
 
     func makeNSView(context: Context) -> PatternScrollView {
@@ -31,7 +33,7 @@ struct PatternEditor: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: PatternScrollView, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 200, height: nsView.height)
+        CGSize(width: proposal.width ?? 200, height: height ?? nsView.height)
     }
 }
 
@@ -39,8 +41,10 @@ struct PatternEditor: NSViewRepresentable {
 final class PatternScrollView: NSScrollView {
     let editor: PatternTextView
     let height: CGFloat
+    private let lines: Int
 
     init(lines: Int) {
+        self.lines = lines
         let font = PatternTextView.font
         let line = ceil(font.ascender - font.descender + font.leading) + 5
         height = line * CGFloat(lines) + 6
@@ -70,6 +74,11 @@ final class PatternScrollView: NSScrollView {
 
     override func tile() {
         super.tile()
+        if lines == 1, let line = editor.layoutManager?.defaultLineHeight(for: editor.plainFont) {
+            // In the middle, however tall the field is. It sat a little too high (the owner, 2026-12-29).
+            let above = max(0, (contentSize.height - line).rounded() / 2)
+            if editor.textContainerInset.height != above { editor.textContainerInset.height = above }
+        }
         // An empty one can be clicked everywhere.
         editor.minSize = contentSize
     }
@@ -85,6 +94,7 @@ final class PatternTextView: NSTextView {
 
     weak var model: RenameModel?
     var capsules = false
+    var plainFont: NSFont { capsules ? Self.font : Self.typewriter }
     var changed: ((String) -> Void)?
 
     override init(frame: NSRect, textContainer: NSTextContainer?) {
@@ -112,7 +122,7 @@ final class PatternTextView: NSTextView {
     required init?(coder: NSCoder) { fatalError() }
 
     private var look: [NSAttributedString.Key: Any] {
-        [.font: capsules ? Self.font : Self.typewriter, .foregroundColor: NSColor.textColor]
+        [.font: plainFont, .foregroundColor: NSColor.textColor]
     }
 
     /// A field takes its steps for Undo with it. They're kept by the sheet's window, which all of its fields share and which

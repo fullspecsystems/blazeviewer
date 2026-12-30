@@ -258,6 +258,20 @@ final class RenameTests: XCTestCase {
         }
     }
 
+    /// Text sits in the middle of its field, however tall that is, and Find and Replace with are alike (the owner, 2026-12-29: "a little too high").
+    func testTheTextIsInTheMiddleOfItsField() throws {
+        for height in [20.0, 24, 28] as [CGFloat] {
+            let scroll = PatternScrollView(lines: 1)
+            scroll.frame = NSRect(x: 0, y: 0, width: 300, height: height)
+            scroll.editor.show("folder/x")
+            scroll.tile()
+            let (layout, box) = (try XCTUnwrap(scroll.editor.layoutManager), try XCTUnwrap(scroll.editor.textContainer))
+            layout.ensureLayout(for: box)
+            let middle = layout.usedRect(for: box).midY + scroll.editor.textContainerOrigin.y
+            XCTAssertEqual(middle, height / 2, accuracy: 0.6, "\(height)")
+        }
+    }
+
     /// A click on a heading sorts the list, the third one takes that back, and no name is another because of it.
     func testTheHeadingsSortAndRowsAreCopied() throws {
         open()

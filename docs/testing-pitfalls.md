@@ -251,6 +251,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
 - **"Found invalid metadata files for crate" on Windows, for a crate that has just been built:** read the note below it. With "The paging file is too small for
   this operation to complete (os error 1455)", nothing is wrong with the file: the computer had no memory left to give while many programs were linked at once.
   See what else is running there, and run it again. (Hit 2026-12-29.)
+- **A few tests of the core time out, always the same ones, and pass by themselves:** look how many entries `$TMPDIR` has. Tests that show a folder's
+  neighbours list the folder around their own, and with 65,000 leftovers of earlier runs and many tests at once that takes too long ("no answer: ... tree
+  true"). Run with an empty one: `TMPDIR=$(mktemp -d)/ cargo test ...`. (Hit 2026-12-29.)
 - **`cargo check | tail` succeeds when the check fails,** since the shell reports the last command of a pipe. A second run is
   quiet too, because nothing is compiled again. Look for `error` in the output, or use `set -o pipefail`. (Hit 2026-07-14.)
 - **A test break can stay on `main` unseen:** the winit app doesn't build on a Mac, and `cargo check` without `--tests` leaves tests out.
