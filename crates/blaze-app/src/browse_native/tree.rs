@@ -777,7 +777,7 @@ unsafe fn tree_proc_body(
             if let Some((node, false)) = hit(h, x, y) {
                 if let Some(path) = node.path() {
                     let pinned = SHARED.with(|s| s.borrow().pins.iter().any(|p| p == path));
-                    super::folder_menu(h, x, y, path, pinned, None, None, None);
+                    super::folder_menu(h, x, y, path, pinned, None, None, None, None);
                 }
             }
             return LRESULT(0);
