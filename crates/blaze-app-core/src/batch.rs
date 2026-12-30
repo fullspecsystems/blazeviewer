@@ -120,8 +120,8 @@ pub(crate) struct Batch {
     /// Someone has gone to another folder since.
     pub elsewhere: bool,
     pub since: Instant,
-    /// It takes long enough that something was said.
-    pub said: bool,
+    /// It takes long enough that something was said, and when it was last.
+    pub said: Option<Instant>,
 }
 
 /// "1 photo", "12 photos", or "12 items" when there are others among them.
@@ -132,6 +132,11 @@ pub(crate) fn count(n: usize, photos: bool) -> String {
 }
 
 const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
+
+/// A file or folder that stayed where it was because somebody has stopped the command.
+pub(crate) fn is_stop(why: &str) -> bool {
+    why.starts_with(crate::copying::STOPPED)
+}
 
 /// By its name: whether the words can say "photo".
 pub(crate) fn is_picture(path: &Path) -> bool {
@@ -258,7 +263,7 @@ impl Batch {
                 format!("Couldn't bring back {name}")
             }
         };
-        if self.total == 1 {
+        if self.total == 1 && !is_stop(&why) {
             let reason = crate::quick_sort::reason(&why);
             self.says = Some(what + &reason.map_or(String::new(), |why| format!(". {why}")));
         }
@@ -300,6 +305,42 @@ impl Batch {
             What::NewFolder => "Making a folder…".to_string(),
             What::Undo => format!("Bringing back {n}…"),
         }
+    }
+
+    /// Whether Esc can stop it, and then the message says so. The rest of an Undo would have none, and the others take no time.
+    pub fn can_stop(&self) -> bool {
+        matches!(self.what, What::Trash | What::Delete | What::File { .. })
+    }
+
+    /// How far it is. `now`: the bytes of the file it's at, and how many that has. Without a size it's a folder.
+    pub fn how_far(&self, now: Option<(u64, Option<u64>)>) -> String {
+        let doing = match &self.what {
+            What::Trash => format!("Moving to the {TRASH}"),
+            What::Delete => "Deleting".to_string(),
+            What::File { to, mode, .. } => match mode {
+                SortMode::Move => format!("Moving to {to}"),
+                SortMode::Copy => format!("Copying to {to}"),
+            },
+            _ => return self.working(),
+        };
+        let done = (self.total > 1).then(|| {
+            format!(
+                "{} of {}",
+                number(self.total - self.left),
+                number(self.total)
+            )
+        });
+        let part = now.map(|(bytes, of)| match of {
+            Some(of) => format!("{}%", (bytes.min(of) * 100).checked_div(of).unwrap_or(0)),
+            None => crate::meta::human_bytes(bytes),
+        });
+        let far = match (done, part) {
+            (None, None) => return format!("{} Esc stops.", self.working()),
+            (Some(done), Some(part)) => format!("{done}, and {part} of the next"),
+            (None, Some(far)) if !far.ends_with('%') => format!("{far} so far"),
+            (Some(far), None) | (None, Some(far)) => far,
+        };
+        format!("{doing}: {far}. Esc stops.")
     }
 
     /// When some of it worked.
@@ -355,6 +396,9 @@ impl Batch {
 
     /// What didn't. `None` when everything did.
     pub fn problem(&self) -> Option<String> {
+        if self.failed.iter().any(|(_, why)| is_stop(why)) {
+            return Some(self.stopped());
+        }
         let one = self.later.first().filter(|_| self.total == 1);
         let one = one.map(|_| crate::engine::file_name_of(&self.failed[0].0 .1.to_string_lossy()));
         let first = one
@@ -398,14 +442,22 @@ impl Batch {
         Some(parts.join(". "))
     }
 
-    fn failures(&self) -> Option<String> {
-        let (_, first) = self.failed.first()?;
-        let of = count(self.total, self.photos);
-        let n = match self.failed.len() {
-            all if all == self.total => of,
-            some => format!("{} of {of}", number(some)),
-        };
-        let what = match &self.what {
+    /// Somebody has stopped it. The others are where they were.
+    fn stopped(&self) -> String {
+        let done = self.done();
+        let what = self.was();
+        match done {
+            0 => format!("Stopped. Nothing was {what}"),
+            _ => {
+                let was = if done == 1 { "was" } else { "were" };
+                let of = count(self.total, self.photos);
+                format!("Stopped. {} of {of} {was} {what}", number(done))
+            }
+        }
+    }
+
+    fn was(&self) -> String {
+        match &self.what {
             What::Trash => format!("moved to the {TRASH}"),
             What::Delete => "deleted".into(),
             What::File { to, mode, .. } => match mode {
@@ -415,7 +467,17 @@ impl Batch {
             What::Rename => "renamed".into(),
             What::NewFolder => "made".into(),
             What::Undo => "brought back".into(),
+        }
+    }
+
+    fn failures(&self) -> Option<String> {
+        let (_, first) = self.failed.first()?;
+        let of = count(self.total, self.photos);
+        let n = match self.failed.len() {
+            all if all == self.total => of,
+            some => format!("{} of {of}", number(some)),
         };
+        let what = self.was();
         if !self.later.is_empty() {
             return Some(format!("{n} couldn't be {what}. {NOT_THERE}"));
         }
@@ -488,8 +550,46 @@ mod tests {
                 .collect(),
             elsewhere: false,
             since: Instant::now(),
-            said: false,
+            said: None,
         }
+    }
+
+    #[test]
+    fn it_says_how_far_it_is() {
+        let to = |total, left, what| {
+            let mut b = batch(what, total, &[]);
+            b.left = left;
+            b
+        };
+        let copy = || What::File {
+            to: "Trip".into(),
+            mode: SortMode::Copy,
+            shown: true,
+        };
+        let b = to(1_240, 183, copy());
+        assert_eq!(
+            b.how_far(None),
+            "Copying to Trip: 1,057 of 1,240. Esc stops."
+        );
+        let film = Some((3_400, Some(10_000)));
+        assert_eq!(
+            to(3, 2, copy()).how_far(film),
+            "Copying to Trip: 1 of 3, and 34% of the next. Esc stops."
+        );
+        assert_eq!(
+            to(1, 1, copy()).how_far(film),
+            "Copying to Trip: 34%. Esc stops."
+        );
+        let folder = Some((4_200_000_000, None));
+        assert_eq!(
+            to(1, 1, copy()).how_far(folder),
+            "Copying to Trip: 4.2 GB so far. Esc stops."
+        );
+        assert_eq!(
+            to(1, 1, copy()).how_far(None),
+            "Copying 1 photo to Trip… Esc stops."
+        );
+        assert!(!to(5, 2, What::Undo).how_far(None).contains("Esc"));
     }
 
     /// A card with 10,000 files said "Bringing back 10000 photos…" where the dialog had said "Rename 10,000 Files"

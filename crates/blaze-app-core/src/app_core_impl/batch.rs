@@ -396,7 +396,7 @@ impl AppCore {
             from_trash: false,
             elsewhere: false,
             since: self.now,
-            said: false,
+            said: None,
         });
     }
 
@@ -587,7 +587,11 @@ impl AppCore {
             return;
         };
         let mut b = batches.remove(at);
-        for ((_, path), why) in &b.failed {
+        for ((_, path), why) in b
+            .failed
+            .iter()
+            .filter(|(_, why)| !crate::batch::is_stop(why))
+        {
             let (file, why) = (crate::console::file(path), crate::console::reason(why));
             eprintln!("{}: {file}: {why}", b.working());
         }
@@ -884,15 +888,49 @@ impl AppCore {
         self.batch_ended(id);
     }
 
-    /// Say that something is happening, when it takes long enough to wonder.
+    /// Say what's happening when it takes long enough to wonder, and how far it is every second from then on. Not while somebody is asked something, and
+    /// quitting has a message of its own.
     pub(super) fn batch_takes_long(&mut self) {
         let now = self.now;
-        let late = |b: &&mut Batch| !b.said && now.saturating_duration_since(b.since) > SAY_AFTER;
-        if let Some(b) = self.selection.batches.iter_mut().find(late) {
-            b.said = true;
-            let working = b.working();
-            self.show_toast(&working);
+        if self.dialog_open || self.quitting() {
+            return;
         }
+        let due = |b: &&mut Batch| match b.said {
+            None => now.saturating_duration_since(b.since) > SAY_AFTER,
+            Some(said) => b.can_stop() && now >= said + Duration::from_secs(1),
+        };
+        // One after the other goes through the queue, so the first one is what it's at.
+        let mut running = self.selection.batches.iter_mut();
+        let first = running.find(|b| b.said.is_none() || b.can_stop());
+        if let Some(b) = first.filter(due) {
+            b.said = Some(now);
+            let far = self
+                .quick_sort_queue
+                .as_ref()
+                .and_then(|q| q.meter.how_far());
+            let words = match b.can_stop() {
+                true => b.how_far(far),
+                false => b.working(),
+            };
+            self.show_toast(&words);
+        }
+    }
+
+    /// Esc while files are moved, copied or deleted, once the message says that it stops them. What's done stays done and can be undone, and the others stay
+    /// where they are. `true`: there was something to stop.
+    pub(super) fn esc_stops_files(&mut self) -> bool {
+        if self.quitting() {
+            return false;
+        }
+        let running = self.selection.batches.iter();
+        let ids: Vec<u64> = running
+            .filter(|b| b.said.is_some() && b.can_stop())
+            .map(|b| b.id)
+            .collect();
+        if let Some(queue) = &self.quick_sort_queue {
+            ids.iter().for_each(|&id| queue.meter.stop(id));
+        }
+        !ids.is_empty()
     }
 }
 
