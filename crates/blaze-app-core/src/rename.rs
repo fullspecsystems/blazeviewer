@@ -103,6 +103,34 @@ pub fn name_trouble(name: &str) -> Option<&'static str> {
     None
 }
 
+/// The name somebody has typed, with the file's ending if they've left that out. A photo called "Ferry" is no photo any more, for no program. An ending is
+/// only theirs when it's one that Blaze knows, or when Blaze didn't know the file before: "Day 1.5" has none.
+pub(crate) fn with_ending(old: &str, typed: &str) -> String {
+    let known = |name: &str| crate::video::classify_library_file(Path::new(name)).is_some();
+    let ending = |name: &str| {
+        let end = Path::new(name).extension()?.to_str()?.to_string();
+        let packed = blaze_source::archive_kind(Path::new(name)).is_some();
+        let double = packed
+            && name
+                .to_ascii_lowercase()
+                .ends_with(&format!(".tar.{end}").to_ascii_lowercase());
+        let from = name.len() - end.len() - if double { 4 } else { 0 };
+        Some(name[from..].to_string()).filter(|e| !e.is_empty())
+    };
+    let Some(its) = ending(old) else {
+        return typed.to_string();
+    };
+    let theirs = ending(typed).is_some_and(|e| {
+        e.eq_ignore_ascii_case(&its)
+            || known(typed)
+            || !known(old) && e.contains(char::is_alphabetic)
+    });
+    match theirs {
+        true => typed.to_string(),
+        false => format!("{}.{its}", typed.trim_end_matches('.')),
+    }
+}
+
 /// What the system calls a copy beside the first one: "a copy" and "a copy 2" in Finder, "a - Copy" and "a - Copy (2)" in Explorer.
 pub(crate) fn twin_name(stem: &str, n: u32) -> String {
     if cfg!(target_os = "macos") {

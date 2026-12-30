@@ -335,7 +335,9 @@ final class MenuBar: NSObject {
 
     private func syncRename() {
         let browse = model?.browse
-        let browsing = browse.flatMap { $0.state.hasKeys ? ($0.state.selected > 1 ? $0.pickedCount : $0.state.selected) : nil }
+        // With no blue row it's about the photo that has the eye in the list, if it's in there.
+        let inBrowse = browse?.state.hasKeys == true && model?.onlyTheEyeIsMeant != true
+        let browsing = browse.flatMap { inBrowse ? ($0.state.selected > 1 ? $0.pickedCount : $0.state.selected) : nil }
         let commands = Self.renameCommands(
             file: canQuickSort, checked: browsing == nil ? model?.checkedToRename ?? 0 : 0, browsing: browsing, onlyFiles: browse?.onlyFilesPicked ?? true)
         for command in commands {

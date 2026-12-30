@@ -2666,6 +2666,17 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 382,
+        "title": "Rename many: an Extension setting (Keep, Lowercase, Common form)",
+        "description": "The owner, 2026-12-29: \"Does rename allow you to rename the file extension if you want to? For instance, to homogenize jpeg -> jpg\". One file: yes, by typing it. Many: never today. Proposed to them, not objected to so far: a menu beside Duplicate names. Keep (the default), Lowercase (.JPG to .jpg), Common form (also lowercase, .jpeg to .jpg, .tiff to .tif, .mpeg to .mpg). It works with all four ways and by itself, with the rest left empty. Only endings that mean the same thing are swapped, never .png to .jpg. Case-only renames must work on a drive that ignores case. Build it with #381.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          381
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

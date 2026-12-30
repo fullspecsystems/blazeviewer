@@ -179,6 +179,10 @@ impl AppCoreHandle {
         self.core.checked_to_rename()
     }
 
+    pub(crate) fn only_the_eye_is_meant(&self) -> bool {
+        self.core.only_the_eye_is_meant()
+    }
+
     pub(crate) fn file_to_name(&self) -> String {
         self.core.file_to_name().unwrap_or_default()
     }

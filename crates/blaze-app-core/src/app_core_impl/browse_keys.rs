@@ -111,6 +111,12 @@ impl AppCore {
         keeps
     }
 
+    /// Nothing is selected in the list, and the photo on screen is in it.
+    pub fn only_the_eye_is_meant(&self) -> bool {
+        let view = self.browse_view();
+        view.selected == 0 && !view.viewer_is_elsewhere && self.displayed_item.is_some()
+    }
+
     /// The same for a command from the menu bar.
     pub(super) fn browse_command(&mut self, action: Action) -> bool {
         self.browse.has_keys && self.browse_does(of_command(action))
@@ -155,6 +161,9 @@ impl AppCore {
             Meaning::PickNone => self.browse_pick_none(),
             Meaning::View => _ = self.browse_view_picked(),
             Meaning::Trash => self.browse_trash_picked(),
+            // With no blue row it's the photo that has the eye in this list (Fabio, 2026-12-29), and never one from somewhere else.
+            Meaning::Rename if self.only_the_eye_is_meant() => self.rename_shown(),
+            Meaning::AdvancedRename if self.only_the_eye_is_meant() => self.advanced_rename_shown(),
             Meaning::Rename => self.browse_name_picked(),
             Meaning::AdvancedRename => self.browse_rename_picked(),
             Meaning::Copy => self.browse_copy_picked(false),

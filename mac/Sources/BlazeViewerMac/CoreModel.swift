@@ -173,6 +173,7 @@ final class CoreModel {
     /// The window for renaming many files, while there is one.
     @ObservationIgnored private var renamePanel: RenamePanel?
 
+    var onlyTheEyeIsMeant: Bool { core.only_the_eye_is_meant() }
     var checkedToRename: Int { Int(core.checked_to_rename()) }
 
     /// The name of the file on screen that gets another one.

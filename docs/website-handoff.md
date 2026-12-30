@@ -52,6 +52,9 @@ Folder, Undo, deleting or moving files.
   of a number. Worth a sentence in the guide, because people will ask.
 - **Browse and the viewer:** they go together until somebody goes elsewhere in Browse. Then a button beside View Folder has an eye and the name of
   the viewer's folder, and leads there. The same eye marks the photo in the list and the folder in the tree.
+  When the photo is inside a folder that's listed, the eye is right after that folder's name.
+- **Grid or list by key:** Command-1 and Command-2 on the Mac, Ctrl+Shift+2 and Ctrl+Shift+6 on Windows. View > Browse as Grid, Browse as List. They open Browse if
+  it's closed. Linux has only the list.
 - **Viewing:** several selected files viewed together have a section of their own at the top of the sidebar, "6 Files". Back leads to the folder, and
   the x leads back for good. It's gone when something else is opened, and never saved.
 - **Files and folders:** Rename (F2, on the Mac also Shift-Return), New Folder (Shift-Command-N, Ctrl+Shift+N), dragging, Copy and Paste
@@ -61,6 +64,9 @@ Folder, Undo, deleting or moving files.
 - **Limits to mention:** archives open in the viewer and not in the list. What other programs change shows up when you come back to Blaze. No Redo yet.
 - **Privacy:** which folder Browse was in is not remembered. Your pins, the sidebar, the layout, its sizes and columns, and the order are.
 - **Pictures:** on the Mac with macOS 27 in both themes, and on Windows (`PB_SHOT_BROWSE=1` draws the welcome screen with Browse). Made-up files only.
+
+- **Rename, one file:** the small dialog has the name selected and not its ending. Without an ending the file keeps its old one; typing another one that Blaze knows
+  changes it (`.jpeg` to `.jpg`).
 
 **Unreleased · Rowan · A sound for the Trash (Mac)**
 

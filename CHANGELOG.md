@@ -14,13 +14,15 @@ with any pre-release suffix carried only by the tag.
   Mac and on Windows it can also show a grid. Click a photo and it's on screen. Hold a key to blaze, and the list keeps up.
 - Browse remembers how you left it: list or grid, the order, the size of the pictures, which columns are shown, and how wide it and
   its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
+- Command-1 shows Browse as a grid and Command-2 as a list, as in Finder. On Windows it's Ctrl+Shift+2 and Ctrl+Shift+6, as in Explorer. Both are in
+  the View menu.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
   folders that aren't downloaded, the number appears once you've opened them.
 - Select several files in Browse to view just those. The sidebar then has a section called Viewing, and Back leads to the folder
   you came from.
-- An eye marks the photo you're viewing, and its folder in the sidebar. When Browse shows another folder, a button with the name of
+- An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, a button with the name of
   the one you're viewing leads back to it.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
   also from and to Finder or Explorer. Undo takes each step back. Nothing is replaced: a file whose name is taken gets a number.
@@ -32,6 +34,7 @@ with any pre-release suffix carried only by the tag.
 - That list has a window of its own, beside the viewer. You can go on looking at photos or playing a song while it's open. Click a row to see
   that file, click a heading to sort, and copy rows as text.
 - Rename is in the File menu, too, and on F2. It works without Browse: for the photo on screen, or for all the photos you've checked.
+  If you leave out the ending of a name, the file keeps the one it had.
 - Patterns for names can be typed or pasted as text, too, such as `%artist%/[%album%/]%title%`, and Find takes regular expressions.
 - A photo and its Live Photo video, or a RAW file and its JPEG, always get the same name. Nothing is ever replaced.
 - On the Mac, Empty Trash is in the File menu, with Finder's shortcut, Shift-Command-Backspace. Blaze asks Finder to do it, so macOS asks once

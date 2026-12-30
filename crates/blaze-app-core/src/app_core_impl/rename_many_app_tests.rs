@@ -742,3 +742,33 @@ fn with_checked_photos_its_about_those() {
     core.dispatch_action(Action::Rename);
     assert_eq!(core.file_to_name().as_deref(), Some("b.jpg"));
 }
+
+/// Somebody types over the whole name and forgets the ending (found by Fabio, 2026-12-29): the photo was called "x" and gone from every list. It keeps its
+/// ending, unless somebody types another one that Blaze knows.
+#[test]
+fn a_photo_keeps_its_ending() {
+    for (old, typed, new) in [
+        ("a.jpg", "x", "x.jpg"),
+        ("a.jpg", "x.", "x.jpg"),
+        ("a.JPG", "Day 1.5", "Day 1.5.JPG"),
+        ("a.jpg", "Trip v.2 final", "Trip v.2 final.jpg"),
+        ("a.jpg", "b.jpg", "b.jpg"),
+        ("a.jpg", "b.JPG", "b.JPG"),
+        ("a.jpeg", "b.jpg", "b.jpg"),
+        ("notes.txt", "todo.md", "todo.md"),
+        ("notes.txt", "todo", "todo.txt"),
+        ("a.tar.gz", "b", "b.tar.gz"),
+        ("README", "LIESMICH", "LIESMICH"),
+        ("README", "a.txt", "a.txt"),
+    ] {
+        assert_eq!(crate::rename::with_ending(old, typed), new, "{old} {typed}");
+    }
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    core.mark_resolved(0);
+    core.dispatch_action(Action::Rename);
+    core.name_file("ferry").unwrap();
+    until(&mut core, "the new name", |core| {
+        core.poll_quick_sort();
+        core.source.path(0) == Some(&*trip.0.join("ferry.jpg"))
+    });
+}
