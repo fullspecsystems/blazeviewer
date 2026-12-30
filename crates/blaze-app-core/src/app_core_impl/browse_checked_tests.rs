@@ -406,3 +406,26 @@ fn what_is_checked_is_brought_together() {
     settle(&mut core);
     assert_eq!(titles(&core), None);
 }
+
+/// Undo takes copies away again, and what was checked before is checked.
+#[test]
+fn undoing_a_copy_of_what_is_checked_brings_the_checks_back() {
+    let (_dir, root) = tree(&["trip/a.jpg", "other/c.jpg", "best/d.jpg"]);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    for (folder, name) in [("trip", "a.jpg"), ("other", "c.jpg")] {
+        core.browse_to(root.join(folder));
+        settle(&mut core);
+        assert!(core.browse_check(row(&core, name), false));
+    }
+    core.browse_to(root.join("best"));
+    settle(&mut core);
+    assert!(core.browse_put_checked(None, false));
+    done(&mut core);
+    assert!(root.join("best/c.jpg").exists());
+    assert_eq!(core.browse_checked().count, 0);
+    core.undo();
+    done(&mut core);
+    assert!(!root.join("best/c.jpg").exists() && root.join("other/c.jpg").exists());
+    assert_eq!(core.browse_checked().count, 2);
+}
