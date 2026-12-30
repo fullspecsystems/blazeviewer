@@ -461,6 +461,13 @@ final class MenuBar: NSObject {
         return item
     }
 
+    /// Finder's Command-1 and Command-2, from the keymap (the owner, 2026-12-29).
+    private func browseLayoutItems() -> [NSMenuItem] {
+        let (grid, list) = (item("browse_grid", "Browse as Grid"), item("browse_list", "Browse as List"))
+        (model?.browse.gridItem, model?.browse.listItem) = (grid, list)
+        return [grid, list]
+    }
+
     /// In Browse the checked files are one thing and the selected rows another, which the commands are about (task #361).
     private func pickCheckedItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Select Checked Files", action: #selector(pickCheckedFiles), keyEquivalent: "")
@@ -850,7 +857,7 @@ final class MenuBar: NSObject {
             item("full_exif", "Show Detailed Info", key: "i"),
             item("folder_tree", "Show Folder Tree"),
             item("thumbnails", "Show Thumbnails"),
-        ] + (BrowseModel.isOn ? [browseItem()] : []) + [
+        ] + (BrowseModel.isOn ? [browseItem()] + browseLayoutItems() : []) + [
             // Export mode takes the Inspector's place (task #89); E toggles it.
             item("export_mode", "Export Mode"),
             item("toggle_panels", "Hide Panels"),

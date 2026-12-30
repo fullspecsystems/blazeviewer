@@ -782,6 +782,8 @@ impl AppCore {
             Action::FullExif => self.toggle_info(true),
             Action::Help => self.toggle_help(),
             Action::Browse => self.toggle_browse(),
+            Action::BrowseGrid => self.browse_as(crate::browse::Layout::Grid),
+            Action::BrowseList => self.browse_as(crate::browse::Layout::List),
             Action::FolderTree => self.toggle_folder_tree(),
             Action::Thumbnails => self.toggle_thumbnails(),
             Action::ToggleSelected => self.toggle_selected(),
@@ -1151,6 +1153,10 @@ impl AppCore {
     pub fn handle_dialog_resolved(&mut self, result: contract::DialogResult) {
         use contract::{CoreEffect as E, DialogKind, DialogResult as R};
         match result {
+            // The rename window isn't in anybody's way, so closing it stops nothing else: an archive may be opening behind it.
+            R::Dismissed(Some(DialogKind::RenameMany)) if self.rename_many.has_window => {
+                self.rename_cancel()
+            }
             R::Dismissed(kind) => {
                 // The Esc that dismisses a focused dialog also leaks to the main window as a
                 // trailing/synthetic press once focus snaps back — briefly guard quit-on-Esc so

@@ -187,7 +187,12 @@ impl AppCore {
 
     /// How many checked files Rename is about while the photo has the keys. 0: it's about the file on screen.
     pub fn checked_to_rename(&self) -> usize {
-        self.selected_files().len()
+        // Asked with every frame where the menu is drawn like that.
+        let on_disk = |&&item: &&usize| {
+            let path = self.source.path(item);
+            path.is_some_and(|p| blaze_source::photo_library_of(p).is_none())
+        };
+        self.selection.items().iter().filter(on_disk).count()
     }
 
     /// The checked files, in the list for many (the owner, 2026-12-29). Nothing happens before somebody has seen them all there.
@@ -460,6 +465,8 @@ impl AppCore {
 
     pub fn rename_cancel(&mut self) {
         if self.rename_many.desk.take().is_some() {
+            // Whoever holds Esc a moment too long doesn't quit Blaze with it.
+            self.esc_guard_until = Some(self.now + Duration::from_millis(300));
             self.close_rename_list();
             self.emit_panels_changed();
         }

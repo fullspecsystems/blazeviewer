@@ -171,6 +171,16 @@ impl AppCore {
         b.visible && !(b.filter.trim().is_empty() && b.types.is_empty())
     }
 
+    /// Finder's Command-1 and Command-2. With Browse closed they open it that way. Linux has no grid yet.
+    pub(super) fn browse_as(&mut self, layout: Layout) {
+        if layout == Layout::List || cfg!(any(target_os = "macos", windows, test)) {
+            self.browse_set_layout(layout);
+        }
+        if !self.browse.visible {
+            self.toggle_browse();
+        }
+    }
+
     /// A grid or a list, of the same rows. Kept for the next start.
     pub fn browse_set_layout(&mut self, layout: Layout) {
         if self.browse.layout != layout {

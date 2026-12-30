@@ -651,6 +651,24 @@ fn the_window_leaves_the_viewer_alone_and_follows_its_files() {
     );
 }
 
+/// Esc in it closes it and nothing else (found by Ember), and holding the key doesn't go on to quit Blaze.
+#[test]
+fn closing_the_window_stops_nothing_else() {
+    let (trip, mut core) = Trip::new(&["a.jpg"]);
+    core.rename_many.has_window = true;
+    core.rename_many(trip.at(&["a.jpg"]), Vec::new());
+    core.effects.clear();
+    let kind = Some(contract::DialogKind::RenameMany);
+    let gone = contract::DialogResult::Dismissed(kind);
+    core.handle(contract::CoreEvent::DialogResolved(gone));
+    assert!(core.rename_view().is_none() && core.esc_guard_until.is_some());
+    let other = |e: &_| {
+        use contract::CoreEffect as E;
+        matches!(e, E::CancelArchiveLoad | E::CloseDialog)
+    };
+    assert!(!core.effects.iter().any(other));
+}
+
 /// It's about other files now, or none are left.
 #[test]
 fn the_window_takes_other_files_and_goes_with_the_last_one() {

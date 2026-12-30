@@ -181,6 +181,9 @@ final class BrowseModel {
     @ObservationIgnored let on: Bool
     /// Its line in the View menu, which has a check while Browse is open.
     @ObservationIgnored weak var menuItem: NSMenuItem?
+    /// View > as Grid and as List.
+    @ObservationIgnored weak var gridItem: NSMenuItem?
+    @ObservationIgnored weak var listItem: NSMenuItem?
     /// Browse's column with Favorites, pins, drives and folders. View > Hide Sidebar takes it away, and the core remembers.
     private(set) var sidebar = true
     @ObservationIgnored weak var sidebarItem: NSMenuItem?
@@ -225,6 +228,8 @@ final class BrowseModel {
         }
         if sidebar != side { sidebar = side }
         menuItem?.state = new.visible ? .on : .off
+        gridItem?.state = new.visible && new.grid ? .on : .off
+        listItem?.state = new.visible && !new.grid ? .on : .off
         sidebarItem?.title = side ? "Hide Sidebar" : "Show Sidebar"
         sidebarItem?.isEnabled = new.visible
         // What's set to what it was would still be drawn anew.

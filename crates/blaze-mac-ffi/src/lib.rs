@@ -4532,7 +4532,14 @@ impl AppCoreHandle {
         };
         let chord = BlazeKey::from_name(key).map(|k| mods.chord_with(k));
         match chord.and_then(|c| self.core.keymap.action_for(&c)) {
-            Some(action) => matches!(action, Action::Export | Action::ExportMode | Action::Browse),
+            Some(action) => matches!(
+                action,
+                Action::Export
+                    | Action::ExportMode
+                    | Action::Browse
+                    | Action::BrowseGrid
+                    | Action::BrowseList
+            ),
             // ⇧⌘E is the menu's.
             None => {
                 let menu = blaze_app_core::keymap::macos_menu_chord(Action::Export);

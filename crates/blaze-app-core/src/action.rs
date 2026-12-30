@@ -137,6 +137,10 @@ pub enum Action {
     FolderTree,
     /// Show Browse, the file browser beside the picture, or put it away (`Cmd+B`, or `Ctrl+B`; task #260).
     Browse,
+    /// Browse as a grid of pictures, or as a list, and open it if it isn't: Finder's Command-1 and Command-2 (the owner, 2026-12-29), and Explorer's keys for
+    /// large icons and details.
+    BrowseGrid,
+    BrowseList,
     /// Toggle the Thumbnails strip (`Shift+T`, task #83): the left pane's second tab
     /// beside Folders — a scrollable vertical strip of neighbor thumbnails with
     /// click-to-jump. Inspector-style per-tab semantics: opens the pane on the
@@ -300,6 +304,9 @@ const BASE_ACTIONS: &[Action] = &[
     Action::FullExif,
     Action::Help,
     Action::Browse,
+    #[cfg(any(target_os = "macos", windows))]
+    Action::BrowseGrid,
+    Action::BrowseList,
     Action::FolderTree,
     Action::Thumbnails,
     Action::ToggleSelected,
@@ -483,6 +490,8 @@ impl Action {
             Action::FullExif => "full_exif",
             Action::Help => "help",
             Action::Browse => "browse",
+            Action::BrowseGrid => "browse_grid",
+            Action::BrowseList => "browse_list",
             Action::FolderTree => "folder_tree",
             Action::Thumbnails => "thumbnails",
             Action::ToggleSelected => "toggle_selected",
@@ -624,6 +633,8 @@ impl Action {
             Action::FullExif => "Detailed info panel",
             Action::Help => "Keyboard help",
             Action::Browse => "Browse",
+            Action::BrowseGrid => "Browse as grid",
+            Action::BrowseList => "Browse as list",
             Action::FolderTree => "Folder tree",
             Action::Thumbnails => "Thumbnails",
             Action::ToggleSelected => "Select or deselect",

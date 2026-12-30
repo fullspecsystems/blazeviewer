@@ -362,6 +362,9 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::ShowImageText,
             Action::Help,
             Action::Browse,
+            #[cfg(any(target_os = "macos", windows))]
+            Action::BrowseGrid,
+            Action::BrowseList,
             Action::FolderTree,
             Action::Thumbnails,
             Action::TogglePanels,
@@ -924,6 +927,14 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::Browse, "Cmd+B"),
         #[cfg(not(target_os = "macos"))]
         one(Action::Browse, "Ctrl+B"),
+        #[cfg(target_os = "macos")]
+        one(Action::BrowseGrid, "Cmd+1"),
+        #[cfg(target_os = "macos")]
+        one(Action::BrowseList, "Cmd+2"),
+        #[cfg(windows)]
+        one(Action::BrowseGrid, "Ctrl+Shift+2"),
+        #[cfg(not(target_os = "macos"))]
+        one(Action::BrowseList, "Ctrl+Shift+6"),
         // The folder-tree overlay — Shift+F beside bare-F fullscreen (distinct chords).
         one(Action::FolderTree, "Shift+F"),
         // The Thumbnails strip — Shift+T beside Shift+F: the left pane's tab pair

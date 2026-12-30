@@ -233,6 +233,8 @@ fn leaves_the_photo_alone(action: Action) -> bool {
             | FullExif
             | Help
             | Browse
+            | BrowseGrid
+            | BrowseList
             | FolderTree
             | Thumbnails
             | TogglePanels

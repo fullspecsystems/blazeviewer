@@ -295,4 +295,24 @@ mod tests {
         assert_eq!(read(broken), (None, Some(*Layout::Grid.sizes().end())));
         assert_eq!(read(""), (None, None));
     }
+
+    /// Command-1 and Command-2 in Finder. They open it as well, and never close it.
+    #[test]
+    fn a_key_for_the_grid_and_one_for_the_list() {
+        let mut core = test_core();
+        core.persist_prefs = false;
+        core.show_browse(false);
+        for (action, layout) in [
+            (Action::BrowseGrid, Layout::Grid),
+            (Action::BrowseGrid, Layout::Grid),
+            (Action::BrowseList, Layout::List),
+        ] {
+            core.dispatch_action(action);
+            let now = (core.browse.visible, core.browse_view().layout);
+            assert_eq!(now, (true, layout), "{action:?}");
+        }
+        // Also from the list, where the keys are Browse's.
+        core.browse_take_keys(true);
+        assert!(!core.browse_command(Action::BrowseGrid));
+    }
 }
