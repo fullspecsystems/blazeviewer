@@ -140,10 +140,10 @@ impl Mark {
     pub fn sentence(&self) -> String {
         match self {
             Mark::Duplicate { stays: false } => {
-                "Another file has that name, so this one gets a number.".into()
+                "Another file would get the same name, so this one gets a number.".into()
             }
             Mark::Duplicate { stays: true } => {
-                "Another file has that name, so this one stays as it is.".into()
+                "Another file would get the same name, so this one stays as it is.".into()
             }
             Mark::Shortened => "The disk doesn't take a longer name.".into(),
             Mark::Missing(field) => format!("This file has no {field}, so it stays as it is."),

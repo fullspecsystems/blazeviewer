@@ -366,6 +366,7 @@ impl AppCoreHandle {
         core.native_thumbs = true; // the SwiftUI Thumbnails strip (task #83)
         core.native_toast = true;
         core.rename_many.has_dialog = true; // task #369
+        core.rename_many.has_window = true;
         core.native_info = true;
         core.shows_dates = true;
         core.native_play = true;
@@ -4862,7 +4863,12 @@ impl AppCoreHandle {
                     if kind == contract::DialogKind::CopyPrompt {
                         self.dialog_message = blaze_app_core::frame_capture::COPY_PROMPT.join("\n");
                     }
-                    if kind != contract::DialogKind::About {
+                    // Renaming many has a window of its own, which holds nothing up.
+                    let window = [
+                        contract::DialogKind::About,
+                        contract::DialogKind::RenameMany,
+                    ];
+                    if !window.contains(&kind) {
                         self.shown_dialog = Some(kind);
                         self.core.dialog_open = true;
                     }
@@ -5733,6 +5739,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::NameAlbum => "name_album",
                     D::LoseSelection => "lose_selection",
                     D::RenameMany => "rename_many",
+                    D::NameFile => "name_file",
                     D::RenameQuestion => "rename_question",
                     D::RenameInterrupted => "rename_interrupted",
                     D::CopyPrompt => "copy",
@@ -7821,6 +7828,14 @@ mod ffi {
         // it out with the text after it, 1 the file stays, 2 its name now, 3 leave out only the field) and its id.
         fn rename_pieces(&self, text: &str) -> String;
         fn rename_join(&self, pieces: &str) -> String;
+        // The rows' numbers as listed, or sorted by 1 the name now, 2 the new one, 3 the mark; marked: only those with one. Copy has a line for
+        // each. Show has the viewer show that file.
+        fn rename_order(&self, marked: bool, by: u8, down: bool) -> Vec<usize>;
+        fn rename_copy(&self, rows: Vec<usize>, only_new: bool) -> String;
+        fn rename_show(&mut self, n: usize);
+        // ShowDialog("name_file"): the name of the file on screen, and the new one. That returns why it can't be, or has closed the dialog.
+        fn file_to_name(&self) -> String;
+        fn name_file(&mut self, name: &str) -> String;
         fn rename_go(&mut self);
         fn rename_cancel(&mut self);
         // 0 skip, 1 skip all others with the same problem, 2 try again, 3 stop.

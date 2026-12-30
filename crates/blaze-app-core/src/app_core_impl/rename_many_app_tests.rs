@@ -670,3 +670,36 @@ fn the_window_takes_other_files_and_goes_with_the_last_one() {
         c.rename_view().is_none()
     });
 }
+
+/// A click on a heading changes what somebody looks at, and never a name (the owner's wish and Giz's trap, 2026-12-29).
+#[test]
+fn a_heading_sorts_the_list_and_nothing_else() {
+    let (trip, mut core) = Trip::new(&["b.txt", "a10.jpg", "a2.jpg", "c.jpg"]);
+    core.rename_many(
+        trip.at(&["b.txt", "a10.jpg", "a2.jpg", "c.jpg"]),
+        Vec::new(),
+    );
+    let way = Way::Replace {
+        find: "a*".into(),
+        with: "c".into(),
+        regex: false,
+    };
+    core.rename_ask(way, Duplicates::Number);
+    until(&mut core, "the names", |c| c.rename_can_go());
+    let all = core.rename_order(false, SortRows::AsListed, false);
+    assert_eq!(all, [0, 1, 2, 3]);
+    let text = core.rename_copy(&all, false);
+    let sorted = |by, down| core.rename_order(false, by, down);
+    assert_eq!(sorted(SortRows::Current, false), [2, 1, 0, 3]); // a2 comes before a10
+    assert_eq!(sorted(SortRows::Current, true), [3, 0, 1, 2]);
+    let new = core.rename_copy(&sorted(SortRows::New, false), true);
+    let mut names: Vec<&str> = new.split('\n').collect();
+    names.sort_by(|a, b| blaze_source::order::name_cmp(a, b));
+    assert_eq!(new, names.join("\n"));
+    // Those with a mark are together at the top.
+    let marked = core.rename_order(true, SortRows::AsListed, false);
+    assert!(!marked.is_empty());
+    assert_eq!(sorted(SortRows::Mark, false)[..marked.len()], marked);
+    assert_eq!(core.rename_copy(&all, false), text);
+    assert!(text.starts_with("b.txt\tb.txt\na10.jpg\tc"), "{text}");
+}

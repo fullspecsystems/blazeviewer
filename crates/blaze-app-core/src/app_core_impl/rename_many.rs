@@ -97,6 +97,18 @@ pub struct RenameRow {
     pub changes: bool,
 }
 
+/// How the list is sorted. It only changes how somebody looks at it: the numbers go by the files as they were listed, and no name is another because of
+/// a click on a heading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortRows {
+    #[default]
+    AsListed,
+    Current,
+    New,
+    /// Those with a mark first, and the same ones together.
+    Mark,
+}
+
 /// What somebody chooses after a renaming that was interrupted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterCrash {
@@ -307,6 +319,53 @@ impl AppCore {
             trouble: plan.trouble.unwrap_or_default(),
             can_go,
         })
+    }
+
+    /// The rows in this order, or only those with a mark: their numbers for [`rename_row`](Self::rename_row).
+    pub fn rename_order(&self, marked: bool, by: SortRows, down: bool) -> Vec<usize> {
+        let Some((_, plan)) = self.rename_plan() else {
+            return Vec::new();
+        };
+        let mut all: Vec<usize> = match marked {
+            true => plan.marked.to_vec(),
+            false => (0..plan.rows.len().min(plan.names.len())).collect(),
+        };
+        let cmp = blaze_source::order::name_cmp;
+        match by {
+            SortRows::AsListed => {}
+            SortRows::Current => all.sort_by(|&a, &b| cmp(&plan.names[a], &plan.names[b])),
+            SortRows::New => {
+                let new = |n: usize| (plan.rows[n].folders.join("/"), &plan.rows[n].name);
+                let mut named: Vec<_> = all.iter().map(|&n| (new(n), n)).collect();
+                named.sort_by(|((fa, a), _), ((fb, b), _)| cmp(fa, fb).then_with(|| cmp(a, b)));
+                all = named.into_iter().map(|(_, n)| n).collect();
+            }
+            SortRows::Mark => {
+                let word = |n: &usize| plan.rows[*n].mark.as_ref().map(|m| m.word());
+                all.sort_by_cached_key(|n| word(n).map_or((true, String::new()), |w| (false, w)));
+            }
+        }
+        if down {
+            all.reverse();
+        }
+        all
+    }
+
+    /// These rows as text, one line for each: the name it has and the one it gets, with a tab between, or only the new one.
+    pub fn rename_copy(&self, rows: &[usize], only_new: bool) -> String {
+        let Some((_, plan)) = self.rename_plan() else {
+            return String::new();
+        };
+        let line = |&n: &usize| {
+            let (old, row) = (plan.names.get(n)?, plan.rows.get(n)?);
+            let folders: String = row.folders.iter().map(|f| format!("{f}/")).collect();
+            let new = format!("{folders}{}", row.name);
+            Some(match only_new {
+                true => new,
+                false => format!("{old}\t{new}"),
+            })
+        };
+        rows.iter().filter_map(line).collect::<Vec<_>>().join("\n")
     }
 
     /// The `n`th row, or the `n`th of those with a mark.

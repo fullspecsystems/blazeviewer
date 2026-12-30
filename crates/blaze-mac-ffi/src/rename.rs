@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use blaze_app_core::app_core_impl::rename_many::AfterCrash;
+use blaze_app_core::app_core_impl::rename_many::{AfterCrash, SortRows};
 use blaze_app_core::rename_batch::Answer;
 use blaze_app_core::rename_many::{Duplicates, Way};
 use blaze_pattern::{join, pieces, Missing, Piece};
@@ -154,6 +154,35 @@ impl AppCoreHandle {
 
     pub(crate) fn rename_join(&self, text: &str) -> String {
         join(&text.split('\n').filter_map(piece).collect::<Vec<_>>())
+    }
+
+    pub(crate) fn rename_order(&self, marked: bool, by: u8, down: bool) -> Vec<usize> {
+        let by = match by {
+            0 => SortRows::AsListed,
+            1 => SortRows::Current,
+            2 => SortRows::New,
+            _ => SortRows::Mark,
+        };
+        self.core.rename_order(marked, by, down)
+    }
+
+    pub(crate) fn rename_copy(&self, rows: Vec<usize>, only_new: bool) -> String {
+        self.core.rename_copy(&rows, only_new)
+    }
+
+    pub(crate) fn rename_show(&mut self, n: usize) {
+        self.core.now = Instant::now();
+        self.core.rename_show(n, false);
+    }
+
+    pub(crate) fn file_to_name(&self) -> String {
+        self.core.file_to_name().unwrap_or_default()
+    }
+
+    /// Why it can't be that name, or empty.
+    pub(crate) fn name_file(&mut self, name: &str) -> String {
+        self.core.now = Instant::now();
+        self.core.name_file(name).err().unwrap_or_default()
     }
 
     pub(crate) fn rename_go(&mut self) {
