@@ -1158,7 +1158,7 @@ impl SelectionItems {
 
     /// Move and Copy Checked Files as the core calls them now, or grey (`None`).
     pub fn set_put(&self, put: &Option<[String; 2]>) {
-        let words = put_words(put);
+        let words = put_words(put).map(|w| mnemonic_safe(&w));
         self.put_move.set_text(&words[0]);
         self.put_copy.set_text(&words[1]);
         self.put_move.set_enabled(put.is_some());

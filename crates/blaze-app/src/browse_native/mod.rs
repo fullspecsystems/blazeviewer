@@ -805,7 +805,9 @@ fn popup(owner: HWND, x: i32, y: i32, items: &[(usize, &str, u32)]) -> usize {
             if id == 0 {
                 let _ = AppendMenuW(menu, MENU_ITEM_FLAGS(MF_SEPARATOR), 0, PCWSTR::null());
             } else {
-                let text = wide(words);
+                // An & would underline the letter after it and vanish: a folder called "Rock & Roll" showed as "Rock
+                // _Roll" (Armin). None of these menus has access keys.
+                let text = wide(&words.replace('&', "&&"));
                 let _ = AppendMenuW(
                     menu,
                     MENU_ITEM_FLAGS(MF_STRING | flags),
@@ -1170,6 +1172,8 @@ pub struct NativePane {
     /// A name the core refused while the pane still showed older rows: its field opens again on its file's row with the
     /// next sync.
     refused: Option<Kept>,
+    /// A name's field was open at the last sync.
+    was_renaming: bool,
     /// The places of the main window left uncovered for the overlay's popups ([`uncover`](Self::uncover)).
     uncovered: Vec<(i32, i32, i32, i32)>,
     /// How large the pane was then: the region with the holes is made for one size, and what's outside it isn't drawn.
@@ -1316,6 +1320,7 @@ impl NativePane {
             let mut me = NativePane {
                 refused: None,
                 uncovered: Vec::new(),
+                was_renaming: false,
                 uncovered_in: (0, 0),
                 pane,
                 list,
@@ -1654,14 +1659,18 @@ impl NativePane {
         let types_x = as_list_x - self.px(8.0) - types_w;
         Self::place(self.button(ID_TYPES), types_x, line, types_w, field_h);
         let view_w = self.view_w.max(self.px(108.0));
+        // Whether the two have a line of their own goes by the width alone, never by what View says: "View 2 Folders" put
+        // them on their own line and the list two rows down, under the next click (Armin). As on the Mac, by how wide
+        // "View 12 Folders" is, which is what it says, or more than it says, for nearly everybody.
+        let usual_w = self.text_width("View 12 Folders") + self.px(44.0);
         // Go to Viewed's words, beside its eye, are never cut; the bar's lines don't depend on whether it's there.
         let words_w = self.text_width(AppCore::GO_TO_VIEWED) + self.px(40.0);
         let least_filter = self.px(140.0);
         let own_line =
-            types_x - self.px(8.0) - pad - view_w - words_w - self.px(12.0) < least_filter;
+            types_x - self.px(8.0) - pad - usual_w - words_w - self.px(12.0) < least_filter;
         // Only where the two can't stand side by side on their line is it the eye alone, with the name in its tooltip (the
         // owner, 2026-12-30: "it could just become the eye in a narrow pane").
-        let eye_alone = own_line && right - pad < words_w + self.px(6.0) + view_w;
+        let eye_alone = own_line && right - pad < words_w + self.px(6.0) + usual_w;
         let current_w = match (current, eye_alone) {
             (false, _) => 0,
             (true, false) => words_w,
@@ -2165,6 +2174,11 @@ impl NativePane {
         // While a field for a name is open, the selection and the focus the list is told of wait: changing either
         // ends the control's field. They're brought up to date once it closes.
         let renaming = SHARED.with(|s| s.borrow().renaming.is_some());
+        // A name's field had the real keyboard, and the list was told it lost it: once the field has closed, it's told
+        // again, or its selection stayed grey (Armin).
+        if std::mem::replace(&mut self.was_renaming, renaming) && !renaming {
+            self.has_keys = None;
+        }
         if !renaming && self.has_keys != Some(view.has_keys) {
             self.has_keys = Some(view.has_keys);
             // The list draws its selection in the accent while it has the focus, and in grey without. It's told so,
