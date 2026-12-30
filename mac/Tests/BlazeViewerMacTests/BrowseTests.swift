@@ -3730,6 +3730,22 @@ final class BrowseTests: XCTestCase {
         XCTAssertFalse(rename.isOpen)
     }
 
+    /// Blaze is closed while a name is half typed: nobody has confirmed it, so the file keeps its old one.
+    func testClosingTheWindowGivesNoName() throws {
+        open("Iceland")
+        let (list, table, _) = try aList()
+        let rename = list.renaming
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        type("Hal", into: rename)
+        let window = try XCTUnwrap(table.window)
+        window.close()
+        XCTAssertFalse(rename.isOpen)
+        window.contentView = nil
+        settle()
+        XCTAssertTrue(isThere("Iceland/Geyser.jpg"))
+        XCTAssertFalse(isThere("Iceland/Hal"))
+    }
+
     /// Why a name can't be is said under the field while it's typed, in the core's words. Return then keeps the field
     /// open. After a click elsewhere the old name stays.
     func testANameThatCantBe() throws {

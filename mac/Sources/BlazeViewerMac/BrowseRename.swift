@@ -33,6 +33,7 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
     /// What's being renamed: its path, by which it's found again, its name before, and the row it was last seen in.
     private var what: (path: String, name: String, isFolder: Bool, row: Int)?
     private var clicks: Any?
+    private var closing: Any?
     /// The field is on its way out, and its losing the keyboard means nothing.
     private var ending = false
 
@@ -65,6 +66,7 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
         field.window?.makeFirstResponder(field)
         field.currentEditor()?.selectedRange = Self.stem(of: now.name, isFolder: now.isFolder)
         watchClicks()
+        watchTheWindow()
     }
 
     /// The rows may be others now. The field goes where its file is, and goes away without a word if the file is gone.
@@ -109,7 +111,8 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
         guard isOpen, !ending else { return }
         ending = true
         if let clicks { NSEvent.removeMonitor(clicks) }
-        clicks = nil
+        if let closing { NotificationCenter.default.removeObserver(closing) }
+        (clicks, closing) = (nil, nil)
         what = nil
         // The keyboard goes back to where it was before somebody typed, as it does from the filter.
         if let window = field.window, field.currentEditor() != nil { window.makeFirstResponder(nil) }
@@ -137,6 +140,14 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
             [weak self] event in
             MainActor.assumeIsolated { self?.clicked(event) }
             return event
+        }
+    }
+
+    /// Closing Blaze takes the keyboard from the field as well, but nobody has confirmed the name then: the old one stays (Ember found it on Windows, 2026-12-30).
+    private func watchTheWindow() {
+        guard closing == nil, let window = field.window else { return }
+        closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) {
+            [weak self] _ in MainActor.assumeIsolated { self?.end() }
         }
     }
 

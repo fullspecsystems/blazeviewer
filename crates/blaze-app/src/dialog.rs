@@ -2738,8 +2738,7 @@ fn quick_sort_tab(
     ui.add_space(pbui::GAP);
 
     pbui::group_card(ui, p, Some("Slots"), |ui| {
-        // The live chord for a slot's action, or a quiet placeholder for the last two, which ship unbound by design (no
-        // free chords left worth spending).
+        // The live chord for a slot's action, or a quiet placeholder for those that have none out of the box.
         let chord_of = |slot: usize| {
             keymap
                 .slot(Action::QuickSort(slot as u8), 0)

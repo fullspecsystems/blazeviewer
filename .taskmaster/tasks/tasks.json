@@ -2917,6 +2917,15 @@
           386
         ],
         "subtasks": []
+      },
+      {
+        "id": 406,
+        "title": "Undo right after deleting several files means the step before for a moment",
+        "description": "Armin, 2026-12-30: right after the trash of the bar for checked files, the files are gone, but Edit still offers the step before until the command has reported back. An Undo pressed just then takes back the Uncheck All before it, and the next one brings the files back. No file is touched wrongly. Undo should mean the last thing somebody did: while such a command is running or has just ended, it could wait for it, as it does after a slow Quick Sort.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
