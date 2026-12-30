@@ -382,6 +382,8 @@ struct Shared {
     /// How many the selection's commands are about, as the core counts them, and whether folders are among them: "Rename 12
     /// Items…".
     picked: (usize, bool),
+    /// Some of the rows are checked: a right-click offers Select Checked Files.
+    checked: bool,
     /// A row or a folder of the tree being renamed: its field is open.
     renaming: Option<Renaming>,
     /// Files being dragged over the pane, and the core's last answer about where they'd go (task #360).
@@ -696,6 +698,14 @@ fn rename_items(picked: Option<(usize, bool)>, flags: u32) -> Vec<(usize, String
 
 const RENAME: usize = 6;
 const RENAME_MANY: usize = 7;
+const SELECT_CHECKED: usize = 8;
+
+/// Select Checked Files at the end, after a line, while some rows are checked (the owner, 2026-12-29).
+fn select_checked_item(items: &mut Vec<(usize, &str, u32)>) {
+    if SHARED.with(|s| s.borrow().checked) {
+        items.extend([(0, "", 0), (SELECT_CHECKED, "Select Checked Files", 0)]);
+    }
+}
 
 /// `picked`: how many the menu's commands are about, and whether folders are among them; `None` in the tree.
 pub(super) fn folder_menu(
@@ -729,6 +739,9 @@ pub(super) fn folder_menu(
         (SHOW, "Show in File Explorer", 0),
         (COPY, "Copy as path", 0),
     ]);
+    if at.is_some() {
+        select_checked_item(&mut items);
+    }
     match popup(owner, x, y, &items) {
         OPEN => push(match at {
             Some(at) => Event::Open(at),
@@ -750,6 +763,7 @@ pub(super) fn folder_menu(
             None => Event::NameTreeFolder(path.to_path_buf()),
         }),
         RENAME_MANY => push(Event::RenameMany),
+        SELECT_CHECKED => push(Event::SelectChecked),
         PIN if pinned => push(Event::Unpin(path.to_path_buf())),
         PIN => push(Event::Pin(path.to_path_buf())),
         SHOW => show_in_explorer(path),
@@ -777,8 +791,10 @@ fn file_menu(owner: HWND, x: i32, y: i32, path: Option<&Path>, at: At, picked: (
         (SHOW, "Show in File Explorer", on),
         (COPY, "Copy as path", on),
     ]);
+    select_checked_item(&mut items);
     match (popup(owner, x, y, &items), path) {
         (OPEN, _) => push(Event::Open(at)),
+        (SELECT_CHECKED, _) => push(Event::SelectChecked),
         (RENAME, Some(_)) => push(Event::NamePicked),
         (RENAME_MANY, Some(_)) => push(Event::RenameMany),
         (SHOW, Some(path)) => show_in_explorer(path),
@@ -1665,6 +1681,8 @@ impl NativePane {
             );
             SHARED.with(|s| s.borrow_mut().pretending = false);
         }
+        // Checking a photo changes no selection, and the right-click offers Select Checked Files from then on.
+        SHARED.with(|s| s.borrow_mut().checked = view.checked > 0);
         let selection = (view.version, view.selection, view.focus);
         if !renaming && self.selection != Some(selection) {
             self.select(core, &view, self.focus != view.focus);
@@ -3697,8 +3715,10 @@ fn view_menu(list: HWND, x: i32, y: i32) {
     items.push((DETAILS, "Details", if grid { 0 } else { MF_CHECKED }));
     items.push((0, "", 0));
     items.push((NEW_FOLDER, "New folder", 0));
+    select_checked_item(&mut items);
     match popup(list, x, y, &items) {
         DETAILS => push(Event::Layout(Layout::List)),
+        SELECT_CHECKED => push(Event::SelectChecked),
         NEW_FOLDER => push(Event::NewFolder),
         n if n >= 1 && n <= PRESETS.len() => {
             push(Event::Layout(Layout::Grid));

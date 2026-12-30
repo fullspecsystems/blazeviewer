@@ -411,7 +411,15 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             undo: Some("Undo Rotate photo.jpg".to_string()),
             ..Default::default()
         };
-        crate::menu::menu_bar_spec(&keymap, &state, [false, false], false, false, None)
+        crate::menu::menu_bar_spec(
+            &keymap,
+            &state,
+            [false, false],
+            false,
+            false,
+            None,
+            &crate::menu::rename_menu(false, 0, (0, false), true, 0),
+        )
     };
     let raw = || egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(

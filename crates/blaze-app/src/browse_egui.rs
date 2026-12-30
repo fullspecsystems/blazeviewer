@@ -1313,6 +1313,14 @@ fn rows(
                     events.push(Event::NewFolder);
                     ui.close_menu();
                 }
+                // Select Checked Files at the end, after a line, while some rows are checked (the owner, 2026-12-29).
+                if view.checked > 0 {
+                    ui.separator();
+                    if ui.button("Select Checked Files").clicked() {
+                        events.push(Event::SelectChecked);
+                        ui.close_menu();
+                    }
+                }
             });
             if on_arrow && resp.clicked() {
                 events.push(Event::SetOpen {
