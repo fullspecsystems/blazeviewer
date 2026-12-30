@@ -464,8 +464,13 @@ struct Shared {
     grid_cell: (i32, i32, i32, i32),
     /// What the View button says.
     view_label: String,
-    /// The name of where the viewer is, for the button that leads there; none while the photo is among the rows.
+    /// What Go to Viewed says: its words, or "" for the eye alone in a narrow pane; none while what's in the viewer is
+    /// among the rows, and there's no button.
     current_label: Option<String>,
+    /// Its tooltip, which names what's in the viewer.
+    viewed_tip: Option<String>,
+    /// Its window, which the tooltip knows it by.
+    viewed_button: isize,
     /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
     browse_chords: Vec<blaze_app_core::KeyChord>,
     /// The filter took a key down for Browse: the character it makes isn't typed.
@@ -1021,7 +1026,7 @@ fn copy_path(owner: HWND, path: &Path) {
     }
 }
 
-/// What the pane was last laid out for: its rectangle, the tree's width, the types, Show current photo and the sidebar.
+/// What the pane was last laid out for: its rectangle, the tree's width, the types, Go to Viewed and the sidebar.
 type LayoutKey = (i32, i32, i32, i32, i32, bool, i32, (bool, bool));
 
 /// The pane and its controls.
@@ -1315,8 +1320,14 @@ impl NativePane {
                 TTF_IDISHWND | TTF_SUBCLASS,
                 self.button(ID_VIEW_FOLDER).0 as usize,
             );
+            let viewed = self.button(ID_SHOW_CURRENT);
+            add(TTF_IDISHWND | TTF_SUBCLASS, viewed.0 as usize);
             add(TTF_SUBCLASS, TIP_CLOSE_VIEWING);
-            SHARED.with(|s| s.borrow_mut().tip = tip.0 as isize);
+            SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.tip = tip.0 as isize;
+                s.viewed_button = viewed.0 as isize;
+            });
         }
     }
 
@@ -1483,14 +1494,8 @@ impl NativePane {
         }
     }
 
-    /// `current_w`: the width of the button that leads to the viewer, or 0 without one.
-    fn layout(
-        &mut self,
-        rect: (i32, i32, i32, i32),
-        types_on: bool,
-        current_w: i32,
-        sidebar: bool,
-    ) {
+    /// `current`: whether there's Go to Viewed, which leads to what's in the viewer.
+    fn layout(&mut self, rect: (i32, i32, i32, i32), types_on: bool, current: bool, sidebar: bool) {
         let viewing = SHARED.with(|s| s.borrow().viewing_row.is_some());
         let key = (
             rect.0,
@@ -1499,7 +1504,7 @@ impl NativePane {
             rect.3,
             self.tree_width,
             types_on,
-            current_w,
+            i32::from(current),
             (sidebar, viewing),
         );
         if self.layout_key == Some(key) {
@@ -1544,10 +1549,30 @@ impl NativePane {
         let types_x = as_list_x - self.px(8.0) - types_w;
         Self::place(self.button(ID_TYPES), types_x, line, types_w, field_h);
         let view_w = self.view_w.max(self.px(108.0));
-        let most_current = self.px(150.0);
+        // Go to Viewed's words, beside its eye, are never cut; the bar's lines don't depend on whether it's there.
+        let words_w = self.text_width(AppCore::GO_TO_VIEWED) + self.px(40.0);
         let least_filter = self.px(140.0);
         let own_line =
-            types_x - self.px(8.0) - pad - view_w - most_current - self.px(12.0) < least_filter;
+            types_x - self.px(8.0) - pad - view_w - words_w - self.px(12.0) < least_filter;
+        // Only where the two can't stand side by side on their line is it the eye alone, with the name in its tooltip (the
+        // owner, 2026-12-30: "it could just become the eye in a narrow pane").
+        let eye_alone = own_line && right - pad < words_w + self.px(6.0) + view_w;
+        let current_w = match (current, eye_alone) {
+            (false, _) => 0,
+            (true, false) => words_w,
+            (true, true) => field_h,
+        };
+        let label = current.then(|| match eye_alone {
+            false => AppCore::GO_TO_VIEWED.to_string(),
+            true => String::new(),
+        });
+        if SHARED.with(|s| s.borrow().current_label != label) {
+            SHARED.with(|s| s.borrow_mut().current_label = label);
+            // SAFETY: repaint our own button.
+            unsafe {
+                let _ = InvalidateRect(Some(self.button(ID_SHOW_CURRENT)), None, true);
+            }
+        }
         let (view_y, view_right) = if own_line {
             (line + field_h + self.px(6.0), right)
         } else {
@@ -1555,7 +1580,7 @@ impl NativePane {
         };
         let view_x = view_right - view_w;
         Self::place(self.button(ID_VIEW_FOLDER), view_x, view_y, view_w, field_h);
-        // Where the viewer is, beside View folder (the owner, 2026-12-29): the eye and its folder's name.
+        // Go to Viewed, beside View folder.
         let current_x = view_x - self.px(6.0) - current_w;
         let current = self.button(ID_SHOW_CURRENT);
         Self::place(current, current_x, view_y, current_w, field_h);
@@ -1953,22 +1978,16 @@ impl NativePane {
                 s.browse_chords = chords.to_vec();
             }
         });
-        // The button that leads to the viewer: as wide as its words, within what the bar has for it.
-        let current = core.browse_viewer_name();
-        let current_w = match &current {
-            Some(name) => {
-                let w = self.text_width(name) + self.px(40.0);
-                w.clamp(self.px(90.0), self.px(220.0))
+        // Go to Viewed, which leads to what's in the viewer: there only while that isn't among the rows. Its tooltip names
+        // it; its words never change (the owner, 2026-12-30).
+        let viewed_tip = core.browse_viewed_tip();
+        let current = viewed_tip.is_some();
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.viewed_tip != viewed_tip {
+                s.viewed_tip = viewed_tip;
             }
-            None => 0,
-        };
-        if SHARED.with(|s| s.borrow().current_label != current) {
-            SHARED.with(|s| s.borrow_mut().current_label = current.clone());
-            // SAFETY: repaint our own button.
-            unsafe {
-                let _ = InvalidateRect(Some(self.button(ID_SHOW_CURRENT)), None, true);
-            }
-        }
+        });
         if SHARED.with(|s| s.borrow().columns_changed) {
             self.layout_key = None;
         }
@@ -1980,7 +1999,7 @@ impl NativePane {
             self.layout(
                 (0, top as i32, (width as i32).min(size.0 as i32), height),
                 types_on,
-                current_w,
+                current,
                 core.browse_sidebar(),
             );
         }
@@ -3628,6 +3647,9 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 fn tip_text(id: usize) -> String {
     SHARED.with(|s| {
         let s = s.borrow();
+        if id as isize == s.viewed_button && s.viewed_button != 0 {
+            return s.viewed_tip.clone().unwrap_or_default();
+        }
         if id == TIP_CLOSE_VIEWING {
             return match &s.viewing_from {
                 Some(from) => format!("Close these and go back to \u{201C}{from}\u{201D}"),
@@ -5857,7 +5879,7 @@ unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
     } else {
         (d.rcItem.bottom - d.rcItem.top) / 5
     };
-    // The eye of Show Current is painted, not a letter of the icon font: as wide as it is tall.
+    // The eye of Go to Viewed is painted, not a letter of the icon font: as wide as it is tall.
     let eye = (id == ID_SHOW_CURRENT)
         .then(|| ((d.rcItem.bottom - d.rcItem.top) as f64 * 0.42).round() as i32);
     let glyph_w = |f: isize, s: &[u16]| match eye {
@@ -6016,7 +6038,7 @@ unsafe fn paint_pane(h: HWND) {
             None,
         );
     }
-    // The count, as Explorer's status bar has it, in the room the slider and Show current photo leave.
+    // The count, as Explorer's status bar has it, in the room the slider leaves.
     SetTextColor(hdc, rgb(c.dim));
     let mut r = RECT {
         left: g.foot.left + (g.foot.bottom - g.foot.top) / 2,

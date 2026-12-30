@@ -18,7 +18,7 @@ use crate::browse_places;
 use blaze_app_core::browse_picks::Pick;
 
 const ROW_H: f32 = 24.0;
-/// The line at the foot: the count, Show current photo, and the size.
+/// The line at the foot: the count and the size.
 const FOOT_H: f32 = 30.0;
 const HEADER_H: f32 = 26.0;
 const PAD: f32 = 8.0;
@@ -349,8 +349,23 @@ fn bar(
     });
 }
 
-/// The widths of the button with the eye (none without one) and of View, beside the filter.
-fn view_widths(ui: &egui::Ui, core: &AppCore, view: &blaze_app_core::browse::View) -> (f32, f32) {
+/// How wide Go to Viewed is with its words, which are never cut: the eye, the words and the edges.
+fn viewed_w(ui: &egui::Ui) -> f32 {
+    let words = ui.painter().layout_no_wrap(
+        AppCore::GO_TO_VIEWED.to_string(),
+        FontId::proportional(TEXT),
+        Color32::WHITE,
+    );
+    words.size().x + 40.0
+}
+
+/// The widths of Go to Viewed and the room after it (none without one), and of View. `eye_alone`: it's the eye by itself.
+fn view_widths(
+    ui: &egui::Ui,
+    core: &AppCore,
+    view: &blaze_app_core::browse::View,
+    eye_alone: bool,
+) -> (f32, f32) {
     let opens = if view.opens.is_empty() {
         "View folder".to_string()
     } else {
@@ -363,9 +378,11 @@ fn view_widths(ui: &egui::Ui, core: &AppCore, view: &blaze_app_core::browse::Vie
             .x
     };
     let view_w = (wide(opens) + 24.0).clamp(80.0, 220.0);
-    let current_w = core
-        .browse_viewer_name()
-        .map_or(0.0, |name| (wide(name) + 40.0).clamp(90.0, 220.0) + 6.0);
+    let current_w = match (core.browse_viewed_tip().is_some(), eye_alone) {
+        (false, _) => 0.0,
+        (true, false) => viewed_w(ui) + 6.0,
+        (true, true) => 30.0 + 6.0,
+    };
     (current_w, view_w)
 }
 
@@ -375,6 +392,7 @@ fn view_buttons(
     p: &Palette,
     core: &AppCore,
     view: &blaze_app_core::browse::View,
+    eye_alone: bool,
     events: &mut Vec<Event>,
 ) {
     // View, at the right: what the button says it opens (the selected folder or files, or the folder listed).
@@ -387,36 +405,34 @@ fn view_buttons(
         .painter()
         .layout_no_wrap(opens.clone(), FontId::proportional(TEXT), p.text);
     let view_w = (galley.size().x + 24.0).clamp(80.0, 220.0);
-    // Where the viewer is, beside View (the owner, 2026-12-29): the eye and the name, never the eye alone.
-    let current = core.browse_viewer_name().map(|name| {
-        let galley = ui
-            .painter()
-            .layout_no_wrap(name, FontId::proportional(TEXT), p.accent);
-        let w = (galley.size().x + 40.0).clamp(90.0, 220.0);
-        (galley, w)
-    });
-    let current_w = current.as_ref().map_or(0.0, |(_, w)| *w + 6.0);
-    let _ = current_w;
-    if let Some((galley, w)) = current {
+    // Go to Viewed, beside View: its words never change and are never cut, and its tooltip names what's in the viewer (the
+    // owner, 2026-12-30). Only where the two can't stand side by side is it the eye alone.
+    if let Some(tip) = core.browse_viewed_tip() {
+        let w = if eye_alone { 30.0 } else { viewed_w(ui) };
         let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(r, 4.0, p.control_hover);
         }
-        let eye = Rect::from_center_size(
-            egui::pos2(r.left() + 16.0, r.center().y),
-            egui::Vec2::splat(14.0),
-        );
+        let eye_x = if eye_alone {
+            r.center().x
+        } else {
+            r.left() + 16.0
+        };
+        let eye = Rect::from_center_size(egui::pos2(eye_x, r.center().y), egui::Vec2::splat(14.0));
         icon::paint_tinted(ui, eye, Icon::Eye, p.accent);
-        let text = Rect::from_min_max(
-            egui::pos2(eye.right() + 6.0, r.top()),
-            egui::pos2(r.right() - 6.0, r.bottom()),
-        );
-        ui.painter().with_clip_rect(text).galley(
-            egui::pos2(text.left(), r.center().y - galley.size().y / 2.0),
-            galley,
-            p.accent,
-        );
-        if resp.on_hover_text("Show current photo").clicked() {
+        if !eye_alone {
+            let galley = ui.painter().layout_no_wrap(
+                AppCore::GO_TO_VIEWED.to_string(),
+                FontId::proportional(TEXT),
+                p.accent,
+            );
+            ui.painter().galley(
+                egui::pos2(eye.right() + 6.0, r.center().y - galley.size().y / 2.0),
+                galley,
+                p.accent,
+            );
+        }
+        if resp.on_hover_text(tip).clicked() {
             events.push(Event::ShowCurrent);
         }
         ui.add_space(6.0);
@@ -464,13 +480,15 @@ fn filter(
     events: &mut Vec<Event>,
 ) {
     ui.add_space(PAD);
-    // The eye and View get a line of their own when the filter would be too narrow beside them, as far as the pane's width
-    // says: what the eye names changes with each photo, and the bar's height mustn't.
-    let (_, view_w) = view_widths(ui, core, view);
-    let own_line = ui.available_width() - 2.0 * PAD - view_w - 150.0 - 12.0 < 140.0;
+    // Go to Viewed and View get a line of their own when the filter would be too narrow beside them, as far as the pane's
+    // width says, whether Go to Viewed is there or not: the bar's height mustn't change under a click.
+    let (_, view_w) = view_widths(ui, core, view, false);
+    let words_w = viewed_w(ui) + 6.0;
+    let own_line = ui.available_width() - 2.0 * PAD - view_w - words_w - 12.0 < 140.0;
+    let eye_alone = own_line && ui.available_width() - 2.0 * PAD < words_w + view_w;
     ui.horizontal(|ui| {
         ui.add_space(PAD);
-        let (current_w, view_w) = view_widths(ui, core, view);
+        let (current_w, view_w) = view_widths(ui, core, view, eye_alone);
         let beside = if own_line {
             0.0
         } else {
@@ -520,15 +538,15 @@ fn filter(
         }
         if !own_line {
             ui.add_space(8.0);
-            view_buttons(ui, p, core, view, events);
+            view_buttons(ui, p, core, view, eye_alone, events);
         }
     });
     if own_line {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let (current_w, view_w) = view_widths(ui, core, view);
+            let (current_w, view_w) = view_widths(ui, core, view, eye_alone);
             ui.add_space((ui.available_width() - PAD - current_w - view_w).max(0.0));
-            view_buttons(ui, p, core, view, events);
+            view_buttons(ui, p, core, view, eye_alone, events);
         });
     }
     ui.add_space(PAD);
@@ -1533,7 +1551,7 @@ fn viewing_row(
     );
 }
 
-/// The foot, as on Windows: how many there are, Show current photo while the viewer is elsewhere, and a slider for the
+/// The foot, as on Windows: how many there are and a slider for the
 /// size of the layout in view.
 fn foot(
     ui: &mut egui::Ui,
