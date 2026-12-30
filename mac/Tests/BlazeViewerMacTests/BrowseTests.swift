@@ -869,6 +869,61 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowsePane.title(browse.state), "Rome")
     }
 
+    /// The same with keys, through what stands before every key in the app: none of the letters reached the field, and Esc quit Blaze (Fabio, 2026-12-30).
+    func testKeysAreTypedIntoTheAddress() throws {
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        let browse = model.browse
+        func settle() {
+            for _ in 0..<20 {
+                model.pump()
+                browse.refresh()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+        }
+        browse.toggle()
+        browse.openAddress()
+        browse.addressTyped(root.path)
+        browse.addressGo()
+        for _ in 0..<100 where browse.state.reading || browse.address.open { settle() }
+        XCTAssertEqual(URL(fileURLWithPath: browse.state.folder).lastPathComponent, root.lastPathComponent)
+        let bar = BrowseBar(browse: browse, state: browse.state, viewing: nil, viewerName: "", width: 501)
+        let view = NSHostingView(rootView: bar.frame(width: 501, height: 400, alignment: .top))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 501, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        model.hostWindow = window
+        browse.openAddress()
+        settle()
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "the field has the keys")
+        XCTAssertTrue(editor.delegate is BrowseAddressText)
+        func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(
+                    NSEvent.keyEvent(
+                        with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                        characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+                XCTAssertTrue(event.window === window)
+                if let left = model.forward(event) { window.sendEvent(left) }
+            }
+        }
+        try press("/", 0x2C)
+        try press("f", 0x03) // full screen, by the photo
+        try press(" ", 0x31)
+        XCTAssertEqual(editor.string, "/f ")
+        try press("\u{7F}", 0x33) // the photo would go to the Trash
+        XCTAssertEqual(editor.string, "/f")
+        XCTAssertEqual(browse.address.text, "/f", "the core has heard of it")
+        try press("\r", 0x24, .command)
+        for _ in 0..<100 where browse.address.trouble.isEmpty { settle() }
+        XCTAssertFalse(browse.address.trouble.isEmpty, "Command-Return tried to go there, and exported nothing")
+        XCTAssertTrue(browse.address.open)
+        try press("\u{1B}", 0x35)
+        settle()
+        XCTAssertFalse(browse.address.open, "Esc is the field's")
+        browse.toggle()
+        XCTAssertFalse(browse.state.visible)
+    }
+
     /// The folder the viewer is in has the eye in the sidebar's tree, at the row the core names, and nowhere else. Among
     /// files viewed together it's at their row instead. The button's name is the same folder's.
     func testTheEyeInTheTreeGoesWithTheViewer() throws {

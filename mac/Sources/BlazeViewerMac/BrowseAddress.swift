@@ -188,6 +188,9 @@ extension View {
     }
 }
 
+/// A class of its own, for `CoreModel.forward` to know it by.
+final class BrowseAddressText: NSTextField {}
+
 /// The text itself. The core hears of every letter and never writes over it, but for Tab.
 private struct BrowseAddressField: NSViewRepresentable {
     let browse: BrowseModel
@@ -196,8 +199,8 @@ private struct BrowseAddressField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(browse) }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+    func makeNSView(context: Context) -> BrowseAddressText {
+        let field = BrowseAddressText()
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -212,7 +215,7 @@ private struct BrowseAddressField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) {
+    func updateNSView(_ field: BrowseAddressText, context: Context) {
         guard context.coordinator.opening != asked else { return }
         context.coordinator.opening = asked
         field.stringValue = browse.address.text

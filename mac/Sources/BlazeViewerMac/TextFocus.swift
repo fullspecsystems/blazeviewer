@@ -38,6 +38,11 @@ enum TextFocus {
         responder is NSText
     }
 
+    /// Whether somebody can type there. Every key without Command is the text's then, and Esc and Return do what the field says.
+    static func isTyped(_ responder: NSResponder?) -> Bool {
+        (responder as? NSTextView)?.isEditable == true
+    }
+
     /// Whether an input method is in the middle of a word there: Japanese, Chinese or Korean being typed, with the
     /// letters so far underlined. Return, Esc and the arrows are the input method's then.
     static func isComposing(_ responder: NSResponder?) -> Bool {

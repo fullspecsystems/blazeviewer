@@ -27,14 +27,16 @@ enum SheetKind: String, Identifiable {
 final class CoreModel {
     /// The Rust engine. All calls happen on the main actor.
     private let core: AppCoreHandle
-    /// The file browser beside the photo, a trial behind a switch (task #260).
     /// Renaming many files at once (task #369).
     @ObservationIgnored private(set) lazy var rename = RenameModel(core: core) { [weak self] in
         self?.kick()
         self?.drainEffects()
     }
+    /// For tests: made-up places, so that nobody asks the Mac for its own, and nothing is kept for the next start.
+    @ObservationIgnored private let testPlaces: BrowsePlaces?
+    /// The file browser beside the photo, a trial behind a switch (task #260).
     @ObservationIgnored private(set) lazy var browse: BrowseModel = {
-        let browse = BrowseModel(core: core, places: BrowsePlaces(), kept: .standard) { [weak self] in
+        let browse = BrowseModel(core: core, places: testPlaces ?? BrowsePlaces(), kept: testPlaces == nil ? .standard : nil) { [weak self] in
             self?.kick()
             self?.drainEffects()
         }
@@ -690,7 +692,8 @@ final class CoreModel {
     /// The core's latest wake request, as seconds-from-drain: nil = idle until an event.
     @ObservationIgnored private var requestedWakeDelay: Double?
 
-    init() {
+    init(testPlaces: BrowsePlaces? = nil) {
+        self.testPlaces = testPlaces
         // Also remove folder history left by earlier versions.
         Self.forgetPanelFolderMemory()
         // Headless viewport at the main screen's pixel size (the live CAMetalLayer surface
@@ -768,6 +771,190 @@ final class CoreModel {
 
     // MARK: - Events in
 
+    /// A key press or its release, before anybody else gets it. `nil`: it's used up. A method of its own, so that tests can press keys: nothing could be
+    /// typed into the new address field, and only somebody with a keyboard found out (Fabio, 2026-12-30).
+    func forward(_ event: NSEvent) -> NSEvent? {
+        guard let position = KeyMap.blazeKeyName(for: event.keyCode) else { return event }
+        // Escape tracing for the owner-reported "second Esc quits, first is ignored"
+        // — shows exactly which gate (panel/alert/sheet) or state ate the press.
+        if position == "Escape" {
+            log(
+                "Esc \(event.type == .keyDown ? "dn" : "up") repeat=\(event.isARepeat) "
+                    + "gate: panel=\(panelOpen) alert=\(alertUp) "
+                    + "sheet=\(activeSheet?.rawValue ?? "none") "
+                    + "key=\(hostWindow?.isKeyWindow == true) "
+                    + "target=\(event.window === hostWindow)"
+            )
+        }
+        // Keys drive the viewer only while a native panel (NSOpenPanel), an alert, or
+        // a dialog sheet doesn't own the keyboard (don't swallow the password field's
+        // typing!) …
+        if panelOpen || alertUp || activeSheet != nil {
+            return event
+        }
+        // … and only when the event is aimed at the VIEWER window. Gate on the event's
+        // target window, NOT on `isKeyWindow`: key-status restoration after a panel /
+        // menu / About-panel close is asynchronous, so for a moment the host window
+        // isn't key while key events still target it — an `isKeyWindow` gate ate that
+        // press (the owner-reported "first Esc ignored, second quits"). The target-
+        // window gate still keeps other key windows to themselves: typing Space in the
+        // Settings window must not advance the photo behind it (the monitor is
+        // app-wide, and events there target the Settings window, not the host).
+        guard let host = hostWindow, event.window === host else {
+            return event
+        }
+        let f = event.modifierFlags
+        // Which key this counts as (tasks #343 and #353): the letter or sign printed on it, so that M mutes and
+        // ⌘Q quits on a French keyboard too, and its place for a key that prints neither. The core keeps the
+        // name until the key is let go, whatever happens to ⌘ or the keyboard layout meanwhile, and everything
+        // below goes by it.
+        let name: String
+        if event.type == .keyDown {
+            let (printed, command) = KeyPrint.printed(for: event)
+            name = core.key_pressed(position, printed, command, event.isARepeat).toString()
+        } else {
+            name = core.key_released(position).toString()
+        }
+        // Full Keyboard Access in Export mode (task #89 Q9). With it on, Tab moves focus
+        // into the panel (it hides panels otherwise). While a panel control has focus,
+        // keys are the control's: Space toggles, arrows step, Tab moves on, Esc hands
+        // focus back to the photo instead of quitting. Key-ups still reach the core, so a
+        // key held when focus moved can't stick; ⌘ chords take the usual path below.
+        if exportVisible && !f.contains(.command) {
+            let focused = exportPanelFocused && host.firstResponder !== canvasView
+            if focused {
+                if event.type == .keyUp {
+                    core.key_up(name)
+                    kick()
+                    drainEffects()
+                    return event
+                }
+                if name == KeyMap.Name.escape {
+                    // Esc drops a half-typed Custom size.
+                    exportSizeEdit = nil
+                    exportSizeEditCancelled = true
+                    exportPanelFocused = false
+                    host.makeFirstResponder(canvasView)
+                    return nil
+                }
+                return event
+            }
+            if name == KeyMap.Name.tab, event.type == .keyDown, !event.isARepeat,
+                f.intersection([.control, .option, .shift]).isEmpty,
+                NSApp.isFullKeyboardAccessEnabled
+            {
+                exportFocusRequest += 1
+                return nil
+            }
+        }
+        // ⌘F with the transcript open, unless somebody is at work in Browse.
+        if event.type == .keyDown, name.uppercased() == "F", toolOnScreen(InspectorTool.transcript),
+            !browse.state.hasKeys,
+            f.intersection([.command, .control, .option, .shift]) == .command,
+            !core.key_is_bound(name, false, false, false, true)
+        {
+            transcriptSearchAsked += 1
+            return nil
+        }
+        // Any other ⌘F goes to Browse's filter, and opens Browse for it. What's typed there is the field's.
+        if BrowseModel.isOn, event.type == .keyDown, name.uppercased() == "F",
+            f.intersection([.command, .control, .option, .shift]) == .command,
+            !core.key_is_bound(name, false, false, false, true)
+        {
+            browse.askForFilter()
+            return nil
+        }
+        if browse.state.visible, event.type == .keyDown {
+            let editor = host.firstResponder as? NSTextView
+            if editor?.delegate is NSSearchField {
+                // ⌘↩ in the filter is about what's selected in the list, as it is in the list it It isn't Export's
+                // here, as it is by the photo.
+                if name == KeyMap.Name.enter, f.intersection([.command, .control, .option, .shift]) == .command {
+                    if !event.isARepeat { browse.viewPicked() }
+                    return nil
+                }
+                if !f.contains(.command) { return event }
+            }
+            // ⌘↩ goes there, as Return does, and exports nothing.
+            if editor?.delegate is BrowseAddressText, name == KeyMap.Name.enter || name == KeyMap.Name.numpadEnter, f.contains(.command) {
+                if !event.isARepeat { browse.addressGo() }
+                return nil
+            }
+            // A new name for a file is being typed (task #360). No key means anything to Browse or to the viewer then:
+            // Space, the arrows and ⌫ are the text's. ⌘↩ takes the name as Return does, and exports nothing.
+            if let field = editor?.delegate as? BrowseRenameField {
+                if name == KeyMap.Name.enter || name == KeyMap.Name.numpadEnter, f.contains(.command) {
+                    if !event.isARepeat { (field.delegate as? BrowseRename)?.take() }
+                    return nil
+                }
+                if !f.contains(.command) { return event }
+            }
+        }
+        // Typing a speaker's name. Return and Esc are the field's own.
+        if speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }
+        // Typing in the transcript's search field.
+        if transcriptTyping, event.type == .keyDown, !f.contains(.command) {
+            let composing = TextFocus.isComposing(host.firstResponder)
+            guard let kind = TranscriptKey.kind(for: name, composing: composing) else { return event }
+            transcriptKey = TranscriptKey(kind: kind, number: (transcriptKey?.number ?? 0) + 1)
+            return nil
+        }
+        // Whatever else somebody is typing in: its keys are its own. Each field used to be named here, and the address field was forgotten: nothing could
+        // be typed, and Esc quit Blaze (Fabio, 2026-12-30).
+        if event.type == .keyDown, TextFocus.isTyped(host.firstResponder), !f.contains(.command) { return event }
+        // ⌘ chords in a text field belong to the text (`TextFocus`). Those that export still do, and Browse's.
+        if event.type == .keyDown, f.contains(.command),
+            TextFocus.isTyped(host.firstResponder),
+            !core.key_passes_text(
+                name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
+        {
+            return event
+        }
+        // The Globe key with a letter is the Mac's and not Blaze's key of that position: Globe-F for the Mac's full
+        // screen (#342), Globe-D for dictation and not Describe, Globe-Control-C for Window > Center and not Copy.
+        // A held key isn't the shortcut again and again.
+        if MacShortcut.owns(event, in: NSApp.mainMenu) {
+            return event.isARepeat ? nil : event
+        }
+        if event.type == .keyDown {
+            // ⌘↩ exports and ⇧⌘E may: a size typed into the Custom field goes first.
+            if f.contains(.command), exportSizeEdit != nil { flushExportSizeEdit() }
+            // Only the window knows about its own full screen, where Esc may ask first and F leaves it.
+            if !event.isARepeat { tellAboutNativeFullScreen() }
+            core.key_down(
+                name,
+                f.contains(.control),
+                f.contains(.shift),
+                f.contains(.option),
+                f.contains(.command),
+                event.isARepeat
+            )
+        } else {
+            core.key_up(name)
+        }
+        kick() // a hold/nav may have started — run the pump
+        drainEffects()
+        // Keep the toolbar in step with keyboard-driven state the effect markers don't
+        // cover — notably the slideshow interval (`[` / `]`), which only toasts. Discrete
+        // presses only (skip OS auto-repeat) to stay off any held-key fast path — plus
+        // every key-up: a held `[` / `]` accelerates on the core's *tick* (task #140), not
+        // on these events, so its later steps would otherwise leave the label stale. The
+        // toast shows the live value during the hold; the label catches up on release.
+        if event.type == .keyUp || !event.isARepeat { syncToolbar() }
+        // ⌘ chords are passed on rather than eaten, or the menu's own ⌘O / ⌘Q / ⌘, would
+        // never fire — *unless* the keymap binds this one. ⌘↓ (Open, the Finder chord —
+        // task #105) is bound here and in no menu, so forwarding it would act AND then
+        // let AppKit answer the unmatched key equivalent with a beep. Ask the core
+        // rather than naming chords here: the keymap is where bindings live, and it's
+        // user-editable.
+        guard f.contains(.command) else { return nil }
+        let mine = core.key_is_bound(
+            name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
+        // The Go menu has ⌘↑ for the viewer, and Browse has just used it. And a held key is the menu's command once.
+        let used = core.browse_took_key()
+        return MenuChord.passesOn(event, bound: mine, usedByBrowse: used, menu: NSApp.mainMenu) ? event : nil
+    }
+
     private func installInputForwarding() {
         // A local monitor sees key events before the responder chain; returning nil swallows
         // them (no system beep). The full physical-key map lives in `KeyMap` (NS1 item 4).
@@ -775,177 +962,8 @@ final class CoreModel {
         // falls through to the bare key — the contract's logo rule) but ALSO passed on to
         // AppKit, so the standard menu shortcuts (⌘Q, ⌘W, ⌘M, …) keep working.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard let self, let position = KeyMap.blazeKeyName(for: event.keyCode) else { return event }
-            // Escape tracing for the owner-reported "second Esc quits, first is ignored"
-            // — shows exactly which gate (panel/alert/sheet) or state ate the press.
-            if position == "Escape" {
-                self.log(
-                    "Esc \(event.type == .keyDown ? "dn" : "up") repeat=\(event.isARepeat) "
-                        + "gate: panel=\(self.panelOpen) alert=\(self.alertUp) "
-                        + "sheet=\(self.activeSheet?.rawValue ?? "none") "
-                        + "key=\(self.hostWindow?.isKeyWindow == true) "
-                        + "target=\(event.window === self.hostWindow)"
-                )
-            }
-            // Keys drive the viewer only while a native panel (NSOpenPanel), an alert, or
-            // a dialog sheet doesn't own the keyboard (don't swallow the password field's
-            // typing!) …
-            if self.panelOpen || self.alertUp || self.activeSheet != nil {
-                return event
-            }
-            // … and only when the event is aimed at the VIEWER window. Gate on the event's
-            // target window, NOT on `isKeyWindow`: key-status restoration after a panel /
-            // menu / About-panel close is asynchronous, so for a moment the host window
-            // isn't key while key events still target it — an `isKeyWindow` gate ate that
-            // press (the owner-reported "first Esc ignored, second quits"). The target-
-            // window gate still keeps other key windows to themselves: typing Space in the
-            // Settings window must not advance the photo behind it (the monitor is
-            // app-wide, and events there target the Settings window, not the host).
-            guard let host = self.hostWindow, event.window === host else {
-                return event
-            }
-            let f = event.modifierFlags
-            // Which key this counts as (tasks #343 and #353): the letter or sign printed on it, so that M mutes and
-            // ⌘Q quits on a French keyboard too, and its place for a key that prints neither. The core keeps the
-            // name until the key is let go, whatever happens to ⌘ or the keyboard layout meanwhile, and everything
-            // below goes by it.
-            let name: String
-            if event.type == .keyDown {
-                let (printed, command) = KeyPrint.printed(for: event)
-                name = self.core.key_pressed(position, printed, command, event.isARepeat).toString()
-            } else {
-                name = self.core.key_released(position).toString()
-            }
-            // Full Keyboard Access in Export mode (task #89 Q9). With it on, Tab moves focus
-            // into the panel (it hides panels otherwise). While a panel control has focus,
-            // keys are the control's: Space toggles, arrows step, Tab moves on, Esc hands
-            // focus back to the photo instead of quitting. Key-ups still reach the core, so a
-            // key held when focus moved can't stick; ⌘ chords take the usual path below.
-            if self.exportVisible && !f.contains(.command) {
-                let focused = self.exportPanelFocused && host.firstResponder !== self.canvasView
-                if focused {
-                    if event.type == .keyUp {
-                        self.core.key_up(name)
-                        self.kick()
-                        self.drainEffects()
-                        return event
-                    }
-                    if name == KeyMap.Name.escape {
-                        // Esc drops a half-typed Custom size.
-                        self.exportSizeEdit = nil
-                        self.exportSizeEditCancelled = true
-                        self.exportPanelFocused = false
-                        host.makeFirstResponder(self.canvasView)
-                        return nil
-                    }
-                    return event
-                }
-                if name == KeyMap.Name.tab, event.type == .keyDown, !event.isARepeat,
-                    f.intersection([.control, .option, .shift]).isEmpty,
-                    NSApp.isFullKeyboardAccessEnabled
-                {
-                    self.exportFocusRequest += 1
-                    return nil
-                }
-            }
-            // ⌘F with the transcript open, unless somebody is at work in Browse.
-            if event.type == .keyDown, name.uppercased() == "F", self.toolOnScreen(InspectorTool.transcript),
-                !self.browse.state.hasKeys,
-                f.intersection([.command, .control, .option, .shift]) == .command,
-                !self.core.key_is_bound(name, false, false, false, true)
-            {
-                self.transcriptSearchAsked += 1
-                return nil
-            }
-            // Any other ⌘F goes to Browse's filter, and opens Browse for it. What's typed there is the field's.
-            if BrowseModel.isOn, event.type == .keyDown, name.uppercased() == "F",
-                f.intersection([.command, .control, .option, .shift]) == .command,
-                !self.core.key_is_bound(name, false, false, false, true)
-            {
-                self.browse.askForFilter()
-                return nil
-            }
-            if self.browse.state.visible, event.type == .keyDown {
-                let editor = host.firstResponder as? NSTextView
-                if editor?.delegate is NSSearchField {
-                    // ⌘↩ in the filter is about what's selected in the list, as it is in the list itself. It isn't Export's
-                    // here, as it is by the photo.
-                    if name == KeyMap.Name.enter, f.intersection([.command, .control, .option, .shift]) == .command {
-                        if !event.isARepeat { self.browse.viewPicked() }
-                        return nil
-                    }
-                    if !f.contains(.command) { return event }
-                }
-                // A new name for a file is being typed (task #360). No key means anything to Browse or to the viewer then:
-                // Space, the arrows and ⌫ are the text's. ⌘↩ takes the name as Return does, and exports nothing.
-                if let field = editor?.delegate as? BrowseRenameField {
-                    if name == KeyMap.Name.enter || name == KeyMap.Name.numpadEnter, f.contains(.command) {
-                        if !event.isARepeat { (field.delegate as? BrowseRename)?.take() }
-                        return nil
-                    }
-                    if !f.contains(.command) { return event }
-                }
-            }
-            // Typing a speaker's name. Return and Esc are the field's own.
-            if self.speakerNaming, event.type == .keyDown, !f.contains(.command) { return event }
-            // Typing in the transcript's search field.
-            if self.transcriptTyping, event.type == .keyDown, !f.contains(.command) {
-                let composing = TextFocus.isComposing(host.firstResponder)
-                guard let kind = TranscriptKey.kind(for: name, composing: composing) else { return event }
-                self.transcriptKey = TranscriptKey(kind: kind, number: (self.transcriptKey?.number ?? 0) + 1)
-                return nil
-            }
-            // ⌘ chords in a text field belong to the text (`TextFocus`). Those that export still do, and Browse's.
-            if event.type == .keyDown, f.contains(.command),
-                (host.firstResponder as? NSTextView)?.isEditable == true,
-                !self.core.key_passes_text(
-                    name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
-            {
-                return event
-            }
-            // The Globe key with a letter is the Mac's and not Blaze's key of that position: Globe-F for the Mac's full
-            // screen (#342), Globe-D for dictation and not Describe, Globe-Control-C for Window > Center and not Copy.
-            // A held key isn't the shortcut again and again.
-            if MacShortcut.owns(event, in: NSApp.mainMenu) {
-                return event.isARepeat ? nil : event
-            }
-            if event.type == .keyDown {
-                // ⌘↩ exports and ⇧⌘E may: a size typed into the Custom field goes first.
-                if f.contains(.command), self.exportSizeEdit != nil { self.flushExportSizeEdit() }
-                // Only the window knows about its own full screen, where Esc may ask first and F leaves it.
-                if !event.isARepeat { self.tellAboutNativeFullScreen() }
-                self.core.key_down(
-                    name,
-                    f.contains(.control),
-                    f.contains(.shift),
-                    f.contains(.option),
-                    f.contains(.command),
-                    event.isARepeat
-                )
-            } else {
-                self.core.key_up(name)
-            }
-            self.kick() // a hold/nav may have started — run the pump
-            self.drainEffects()
-            // Keep the toolbar in step with keyboard-driven state the effect markers don't
-            // cover — notably the slideshow interval (`[` / `]`), which only toasts. Discrete
-            // presses only (skip OS auto-repeat) to stay off any held-key fast path — plus
-            // every key-up: a held `[` / `]` accelerates on the core's *tick* (task #140), not
-            // on these events, so its later steps would otherwise leave the label stale. The
-            // toast shows the live value during the hold; the label catches up on release.
-            if event.type == .keyUp || !event.isARepeat { self.syncToolbar() }
-            // ⌘ chords are passed on rather than eaten, or the menu's own ⌘O / ⌘Q / ⌘, would
-            // never fire — *unless* the keymap binds this one. ⌘↓ (Open, the Finder chord —
-            // task #105) is bound here and in no menu, so forwarding it would act AND then
-            // let AppKit answer the unmatched key equivalent with a beep. Ask the core
-            // rather than naming chords here: the keymap is where bindings live, and it's
-            // user-editable.
-            guard f.contains(.command) else { return nil }
-            let mine = self.core.key_is_bound(
-                name, f.contains(.control), f.contains(.shift), f.contains(.option), true)
-            // The Go menu has ⌘↑ for the viewer, and Browse has just used it. And a held key is the menu's command once.
-            let used = self.core.browse_took_key()
-            return MenuChord.passesOn(event, bound: mine, usedByBrowse: used, menu: NSApp.mainMenu) ? event : nil
+            guard let self else { return event }
+            return forward(event)
         }
 
         // The focus-loss release net: held keys are cleared so nothing keeps blazing —
