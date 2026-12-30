@@ -18,7 +18,7 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 | Open File | O | Command-O (before) | Ctrl+O |
 | Open Folder | Shift-O | Shift-Command-O (before) | Ctrl+Shift+O |
 | Export | E | Shift-Command-E (before) | Ctrl+E |
-| Details | I | | Ctrl+I |
+| Show Detailed Info | Shift-I | Command-I (before) | Ctrl+I |
 | Shortcuts | / | | F1 |
 | Check | V | Command-K | Ctrl+K |
 

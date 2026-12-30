@@ -813,6 +813,19 @@ fn capitals_are_an_option_of_their_own() {
     }
 }
 
+/// The folders that a pattern makes are written like the names in them (Dom asked, 2026-12-30).
+#[test]
+fn capitals_count_for_folders_too() {
+    let extras = Extras {
+        capitals: Capitals::Lower,
+        ..Default::default()
+    };
+    let way = Way::Pattern("%artist%/%title%".into());
+    let rows = with(&music()[..1], &way, extras).unwrap();
+    assert_eq!(rows[0].folders, ["the paper lanterns"]);
+    assert_eq!(rows[0].name, "low tide.mp3");
+}
+
 /// What the owner tried: they see now what each part finds, and where it goes.
 #[test]
 fn whats_found_is_known_in_both_names() {

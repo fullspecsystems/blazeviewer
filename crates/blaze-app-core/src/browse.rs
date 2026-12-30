@@ -1188,6 +1188,10 @@ fn by_fact<T: Ord>(entries: &mut [usize], reversed: bool, fact: impl Fn(usize) -
     }
 }
 
+/// The number of a file or folder that will be listed soon. The thread that sorts once counted down from it, one by one, looking for a neighbour: it never came
+/// to an end, and Browse couldn't sort, filter or go anywhere any more (Armin, 2026-12-30).
+pub(crate) const NOT_YET: usize = usize::MAX;
+
 /// Where somebody is after the rows have changed: at the same file or folder, or at the nearest one that's still there.
 fn settle(rows: &Rows, was: &Spot, before: Option<&Rows>) -> Option<Spot> {
     let listing = rows.listing()?;
@@ -1202,12 +1206,17 @@ fn settle(rows: &Rows, was: &Spot, before: Option<&Rows>) -> Option<Spot> {
     if let Some(there) = rows.find(was) {
         return Some(there);
     }
+    // A folder that was made a moment ago isn't listed yet. It's waited for, and nothing beside it takes its place.
+    if was.entry == NOT_YET {
+        return Some(was.clone());
+    }
     let entry = before
         .and_then(|before| neighbour(rows, was, before))
         .unwrap_or_else(|| {
             // It isn't known what was beside it. In the folder, this one comes next.
             let next = (was.entry..listing.len()).find(|&e| rows.has(e));
-            next.or_else(|| (0..was.entry).rev().find(|&e| rows.has(e)))
+            let before = 0..was.entry.min(listing.len());
+            next.or_else(|| before.rev().find(|&e| rows.has(e)))
                 .unwrap_or(rows.entries[0])
         });
     let id = listing.id(entry);

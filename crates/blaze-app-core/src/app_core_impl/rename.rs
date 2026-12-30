@@ -161,11 +161,15 @@ impl AppCore {
         };
         if folder.parent().is_some_and(listed) {
             let spot = Spot {
-                entry: usize::MAX, // it isn't listed yet
+                entry: crate::browse::NOT_YET,
                 id: path_id(folder),
             };
             self.browse.name_wanted = Some(spot.id.clone());
             self.browse_focus_spot(Some(spot));
+            // Behind a filter nobody could see it, nor type its name. Whoever sorts the rows now has to know already what's selected.
+            if !self.browse.filter.is_empty() {
+                self.browse_set_filter("");
+            }
             self.browse.stale = true;
         }
     }

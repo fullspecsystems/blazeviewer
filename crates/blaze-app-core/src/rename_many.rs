@@ -942,7 +942,8 @@ fn row(
     let Some((name, short)) = name.and_then(|n| fit_together(&n, "", longest, rules)) else {
         return Row::stays(file, Some(Mark::Empty));
     };
-    let folders = filled.parts.iter().filter_map(|f| tidy(f, rules));
+    let folders = filled.parts.iter();
+    let folders = folders.filter_map(|f| tidy(&capitals.write(f), rules));
     let folders = folders.filter_map(|f| Some(fit(&f, "", rules)?.0));
     Row {
         folders: folders.collect(),

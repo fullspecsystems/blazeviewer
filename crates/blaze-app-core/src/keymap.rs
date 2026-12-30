@@ -920,8 +920,9 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         (Action::OpenFolder, usual("Ctrl+Shift+O", &["Shift+O"])),
         #[cfg(target_os = "macos")]
         one(Action::OpenLibrary, "Alt+Cmd+O"),
-        (Action::Info, usual("Ctrl+I", &["I"])),
-        one(Action::FullExif, "Shift+I"),
+        one(Action::Info, "I"),
+        // As Command-I on the Mac, and Finder's Get Info.
+        (Action::FullExif, usual("Ctrl+I", &["Shift+I"])),
         (Action::Help, usual("F1", &["/", "Shift+/"])),
         // With a modifier, so that it also works while somebody types in Browse's filter (task #260).
         #[cfg(target_os = "macos")]
@@ -1186,7 +1187,7 @@ mod tests {
             (Action::OpenFile, "Ctrl+O", "O"),
             (Action::OpenFolder, "Ctrl+Shift+O", "Shift+O"),
             (Action::ExportMode, "Ctrl+E", "E"),
-            (Action::Info, "Ctrl+I", "I"),
+            (Action::FullExif, "Ctrl+I", "Shift+I"),
             (Action::Help, "F1", "/"),
         ] {
             let of = |keys: &str| km.action_for(&KeyChord::parse(keys).unwrap());

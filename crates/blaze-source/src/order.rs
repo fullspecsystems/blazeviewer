@@ -2,9 +2,13 @@
 //! so the next photo is the one listed next.
 //!
 //! Numbers count by value (`photo2` before `photo10`), and capitals don't matter, as in Finder
-//! and Explorer.
+//! and Explorer. Nor do accents: `Äpfel` is beside `apfel`, and not after `zebra` (Fabio,
+//! 2026-12-30). They only decide between names that are the same without them.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
+
+use unicode_normalization::char::decompose_canonical;
 
 /// Compare two names in one folder. Total: only equal names are equal.
 ///
@@ -52,9 +56,52 @@ fn letters(s: &str) -> impl Iterator<Item = char> + '_ {
     s.chars().flat_map(char::to_lowercase)
 }
 
-/// Runs of digits by value, everything else by letter. No allocation, and plain bytes where it
-/// can: a big folder makes millions of these comparisons.
+/// An accent that stands by itself, after its letter. Macs once wrote all names like that.
+fn is_accent(c: char) -> bool {
+    ('\u{300}'..='\u{36f}').contains(&c)
+}
+
+/// Letters that a name is sorted by another way than by their number.
+fn has_plain_form(c: char) -> bool {
+    is_accent(c)
+        || matches!(c, '\u{c0}'..='\u{24f}' | '\u{370}'..='\u{3ff}' | '\u{1e00}'..='\u{1fff}' | 'ё' | 'Ё')
+}
+
+/// Without accents, and in small letters. The same text where there's nothing to change.
+fn plain(s: &str) -> Cow<'_, str> {
+    if !s.contains(has_plain_form) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            'ß' | 'ẞ' => out += "ss",
+            'æ' | 'Æ' => out += "ae",
+            'œ' | 'Œ' => out += "oe",
+            'ø' | 'Ø' => out.push('o'),
+            'ł' | 'Ł' => out.push('l'),
+            'đ' | 'Đ' | 'ð' | 'Ð' => out.push('d'),
+            'ı' => out.push('i'),
+            'ё' | 'Ё' => out.push('е'),
+            c if has_plain_form(c) => decompose_canonical(c, |part| {
+                if !is_accent(part) {
+                    out.extend(part.to_lowercase());
+                }
+            }),
+            c => out.extend(c.to_lowercase()),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Runs of digits by value, everything else by letter. Plain bytes where it can: a big folder
+/// makes millions of these comparisons, and only names with accents need more than that.
 fn natural(a: &str, b: &str) -> Ordering {
+    walk(a, b, false)
+}
+
+/// `plain_now`: both are without accents already, as far as they can be.
+fn walk(a: &str, b: &str, plain_now: bool) -> Ordering {
     let (x, y) = (a.as_bytes(), b.as_bytes());
     let (mut i, mut j) = (0, 0);
     while let (Some(&c), Some(&d)) = (x.get(i), y.get(j)) {
@@ -73,6 +120,10 @@ fn natural(a: &str, b: &str) -> Ordering {
             (i, j) = (i + 1, j + 1);
         } else {
             // Both indexes are at the start of a character: every step is a whole one.
+            let special = |s: &str| !plain_now && s.contains(has_plain_form);
+            if special(&a[i..]) || special(&b[j..]) {
+                return walk(&plain(&a[i..]), &plain(&b[j..]), true);
+            }
             let (Some(c), Some(d)) = (a[i..].chars().next(), b[j..].chars().next()) else {
                 break;
             };
@@ -83,7 +134,9 @@ fn natural(a: &str, b: &str) -> Ordering {
             (i, j) = (i + c.len_utf8(), j + d.len_utf8());
         }
     }
-    (x.len() - i).cmp(&(y.len() - j))
+    // The accent of the last letter that was the same is no letter more.
+    let rest = |s: &str| s.trim_start_matches(is_accent).len().min(1);
+    rest(&a[i..]).cmp(&rest(&b[j..]))
 }
 
 /// The digits at the start.
@@ -142,10 +195,44 @@ mod tests {
                 "1.jpg",
                 "apple",
                 "Banana",
+                "Été.jpg",
                 "Foo",
                 "foo",
                 "Screens",
-                "Été.jpg",
+            ],
+        );
+    }
+
+    /// As in Finder and Explorer. The accent decides when nothing else does, and a photo stays beside its movie.
+    #[test]
+    fn accents_are_beside_their_letters() {
+        assert_order(
+            name_cmp,
+            &[
+                "apfel.jpg",
+                "apfel.mov",
+                "Äpfel.jpg",
+                "Äpfel.mov",
+                "Äpfel 2.jpg",
+                "Äpfel 10.jpg",
+                "eau",
+                "ete",
+                "e\u{301}te\u{301}",
+                "été",
+                "ete 1",
+                "été 2",
+                "ô ciel",
+                "quiche",
+                "smørrebrød",
+                "strand",
+                "strasse",
+                "straße",
+                "straßen",
+                "Zebra",
+                "Ёлка",
+                "жук",
+                "あき",
+                "秋",
             ],
         );
     }
@@ -184,7 +271,8 @@ mod tests {
     #[test]
     fn any_three_names_agree() {
         let parts = [
-            "", "a", "A", "1", "01", "10", "é", "É", ".", " ", "\u{212A}", "k",
+            "ß", "ss", "s", "e", "e\u{301}", "\u{301}", "ü", "あ", "α", "ά", "þ", "", "a", "A",
+            "1", "01", "10", "é", "É", ".", " ", "\u{212A}", "k",
         ];
         let names: Vec<String> = parts
             .iter()

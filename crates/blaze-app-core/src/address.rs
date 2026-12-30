@@ -69,15 +69,22 @@ pub(crate) fn look(paths: &[PathBuf]) -> There {
 /// through a link stays as it is.
 fn as_spelled(path: &Path) -> PathBuf {
     let real = std::fs::canonicalize(path).unwrap_or_default();
-    let text = real.to_string_lossy();
-    let plain = match text.strip_prefix(r"\\?\UNC\") {
+    let spelled = spelling(&path.to_string_lossy(), &real.to_string_lossy());
+    spelled.map_or_else(|| path.to_path_buf(), PathBuf::from)
+}
+
+/// The same for the two as text. `None`: they aren't the same path. Windows gives the real one its long form, `\\?\C:\`, which nobody types, and whoever pastes
+/// one like that keeps it.
+fn spelling(typed: &str, real: &str) -> Option<String> {
+    let usual = |text: &str| match text.strip_prefix(r"\\?\UNC\") {
         Some(share) => format!(r"\\{share}"),
-        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+        None => text.strip_prefix(r"\\?\").unwrap_or(text).to_string(),
     };
-    match folded(&plain) == folded(&path.to_string_lossy()) {
-        true => plain.into(),
-        false => path.to_path_buf(),
-    }
+    let same = folded(&usual(typed)) == folded(&usual(real));
+    same.then(|| match typed.starts_with(r"\\?\") {
+        true => real.to_string(),
+        false => usual(real),
+    })
 }
 
 /// As Browse's filter compares names: capitals and accents don't count.
@@ -240,6 +247,26 @@ mod tests {
     use super::*;
 
     #[cfg(not(windows))]
+    /// On Windows this failed for every path in the long form, which is how a test's own folder is written there.
+    #[test]
+    fn the_disk_knows_the_capitals() {
+        let real = r"\\?\C:\Trips\2026\Été";
+        let is = |typed: &str| spelling(typed, real);
+        assert_eq!(
+            is(r"c:\trips\2026\été").as_deref(),
+            Some(r"C:\Trips\2026\Été")
+        );
+        assert_eq!(is(r"\\?\C:\trips\2026\ete").as_deref(), Some(real));
+        assert_eq!(is(r"C:\Trips\2025"), None, "another folder, through a link");
+        let share = spelling(r"\\nas\media\trips", r"\\?\UNC\NAS\Media\Trips");
+        assert_eq!(share.as_deref(), Some(r"\\NAS\Media\Trips"));
+        assert_eq!(
+            spelling("/users/me", "/Users/me").as_deref(),
+            Some("/Users/me")
+        );
+        assert_eq!(spelling("/gone", ""), None);
+    }
+
     #[test]
     fn a_path_in_any_spelling() {
         let (here, home) = (Path::new("/Volumes/Trips/Iceland"), Path::new("/Users/me"));

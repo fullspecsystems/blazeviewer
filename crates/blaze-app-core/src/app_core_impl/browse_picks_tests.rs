@@ -918,3 +918,55 @@ fn random_picks(seed: u64) {
         assert_eq!(paths, set, "{seed}: {log:?}");
     }
 }
+
+/// A filter would hide the new folder, and nobody could type its name.
+#[test]
+fn a_new_folder_ends_the_filter() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_take_keys(true);
+    core.browse_set_filter(".png");
+    settle(&mut core);
+    core.browse_new_folder().unwrap();
+    while core.batch_running() {
+        core.poll_quick_sort();
+    }
+    settle(&mut core);
+    assert_eq!(core.browse_view().filter, "");
+    let at = core.browse_name_now().expect("the field for its name");
+    let name = core.browse_row(at.row).unwrap().name;
+    assert_eq!(name, crate::folder_work::UNTITLED);
+}
+
+/// The filter first, and then something that it hides. That's how the endless search began.
+#[test]
+fn whats_not_listed_yet_is_waited_for() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "trip", 0);
+    core.browse_set_filter("b");
+    settle(&mut core);
+    let soon = |core: &mut AppCore, name: &str| {
+        // Another file, or the folder is as it was and nobody sorts it.
+        std::fs::write(root.join("trip").join(format!("for {name}")), b"x").unwrap();
+        std::fs::write(root.join(format!("trip/{}.jpg", name.len())), b"x").unwrap();
+        core.browse.focus = Some(crate::browse::Spot {
+            entry: crate::browse::NOT_YET,
+            id: crate::app_core_impl::compare::path_id(&root.join("trip").join(name)),
+        });
+        core.browse_refresh();
+        while core.browse.reading.is_some() {
+            core.tick();
+        }
+        settle(core); // it gives up after ten seconds
+    };
+    soon(&mut core, "nothing");
+    assert_eq!(rows(&core), ["b.jpg"]);
+    assert_eq!(
+        core.browse_view().focus,
+        None,
+        "and nothing else is selected"
+    );
+    std::fs::write(root.join("trip/bb.jpg"), b"x").unwrap();
+    soon(&mut core, "bb.jpg");
+    assert_eq!(focused(&core).as_deref(), Some("bb.jpg"));
+}

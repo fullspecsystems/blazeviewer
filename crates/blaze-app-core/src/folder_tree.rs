@@ -1163,7 +1163,9 @@ mod tests {
             let shown = crate::scan::Shown::ALL;
             let from = home.join(from);
             let next = sibling_target(&from, Some(&home), step, true, shown, false, &live, 64, far);
-            next.map(|t| t.path().strip_prefix(&home).unwrap().display().to_string())
+            let inside =
+                |t: DiskTarget| t.path().strip_prefix(&home).unwrap().display().to_string();
+            next.map(|t| inside(t).replace('\\', "/")) // as Windows writes it
         };
         assert_eq!(next("Art", 1).as_deref(), Some("Pictures"));
         assert_eq!(next("Pictures", -1).as_deref(), Some("Art"));

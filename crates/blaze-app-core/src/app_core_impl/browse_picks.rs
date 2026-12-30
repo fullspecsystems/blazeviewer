@@ -383,7 +383,7 @@ impl AppCore {
             self.browse.name_wanted = None; // they've gone somewhere else meanwhile
             return None;
         };
-        if !self.browse.rows_match() || focus.entry == usize::MAX {
+        if !self.browse.rows_match() || focus.entry == crate::browse::NOT_YET {
             return None; // it's still being read
         }
         let row = self.browse_rows()?.row_of(focus.entry);
