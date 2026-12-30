@@ -36,7 +36,17 @@ Since that night, letters typed in Browse's list go to a name (#384), so bare le
 Only by the photo, so a letter is enough: full screen (F, with F11, Globe-F and Control-Command-F beside it), Compare (Y), Random (X, Z), Slideshow (S, `[`, `]`), text in the
 image (T), Describe and Ask (D, Shift-D), Play (P, with Space), Mute (M), Subtitles (C), audio track (A), single frames and speed (`,` `.`), Fill (9).
 
+## Decided on 2026-12-30
+
+- **No Ctrl+Q and no Ctrl+W on Windows and Linux.** The owner: Ctrl+Q isn't a common key for that on Windows, and Ctrl+W is about windows, of which Blaze has one. "I never felt like it was missing here, unless we start doing an MDI type interface."
+- Every shortcut gets a review now, for what the app has become, while there are hardly any users. The full proposal with ten decisions is with the owner.
+
 ## Open
+
+- Esc with the file browser open: today it closes Blaze. Proposed: only in the plain viewer.
+- PageUp and PageDown from file to file instead of folder to folder, and End for the last file.
+- Command-Return and Ctrl+Enter beside the photo only while the Export panel is open.
+- J, K and L for films and songs.
 
 - Whether Quick Sort from the list is wanted at all. Its commands say "The keys are in the file list" there today.
 - Ctrl+1 for 1:1 and Ctrl+2 to Ctrl+8 for Quick Sort are too close to each other. If both are wanted, one of them needs other keys.
