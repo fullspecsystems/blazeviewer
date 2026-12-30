@@ -173,7 +173,12 @@ metadata that could be privacy compromising"):
   **Fabio's second round** found nothing wrong with the fixes: 1,080 real kills, 956 double ones (killed again while putting it right), cards pulled out, 3,300 races.
   Left over were only empty folders, which go at the next start now.
   **Not tried:** a file server without file numbers of its own, macOS 15's older exFAT driver, and names that aren't UTF-8 on Linux.
-  **Owed:** somebody trying to break the Mac's dialog (Fabio, next); many folders at once are followed one by one in the viewer.
+  **The dialog for Windows and Linux** (Ember, `rename_dialog.rs` and `pattern_row.rs`): Fields is a row of small text fields and capsules that behaves as one field.
+  Return renames only from a text field or with nothing focused, and never while it repeats, for which the shell passes on winit's own `repeat`. Known: egui's
+  text fields show Hebrew from left to right, as everywhere in Blaze there (the list shows it right), there's no Redo in the row, an input method hasn't been
+  tried, and Arabic in the list is joined with slightly uneven gaps.
+  **The Mac's dialog, Fabio's first look:** Command-Z could reach for the steps of a field that was gone, and Blaze ended. Fixed, as is a held Return.
+  **Owed:** the rest of Fabio's look at the Mac's dialog; many folders at once are followed one by one in the viewer.
 
 - 2026-12-29, night · Rowan · `rename-many`: `rename_fields.rs` reads songs' tags, photos and films (`blaze_tags::shot`: the date by the clock of the
   place, else the index in UTC) on four workers. A film has no width and height yet. The owner asked for "a hell of a test suite": every script and

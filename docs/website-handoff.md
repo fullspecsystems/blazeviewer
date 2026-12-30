@@ -6,7 +6,7 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
-**Unreleased · Rowan · Renaming many files at once (the Mac so far, Windows and Linux to follow)**
+**Unreleased · Rowan, Ember · Renaming many files at once (all platforms)**
 
 - **Opening it:** in Browse select several files and choose Rename 12 Files… (right-click, F2, or Shift-Return on the Mac). For one file it's Advanced
   Rename… in the right-click menu. Plain Rename for one file is still the field in the list.
