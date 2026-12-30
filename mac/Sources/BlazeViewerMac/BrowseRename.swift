@@ -154,6 +154,8 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
     func clicked(_ event: NSEvent) {
         // One without a window is on the menu bar, where Paste is about this field and Quit gives no name.
         guard isOpen, let window = event.window else { return }
+        // A question of ours lies over the window, such as the one before quitting. Its answer is no answer about this name (Fabio, 2026-12-30).
+        if window.sheetParent != nil || NSApp.modalWindow != nil { return }
         // On the red button Blaze closes, and nobody has confirmed the name. Whoever lets go beside it goes on typing.
         if let close = window.standardWindowButton(.closeButton), close.window === window,
             close.bounds.contains(close.convert(event.locationInWindow, from: nil))

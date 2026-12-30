@@ -3757,19 +3757,32 @@ final class BrowseTests: XCTestCase {
         browse.beginName(BrowseAt(row: 2, version: browse.state.version))
         type("Hal", into: rename)
         let button = try XCTUnwrap(window.standardWindowButton(.closeButton))
-        let click = { (at: NSPoint) in
+        let click = { (at: NSPoint, window: NSWindow) in
             try XCTUnwrap(
                 NSEvent.mouseEvent(
                     with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
                     eventNumber: 0, clickCount: 1, pressure: 1))
         }
+        // Quit in the question that comes first when files are checked.
+        final class Question: NSWindow {
+            weak var over: NSWindow?
+            override var sheetParent: NSWindow? { over }
+        }
+        let question = Question(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        question.isReleasedWhenClosed = false
+        question.over = window
+        let quit = try click(NSPoint(x: 100, y: 20), question)
+        XCTAssertTrue(quit.window === question)
+        rename.clicked(quit)
+        XCTAssertTrue(rename.isOpen, "an answer to another question")
+
         let middle = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        let press = try click(middle)
+        let press = try click(middle, window)
         XCTAssertTrue(press.window === window)
         rename.clicked(press)
         XCTAssertTrue(rename.isOpen, "until the window closes")
         XCTAssertEqual(rename.field.stringValue, "Hal")
-        rename.clicked(try click(NSPoint(x: window.frame.width - 5, y: middle.y)))
+        rename.clicked(try click(NSPoint(x: window.frame.width - 5, y: middle.y), window))
         XCTAssertFalse(rename.isOpen)
         wait("a click elsewhere takes it") { isThere("Iceland/Hal.jpg") }
     }
