@@ -220,9 +220,9 @@ impl Rig {
             self.core.now += Duration::from_millis(8);
             self.core.tick();
         }
-        // Pictures come from other threads, which need real time. On a busy computer they'd be late, and until a photo
-        // is up it can't be changed. Some never come, on purpose.
-        let end = std::time::Instant::now() + Duration::from_millis(500);
+        // Pictures come from other threads, which need real time. On a busy computer they're late, and until a photo is up it can't be changed. Half a second was too short
+        // for the Windows PC with all its tests at once (Ember, 2026-12-30).
+        let end = std::time::Instant::now() + Duration::from_secs(10);
         while self.core.target_pending() && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_micros(200));
             self.core.tick();
