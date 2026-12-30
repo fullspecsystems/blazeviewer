@@ -4,8 +4,9 @@ These scripts start Blaze on made-up pictures, use Browse's native pane the way 
 that Blaze still answers, that the right files changed, and how it closed. Run them before a release and after changes
 in `crates/blaze-app/src/browse_native/`.
 
-They post messages to their own test window only. They never move the real mouse, never use Copy or Cut (the clipboard
-belongs to whoever uses the PC), and never empty the Recycle Bin. Blaze gets a profile of its own, and it's muted.
+They post messages to their own test window only. They never move the real mouse and never empty the Recycle Bin. The clipboard
+belongs to whoever uses the PC, so only `commands.ps1 -Case copy` uses it: ask first. It puts back what was there as well as it
+can. Blaze gets a profile of its own, and it's muted.
 The test windows do appear on the screen and take the keyboard, so tell whoever is using the PC first.
 
 ## Before a release
@@ -50,6 +51,8 @@ The test windows do appear on the screen and take the keyboard, so tell whoever 
    | `sidebar.ps1 -Case` | `look`, `random`, `clicks`, `fold`, `stay` | The sidebar with thousands of folders (`-Folders`) while another program makes, deletes and renames some, and somebody clicks, folds, renames and climbs. The rows must be the folders on the disk, in order, none twice. `random` takes `-Seed` and `-Seconds`, `clicks` measures how long a click keeps the window busy (`-Names f14,f7000`: between those). `fold` clicks the arrows. `stay` scrolls to the middle and looks whether the rows in sight stay there. After a click, the highlight, the arrow and the rows under the folder are checked too. |
    | `put-checked.ps1 -Case` | `here`, `named`, `grid`, `clash`, `gone`, `places`, `newfolder` | Move and Copy Checked Files, from the File menu, beside the rows and on a folder's row: the words, where the files go, names that are taken, Undo, and places that aren't a folder |
    | `together.ps1 -Case` | `eye`, `fold`, `order`, `files`, `outside`, `newfile`, `gone`, `overlap`, `grid`, `tip`, `jump`, `keys`, `lost`, `bydate`, `eyegone`, `three`, `unfold`, `grey`, `rename`, `menus`, `filemenu` | Several folders viewed together, as rows with their files below. Look at the sheet of pictures it makes: the eye is painted, and no program can ask for it. `tip` reads the tooltips, `jump` looks whether the list moves while folders are being selected, `keys` who has the keyboard after a rename, `lost` presses Delete just after another program deleted the selected file. `grey` looks for what takes the blue from the selected row, `menus` right-clicks every row, `filemenu` uses the menu bar while something else is selected than the photo on screen. `-Flat` views folders without their subfolders |
+   | `commands.ps1 -Case` | `delete`, `rename`, `advanced`, `copy`, `forever` | One command, every way to give it: the key, the menu bar, the row's menu, the toolbar and the photo's menu, with a folder, one file or two selected while another photo is on screen. `-In checked` and `-In viewed` do it among the checked files and in folders viewed together. `-Only "menu bar,toolbar"` runs only those |
+   | `fullscreen.ps1 -Case` | `keys`, `field`, `turns` | Full screen and back with Browse open: the window, the list and an open name are as before. **It takes the whole screen** for some seconds |
    | `address-bar.ps1` | none | Clicks all along the address bar and says which folder each spot leads to |
    | `busy.ps1 -Case` | `new`, `filter` | No core stays busy after New Folder |
 
@@ -87,6 +90,10 @@ A seed repeats the same choices, but not the same timing, so a crash may need a 
 - `Wait-Until` has a parameter `$c`, and what it's given runs inside it: write `$script:c` in there for your own.
 - With five checked files or more, Blaze asks before it closes, which looks as if it were stuck. Uncheck them first.
 - While the pane's edge is held, Windows sends the real pointer's place in between the posted moves. Change the window's width instead: the picture keeps 240 points.
+- The clipboard may be in another program's hands for a moment, above all in a virtual machine that shares it. Any call can fail
+  then, `Clear` as well: try again, and never let such a failure skip the rest of the cleaning up. It cost somebody what they
+  had copied.
+- A command that a menu doesn't have looks like one that did nothing. Look at the menu's items first.
 - `Get-FileHash` needs `-LiteralPath`: `[0-9]` in a name is a wildcard otherwise, and three files that were there looked lost.
 - To see whether a picture is out of date, read the window's own pixels (`[B]::Copy`) and compare them with a forced redraw.
 - Text that a script sets in a field isn't typing: Blaze notes the field's text after a key or a caret move. `Put` sets the

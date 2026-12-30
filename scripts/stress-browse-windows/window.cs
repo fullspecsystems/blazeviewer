@@ -1,6 +1,10 @@
 using System;using System.Text;using System.Collections.Generic;using System.Runtime.InteropServices;
 public static class B{
 [StructLayout(LayoutKind.Sequential)]public struct RECT{public int L,T,R,B;}
+[DllImport("user32.dll")]public static extern uint GetClipboardSequenceNumber();
+[DllImport("user32.dll")]static extern bool ClientToScreen(IntPtr h,int[] p);
+// Where a window's inside begins on the screen.
+public static int[] Inside(IntPtr h){var p=new int[2];ClientToScreen(h,p);return p;}
 [StructLayout(LayoutKind.Sequential)]public struct GTI{public int cb;public uint flags;public IntPtr active,focus,capture,menuOwner,moveSize,caret;public RECT rc;}
 delegate bool EF(IntPtr h,IntPtr l);
 [DllImport("user32.dll")]static extern bool EnumWindows(EF f,IntPtr l);
