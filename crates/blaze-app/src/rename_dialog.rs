@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use blaze_app_core::app_core_impl::rename_many::{RenameRow, RenameView, SortRows};
-use blaze_app_core::rename_many::{Duplicates, Way};
+use blaze_app_core::rename_many::{Capitals, Duplicates, Endings, Extras, Spot, Way};
+use blaze_app_core::rename_signs::{self, Sign, Signs};
 use blaze_app_core::AppCore;
 use blaze_ui::icon::{self, Icon};
 use blaze_ui::{Palette, CONTROL_H, SPACE_2, SPACE_3};
@@ -68,6 +69,8 @@ pub struct RenameDialog {
     /// The pattern as text, and not as capsules.
     as_text: bool,
     skip: bool,
+    capitals: Capitals,
+    endings: Endings,
     only_marked: bool,
     /// The pattern as a row of pieces, while Fields is shown.
     row: PatternRow,
@@ -97,7 +100,7 @@ pub struct RenameDialog {
     /// All the fields these files can have, for capsules' names and for telling a field from text.
     all_fields: Vec<FieldItem>,
     /// What was asked of the core last, so that it's asked only when something changes.
-    asked: Option<(Way, Duplicates)>,
+    asked: Option<(Way, Extras)>,
     began: bool,
     actions: Vec<Action>,
 
@@ -118,6 +121,13 @@ pub struct RenameDialog {
     frame_ids: Vec<egui::Id>,
     /// Whether the last Return the window had went down there, or repeats.
     return_fresh: Option<bool>,
+    /// The ? list of common signs is open beside Regular expression.
+    signs_open: bool,
+    /// Where the caret was in Find, for a sign from that list; and a caret for Find to take with the next frame.
+    find_caret: Option<usize>,
+    find_caret_to: Option<usize>,
+    /// "Show only the marked" didn't fit beside the menus in the last frame.
+    marked_below: bool,
     /// The dialog has just opened: the way's first field gets the caret.
     focus_first: bool,
     /// A dropdown (Duplicate names, Preset, Digits, where to add) was open in the last frame.
@@ -143,6 +153,8 @@ impl Default for RenameDialog {
             typed_pattern: false,
             as_text: false,
             skip: false,
+            capitals: Capitals::Keep,
+            endings: Endings::Keep,
             only_marked: false,
             row: PatternRow::default(),
             view: None,
@@ -171,6 +183,10 @@ impl Default for RenameDialog {
             caret: None,
             after_percent: None,
             focus_pattern: false,
+            signs_open: false,
+            find_caret: None,
+            find_caret_to: None,
+            marked_below: false,
             opened_now: false,
             text_ids: Vec::new(),
             frame_ids: Vec::new(),
@@ -240,7 +256,11 @@ impl RenameDialog {
 
     /// Whether Esc is for something open inside the dialog (its list of fields, a capsule's menu), not for the dialog.
     pub fn wants_esc(&self) -> bool {
-        self.adding || self.after_percent.is_some() || self.row.menu_open() || self.popup_open
+        self.adding
+            || self.after_percent.is_some()
+            || self.row.menu_open()
+            || self.popup_open
+            || self.signs_open
     }
 
     /// Return went down in the dialog's window: `fresh`, or repeating, because it's held (perhaps since it opened the dialog).
@@ -255,7 +275,7 @@ impl RenameDialog {
 
     /// Before each frame: what was typed goes to the core, and what it has now comes back.
     pub fn refresh(&mut self, core: &mut AppCore) {
-        let wanted = (self.way(), self.duplicates());
+        let wanted = (self.way(), self.extras());
         if self.asked.as_ref() != Some(&wanted) {
             core.rename_ask(wanted.0.clone(), wanted.1);
             self.asked = Some(wanted);
@@ -321,10 +341,14 @@ impl RenameDialog {
         self.to_copy = Some(text);
     }
 
-    fn duplicates(&self) -> Duplicates {
-        match self.skip {
-            true => Duplicates::Skip,
-            false => Duplicates::Number,
+    fn extras(&self) -> Extras {
+        Extras {
+            duplicates: match self.skip {
+                true => Duplicates::Skip,
+                false => Duplicates::Number,
+            },
+            capitals: self.capitals,
+            endings: self.endings,
         }
     }
 
@@ -433,23 +457,69 @@ impl RenameDialog {
                     (top.y + block - ui.cursor().min.y).max(0.0),
                 ));
                 ui.add_space(SPACE_2);
-                let list_h = (ui.available_height() - CONTROL_H - 2.0 * SPACE_3 - 4.0).max(80.0);
+                // "Show only the marked" goes on a line of its own when it doesn't fit beside the three menus.
+                let marked_below = view.marked > 0 && self.marked_below;
+                let below = if marked_below {
+                    CONTROL_H + SPACE_2
+                } else {
+                    0.0
+                };
+                let list_h =
+                    (ui.available_height() - CONTROL_H - 2.0 * SPACE_3 - 4.0 - below).max(80.0);
                 self.list(ui, p, list_h);
                 ui.add_space(SPACE_2);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Duplicate names:").color(p.text_secondary));
+                    // The same three as on the Mac, each with its short label before it. Each choice in Capitals is written
+                    // as it makes a name, so the menu shows what it does.
+                    ui.label(RichText::new("Duplicates").color(p.text_secondary));
                     egui::ComboBox::from_id_salt("rename_duplicates")
                         .selected_text(if self.skip { "Skip" } else { "Add a number" })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut self.skip, false, "Add a number");
                             ui.selectable_value(&mut self.skip, true, "Skip");
                         });
-                    if view.marked > 0 {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.checkbox(&mut self.only_marked, &view.only_marked);
+                    ui.add_space(SPACE_2);
+                    ui.label(RichText::new("Capitals").color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("rename_capitals")
+                        .selected_text(self.capitals.label())
+                        .show_ui(ui, |ui| {
+                            for c in Capitals::ALL {
+                                ui.selectable_value(&mut self.capitals, c, c.label());
+                            }
                         });
+                    ui.add_space(SPACE_2);
+                    ui.label(RichText::new("Extension").color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("rename_endings")
+                        .selected_text(self.endings.label())
+                        .show_ui(ui, |ui| {
+                            for e in Endings::ALL {
+                                ui.selectable_value(&mut self.endings, e, e.label());
+                            }
+                        });
+                    if view.marked > 0 {
+                        let wide =
+                            width_of(ui, &view.only_marked, &FontId::proportional(14.5)) + 40.0;
+                        let fits = ui.available_width() >= wide;
+                        if fits != !self.marked_below {
+                            self.marked_below = !fits;
+                            ui.ctx().request_repaint();
+                        }
+                        if fits {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.checkbox(&mut self.only_marked, &view.only_marked);
+                                },
+                            );
+                        }
                     }
                 });
+                if marked_below {
+                    ui.add_space(SPACE_2);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.checkbox(&mut self.only_marked, &view.only_marked);
+                    });
+                }
             });
         if self.adding || self.after_percent.is_some() {
             self.field_list(ctx, p);
@@ -505,15 +575,42 @@ impl RenameDialog {
             let button = 110.0;
             let w = ((ui.available_width() - button - 2.0 * SPACE_3) / 2.0).max(80.0);
             Self::labelled(ui, p, "Find", w, |ui| {
-                let field = ui.add(blaze_ui::text_field(ui, &mut self.find, "").desired_width(w));
-                if std::mem::take(&mut self.focus_first) {
-                    field.request_focus();
+                let regex = self.regex;
+                let mut layouter = signs_layouter(p, move |t: &str| rename_signs::find(t, regex));
+                let id = egui::Id::new("rename_find");
+                if let Some(caret) = self.find_caret_to.take() {
+                    let mut s =
+                        egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                    s.cursor.set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(caret),
+                    )));
+                    s.store(ui.ctx(), id);
+                    ui.memory_mut(|m| m.request_focus(id));
                 }
-                self.frame_ids.push(field.id);
+                let out = blaze_ui::text_field(ui, &mut self.find, "")
+                    .id(id)
+                    .desired_width(w)
+                    .layouter(&mut layouter)
+                    .show(ui);
+                if std::mem::take(&mut self.focus_first) {
+                    out.response.request_focus();
+                }
+                if let Some(range) = &out.cursor_range {
+                    self.find_caret = Some(range.primary.ccursor.index);
+                }
+                self.frame_ids.push(out.response.id);
             });
             ui.add_space(SPACE_3 - SPACE_2);
             Self::labelled(ui, p, "Replace with", w, |ui| {
-                let out = pattern_text(ui, p, &mut self.with, w, 1, "rename_with");
+                // A $1 has the colour of the ( ) it puts back, and is red when Find has no such ( ).
+                let groups = self.regex.then(|| rename_signs::groups(&self.find));
+                let stars = if self.regex {
+                    0
+                } else {
+                    self.find.matches('*').count()
+                };
+                let signs = move |t: &str| rename_signs::with(t, groups, stars);
+                let out = pattern_text(ui, p, &mut self.with, w, 1, "rename_with", signs);
                 self.frame_ids.push(out.response.id);
                 self.after_text(ui, &out, Editor::With);
             });
@@ -523,7 +620,77 @@ impl RenameDialog {
                 self.add_field_button(ui, Editor::With);
             });
         });
-        ui.checkbox(&mut self.regex, "Regular expression");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.regex, "Regular expression");
+            self.signs_button(ui, p);
+        });
+    }
+
+    /// The "?" beside Regular expression: the signs that most people need, and what they mean (task #382). A click on one
+    /// puts it into Find where the caret was, and makes Find an expression.
+    fn signs_button(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let size = egui::Vec2::splat(CONTROL_H * 0.62);
+        let (at, button) = ui.allocate_exact_size(size, Sense::click());
+        let tint = match button.hovered() || self.signs_open {
+            true => p.text,
+            false => p.text_secondary,
+        };
+        icon::paint_tinted(ui, at, Icon::Help, tint);
+        let button = button.on_hover_text("Common signs in regular expressions");
+        if button.clicked() {
+            self.signs_open = !self.signs_open;
+        }
+        if !self.signs_open {
+            return;
+        }
+        let mut chosen = None;
+        let area = egui::Area::new(egui::Id::new("rename_signs"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(at.right() + SPACE_2, at.top() - SPACE_2))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(14.0).show(ui, |ui| {
+                    ui.set_width(430.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Find looks for this in each name, and only that part is replaced. Click a sign to put it into Find.",
+                            )
+                            .color(p.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(SPACE_2);
+                    egui::Grid::new("rename_signs_grid")
+                        .num_columns(2)
+                        .spacing(egui::vec2(12.0, 3.0))
+                        .show(ui, |ui| {
+                            for (sign, meaning) in rename_signs::COMMON {
+                                let text = RichText::new(sign).monospace().size(13.0);
+                                let b = egui::Button::new(text).min_size(egui::vec2(62.0, 22.0));
+                                if ui.add(b).clicked() {
+                                    chosen = Some(if sign == "( )" { "(.*)" } else { sign });
+                                }
+                                ui.add(egui::Label::new(meaning).wrap());
+                                ui.end_row();
+                            }
+                        });
+                });
+            });
+        if let Some(sign) = chosen {
+            self.signs_open = false;
+            self.regex = true;
+            let caret = self.find_caret.unwrap_or(self.find.chars().count());
+            let at = self
+                .find
+                .char_indices()
+                .nth(caret)
+                .map_or(self.find.len(), |(i, _)| i);
+            self.find.insert_str(at, sign);
+            self.find_caret_to = Some(caret + sign.chars().count());
+            ui.ctx().request_repaint();
+        } else if area.response.clicked_elsewhere() && !button.clicked() {
+            self.signs_open = false;
+        }
     }
 
     fn add(&mut self, ui: &mut egui::Ui, p: &Palette) {
@@ -632,7 +799,8 @@ impl RenameDialog {
         });
         let w = ui.available_width();
         if self.as_text {
-            let out = pattern_text(ui, p, &mut self.pattern, w, 2, "rename_pattern");
+            let signs = |t: &str| rename_signs::with(t, None, 0);
+            let out = pattern_text(ui, p, &mut self.pattern, w, 2, "rename_pattern", signs);
             self.frame_ids.push(out.response.id);
             if out.response.changed() {
                 self.typed_pattern = true;
@@ -1182,7 +1350,7 @@ pub fn begun(text: &str, caret: usize) -> Option<(usize, String)> {
     Some((before[..at].chars().count() + 1, word.to_string()))
 }
 
-/// A text editor for a pattern, as it's typed, with each `%field%` tinted in the accent.
+/// A text editor for a pattern, as it's typed, with its signs in their colours.
 fn pattern_text(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -1190,14 +1358,9 @@ fn pattern_text(
     width: f32,
     lines: usize,
     id: &str,
+    signs: impl Fn(&str) -> Signs + 'static,
 ) -> egui::text_edit::TextEditOutput {
-    let accent = p.accent;
-    let ink = p.text;
-    let mut layouter = move |ui: &egui::Ui, text: &str, wrap: f32| -> Arc<egui::Galley> {
-        let mut job = tinted(text, accent, ink);
-        job.wrap.max_width = wrap;
-        ui.fonts(|f| f.layout_job(job))
-    };
+    let mut layouter = signs_layouter(p, signs);
     let edit = match lines {
         1 => egui::TextEdit::singleline(text),
         n => egui::TextEdit::multiline(text).desired_rows(n),
@@ -1215,33 +1378,141 @@ fn pattern_text(
     out
 }
 
-/// The pattern's characters, with each `%field%` on a tint of the accent.
-fn tinted(text: &str, accent: Color32, ink: Color32) -> LayoutJob {
+/// A layouter for a text field that colours what `signs` finds in it (task #381: "syntax highlight regex like regexpal").
+fn signs_layouter(
+    p: &Palette,
+    signs: impl Fn(&str) -> Signs + 'static,
+) -> impl FnMut(&egui::Ui, &str, f32) -> Arc<egui::Galley> {
+    let p = *p;
+    move |ui: &egui::Ui, text: &str, wrap: f32| {
+        let mut job = coloured_signs(text, &signs(text), &p);
+        job.wrap.max_width = wrap;
+        ui.fonts(|f| f.layout_job(job))
+    }
+}
+
+/// A field's text with each sign in its colour, as the Mac colours them (`RenameSpot.colour(sign:)`). Red is only for what's
+/// wrong, and it's underlined too, for whoever can't tell red.
+fn coloured_signs(text: &str, signs: &Signs, p: &Palette) -> LayoutJob {
     let mut job = LayoutJob::default();
     let font = FontId::proportional(14.5);
     let plain = TextFormat {
         font_id: font.clone(),
-        color: ink,
+        color: p.text,
         ..Default::default()
     };
-    let field = TextFormat {
-        font_id: font,
-        color: ink,
-        background: accent.gamma_multiply(0.30),
-        ..Default::default()
-    };
-    let mut rest = text;
-    while let Some(a) = rest.find('%') {
-        let Some(b) = rest[a + 1..].find('%') else {
-            break;
-        };
-        let end = a + 1 + b + 1;
-        job.append(&rest[..a], 0.0, plain.clone());
-        job.append(&rest[a..end], 0.0, field.clone());
-        rest = &rest[end..];
+    let mut at = 0;
+    for (range, sign) in signs {
+        let range = range.start.max(at)..range.end;
+        if range.is_empty()
+            || text.get(range.clone()).is_none()
+            || text.get(at..range.start).is_none()
+        {
+            continue;
+        }
+        if at < range.start {
+            job.append(&text[at..range.start], 0.0, plain.clone());
+        }
+        let mut format = plain.clone();
+        format.color = sign_colour(*sign, p);
+        if *sign == Sign::Wrong {
+            format.underline = Stroke::new(1.0_f32, format.color);
+        }
+        job.append(&text[range.clone()], 0.0, format);
+        at = range.end;
     }
-    job.append(rest, 0.0, plain);
+    if at < text.len() || text.is_empty() {
+        job.append(&text[at..], 0.0, plain);
+    }
     job
+}
+
+/// A sign's colour, as on the Mac.
+fn sign_colour(sign: Sign, p: &Palette) -> Color32 {
+    let pick = |light: [u8; 3], dark: [u8; 3]| {
+        let [r, g, b] = if p.dark { dark } else { light };
+        Color32::from_rgb(r, g, b)
+    };
+    match sign {
+        Sign::Field => pick([0x00, 0x68, 0xDA], [0x41, 0x9C, 0xFF]),
+        Sign::Folder | Sign::Escape | Sign::OneOf => pick([0xC9, 0x6A, 0x00], [0xFF, 0x9F, 0x0A]),
+        Sign::Often => pick([0x00, 0x7A, 0xFF], [0x0A, 0x84, 0xFF]),
+        Sign::Place => pick([0x58, 0x56, 0xD6], [0x5E, 0x5C, 0xE6]),
+        Sign::Wrong => pick([0xD7, 0x00, 0x15], [0xFF, 0x45, 0x3A]),
+        Sign::Group(0) | Sign::Function => p.text_secondary,
+        Sign::Group(n) => group_colour(n, p.dark),
+    }
+}
+
+/// Each ( ) has a colour of its own, in Find, in Replace with and in both names: the Mac's purple, teal, pink, green and
+/// brown, in turn.
+fn group_colour(n: usize, dark: bool) -> Color32 {
+    const LIGHT: [[u8; 3]; 5] = [
+        [0xAF, 0x52, 0xDE],
+        [0x30, 0xB0, 0xC7],
+        [0xFF, 0x2D, 0x55],
+        [0x34, 0xC7, 0x59],
+        [0xA2, 0x84, 0x5E],
+    ];
+    const DARK: [[u8; 3]; 5] = [
+        [0xBF, 0x5A, 0xF2],
+        [0x40, 0xC8, 0xE0],
+        [0xFF, 0x37, 0x5F],
+        [0x30, 0xD1, 0x58],
+        [0xAC, 0x8E, 0x68],
+    ];
+    let [r, g, b] = if dark { DARK } else { LIGHT }[(n.max(1) - 1) % 5];
+    Color32::from_rgb(r, g, b)
+}
+
+/// The background for a part of a name that Find found (0: all of it, in yellow) or that a ( ) found, in its colour. The
+/// Mac lays them on at 28% and 38%, blended as sRGB; egui blends in linear light, which makes the same alpha far brighter
+/// on a dark background and fainter on a light one. These match what the Mac shows (measured: 38% purple came out as
+/// 126, 65, 159 here, where the Mac's blend is 99, 61, 119).
+fn spot_fill(group: usize, dark: bool) -> Color32 {
+    let (base, alpha) = match (group, dark) {
+        (0, true) => (Color32::from_rgb(0xFF, 0xD6, 0x0A), 0.17),
+        (0, false) => (Color32::from_rgb(0xFF, 0xCC, 0x00), 0.34),
+        (n, true) => (group_colour(n, true), 0.22),
+        (n, false) => (group_colour(n, false), 0.45),
+    };
+    let a = (alpha * 255.0_f32) as u8;
+    Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), a)
+}
+
+/// A name cut into runs by what's coloured in it: each run's range in bytes and its background, if any. Later spots lie over
+/// earlier ones, as in the core.
+fn spot_runs(
+    text: &str,
+    spots: &[Spot],
+    more_cuts: &[usize],
+) -> Vec<(std::ops::Range<usize>, Option<usize>)> {
+    let mut cuts: Vec<usize> = vec![0, text.len()];
+    cuts.extend(
+        more_cuts
+            .iter()
+            .filter(|&&c| c <= text.len() && text.is_char_boundary(c)),
+    );
+    for s in spots {
+        if s.at.end <= text.len()
+            && text.is_char_boundary(s.at.start)
+            && text.is_char_boundary(s.at.end)
+        {
+            cuts.extend([s.at.start, s.at.end]);
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .map(|w| {
+            let group = spots
+                .iter()
+                .rev()
+                .find(|s| s.at.start <= w[0] && w[1] <= s.at.end && s.at.end <= text.len())
+                .map(|s| s.group);
+            (w[0]..w[1], group)
+        })
+        .collect()
 }
 
 /// How wide a text is in this font.
@@ -1280,6 +1551,11 @@ pub fn fit_middle(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> String {
     cut(lo)
 }
 
+/// The text has letters that crate::shaped_text lays out itself, a run at a time: Hebrew, Arabic, Hindi and the like.
+fn shaped(text: &str) -> bool {
+    text.chars().any(blaze_hud::shaped::needs_shaping)
+}
+
 /// The next order after a click on this heading: by it, then the other way, then as listed.
 fn next_sort(sort: SortRows, down: bool, by: SortRows) -> (SortRows, bool) {
     match (sort == by, down) {
@@ -1305,7 +1581,29 @@ fn row_ui(
     let mid = cell.center().y;
     let wide = |t: &str| width_of(ui, t, &font);
     let old_room = old_w - 12.0 - 10.0;
-    let old = painter.layout_no_wrap(fit_middle(&r.old, old_room, wide), font.clone(), p.text);
+    // What Find found is coloured in the name, unless it had to be shortened: then the parts aren't where they were. Nor in
+    // a name in Hebrew, Arabic and the like: crate::shaped_text puts each coloured part right to left by itself, and the
+    // parts would stand in the wrong order.
+    let old_text = fit_middle(&r.old, old_room, wide);
+    let old = match old_text == r.old && !r.found.is_empty() && !shaped(&r.old) {
+        true => {
+            let mut job = LayoutJob::default();
+            for (at, group) in spot_runs(&r.old, &r.found, &[]) {
+                job.append(
+                    &r.old[at],
+                    0.0,
+                    TextFormat {
+                        font_id: font.clone(),
+                        color: p.text,
+                        background: group.map_or(Color32::TRANSPARENT, |g| spot_fill(g, p.dark)),
+                        ..Default::default()
+                    },
+                );
+            }
+            ui.fonts(|f| f.layout_job(job))
+        }
+        false => painter.layout_no_wrap(old_text, font.clone(), p.text),
+    };
     painter.galley(
         egui::pos2(cell.left() + 12.0, mid - old.size().y / 2.0),
         old,
@@ -1370,12 +1668,24 @@ fn row_ui(
         job.append(folder, 0.0, format(p.text_secondary));
         job.append(" / ", 0.0, format(p.text_secondary));
     }
-    if name_w <= room {
+    if name_w <= room && shaped(&name) {
         job.append(&r.head, 0.0, format(ink));
         if !r.number.is_empty() {
             job.append(&r.number, 0.0, format(p.accent));
         }
         job.append(&r.tail, 0.0, format(ink));
+    } else if name_w <= room {
+        // The added number in the accent, and what came from Find on the colour it has in the old name.
+        let number = r.head.len()..r.head.len() + r.number.len();
+        for (at, group) in spot_runs(&name, &r.placed, &[number.start, number.end]) {
+            let color = match number.contains(&at.start) {
+                true => p.accent,
+                false => ink,
+            };
+            let mut f = format(color);
+            f.background = group.map_or(Color32::TRANSPARENT, |g| spot_fill(g, p.dark));
+            job.append(&name[at], 0.0, f);
+        }
     } else {
         job.append(&fit_middle(&name, room, wide), 0.0, format(ink));
     }
@@ -1410,6 +1720,68 @@ fn row_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name is cut where what Find found begins and ends; a ( ) lies over all that was found, and a cut that isn't
+    /// between two letters (in "é") or lies past the end is left out.
+    #[test]
+    fn a_name_is_cut_by_what_was_found() {
+        let spot = |at: std::ops::Range<usize>, group| Spot { at, group };
+        let runs = spot_runs(
+            "IMG_4021.jpg",
+            &[spot(0..8, 0), spot(0..3, 1), spot(4..8, 2)],
+            &[],
+        );
+        assert_eq!(
+            runs,
+            vec![
+                (0..3, Some(1)),
+                (3..4, Some(0)),
+                (4..8, Some(2)),
+                (8..12, None)
+            ]
+        );
+        // "é" is two bytes: a spot that cuts it in half colours nothing.
+        assert_eq!(spot_runs("é1", &[spot(1..3, 1)], &[]), vec![(0..3, None)]);
+        assert_eq!(spot_runs("ab", &[spot(1..9, 1)], &[]), vec![(0..2, None)]);
+        // The number's own cuts, for its colour.
+        assert_eq!(
+            spot_runs("Trip 01", &[spot(0..4, 1)], &[5, 7]),
+            vec![(0..4, Some(1)), (4..5, None), (5..7, None)]
+        );
+    }
+
+    /// Each sign has its colour and the text between them stays as typed; a ( without its ) is red and underlined.
+    #[test]
+    fn signs_are_coloured_and_nothing_is_lost() {
+        let p = Palette::new(true);
+        let text = r"(IMG)_(\d+";
+        let job = coloured_signs(text, &rename_signs::find(text, true), &p);
+        assert_eq!(job.text, text);
+        let colour_at = |byte: usize| {
+            job.sections
+                .iter()
+                .find(|s| s.byte_range.contains(&byte))
+                .map(|s| s.format.clone())
+                .unwrap()
+        };
+        assert_eq!(colour_at(0).color, group_colour(1, true), "the first ( )");
+        assert_eq!(colour_at(1).color, p.text, "what it looks for");
+        assert_eq!(
+            colour_at(6).color,
+            sign_colour(Sign::Wrong, &p),
+            "a ( without its )"
+        );
+        assert!(colour_at(6).underline.width > 0.0);
+        // The colours go round after five.
+        assert_eq!(group_colour(6, false), group_colour(1, false));
+        // A $2 that Find has no ( ) for is wrong too.
+        let with = rename_signs::with("$1 $2", Some(1), 0);
+        let job = coloured_signs("$1 $2", &with, &p);
+        assert_eq!(
+            job.sections.last().unwrap().format.color,
+            sign_colour(Sign::Wrong, &p)
+        );
+    }
 
     /// Return renames from a text field or with nothing focused; not on a button, not while it repeats, not with a list open.
     #[test]
