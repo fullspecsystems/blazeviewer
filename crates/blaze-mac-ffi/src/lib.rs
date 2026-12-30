@@ -7046,6 +7046,8 @@ mod ffi {
         offers: usize,
         chosen: i64,
         trouble: String,
+        // "Looking for this folder…" while a drive takes its time, or "".
+        looking: String,
     }
 
     #[swift_bridge(swift_repr = "struct")]

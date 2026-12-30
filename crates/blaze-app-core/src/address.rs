@@ -23,6 +23,8 @@ pub(crate) struct Bar {
     pub moved: bool,
     /// Return was pressed: what's there?
     pub going: Option<Asking<There>>,
+    /// That takes a while, and somebody waits for it: a server that's asleep, or gone.
+    pub looking: bool,
     pub trouble: Option<&'static str>,
     /// Drives that may be looked at for offers besides the one that's listed. The host knows which are this computer's own.
     pub own_drives: Vec<PathBuf>,

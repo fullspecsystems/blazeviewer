@@ -24,6 +24,8 @@ struct BrowseAddressState: Equatable {
     var offers: [String] = []
     var chosen: Int?
     var trouble = ""
+    /// "Looking for this folder…" while a drive takes its time.
+    var looking = ""
 }
 
 struct BrowseAddress: View {
@@ -279,6 +281,14 @@ private struct BrowseOffers: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .modifier(Card())
+        } else if !address.looking.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(address.looking).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .modifier(Card())
         } else if !address.offers.isEmpty {
             ScrollViewReader { scroll in
                 ScrollView {

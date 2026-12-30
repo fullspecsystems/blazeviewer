@@ -26,7 +26,13 @@ pub struct AddressField {
     pub chosen: Option<usize>,
     /// Why Return led nowhere, or "".
     pub trouble: &'static str,
+    /// Return was pressed a while ago, and the drive hasn't answered yet. A host says so where the trouble would be: [`LOOKING`].
+    pub looking: bool,
 }
+
+pub const LOOKING: &str = "Looking for this folder…";
+/// Most drives answer before that, and then nothing has to flash up.
+const A_WHILE: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl AppCore {
     /// The folders of the path that's listed, from the drive on, and the one somebody is in last. Every other one leads there
@@ -112,6 +118,7 @@ impl AppCore {
             offers: bar.offers.clone(),
             chosen: bar.chosen,
             trouble: bar.trouble.unwrap_or_default(),
+            looking: bar.looking,
         }
     }
 
@@ -128,7 +135,7 @@ impl AppCore {
             return;
         }
         bar.text = text.to_string();
-        (bar.going, bar.trouble) = (None, None);
+        (bar.going, bar.trouble, bar.looking) = (None, None, false);
         self.find_offers();
         self.emit_panels_changed();
     }
@@ -216,7 +223,7 @@ impl AppCore {
             asked,
         };
         let bar = &mut self.browse.address;
-        (bar.going, bar.trouble) = (Some(going), None);
+        (bar.going, bar.trouble, bar.looking) = (Some(going), None, false);
         let drive = Drive::to_list(&paths[0]);
         self.tree_readers.run(drive, off.clone(), move || {
             let mut there = look(&paths);
@@ -309,10 +316,15 @@ impl AppCore {
         };
         let there = match going.answer.try_recv() {
             Ok(there) => there,
-            Err(TryRecvError::Empty) => return new,
+            Err(TryRecvError::Empty) => {
+                let long = self.now.saturating_duration_since(going.asked) >= A_WHILE;
+                let other = std::mem::replace(&mut bar.looking, long) != long;
+                bar.version += u64::from(other);
+                return other || new;
+            }
             Err(TryRecvError::Disconnected) => There::Nothing,
         };
-        bar.going = None;
+        (bar.going, bar.looking) = (None, false);
         match there {
             There::Nothing => bar.trouble = Some("There’s nothing at this address"),
             There::Folder(folder) if blaze_source::is_photo_library(&folder) => {

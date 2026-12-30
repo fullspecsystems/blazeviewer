@@ -210,3 +210,37 @@ fn typing_looks_into_no_guarded_folder() {
     core.browse_address_typed("~/");
     assert!(core.browse.address.asking.is_some());
 }
+
+/// Three seconds of nothing look like a key that wasn't heard (Armin, with a server that isn't there, 2026-12-30).
+#[test]
+fn it_says_that_its_still_looking() {
+    let (_dir, _root, mut core) = iceland();
+    core.browse_open_address();
+    let (tell, answer) = std::sync::mpsc::channel();
+    core.browse.address.going = Some(crate::address::Asking {
+        off: Default::default(),
+        answer,
+        asked: core.now,
+    });
+    let after = |core: &mut AppCore, millis: u64| {
+        core.now += std::time::Duration::from_millis(millis);
+        let now = core.now;
+        core.effects.clear();
+        let next = core.tick_browse(now);
+        assert!(next.is_some(), "it looks again by itself");
+        let news = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        (core.browse_address().looking, core.effects.iter().any(news))
+    };
+    assert_eq!(after(&mut core, 300), (false, false), "most answer by then");
+    assert_eq!(after(&mut core, 300), (true, true));
+    assert_eq!(after(&mut core, 3000), (true, false), "it's said once");
+    tell.send(crate::address::There::Nothing).unwrap();
+    let now = core.now;
+    core.tick_browse(now);
+    let field = core.browse_address();
+    assert!(!field.looking && !field.trouble.is_empty());
+    // Another letter, and nobody waits for that any more.
+    core.browse.address.looking = true;
+    core.browse_address_typed("/x");
+    assert!(!core.browse_address().looking);
+}

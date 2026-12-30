@@ -600,7 +600,7 @@ final class BrowseModel {
         address = BrowseAddressState(
             open: a.open, openings: a.openings, version: a.version, text: a.text.toString(),
             offers: (0..<Int(a.offers)).map { core.browse_address_offer(UInt($0)).toString() },
-            chosen: a.chosen < 0 ? nil : Int(a.chosen), trouble: a.trouble.toString())
+            chosen: a.chosen < 0 ? nil : Int(a.chosen), trouble: a.trouble.toString(), looking: a.looking.toString())
     }
 
     /// To a folder of the path, by a click on its name.

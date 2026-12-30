@@ -575,6 +575,10 @@ impl AppCoreHandle {
             offers: field.offers.len(),
             chosen: field.chosen.map_or(-1, |i| i as i64),
             trouble: field.trouble.to_string(),
+            looking: match field.looking {
+                true => blaze_app_core::app_core_impl::browse_address::LOOKING.into(),
+                false => String::new(),
+            },
         }
     }
 
