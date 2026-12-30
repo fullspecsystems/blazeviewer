@@ -51,16 +51,19 @@ pub(crate) enum There {
     Nothing,
 }
 
+/// Something is there, and Browse says in its place why it can't be listed: nobody may look in, or it's a card reader without a card.
+fn browse_says_it(e: &std::io::Error, windows: bool) -> bool {
+    use crate::browse_folder::{why, Trouble};
+    matches!(why(e, windows), Trouble::NotAllowed | Trouble::NoDisk)
+}
+
 /// What's at the first of these paths that leads anywhere. On a worker.
 pub(crate) fn look(paths: &[PathBuf]) -> There {
     for path in paths {
         match std::fs::metadata(path) {
             Ok(about) if about.is_dir() => return There::Folder(as_spelled(path)),
             Ok(_) => return There::File(as_spelled(path)),
-            // Browse says so in its place.
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                return There::Folder(path.clone())
-            }
+            Err(e) if browse_says_it(&e, cfg!(windows)) => return There::Folder(path.clone()),
             Err(_) => {}
         }
     }
@@ -354,6 +357,21 @@ mod tests {
             let (folder, begins) = split(&text);
             proptest::prop_assert!(!begins.contains(std::path::is_separator) && text.contains(folder));
             without_backslashes(&text);
+        }
+    }
+
+    /// The letter of an empty card slot isn't in This PC, but somebody can still type it. "Nothing at this address" would sound like a typing mistake.
+    #[test]
+    fn a_drive_without_a_card_is_no_typing_mistake() {
+        let error = std::io::Error::from_raw_os_error;
+        assert!(browse_says_it(&error(21), true));
+        assert!(browse_says_it(&error(1112), true));
+        assert!(!browse_says_it(&error(21), false));
+        for (kind, says) in [
+            (std::io::ErrorKind::PermissionDenied, true),
+            (std::io::ErrorKind::NotFound, false),
+        ] {
+            assert_eq!(browse_says_it(&kind.into(), true), says, "{kind:?}");
         }
     }
 }
