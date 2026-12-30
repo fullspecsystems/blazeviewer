@@ -74,6 +74,7 @@ Folder, Undo, deleting or moving files.
   goes back to the folder from before, in the viewer, too.
 - **View Folder / View 3 Folders / View 6 Files / View 5 Items:** the button never has a folder's name in it now. Several folders open together, each with its subfolders if Include
   Subfolders is on.
+- **Check in the menus** shows Command-K (Ctrl+K on Windows), because that works beside the photo and in the list. V still checks beside the photo, and is in Settings and Help.
 - **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,
   and a second time back. Command-A selects them all for a command. The x under the pointer, or Uncheck All, takes the checks away, and Undo brings them back.
   Checks are never saved. Files on disk only: what's checked in an archive, a PDF or the Photos library is in the Thumbnails panel.

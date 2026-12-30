@@ -91,6 +91,7 @@ with any pre-release suffix carried only by the tag.
 
 - Several folders opened or dropped together all open, as one set, also with files among them. Before, only the first folder opened, or only the files.
 - On the Mac, View > Hide Toolbar says Show Toolbar when the toolbar is hidden.
+- On the Mac, Edit > Redo is gray when there's nothing to redo. Before, it could always be chosen and did nothing.
 - On the Mac, the edges of the panels can be grabbed every time, and the pointer always shows it.
 - A video whose drive is disconnected stops and says why. On the Mac it stood still while its time ran on. Photos that couldn't be read come back by
   themselves when the drive does, and a slideshow stops with a message instead of racing through error cards.
