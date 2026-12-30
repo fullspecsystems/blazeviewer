@@ -2,11 +2,11 @@
 //! watched, and when the system says something in one changed, the core hears it ([`AppCore::browse_folder_changed`]),
 //! gathers and reads it.
 //!
-//! On Windows a folder on a fixed drive is read with `ReadDirectoryChangesW` through a handle that allows every sharing, so
-//! that it and the folders it's in can still be renamed; elsewhere the shell says what was done through it, holding nothing
-//! open, so a stick can always be ejected. Everything happens on a thread of its own with its own message-only window, so
-//! that a drive that takes its time never holds up the app. On Linux it's inotify, read on
-//! a thread of its own. Either wakes the app's loop, which takes what changed at its next turn ([`Watcher::take`]).
+//! Nothing is held open on Windows: with any handle on a folder, nobody could rename the ones it's in. So a folder on a fixed
+//! drive is asked now and then when it last changed, and elsewhere the shell says what was done through it, which wakes no
+//! drive and lets a stick be ejected. That happens on a thread of its own with its own message-only window, so that a drive
+//! that takes its time never holds up the app. On Linux it's inotify, read on a thread of its own. Either wakes the app's
+//! loop, which takes what changed at its next turn ([`Watcher::take`]).
 //!
 //! [`AppCore::browse_watched`]: blaze_app_core::AppCore::browse_watched
 //! [`AppCore::browse_folder_changed`]: blaze_app_core::AppCore::browse_folder_changed
@@ -178,7 +178,7 @@ mod platform {
                         loop {
                             let woke = MsgWaitForMultipleObjectsEx(
                                 None,
-                                EVERY_MS,
+                                until_the_next_look(),
                                 QS_ALLINPUT,
                                 MWMO_INPUTAVAILABLE,
                             );
@@ -305,6 +305,16 @@ mod platform {
             .then(|| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime))
     }
 
+    /// With nothing to look at, such as while Browse is closed, the thread sleeps until somebody writes to it.
+    fn until_the_next_look() -> u32 {
+        const FOREVER: u32 = u32::MAX;
+        let looks = |here: &Here| (here.watched.iter()).any(|(_, way)| matches!(way, Way::Look(_)));
+        match HERE.with(|here| here.borrow().as_ref().is_some_and(looks)) {
+            true => EVERY_MS,
+            false => FOREVER,
+        }
+    }
+
     /// Look at the folders on fixed drives: each whose last change moved, or that went away, is told.
     fn look() {
         HERE.with(|here| {
@@ -413,7 +423,11 @@ mod platform {
         fd: i32,
         /// Each watch's number and the folder it's for, shared with the reading thread.
         watches: Arc<Mutex<HashMap<i32, PathBuf>>>,
+        wanted: Wanted,
     }
+
+    /// The folders to watch from now on, until a thread has taken them.
+    type Wanted = Arc<Mutex<Option<Vec<PathBuf>>>>;
 
     impl Watch {
         pub fn start(changed: Changed, wake: Box<dyn Fn() + Send>) -> Option<Self> {
@@ -458,21 +472,31 @@ mod platform {
                     }
                 })
                 .ok()?;
-            Some(Watch { fd, watches })
+            Some(Watch {
+                fd,
+                watches,
+                wanted: Wanted::default(),
+            })
         }
 
         /// On a thread of its own: adding a watch asks the drive, and the app's thread never does.
         pub fn watch(&mut self, folders: Vec<PathBuf>) {
-            let (fd, watches) = (self.fd, self.watches.clone());
+            *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = Some(folders);
+            let (fd, watches, wanted) = (self.fd, self.watches.clone(), self.wanted.clone());
             let _ = std::thread::Builder::new()
                 .name("browse-watch-add".into())
-                .spawn(move || rewatch(fd, &watches, folders));
+                .spawn(move || rewatch(fd, &watches, &wanted));
         }
     }
 
-    fn rewatch(fd: i32, watches: &Mutex<HashMap<i32, PathBuf>>, folders: Vec<PathBuf>) {
+    /// One at a time, and each takes what's wanted by then. Somebody who goes quickly from folder to folder starts several, and the last one to run
+    /// may be the first one that was started.
+    fn rewatch(fd: i32, watches: &Mutex<HashMap<i32, PathBuf>>, wanted: &Wanted) {
         {
             let mut watches = watches.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(folders) = wanted.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                return;
+            };
             watches.retain(|wd, path| {
                 let keep = folders.contains(path);
                 if !keep {
@@ -518,5 +542,50 @@ mod platform {
         }
 
         pub fn watch(&mut self, _folders: Vec<PathBuf>) {}
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn told(watcher: &Watcher, folder: &std::path::Path) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if watcher.take().iter().any(|f| f == folder) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// Quickly from folder to folder: the last one is watched, whichever thread comes last.
+    #[test]
+    fn the_last_folder_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders: Vec<_> = (0..40).map(|n| dir.path().join(n.to_string())).collect();
+        folders.iter().for_each(|f| std::fs::create_dir(f).unwrap());
+        let mut watcher = Watcher::start(|| {}).unwrap();
+        for folder in &folders {
+            watcher.watch(vec![folder.clone()]);
+        }
+        let last = folders.last().unwrap();
+        // A watch takes a moment, so another file is written until one is noticed.
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut n = 0;
+        while watcher.take().is_empty() {
+            assert!(Instant::now() < end, "nobody watches it");
+            std::fs::write(last.join(format!("{n}.jpg")), b"x").unwrap();
+            n += 1;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        watcher.take();
+        std::fs::write(folders[3].join("a.jpg"), b"x").unwrap();
+        std::fs::write(last.join("b.jpg"), b"x").unwrap();
+        assert!(told(&watcher, last));
+        assert!(watcher.take().is_empty(), "and none of those before");
     }
 }
