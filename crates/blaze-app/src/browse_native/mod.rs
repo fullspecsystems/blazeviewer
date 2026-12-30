@@ -3602,6 +3602,8 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let edit = HWND(wp.0 as *mut core::ffi::c_void);
             if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(edit)).as_bool() {
                 let _ = SetWindowSubclass(edit, Some(name_field_proc), 9, 0);
+                // A Ctrl+Backspace that came before this was put on wrote U+007F: it takes its word, as it would have.
+                scrub_ctrl_backspace(edit);
             }
             return LRESULT(0);
         }
@@ -4487,7 +4489,8 @@ pub(super) unsafe fn field_opened(edit: HWND, text: &str, folder: bool, why: Opt
         s.field_in_front = in_front;
     });
     // Later, not now: the list puts its own window procedure on the field after this, and that one ends the field at
-    // Return before ours would hear of it. Posted, it's there before the next key.
+    // Return before ours would hear of it. Posted, it's there before the next key (put on now, it stays under the list's
+    // even when put on again later, and Return gave no name).
     let pane = SHARED.with(|s| s.borrow().pane);
     let _ = PostMessageW(
         Some(hwnd(pane)),
@@ -4820,8 +4823,10 @@ fn key_for_waiting_field(msg: u32, wp: WPARAM) -> Option<LRESULT> {
     }
     const VK_RETURN: usize = 0x0D;
     const VK_ESCAPE: usize = 0x1B;
+    const VK_TAB: usize = 0x09;
     match msg {
-        WM_KEYDOWN if wp.0 == VK_RETURN => give_the_name(),
+        // Return and Tab give the name, as in the open field.
+        WM_KEYDOWN if wp.0 == VK_RETURN || wp.0 == VK_TAB => give_the_name(),
         WM_KEYDOWN if wp.0 == VK_ESCAPE => SHARED.with(|s| s.borrow_mut().reopen = None),
         // A letter beyond the first 65,536 comes as two halves: the first waits for the second.
         WM_CHAR => SHARED.with(|s| {
@@ -4842,6 +4847,40 @@ fn key_for_waiting_field(msg: u32, wp: WPARAM) -> Option<LRESULT> {
         _ => {}
     }
     Some(LRESULT(0))
+}
+
+/// Ctrl+Backspace in an edit control: the selection, or the word before the caret, goes. The control itself put an
+/// invisible U+007F in its text (Armin). `true`: the key was this one.
+pub(super) unsafe fn delete_word(h: HWND, msg: u32, wp: WPARAM) -> bool {
+    if msg != WM_CHAR || wp.0 != 0x7F {
+        return false;
+    }
+    let text: Vec<u16> = text_of(h).encode_utf16().collect();
+    let sel = send(h, EM_GETSEL, 0, 0);
+    let (a, b) = ((sel & 0xFFFF) as usize, ((sel >> 16) & 0xFFFF) as usize);
+    let from = if a != b {
+        a.min(b)
+    } else {
+        word_start(&text, a)
+    };
+    send(h, EM_SETSEL, from, b.max(a) as isize);
+    let nothing = [0u16];
+    send(h, EM_REPLACESEL, 1, nothing.as_ptr() as isize);
+    true
+}
+
+/// Each U+007F in a field's text (a Ctrl+Backspace that reached the bare control) taken out, with the word before it.
+pub(super) unsafe fn scrub_ctrl_backspace(h: HWND) {
+    loop {
+        let text: Vec<u16> = text_of(h).encode_utf16().collect();
+        let Some(at) = text.iter().position(|&c| c == 0x7F) else {
+            return;
+        };
+        let start = word_start(&text, at);
+        send(h, EM_SETSEL, start, (at + 1) as isize);
+        let nothing = [0u16];
+        send(h, EM_REPLACESEL, 1, nothing.as_ptr() as isize);
+    }
 }
 
 /// Where the word before `at` begins, as Ctrl+Backspace takes it: the spaces before the caret, then the letters before
@@ -5484,22 +5523,8 @@ unsafe fn name_field_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             return LRESULT(0);
         }
         WM_CHAR if wp.0 == VK_TAB => return LRESULT(0),
-        // Ctrl+Backspace: the word before the caret goes, as in Explorer's field; the control put an invisible U+007F in
-        // the name (Armin).
-        WM_CHAR if wp.0 == 0x7F => {
-            let text: Vec<u16> = text_of(h).encode_utf16().collect();
-            let sel = send(h, EM_GETSEL, 0, 0);
-            let (a, b) = ((sel & 0xFFFF) as usize, ((sel >> 16) & 0xFFFF) as usize);
-            let from = if a != b {
-                a.min(b)
-            } else {
-                word_start(&text, a)
-            };
-            send(h, EM_SETSEL, from, b.max(a) as isize);
-            let nothing = [0u16];
-            send(h, EM_REPLACESEL, 1, nothing.as_ptr() as isize);
-            return LRESULT(0);
-        }
+        // Ctrl+Backspace: the word before the caret goes, as in Explorer's field.
+        WM_CHAR if delete_word(h, msg, wp) => return LRESULT(0),
         WM_KEYDOWN if wp.0 == VK_ESCAPE => SHARED.with(|s| s.borrow_mut().field_escaped = true),
         // The keyboard goes elsewhere. On purpose when it goes anywhere but the list or tree the field is in, or when a
         // mouse button is down on the rows of that list or tree (a click on another row). When the list or tree ends the
@@ -5580,6 +5605,9 @@ unsafe fn filter_proc_body(
     _data: usize,
 ) -> LRESULT {
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
+    if delete_word(h, msg, wp) {
+        return LRESULT(0);
+    }
     // Browse's own key puts it away from here too, as from anywhere (Ctrl+B unless somebody changed it).
     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
         SHARED.with(|s| s.borrow_mut().ate_char = false);

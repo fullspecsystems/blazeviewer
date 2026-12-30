@@ -413,6 +413,10 @@ unsafe fn field_proc_body(
     _data: usize,
 ) -> LRESULT {
     let root = || hwnd(SHARED.with(|s| s.borrow().root));
+    // Ctrl+Backspace takes a word, as in the name's field.
+    if super::delete_word(h, msg, wp) {
+        return LRESULT(0);
+    }
     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
         SHARED.with(|s| s.borrow_mut().ate_char = false);
         if let Some(chord) = super::chord_of(wp.0) {

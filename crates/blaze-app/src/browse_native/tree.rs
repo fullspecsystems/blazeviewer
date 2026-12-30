@@ -348,35 +348,52 @@ impl Tree {
         }
     }
 
-    /// The control to have these rows: only those between the first and the last difference with what it has go and come
-    /// ([`unchanged_ends`]); the rows after them are told their new places. The rows' items, by place.
+    /// The control to have these rows: those that are in both stay ([`align`]), those that went go, and only the new ones
+    /// are put in; the rows that stay are told their new places and what changed about them. The rows' items, by place.
     fn put_in(&mut self, specs: &[Spec]) -> Vec<isize> {
         let h = self.hwnd;
         let (old, old_items) = (&self.specs, &self.items);
-        let (p, s) = match old_items.len() == old.len() {
-            true => unchanged_ends(old, specs),
-            false => (0, 0),
-        };
         let (ol, nl) = (old.len(), specs.len());
-        if p == 0 && s == 0 {
-            send(h, TVM_DELETEITEM, 0, TVI_ROOT);
-        } else {
-            // The others, by the rows that hold them: each takes its own rows along.
-            for i in p..ol - s {
-                if old[i].parent.is_none_or(|q| q < p) {
-                    send(h, TVM_DELETEITEM, 0, old_items[i]);
+        let keeps: Vec<Option<usize>> = match old_items.len() == ol {
+            true => align(old, specs),
+            false => vec![None; nl],
+        };
+        let mut kept_old = vec![false; ol];
+        for i in keeps.iter().flatten() {
+            kept_old[*i] = true;
+        }
+        const TVE_COLLAPSE: usize = 0x0001;
+        // A row that stays and is to be folded is folded first, while it still has its rows: told after they went, the
+        // control left its arrow open (Armin).
+        for (n, o) in keeps.iter().enumerate() {
+            if let Some(o) = *o {
+                if old[o].expanded && !specs[n].expanded {
+                    send(h, TVM_EXPAND, TVE_COLLAPSE, old_items[o]);
                 }
             }
         }
-        let mut items: Vec<isize> = old_items[..p].to_vec();
+        if keeps.iter().all(Option::is_none) {
+            send(h, TVM_DELETEITEM, 0, TVI_ROOT);
+        } else {
+            // The rows that went, by the rows that held them: each takes its own rows along.
+            for o in 0..ol {
+                if !kept_old[o] && old[o].parent.is_none_or(|q| kept_old[q]) {
+                    send(h, TVM_DELETEITEM, 0, old_items[o]);
+                }
+            }
+        }
         // Rows put into an open branch are laid out one by one, which took 1.1 s for 7,000: the branches that stay and
         // get new rows are closed meanwhile, and opened again below.
-        const TVE_COLLAPSE: usize = 0x0001;
         let mut closed = std::collections::HashSet::new();
-        for spec in &specs[p..nl - s] {
-            if let Some(q) = spec.parent.filter(|&q| q < p && specs[q].expanded) {
-                if closed.insert(q) {
-                    send(h, TVM_EXPAND, TVE_COLLAPSE, items[q]);
+        for (n, spec) in specs.iter().enumerate() {
+            if keeps[n].is_some() {
+                continue;
+            }
+            if let Some(q) = spec.parent.filter(|&q| specs[q].expanded) {
+                if let Some(o) = keeps[q] {
+                    if closed.insert(q) {
+                        send(h, TVM_EXPAND, TVE_COLLAPSE, old_items[o]);
+                    }
                 }
             }
         }
@@ -384,70 +401,70 @@ impl Tree {
         // parent's children to find the end, for every row.
         let mut last_child: std::collections::HashMap<Option<usize>, usize> =
             std::collections::HashMap::new();
-        for (i, spec) in specs[..p].iter().enumerate() {
-            last_child.insert(spec.parent, i);
-        }
-        for (i, spec) in specs.iter().enumerate().take(nl - s).skip(p) {
-            let parent = spec.parent.map_or(TVI_ROOT, |q| items[q]);
-            let after = last_child
-                .get(&spec.parent)
-                .map_or(TVI_FIRST, |&j| items[j]);
-            let mut text = wide(&spec.name);
-            let insert = TVINSERTSTRUCTW {
-                hParent: HTREEITEM(parent),
-                hInsertAfter: HTREEITEM(after),
-                Anonymous: TVINSERTSTRUCTW_0 {
-                    item: TVITEMW {
-                        mask: TVITEM_MASK(
-                            TVIF_TEXT
-                                | TVIF_IMAGE
-                                | TVIF_SELECTEDIMAGE
-                                | TVIF_PARAM
-                                | TVIF_CHILDREN,
-                        ),
-                        pszText: PWSTR(text.as_mut_ptr()),
-                        iImage: spec.icon,
-                        iSelectedImage: spec.icon,
-                        cChildren: TVITEMEXW_CHILDREN(i32::from(spec.children)),
-                        lParam: LPARAM(i as isize),
-                        ..Default::default()
-                    },
-                },
-            };
-            items.push(send(h, TVM_INSERTITEMW, 0, &insert as *const _ as isize));
-            last_child.insert(spec.parent, i);
-        }
-        // The rows kept at the beginning: what may have changed in place.
-        for i in 0..p {
-            touch_up(h, &old[i], &specs[i], items[i]);
-        }
-        // The rows after them: the same items, at their new places.
-        for k in 0..s {
-            let (o, n) = (ol - s + k, nl - s + k);
-            items.push(old_items[o]);
-            touch_up(h, &old[o], &specs[n], old_items[o]);
-            if o != n {
-                let item = TVITEMW {
-                    mask: TVITEM_MASK(TVIF_PARAM),
-                    hItem: HTREEITEM(old_items[o]),
-                    lParam: LPARAM(n as isize),
-                    ..Default::default()
-                };
-                send(h, TVM_SETITEMW, 0, &item as *const _ as isize);
+        let mut items: Vec<isize> = Vec::with_capacity(nl);
+        for (n, spec) in specs.iter().enumerate() {
+            match keeps[n] {
+                Some(o) => {
+                    let item = old_items[o];
+                    touch_up(h, &old[o], spec, item);
+                    if o != n {
+                        let it = TVITEMW {
+                            mask: TVITEM_MASK(TVIF_PARAM),
+                            hItem: HTREEITEM(item),
+                            lParam: LPARAM(n as isize),
+                            ..Default::default()
+                        };
+                        send(h, TVM_SETITEMW, 0, &it as *const _ as isize);
+                    }
+                    items.push(item);
+                }
+                None => {
+                    let parent = spec.parent.map_or(TVI_ROOT, |q| items[q]);
+                    let after = last_child
+                        .get(&spec.parent)
+                        .map_or(TVI_FIRST, |&j| items[j]);
+                    let mut text = wide(&spec.name);
+                    let insert = TVINSERTSTRUCTW {
+                        hParent: HTREEITEM(parent),
+                        hInsertAfter: HTREEITEM(after),
+                        Anonymous: TVINSERTSTRUCTW_0 {
+                            item: TVITEMW {
+                                mask: TVITEM_MASK(
+                                    TVIF_TEXT
+                                        | TVIF_IMAGE
+                                        | TVIF_SELECTEDIMAGE
+                                        | TVIF_PARAM
+                                        | TVIF_CHILDREN,
+                                ),
+                                pszText: PWSTR(text.as_mut_ptr()),
+                                iImage: spec.icon,
+                                iSelectedImage: spec.icon,
+                                cChildren: TVITEMEXW_CHILDREN(i32::from(spec.children)),
+                                lParam: LPARAM(n as isize),
+                                ..Default::default()
+                            },
+                        },
+                    };
+                    items.push(send(h, TVM_INSERTITEMW, 0, &insert as *const _ as isize));
+                }
             }
+            last_child.insert(spec.parent, n);
         }
         // Open what's to be open among the new rows, and the rows they're in, which may have closed as theirs went: each
         // once.
-        let mut open: Vec<usize> = (p..nl - s).filter(|&i| specs[i].expanded).collect();
+        let mut open: Vec<usize> = (0..nl)
+            .filter(|&n| keeps[n].is_none() && specs[n].expanded)
+            .collect();
         open.extend(
-            (p..nl - s)
-                .filter_map(|i| specs[i].parent)
+            (0..nl)
+                .filter(|&n| keeps[n].is_none())
+                .filter_map(|n| specs[n].parent)
                 .filter(|&q| specs[q].expanded),
         );
         open.sort_unstable();
         open.dedup();
-        for i in open {
-            send(h, TVM_EXPAND, TVE_EXPAND, items[i]);
+        for n in open {
+            send(h, TVM_EXPAND, TVE_EXPAND, items[n]);
         }
         items
     }
@@ -521,47 +538,60 @@ impl Spec {
         };
         (&self.name, self.icon, place(&self.node)) == (&other.name, other.icon, place(&other.node))
     }
+}
 
-    /// The same row in the same place: under the same row, and shown so.
-    fn same_as(&self, other: &Spec) -> bool {
-        self.parent == other.parent && self.shows_as(other)
+/// What a row is, whatever its place: its folder or its title. No two rows of the tree are the same thing.
+fn key(spec: &Spec) -> (u8, String) {
+    match &spec.node {
+        Node::Folder { path, .. } => (0, path.to_string_lossy().into_owned()),
+        Node::Pin(path) => (1, path.to_string_lossy().into_owned()),
+        Node::Place(path) => (2, path.to_string_lossy().into_owned()),
+        Node::Heading(title) => (3, title.to_string()),
+        Node::Pinned => (4, String::new()),
+        Node::Checked => (5, String::new()),
+        Node::Up => (6, spec.name.clone()),
     }
 }
 
-/// How many rows at the beginning and at the end are the same in both, under the same rows: only those between are
-/// others (task #394). A row kept at the end is one whose parent is kept too, at the beginning or at the end.
-pub(super) fn unchanged_ends(old: &[Spec], new: &[Spec]) -> (usize, usize) {
-    let p = old
-        .iter()
-        .zip(new)
-        .take_while(|(a, b)| a.same_as(b))
-        .count();
-    let (ol, nl) = (old.len(), new.len());
-    let room = ol.min(nl) - p;
-    let mut s = 0;
-    while s < room {
-        let (o, n) = (&old[ol - 1 - s], &new[nl - 1 - s]);
-        let parents = match (o.parent, n.parent) {
+/// For each new row, the old one it is, if that's kept: the same thing in both, in the same order, under a kept row
+/// (task #394). Only the others go and come, wherever they are: one folder losing its rows and another, far below,
+/// getting some, put every row between them out and in again (Armin, 345 ms with 7,000 folders).
+pub(super) fn align(old: &[Spec], new: &[Spec]) -> Vec<Option<usize>> {
+    let old_at: std::collections::HashMap<(u8, String), usize> =
+        old.iter().enumerate().map(|(i, s)| (key(s), i)).collect();
+    let new_at: std::collections::HashMap<(u8, String), usize> =
+        new.iter().enumerate().map(|(i, s)| (key(s), i)).collect();
+    let mut keeps = vec![None; new.len()];
+    let mut kept_old: Vec<Option<usize>> = vec![None; old.len()];
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() && j < new.len() {
+        let parents = match (old[i].parent, new[j].parent) {
             (None, None) => true,
-            // In the beginning, it's the same row; at the end, as far from the end in both.
-            (Some(a), Some(b)) if a < p || b < p => a == b,
-            (Some(a), Some(b)) => ol - a == nl - b,
+            (Some(a), Some(b)) => kept_old[a] == Some(b),
             _ => false,
         };
-        if !(parents && o.shows_as(n)) {
-            break;
+        if parents && old[i].shows_as(&new[j]) {
+            keeps[j] = Some(i);
+            kept_old[i] = Some(j);
+            i += 1;
+            j += 1;
+            continue;
         }
-        s += 1;
-    }
-    // A row at the end whose parent isn't kept (it's among the others) can't be kept: going, its parent takes it along.
-    loop {
-        let middle = p..nl - s;
-        let lost = (nl - s..nl).find(|&i| new[i].parent.is_some_and(|q| middle.contains(&q)));
-        match lost {
-            Some(i) => s = nl - (i + 1),
-            None => return (p, s),
+        // The new row is further on among the old ones: those before it went.
+        if let Some(&o) = old_at.get(&key(&new[j])).filter(|&&o| o > i) {
+            i = o;
+            continue;
         }
+        // The old row is further on among the new ones: those before it came.
+        if let Some(&n) = new_at.get(&key(&old[i])).filter(|&&n| n > j) {
+            j = n;
+            continue;
+        }
+        // Neither: this one went and that one came.
+        i += 1;
+        j += 1;
     }
+    keeps
 }
 
 /// A row kept where it is, told what changed: whether it has children (its arrow), and whether it's open. Whether it's
@@ -576,14 +606,20 @@ fn touch_up(h: HWND, was: &Spec, now: &Spec, item: isize) {
         };
         send(h, TVM_SETITEMW, 0, &it as *const _ as isize);
     }
-    if was.expanded != now.expanded {
-        const TVE_COLLAPSE: usize = 0x0001;
-        let how = if now.expanded {
-            TVE_EXPAND
-        } else {
-            TVE_COLLAPSE
+    if now.expanded && !was.expanded {
+        send(h, TVM_EXPAND, TVE_EXPAND, item);
+    }
+    // Folded, its state says so too, also if the control wouldn't fold a row that had no rows any more.
+    if was.expanded && !now.expanded {
+        const TVIS_EXPANDED: u32 = 0x0020;
+        let it = TVITEMW {
+            mask: TVITEM_MASK(TVIF_STATE),
+            hItem: HTREEITEM(item),
+            state: windows::Win32::UI::Controls::TREE_VIEW_ITEM_STATE_FLAGS(0),
+            stateMask: windows::Win32::UI::Controls::TREE_VIEW_ITEM_STATE_FLAGS(TVIS_EXPANDED),
+            ..Default::default()
         };
-        send(h, TVM_EXPAND, how, item);
+        send(h, TVM_SETITEMW, 0, &it as *const _ as isize);
     }
 }
 
@@ -1120,6 +1156,10 @@ mod diff_tests {
         }
     }
 
+    fn kept(keeps: &[Option<usize>]) -> usize {
+        keeps.iter().flatten().count()
+    }
+
     /// A folder's children read: only they come; what's before and after stays.
     #[test]
     fn only_what_changed_is_put_in() {
@@ -1131,9 +1171,11 @@ mod diff_tests {
         ];
         let mut new = old.clone();
         new.insert(3, row(Some(1), "b2"));
-        assert_eq!(unchanged_ends(&old, &new), (3, 1));
-        // The same rows: nothing changes.
-        assert_eq!(unchanged_ends(&old, &old), (4, 0));
+        assert_eq!(
+            align(&old, &new),
+            vec![Some(0), Some(1), Some(2), None, Some(3)]
+        );
+        assert_eq!(kept(&align(&old, &old)), 4);
     }
 
     /// The current folder far away from the one before: only which one it is changed, in place, and no row goes.
@@ -1155,25 +1197,32 @@ mod diff_tests {
         };
         new[990].expanded = true;
         new[990].children = true;
-        assert_eq!(unchanged_ends(&old, &new), (1000, 0));
+        assert_eq!(kept(&align(&old, &new)), 1000);
     }
 
-    /// A row at the end whose parent changed isn't kept: its parent would take it along.
+    /// One folder loses its rows and another, far below, gets some: every row between them stays (Armin: 345 ms).
     #[test]
-    fn a_row_kept_at_the_end_has_its_parent_kept() {
+    fn two_changes_far_apart_keep_what_is_between() {
+        let mut old = vec![row(None, "a"), row(Some(0), "a1"), row(Some(0), "a2")];
+        old.extend((0..500).map(|i| row(None, &format!("m{i}"))));
+        old.push(row(None, "z"));
+        let mut new = vec![row(None, "a")];
+        new.extend((0..500).map(|i| row(None, &format!("m{i}"))));
+        new.push(row(None, "z"));
+        new.push(row(Some(501), "z1"));
+        let keeps = align(&old, &new);
+        assert_eq!(kept(&keeps), 502, "a, the 500 between and z");
+        assert_eq!(keeps[501], Some(503), "z is z");
+        assert_eq!(keeps[502], None, "z1 is new");
+    }
+
+    /// A row whose parent changed isn't kept: its parent would take it along.
+    #[test]
+    fn a_row_kept_has_its_parent_kept() {
         // x was under a; now under the new b.
         let old = vec![row(None, "a"), row(Some(0), "x")];
         let new = vec![row(None, "a"), row(None, "b"), row(Some(1), "x")];
-        assert_eq!(unchanged_ends(&old, &new), (1, 0));
-        // Children of a row at the end stay with it.
-        let old = vec![row(None, "a"), row(None, "z"), row(Some(1), "z1")];
-        let new = vec![
-            row(None, "a"),
-            row(None, "m"),
-            row(None, "z"),
-            row(Some(2), "z1"),
-        ];
-        assert_eq!(unchanged_ends(&old, &new), (1, 2));
+        assert_eq!(align(&old, &new), vec![Some(0), None, None]);
     }
 
     /// Everything else: all of it again.
@@ -1181,7 +1230,7 @@ mod diff_tests {
     fn nothing_in_common_is_all_new() {
         let old = vec![row(None, "a")];
         let new = vec![row(None, "b")];
-        assert_eq!(unchanged_ends(&old, &new), (0, 0));
-        assert_eq!(unchanged_ends(&[], &new), (0, 0));
+        assert_eq!(align(&old, &new), vec![None]);
+        assert_eq!(align(&[], &new), vec![None]);
     }
 }

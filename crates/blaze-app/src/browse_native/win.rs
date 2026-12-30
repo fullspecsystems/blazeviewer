@@ -176,6 +176,8 @@ pub const TVI_FIRST: isize = -0xFFFF;
 pub const TVIF_TEXT: u32 = 0x0001;
 pub const TVIF_IMAGE: u32 = 0x0002;
 pub const TVIF_PARAM: u32 = 0x0004;
+/// A tree item's state (open, selected) in `TVITEMW::state`.
+pub const TVIF_STATE: u32 = 0x0008;
 pub const TVIF_SELECTEDIMAGE: u32 = 0x0020;
 pub const TVIF_CHILDREN: u32 = 0x0040;
 pub const TVHT_ONITEM: u32 = 0x0046;
