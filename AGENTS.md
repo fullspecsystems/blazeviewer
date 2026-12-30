@@ -155,7 +155,8 @@ open "$PWD/target/swift-host/release/Blaze Viewer.app"
 - Linux uses the container gate `scripts/check-linux.sh amd64` with Docker or OrbStack.
   It tests winit with the selected Linux features. Check the AppImage feature list before
   claiming playback parity. Keep Linux support practical when changing shared behaviour.
-- Test on the target OS. Cross-compilation can catch type errors. Avoid temporary edits to
+- Test on the target OS. Before pushing from a Mac or Linux, `scripts/check-windows-types.sh` checks what only
+  Windows compiles, tests included, in about a minute. Avoid temporary edits to
   tracked manifests for a cross-check. Distinguish ARM64 VM, native x64, GPU and software results.
 - The ARM64 VM is the owner's working desktop. From the Mac, start every console command in it
   through `C:\Tools\runhidden.exe`: `prlctl exec "Windows 11" --current-user

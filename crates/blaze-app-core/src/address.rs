@@ -246,7 +246,6 @@ const MOST: usize = 50;
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
     /// On Windows this failed for every path in the long form, which is how a test's own folder is written there.
     #[test]
     fn the_disk_knows_the_capitals() {
@@ -267,6 +266,7 @@ mod tests {
         assert_eq!(spelling("/gone", ""), None);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_path_in_any_spelling() {
         let (here, home) = (Path::new("/Volumes/Trips/Iceland"), Path::new("/Users/me"));
