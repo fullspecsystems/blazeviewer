@@ -120,6 +120,8 @@ pub(crate) fn with_ending(old: &str, typed: &str) -> String {
     let Some(its) = ending(old) else {
         return typed.to_string();
     };
+    // Nobody means what's after the last letter there, and Windows refuses it at the end of a name.
+    let typed = typed.trim_end_matches(['.', ' ']);
     let theirs = ending(typed).is_some_and(|e| {
         e.eq_ignore_ascii_case(&its)
             || known(typed)
@@ -127,7 +129,7 @@ pub(crate) fn with_ending(old: &str, typed: &str) -> String {
     });
     match theirs {
         true => typed.to_string(),
-        false => format!("{}.{its}", typed.trim_end_matches('.')),
+        false => format!("{typed}.{its}"),
     }
 }
 
