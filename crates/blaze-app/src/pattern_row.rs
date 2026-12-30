@@ -54,6 +54,11 @@ impl PatternRow {
         join(&self.pieces)
     }
 
+    /// The caret goes to the end of the row with the next frame.
+    pub fn caret_to_end(&mut self) {
+        self.put_caret = Some((self.pieces.len().saturating_sub(1), usize::MAX));
+    }
+
     /// The text pieces' fields in the last frame: Return in one of them renames.
     pub fn piece_ids(&self) -> Vec<egui::Id> {
         self.ids.clone()

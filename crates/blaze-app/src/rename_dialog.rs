@@ -102,6 +102,10 @@ pub struct RenameDialog {
     frame_ids: Vec<egui::Id>,
     /// Whether the last Return the window had went down there, or repeats.
     return_fresh: Option<bool>,
+    /// The dialog has just opened: the way's first field gets the caret.
+    focus_first: bool,
+    /// A dropdown (Duplicate names, Preset, Digits, where to add) was open in the last frame.
+    popup_open: bool,
     /// Where Add Field's button is, and the field being typed in, for the list to open under.
     anchor: Option<Rect>,
     typing_in: Option<Rect>,
@@ -147,6 +151,8 @@ impl Default for RenameDialog {
             text_ids: Vec::new(),
             frame_ids: Vec::new(),
             return_fresh: None,
+            focus_first: false,
+            popup_open: false,
             anchor: None,
             typing_in: None,
         }
@@ -168,6 +174,8 @@ impl RenameDialog {
     /// The dialog has opened, for other files than the last time.
     pub fn begin(&mut self, core: &AppCore) {
         self.began = true;
+        // So that one can type at once, as on the Mac: in the way's first text field, or at the end of the pattern's row.
+        self.focus_first = true;
         self.only_marked = false;
         self.asked = None;
         self.rows_for = None;
@@ -203,7 +211,7 @@ impl RenameDialog {
 
     /// Whether Esc is for something open inside the dialog (its list of fields, a capsule's menu), not for the dialog.
     pub fn wants_esc(&self) -> bool {
-        self.adding || self.after_percent.is_some() || self.row.menu_open()
+        self.adding || self.after_percent.is_some() || self.row.menu_open() || self.popup_open
     }
 
     /// Return went down in the dialog's window: `fresh`, or repeating, because it's held (perhaps since it opened the dialog).
@@ -403,6 +411,11 @@ impl RenameDialog {
         if self.adding || self.after_percent.is_some() {
             self.field_list(ctx, p);
         }
+        // Esc closes an open dropdown, and only that; the next Esc is the dialog's.
+        if self.popup_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            ctx.memory_mut(|m| m.close_popup());
+        }
+        self.popup_open = ctx.memory(|m| m.any_popup_open());
         // The text fields of this frame, for the next one's Return.
         text_ids.extend(std::mem::take(&mut self.frame_ids));
         text_ids.extend(self.row.piece_ids());
@@ -450,6 +463,9 @@ impl RenameDialog {
             let w = ((ui.available_width() - button - 2.0 * SPACE_3) / 2.0).max(80.0);
             Self::labelled(ui, p, "Find", w, |ui| {
                 let field = ui.add(blaze_ui::text_field(ui, &mut self.find, "").desired_width(w));
+                if std::mem::take(&mut self.focus_first) {
+                    field.request_focus();
+                }
                 self.frame_ids.push(field.id);
             });
             ui.add_space(SPACE_3 - SPACE_2);
@@ -472,6 +488,9 @@ impl RenameDialog {
             let w = (ui.available_width() - 180.0).max(120.0);
             Self::labelled(ui, p, "Text", w, |ui| {
                 let field = ui.add(blaze_ui::text_field(ui, &mut self.added, "").desired_width(w));
+                if std::mem::take(&mut self.focus_first) {
+                    field.request_focus();
+                }
                 self.frame_ids.push(field.id);
             });
             ui.vertical(|ui| {
@@ -495,6 +514,9 @@ impl RenameDialog {
             let w = (ui.available_width() - 90.0 - 150.0 - 3.0 * SPACE_3).max(120.0);
             Self::labelled(ui, p, "Name", w, |ui| {
                 let field = ui.add(blaze_ui::text_field(ui, &mut self.name, "").desired_width(w));
+                if std::mem::take(&mut self.focus_first) {
+                    field.request_focus();
+                }
                 self.frame_ids.push(field.id);
             });
             ui.add_space(SPACE_3 - SPACE_2);
@@ -572,11 +594,14 @@ impl RenameDialog {
             if out.response.changed() {
                 self.typed_pattern = true;
             }
-            if std::mem::take(&mut self.focus_pattern) {
+            if std::mem::take(&mut self.focus_pattern) | std::mem::take(&mut self.focus_first) {
                 out.response.request_focus();
             }
             self.after_text(ui, &out, Editor::Pattern);
         } else {
+            if std::mem::take(&mut self.focus_first) {
+                self.row.caret_to_end();
+            }
             let changed = self.row.ui(ui, p, w, &self.all_fields);
             if let Some(text) = changed {
                 self.pattern = text;
@@ -1169,6 +1194,90 @@ mod tests {
             !return_renames(true, Some(field), &fields, true),
             "the list of fields is open"
         );
+    }
+
+    /// The dialog for no files, open on this way, as it is after `begin`.
+    fn opened(tab: Tab, as_text: bool) -> RenameDialog {
+        let mut d = RenameDialog {
+            tab,
+            as_text,
+            focus_first: true,
+            view: Some(RenameView {
+                title: "Rename 3 Files".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        d.row.set("%title%", &[]);
+        d
+    }
+
+    /// A context with blaze-ui's fonts and look, as the dialog's window has.
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        blaze_ui::apply_style(&ctx, true);
+        ctx
+    }
+
+    /// One frame of it, without a window.
+    fn frame(d: &mut RenameDialog, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(780.0, 620.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| d.ui(ctx, &Palette::new(true)));
+    }
+
+    /// One can type at once: the way's first text field has the caret, and in Fields the end of the row has it.
+    #[test]
+    fn the_first_field_has_the_caret() {
+        for (tab, as_text) in [
+            (Tab::Replace, false),
+            (Tab::Add, false),
+            (Tab::Number, false),
+            (Tab::Metadata, true),
+        ] {
+            let (ctx, mut d) = (context(), opened(tab, as_text));
+            frame(&mut d, &ctx, Vec::new());
+            frame(&mut d, &ctx, Vec::new());
+            let focused = ctx.memory(|m| m.focused());
+            assert_eq!(
+                focused,
+                d.text_ids.first().copied(),
+                "{tab:?}: the first field"
+            );
+        }
+        let (ctx, mut d) = (context(), opened(Tab::Metadata, false));
+        for _ in 0..3 {
+            frame(&mut d, &ctx, Vec::new());
+        }
+        assert!(d.row.has_focus(), "Fields: the row has the caret");
+    }
+
+    /// Esc with a dropdown open closes the dropdown, and only the next one is the dialog's.
+    #[test]
+    fn esc_closes_a_dropdown_first() {
+        let (ctx, mut d) = (context(), opened(Tab::Replace, false));
+        frame(&mut d, &ctx, Vec::new());
+        assert!(!d.wants_esc());
+        ctx.memory_mut(|m| m.open_popup(egui::Id::new("rename_duplicates_popup")));
+        frame(&mut d, &ctx, Vec::new());
+        assert!(d.wants_esc(), "a dropdown is open");
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut d, &ctx, vec![esc]);
+        assert!(!ctx.memory(|m| m.any_popup_open()));
+        assert!(!d.wants_esc(), "the next Esc is the dialog's");
     }
 
     /// A long name is shortened in the middle, so that its end stays in sight; one that fits stays as it is.
