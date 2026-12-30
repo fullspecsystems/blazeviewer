@@ -119,8 +119,10 @@ fn how(keys: MODIFIERKEYS_FLAGS) -> Put {
 /// The files and folders in what's dragged from another program, a folder's path ending in a separator. A ZIP is a
 /// file, though the shell calls it a folder too: it's a stream as well.
 pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
+    // Only a plain list of files (CF_HDROP), as Blaze itself puts on the clipboard, isn't a shell item array on every
+    // Windows: the call failed, and Blaze couldn't paste what it had copied (Armin). Then the list itself is read.
     let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) else {
-        return Vec::new();
+        return dropped_files(data);
     };
     let count = items.GetCount().unwrap_or(0);
     (0..count)
@@ -142,6 +144,36 @@ pub(crate) unsafe fn files_of(data: &IDataObject) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The files of a plain list (CF_HDROP), as they're written there. Which are folders isn't known without asking the
+/// drive; the clipboard's own list (`file_clipboard::recognised`) and Browse's rows mark those it knows.
+unsafe fn dropped_files(data: &IDataObject) -> Vec<PathBuf> {
+    use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+    use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    let format = FORMATETC {
+        cfFormat: CF_HDROP.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    let Ok(mut medium) = data.GetData(&format) else {
+        return Vec::new();
+    };
+    let drop = HDROP(medium.u.hGlobal.0);
+    let count = DragQueryFileW(drop, u32::MAX, None);
+    let files = (0..count)
+        .filter_map(|i| {
+            let len = DragQueryFileW(drop, i, None) as usize;
+            let mut name = vec![0u16; len + 1];
+            let got = DragQueryFileW(drop, i, Some(&mut name)) as usize;
+            (got > 0).then(|| PathBuf::from(String::from_utf16_lossy(&name[..got])))
+        })
+        .collect();
+    ReleaseStgMedium(&mut medium);
+    files
+}
+
 /// A path as the core compares it: without the separator that marks a folder.
 fn plain(p: &Path) -> &Path {
     let s = p.as_os_str().to_str().unwrap_or_default();
@@ -155,6 +187,10 @@ impl Target {
     /// Where a point of the screen would put the files: a folder's row, or beside the rows the folder listed; in the
     /// tree, the folder under it. And the row or item to light up.
     unsafe fn place_at(&self, pt: &POINTL) -> (Option<PathBuf>, Option<(bool, isize)>) {
+        #[cfg(test)]
+        if self.window == -42 {
+            return (Some(PathBuf::from(r"C:\target")), None);
+        }
         let h = hwnd(self.window);
         let mut p = POINT { x: pt.x, y: pt.y };
         let _ = ScreenToClient(h, &mut p);
@@ -175,7 +211,12 @@ impl Target {
     }
 
     /// The sign at the pointer, and what's noted for the core to answer.
-    unsafe fn over(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) {
+    unsafe fn over(
+        &self,
+        keys: MODIFIERKEYS_FLAGS,
+        pt: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> Option<Put> {
         let (folder, lit) = self.place_at(pt);
         let how = how(keys);
         light(lit);
@@ -206,7 +247,21 @@ impl Target {
                 _ => DROPEFFECT_NONE, // the core hasn't been asked yet: next turn
             }
         });
-        // The drag image says what will be done, in words, whatever effect Windows allows the cursor.
+        // The external source must allow Copy, the only completion we can safely report
+        // before the worker runs. Only a drag within this pane may move on our own authority.
+        let allowed = effect.as_mut()?;
+        let ours = SHARED.with(|s| s.borrow().dropping.as_ref().is_some_and(|d| d.ours));
+        let may_move = allowed.0 & DROPEFFECT_MOVE.0 != 0;
+        let may_copy = allowed.0 & DROPEFFECT_COPY.0 != 0;
+        let does = match does {
+            _ if !may_copy => DROPEFFECT_NONE,
+            DROPEFFECT_MOVE if !ours && !may_move => DROPEFFECT_COPY,
+            other => other,
+        };
+        *allowed = match does {
+            DROPEFFECT_MOVE if !may_move => DROPEFFECT_COPY,
+            other => other,
+        };
         let (kind, words) = match does {
             DROPEFFECT_MOVE => (DROPIMAGE_MOVE, "Move to %1"),
             DROPEFFECT_COPY => (DROPIMAGE_COPY, "Copy to %1"),
@@ -216,17 +271,10 @@ impl Target {
         if let Some(data) = self.data.borrow().as_ref() {
             describe(data, kind, words, name.as_deref().unwrap_or_default());
         }
-        let shown = does;
-        if !effect.is_null() {
-            let allowed = *effect;
-            *effect = DROPEFFECT(shown.0 & allowed.0);
-            // A source that can't move still gets a copy, which is what's done for it anyway.
-            if effect.read() == DROPEFFECT_NONE
-                && shown == DROPEFFECT_MOVE
-                && allowed.0 & DROPEFFECT_COPY.0 != 0
-            {
-                *effect = DROPEFFECT_COPY;
-            }
+        match does {
+            DROPEFFECT_MOVE => Some(Put::Move),
+            DROPEFFECT_COPY => Some(Put::Copy),
+            _ => None,
         }
     }
 }
@@ -241,15 +289,12 @@ fn own_does(files: &[PathBuf], folder: &Path, how: Put) -> DROPEFFECT {
     if !files.iter().any(moves) {
         return DROPEFFECT_NONE;
     }
-    let drive = |p: &Path| {
-        p.components()
-            .next()
-            .map(|c| c.as_os_str().to_ascii_lowercase())
-    };
+    use blaze_app_core::readers::Place;
+    let there = Place::of(folder);
     match how {
         Put::Copy => DROPEFFECT_COPY,
         Put::Move => DROPEFFECT_MOVE,
-        Put::Usual if files.iter().all(|f| drive(f) == drive(folder)) => DROPEFFECT_MOVE,
+        Put::Usual if files.iter().all(|f| Place::of(f) == there) => DROPEFFECT_MOVE,
         Put::Usual => DROPEFFECT_COPY,
     }
 }
@@ -372,7 +417,10 @@ impl IDropTarget_Impl for Target_Impl {
         };
         let ours = SHARED.with(|s| s.borrow().own_drag.is_some());
         SHARED.with(|s| {
-            s.borrow_mut().dropping = Some(Dropping {
+            let mut s = s.borrow_mut();
+            // An answer is valid only for the source list from this drag.
+            s.put_answer = None;
+            s.dropping = Some(Dropping {
                 files,
                 ours,
                 ..Default::default()
@@ -381,7 +429,7 @@ impl IDropTarget_Impl for Target_Impl {
         *self.data.borrow_mut() = data.as_ref().cloned();
         // SAFETY: a point and an effect Windows gives us for this call; the helper draws the drag image here.
         unsafe {
-            self.over(keys, pt, effect);
+            let _ = self.over(keys, pt, effect);
             if let (Some(helper), Some(data)) = (&self.helper, data.as_ref()) {
                 let p = POINT { x: pt.x, y: pt.y };
                 let _ = helper.DragEnter(hwnd(self.window), data, &p, effect.read());
@@ -398,7 +446,7 @@ impl IDropTarget_Impl for Target_Impl {
     ) -> windows::core::Result<()> {
         // SAFETY: as above.
         unsafe {
-            self.over(keys, pt, effect);
+            let _ = self.over(keys, pt, effect);
             if let Some(helper) = &self.helper {
                 let p = POINT { x: pt.x, y: pt.y };
                 let _ = helper.DragOver(&p, effect.read());
@@ -430,30 +478,28 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         // SAFETY: as above.
-        unsafe {
-            self.over(keys, pt, effect);
+        let operation = unsafe {
+            let operation = self.over(keys, pt, effect);
             if let (Some(helper), Some(data)) = (&self.helper, _data.as_ref()) {
                 let p = POINT { x: pt.x, y: pt.y };
                 let _ = helper.Drop(data, &p, effect.read());
             }
-        }
+            light(None);
+            operation
+        };
         *self.data.borrow_mut() = None;
         let dropped = SHARED.with(|s| s.borrow_mut().dropping.take());
-        // SAFETY: our own controls.
-        unsafe { light(None) };
-        let went = !effect.is_null() && unsafe { effect.read() } != DROPEFFECT_NONE;
-        if let Some(Dropping {
-            files,
-            folder: Some(folder),
-            how: Some(how),
-            ..
-        }) = dropped.filter(|_| went)
+        if let (
+            Some(Dropping {
+                files,
+                folder: Some(folder),
+                ..
+            }),
+            Some(how),
+        ) = (dropped, operation)
         {
             push(Event::Put { files, folder, how });
-        }
-        // The core does it: the source only ever hears that the files were copied, so that it deletes nothing.
-        if !effect.is_null() && went {
-            // SAFETY: the effect Windows gave us for this call.
+            // The worker owns any move. The source must never remove the originals itself.
             unsafe { *effect = DROPEFFECT_COPY };
         }
         Ok(())
@@ -462,6 +508,60 @@ impl IDropTarget_Impl for Target_Impl {
 
 #[cfg(test)]
 mod tests {
+    /// A data object with only a plain list of files (CF_HDROP), as Blaze itself puts on the clipboard.
+    unsafe fn plain_list(paths: &[PathBuf]) -> IDataObject {
+        use windows::Win32::System::Com::{
+            DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+        };
+        use windows::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+        use windows::Win32::System::Ole::CF_HDROP;
+        use windows::Win32::UI::Shell::SHCreateDataObject;
+        let blob = super::super::drag::drop_files(paths);
+        let data: IDataObject = SHCreateDataObject(None, None, None::<&IDataObject>).unwrap();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, blob.len()).unwrap();
+        let to = GlobalLock(memory) as *mut u8;
+        std::ptr::copy_nonoverlapping(blob.as_ptr(), to, blob.len());
+        let _ = GlobalUnlock(memory);
+        let format = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        let medium = STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: memory },
+            pUnkForRelease: std::mem::ManuallyDrop::new(None),
+        };
+        data.SetData(&format, &medium, true).unwrap();
+        data
+    }
+
+    /// Only a plain list of files is read too: on some Windows the shell makes no items of it, and Blaze couldn't paste
+    /// what it had copied (Armin). Both ways give the same files.
+    #[test]
+    fn a_plain_list_of_files_is_read() {
+        let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<PathBuf> = ["a.jpg", "b c.png"]
+            .iter()
+            .map(|n| dir.path().join(n))
+            .collect();
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let data = unsafe { plain_list(&files) };
+        assert_eq!(unsafe { dropped_files(&data) }, files, "the list itself");
+        assert_eq!(
+            unsafe { files_of(&data) },
+            files,
+            "by way of the shell, or the list"
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -534,5 +634,143 @@ mod tests {
             Path::new(r"C:\photos\a.jpg")
         );
         assert_eq!(plain(Path::new(r"C:\")), Path::new(r"C:\"));
+    }
+}
+
+#[cfg(test)]
+mod drags {
+    use super::*;
+    use windows::core::Interface;
+    fn core() -> blaze_app_core::AppCore {
+        blaze_app_core::AppCore::headless(blaze_app_core::Viewport {
+            width: 1,
+            height: 1,
+            scale_factor: 1.0,
+        })
+    }
+    fn simulate(
+        previous: Option<&str>,
+        source: &str,
+        ours: bool,
+        flags: u32,
+        mut effect: DROPEFFECT,
+    ) -> (DROPEFFECT, Option<SortMode>) {
+        let core = core();
+        let folder = PathBuf::from(r"C:\target");
+        let files = vec![PathBuf::from(source)];
+        let asked = vec![PathBuf::from(previous.unwrap_or(source))];
+        let how = how(MODIFIERKEYS_FLAGS(flags));
+        let does = core.browse_put_does(&asked, &folder, how);
+        SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            s.events.clear();
+            s.put_answer = Some(Answer { folder, how, does });
+            s.dropping = Some(Dropping {
+                files,
+                ours,
+                ..Default::default()
+            });
+        });
+        let target: IDropTarget = Target {
+            window: -42,
+            tree: false,
+            data: Default::default(),
+            helper: None,
+        }
+        .into();
+        let target_impl = target.cast_object_ref::<Target>().unwrap();
+        let _ = crate::browse_native::take_events();
+        if previous.is_some() {
+            let mut entered = effect;
+            IDropTarget_Impl::DragEnter(
+                target_impl,
+                Ref::default(),
+                MODIFIERKEYS_FLAGS(0),
+                &POINTL { x: 0, y: 0 },
+                &mut entered,
+            )
+            .unwrap();
+            // Stand in for files_of without asking Explorer for any data.
+            SHARED.with(|s| {
+                s.borrow_mut().dropping.as_mut().unwrap().files = vec![PathBuf::from(source)];
+            });
+        }
+        IDropTarget_Impl::Drop(
+            target_impl,
+            Ref::default(),
+            MODIFIERKEYS_FLAGS(flags),
+            &POINTL { x: 0, y: 0 },
+            &mut effect,
+        )
+        .unwrap();
+        let actual =
+            crate::browse_native::take_events()
+                .into_iter()
+                .find_map(|event| match event {
+                    Event::Put { files, folder, how } => core.browse_put_does(&files, &folder, how),
+                    _ => None,
+                });
+        (effect, actual)
+    }
+
+    fn drop_with(previous: Option<&str>, source: &str) -> (DROPEFFECT, Option<SortMode>) {
+        let allowed = match previous {
+            None => DROPEFFECT_COPY,
+            Some(_) => DROPEFFECT_COPY | DROPEFFECT_MOVE,
+        };
+        simulate(previous, source, false, 0, allowed)
+    }
+
+    #[test]
+    fn ordinary_drags_keep_their_modes() {
+        let both = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        let near = r"C:\source\file.jpg";
+        let far = r"D:\source\file.jpg";
+        let copy = Some(SortMode::Copy);
+        let moving = Some(SortMode::Move);
+        for (source, ours, flags, allowed, expected) in [
+            (near, false, 0, both, moving),
+            (far, false, 0, both, copy),
+            (near, false, 8, both, copy),
+            (far, false, 4, both, moving),
+            (near, true, 0, DROPEFFECT_COPY, moving),
+            (near, true, 8, DROPEFFECT_COPY, copy),
+            (far, true, 0, DROPEFFECT_COPY, copy),
+            (far, true, 4, DROPEFFECT_COPY, moving),
+        ] {
+            let (reported, queued) = simulate(None, source, ours, flags, allowed);
+            assert_eq!(reported, DROPEFFECT_COPY);
+            assert_eq!(queued, expected, "{source} internal {ours} flags {flags}");
+        }
+    }
+
+    #[test]
+    fn an_outside_source_that_only_copies_is_never_moved() {
+        let (effect, actual) = drop_with(None, r"C:\source\first.jpg");
+        assert_eq!(effect, DROPEFFECT_COPY);
+        assert_eq!(actual, Some(SortMode::Copy), "copy-only source");
+    }
+
+    #[test]
+    fn a_new_drag_has_its_own_answer() {
+        let (_, actual) = drop_with(Some(r"D:\source\first.jpg"), r"C:\source\second.jpg");
+        assert_ne!(
+            actual,
+            Some(SortMode::Move),
+            "stale Copy preview accepted another source as Move"
+        );
+    }
+
+    #[test]
+    fn both_spellings_of_a_drive_show_what_is_done() {
+        let files = [PathBuf::from(r"\\?\C:\source\first.jpg")];
+        let folder = Path::new(r"C:\target");
+        let preview = own_does(&files, folder, Put::Usual);
+        let actual = core().browse_put_does(&files, folder, Put::Usual);
+        assert_eq!(
+            preview == DROPEFFECT_MOVE,
+            actual == Some(SortMode::Move),
+            "preview {preview:?}, actual {actual:?}"
+        );
     }
 }

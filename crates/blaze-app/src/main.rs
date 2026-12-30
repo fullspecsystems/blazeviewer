@@ -2121,7 +2121,9 @@ impl App {
                     let put = self.core.browse_put_checked_titles(ask.folder());
                     // New folder only where a folder is listed: not among folders viewed together.
                     let listed = self.core.browse_view().folder.is_some();
-                    browse_native::show_menu(&ask, put, listed);
+                    // What a row's Delete is about, from now on, whatever is listed or selected when it's chosen.
+                    let trash = ask.row().and_then(|at| self.core.browse_to_trash(at));
+                    browse_native::show_menu(&ask, put, listed, trash);
                 }
                 #[cfg(windows)]
                 browse_pane::Event::NameTreeFolder(path) => {

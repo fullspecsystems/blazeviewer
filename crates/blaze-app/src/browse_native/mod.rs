@@ -74,6 +74,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::browse_pane::{self, group, Event};
 use blaze_app_core::browse_picks::Pick;
+use blaze_app_core::browse_picks::ToTrash;
 use tree::{Node, Tree};
 use win::*;
 
@@ -897,6 +898,16 @@ pub enum MenuAsk {
     },
     /// Beside the rows: about the folder that's listed.
     Empty { owner: isize, x: i32, y: i32 },
+    /// A file's row. `check`: its Check or Uncheck words.
+    File {
+        owner: isize,
+        x: i32,
+        y: i32,
+        path: Option<PathBuf>,
+        at: At,
+        picked: (usize, bool),
+        check: String,
+    },
 }
 
 impl MenuAsk {
@@ -904,14 +915,23 @@ impl MenuAsk {
     pub fn folder(&self) -> Option<&Path> {
         match self {
             MenuAsk::Folder { path, .. } => Some(path),
+            MenuAsk::Empty { .. } | MenuAsk::File { .. } => None,
+        }
+    }
+
+    /// The row it's the menu of, for what its Delete is about.
+    pub fn row(&self) -> Option<At> {
+        match self {
+            MenuAsk::Folder { at, .. } | MenuAsk::File { at, .. } => Some(*at),
             MenuAsk::Empty { .. } => None,
         }
     }
 }
 
 /// The menu asked for, with Move and Copy Checked Files called `put` (`None`: there's nothing for them to do, and they're
-/// grey). `listed`: a folder on disk is listed, which New folder goes into.
-pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>, listed: bool) {
+/// grey). `listed`: a folder on disk is listed, which New folder goes into. `trash`: what the row's Delete is about, from
+/// now (`AppCore::browse_to_trash`); `None`: it has no Delete.
+pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>, listed: bool, trash: Option<ToTrash>) {
     match ask {
         MenuAsk::Folder {
             owner,
@@ -930,8 +950,27 @@ pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>, listed: bool) {
             Some(*at),
             Some(*picked),
             Some(put),
+            trash,
         ),
         MenuAsk::Empty { owner, x, y } => view_menu(hwnd(*owner), *x, *y, put, listed),
+        MenuAsk::File {
+            owner,
+            x,
+            y,
+            path,
+            at,
+            picked,
+            check,
+        } => file_menu(
+            hwnd(*owner),
+            *x,
+            *y,
+            path.as_deref(),
+            *at,
+            *picked,
+            check,
+            trash,
+        ),
     }
 }
 
@@ -973,6 +1012,7 @@ pub(super) fn folder_menu(
     at: Option<At>,
     picked: Option<(usize, bool)>,
     put: Option<Option<[String; 2]>>,
+    trash: Option<ToTrash>,
 ) {
     const OPEN: usize = 1;
     const VIEW: usize = 2;
@@ -1004,14 +1044,18 @@ pub(super) fn folder_menu(
         put_items(&mut puts, put);
     }
     items.extend(puts.iter().map(|(id, w, f)| (*id, w.as_str(), *f)));
-    // The last file command, after a line, as Explorer has it; the tree's folder hasn't got it.
-    let trash = picked.map(|(count, _)| browse_pane::delete_words(count));
-    if let Some(words) = &trash {
+    // The last file command, after a line, as Explorer has it, about what the menu was opened for.
+    let trash_words = trash.as_ref().map(|t| browse_pane::delete_words(t.count()));
+    if let Some(words) = &trash_words {
         items.push((0, "", 0));
         items.push((TRASH, words.as_str(), 0));
     }
     match popup(owner, x, y, &items) {
-        TRASH => push(Event::TrashPicked),
+        TRASH => {
+            if let Some(these) = trash {
+                push(Event::TrashThese(these));
+            }
+        }
         n @ (PUT_MOVE | PUT_COPY) => push(Event::PutChecked {
             into: Some(path.to_path_buf()),
             moving: n == PUT_MOVE,
@@ -1046,6 +1090,7 @@ pub(super) fn folder_menu(
 }
 
 /// What a right-click on a file offers. `check`: its Check or Uncheck, for it or for the selected files it's one of.
+#[allow(clippy::too_many_arguments)]
 fn file_menu(
     owner: HWND,
     x: i32,
@@ -1054,6 +1099,7 @@ fn file_menu(
     at: At,
     picked: (usize, bool),
     check: &str,
+    trash: Option<ToTrash>,
 ) {
     const OPEN: usize = 1;
     const SHOW: usize = 4;
@@ -1067,19 +1113,24 @@ fn file_menu(
             .iter()
             .map(|(id, label, flags)| (*id, label.as_str(), *flags)),
     );
-    let trash = browse_pane::delete_words(picked.0);
     items.extend([
         (0, "", 0),
         (SHOW, "Show in File Explorer", on),
         (COPY, "Copy as path", on),
-        (0, "", 0),
-        (TRASH, trash.as_str(), on),
-        (0, "", 0),
-        (CHECK, check, on),
     ]);
+    let trash_words = trash.as_ref().map(|t| browse_pane::delete_words(t.count()));
+    if let Some(words) = &trash_words {
+        items.push((0, "", 0));
+        items.push((TRASH, words.as_str(), 0));
+    }
+    items.extend([(0, "", 0), (CHECK, check, on)]);
     select_checked_item(&mut items, false);
     match (popup(owner, x, y, &items), path) {
-        (TRASH, Some(_)) => push(Event::TrashPicked),
+        (TRASH, _) => {
+            if let Some(these) = trash {
+                push(Event::TrashThese(these));
+            }
+        }
         (OPEN, _) => push(Event::Open(at)),
         (SELECT_CHECKED, _) => push(Event::SelectChecked),
         (CHECK, Some(_)) => push(Event::CheckPicked),
@@ -5652,7 +5703,16 @@ unsafe fn list_proc_body(
                             true => check,
                             false => format!("{check}\t{hint}"),
                         };
-                        file_menu(h, x, y, path.as_deref(), at, picked, &check)
+                        // Opened once the core has said what its Delete is about.
+                        push(Event::Menu(MenuAsk::File {
+                            owner: h.0 as isize,
+                            x,
+                            y,
+                            path,
+                            at,
+                            picked,
+                            check,
+                        }))
                     }
                 }
             } else {

@@ -5,7 +5,7 @@
 //! for the core. After files that were cut have been pasted, the clipboard is emptied, as Explorer empties it.
 //!
 //! Linux: `text/uri-list` through arboard, which has no word for a cut. So on every system Blaze remembers what it put
-//! there itself: a paste of that same list moves when it was cut, and its folders keep their separator.
+//! there itself. Only Linux infers Cut from this list. Windows uses the current clipboard's preferred effect.
 //!
 //! The clipboard is an explicit command, outside the no-trace guarantee (see `clipboard.rs`).
 
@@ -49,10 +49,17 @@ pub fn put(files: &[PathBuf], cut: bool) -> Result<(), String> {
 
 /// The files on the clipboard, a folder ending in a separator, and whether they're to be moved. `None`: no files.
 pub fn take() -> Option<(Vec<PathBuf>, bool)> {
+    #[cfg(test)]
+    let (listed, moving) = match TEST_READ.with(|mock| mock.take()) {
+        Some(read) => read,
+        None => platform::take()?,
+    };
+    #[cfg(not(test))]
     let (listed, moving) = platform::take()?;
     let ours = OURS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (files, ours_cut) = recognised(listed, ours.as_ref());
-    Some((files, moving || ours_cut))
+    // A later Copy in Explorer can have the exact same paths as an earlier Cut here.
+    Some((files, moving || (!cfg!(windows) && ours_cut)))
 }
 
 /// Files that were cut have been pasted: the clipboard is emptied, so that a second paste doesn't move them again.
@@ -154,7 +161,7 @@ mod platform {
             }
         }
         ReleaseStgMedium(&mut medium);
-        effect & DROPEFFECT_MOVE.0 != 0
+        effect == DROPEFFECT_MOVE.0
     }
 
     pub fn take() -> Option<(Vec<PathBuf>, bool)> {
@@ -246,4 +253,20 @@ mod tests {
         );
         assert_eq!(recognised(listed.clone(), None), (listed, false));
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_READ: std::cell::Cell<Option<(Vec<PathBuf>, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+#[test]
+#[cfg(windows)]
+fn a_later_copy_of_the_same_files_is_not_an_earlier_cut() {
+    let paths = vec![PathBuf::from(r"C:\fixture\file.jpg")];
+    *OURS.lock().unwrap() = Some((paths.clone(), true));
+    TEST_READ.with(|mock| mock.set(Some((paths.clone(), false))));
+    let actual = take();
+    *OURS.lock().unwrap() = None;
+    assert_eq!(actual, Some((paths, false)));
 }

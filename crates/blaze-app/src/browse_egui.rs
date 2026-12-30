@@ -57,6 +57,11 @@ pub struct EguiBrowse {
     /// And for its Check: how many of the selected rows are files, and whether all of them are checked, asked again when
     /// the rows, the selection or the checks change.
     check_picked: Option<(CheckKey, (usize, bool))>,
+    /// What the Delete of a row's menu is about, asked when the menu opened, and the row it's the menu of.
+    trash_menu: Option<(
+        blaze_app_core::browse::At,
+        Option<blaze_app_core::browse_picks::ToTrash>,
+    )>,
     /// The address field's text from the core, for the next frame: after Tab.
     address_text: Option<String>,
     /// The address field (task #380): what's typed, the core's openings it was set up for, whether it has the keyboard,
@@ -834,9 +839,9 @@ fn address(
     let font = FontId::proportional(TEXT);
     let room = separator_room(ui, &font);
     let ink = p.text;
-    let mut layouter = move |ui: &egui::Ui, text: &str, wrap: f32| {
-        let mut job = spaced_job(text, &font, ink, room);
-        job.wrap.max_width = wrap;
+    // Keep one line at its full width, as for the crumbs. TextEdit scrolls to the caret.
+    let mut layouter = move |ui: &egui::Ui, text: &str, _: f32| {
+        let job = spaced_job(text, &font, ink, room);
         ui.fonts(|f| f.layout_job(job))
     };
     let edit = egui::TextEdit::singleline(&mut state.address)
@@ -2097,6 +2102,16 @@ fn rows(
                 }
                 false => browse_pane::check_words(1, r.checked),
             };
+            // What Delete in its menu is about, from when it opens (AppCore::browse_to_trash): the menu can stay open
+            // while the rows or the selection change.
+            if resp.secondary_clicked() {
+                state.trash_menu = Some((at, core.browse_to_trash(at)));
+            }
+            let trash = state
+                .trash_menu
+                .as_ref()
+                .filter(|(a, _)| *a == at)
+                .and_then(|(_, t)| t.clone());
             resp.context_menu(|ui| {
                 for (item, label) in browse_pane::rename_items(picked.0, picked.1) {
                     if ui.button(label).clicked() {
@@ -2118,13 +2133,15 @@ fn rows(
                     put_items(ui, core, Some(folder), events);
                 }
                 // The last file command, after a line, as Explorer has it.
-                ui.separator();
-                if ui.button(browse_pane::delete_words(picked.0)).clicked() {
-                    if !r.selected {
-                        events.push(Event::Click(at));
+                if let Some(these) = &trash {
+                    ui.separator();
+                    if ui
+                        .button(browse_pane::delete_words(these.count()))
+                        .clicked()
+                    {
+                        events.push(Event::TrashThese(these.clone()));
+                        ui.close_menu();
                     }
-                    events.push(Event::TrashPicked);
-                    ui.close_menu();
                 }
                 // A file's Check, and Select Checked Files right below it while some rows are checked (the owner,
                 // 2026-12-29); for a folder after a line.
