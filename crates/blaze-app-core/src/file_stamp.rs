@@ -1,26 +1,47 @@
-//! Whether the file at a path is still the one we looked at.
+//! Whether what's at a path is still what we looked at.
 //!
 //! A question, an undo or a long copy names a file by its path, and another program can put a
-//! different file there meanwhile. Anything that deletes, replaces or edits a file takes its stamp
-//! first and checks it again right before acting.
+//! different file there meanwhile. Anything that deletes, replaces, moves or edits a file or folder
+//! takes its stamp first and checks it again right before acting. [`Asked`] has the stamps from when
+//! somebody was asked.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
-/// A file's size and modified time. Enough to notice an edit or a replacement, on network drives
-/// too, where a file's number isn't reliable.
+/// What a file or folder was: which one it is, and for a file its size and modified time, which
+/// tell an edit. A folder's own time and size change with what's in it, so they don't count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
+    folder: bool,
     len: u64,
-    modified: std::time::SystemTime,
+    modified: SystemTime,
+    /// `None`: the file system doesn't say, as on some shares.
+    which: Option<Which>,
+}
+
+/// The disk's own number for a file or folder. It keeps it whatever it's called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Which {
+    volume: u64,
+    number: u64,
 }
 
 impl FileStamp {
     /// `None` when there's no file, or none we can look at.
     pub fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
+        let (about, which) = look_at(path)?;
+        let folder = about.is_dir();
+        let date = about.modified();
         Some(Self {
-            len: meta.len(),
-            modified: meta.modified().ok()?,
+            folder,
+            len: if folder { 0 } else { about.len() },
+            modified: match folder {
+                true => about.created().unwrap_or(SystemTime::UNIX_EPOCH),
+                false => date.ok()?,
+            },
+            which: which.filter(|w| w.number != 0),
         })
     }
 
@@ -35,9 +56,223 @@ impl FileStamp {
         }
     }
 
-    /// Whether `path` now holds a different file from the one stamped `before`, or one that wasn't
-    /// there then. No file at all is not a different one: acting on it fails by itself, and says so.
+    /// The same file or folder, whether somebody has edited it or not. A program that saves a file
+    /// by putting a new one in its place makes it another one: nobody can tell that from a file that
+    /// has nothing to do with the first.
+    pub fn is_the_one(self, now: Self) -> bool {
+        let as_it_was = self.len == now.len && self.modified == now.modified;
+        self.folder == now.folder
+            && match (self.which, now.which) {
+                (Some(a), Some(b)) if a.volume == b.volume => a.number == b.number,
+                // The drive was away meanwhile, and gets another number each time, or none of
+                // them says. Then the size and the time have to do.
+                _ => as_it_was,
+            }
+    }
+
+    fn is_as_it_was(self, now: Self) -> bool {
+        self.is_the_one(now) && self.len == now.len && (self.folder || self.modified == now.modified)
+    }
+
+    /// Whether `path` now holds a different file from the one stamped `before`, an edited one, or
+    /// one that wasn't there then. No file at all is not a different one: acting on it fails by
+    /// itself, and says so.
     pub fn changed(path: &Path, before: Option<Self>) -> bool {
-        Self::of(path).is_some_and(|now| before != Some(now))
+        Self::of(path).is_some_and(|now| !before.is_some_and(|b| b.is_as_it_was(now)))
+    }
+
+    /// Whether it's there, and as it was.
+    pub fn is_still(path: &Path, before: Option<Self>) -> bool {
+        let now = Self::of(path);
+        now.zip(before).is_some_and(|(now, b)| b.is_as_it_was(now))
+    }
+
+    /// Before something is deleted for good. A file whose drive said which one it was has to be
+    /// that one for sure. Where a drive never says, the size and the time are all there is, and
+    /// without them nobody could delete anything there.
+    pub fn is_surely(path: &Path, before: Option<Self>) -> bool {
+        let known = |now: Self, b: Self| match (b.which, now.which) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => true,
+            _ => false,
+        };
+        let now = Self::of(path);
+        now.zip(before)
+            .is_some_and(|(now, b)| known(now, b) && b.is_as_it_was(now))
+    }
+}
+
+#[cfg(unix)]
+fn look_at(path: &Path) -> Option<(std::fs::Metadata, Option<Which>)> {
+    use std::os::unix::fs::MetadataExt;
+    let about = std::fs::metadata(path).ok()?;
+    let (volume, number) = (about.dev(), about.ino());
+    Some((about, Some(Which { volume, number })))
+}
+
+/// One look for all of it: Windows only says which file it is once that's opened.
+#[cfg(windows)]
+fn look_at(path: &Path) -> Option<(std::fs::Metadata, Option<Which>)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    // Also a folder. Only to ask about it, which works while somebody else has it open.
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let mut options = std::fs::OpenOptions::new();
+    options.access_mode(0).custom_flags(BACKUP_SEMANTICS);
+    let Ok(file) = options.open(path) else {
+        return Some((std::fs::metadata(path).ok()?, None));
+    };
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open until the end of this function, and the structure is of the size that Windows expects.
+    let said = unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut about) };
+    let which = said.is_ok().then(|| Which {
+        volume: u64::from(about.dwVolumeSerialNumber),
+        number: u64::from(about.nFileIndexHigh) << 32 | u64::from(about.nFileIndexLow),
+    });
+    Some((file.metadata().ok()?, which))
+}
+
+/// What one of them was when somebody was asked about it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Was {
+    pub seen: Option<FileStamp>,
+    /// Its Live Photo's movie.
+    pub movie: Option<(PathBuf, Option<FileStamp>)>,
+}
+
+/// What files and folders were when somebody was asked about them, or began to type a name for them.
+/// Their drive may be slow, so a thread of its own looks, and whoever does the work waits for it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Asked(Arc<OnceLock<HashMap<PathBuf, Was>>>);
+
+impl Asked {
+    /// Look at them now. `movies`: also which Live Photo's movie each of them has.
+    pub fn about(paths: Vec<PathBuf>, movies: bool) -> Self {
+        let asked = Self::default();
+        let cell = asked.0.clone();
+        let look = move || {
+            let was = |path: &PathBuf| Was {
+                seen: FileStamp::of(path),
+                movie: movies
+                    .then(|| crate::live_pair::live_photo_movie(path))
+                    .flatten(),
+            };
+            let all = paths.iter().map(|p| (p.clone(), was(p))).collect();
+            let _ = cell.set(all);
+        };
+        // A test changes files right after the question.
+        if cfg!(test) {
+            look();
+            return asked;
+        }
+        let thread = std::thread::Builder::new().name("blaze-asked".into());
+        if thread.spawn(look).is_err() {
+            let _ = asked.0.set(HashMap::new()); // nothing is known, so nothing happens to them
+        }
+        asked
+    }
+
+    /// These are known already.
+    pub fn known(all: impl IntoIterator<Item = (PathBuf, Was)>) -> Self {
+        Self(Arc::new(OnceLock::from(all.into_iter().collect::<HashMap<_, _>>())))
+    }
+
+    /// What it was. **Waits** until somebody has looked, so never on the thread of the window. Nothing: nobody was asked about that one.
+    pub fn was(&self, path: &Path) -> Was {
+        self.0.wait().get(path).cloned().unwrap_or_default()
+    }
+
+    /// The folder of some of them has another name.
+    pub fn follow(&mut self, m: &crate::folder_work::Moved) {
+        let Some(all) = self.0.get() else {
+            return;
+        };
+        if all.keys().any(|p| m.path(p).is_some()) {
+            let now = |(p, was): (&PathBuf, &Was)| (m.path(p).unwrap_or(p.clone()), was.clone());
+            *self = Self::known(all.iter().map(now).collect::<Vec<_>>());
+        }
+    }
+
+    /// Blaze itself has put another file in place of this one, or has brought the old one back.
+    pub fn restamp(&mut self, path: &Path, was: Option<FileStamp>, now: Option<FileStamp>) {
+        let Some(all) = self.0.get() else {
+            return;
+        };
+        if all.get(path).is_some_and(|w| w.seen == was) {
+            let mut all = all.clone();
+            if let Some(w) = all.get_mut(path) {
+                w.seen = now;
+            }
+            *self = Self::known(all);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn again(path: &Path, text: &str, as_old_as: FileStamp) {
+        std::fs::write(path, text).unwrap();
+        as_old_as.give_time_to(path);
+    }
+
+    /// Another file at the same path, just as large and just as old. Only the disk knows.
+    #[test]
+    fn a_file_with_the_same_size_and_time_is_another_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, kept) = (dir.path().join("a.jpg"), dir.path().join("kept.jpg"));
+        std::fs::write(&a, "first").unwrap();
+        let before = FileStamp::of(&a);
+        assert!(!FileStamp::changed(&a, before) && FileStamp::is_surely(&a, before));
+        std::fs::rename(&a, &kept).unwrap();
+        assert!(!FileStamp::changed(&a, before), "nothing isn't another one");
+        assert!(!FileStamp::is_still(&a, before) && !FileStamp::is_surely(&a, before));
+        again(&a, "other", before.unwrap());
+        let now = FileStamp::of(&a).unwrap();
+        assert_eq!((now.len, now.modified), (5, before.unwrap().modified));
+        assert!(FileStamp::changed(&a, before) && !FileStamp::is_surely(&a, before));
+        // The first one is the same under its other name, and still after an edit.
+        assert!(FileStamp::is_surely(&kept, before));
+        std::fs::write(&kept, "edited here").unwrap();
+        let edited = FileStamp::of(&kept).unwrap();
+        assert!(before.unwrap().is_the_one(edited) && FileStamp::changed(&kept, before));
+    }
+
+    /// What's put into a folder doesn't make it another one, and one with the same name does.
+    #[test]
+    fn a_folder_is_the_same_with_other_things_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (trip, kept) = (dir.path().join("trip"), dir.path().join("kept"));
+        std::fs::create_dir(&trip).unwrap();
+        let before = FileStamp::of(&trip);
+        std::fs::write(trip.join("a.jpg"), "new").unwrap();
+        assert!(FileStamp::is_still(&trip, before));
+        std::fs::rename(&trip, &kept).unwrap();
+        std::fs::create_dir(&trip).unwrap();
+        assert!(FileStamp::changed(&trip, before) && FileStamp::is_still(&kept, before));
+        // Nor is a file that has a folder's name.
+        std::fs::remove_dir(&trip).unwrap();
+        std::fs::write(&trip, "").unwrap();
+        assert!(FileStamp::changed(&trip, before));
+    }
+
+    /// A drive that was away has another number when it's back. For good nothing goes by the size and the time alone, if it could say more.
+    #[test]
+    fn a_drive_that_came_back_is_enough_for_the_trash_but_not_for_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.jpg");
+        std::fs::write(&a, "first").unwrap();
+        let mut before = FileStamp::of(&a).unwrap();
+        before.which.as_mut().unwrap().volume += 1;
+        assert!(!FileStamp::changed(&a, Some(before)));
+        assert!(!FileStamp::is_surely(&a, Some(before)));
+        before.which = None;
+        assert!(!FileStamp::changed(&a, Some(before)));
+        assert!(!FileStamp::is_surely(&a, Some(before)));
     }
 }

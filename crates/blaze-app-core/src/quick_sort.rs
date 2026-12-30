@@ -684,7 +684,7 @@ impl SortedFile {
     }
 
     fn arrival_changed(&self) -> bool {
-        self.to_stamp.is_none() || FileStamp::of(&self.to) != self.to_stamp
+        !FileStamp::is_still(&self.to, self.to_stamp)
     }
 
     /// The original is back in its place. A memory card keeps times to two seconds, so one that
@@ -698,7 +698,7 @@ impl SortedFile {
     }
 
     fn original_changed(&self) -> bool {
-        self.from_stamp.is_none() || FileStamp::of(&self.from) != self.from_stamp
+        !FileStamp::is_still(&self.from, self.from_stamp)
     }
 }
 
@@ -852,7 +852,7 @@ pub(crate) fn file_photo(
 
     // Checked now, because all of the above can take a while on a slow drive or in a big folder.
     let before = FileStamp::of(src);
-    if mode == SortMode::Move && (seen.is_none() || before != seen) {
+    if mode == SortMode::Move && !FileStamp::is_still(src, seen) {
         return Err(format!("{CHANGED} {}", src.display()));
     }
     // An original that couldn't be removed is still in its folder, so its companions stay too.
