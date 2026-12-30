@@ -531,11 +531,18 @@ pub(super) fn foot(
     let x = head.left() + 29.0;
     // As much as there's room for.
     let words = core.selection_words();
+    // All checked files, also in other folders (the owner, 2026-12-30: Rename, Move and Delete beside the photo mean them).
     let texts = [
         format!("{words} checked"),
         words,
-        core.selection.len().to_string(),
+        core.checked_count().to_string(),
     ];
+    // And where the others are, small below it, when some are elsewhere and there are two lines' room.
+    let elsewhere = core.checked_elsewhere_words();
+    let (cy, below) = match one_line || elsewhere.is_empty() {
+        true => (cy, None),
+        false => (cy - 7.0, Some(elsewhere)),
+    };
     let room = end - x - 4.0;
     let wide = |text: &str| {
         galley(ui, text, font.clone(), p.text, f32::INFINITY)
@@ -545,6 +552,11 @@ pub(super) fn foot(
     let text = texts.iter().find(|t| wide(t) <= room).unwrap_or(&texts[2]);
     let g = galley(ui, text, font.clone(), p.text, room);
     paint_vtext(ui, x, cy, &g);
+    if let Some(below) = below {
+        let small = FontId::new(11.5, FontFamily::Proportional);
+        let g = galley(ui, &below, small, panel_secondary(p), room);
+        paint_vtext(ui, x, cy + 15.0, &g);
+    }
 
     if !files {
         return;
