@@ -796,10 +796,14 @@ final class BrowseTests: XCTestCase {
             return BrowseStep(name: name, path: path, opens: name != "Iceland", isArchive: false)
         }
         let names = BrowseAddress.pieces(steps)
-        XCTAssertEqual(names.map { $0.slash + $0.name }.joined(), "/Users/me/Pictures/Trips/Iceland", "the path as it's typed")
+        XCTAssertEqual(names.map(\.name), ["Users", "me", "Pictures", "Trips", "Iceland"], "the drive is the first slash")
+        XCTAssertEqual(names.map { $0.chevron == nil }, [true, false, false, false, false])
+        for (one, next) in zip(names, names.dropFirst()) {
+            XCTAssertEqual(next.at - (one.at + one.width), 10, accuracy: 0.6, "between \(one.name) and \(next.name)")
+        }
         XCTAssertEqual(BrowseAddress.pieces([steps[0]]).map(\.name), ["Macintosh HD"], "a slash alone would say little")
         XCTAssertEqual(BrowseAddress.hidden(names, into: 900), 0)
-        XCTAssertEqual(BrowseAddress.hidden(names, into: 10), 5)
+        XCTAssertEqual(BrowseAddress.hidden(names, into: 10), 4)
         XCTAssertEqual(BrowseAddress.hidden([], into: 100), 0)
         var last = names.count
         for width in stride(from: 40 as CGFloat, through: 900, by: 5) {
@@ -868,7 +872,7 @@ final class BrowseTests: XCTestCase {
         browse.openAddress()
         settle()
         let its = try XCTUnwrap(field())
-        let line: CGRect = its.convert(its.bounds, to: view).insetBy(dx: -6, dy: 0) // the hosting view counts from the top
+        let line: CGRect = its.convert(its.bounds, to: view).insetBy(dx: -1, dy: 0) // the hosting view counts from the top
         browse.closeAddress()
         settle()
         func text() throws -> ClosedRange<Int> {
@@ -884,7 +888,7 @@ final class BrowseTests: XCTestCase {
                 return abs(c.brightnessComponent * c.alphaComponent - ground.brightnessComponent * ground.alphaComponent) > 0.12
             }
             let across = Int(line.minX + 1) * scale..<Int(line.maxX - 1) * scale
-            let down = Int(line.minY + 2) * scale..<Int(line.maxY - 2) * scale
+            let down = Int(line.midY - 4) * scale..<Int(line.midY + 4) * scale // not the round corners
             let columns = across.filter { x in down.contains { y in isInk(x, y) } }
             if let shots = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] {
                 let name = (browse.address.open ? "address-field" : "address-names") + (browse.state.folder.count < 20 ? "-short" : "")
@@ -910,7 +914,9 @@ final class BrowseTests: XCTestCase {
         let shortTyped = try text()
         let itsCoordinator = try XCTUnwrap(field()?.delegate as? BrowseAddressField.Coordinator)
         XCTAssertTrue(itsCoordinator.watches, "a click elsewhere is noticed with a short path, too")
-        XCTAssertLessThanOrEqual(abs(short.lowerBound - shortTyped.lowerBound), 1, "the first letter: \(short) and \(shortTyped)")
+        // The field has the first slash before it.
+        let slash = Int((BrowseAddress.spaced("/").size().width * CGFloat(try XCTUnwrap(view.window?.backingScaleFactor))).rounded())
+        XCTAssertLessThanOrEqual(abs(short.lowerBound - shortTyped.lowerBound - slash), 2, "the first letter: \(short) and \(shortTyped)")
         XCTAssertLessThanOrEqual(abs(short.upperBound - shortTyped.upperBound), 1, "and the last one")
         browse.closeAddress()
         browse.back()
