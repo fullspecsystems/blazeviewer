@@ -43,7 +43,7 @@ Folder, Undo, deleting or moving files.
   terminal), and when Blaze starts with nothing. Then it begins in Pictures, or in the folder pinned in Settings, never in the last one. A double-clicked
   photo shows just the photo, and Next Folder never opens Browse. Whoever closes it has it closed from then on. Updating from 0.11 changes nothing.
 - **The sidebar:** Favorites, Pinned, the drives, and a folder tree. View > Hide Sidebar. Pins are Blaze's own and are never written into Finder
-  or Explorer. Favorites are read from the system. The drives are under "This PC" on Windows and "Locations" on the Mac. On Windows the headings fold (a click), and card
+  or Explorer. Favorites are read from the system. The drives are under "This PC" on Windows, "Locations" on the Mac and "Drives" on Linux. On Windows the headings fold (a click), and card
   readers without a card aren't shown.
 - **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider.
   Right Arrow opens a folder in the list, Left Arrow closes it. A click shows a photo. Double-click or Return opens a folder.
