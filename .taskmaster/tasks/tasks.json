@@ -2953,6 +2953,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 410,
+        "title": "Windows: a dialog of Blaze's can send an Alt press to another program",
+        "description": "Found by Armin, 2026-12-30, and confirmed in the source: winit's focus_window() calls force_window_active() when its window isn't in front, and that sends a made-up press of Alt with SendInput before SetForegroundWindow. Whatever program is in front gets it, and an Alt press can open its menu. Blaze calls focus_window for every dialog (dialog.rs) and in two places in main.rs. It also takes the foreground from somebody who is working in another program. Better: SetForegroundWindow alone when Blaze is in front already or was just asked for, such as by opening a file, and otherwise a flash on the taskbar. Never SendInput. Before 0.12.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
