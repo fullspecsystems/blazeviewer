@@ -148,6 +148,7 @@ pub mod rename_desk;
 pub mod rename_fields;
 pub mod rename_list;
 pub mod rename_many;
+pub mod rename_signs;
 pub mod rename_words;
 pub mod rename_work;
 pub mod retry;
