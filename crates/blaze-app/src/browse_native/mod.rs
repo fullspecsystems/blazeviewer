@@ -1885,8 +1885,9 @@ impl NativePane {
             let fewer = view.rows < SHARED.with(|s| s.borrow().rows.len());
             fewer || core.browse_row_of(what).map(|now| now.row) != Some(at.row)
         });
+        // Drawn again however the sync ends, a caught panic included.
+        let _drawn = hidden.then(|| NotDrawn::on(self.list));
         if hidden {
-            send(self.list, WM_SETREDRAW, 0, 0);
             // SAFETY: the keyboard to our own list, which ends its field; with no row set, its name goes nowhere.
             unsafe { set_focus(self.list) };
         }
@@ -2005,13 +2006,6 @@ impl NativePane {
         let ended = SHARED.with(|s| s.borrow_mut().reopen.take());
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
         self.field_follows(core, view.version, kept);
-        if hidden {
-            send(self.list, WM_SETREDRAW, 1, 0);
-            // SAFETY: repaint our own control, its field with it.
-            unsafe {
-                let _ = InvalidateRect(Some(self.list), None, true);
-            }
-        }
         self.field_follows(core, view.version, refused);
         match ended {
             Some(Kept {
@@ -3118,7 +3112,7 @@ fn cursor_in(h: HWND) -> POINT {
 
 /// [`pane_proc_body`], with a panic in it caught ([`super::guarded`]).
 unsafe extern "system" fn pane_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let _pressing = Pressing::on(msg);
+    let _pressing = Pressing::quiet(msg);
     guarded(
         "pane_proc",
         || unsafe { DefWindowProcW(h, msg, wp, lp) },
@@ -3206,16 +3200,25 @@ unsafe fn pane_proc_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point_of(lp);
+            // Anywhere but on the slider and the edges, which only change sizes, a click gives a name being typed, before
+            // it does anything else (a folder of the address bar would list another folder first).
+            if !on_slider(x, y) && resize_at(x, y).is_none() {
+                give_the_name();
+            }
             // The address bar: a folder of the path, its "…", or the field.
             if address::click(h, x, y) {
                 return LRESULT(0);
             }
+            // The slider and the edges only change sizes: a name being typed stays, with the keyboard.
+            let typing = SHARED.with(|s| s.borrow().renaming.is_some());
             if on_slider(x, y) {
                 SHARED.with(|s| s.borrow_mut().resize = Some(Resize::Slider));
                 let _ = SetCapture(h);
                 set_size(size_at(x));
-                push(Event::TakeKeys(true));
-                give_back_keyboard();
+                if !typing {
+                    push(Event::TakeKeys(true));
+                    give_back_keyboard();
+                }
                 return LRESULT(0);
             }
             match resize_at(x, y) {
@@ -3521,6 +3524,9 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
             Some(0) // the control keeps nothing: the rows are the core's
         }
         LVN_COLUMNCLICK => {
+            // A heading that sorts gives a name being typed, as a click elsewhere does. Dragging a heading's edge sends no
+            // click, and only changes a size: the field stays.
+            give_the_name();
             let nm = &*(lp.0 as *const NMLISTVIEW);
             let by = match nm.iSubItem {
                 0 => Some(SortBy::Name),
@@ -4401,12 +4407,43 @@ unsafe extern "system" fn list_proc(
     )
 }
 
+/// The list isn't drawn until this is dropped, and then drawn whole: while a name's field ends and opens again.
+struct NotDrawn(HWND);
+
+impl NotDrawn {
+    fn on(list: HWND) -> NotDrawn {
+        send(list, WM_SETREDRAW, 0, 0);
+        NotDrawn(list)
+    }
+}
+
+impl Drop for NotDrawn {
+    fn drop(&mut self) {
+        send(self.0, WM_SETREDRAW, 1, 0);
+        // SAFETY: repaint our own control, its field with it.
+        unsafe {
+            let _ = InvalidateRect(Some(self.0), None, true);
+        }
+    }
+}
+
 /// While the list or the tree takes in a mouse button going down on its rows: `Shared::pressing`. Not the scroll bars,
 /// whose presses come as `WM_NC…` messages: scrolling never gives a name.
 pub(super) struct Pressing(bool);
 
 impl Pressing {
+    /// A press in the list, the tree or a button: it gives an open field its name.
     pub(super) fn on(msg: u32) -> Pressing {
+        let pressing = Pressing::quiet(msg);
+        if pressing.0 {
+            give_the_name();
+        }
+        pressing
+    }
+
+    /// Only noted: the pane itself gives the name once it knows the press isn't on one of its edges or its slider, which
+    /// only change sizes (Rowan: a new size never gives a name; Armin found dragging the pane's edge did).
+    pub(super) fn quiet(msg: u32) -> Pressing {
         use windows::Win32::UI::WindowsAndMessaging::{
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
         };
@@ -4416,7 +4453,6 @@ impl Pressing {
         );
         if down {
             SHARED.with(|s| s.borrow_mut().pressing = true);
-            give_the_name();
         }
         Pressing(down)
     }
@@ -4427,6 +4463,30 @@ impl Pressing {
 /// and wouldn't end it, and a click on another folder would list that one first, which ended the field without its name
 /// (Armin, 2026-12-30). The keyboard goes to the field's own list or tree, which ends it with the name.
 pub(super) fn give_the_name() {
+    // A field the list or tree has just ended by itself is still open as far as anybody can see: it would come back with
+    // the next sync. Its name is given too (a press on a heading ends the list's field before the heading sorts).
+    if let Some(Kept { what, typed, .. }) = SHARED.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.renaming {
+            None => s.reopen.take(),
+            Some(_) => None,
+        }
+    }) {
+        match what {
+            Renaming::Row { what, text, .. } if typed != text => {
+                push(Event::Rename { what, name: typed })
+            }
+            Renaming::Tree { path, .. }
+                if path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy() != typed.as_str()) =>
+            {
+                push(Event::RenameFolder { path, name: typed })
+            }
+            _ => {}
+        }
+        return;
+    }
     let (owner, open) = SHARED.with(|s| {
         let mut s = s.borrow_mut();
         let owner = match &s.renaming {
