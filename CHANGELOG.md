@@ -16,6 +16,7 @@ with any pre-release suffix carried only by the tag.
   its sidebar are. Which folder it was in, and what you selected or filtered there, is never saved.
 - Command-1 shows Browse as a grid and Command-2 as a list, as in Finder. On Windows it's Ctrl+Shift+2 and Ctrl+Shift+6, as in Explorer. Both are in
   the View menu.
+- On the Mac, files that another program saves in the folder you're browsing show up at once.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
@@ -75,6 +76,10 @@ with any pre-release suffix carried only by the tag.
 - When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once. Photos that are still
   on their way when you open that folder show up in it.
 - On the Mac, holding down Command-Delete moves one photo to the Trash, and not one after another until you let go.
+- In a folder whose files are only in the cloud, as in OneDrive or iCloud Drive, looking at a photo downloads that one and its neighbors. Blaze used to
+  fetch about sixty. While you hold a key to go through them, it still reads far ahead.
+- On the Mac, Next Folder and Previous Folder go over folders that macOS would ask you about, such as Documents or Music. If you open one yourself, they work
+  as usual inside it.
 - Deleting a photo that another program has deleted already goes on to the next one and says so. Before, Blaze asked whether to delete
   it for good, and then said that it couldn't.
 - On the Mac, Esc and Return work again in the transcript's search. Esc leaves the search, and Return plays from what was found.

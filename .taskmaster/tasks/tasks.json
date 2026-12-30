@@ -2472,8 +2472,8 @@
       {
         "id": 362,
         "title": "Browse: notice what changes in the listed folder",
-        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing.",
-        "status": "pending",
+        "description": "A file or folder that another program puts into the listed folder shows up only after a refresh, or since 2026-12-29 when Blaze comes to the front (Mac; Windows and Linux owed). Finder and Explorer show it at once. Watch the listed folder and the ones open in the list (FSEvents, ReadDirectoryChangesW, inotify), gather changes for a moment, and read again on a worker. Network drives often report nothing. 2026-12-29: the core (browse_watch.rs) says which folders to watch and when to read them again; the Mac watches with a dispatch source for each. Owed: Windows with SHChangeNotifyRegister (a handle on the folder would keep others from renaming what it's in), Linux with inotify. Not in it: the viewer's own deck, which still needs Refresh for new files.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           260
@@ -2492,8 +2492,8 @@
       {
         "id": 364,
         "title": "Mac: Next Folder shouldn't walk into folders that macOS guards",
-        "description": "Fabio, 2026-12-29: from a folder in the home folder, Next Folder looks into the siblings one after the other for one with photos. That's ~/Movies, ~/Music, ~/Desktop and so on, and macOS asks for permission over the window, for ~/Music even about Apple Music. Nobody asked Blaze to look there. Skip guarded folders that weren't opened by name (readers.rs knows them, `guarded`), in both directions, and say nothing about it. Not in the way of somebody who opens such a folder themselves.",
-        "status": "pending",
+        "description": "Fabio, 2026-12-29: from a folder in the home folder, Next Folder looks into the siblings one after the other for one with photos. That's ~/Movies, ~/Music, ~/Desktop and so on, and macOS asks for permission over the window, for ~/Music even about Apple Music. Nobody asked Blaze to look there. Skip guarded folders that weren't opened by name (readers.rs knows them, `guarded`), in both directions, and say nothing about it. Not in the way of somebody who opens such a folder themselves. Done 2026-12-29: sibling_target goes over whatever browse_counts::mac_would_ask names, in both directions. From inside such a folder the steps go on in there.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2616,8 +2616,8 @@
       {
         "id": 376,
         "title": "A folder that's only in the cloud: opening one photo downloads about sixty",
-        "description": "Measured by Ember on Windows, 2026-12-29 (c441a425, 100 made-up photos marked offline, window 1280x775 at 125%): opening one photo and leaving it alone reads 62 files, the photo itself, 48 ahead and 13 behind. After ten steps it's 72. The strip and Details read nothing more. So OneDrive or iCloud Drive downloads 61 photos that nobody has asked for. It was always so, but since Browse opens in Pictures on a new installation, and OneDrive often keeps Pictures, many more people will meet it. Suggested: a read-ahead job in the decode pool for a file that's only in the cloud (`browse_counts::only_in_the_cloud`, on the worker) waits unless the file is close to the current photo. While somebody holds the key to blaze, it reads ahead as far as now. The owner decides whether, and whether for 0.12.",
-        "status": "pending",
+        "description": "Measured by Ember on Windows, 2026-12-29 (c441a425, 100 made-up photos marked offline, window 1280x775 at 125%): opening one photo and leaving it alone reads 62 files, the photo itself, 48 ahead and 13 behind. After ten steps it's 72. The strip and Details read nothing more. So OneDrive or iCloud Drive downloads 61 photos that nobody has asked for. It was always so, but since Browse opens in Pictures on a new installation, and OneDrive often keeps Pictures, many more people will meet it. Suggested: a read-ahead job in the decode pool for a file that's only in the cloud (`browse_counts::only_in_the_cloud`, on the worker) waits unless the file is close to the current photo. While somebody holds the key to blaze, it reads ahead as far as now. The owner decides whether, and whether for 0.12. The owner said yes for 0.12. Done 2026-12-29: DecodePool::set_near. A job whose file is only in the cloud stays in the queue unless its item is on screen or one step away, or a key is held. To measure once more on Windows with the 100 offline photos.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2675,6 +2675,17 @@
         "priority": "medium",
         "dependencies": [
           381
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 383,
+        "title": "Small pictures of files that are only in the cloud",
+        "description": "Since #376 nothing far away is downloaded, and Browse has shown only an icon for such files since 0.12 anyway. Both systems keep small pictures of them that cost no download: Quick Look's thumbnails on the Mac (iCloud Drive), IShellItemImageFactory on Windows (OneDrive). Ask those for the tiles of Browse and of the Thumbnails strip, on a worker. Check first that asking really downloads nothing.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          376
         ],
         "subtasks": []
       }

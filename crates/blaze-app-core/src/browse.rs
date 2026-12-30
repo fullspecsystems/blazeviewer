@@ -478,6 +478,7 @@ pub struct Browse {
     pub(crate) tiles: crate::browse_tiles::Tiles,
     pub(crate) counts: crate::browse_counts::FolderCounts,
     pub(crate) address: crate::address::Bar,
+    pub(crate) watch: crate::app_core_impl::browse_watch::Watch,
     pub(crate) has_keys: bool,
     /// How many tiles there are side by side in the grid.
     pub(crate) columns: usize,

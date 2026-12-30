@@ -3568,6 +3568,23 @@ final class BrowseTests: XCTestCase {
         wait("back") { BrowsePane.title(browse.state) == "Iceland" }
     }
 
+    /// A file that another program saves in the listed folder is there a moment later, and one it takes away is gone (task #362).
+    func testWhatOthersPutThereShowsUp() throws {
+        open("Iceland")
+        wait("it's watched") { browse.watch.paths.contains { $0.hasSuffix("/Iceland") } }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the folder is opened on a queue
+        let new = root.appending(path: "Iceland/A new one.jpg")
+        try picture(2).write(to: new)
+        wait("the new file") { names().contains("A new one.jpg") }
+        try FileManager.default.moveItem(at: new, to: root.appending(path: "Rome/A new one.jpg"))
+        wait("it's gone") { !names().contains("A new one.jpg") }
+        open("Rome")
+        wait("the other folder instead") { browse.watch.paths.allSatisfy { $0.hasSuffix("/Rome") } }
+        core.browse_show(false)
+        browse.refresh()
+        XCTAssertTrue(browse.watch.paths.isEmpty, "nobody sees it")
+    }
+
     /// Pictures of the pane, for looking at it without a screen: BLAZE_BROWSE_SHOTS=a folder.
     func testPictures() throws {
         guard let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] else {

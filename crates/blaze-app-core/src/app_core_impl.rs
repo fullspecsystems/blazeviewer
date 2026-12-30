@@ -32,6 +32,7 @@ mod browse_size;
 mod browse_tiles;
 pub(crate) mod browse_tree;
 pub mod browse_viewing;
+pub(crate) mod browse_watch;
 mod bursts;
 mod chapter_art;
 mod chapters;
@@ -3041,6 +3042,23 @@ impl AppCore {
         self.pending_uploads.append(&mut staged);
     }
 
+    /// The items whose files may be downloaded, if they're only in the cloud: the one on screen and those that somebody gets to with one step.
+    /// `None`: all that are fetched ahead, while somebody holds a key and photos go by (the owner, 2026-12-29).
+    fn near_items(&self) -> Option<Vec<usize>> {
+        if self.held_nav().is_some() {
+            return None;
+        }
+        let steps = self.selected_window();
+        let mut near = steps.unwrap_or_else(|| prefetch_targets(&self.playlist, 1, 1));
+        near.truncate(3);
+        near.extend(
+            [self.displayed_item, self.target_item, self.compare_pin]
+                .into_iter()
+                .flatten(),
+        );
+        Some(near)
+    }
+
     pub fn request_prefetch(&mut self) {
         self.absorb_results();
         // While a folder scan is streaming in, the random deck regenerates on every batch,
@@ -3651,6 +3669,7 @@ impl AppCore {
         // Selections no live consumer re-asked for this pass drop to Absent —
         // their pool jobs die by level-triggered non-re-emission (review f3).
         self.poster_sel.end_pass();
+        self.pool.set_near(self.near_items());
         self.pool
             .set_targets(self.epoch, self.content_gen, &self.source, &jobs);
     }

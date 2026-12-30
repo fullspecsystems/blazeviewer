@@ -314,6 +314,20 @@ impl AppCoreHandle {
         self.core.browse_forward()
     }
 
+    pub(crate) fn browse_watched_count(&self) -> usize {
+        self.core.browse_watched().len()
+    }
+
+    pub(crate) fn browse_watched_at(&self, i: usize) -> String {
+        let folder = self.core.browse_watched().into_iter().nth(i);
+        folder.map_or(String::new(), |f| f.to_string_lossy().into_owned())
+    }
+
+    pub(crate) fn browse_folder_changed(&mut self, folder: String) {
+        self.core.now = Instant::now();
+        self.core.browse_folder_changed(folder.as_ref());
+    }
+
     pub(crate) fn browse_refresh(&mut self) {
         self.core.now = Instant::now();
         self.core.browse_refresh();

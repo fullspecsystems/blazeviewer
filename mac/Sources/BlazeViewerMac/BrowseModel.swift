@@ -144,6 +144,12 @@ final class BrowseModel {
     private(set) var types: [BrowseType] = []
     /// The folders pinned in Blaze.
     private(set) var pins: [String] = []
+    /// What other programs do in the folders that are listed (task #362).
+    @ObservationIgnored private(set) lazy var watch = BrowseWatch { [weak self] path in
+        guard let self else { return }
+        self.do { self.core.browse_folder_changed(path) }
+    }
+    @ObservationIgnored private var watched: (version: UInt64, visible: Bool) = (0, false)
     /// `nil`: the viewer has a folder open, or an archive, or an album.
     private(set) var viewing: BrowseViewing?
     private(set) var checkedFiles = BrowseCheckedFiles()
@@ -271,6 +277,10 @@ final class BrowseModel {
         if there != viewerName { viewerName = there }
         let eye = new.visible ? core.browse_eye_in_tree().toString() : ""
         if eye != eyeInTree { eyeInTree = eye }
+        if watched.version != new.version || watched.visible != new.visible {
+            watched = (new.version, new.visible)
+            watch.watch(Set((0..<Int(core.browse_watched_count())).map { core.browse_watched_at(UInt($0)).toString() }))
+        }
         if let at = nameNow() { naming = path(at) }
         if waitsForAName { beginWanted() }
     }

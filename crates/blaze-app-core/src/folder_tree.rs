@@ -735,8 +735,10 @@ pub(crate) fn spawn_sibling(
     let seen = std::sync::Arc::clone(&cancel);
     std::thread::spawn(move || {
         let deadline = Instant::now() + SIBLING_BUDGET;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
         let target = sibling_target(
             &anchor,
+            home.as_deref().filter(|_| cfg!(target_os = "macos")),
             step,
             recursive,
             shown,
@@ -766,9 +768,13 @@ pub(crate) fn spawn_sibling(
 /// at the row's end, for an unlisted anchor, or when the hop cap / deadline / `cancel` cuts the
 /// search short — never a photo-less folder, so the caller's open can't hit "No supported
 /// images".
+///
+/// `home`: on a Mac, for the folders that it asks people about. Nobody has asked Blaze to look in there, so the step goes over them (task #364). Whoever
+/// opens one by its name is in it, and steps through what's inside.
 #[allow(clippy::too_many_arguments)]
 fn sibling_target(
     anchor: &Path,
+    home: Option<&Path>,
     step: i32,
     recursive: bool,
     shown: crate::scan::Shown,
@@ -797,6 +803,8 @@ fn sibling_target(
             // An archive is always a valid target (no photo probe — entering it is the probe).
             DiskTarget::Archive(p) => return Some(DiskTarget::Archive(p.clone())),
             // A folder counts only if it has photos, and only when folders are wanted.
+            DiskTarget::Directory(p)
+                if home.is_some_and(|h| crate::browse_counts::mac_would_ask(h, parent, p)) => {}
             DiskTarget::Directory(p) if !archives_only => {
                 match crate::scan::dir_has_image(p, recursive, shown, cancel, deadline) {
                     crate::scan::Probe::Found => return Some(DiskTarget::Directory(p.clone())),
@@ -1123,6 +1131,59 @@ mod tests {
         assert_eq!(a, "/other/one");
     }
 
+    /// From a folder in the home folder, Next Folder looked into Desktop, Documents and Music, and the Mac asked for each of them (found by Fabio,
+    /// 2026-12-29). It goes over them, in both directions. Whoever is in one goes on through what's inside.
+    #[test]
+    fn the_next_folder_is_never_one_that_the_mac_asks_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("me");
+        for photo in [
+            "Art/a.jpg",
+            "Desktop/a.jpg",
+            "Desktop/One/a.jpg",
+            "Desktop/Two/a.jpg",
+            "Documents/a.jpg",
+            "Downloads/a.jpg",
+            "Library/Mail/a.jpg",
+            "Movies/a.jpg",
+            "Music/Album/a.jpg",
+            "Music/Other/a.jpg",
+            "Pictures/a.jpg",
+            "Pictures/Photos Library.photoslibrary/a.jpg",
+            "Pictures/Rome/a.jpg",
+            "../others/a.jpg",
+        ] {
+            let photo = home.join(photo);
+            std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+            std::fs::write(photo, b"x").unwrap();
+        }
+        let live = std::sync::atomic::AtomicBool::new(false);
+        let far = Instant::now() + Duration::from_secs(60);
+        let next = |from: &str, step| {
+            let shown = crate::scan::Shown::ALL;
+            let from = home.join(from);
+            let next = sibling_target(&from, Some(&home), step, true, shown, false, &live, 64, far);
+            next.map(|t| t.path().strip_prefix(&home).unwrap().display().to_string())
+        };
+        assert_eq!(next("Art", 1).as_deref(), Some("Movies"));
+        assert_eq!(next("Movies", 1).as_deref(), Some("Pictures"));
+        assert_eq!(next("Pictures", -1).as_deref(), Some("Movies"));
+        assert_eq!(next("Movies", -1).as_deref(), Some("Art"));
+        assert_eq!(
+            next("Desktop", 1).as_deref(),
+            Some("Movies"),
+            "opened by its name"
+        );
+        assert_eq!(next("Desktop/One", 1).as_deref(), Some("Desktop/Two"));
+        assert_eq!(next("Music/Album", 1).as_deref(), Some("Music/Other"));
+        // The whole home folder isn't the next one, either.
+        let beside = home.join("../others").canonicalize().unwrap();
+        let home = home.canonicalize().unwrap();
+        let shown = crate::scan::Shown::ALL;
+        let before = sibling_target(&beside, Some(&home), -1, true, shown, false, &live, 64, far);
+        assert_eq!(before, None);
+    }
+
     #[test]
     fn sibling_search_skips_photo_less_folders() {
         use std::sync::atomic::AtomicBool;
@@ -1143,6 +1204,7 @@ mod tests {
         let sib = |from: &str, step, cancel: &AtomicBool, cap| {
             sibling_target(
                 &base.join(from),
+                None,
                 step,
                 true,
                 crate::scan::Shown::ALL,
@@ -1170,6 +1232,7 @@ mod tests {
         let flat = |from: &str, step| {
             sibling_target(
                 &base.join(from),
+                None,
                 step,
                 false,
                 crate::scan::Shown::ALL,
@@ -1189,6 +1252,7 @@ mod tests {
         assert_eq!(
             sibling_target(
                 &base.join("alpha"),
+                None,
                 1,
                 true,
                 crate::scan::Shown::ALL,
@@ -1256,6 +1320,7 @@ mod tests {
         let only = |from: &str, dir| {
             sibling_target(
                 &base.join(from),
+                None,
                 dir,
                 true,
                 crate::scan::Shown::ALL,
@@ -1274,6 +1339,7 @@ mod tests {
         assert_eq!(
             sibling_target(
                 &base.join("d_folder"),
+                None,
                 -1,
                 true,
                 crate::scan::Shown::ALL,
@@ -1289,6 +1355,7 @@ mod tests {
         assert_eq!(
             sibling_target(
                 &base.join("a.zip"),
+                None,
                 1,
                 true,
                 crate::scan::NO_ARCHIVES,
