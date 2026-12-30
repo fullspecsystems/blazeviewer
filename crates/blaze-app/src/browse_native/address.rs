@@ -428,6 +428,9 @@ unsafe fn field_proc_body(
                 return LRESULT(0);
             }
         }
+        if super::quits_from_field(wp, lp) {
+            return LRESULT(0);
+        }
     }
     if msg == WM_CHAR && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().ate_char)) {
         return LRESULT(0);

@@ -504,6 +504,8 @@ struct Shared {
     nav_tips: Vec<(isize, &'static str)>,
     /// Browse's own keys from the keymap, for the filter, which has the keyboard then.
     browse_chords: Vec<blaze_app_core::KeyChord>,
+    /// Quit's keys that need Ctrl, Alt or the Windows key (Ctrl+Q), which quit from a field too. Not Esc: that's the field's.
+    quit_chords: Vec<blaze_app_core::KeyChord>,
     /// The filter took a key down for Browse: the character it makes isn't typed.
     ate_char: bool,
     /// The sidebar's split has been let go: its width is kept once it's laid out.
@@ -2221,12 +2223,22 @@ impl NativePane {
                 }
             }
         });
-        // Browse's key, as the filter has to know it while it has the keyboard.
+        // Browse's key, as the filter has to know it while it has the keyboard, and Quit's with Ctrl.
         let chords = core.keymap.bindings_for(blaze_app_core::Action::Browse);
+        let quits: Vec<blaze_app_core::KeyChord> = core
+            .keymap
+            .bindings_for(blaze_app_core::Action::Quit)
+            .iter()
+            .filter(|c| c.ctrl || c.alt || c.logo)
+            .cloned()
+            .collect();
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             if s.browse_chords != chords {
                 s.browse_chords = chords.to_vec();
+            }
+            if s.quit_chords != quits {
+                s.quit_chords = quits;
             }
         });
         // Go to Viewed, which leads to what's in the viewer: there only while that isn't among the rows. Its tooltip names
@@ -6074,6 +6086,18 @@ unsafe fn name_field_body(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     const VK_RETURN: usize = 0x0D;
     const VK_ESCAPE: usize = 0x1B;
     let seen = || (text_of(h), send(h, EM_GETSEL, 0, 0));
+    // Ctrl+Q quits from here too, and the name isn't given: the field ends as with Esc first. Closing, it would have
+    // given it (a quick test renamed a file so).
+    if msg == WM_KEYDOWN && quits_from_field(wp, lp) {
+        send(h, WM_KEYDOWN, VK_ESCAPE, 0);
+        return LRESULT(0);
+    }
+    if msg == WM_CHAR
+        && wp.0 < 0x20
+        && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().ate_char))
+    {
+        return LRESULT(0);
+    }
     match msg {
         WM_KEYDOWN if wp.0 == VK_RETURN => {
             let seen = seen();
@@ -6197,6 +6221,9 @@ unsafe fn filter_proc_body(
                 return LRESULT(0);
             }
         }
+        if quits_from_field(wp, lp) {
+            return LRESULT(0);
+        }
     }
     if (msg == WM_CHAR || msg == WM_SYSCHAR)
         && SHARED.with(|s| std::mem::take(&mut s.borrow_mut().ate_char))
@@ -6238,6 +6265,23 @@ unsafe fn filter_proc_body(
 
 /// The chord a key down in the filter makes with the modifiers held now, for the keys a shortcut there can use: letters,
 /// digits and F1 to F12.
+/// Quit's key with Ctrl (Ctrl+Q) in one of the pane's fields: Blaze quits, as it does from anywhere, once however long
+/// it's held, and the field gets no character for it (a control character, which it would ignore with a beep).
+/// `true`: it was that key.
+pub(super) fn quits_from_field(wp: WPARAM, lp: LPARAM) -> bool {
+    let Some(chord) = chord_of(wp.0) else {
+        return false;
+    };
+    if !SHARED.with(|s| s.borrow().quit_chords.contains(&chord)) {
+        return false;
+    }
+    if lp.0 & (1 << 30) == 0 {
+        push(Event::Quit);
+    }
+    SHARED.with(|s| s.borrow_mut().ate_char = true);
+    true
+}
+
 fn chord_of(vk: usize) -> Option<blaze_app_core::KeyChord> {
     let name = match vk {
         0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_string(),
