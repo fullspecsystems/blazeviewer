@@ -27,13 +27,18 @@ struct One {
     which: u64,
 }
 
-/// The disk's own number for it. Windows would have to open each of the files for that, thousands of them twice, so there it's the time when the file was made. A
-/// new one in the place of one that's gone gets the old one's for some seconds. All that this is for goes to the Recycle Bin and not for good.
-fn which(about: &std::fs::Metadata) -> u64 {
+/// The disk's own number for it. Windows only says that once the file is opened, which is little beside the copying that all of this is about. The time when it was made
+/// doesn't do instead: for some seconds, a new one in the place of one that's gone gets the old one's. It's for drives that have no numbers.
+fn which(entry: &DirEntry, about: &std::fs::Metadata) -> u64 {
     #[cfg(unix)]
-    return std::os::unix::fs::MetadataExt::ino(about);
+    let number = {
+        let _ = entry;
+        std::os::unix::fs::MetadataExt::ino(about)
+    };
     #[cfg(windows)]
-    return std::os::windows::fs::MetadataExt::creation_time(about);
+    let number = crate::file_stamp::number(&entry.path())
+        .unwrap_or_else(|| std::os::windows::fs::MetadataExt::creation_time(about));
+    number
 }
 
 /// Some shares and memory cards keep times to two seconds, and say them more exactly for a moment.
@@ -95,7 +100,7 @@ impl Contents {
             name: name.finish(),
             len: if file { about.len() } else { 0 },
             modified,
-            which: if file { which(&about) } else { 0 },
+            which: if file { which(entry, &about) } else { 0 },
         });
     }
 

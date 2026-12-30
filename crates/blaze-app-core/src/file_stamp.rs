@@ -138,6 +138,13 @@ fn look_at(path: &Path) -> Option<(std::fs::Metadata, Option<Which>)> {
     Some((file.metadata().ok()?, which))
 }
 
+/// The disk's own number for a file. `None`: it has none, as on some shares and memory cards.
+#[cfg(windows)]
+pub(crate) fn number(path: &Path) -> Option<u64> {
+    let which = look_at(path)?.1?;
+    (which.number != 0).then_some(which.number)
+}
+
 /// What one of them was when somebody was asked about it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Was {
