@@ -468,6 +468,8 @@ pub struct Browse {
     pub(crate) together: Vec<PathBuf>,
     /// For which of those the list has its folders open ([`is_nested`](Self::is_nested)).
     pub(crate) nested_for: Vec<PathBuf>,
+    /// Those that were viewed together when somebody left their list, and which folders were open in it then.
+    pub(crate) nested_left: Option<(Vec<PathBuf>, BTreeSet<PathBuf>)>,
     /// Where the viewer's files are from, for that deck.
     pub(crate) deck_from:
         std::cell::RefCell<Option<crate::app_core_impl::browse_viewing::DeckFrom>>,
@@ -607,6 +609,9 @@ impl Browse {
 
     /// Another place, as it was left or for the first time. Only how the rows are shown and ordered stays.
     pub(crate) fn go(&mut self, stop: Stop) {
+        if self.is_nested() && self.nested_for == self.together {
+            self.nested_left = Some((self.together.clone(), self.open.clone()));
+        }
         self.place = stop.place;
         self.filter = stop.filter;
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
@@ -681,6 +686,10 @@ impl Browse {
         let together = self.together.iter_mut().chain(&mut self.nested_for);
         let mut moved = false;
         together.for_each(|f| moved |= m.follow(f));
+        if let Some((left, open)) = &mut self.nested_left {
+            left.iter_mut().for_each(|f| _ = m.follow(f));
+            folders(open);
+        }
         let stops = self.back.iter_mut().chain(&mut self.forward);
         for stop in stops.chain(&mut self.viewed_from) {
             place(&mut stop.place);

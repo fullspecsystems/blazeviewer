@@ -548,10 +548,19 @@ impl AppCore {
         if !b.is_nested() || b.nested_for == b.together {
             return;
         }
-        b.nested_for = b.together.clone();
-        if !b.together.iter().any(|f| b.open.contains(f)) {
-            b.open = b.together.iter().cloned().collect();
+        let before = std::mem::replace(&mut b.nested_for, b.together.clone());
+        let same =
+            |a, b| crate::browse_folder::first_level(a).eq(crate::browse_folder::first_level(b));
+        if !before.is_empty() && same(&before, &b.together) {
+            // One has joined them, which is in one of them (`look_among_the_others`). Its row is there.
+            b.stale = true;
+            return;
         }
+        let left = b.nested_left.as_ref().filter(|(of, _)| *of == b.together);
+        b.open = match left {
+            Some((_, open)) => open.clone(),
+            None => crate::browse_folder::all_open(&b.together),
+        };
         (b.listing, b.reading, b.trouble) = (None, None, None);
         b.parts.clear();
         b.stale = true;
@@ -845,6 +854,9 @@ impl AppCore {
             checks: self.selection.changes(),
             reading: b.reading.is_some() && b.listing.is_none(),
             trouble: match b.trouble {
+                Some(Trouble::Gone) if b.is_nested() => {
+                    Some("None of them is there anymore".into())
+                }
                 Some(t) => Some(t.words().to_string()),
                 None => self.nothing_checked_words(),
             },
@@ -1361,9 +1373,31 @@ impl AppCore {
                 self.stop_what_opens(item);
                 self.thumb_jump(item);
             }
+            (None, Some(file)) if self.browse.is_nested() => self.look_among_the_others(file),
             (None, file) => self.open_to_look(file.into_iter().collect()),
         }
         true
+    }
+
+    /// A photo in one of the folders that are viewed together, which the viewer doesn't have: it has come since, or it's in a folder further down that somebody has opened
+    /// in the list. They're all read again, with that folder, and it's the one on screen. By itself it would take the place of them all.
+    fn look_among_the_others(&mut self, file: PathBuf) {
+        let mut roots = self.browse.together.clone();
+        let recursive = self.settings.recursive;
+        let has = |f: &Path| roots.iter().any(|r| r == f);
+        let covered = match file.parent() {
+            Some(folder) if recursive => folder.ancestors().any(has),
+            Some(folder) => has(folder),
+            None => true,
+        };
+        if let Some(folder) = file.parent().filter(|_| !covered && !has(&file)) {
+            // Right after the one it's in, as in the list.
+            let after = roots.iter().rposition(|r| folder.starts_with(r));
+            let folder = folder.to_path_buf();
+            roots.insert(after.map_or(roots.len(), |i| i + 1), folder);
+        }
+        let source = blaze_core::open::Source::Scan { roots, recursive };
+        self.open_and(source, blaze_core::open::Cursor::At(file), false);
     }
 
     /// Whether another folder, file or archive is being opened that the viewer has nothing of yet. The folder on screen

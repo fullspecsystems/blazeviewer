@@ -37,7 +37,10 @@ impl AppCore {
         }
         let open = self.browse.open.iter();
         let read = |f: &&PathBuf| self.browse.parts.contains_key(*f);
-        let first = Some(folder).filter(|f| !f.as_os_str().is_empty());
+        let first = match self.browse.is_nested() {
+            true => crate::browse_folder::around(&self.browse.together),
+            false => [folder].into(),
+        };
         (first.into_iter())
             .chain(open.filter(read).map(PathBuf::as_path))
             .take(MOST)

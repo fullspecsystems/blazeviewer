@@ -4,7 +4,7 @@
 //! keep waiting. What's in it goes by the same rules as when the viewer opens it, so the same files are there. Its
 //! subfolders are listed, too, and nothing in them is read.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -308,10 +308,39 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     })
 }
 
-/// Folders, and files among them, that somebody views together: the rows on the first level. One that's gone has none. **Asks their drives.**
+/// Those of them that aren't in another one of them.
+pub(crate) fn first_level(together: &[PathBuf]) -> impl Iterator<Item = &PathBuf> {
+    let all: HashSet<&Path> = together.iter().map(PathBuf::as_path).collect();
+    let inside = move |p: &&PathBuf| p.ancestors().skip(1).any(|a| all.contains(a));
+    together.iter().filter(move |p| !inside(p))
+}
+
+/// The folders that are open when somebody comes to these: all of them, and for one that's in another one also those in between, or it would have no row.
+pub(crate) fn all_open(together: &[PathBuf]) -> BTreeSet<PathBuf> {
+    let first: HashSet<&Path> = first_level(together).map(PathBuf::as_path).collect();
+    let mut open: BTreeSet<PathBuf> = together.iter().cloned().collect();
+    for path in together.iter().filter(|p| !first.contains(p.as_path())) {
+        let between = path.ancestors().skip(1);
+        open.extend(
+            between
+                .take_while(|a| !first.contains(a))
+                .map(Path::to_path_buf),
+        );
+    }
+    open
+}
+
+/// The folders that these are in, each once. Whether one of these goes or comes back is known there.
+pub(crate) fn around(together: &[PathBuf]) -> BTreeSet<&Path> {
+    let parents = first_level(together).filter_map(|p| p.parent());
+    parents.filter(|p| !p.as_os_str().is_empty()).collect()
+}
+
+/// Folders, and files among them, that somebody views together: the rows on the first level. One that's gone has none, and one that's in another one has its row in
+/// there. **Asks their drives.**
 pub(crate) fn read_together(together: &[PathBuf]) -> Read {
     let (mut folders, mut files) = (Vec::new(), Vec::new());
-    for path in together {
+    for path in first_level(together) {
         match std::fs::metadata(path) {
             Ok(about) if about.is_dir() => folders.push(Folder {
                 name: crate::fs_tree::display_name(path),

@@ -399,3 +399,193 @@ fn folders_viewed_together_have_their_files_nested() {
     settle(&mut core);
     assert!(listed(&core).contains(&"  2.jpg".to_string()));
 }
+
+/// The rows as they're drawn: how deep, the name, and the eye.
+fn listed(core: &AppCore) -> Vec<String> {
+    let rows = (0..core.browse_view().rows).map(|r| core.browse_row(r).unwrap());
+    let eye = |here| if here { " <" } else { "" };
+    rows.map(|r| format!("{}{}{}", "  ".repeat(r.depth), r.name, eye(r.here)))
+        .collect()
+}
+
+/// These folders of `trip` are viewed together.
+fn together(files: &[&str], names: &[&str]) -> (tempfile::TempDir, PathBuf, AppCore) {
+    // Something for the viewer to have before that.
+    let files: Vec<&str> = files.iter().copied().chain(["trip/z.jpg"]).collect();
+    let (dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.settings.recursive = false;
+    core.browse_focus(at(&core, names[0], 0));
+    names[1..].iter().for_each(|n| toggle(&mut core, n));
+    assert!(core.browse_view_picked());
+    walked(&mut core);
+    (dir, root, core)
+}
+
+/// A photo that has come into one of the folders since is shown among the others when somebody clicks it. It took only its own folder into the viewer, and the list of
+/// them all was gone (Armin, 2026-12-30). One in a folder further down brings that folder along.
+#[test]
+fn a_new_photo_is_shown_among_those_viewed_together() {
+    let files = [
+        "trip/a/1.jpg",
+        "trip/b/2.jpg",
+        "trip/b/deep/3.jpg",
+        "trip/c/4.jpg",
+    ];
+    let (_dir, root, mut core) = together(&files, &["a", "b", "c"]);
+    std::fs::write(root.join("trip/b/0.jpg"), "x").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    core.effects.clear();
+    assert!(core.browse_click(at(&core, "0.jpg", 0)));
+    walked(&mut core);
+    let files = [
+        "trip/a/1.jpg",
+        "trip/b/0.jpg",
+        "trip/b/2.jpg",
+        "trip/c/4.jpg",
+    ];
+    assert_eq!(deck(&core, &root), files);
+    let all = [
+        "a",
+        "  1.jpg",
+        "b",
+        "  deep",
+        "  0.jpg <",
+        "  2.jpg",
+        "c",
+        "  4.jpg",
+    ];
+    assert_eq!(listed(&core), all);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!((&*row.name, row.here), ("3 Folders", true));
+    // Somebody opens a folder in one of them, whose photos the viewer doesn't have.
+    assert!(core.browse_set_open(at(&core, "deep", 0), true));
+    settle(&mut core);
+    core.effects.clear();
+    assert!(core.browse_click(at(&core, "3.jpg", 0)));
+    walked(&mut core);
+    let all = [
+        "a",
+        "  1.jpg",
+        "b",
+        "  deep",
+        "    3.jpg <",
+        "  0.jpg",
+        "  2.jpg",
+        "c",
+        "  4.jpg",
+    ];
+    assert_eq!(listed(&core), all);
+    let files = [
+        "trip/a/1.jpg",
+        "trip/b/0.jpg",
+        "trip/b/2.jpg",
+        "trip/b/deep/3.jpg",
+        "trip/c/4.jpg",
+    ];
+    assert_eq!(deck(&core, &root), files, "not after everything else");
+    assert!(core.browse_viewing().unwrap().here);
+    // And the x still leads back to where they were chosen.
+    core.browse_close_viewing();
+    walked(&mut core);
+    assert_eq!(core.browse_view().folder, Some(root.join("trip")));
+}
+
+/// A folder and one inside it, chosen together: that's one row in the other, and no photo is there twice.
+#[test]
+fn a_folder_in_another_one_is_listed_once() {
+    let files = ["trip/a/1.jpg", "trip/b/2.jpg", "trip/b/in/deep/3.jpg"];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.settings.recursive = false;
+    let chosen = ["b", "b/in/deep", "a"].map(|n| root.join("trip").join(n));
+    core.open_paths(chosen.to_vec(), None);
+    walked(&mut core);
+    core.browse_all_open();
+    settle(&mut core);
+    // In the order they were given in, as the viewer has them.
+    let files = ["trip/b/2.jpg", "trip/b/in/deep/3.jpg", "trip/a/1.jpg"];
+    assert_eq!(deck(&core, &root), files);
+    let all = [
+        "b",
+        "  in",
+        "    deep",
+        "      3.jpg",
+        "  2.jpg",
+        "a",
+        "  1.jpg",
+    ];
+    let without_eye: Vec<_> = listed(&core).iter().map(|r| r.replace(" <", "")).collect();
+    assert_eq!(without_eye, all);
+    assert_eq!(listed(&core).iter().filter(|r| r.contains('<')).count(), 1);
+}
+
+/// Folders that somebody has folded stay so, also all of them, whichever way they come back to the list.
+#[test]
+fn folded_folders_stay_folded() {
+    let (_dir, root, mut core) = together(
+        &["trip/a/1.jpg", "trip/b/2.jpg", "trip/c/3.jpg"],
+        &["a", "b"],
+    );
+    for name in ["a", "b"] {
+        assert!(core.browse_set_open(at(&core, name, 0), false));
+        settle(&mut core);
+    }
+    assert_eq!(listed(&core), ["a <", "b"]);
+    core.browse_to(root.join("trip/c"));
+    settle(&mut core);
+    core.browse_show_current();
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a <", "b"], "Go to Viewed");
+    core.browse_to(root.join("trip/c"));
+    settle(&mut core);
+    assert!(core.browse_back());
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a <", "b"], "Back");
+    // Others are open again.
+    core.open_paths(vec![root.join("trip/b"), root.join("trip/c")], None);
+    walked(&mut core);
+    core.browse_all_open();
+    settle(&mut core);
+    assert_eq!(listed(&core), ["b", "  2.jpg <", "c", "  3.jpg"]);
+}
+
+/// The folders themselves can go and come back while they're listed, so what they're in is watched, too, whether they're open or not.
+#[test]
+fn a_folder_viewed_with_others_can_go_and_come_back() {
+    let (_dir, root, mut core) = together(&["trip/a/1.jpg", "trip/b/2.jpg"], &["a", "b"]);
+    assert!(core.browse_set_open(at(&core, "a", 0), false));
+    settle(&mut core);
+    let trip = root.join("trip");
+    let hears = |core: &mut AppCore| {
+        assert!(
+            core.browse_watched().contains(&trip),
+            "{:?}",
+            core.browse_watched()
+        );
+        core.browse_folder_changed(&trip);
+        core.now += Duration::from_secs(2);
+        core.tick();
+        settle(core);
+    };
+    std::fs::rename(trip.join("a"), root.join("away")).unwrap();
+    hears(&mut core);
+    assert_eq!(listed(&core), ["b", "  2.jpg"]);
+    std::fs::rename(root.join("away"), trip.join("a")).unwrap();
+    hears(&mut core);
+    assert_eq!(
+        listed(&core).first().map(|r| r.trim_end_matches(" <")),
+        Some("a")
+    );
+    for name in ["a", "b"] {
+        std::fs::rename(trip.join(name), root.join(name)).unwrap();
+    }
+    hears(&mut core);
+    assert_eq!(
+        core.browse_view().trouble.as_deref(),
+        Some("None of them is there anymore")
+    );
+}

@@ -73,7 +73,9 @@ impl AppCore {
         };
         if let Some(hud) = self.hud.as_ref() {
             // A little of the window stays free on both sides.
-            let most = (self.viewport.width).saturating_sub(4 * pad).max(8 * pad);
+            // It's centred on the picture's part of the window, and what's wider would be under Browse there.
+            let room = self.content_insets.content(self.viewport.width, 1).0;
+            let most = room.saturating_sub(4 * pad).max(8 * pad);
             let pill = hud.render_message(msg, px, pad, fa, hud.theme().bg, most);
             if let Some((rgba, w, h)) = pill {
                 self.toast = Some(Toast {
@@ -135,7 +137,9 @@ impl AppCore {
         const LIFT: f32 = 64.0;
         let scale = self.viewport.scale_factor.max(0.1);
         let half = w as f32 / scale / 2.0;
-        let center = self.viewport.width as f32 / scale / 2.0;
+        let insets = self.content_insets;
+        let room = insets.content(self.viewport.width, 1).0;
+        let center = (insets.left as f32 + room as f32 / 2.0) / scale;
         let lift = match self.movie_bar {
             Some(bar) if center - half < bar.right && bar.left < center + half => {
                 LIFT.max(bar.inset)

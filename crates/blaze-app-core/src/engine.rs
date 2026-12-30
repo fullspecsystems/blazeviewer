@@ -1836,6 +1836,12 @@ pub fn default_picker_dir(is_there: impl Fn(&Path) -> bool) -> PathBuf {
 
 /// Pictures, and the home folder. They may not be there.
 pub(crate) fn usual_folders() -> Vec<PathBuf> {
+    // A test that ends up here lists what it finds, and somebody's own photos are none of its business (2026-12-30: it had the names of the owner's).
+    if cfg!(test) {
+        let nobody = std::env::temp_dir().join("nobody");
+        let _ = std::fs::create_dir_all(&nobody);
+        return vec![nobody.join("Pictures"), nobody];
+    }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     let home = home.map(PathBuf::from);
     // The Pictures the system has, which OneDrive, a move to another drive or `~/Bilder` may have put elsewhere, then the
