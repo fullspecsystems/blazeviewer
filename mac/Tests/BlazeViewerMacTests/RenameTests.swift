@@ -164,6 +164,30 @@ final class RenameTests: XCTestCase {
         XCTAssertEqual(try names().count, 6)
     }
 
+    /// The key that opened the sheet is still held.
+    func testAKeyThatRepeatsRenamesNothing() throws {
+        open()
+        rename.find = "IMG_*"
+        rename.with = "x *"
+        until("the new text") { rename.refresh(); return rename.row(0).head.toString() == "x 4021.jpg" }
+        let app = NSApplication.shared
+        func pressReturn(again: Bool) throws {
+            let key = try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0, context: nil,
+                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: again, keyCode: 36))
+            app.postEvent(key, atStart: true)
+            XCTAssertEqual(app.nextEvent(matching: .keyDown, until: .now + 1, inMode: .default, dequeue: true)?.isARepeat, again)
+            rename.go()
+        }
+        try pressReturn(again: true)
+        XCTAssertTrue(rename.state.shown)
+        XCTAssertEqual(try names().first, "IMG_4021.jpg")
+        try pressReturn(again: false)
+        XCTAssertFalse(rename.state.shown)
+        until("the files") { (try? names().contains("x 4021.jpg")) == true }
+    }
+
     // MARK: The editor
 
     private func editor(_ text: String) throws -> (PatternTextView, NSWindow) {

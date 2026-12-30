@@ -182,8 +182,12 @@ final class RenameModel {
         }
     }
 
+    /// Return, or the button. Not while the key repeats: Shift-Return opens the sheet, and whoever holds it a moment too long would rename without
+    /// having seen the list.
     func go() {
-        guard state.canGo else { return }
+        let event = NSApplication.shared.currentEvent
+        let held = event?.type == .keyDown && event?.isARepeat == true
+        guard state.canGo, !held else { return }
         core.rename_go()
         end()
     }
