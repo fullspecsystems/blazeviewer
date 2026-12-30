@@ -2781,8 +2781,8 @@
       {
         "id": 393,
         "title": "Browse: what's viewed together lists its folders as rows",
-        "description": "Since 2026-12-30 several folders open as one deck, and the \"Viewing\" row says \"3 Folders\". A click on it lists all of their files in one long list, with a Folder column. Giz suggested, told to the owner and not answered yet: list those three folders as rows (and files that were chosen beside them), so that somebody sees what they chose and can go into each one. The core knows them (browse.together). Browse's Deck place takes an entry's number for the item's, so this needs a listing of its own, as the checked files have.",
-        "status": "pending",
+        "description": "Since 2026-12-30 several folders open as one deck, and the \"Viewing\" row says \"3 Folders\". A click on it lists all of their files in one long list, with a Folder column. Giz suggested, told to the owner and not answered yet: list those three folders as rows (and files that were chosen beside them), so that somebody sees what they chose and can go into each one. The core knows them (browse.together). Browse's Deck place takes an entry's number for the item's, so this needs a listing of its own, as the checked files have. The owner, 2026-12-30: \"showing all the files nested in their folders kind of makes sense if we can do that reasonably well.\" Built in the core the same day: all of the folders open at first, folding, sorting, filtering and the eye as for folders opened in the list; the grid stays flat. Left: a look at it on Windows and Linux.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2808,8 +2808,8 @@
       {
         "id": 396,
         "title": "Browse: move or copy what's checked into the folder that's listed",
-        "description": "Found by Fabio as a newcomer, 2026-12-30: after checking photos and making a new folder for them, no command brings them there. File > Move Checked To only offers the Quick Sort folders, and without any it says No Folders Configured. Dropping them on the folder works. Idea: two commands, \"Move 3 Checked Files Here\" and \"Copy 3 Checked Files Here\", in the menu of the list's empty part and in File, for the folder that's listed. It's visible UI, so the owner decides first.",
-        "status": "pending",
+        "description": "Found by Fabio as a newcomer, 2026-12-30: after checking photos and making a new folder for them, no command brings them there. File > Move Checked To only offers the Quick Sort folders, and without any it says No Folders Configured. Dropping them on the folder works. Idea: two commands, \"Move 3 Checked Files Here\" and \"Copy 3 Checked Files Here\", in the menu of the list's empty part and in File, for the folder that's listed. It's visible UI, so the owner decides first. The owner agreed on 2026-12-30 (\"commands to move or copy checked files makes some sense\", listed in the menu). Built: the core (browse_put_checked, browse_put_checked_titles) and the Mac's menus. They go into the folder that's selected, as the new one is, or else into the one that's listed. Left: the menus on Windows and Linux (Ember), and buttons \"somewhere convenient\", of which the owner sees a picture first.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []

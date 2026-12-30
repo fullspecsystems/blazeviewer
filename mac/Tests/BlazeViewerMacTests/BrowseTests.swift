@@ -586,6 +586,33 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === text)
     }
 
+    /// Move and Copy for what's checked: in the menu of a folder's row they go into that folder, and in the menu of the empty part into the one that's listed (task #396).
+    func testTheCheckedFilesAreBroughtTogetherFromTheMenus() throws {
+        open("Rome")
+        XCTAssertNil(browse.putCheckedTitles(), "nothing is checked")
+        XCTAssertTrue(core.browse_check(browse.state.version, 0, false))
+        open("Iceland")
+        let (list, table, show) = try aList()
+        func titles(_ row: Int) -> [String] {
+            let menu = NSMenu()
+            list.rowMenu(menu, row: row)
+            return menu.items.map(\.title).filter { $0.contains("Checked File") || $0 == "New Folder" }
+        }
+        XCTAssertEqual(browse.row(0).name, "Day 2")
+        XCTAssertEqual(titles(0), ["Move 1 Checked File to “Day 2”", "Copy 1 Checked File to “Day 2”"])
+        XCTAssertEqual(titles(1), [], "a photo's menu is about the photo")
+        list.click(row: 0)
+        show()
+        XCTAssertEqual(browse.putCheckedTitles()?.move, "Move 1 Checked File to “Day 2”", "the folder that's selected")
+        XCTAssertEqual(titles(-1), ["New Folder", "Move 1 Checked File Here", "Copy 1 Checked File Here"])
+        let menu = NSMenu()
+        list.rowMenu(menu, row: -1)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Copy 1 Checked File Here"))
+        wait("it's here") { names().contains("Fountain.jpg") }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "Rome/Fountain.jpg").path))
+        _ = table
+    }
+
     /// Edit > Redo is for text that has one. It could always be chosen and did nothing (Fabio, 2026-12-30).
     func testRedoIsOnlyForText() throws {
         let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")

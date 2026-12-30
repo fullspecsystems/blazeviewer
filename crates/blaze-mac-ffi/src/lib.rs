@@ -7813,6 +7813,8 @@ mod ffi {
         fn browse_put_does(&self, files: Vec<String>, folder: &str, how: u8) -> u8;
         fn browse_put(&mut self, files: Vec<String>, folder: &str, how: u8) -> bool;
         // The clipboard's files, after PasteFiles. A folder has a slash at its end.
+        fn browse_put_checked_titles(&self, into: &str) -> Vec<String>;
+        fn browse_put_checked(&mut self, into: &str, moving: bool) -> bool;
         fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool;
         // Whether the column with the places and folders is beside the list. Remembered.
         fn browse_sidebar(&self) -> bool;

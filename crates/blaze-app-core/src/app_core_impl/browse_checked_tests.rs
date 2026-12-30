@@ -336,3 +336,73 @@ fn in_an_archive_its_only_whats_in_there() {
     );
     assert!(selection.not_in_the_deck(|i| i.to_string()).is_empty());
 }
+
+/// The checked files of several folders go into the one that somebody is in, or into the one that's selected, as the new one is right after New Folder.
+#[test]
+fn what_is_checked_is_brought_together() {
+    let files = ["trip/a.jpg", "trip/b.jpg", "other/c.jpg", "best/d.jpg"];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    let titles = |core: &AppCore| core.browse_put_checked_titles(None);
+    assert_eq!(titles(&core), None, "nothing is checked");
+    let check = |core: &mut AppCore, folder: &str, name: &str| {
+        core.browse_to(root.join(folder));
+        settle(core);
+        assert!(core.browse_check(row(core, name), false));
+    };
+    check(&mut core, "trip", "a.jpg");
+    assert_eq!(titles(&core), None, "it's in here already");
+    check(&mut core, "other", "c.jpg");
+    check(&mut core, "best", "d.jpg");
+    let here = ["Move 2 Checked Files Here", "Copy 2 Checked Files Here"];
+    assert_eq!(titles(&core).unwrap(), here, "one is in here already");
+    assert!(core.browse_put_checked(None, false));
+    done(&mut core);
+    let there = |folder: &str| {
+        let files = std::fs::read_dir(root.join(folder)).unwrap();
+        let mut names: Vec<_> = files
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(there("best"), ["a.jpg", "c.jpg", "d.jpg"]);
+    assert_eq!(
+        (there("trip"), there("other")),
+        (
+            vec!["a.jpg".into(), "b.jpg".into()],
+            vec!["c.jpg".to_string()]
+        )
+    );
+    // What has been copied isn't checked any more, as with the Quick Sort folders.
+    assert_eq!(core.browse_checked().count, 1);
+    check(&mut core, "other", "c.jpg");
+    // A new folder is selected, and that's where they go.
+    core.browse_to(root.clone());
+    settle(&mut core);
+    core.browse_new_folder().unwrap();
+    done(&mut core);
+    let new = crate::folder_work::UNTITLED;
+    let to_new = ["Move", "Copy"].map(|verb| format!("{verb} 2 Checked Files to “{new}”"));
+    assert_eq!(titles(&core).unwrap(), to_new);
+    assert!(core.browse_put_checked(None, true));
+    done(&mut core);
+    assert_eq!(there(new), ["c.jpg", "d.jpg"]);
+    assert_eq!(
+        (there("best"), there("other").len()),
+        (vec!["a.jpg".into(), "c.jpg".into()], 0)
+    );
+    core.undo();
+    done(&mut core);
+    assert_eq!(there("other"), ["c.jpg"]);
+    assert_eq!(core.browse_checked().count, 2, "and they're checked again");
+    // Into any folder that somebody points at.
+    let best = root.join("best");
+    let to_best = core.browse_put_checked_titles(Some(&best)).unwrap();
+    assert_eq!(to_best[0], "Move 1 Checked File to “best”");
+    // Among the checked ones there's no folder to bring them to.
+    core.browse_to_checked();
+    settle(&mut core);
+    assert_eq!(titles(&core), None);
+}

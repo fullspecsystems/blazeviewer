@@ -74,6 +74,9 @@ Folder, Undo, deleting or moving files.
   goes back to the folder from before, in the viewer, too.
 - **View Folder / View 3 Folders / View 6 Files / View 5 Items:** the button never has a folder's name in it now. Several folders open together, each with its subfolders if Include
   Subfolders is on.
+- **Move 3 Checked Files Here, Copy 3 Checked Files Here:** in the File menu, and by right-clicking an empty part of the list or the grid. They're about the folder that's listed. With a folder
+  selected, as right after New Folder, they say "to “Best”" and go there, as they do in the menu of a folder's row. What's been moved or copied isn't checked any more, and Undo brings both back. (The Mac first, Windows and Linux follow.)
+- **Several folders viewed together** are rows of the list, open, with their files below. The grid has all of their pictures side by side.
 - **Check in the menus** shows Command-K (Ctrl+K on Windows), because that works beside the photo and in the list. V still checks beside the photo, and is in Settings and Help.
 - **Checked:** always the last entry in Favorites, with the number of checked files. It lists them from all folders, with a column that says which. Shift-V leads there,
   and a second time back. Command-A selects them all for a command. The x under the pointer, or Uncheck All, takes the checks away, and Undo brings them back.

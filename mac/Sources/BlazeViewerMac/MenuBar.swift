@@ -552,6 +552,29 @@ final class MenuBar: NSObject {
     }
 
     private var newFolder: NSMenuItem?
+
+    /// Move and Copy for the checked files, into the folder that's selected in Browse or the one it lists (task #396). They're called what they do each time the menu
+    /// opens.
+    private func putCheckedItem(moving: Bool) -> NSMenuItem {
+        let item = NSMenuItem(title: "", action: #selector(putChecked(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = moving ? 1 : 0
+        putCheckedItems.append(item)
+        syncPutChecked()
+        return item
+    }
+    private var putCheckedItems: [NSMenuItem] = []
+
+    private func syncPutChecked() {
+        let titles = model?.browse.putCheckedTitles()
+        for item in putCheckedItems {
+            let moving = item.tag == 1
+            item.title = titles.map { moving ? $0.move : $0.copy } ?? (moving ? "Move Checked Files Here" : "Copy Checked Files Here")
+            item.isEnabled = titles != nil
+        }
+    }
+
+    @objc private func putChecked(_ sender: NSMenuItem) { model?.browse.putChecked(moving: sender.tag == 1) }
     @objc private func makeNewFolder() { model?.browse.makeFolder() }
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
@@ -783,6 +806,8 @@ final class MenuBar: NSObject {
             // destination, and convention puts the destructive one last.
             quickSortFlyout(),
             sortSelectedFlyout(),
+            putCheckedItem(moving: true),
+            putCheckedItem(moving: false),
             // Only in a photo library that can be changed (task #258).
             item("toggle_favorite", "Favorite"),
             item("add_to_album", "Add to Album…"),
@@ -1064,6 +1089,7 @@ extension MenuBar: NSMenuDelegate {
             syncRename()
             // Where Browse lists a folder, and not what the viewer has open or the inside of an archive.
             newFolder?.isEnabled = model.map { $0.browse.state.visible && $0.browse.canMakeFolder } ?? false
+            syncPutChecked()
             return
         }
         if menu === hideToolbar?.menu {

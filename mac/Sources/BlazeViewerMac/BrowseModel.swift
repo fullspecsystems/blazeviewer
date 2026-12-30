@@ -476,6 +476,17 @@ final class BrowseModel {
     /// Show the selected folder or files in the viewer, or the folder that's listed.
     func viewPicked() { self.do { _ = core.browse_view_picked() } }
 
+    // MARK: Bringing the checked files together (task #396)
+
+    /// What Move and Copy are called for them: into this folder, or where they go by themselves, which is the selected folder or the one that's listed. `nil`:
+    /// there's nothing to do.
+    func putCheckedTitles(into folder: String = "") -> (move: String, copy: String)? {
+        let titles = core.browse_put_checked_titles(folder).map { $0.as_str().toString() }
+        return titles.count == 2 ? (titles[0], titles[1]) : nil
+    }
+
+    func putChecked(into folder: String = "", moving: Bool) { self.do { _ = core.browse_put_checked(folder, moving) } }
+
     // MARK: Rename and New Folder (task #360)
 
     /// Why the file or folder can't have that name, in words for the person, to say beside the field. `nil`: it's being renamed,

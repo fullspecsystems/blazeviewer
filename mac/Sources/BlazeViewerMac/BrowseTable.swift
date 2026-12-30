@@ -420,6 +420,7 @@ final class BrowseMenu: NSObject {
             model.trash(path: url.path, near: at.row)
         }
         place(menu, url, isFolder: r.isFolder, model)
+        if r.isFolder { putChecked(menu, into: url.path, model) }
         // The checks are the viewer's, and the commands here are about the blue rows. This makes the one the other (the owner asked for it, 2026-12-29).
         let (files, checked) = several ? model.toCheck : (r.isFolder ? 0 : 1, r.checked)
         if files > 0 || model.state.checked > 0 { menu.addItem(.separator()) }
@@ -440,6 +441,21 @@ final class BrowseMenu: NSObject {
     /// "Move 12 Items to Trash", or "Move to Trash" for one.
     static func trashTitle(_ count: Int) -> String {
         count > 1 ? "Move \(count.formatted()) Items to Trash" : "Move to Trash"
+    }
+
+    /// Move and Copy for the checked files, into the folder of a row or into the one that's listed.
+    static func putChecked(_ menu: NSMenu, into folder: String, _ model: BrowseModel) {
+        guard let titles = model.putCheckedTitles(into: folder) else { return }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(item(titles.move) { model.putChecked(into: folder, moving: true) })
+        menu.addItem(item(titles.copy) { model.putChecked(into: folder, moving: false) })
+    }
+
+    /// For the empty part of the list or the grid: it's about the folder that's listed, as in Finder.
+    static func fillEmpty(_ menu: NSMenu, _ model: BrowseModel) {
+        model.pickNone()
+        if model.canMakeFolder { menu.addItem(item("New Folder") { model.makeFolder() }) }
+        putChecked(menu, into: "", model)
     }
 
     /// What can be done with a file or folder wherever it's listed.
@@ -1405,7 +1421,7 @@ struct BrowseList: NSViewRepresentable {
         /// What a right-click on this row of the table as it's drawn offers.
         func rowMenu(_ menu: NSMenu, row: Int) {
             menu.removeAllItems()
-            if row >= 0 { BrowseMenu.fill(menu, at(row), model) }
+            if row >= 0 { BrowseMenu.fill(menu, at(row), model) } else { BrowseMenu.fillEmpty(menu, model) }
         }
     }
 }

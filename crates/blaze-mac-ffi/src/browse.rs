@@ -80,6 +80,19 @@ impl AppCoreHandle {
         self.core.browse_put(files, Path::new(folder), put(how))
     }
 
+    /// What Move and Copy are called for the checked files (task #396), into this folder, or where they go by themselves for "". Empty: nothing to do.
+    pub(crate) fn browse_put_checked_titles(&self, into: &str) -> Vec<String> {
+        let into = Some(Path::new(into)).filter(|p| !p.as_os_str().is_empty());
+        let titles = self.core.browse_put_checked_titles(into);
+        titles.map(Vec::from).unwrap_or_default()
+    }
+
+    pub(crate) fn browse_put_checked(&mut self, into: &str, moving: bool) -> bool {
+        self.core.now = Instant::now();
+        let into = Some(Path::new(into)).filter(|p| !p.as_os_str().is_empty());
+        self.core.browse_put_checked(into, moving)
+    }
+
     pub(crate) fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool {
         self.core.now = Instant::now();
         let files = files.into_iter().map(PathBuf::from).collect();

@@ -127,6 +127,73 @@ impl AppCore {
         }
     }
 
+    // ── Bringing them together (task #396; the owner, 2026-12-30: "commands to move or copy checked files makes some sense") ──
+
+    /// Where Move and Copy bring the checked files: into the folder that's selected, and that's the new one right after New Folder. Otherwise it's the folder that's
+    /// listed. And whether it's a selected one.
+    fn checked_go_to(&self) -> Option<(PathBuf, bool)> {
+        if !self.browse_visible() || !self.browse.rows_match() {
+            return None;
+        }
+        let listing = self.browse_rows().and_then(|r| r.listing());
+        let focus = self.browse.focus.as_ref();
+        let one = focus.filter(|_| self.browse.picks.many.is_none());
+        let folder = one.and_then(|f| Some(listing?.folder(f.entry)?.path.clone()));
+        if let Some(folder) = folder {
+            return Some((folder, true));
+        }
+        match &self.browse.place {
+            Place::Folder(folder) if self.browse.trouble.is_none() => Some((folder.clone(), false)),
+            _ => None,
+        }
+    }
+
+    /// The checked files that aren't in this folder already.
+    fn checked_outside(&self, folder: &Path) -> Vec<PathBuf> {
+        let files = self.selection.on_disk().map(PathBuf::from);
+        let mut files: Vec<_> = files.filter(|f| f.parent() != Some(folder)).collect();
+        files.sort();
+        files
+    }
+
+    /// What the two commands are called, Move and Copy, for `into` or for where they go by themselves. `None`: there's nothing for them to do.
+    pub fn browse_put_checked_titles(&self, into: Option<&Path>) -> Option<[String; 2]> {
+        let (folder, named) = match into {
+            Some(folder) => (folder.to_path_buf(), true),
+            None => self.checked_go_to()?,
+        };
+        let files = self.checked_outside(&folder);
+        let movable = |how| self.browse_put_does(&files, &folder, how).is_some();
+        if files.is_empty() || !movable(super::browse_put::Put::Move) {
+            return None;
+        }
+        let what = match files.len() {
+            1 => "1 Checked File".to_string(),
+            n => format!("{} Checked Files", number(n)),
+        };
+        let place = match named {
+            true => {
+                let name = crate::fs_tree::display_name(&folder);
+                format!("to “{}”", crate::browse_picks::short(&name))
+            }
+            false => "Here".into(),
+        };
+        Some(["Move", "Copy"].map(|verb| format!("{verb} {what} {place}")))
+    }
+
+    /// Move the checked files there, or copy them. `false`: nothing to do, or somebody is asked something right now.
+    pub fn browse_put_checked(&mut self, into: Option<&Path>, moving: bool) -> bool {
+        let folder = into.map(Path::to_path_buf);
+        let Some(folder) = folder.or_else(|| Some(self.checked_go_to()?.0)) else {
+            return false;
+        };
+        let how = match moving {
+            true => super::browse_put::Put::Move,
+            false => super::browse_put::Put::Copy,
+        };
+        self.browse_put(self.checked_outside(&folder), &folder, how)
+    }
+
     /// What the empty list says. An entry that leads to nothing should at least say how something gets there.
     pub(super) fn nothing_checked_words(&self) -> Option<String> {
         let empty = self.browse.place == Place::Checked && self.browse_checked().count == 0;

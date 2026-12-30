@@ -353,7 +353,13 @@ struct BrowseGrid: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.show(model.state, width: width) }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+        /// A tile has a menu of its own, so this one is for the places between and below them.
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            BrowseMenu.fillEmpty(menu, model)
+        }
+
         let model: BrowseModel
         private let table = BrowseNSTable()
         private let scroll = NSScrollView()
@@ -410,6 +416,9 @@ struct BrowseGrid: NSViewRepresentable {
                     self?.model.pickNone()
                 })
             table.setAccessibilityLabel("Files and folders")
+            let menu = NSMenu()
+            menu.delegate = self
+            table.menu = menu
             // Where a drop would go is shown here and not by the table, which only knows whole lines.
             table.registerForDraggedTypes([.fileURL])
             table.draggingDestinationFeedbackStyle = .none
