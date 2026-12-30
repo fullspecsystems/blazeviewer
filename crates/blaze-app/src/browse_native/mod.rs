@@ -345,6 +345,8 @@ pub enum Renaming {
     },
     Tree {
         path: PathBuf,
+        /// The folder from when its field opened (`AppCore::folder_named`).
+        what: Named,
         text: String,
         why: Option<String>,
     },
@@ -2351,11 +2353,12 @@ impl NativePane {
         self.field_follows(core, view.version, refused);
         match ended {
             Some(Kept {
-                what: Renaming::Tree { path, .. },
+                what: Renaming::Tree { path, what, .. },
                 typed,
                 ..
             }) => self.open_field(Renaming::Tree {
                 path,
+                what,
                 text: typed,
                 why: None,
             }),
@@ -2795,13 +2798,15 @@ impl NativePane {
         }
     }
 
-    /// Open the field for a folder of the tree, from its right-click menu.
-    pub fn rename_tree_folder(&mut self, path: &Path) {
+    /// Open the field for a folder of the tree, from its right-click menu. `what`: the folder as it is now
+    /// (`AppCore::folder_named`), which the name goes to.
+    pub fn rename_tree_folder(&mut self, path: &Path, what: Named) {
         let text = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         self.open_field(Renaming::Tree {
             path: path.to_path_buf(),
+            what,
             text,
             why: None,
         });
@@ -5440,12 +5445,16 @@ pub(super) fn give_the_name() {
             Renaming::Row { what, text, .. } if typed != text => {
                 push(Event::Rename { what, name: typed })
             }
-            Renaming::Tree { path, .. }
+            Renaming::Tree { path, what, .. }
                 if path
                     .file_name()
                     .is_some_and(|n| n.to_string_lossy() != typed.as_str()) =>
             {
-                push(Event::RenameFolder { path, name: typed })
+                push(Event::RenameFolder {
+                    path,
+                    what,
+                    name: typed,
+                })
             }
             _ => {}
         }
@@ -6379,8 +6388,14 @@ mod tests {
     /// Backspace removes it or the letter before the caret, and the caret follows.
     #[test]
     fn keys_for_a_waiting_field_edit_its_text() {
+        let core = AppCore::headless(blaze_app_core::Viewport {
+            width: 1,
+            height: 1,
+            scale_factor: 1.0,
+        });
         let tree = Renaming::Tree {
             path: PathBuf::from("x"),
+            what: core.folder_named(Path::new("x")),
             text: String::new(),
             why: None,
         };

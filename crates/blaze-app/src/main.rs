@@ -2128,15 +2128,18 @@ impl App {
                 #[cfg(windows)]
                 browse_pane::Event::NameTreeFolder(path) => {
                     if let Some(pane) = self.browse_native.as_mut() {
-                        pane.rename_tree_folder(&path);
+                        // Which folder it is, once, as the field opens: another that takes its place keeps its name.
+                        let what = self.core.folder_named(&path);
+                        pane.rename_tree_folder(&path, what);
                     }
                 }
                 #[cfg(windows)]
-                browse_pane::Event::RenameFolder { path, name } => {
-                    if let Err(why) = self.core.rename_folder(&path, &name) {
+                browse_pane::Event::RenameFolder { path, what, name } => {
+                    if let Err(why) = self.core.browse_rename_it(&what, &name) {
                         if let Some(pane) = self.browse_native.as_mut() {
                             pane.rename_refused(browse_native::Renaming::Tree {
                                 path,
+                                what,
                                 text: name,
                                 why: Some(why),
                             });

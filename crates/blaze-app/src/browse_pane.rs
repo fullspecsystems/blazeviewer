@@ -150,9 +150,11 @@ pub enum Event {
         what: Named,
         name: String,
     },
-    /// The same for a folder of the tree, by its path.
+    /// The same for a folder of the tree: `what` is the folder from when its field opened (`AppCore::folder_named`), so
+    /// that another folder that took its place keeps its name. `path`, for its field to open again on.
     RenameFolder {
         path: PathBuf,
+        what: Named,
         name: String,
     },
     /// Rename from the right-click menu: the selected row's name is typed, when the core says so (task #360).
@@ -429,7 +431,7 @@ pub fn apply(core: &mut AppCore, event: Event) {
         } => _ = core.browse_pick_rows(version, &rows, keep),
         // The shell takes these itself, to show what went wrong beside the field; here only for a pane without one.
         Event::Rename { what, name } => _ = core.browse_rename_it(&what, &name),
-        Event::RenameFolder { path, name } => _ = core.rename_folder(&path, &name),
+        Event::RenameFolder { what, name, .. } => _ = core.browse_rename_it(&what, &name),
         Event::NamePicked => core.browse_name_picked(),
         Event::Escape => core.browse_escape(),
         Event::ToggleBrowse => core.toggle_browse(),

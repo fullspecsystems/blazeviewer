@@ -1086,16 +1086,24 @@ pub(super) unsafe fn label_edit(code: u32, lp: LPARAM) -> isize {
     // A name goes to the core only if somebody gave it, as in the list (`Shared::field_confirmed`); a field the tree ended by
     // itself comes back with what was typed.
     match renaming {
-        Some(Renaming::Tree { path, text, .. }) if confirmed => {
+        Some(Renaming::Tree {
+            path, what, text, ..
+        }) if confirmed => {
             let name = seen.map(|(t, _)| t).or(typed);
             if let Some(name) = name.filter(|n| *n != text) {
-                push(Event::RenameFolder { path, name });
+                push(Event::RenameFolder { path, what, name });
             }
         }
-        Some(Renaming::Tree { path, text, why }) if !escaped => {
+        Some(Renaming::Tree {
+            path,
+            what: named,
+            text,
+            why,
+        }) if !escaped => {
             let typed = seen.map(|(t, _)| t).or(typed).unwrap_or(text);
             let what = Renaming::Tree {
                 path,
+                what: named,
                 text: typed.clone(),
                 why,
             };
