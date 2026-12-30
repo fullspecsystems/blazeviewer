@@ -963,7 +963,7 @@ impl AppCore {
         };
         let here = rows.listing().and_then(|l| self.on_screen_in(l));
         let here = here.and_then(|e| rows.row_of(e));
-        let here = here.or_else(|| self.row_around_the_photo(&rows));
+        let here = here.or_else(|| self.row_around_the_photo(rows));
         let focus = self.browse.focus.as_ref().map(|f| f.entry);
         crate::browse::Follow {
             version: self.browse.version,

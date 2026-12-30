@@ -2912,7 +2912,18 @@ final class BrowseTests: XCTestCase {
         let deep = try XCTUnwrap(eye(in: try cell(inner)))
         XCTAssertEqual(deep.frame.minX, outer + 16, accuracy: 0.5, "as far in as its row")
         XCTAssertLessThanOrEqual(deep.frame.maxX, try picture(in: try cell(inner)).frame.minX + 0.5)
-        XCTAssertNil(eye(in: try cell(0)), "a folder has its triangle there")
+        XCTAssertNil(eye(in: try cell(0)), "the photo has it, and not the folder around it")
+
+        // Closed again, the folder says where the photo is: after its name, since the triangle has the eye's place.
+        browse.setOpen(BrowseAt(row: 0, version: browse.state.version), false)
+        wait("closed") { !names().contains("Ice cave.jpg") }
+        wait("its folder") { browse.row(0).here }
+        show()
+        let folder = try cell(0)
+        let after = try XCTUnwrap(eye(in: folder))
+        XCTAssertGreaterThanOrEqual(after.frame.minX, try XCTUnwrap(folder.textField).frame.maxX)
+        XCTAssertLessThanOrEqual(after.frame.maxX, folder.bounds.maxX)
+        XCTAssertEqual(try name(0), try name(1), "no name moves")
     }
 
     /// In the grid the eye is a badge on the picture's lower left corner, opposite the check, and smaller on a small

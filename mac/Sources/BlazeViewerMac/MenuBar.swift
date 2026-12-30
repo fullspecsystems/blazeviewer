@@ -464,7 +464,8 @@ final class MenuBar: NSObject {
     /// Finder's Command-1 and Command-2, from the keymap (the owner, 2026-12-29).
     private func browseLayoutItems() -> [NSMenuItem] {
         let (grid, list) = (item("browse_grid", "Browse as Grid"), item("browse_list", "Browse as List"))
-        (model?.browse.gridItem, model?.browse.listItem) = (grid, list)
+        model?.browse.gridItem = grid
+        model?.browse.listItem = list
         return [grid, list]
     }
 
