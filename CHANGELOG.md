@@ -20,12 +20,13 @@ with any pre-release suffix carried only by the tag.
   two seconds on Windows. On a USB stick, a card or a network drive, Windows shows what Explorer does there, and everything else when you come back to Blaze.
 - Moving, copying or deleting many files, or large ones, says how far it is, and Esc stops it. What has arrived stays and can be undone, and the rest
   stays where it was.
+- On Windows, the drives are under This PC in the sidebar with their names, and one you plug in or unplug shows up or goes at once.
 - Folders open inside the list with the Right Arrow. Command-F, or Ctrl+F, filters the list by name, and a menu beside it filters by
   photos, videos, music and other types.
 - Each folder shows how many items are in it. For folders that the system would ask you about, folders on another drive, and cloud
   folders that aren't downloaded, the number appears once you've opened them.
-- Select several files in Browse to view just those. The sidebar then has a section called Viewing, and Back leads to the folder
-  you came from.
+- Select several files or folders in Browse to view just those together. A row called Viewing then stays in sight above the sidebar. Click it to list
+  them, or click its x to go back to the folder you came from.
 - The top of Browse shows the path. Click a folder in it to go there. Click beside the names, or press Shift-Command-G (Ctrl+L on Windows and Linux), to
   type or paste a path: folders are suggested as you type, and the path to a photo opens its folder with that photo on screen.
 - All the files you've checked with V are together under Checked in the sidebar, whichever folders they're in. Shift-V leads there from anywhere. Select

@@ -43,7 +43,8 @@ Folder, Undo, deleting or moving files.
   terminal), and when Blaze starts with nothing. Then it begins in Pictures, or in the folder pinned in Settings, never in the last one. A double-clicked
   photo shows just the photo, and Next Folder never opens Browse. Whoever closes it has it closed from then on. Updating from 0.11 changes nothing.
 - **The sidebar:** Favorites, Pinned, the drives, and a folder tree. View > Hide Sidebar. Pins are Blaze's own and are never written into Finder
-  or Explorer. Favorites are read from the system.
+  or Explorer. Favorites are read from the system. The drives are under "This PC" on Windows and "Locations" on the Mac. On Windows the headings fold (a click), and card
+  readers without a card aren't shown.
 - **The list and the grid** (no grid on Linux): columns by right-clicking the headings, sizes with Command-Plus and Command-Minus or the slider.
   Right Arrow opens a folder in the list, Left Arrow closes it. A click shows a photo. Double-click or Return opens a folder.
 - **Filter:** Command-F or Ctrl+F by name, and a menu for the types of files. Esc clears it.
@@ -63,13 +64,13 @@ Folder, Undo, deleting or moving files.
   .aiff to .aif; two files with one name never come out the same, one is marked "Still .jpeg"). What Find has found is highlighted in both names. With Regular
   expression on, each ( ) has a color, `\1` is the same as `$1`, and a ? lists the common signs. "Duplicate names" is called "Duplicates" now. On all three systems. On Windows and Linux, a name in Hebrew, Arabic or the like is shown without the colors.
 - **The address bar** at the top, in place of the folder's name: a folder icon and the names of the path with narrow chevrons between them, "Users > me > Pictures", and every one is a button (since 2026-12-30
-  without the drive's name, so pictures with "Macintosh HD >" are out of date; Windows and Linux follow). A click beside them makes a field of it, and the names stay where they are. A click on one goes
+  without the drive's name, so pictures with "Macintosh HD >" are out of date). A click beside them makes a field of it, and the names stay where they are. How far apart the names are on Windows isn't decided yet, so no pictures of it there. A click on one goes
   there. What doesn't fit is a menu behind "…". A click beside the names, Go > Go to Folder… or Shift-Command-G (Windows and Linux: Ctrl+L, Alt+D) makes a field of it. It takes `~`, paths in
   quotation marks, `file:` addresses, `..`, and names in the current folder. The arrows and Tab choose a suggested folder, Return goes there, Esc or a click
   elsewhere leaves. The path to a file opens its folder with that file. While typing, nothing is suggested for folders that macOS asks about or on drives that nobody has opened
   yet, so no question appears in the middle of a word. Nothing that's typed is kept.
 - **Viewing:** what's in the viewer and isn't one folder has a row of its own at the top of the sidebar: "Viewing 6 Files", "Viewing 3 Folders", or "Viewing 5 Items"
-  for a mixture. It stays there while the sidebar scrolls (the Mac first, Windows and Linux follow; it was a heading with an entry before, so older pictures are out of date). A click lists them. The x closes them and
+  for a mixture. It stays there while the sidebar scrolls (it was a heading with an entry before, so older pictures are out of date). A click lists them. The x closes them and
   goes back to the folder from before, in the viewer, too.
 - **View Folder / View 3 Folders / View 6 Files / View 5 Items:** the button never has a folder's name in it now. Several folders open together, each with its subfolders if Include
   Subfolders is on.
@@ -90,8 +91,7 @@ Folder, Undo, deleting or moving files.
 - **Cloud folders:** looking at a photo downloads that one and its two neighbors, not sixty. Holding a key reads ahead as before.
 - **Grid or list by key:** Command-1 and Command-2 on the Mac, Ctrl+Shift+2 and Ctrl+Shift+6 on Windows. View > Browse as Grid, Browse as List. They open Browse if
   it's closed. Linux has only the list.
-- **Viewing:** several selected files viewed together have a section of their own at the top of the sidebar, "6 Files". Back leads to the folder, and
-  the x leads back for good. It's gone when something else is opened, and never saved.
+- **Viewing is never saved** and is gone when something else is opened. Back leads to the folder and keeps the row, the x leads back for good.
 - **Files and folders:** Rename (F2, on the Mac also Shift-Return), New Folder (Shift-Command-N, Ctrl+Shift+N), dragging, Copy and Paste
   (Option-Command-V moves on the Mac, which has no Cut for files, like Finder; Windows and Linux have Cut), Command-Delete or Delete. With more than one, deleting asks first. Undo brings all of it back, step by step.
   Nothing is replaced or merged: a file whose name is taken becomes `Canoe-1.jpg`, a folder `Trip 2`.
