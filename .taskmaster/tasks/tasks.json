@@ -2492,8 +2492,8 @@
       {
         "id": 364,
         "title": "Mac: Next Folder shouldn't walk into folders that macOS guards",
-        "description": "Fabio, 2026-12-29: from a folder in the home folder, Next Folder looks into the siblings one after the other for one with photos. That's ~/Movies, ~/Music, ~/Desktop and so on, and macOS asks for permission over the window, for ~/Music even about Apple Music. Nobody asked Blaze to look there. Skip guarded folders that weren't opened by name (readers.rs knows them, `guarded`), in both directions, and say nothing about it. Not in the way of somebody who opens such a folder themselves.",
-        "status": "pending",
+        "description": "Fabio, 2026-12-29: from a folder in the home folder, Next Folder looks into the siblings one after the other for one with photos. That's ~/Movies, ~/Music, ~/Desktop and so on, and macOS asks for permission over the window, for ~/Music even about Apple Music. Nobody asked Blaze to look there. Skip guarded folders that weren't opened by name (readers.rs knows them, `guarded`), in both directions, and say nothing about it. Not in the way of somebody who opens such a folder themselves. Done 2026-12-29: sibling_target goes over whatever browse_counts::mac_would_ask names, in both directions. From inside such a folder the steps go on in there.",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []

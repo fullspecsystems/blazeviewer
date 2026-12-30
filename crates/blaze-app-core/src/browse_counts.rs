@@ -125,6 +125,17 @@ pub(crate) fn may_look(home: Option<&Path>, listed: &Path, folder: &Path) -> boo
     own.is_some() || !inside
 }
 
+/// Whether the Mac would ask for permission before Blaze can look through all of `folder`, for somebody who's in a folder beside it, in `listed`: another drive,
+/// Desktop, Documents, Downloads, a cloud drive, Library with other programs' data, and Music, where it asks about Apple Music. The home folder has all of them.
+pub(crate) fn mac_would_ask(home: &Path, listed: &Path, folder: &Path) -> bool {
+    !may_look(Some(home), listed, folder)
+        || home.starts_with(folder)
+        || ["Music", "Library"].iter().any(|name| {
+            let own = home.join(name);
+            folder.starts_with(&own) && !listed.starts_with(&own)
+        })
+}
+
 /// Folders that belong to a program of Apple's: `Photos Library.photoslibrary`, `Music Library.musiclibrary` and the like.
 fn is_a_library(name: &str) -> bool {
     let name = name.to_ascii_lowercase();

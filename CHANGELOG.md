@@ -75,6 +75,8 @@ with any pre-release suffix carried only by the tag.
 - When you undo a Quick Sort while the folder you sorted into is open, the photos disappear from it at once. Photos that are still
   on their way when you open that folder show up in it.
 - On the Mac, holding down Command-Delete moves one photo to the Trash, and not one after another until you let go.
+- On the Mac, Next Folder and Previous Folder go over folders that macOS would ask you about, such as Documents or Music. If you open one yourself, they work
+  as usual inside it.
 - Deleting a photo that another program has deleted already goes on to the next one and says so. Before, Blaze asked whether to delete
   it for good, and then said that it couldn't.
 - On the Mac, Esc and Return work again in the transcript's search. Esc leaves the search, and Return plays from what was found.
