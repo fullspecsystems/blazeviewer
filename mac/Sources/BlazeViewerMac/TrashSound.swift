@@ -5,21 +5,18 @@ import Foundation
 /// of them, so on a Mac without them it's silent. As system sounds they keep to "Play user interface sound effects" in System Settings and to the alert
 /// volume.
 ///
-/// Both are silent for now. The first try was the file that's called "move to trash", and it isn't what Finder plays: the owner heard trash cans ringing for
-/// seconds. The files' names say little, so each has to be listened to beside Finder before it's put here.
+/// The owner has picked both by ear. The files' names say little: the one that's called "move to trash" has trash cans ringing for seconds, and it isn't what
+/// Finder plays.
 enum TrashSound {
     case trash, undo
 
-    private var name: String? {
-        switch self {
-        case .trash: nil
-        case .undo: nil
+    var file: URL {
+        let name = switch self {
+        case .trash: "dock/drag to trash.aif"
+        case .undo: "system/Volume Mount.aif"
         }
-    }
-
-    var file: URL? {
-        let all = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds", isDirectory: true)
-        return name.map { all.appending(path: $0) }
+        let all = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/"
+        return URL(fileURLWithPath: all + name, isDirectory: false)
     }
 
     /// Delete never waits for a sound, so it's read and played on a queue of its own.
@@ -27,9 +24,8 @@ enum TrashSound {
     /// The last one that was played. A system sound has no stop, but it ends when it's given back.
     nonisolated(unsafe) private static var last: SystemSoundID = 0
 
-    /// Somebody who deletes one after the other hears it begin again, and not five at once.
+    /// Somebody who deletes one after the other hears it begin again, and not five at once. An undo right after it cuts it off, too.
     func play() {
-        guard file != nil else { return }
         Self.queue.async {
             if Self.last != 0 { AudioServicesDisposeSystemSoundID(Self.last) }
             Self.last = load() ?? 0
@@ -39,7 +35,6 @@ enum TrashSound {
 
     func load() -> SystemSoundID? {
         var sound: SystemSoundID = 0
-        guard let file, AudioServicesCreateSystemSoundID(file as CFURL, &sound) == noErr else { return nil }
-        return sound
+        return AudioServicesCreateSystemSoundID(file as CFURL, &sound) == noErr ? sound : nil
     }
 }
