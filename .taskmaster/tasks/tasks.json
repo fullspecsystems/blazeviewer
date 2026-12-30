@@ -2626,7 +2626,7 @@
         "id": 377,
         "title": "Say \"Checked\" everywhere for photos with a check, not \"Selected\"",
         "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter. 2026-12-29: done in the core and on the Mac, on branch address-bar. Windows and Linux are Ember's. 2026-12-30: done on Windows and Linux as well.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2653,7 +2653,7 @@
         "id": 380,
         "title": "Browse: an address bar with the folders of the path, which can also be typed into",
         "description": "The owner, 2026-12-29, with Finder's path bar and Directory Opus as examples: 'you can click and type in an address or click on a parent to navigate there'. They were on the fence about top or bottom. Suggested with a mock-up, waiting for their answer: at the top, in place of the folder's name, so there's no extra line; View Folder moves down beside the filter. The folder somebody is in always stays readable, and what doesn't fit is a menu behind an ellipsis. A click beside the names, or Shift-Command-G (Finder's Go to Folder) and Ctrl+L or Alt+D (Explorer's), makes it a field with the path selected. It offers the folders that fit, Return goes there, Esc puts the names back, and a path to a file goes to its folder and selects it. The app's thread never asks a disk while somebody types, and nothing typed is kept. Parts that exist: FolderBreadcrumb.swift and blaze-ui's breadcrumb.rs, made for the Thumbnails strip. 2026-12-29: the owner chose the top (\"Yes, address bar at the top\"). Core (address.rs, app_core_impl/browse_address.rs) and Mac (BrowseAddress.swift) built on branch address-bar; Windows and Linux are Ember's. 2026-12-30: done on Windows and Linux as well.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
@@ -2692,8 +2692,8 @@
       {
         "id": 384,
         "title": "Browse: typing letters goes to the file with that name",
-        "description": "The owner, 2026-12-30: \"Typing letters does not navigate to the item with those letters. And it should.\" Proposed: letters and digits belong to whoever has the keys, the list or the photo. Return on a photo hands it the keys, Command-K (Ctrl+K) checks files in both places, signs such as + and / stay shortcuts unless a name is being typed, Space within a second of a letter belongs to the name, and what's typed is shown below the list. The owner accepted all of it the same night. In the core (browse_keys.rs), for all three systems. Done in the core (app_core_impl/browse_type.rs) and on the Mac. Windows and Linux: call browse_type with what a key prints before handing on the key, and show View.typed below the list.",
-        "status": "in-progress",
+        "description": "The owner, 2026-12-30: \"Typing letters does not navigate to the item with those letters. And it should.\" Proposed: letters and digits belong to whoever has the keys, the list or the photo. Return on a photo hands it the keys, Command-K (Ctrl+K) checks files in both places, signs such as + and / stay shortcuts unless a name is being typed, Space within a second of a letter belongs to the name, and what's typed is shown below the list. The owner accepted all of it the same night. In the core (browse_keys.rs), for all three systems. Done in the core (app_core_impl/browse_type.rs) and on the Mac. Windows and Linux: call browse_type with what a key prints before handing on the key, and show View.typed below the list. Windows and Linux have it since 2026-12-30, and Backspace goes to the previous file, as Space goes to the next (the owner, the same night).",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           260
@@ -2704,7 +2704,7 @@
         "id": 385,
         "title": "Checked files in other folders: the viewer's commands mean them, too",
         "description": "Found by Fabio, 2026-12-30: the sidebar says Checked 3, and beside the photo the File menu says Rename 1 Checked File, because the viewer's commands only mean the checked files in its own folder. Either they mean all of them, with the number and the folders in every question before deleting, or their words say that it's only those here. The owner decides. The owner, 2026-12-30: Rename, Move and Delete beside the photo mean all checked files (\"Yeah, I think that makes sense\"). Done in the core and on the Mac, 2026-12-30. Windows and Linux: checked_count() in the bar of the Thumbnails panel. Tried by Fabio on macOS 27 with the real Trash, and all of it holds. Seen on the way: inside an archive the sidebar says Checked 2 (files on disk) while the corner says 1 (what is checked in the archive). Each is right for what it counts.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "dependencies": [
           377
