@@ -2513,7 +2513,8 @@ mod tests {
         let img = decode_item(&src, 0, None, true).expect("placeholder needs no read");
         if cfg!(any(windows, target_os = "macos")) {
             std::fs::remove_file(&path).unwrap();
-            assert!(decode_item(&src, 0, None, true).is_err());
+            // Where the picture is chosen by itself, a preview is only the placeholder, whatever is there.
+            assert!(decode_item(&src, 0, None, false).is_err());
         }
         assert_eq!(img.codec, "MP4");
         assert!(
