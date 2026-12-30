@@ -2630,6 +2630,24 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 378,
+        "title": "Renaming: choose what the numbers count by, and paste a list of new names",
+        "description": "Two suggestions of Giz's that the owner agreed to on 2026-12-29 ('your suggestions seem okay'), when to be settled with them. (1) Number gets Count by: as listed (to begin with), name, date taken. It's the only thing that changes which file has which number; the headings only sort the view. (2) New names from the clipboard, one for each line, edited in a text editor or by an AI. Copy New Names gives the list to edit. To decide in a plan first: more lines than files or fewer, an empty line (the file stays), a name without its ending, a slash in a name (a folder, as in patterns).",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 379,
+        "title": "Mac: Empty Trash from Blaze",
+        "description": "The owner, 2026-12-29: 'Can we also empty the trash (and get the sound for it using the typical keyboard shortcut)?' File menu, Shift-Command-Backspace as in Finder. Blaze can't look into the Trash itself without Full Disk Access, which it never asks for, so it asks Finder to do it; macOS asks once whether Blaze may control Finder. It empties everything, also what other apps put there, so it always asks first. To find out in the test Mac: whether Finder asks once more by itself, and whether its sound comes with it. Never tried with anybody's own Trash by an agent.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
