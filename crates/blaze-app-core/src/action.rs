@@ -152,6 +152,10 @@ pub enum Action {
     /// Everything that's selected goes to the Trash. No default key: `Del` is for the photo on
     /// screen.
     DeleteSelected,
+    /// Another name for the file on screen, or for what's selected in Browse (`F2`, task #369).
+    Rename,
+    /// The dialog with patterns and metadata, for the same files.
+    AdvancedRename,
     /// Choose an album of the Mac's Photos library for the photo on screen (task #258).
     AddToAlbum,
     AddSelectedToAlbum,
@@ -303,6 +307,8 @@ const BASE_ACTIONS: &[Action] = &[
     Action::SelectAll,
     Action::DeselectAll,
     Action::DeleteSelected,
+    Action::Rename,
+    Action::AdvancedRename,
     Action::AddToAlbum,
     Action::AddSelectedToAlbum,
     Action::NewAlbum,
@@ -484,6 +490,8 @@ impl Action {
             Action::SelectAll => "select_all",
             Action::DeselectAll => "deselect_all",
             Action::DeleteSelected => "delete_selected",
+            Action::Rename => "rename",
+            Action::AdvancedRename => "advanced_rename",
             Action::AddToAlbum => "add_to_album",
             Action::NewAlbum => "new_album",
             Action::RenameAlbum => "rename_album",
@@ -624,6 +632,8 @@ impl Action {
             Action::DeselectAll => "Deselect all",
             Action::DeleteSelected if cfg!(target_os = "macos") => "Delete selected",
             Action::DeleteSelected => "Delete selected to Recycle Bin",
+            Action::Rename => "Rename",
+            Action::AdvancedRename => "Advanced rename",
             Action::AddToAlbum => "Add to album",
             Action::NewAlbum => "New album",
             Action::RenameAlbum => "Rename album",

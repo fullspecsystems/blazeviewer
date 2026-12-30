@@ -249,8 +249,17 @@ fn text_is_added_and_files_are_numbered() {
         digits,
     };
     assert_eq!(
-        show(&files[..2], &number("Iceland", 9, 2), Duplicates::Number),
+        show(&files[..2], &number("Iceland ", 9, 2), Duplicates::Number),
         ["Iceland 09.jpg", "Iceland 10"]
+    );
+    // Exactly what was typed: nobody asked for a space (the owner, 2026-12-29).
+    assert_eq!(
+        show(&files[..2], &number("spice", 1, 4), Duplicates::Number),
+        ["spice0001.jpg", "spice0002"]
+    );
+    assert_eq!(
+        show(&files[..2], &number("spice_", 1, 4), Duplicates::Number),
+        ["spice_0001.jpg", "spice_0002"]
     );
     assert_eq!(
         show(&files[..2], &number("", 1, 3), Duplicates::Number),

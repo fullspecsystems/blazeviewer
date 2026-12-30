@@ -153,6 +153,8 @@ pub enum DialogKind {
     CopyPrompt,
     /// Renaming many files (task #369): `AppCore::rename_view` and what's beside it.
     RenameMany,
+    /// The name of the file on screen, for another one: `AppCore::file_to_name` and `name_file`.
+    NameFile,
     /// One of them can't be renamed: [`CoreEffect::ShowRenameQuestion`].
     RenameQuestion,
     /// [`CoreEffect::ShowRenameInterrupted`].

@@ -16,7 +16,6 @@ use crate::rename_many::{
     new_names, stem_ids, together, Duplicates, File, Row, Taken, Unread, Way,
 };
 use crate::rename_words::{Counts, Kinds};
-use crate::video::{classify_library_file, LibraryItemKind};
 
 /// What the clock here is ahead of UTC at some time, in seconds.
 pub type Offset = Arc<dyn Fn(i64) -> i64 + Send + Sync>;
@@ -120,13 +119,7 @@ impl Known {
     fn new(files: Vec<PathBuf>, folders: Vec<PathBuf>) -> Known {
         let count = files.len();
         let mut kinds = Kinds::default();
-        for path in &files {
-            match classify_library_file(path) {
-                Some(LibraryItemKind::Audio(_)) => kinds.songs = true,
-                Some(_) => kinds.pictures = true,
-                None => {}
-            }
-        }
+        files.iter().for_each(|path| kinds.add(path));
         let has_folders = !folders.is_empty();
         let paths: Vec<PathBuf> = files.into_iter().chain(folders).collect();
         let text =

@@ -1,7 +1,10 @@
 //! What the dialog for renaming many files says (task #369), in one place and in whole sentences, so that somebody can translate it one day (task #374).
 //! US English.
 
+use std::path::Path;
+
 use crate::rename_many::Row;
+use crate::video::{classify_library_file, LibraryItemKind};
 
 /// A field, as Add Field lists it. Its label is what people type, so that nobody has to learn two names for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +21,11 @@ pub struct Field {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Of {
     Songs,
-    Pictures,
+    /// Photos and films: a phone says where and when for both.
+    Shots,
+    Photos,
+    /// Songs, photos and films.
+    Dated,
     All,
 }
 
@@ -54,34 +61,28 @@ pub const FIELDS: [Field; 34] = {
         field(Songs, "Sound", "format", "Format", "codec"),
         field(Songs, "Sound", "bitrate", "Bitrate", "quality kbps"),
         field(Songs, "Sound", "length", "Length", "duration time minutes"),
-        field(All, "Date", "year", "Year", "taken released"),
-        field(Pictures, "Date", "date", "Date", "taken day"),
-        field(Pictures, "Date", "time", "Time", "taken clock hour"),
-        field(Pictures, "Date", "month", "Month", "taken number"),
-        field(Pictures, "Date", "month name", "Month name", "taken"),
-        field(Pictures, "Date", "day", "Day", "taken number"),
-        field(Pictures, "Place", "city", "City", "location town gps"),
-        field(Pictures, "Place", "country", "Country", "location gps"),
-        field(Pictures, "Camera", "camera", "Camera", "model make phone"),
-        field(Pictures, "Camera", "lens", "Lens", "objective"),
-        field(Pictures, "Camera", "iso", "ISO", "sensitivity"),
-        field(Pictures, "Camera", "aperture", "Aperture", "f stop"),
+        field(Dated, "Date", "year", "Year", "taken released"),
+        field(Shots, "Date", "date", "Date", "taken day"),
+        field(Shots, "Date", "time", "Time", "taken clock hour"),
+        field(Shots, "Date", "month", "Month", "taken number"),
+        field(Shots, "Date", "month name", "Month name", "taken"),
+        field(Shots, "Date", "day", "Day", "taken number"),
+        field(Shots, "Place", "city", "City", "location town gps"),
+        field(Shots, "Place", "country", "Country", "location gps"),
+        field(Shots, "Camera", "camera", "Camera", "model make phone"),
+        field(Photos, "Camera", "lens", "Lens", "objective"),
+        field(Photos, "Camera", "iso", "ISO", "sensitivity"),
+        field(Photos, "Camera", "aperture", "Aperture", "f stop"),
         field(
-            Pictures,
+            Photos,
             "Camera",
             "exposure",
             "Exposure",
             "shutter speed time",
         ),
-        field(
-            Pictures,
-            "Camera",
-            "focal length",
-            "Focal length",
-            "mm zoom",
-        ),
-        field(Pictures, "Picture", "width", "Width", "pixels size"),
-        field(Pictures, "Picture", "height", "Height", "pixels size"),
+        field(Photos, "Camera", "focal length", "Focal length", "mm zoom"),
+        field(Photos, "Picture", "width", "Width", "pixels size"),
+        field(Photos, "Picture", "height", "Height", "pixels size"),
         field(All, "File", "name", "Name", "filename current old"),
         field(All, "File", "folder", "Folder", "directory"),
         field(All, "File", "counter", "Counter", "number index sequence"),
@@ -94,14 +95,35 @@ pub const FIELDS: [Field; 34] = {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Kinds {
     pub songs: bool,
-    pub pictures: bool,
+    pub photos: bool,
+    pub films: bool,
+    /// PDFs, labels, drawings, models, archives, and whatever Blaze doesn't know. Nothing in them says when or where.
+    pub others: bool,
 }
 
 impl Kinds {
+    pub fn add(&mut self, path: &Path) {
+        let ending = path.extension().unwrap_or_default().to_string_lossy();
+        match classify_library_file(path) {
+            Some(LibraryItemKind::Audio(_)) => self.songs = true,
+            Some(LibraryItemKind::Video(_)) => self.films = true,
+            Some(LibraryItemKind::Image) if !blaze_decode::is_drawn_to_fit(&ending) => {
+                self.photos = true
+            }
+            _ => self.others = true,
+        }
+    }
+
+    fn shots(self) -> bool {
+        self.photos || self.films
+    }
+
     fn has(self, of: Of) -> bool {
         match of {
             Of::Songs => self.songs,
-            Of::Pictures => self.pictures,
+            Of::Shots => self.shots(),
+            Of::Photos => self.photos,
+            Of::Dated => self.songs || self.shots(),
             Of::All => true,
         }
     }
@@ -129,7 +151,8 @@ pub fn find(text: &str, kinds: Kinds) -> Vec<&'static Field> {
     found
 }
 
-/// Patterns to begin with: what it's called, and the pattern.
+/// Patterns to begin with: what it's called, and the pattern. They go by what the files can have (the owner, 2026-12-29). For
+/// files of several kinds those come first that every file has something for.
 pub fn presets(kinds: Kinds) -> Vec<(&'static str, &'static str)> {
     let songs = [
         (
@@ -143,7 +166,7 @@ pub fn presets(kinds: Kinds) -> Vec<(&'static str, &'static str)> {
             "[%genre%/][%artist% - ]$if2(%title%,%name%)",
         ),
     ];
-    let pictures = [
+    let shots = [
         (
             "Year / Month / Date Time",
             "%year%/%month% %month name%/%date% [%time%]",
@@ -158,12 +181,16 @@ pub fn presets(kinds: Kinds) -> Vec<(&'static str, &'static str)> {
             "[%camera%/]%date% $num(%counter%,3)",
         ),
     ];
+    let any = [
+        ("Date modified Name", "%date modified% %name%"),
+        ("Folder Counter", "%folder% $num(%counter%,3)"),
+        ("Folder - Name", "%folder% - %name%"),
+    ];
+    let one_kind = !kinds.others && kinds.songs != kinds.shots();
     let mut all = Vec::new();
+    all.extend(any.into_iter().filter(|_| !one_kind));
     all.extend(songs.into_iter().filter(|_| kinds.songs));
-    all.extend(pictures.into_iter().filter(|_| kinds.pictures));
-    if all.is_empty() {
-        all.push(("Folder Counter", "%folder% $num(%counter%,3)"));
-    }
+    all.extend(shots.into_iter().filter(|_| kinds.shots()));
     all
 }
 
@@ -351,11 +378,9 @@ mod tests {
         for f in &FIELDS {
             assert_eq!(f.label.to_lowercase(), f.id, "it's called what people type");
         }
-        let all = Kinds {
-            songs: true,
-            pictures: true,
-        };
-        for (_, pattern) in presets(all).into_iter().chain(presets(Kinds::default())) {
+        let all = kinds(&["a.mp3", "b.jpg", "c.mp4", "d.pdf"]);
+        assert_eq!(presets(all).len(), 11);
+        for (_, pattern) in presets(all) {
             // As capsules, each of them is one that people can read.
             let raw = |p: &blaze_pattern::Piece| matches!(p, blaze_pattern::Piece::Raw(_));
             assert!(!blaze_pattern::pieces(pattern).iter().any(raw), "{pattern}");
@@ -367,12 +392,58 @@ mod tests {
         }
     }
 
+    fn kinds(names: &[&str]) -> Kinds {
+        let mut kinds = Kinds::default();
+        for name in names {
+            match name.ends_with(".mp3") {
+                true => kinds.songs = true, // a build without sound doesn't know them
+                false => kinds.add(Path::new(name)),
+            }
+        }
+        kinds
+    }
+
+    /// "Does it automatically populate the presets based on the media type?" (the owner, 2026-12-29)
+    #[test]
+    fn the_presets_go_by_the_files() {
+        let first = |names: &[&str]| presets(kinds(names))[0].0;
+        let has = |names: &[&str], word: &str| {
+            let all = presets(kinds(names));
+            all.iter().any(|(name, _)| name.contains(word))
+        };
+        assert_eq!(first(&["a.mp3"]), "Artist / Album / 01 Title");
+        let mut song = Kinds::default();
+        song.add(Path::new("a.flac"));
+        assert_eq!(song.songs, crate::audio::container_of("a.flac").is_some());
+        assert_eq!(first(&["a.jpg", "b.cr3"]), "Year / Month / Date Time");
+        assert_eq!(first(&["a.mov"]), "Year / Month / Date Time");
+        assert!(!has(&["a.jpg", "a.mov"], "Folder") && !has(&["a.mp3"], "Folder"));
+        // Nothing of cameras or artists for what can't have them.
+        for other in [
+            "a.pdf", "a.lbx", "a.stl", "a.svg", "a.dxf", "a.zip", "a.txt", "a",
+        ] {
+            assert_eq!(first(&[other]), "Date modified Name", "{other}");
+            assert!(
+                !has(&[other], "Camera") && !has(&[other], "Artist"),
+                "{other}"
+            );
+        }
+        // Several kinds: first what every file has something for, and then the rest.
+        for mix in [
+            &["a.mp3", "b.jpg"][..],
+            &["b.jpg", "c.pdf"],
+            &["a.mp3", "c.pdf"],
+        ] {
+            assert_eq!(first(mix), "Date modified Name", "{mix:?}");
+        }
+        assert!(has(&["a.mp3", "b.jpg"], "Camera") && has(&["a.mp3", "b.jpg"], "Artist"));
+        // Only folders.
+        assert_eq!(first(&[]), "Date modified Name");
+    }
+
     #[test]
     fn a_field_is_found_by_other_words() {
-        let songs = Kinds {
-            songs: true,
-            pictures: false,
-        };
+        let songs = kinds(&["a.mp3"]);
         let labels = |text: &str, kinds| {
             find(text, kinds)
                 .iter()
@@ -385,27 +456,17 @@ mod tests {
             ["Album artist", "Album", "Tracks", "Discs"]
         );
         assert_eq!(labels("lens", songs), [""; 0]);
-        assert_eq!(
-            labels(
-                "GPS",
-                Kinds {
-                    songs: false,
-                    pictures: true
-                }
-            ),
-            ["City", "Country"]
-        );
+        assert_eq!(labels("GPS", kinds(&["a.jpg"])), ["City", "Country"]);
+        // A phone's films know where and when, and nothing of a lens.
+        assert_eq!(labels("GPS", kinds(&["a.mov"])), ["City", "Country"]);
+        assert_eq!(labels("camera", kinds(&["a.mov"])), ["Camera"]);
         assert_eq!(labels("track n", songs), ["Track", "Tracks"]);
         assert_eq!(
-            labels("", Kinds::default()),
-            [
-                "Year",
-                "Name",
-                "Folder",
-                "Counter",
-                "Date modified",
-                "Ending"
-            ]
+            labels(
+                "",
+                kinds(&["a.pdf", "b.lbx", "c.stl", "d.svg", "e.zip", "f.txt"])
+            ),
+            ["Name", "Folder", "Counter", "Date modified", "Ending"]
         );
     }
 

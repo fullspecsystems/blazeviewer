@@ -163,7 +163,7 @@ fn what_the_paths_say_is_known_at_once() {
     let (files, folders) = (at(&["a.jpg", "b.txt"]), at(&["c"]));
     let desk = Desk::open(files, folders, Arc::new(|_| 0), Arc::new(|| {})).unwrap();
     let (version, plan) = desk.plan();
-    assert!(version > 0 && plan.kinds.pictures && !plan.kinds.songs && plan.folders);
+    assert!(version > 0 && plan.kinds.photos && !plan.kinds.songs && plan.folders);
     assert_eq!(
         (plan.names.len(), plan.place.as_str()),
         (3, "in \u{201c}Trip\u{201d}")

@@ -407,6 +407,8 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::RevealLastExport,
             Action::Delete,
             Action::DeletePermanent,
+            Action::Rename,
+            Action::AdvancedRename,
             Action::ToggleSelected,
             Action::ShowSelected,
             Action::SelectAll,
@@ -947,6 +949,9 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
             },
         ),
         (Action::DeleteSelected, vec![]),
+        // Explorer's key everywhere, and one without Fn on the Mac is Browse's own (the owner, 2026-12-29).
+        one(Action::Rename, "F2"),
+        (Action::AdvancedRename, vec![]),
         (Action::AddToAlbum, vec![]),
         (Action::AddSelectedToAlbum, vec![]),
         (Action::NewAlbum, vec![]),

@@ -17,6 +17,8 @@ use crate::rename_work::{Job, News, Renaming};
 pub struct RenameMany {
     /// The host has the dialog. Without it several files can't be renamed at once.
     pub has_dialog: bool,
+    /// The file on screen that somebody types another name for in the small dialog.
+    naming: Option<PathBuf>,
     desk: Option<Desk>,
     /// The last plan that the host was told about.
     seen: u64,
@@ -138,6 +140,59 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// The file on screen, if it can have another name. `None` says why, in a message.
+    fn shown_to_rename(&mut self) -> Option<PathBuf> {
+        if self.dialog_open || self.quitting() {
+            return None;
+        }
+        let item = self.displayed_item_for_file_action()?;
+        let path = self.source.path(item).map(Path::to_path_buf);
+        let Some(path) = path.filter(|_| self.can_modify_file()) else {
+            self.show_toast("This can't be renamed"); // it's in an archive, a page, or a photo library's
+            return None;
+        };
+        if self.batch_running() {
+            self.show_toast("Still working on the last command");
+            return None;
+        }
+        Some(path)
+    }
+
+    /// Rename for the file on screen: a small dialog with its name (the owner, 2026-12-29). In Browse the row has the field.
+    /// The dialog is about this file, whatever a slideshow shows meanwhile.
+    pub(super) fn rename_shown(&mut self) {
+        if let Some(path) = self.shown_to_rename() {
+            self.rename_many.naming = Some(path);
+            self.dialog_open = true;
+            let kind = contract::DialogKind::NameFile;
+            self.effects.push(contract::CoreEffect::ShowDialog(kind));
+        }
+    }
+
+    /// Advanced Rename for the file on screen.
+    pub(super) fn advanced_rename_shown(&mut self) {
+        if let Some(path) = self.shown_to_rename() {
+            self.rename_many(vec![path], Vec::new());
+        }
+    }
+
+    /// The name in that small dialog, as it is now.
+    pub fn file_to_name(&self) -> Option<String> {
+        let path = self.rename_many.naming.as_ref()?;
+        Some(path.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// And the one that somebody has typed there. `Err`: why it can't be that one, and the dialog stays.
+    pub fn name_file(&mut self, name: &str) -> Result<(), String> {
+        let Some(path) = self.rename_many.naming.clone() else {
+            return Ok(());
+        };
+        self.rename_file(&path, name)?;
+        self.rename_many.naming = None;
+        self.close_rename_dialog();
+        Ok(())
+    }
+
     /// Advanced Rename: the dialog for whatever is selected in Browse, also for one file.
     pub fn browse_rename_picked(&mut self) {
         if self.dialog_open || self.quitting() || !self.browse.rows_match() {
@@ -234,6 +289,10 @@ impl AppCore {
     pub(super) fn rename_dismissed(&mut self, kind: contract::DialogKind) {
         match kind {
             contract::DialogKind::RenameMany => self.rename_cancel(),
+            contract::DialogKind::NameFile => {
+                self.rename_many.naming = None;
+                self.dialog_open = false;
+            }
             contract::DialogKind::RenameQuestion => self.rename_answer(Answer::Stop),
             // Nobody has decided anything, so the list stays, and the next start asks again.
             contract::DialogKind::RenameInterrupted => {

@@ -375,11 +375,8 @@ pub fn new_names(
         Way::Add { text, after: true } => Doing::Pattern(read(&format!("%name%{}", plain(text)))?),
         Way::Add { text, after: false } => Doing::Pattern(read(&format!("{}%name%", plain(text)))?),
         Way::Number { name, digits, .. } => {
-            let gap = if name.trim().is_empty() { "" } else { " " };
-            Doing::Pattern(read(&format!(
-                "{}{gap}$num(%counter%,{digits})",
-                plain(name)
-            ))?)
+            // Nothing between them that nobody typed (the owner, 2026-12-29).
+            Doing::Pattern(read(&format!("{}$num(%counter%,{digits})", plain(name)))?)
         }
         Way::Replace { find, .. } if find.is_empty() => Doing::Same,
         Way::Replace { find, with, regex } => Doing::Replace {

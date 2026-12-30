@@ -52,6 +52,8 @@ pub enum Meaning {
     Trash,
     /// Somebody types another name for the selected file or folder.
     Rename,
+    /// The dialog with patterns and metadata, for what's selected.
+    AdvancedRename,
     NewFolder,
     /// The selected files, for Paste.
     Copy,
@@ -121,8 +123,6 @@ pub fn of_key(
         };
     match key {
         Enter | NumpadEnter if command => Meaning::View,
-        // Explorer's key everywhere, and one without Fn on the Mac (the owner, 2026-12-29).
-        F2 if plain => Meaning::Rename,
         KeyV if command => Meaning::Paste { moving: false },
         // Finder's Move Item Here. It has no Cut.
         KeyV if mac && mods.logo && mods.alt && !mods.ctrl && !mods.shift => {
@@ -133,6 +133,7 @@ pub fn of_key(
         KeyN if mods.shift && !mods.alt && mods.logo == mac && mods.ctrl != mac => {
             Meaning::NewFolder
         }
+        // Beside F2, which is the keymap's: one without Fn on the Mac (the owner, 2026-12-29).
         Enter | NumpadEnter if shift && mac => Meaning::Rename,
         ArrowUp if shift && grid => Meaning::Reach(Step::Lines(-1)),
         ArrowDown if shift && grid => Meaning::Reach(Step::Lines(1)),
@@ -187,6 +188,8 @@ pub fn of_command(action: Action) -> Meaning {
         Action::Refresh => Meaning::Refresh,
         // But not `DeleteSelected`, which is about the checked files in the viewer.
         Action::Delete => Meaning::Trash,
+        Action::Rename => Meaning::Rename,
+        Action::AdvancedRename => Meaning::AdvancedRename,
         Action::Copy => Meaning::Copy,
         // The keys to go through photos. Here they'd leave somebody with another photo than they had.
         Action::Next | Action::Prev | Action::Random | Action::RandomPrev | Action::SkipNext => {
@@ -380,9 +383,12 @@ mod tests {
             (Meaning::View, Meaning::View)
         );
         assert_ne!(view("ctrl", true), Meaning::View);
-        // Rename: F2 everywhere, and Shift-Return on the Mac.
-        let name =
-            |key, mods, mac| of_key(key, with(mods), None, Layout::List, mac) == Meaning::Rename;
+        // Rename: Shift-Return on the Mac, and everywhere the keymap's F2, or what somebody has instead.
+        let name = |key, mods, mac| {
+            let chord = with(mods).chord_with(key);
+            let action = crate::keymap::Keymap::defaults().action_for(&chord);
+            of_key(key, with(mods), action, Layout::List, mac) == Meaning::Rename
+        };
         assert!(name(F2, "", true) && name(F2, "", false) && name(Enter, "shift", true));
         assert!(!name(Enter, "shift", false) && !name(Enter, "", true) && !name(F2, "alt", true));
     }
@@ -434,6 +440,8 @@ mod tests {
         assert_eq!(of_command(Action::DeletePermanent), Meaning::AboutThePhoto);
         assert_eq!(of_command(Action::DeleteSelected), Meaning::AboutThePhoto);
         assert_eq!(of_command(Action::Delete), Meaning::Trash);
+        assert_eq!(of_command(Action::Rename), Meaning::Rename);
+        assert_eq!(of_command(Action::AdvancedRename), Meaning::AdvancedRename);
         assert_eq!(of_command(Action::QuickSort(0)), Meaning::AboutThePhoto);
     }
 }

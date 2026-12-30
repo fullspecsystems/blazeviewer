@@ -791,6 +791,8 @@ impl AppCore {
             // In a photo library that can be changed, deleting is the library's business.
             Action::DeleteSelected if self.library_can_change() => self.delete_from_library(true),
             Action::DeleteSelected => self.trash_selected(),
+            Action::Rename => self.rename_shown(),
+            Action::AdvancedRename => self.advanced_rename_shown(),
             Action::AddToAlbum => self.choose_album(None, false),
             Action::NewAlbum => self.name_album(None),
             Action::RenameAlbum => self.rename_album_here(),

@@ -523,3 +523,77 @@ fn folders_made_for_nothing_dont_stay_after_a_crash() {
         let _ = std::fs::remove_dir_all(&lists);
     }
 }
+
+/// F2 and File > Rename with the keys at the photo: a small dialog about the file on screen (the owner, 2026-12-29).
+#[test]
+fn the_file_on_screen_gets_another_name() {
+    let asked = |core: &mut AppCore| {
+        let asked = |e| {
+            matches!(
+                e,
+                contract::CoreEffect::ShowDialog(contract::DialogKind::NameFile)
+            )
+        };
+        core.effects.drain(..).any(asked)
+    };
+    let (trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    core.mark_resolved(0);
+    core.effects.clear();
+    core.dispatch_action(Action::Rename);
+    assert!(asked(&mut core));
+    assert_eq!(core.file_to_name().as_deref(), Some("a.jpg"));
+    // Once is enough, and what can't be a name stays in the dialog with the reason.
+    core.dispatch_action(Action::Rename);
+    assert!(!asked(&mut core));
+    assert!(core.name_file("a/b.jpg").is_err() && core.dialog_open);
+    assert_eq!(core.file_to_name().as_deref(), Some("a.jpg"));
+    core.name_file("ferry.jpg").unwrap();
+    assert!(!core.dialog_open && core.file_to_name().is_none());
+    let closed = |e: &_| matches!(e, contract::CoreEffect::CloseDialog);
+    assert!(core.effects.iter().any(closed));
+    until(&mut core, "the new name", |core| {
+        core.poll_quick_sort();
+        core.source.path(0) == Some(&*trip.0.join("ferry.jpg"))
+    });
+    assert_eq!(trip.now(), ["b.jpg=b.jpg", "ferry.jpg=a.jpg"]);
+}
+
+/// Its own name again, or Esc: nothing happens, and the next one can begin.
+#[test]
+fn no_other_name_changes_nothing() {
+    let (trip, mut core) = Trip::new(&["a.jpg"]);
+    core.mark_resolved(0);
+    core.dispatch_action(Action::Rename);
+    core.name_file("a.jpg").unwrap();
+    assert!(!core.dialog_open && !core.batch_running());
+    core.dispatch_action(Action::Rename);
+    assert!(core.dialog_open);
+    let kind = Some(contract::DialogKind::NameFile);
+    let gone = contract::DialogResult::Dismissed(kind);
+    core.handle(contract::CoreEvent::DialogResolved(gone));
+    assert!(!core.dialog_open && core.file_to_name().is_none());
+    assert_eq!(trip.now(), ["a.jpg=a.jpg"]);
+}
+
+/// Advanced Rename without Browse is about the file on screen as well, and in an archive there's nothing to rename.
+#[test]
+fn advanced_rename_takes_the_file_on_screen() {
+    let (_trip, mut core) = Trip::new(&["a.jpg", "b.jpg"]);
+    core.mark_resolved(1);
+    core.dispatch_action(Action::AdvancedRename);
+    let plan = core.rename_plan().expect("the dialog").1;
+    assert_eq!(*plan.names, ["b.jpg"]);
+    core.rename_cancel();
+    let mut core = test_core();
+    core.native_toast = true;
+    core.source = Arc::new(crate::app_core_impl::test_support::FakeArchive {
+        names: vec!["a/photo.jpg".to_string()],
+        container: std::env::temp_dir().join("deck.zip"),
+    });
+    core.mark_resolved(0);
+    core.dispatch_action(Action::Rename);
+    core.dispatch_action(Action::AdvancedRename);
+    assert!(!core.dialog_open && core.rename_plan().is_none());
+    let said = core.toast_native.as_ref().map(|t| t.message.as_str());
+    assert_eq!(said, Some("This can't be renamed"));
+}

@@ -7144,7 +7144,8 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         // For photo libraries, which this shell doesn't open.
         contract::DialogKind::GoToDate
         | contract::DialogKind::ChooseAlbum
-        | contract::DialogKind::NameAlbum => None,
+        | contract::DialogKind::NameAlbum
+        | contract::DialogKind::NameFile => None,
         contract::DialogKind::RenameMany => Some(dialog::DialogKind::RenameMany),
         contract::DialogKind::RenameQuestion => Some(dialog::DialogKind::RenameQuestion),
         contract::DialogKind::RenameInterrupted => Some(dialog::DialogKind::RenameInterrupted),
