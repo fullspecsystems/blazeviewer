@@ -1824,8 +1824,10 @@ pub fn default_picker_dir(is_there: impl Fn(&Path) -> bool) -> PathBuf {
 pub(crate) fn usual_folders() -> Vec<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     let home = home.map(PathBuf::from);
+    // The Pictures the system has, which OneDrive, a move to another drive or `~/Bilder` may have put elsewhere, then the
+    // home. Read from this computer's settings: nothing here looks at a folder.
     home.into_iter()
-        .flat_map(|h| [h.join("Pictures"), h])
+        .flat_map(|h| [crate::user_folders::pictures(&h), h])
         .collect()
 }
 

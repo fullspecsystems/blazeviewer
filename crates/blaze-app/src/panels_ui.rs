@@ -411,6 +411,9 @@ pub struct WelcomePanel {
     pub browse_open: bool,
     /// Browse is part of the app: Open Folder is in the File menu only, while Browse is open too, as on the Mac.
     pub browse: bool,
+    /// Files dropped on the window arrive: on Windows and with X11, not yet on Wayland (task #375). Without that, the
+    /// screen doesn't offer it.
+    pub drops: bool,
 }
 
 /// Open Folder beside Browse Files as well, should the owner want it back.
@@ -647,6 +650,7 @@ impl PanelFrame {
             browse_key: (crate::browse_pane::kind().is_some())
                 .then(|| core.shortcut_for(Action::Browse)),
             browse_open: core.browse_visible(),
+            drops: true,
             browse: crate::browse_pane::kind().is_some(),
         });
         PanelFrame {
@@ -2081,16 +2085,18 @@ fn welcome_panel(
                 ui.add_space(OPEN_STACK_GAP);
             }
             // Centered under the button column. It takes the column's width and may be wider than
-            // it, so the buttons stay put.
-            let hint = tip_text(ui, p, "or drag and drop here");
-            let (hrect, _) =
-                ui.allocate_exact_size(egui::vec2(w, hint.size().y), egui::Sense::hover());
-            paint_vtext(
-                ui,
-                hrect.center().x - hint.size().x / 2.0,
-                hrect.center().y,
-                &hint,
-            );
+            // it, so the buttons stay put. Only where a drop arrives.
+            if welcome.drops {
+                let hint = tip_text(ui, p, "or drag and drop here");
+                let (hrect, _) =
+                    ui.allocate_exact_size(egui::vec2(w, hint.size().y), egui::Sense::hover());
+                paint_vtext(
+                    ui,
+                    hrect.center().x - hint.size().x / 2.0,
+                    hrect.center().y,
+                    &hint,
+                );
+            }
         });
     if !welcome.message_up {
         navigation_tips(ctx, p, welcome, opens.response.rect.bottom(), left);
@@ -5799,6 +5805,7 @@ mod tests {
             browse_key: None,
             browse_open: false,
             browse: false,
+            drops: true,
         };
         change(&mut welcome);
         let mut painted = egui::FullOutput::default();
@@ -5822,6 +5829,18 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Where nothing dropped on the window arrives (Wayland, task #375), the screen doesn't offer it; the buttons stay.
+    #[test]
+    fn the_drop_line_is_only_where_a_drop_arrives() {
+        let size = egui::vec2(800.0, 600.0);
+        let has = |texts: &[(String, egui::Rect)], s: &str| texts.iter().any(|(t, _)| t == s);
+        let with = welcome_texts(size, |_| {});
+        assert!(has(&with, "or drag and drop here"));
+        let without = welcome_texts(size, |w| w.drops = false);
+        assert!(!has(&without, "or drag and drop here"));
+        assert!(has(&without, "Open File"));
     }
 
     #[test]

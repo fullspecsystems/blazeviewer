@@ -681,6 +681,14 @@ impl DecodePool {
                          preview: bool,
                          purpose: Purpose,
                          cancel: &AtomicBool| {
+            // A tile isn't worth downloading a file for: one that's only in the cloud has its icon (OneDrive's folder
+            // backup makes Pictures such a folder). Opening it on purpose still brings it.
+            if source
+                .path(item)
+                .is_some_and(crate::browse_counts::only_in_the_cloud)
+            {
+                return Err(DecodeError::NothingToShow("It's only in the cloud.".into()));
+            }
             let img = decode(source, item, fit, preview, purpose, cancel)?;
             let edge = fit.map_or(crate::thumbs::THUMB_EDGE, |f| f.max_width);
             let tile = blaze_decode::derive_thumbnail(img, edge);

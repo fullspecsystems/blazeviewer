@@ -198,6 +198,7 @@ pub mod track_details;
 /// What an audio file shows as its picture (task #179).
 pub mod track_picture;
 pub mod transcription;
+pub mod user_folders;
 pub mod vector_detail;
 pub mod video;
 pub mod video_native;
