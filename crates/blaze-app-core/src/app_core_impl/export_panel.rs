@@ -388,8 +388,13 @@ impl AppCore {
         if !self.export_mode_active() {
             // Command-Return is the last step of an export and never the first (the owner, 2026-12-30): in Browse's list it's View, and somebody who thinks that the
             // list has the keys gets no panel for it. Another key that somebody has given Export opens the panel, as the menu does.
-            return matches!(key, BlazeKey::Enter | BlazeKey::NumpadEnter)
+            let enter = matches!(key, BlazeKey::Enter | BlazeKey::NumpadEnter)
                 && matches!(res, contract::KeyResolution::OneShot(Action::Export));
+            let opens = self.keymap_shortcut(Action::ExportMode);
+            if enter && self.displayed_item.is_some() && !opens.is_empty() {
+                self.show_toast(&format!("Press {opens} to export"));
+            }
+            return enter;
         }
         // Export… is the panel's highlighted button, so Enter presses it, whatever the key does
         // elsewhere (task #241).
@@ -582,8 +587,12 @@ mod tests {
         };
         for enter in ["Enter", "NumpadEnter"] {
             let mut core = core_on(&["a.jpg"]);
+            core.native_toast = true;
             key(&mut core, &format!("{main}+{enter}"));
             assert!(!core.export_mode_active() && !core.export.busy(), "{enter}");
+            let opens = core.keymap_shortcut(Action::ExportMode);
+            let said = core.toast_native.take().map(|t| t.message);
+            assert_eq!(said, Some(format!("Press {opens} to export")));
             key(&mut core, "E");
             key(&mut core, &format!("{main}+{enter}"));
             assert!(core.export.busy(), "{enter}");

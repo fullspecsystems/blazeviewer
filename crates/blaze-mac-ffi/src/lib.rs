@@ -4303,7 +4303,7 @@ impl AppCoreHandle {
         };
         let map = self.keymap_draft.as_ref().unwrap_or(&self.core.keymap);
         map.menu_hint(action, space_toggles_video)
-            .map(|c| c.mac_symbol_editor())
+            .map(|c| c.in_a_menu(c.mac_symbol_editor()))
             .unwrap_or_default()
     }
 

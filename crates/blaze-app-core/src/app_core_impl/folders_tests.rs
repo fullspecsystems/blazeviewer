@@ -544,7 +544,8 @@ fn a_moved_folder_goes_back_once_its_name_is_free() {
     std::fs::rename(&old, root.join("kept")).unwrap();
     core.undo();
     done(&mut core);
-    assert!(!now.exists() && old.is_dir(), "{}", said(&core));
+    assert!(!now.exists() && old.is_dir());
+    assert_eq!(said(&core), "out is back where it was");
 }
 
 /// While the question is on screen another file takes the place of one of them. Yes was about the first one.

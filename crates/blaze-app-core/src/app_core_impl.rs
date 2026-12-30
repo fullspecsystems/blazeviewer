@@ -739,7 +739,15 @@ impl AppCore {
             Action::ZoomIn => self.zoom_step(1.25),
             Action::ZoomOut => self.zoom_step(0.8),
             Action::ScaleFit => self.set_scale_mode(ScaleMode::Fit),
-            Action::ScaleFill => self.set_scale_mode(ScaleMode::Fill),
+            Action::ScaleFill => {
+                // Until 0.12 its key was Fit's. Whoever presses it once more is looking for that one.
+                let already = self.view.mode == ScaleMode::Fill && self.view.zoom == 1.0;
+                self.set_scale_mode(ScaleMode::Fill);
+                let fit = self.keymap_shortcut(Action::ScaleFit);
+                if already && !fit.is_empty() {
+                    self.show_toast(&format!("Fit is {fit}"));
+                }
+            }
             Action::ScaleOriginal => self.set_scale_mode(ScaleMode::Original),
             Action::ToggleOriginal => {
                 let next = if self.view.mode == ScaleMode::Original {

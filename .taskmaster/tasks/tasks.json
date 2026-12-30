@@ -2935,6 +2935,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 408,
+        "title": "Quick Sort Key in Browse's own sidebar",
+        "description": "Fabio, 2026-12-30: a folder's right-click menu in the Folders panel can give it a Quick Sort key, and the one in Browse's sidebar can't. Look at whether it belongs there, or whether Settings > Quick Sort is enough.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

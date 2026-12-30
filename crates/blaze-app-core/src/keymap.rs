@@ -166,6 +166,14 @@ impl KeyChord {
         format!("{}{}", self.modifier_words(), self.key_name(key))
     }
 
+    /// What a menu calls it, given its label: Command with = is Zoom In in every program, and all of them call that key +.
+    pub fn in_a_menu(&self, label: String) -> String {
+        match self.code == BlazeKey::Equal && (self.ctrl || self.logo) && !self.shift {
+            true => label.replace('=', "+"),
+            false => label,
+        }
+    }
+
     /// The key's name for people. `us` is what it's called on a US keyboard, and on every other for a key that's
     /// reached by what it prints. One that the keyboard in use doesn't print goes by its place, and is called by
     /// what's on it there ([`set_printed_keys`]). Not with Ctrl or Command: a keyboard may print something else
@@ -1542,6 +1550,10 @@ mod tests {
             let both = chord(&format!("{main}+{key}"));
             assert_eq!(km.menu_hint(action, false), both, "{action:?}");
         }
+        let zoom = km.menu_hint(Action::ZoomIn, false).unwrap();
+        assert_eq!(zoom.in_a_menu(zoom.word_label()), format!("{main}++"));
+        let out = km.menu_hint(Action::ZoomOut, false).unwrap();
+        assert_eq!(out.in_a_menu(out.word_label()), format!("{main}+-"));
         // The others that only have a bare key show that.
         assert_eq!(km.menu_hint(Action::CompareToggle, false), chord("Y"));
     }

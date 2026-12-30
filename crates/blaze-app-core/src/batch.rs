@@ -220,8 +220,13 @@ impl Batch {
                     from: to.clone(),
                     to: from.clone(),
                 };
+                // Taking a move back is a rename for the disk, and for nobody else.
+                let says = match from.parent() != to.parent() {
+                    true => format!("{now} is back where it was"),
+                    false => format!("Renamed to {now}"),
+                };
                 self.folders.push(Moved { from, to });
-                (format!("Renamed to {now}"), Some(back))
+                (says, Some(back))
             }
             FolderWork::Move { from, .. } if done.stayed => {
                 self.folders_there.push(at.clone());

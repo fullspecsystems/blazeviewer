@@ -362,8 +362,12 @@ impl AppCore {
                 .get(slot)
                 .is_some_and(|s| s.folder.is_some()),
         };
-        let keys = self.shortcut_for(Action::QuickSort(slot as u8));
-        if set && !keys.is_empty() {
+        // Somebody's own key for it isn't news to them.
+        let action = Action::QuickSort(slot as u8);
+        let ours =
+            self.keymap.bindings_for(action) == crate::Keymap::defaults().bindings_for(action);
+        let keys = self.shortcut_for(action);
+        if set && ours && !keys.is_empty() {
             self.show_toast(&format!("Quick Sort is {keys} now"));
         }
     }
@@ -983,7 +987,14 @@ mod tests {
         press_with(&mut core, BlazeKey::Digit2, true);
         settle(&mut core);
         assert!(t.path("out/a.jpg").exists());
-        // The person's own key for it, and nothing to say.
+        // Their own key for the slot isn't news to them.
+        let f3 = crate::KeyChord::parse("F3").unwrap();
+        core.keymap.set_slot(Action::QuickSort(1), 0, f3);
+        said(&mut core);
+        press_with(&mut core, BlazeKey::Digit2, false);
+        assert!(!said(&mut core).unwrap_or_default().contains("Quick Sort"));
+        core.keymap.reset_to_defaults();
+        // And a bare digit that does something else says nothing.
         let own = crate::KeyChord::parse("2").unwrap();
         core.keymap.set_slot(Action::MuteLiveAudio, 1, own);
         said(&mut core);

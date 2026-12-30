@@ -175,7 +175,7 @@ impl AppCore {
         };
         let sections = vec![
             section(
-                "Browse",
+                "Navigation",
                 vec![
                     row("Next image", sc(Action::Next)),
                     row(
