@@ -2115,7 +2115,9 @@ impl App {
                 #[cfg(windows)]
                 browse_pane::Event::Menu(ask) => {
                     let put = self.core.browse_put_checked_titles(ask.folder());
-                    browse_native::show_menu(&ask, put);
+                    // New folder only where a folder is listed: not among folders viewed together.
+                    let listed = self.core.browse_view().folder.is_some();
+                    browse_native::show_menu(&ask, put, listed);
                 }
                 #[cfg(windows)]
                 browse_pane::Event::NameTreeFolder(path) => {

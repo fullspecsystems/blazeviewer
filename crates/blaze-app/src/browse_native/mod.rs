@@ -905,8 +905,8 @@ impl MenuAsk {
 }
 
 /// The menu asked for, with Move and Copy Checked Files called `put` (`None`: there's nothing for them to do, and they're
-/// grey).
-pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>) {
+/// grey). `listed`: a folder on disk is listed, which New folder goes into.
+pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>, listed: bool) {
     match ask {
         MenuAsk::Folder {
             owner,
@@ -926,7 +926,7 @@ pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>) {
             Some(*picked),
             Some(put),
         ),
-        MenuAsk::Empty { owner, x, y } => view_menu(hwnd(*owner), *x, *y, put),
+        MenuAsk::Empty { owner, x, y } => view_menu(hwnd(*owner), *x, *y, put, listed),
     }
 }
 
@@ -5672,7 +5672,7 @@ unsafe fn list_proc_body(
 }
 
 /// A right-click beside the rows, as Explorer's View: three sizes of icons, or the details.
-fn view_menu(list: HWND, x: i32, y: i32, put: Option<[String; 2]>) {
+fn view_menu(list: HWND, x: i32, y: i32, put: Option<[String; 2]>, listed: bool) {
     const DETAILS: usize = 10;
     let (grid, size) = SHARED.with(|s| (s.borrow().grid, s.borrow().size));
     let mut items: Vec<_> = PRESETS
@@ -5686,7 +5686,8 @@ fn view_menu(list: HWND, x: i32, y: i32, put: Option<[String; 2]>) {
     const NEW_FOLDER: usize = 20;
     items.push((DETAILS, "Details", if grid { 0 } else { MF_CHECKED }));
     items.push((0, "", 0));
-    items.push((NEW_FOLDER, "New folder", 0));
+    // Grey among folders viewed together, where there's no one folder to put it in.
+    items.push((NEW_FOLDER, "New folder", if listed { 0 } else { MF_GRAYED }));
     let mut puts = Vec::new();
     put_items(&mut puts, &put);
     items.extend(puts.iter().map(|(id, w, f)| (*id, w.as_str(), *f)));
