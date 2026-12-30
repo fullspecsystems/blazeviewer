@@ -294,6 +294,12 @@ impl Thumbs {
         THUMB_MAX_FILL_JOBS.saturating_sub(self.waiting.len())
     }
 
+    /// TEST ONLY: so many pictures of other photos wait for the cache.
+    #[cfg(test)]
+    pub fn others_wait(&mut self, items: std::ops::Range<usize>, img: &DecodedImage) {
+        self.waiting.extend(items.map(|i| (i, img.clone())));
+    }
+
     /// Whether it's time to plan the next tiles: one plan covers [`THUMB_MAX_FILL_JOBS`] at most, and
     /// the panels only speak up when they're scrolled. `lost` names photos that can't be shown at all.
     ///

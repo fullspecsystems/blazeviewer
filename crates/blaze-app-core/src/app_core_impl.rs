@@ -3564,17 +3564,19 @@ impl AppCore {
                 .collect();
             if let Some(cur) = self.playlist.current() {
                 let demand = self.thumbs.demand(cur);
-                for it in self.thumbs.cache.fill_plan(
-                    &demand,
-                    self.playlist.len(),
-                    self.thumbs.room(),
-                    |it| {
+                // Never fewer than are under way. What waits for the cache can also come from the photos around the current one, and a plan with
+                // less room called off the last tile while it was decoded, only to order it again (a busy PC, 2026-12-30).
+                let room = self.thumbs.room().max(self.pool.tiles_under_way());
+                for it in self
+                    .thumbs
+                    .cache
+                    .fill_plan(&demand, self.playlist.len(), room, |it| {
                         self.failed.contains(&it)
                             || self.thumbs.failed.contains(&it)
                             || self.thumbs.pending_now(it)
                             || pending_tiles.contains(&it)
-                    },
-                ) {
+                    })
+                {
                     if self.failed.contains(&it)
                         || self.thumbs.failed.contains(&it)
                         || pending_items.contains(&it)
