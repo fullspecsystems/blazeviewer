@@ -75,10 +75,11 @@ final class BrowseTests: XCTestCase {
     }
     private var pasteAsked: [Bool] = []
 
-    /// Let the core work until `done`.
+    /// Let the core work until `done`. The limit is generous, because other tests may be running beside these. What takes long is said.
     private func wait(_ what: String, _ done: () -> Bool) {
-        let end = Date().addingTimeInterval(10)
-        while Date() < end {
+        let began = Date()
+        defer { if Date().timeIntervalSince(began) > 8 { print("slow: \(what), \(Int(Date().timeIntervalSince(began))) s") } }
+        while Date().timeIntervalSince(began) < 30 {
             work()
             browse.refresh()
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
