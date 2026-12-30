@@ -503,6 +503,7 @@ struct BrowseSidebar: NSViewRepresentable {
         private var pointedAt: BrowseSideRow? { rows.indices.contains(table.clickedRow) ? rows[table.clickedRow] : nil }
 
         @objc private func clicked() {
+            TextFocus.leaveField(in: table.window)
             switch pointedAt {
             case .folder(let i): model.clickTree(model.treeRow(i))
             case .place(let place, _): model.goTo(place.path)

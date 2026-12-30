@@ -75,9 +75,9 @@ fn for_window(
     cancel: &AtomicBool,
     facts: bool,
 ) -> Result<DecodedImage, DecodeError> {
-    let (mut tags, mut size) = (Tags::default(), 0);
+    let (mut tags, mut size, mut unread) = (Tags::default(), 0, true);
     if let Ok(mut file) = song.open(Budget::COVER_AND_TAGS, Some(cancel)) {
-        size = file.len();
+        (size, unread) = (file.len(), false);
         let (cover, found, stopped) = cover_of(file.as_mut(), song.folder(), fit);
         was_cancelled(&stopped)?;
         if let Some(cover) = cover {
@@ -98,7 +98,10 @@ fn for_window(
         format: codec.into(),
         ..Default::default()
     });
-    let song = track_details::card(&tags, song.name(), size, &facts);
+    let song = blaze_decode::SongCard {
+        unread,
+        ..track_details::card(&tags, song.name(), size, &facts)
+    };
     Ok(DecodedImage {
         song: Some(song.into()),
         ..crate::engine::clear_pixel(codec)
@@ -735,5 +738,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Its drive goes while it's on screen, and its picture is made again for another size of the window. What was known of it stays (Fabio, 2026-12-30), and what
+    /// was made without the file goes as soon as it can be read.
+    #[test]
+    fn a_song_that_isnt_there_keeps_its_card() {
+        use blaze_source::FsSource;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mp3");
+        let source = FsSource::new(vec![path.clone()]);
+        let look = || {
+            let never = AtomicBool::new(false);
+            on_screen(SongFile::new(&source, 0), "MP3", FIT, &never)
+                .unwrap()
+                .song
+        };
+        let renewed = |known: &Option<Arc<_>>, new: &Option<Arc<_>>| {
+            let mut card = known.clone();
+            blaze_decode::SongCard::renew(&mut card, new);
+            card
+        };
+        std::fs::write(&path, song("Night Drive", None)).unwrap();
+        let known = look();
+        let card = known.as_ref().unwrap();
+        assert_eq!((&*card.title, card.unread), ("Night Drive", false));
+        std::fs::remove_file(&path).unwrap();
+        let gone = look();
+        let card = gone.as_ref().unwrap();
+        assert_eq!((&*card.title, card.unread), ("a", true));
+        assert!(!card.rows.iter().any(|(what, _)| *what == "Size"));
+        assert_eq!(renewed(&known, &gone), known);
+        assert_eq!(renewed(&gone, &known), known);
+        assert_eq!(renewed(&None, &gone), gone, "better than nothing");
+        // A cover comes without a card. It takes the place of one that says nothing, and any other stays as before.
+        std::fs::write(&path, song("Night Drive", Some(&png(200)))).unwrap();
+        let cover = look();
+        assert!(cover.is_none());
+        assert_eq!(renewed(&gone, &cover), None);
+        assert_eq!(renewed(&known, &cover), known);
     }
 }

@@ -43,6 +43,13 @@ enum TextFocus {
         (responder as? NSTextView)?.isEditable == true
     }
 
+    /// Somebody clicks in a list, which never takes the keyboard from AppKit: its keys go through the app's monitor. A field that was being typed in would keep it,
+    /// and a click on a photo's row left the keys in the filter (Fabio, 2026-12-30).
+    static func leaveField(in window: NSWindow?) {
+        guard let window, (window.firstResponder as? NSTextView)?.isFieldEditor == true else { return }
+        window.makeFirstResponder(nil)
+    }
+
     /// Whether an input method is in the middle of a word there: Japanese, Chinese or Korean being typed, with the
     /// letters so far underlined. Return, Esc and the arrows are the input method's then.
     static func isComposing(_ responder: NSResponder?) -> Bool {

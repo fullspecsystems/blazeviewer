@@ -8,6 +8,13 @@ use super::*;
 use std::path::Path;
 use std::process::Command;
 
+/// One of these tests at a time: on Windows they share the letter, and would take it from each other.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct Drive {
     dir: tempfile::TempDir,
     at: PathBuf,
@@ -159,6 +166,7 @@ const FILM: u64 = 5 << 30;
 #[test]
 #[ignore = "tears a drive away: a disk image on the Mac, Q: on Windows"]
 fn a_drive_torn_away() {
+    let _one = alone();
     let (_dir, root) = tree(&["trip/a.jpg", "trip/b.jpg"]);
     let drive = Drive::new("40g");
     let bulk = root.join("bulk");
@@ -298,6 +306,66 @@ fn a_drive_torn_away() {
         std::fs::remove_dir_all(&there).unwrap();
         std::fs::create_dir(&there).unwrap();
     }
+}
+
+/// Photos from one folder of the drive to another: both go at once, and the photo under way fails in its own way, before the
+/// others. The reason was missing in 15 of 20 (Armin, ARM64, 2026-12-30).
+#[test]
+#[ignore = "tears a drive away: a disk image on the Mac, Q: on Windows"]
+fn a_drive_torn_away_between_two_of_its_folders() {
+    let _one = alone();
+    let (_dir, root) = tree(&["trip/a.jpg"]);
+    let drive = Drive::new("1g");
+    let mut said = Vec::new();
+    for round in 0..40 {
+        // Folders of its own for each round: Windows may still hold a file of the last one.
+        let (from, to) = (
+            drive.at.join(format!("from{round}")),
+            drive.at.join(format!("there{round}")),
+        );
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        let names_of: Vec<String> = (0..400).map(|n| format!("{n:03}.jpg")).collect();
+        for name in &names_of {
+            std::fs::write(from.join(name), vec![7u8; 4096]).unwrap();
+        }
+        let mut core = viewing(&root, "trip", 0);
+        core.persist_prefs = false;
+        core.native_toast = true;
+        core.browse_to(to.clone());
+        settle(&mut core);
+        let files = names_of.iter().map(|name| from.join(name)).collect();
+        assert!(core.browse_paste(files, round % 2 == 0));
+        while names(&to).len() < 20 + round * 5 && core.batch_running() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drive.gone();
+        let end = Instant::now() + Duration::from_secs(60);
+        while core.batch_running() && Instant::now() < end {
+            core.now = Instant::now();
+            core.tick();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!core.batch_running(), "round {round}: it never ended");
+        said.push(core.toast_native.as_ref().map(|t| t.message.clone()));
+        drop(core);
+        drive.back();
+        let whole = |p: PathBuf| std::fs::metadata(p).is_ok_and(|m| m.len() == 4096);
+        for name in &names_of {
+            let there = whole(from.join(name)) || whole(to.join(name));
+            assert!(there, "round {round}: {name} is lost");
+        }
+    }
+    let why = "The drive or folder isn't there anymore.";
+    // On one drive the Mac moves by renaming, and copies without copying what's in the files. Often all of them are there before the drive goes, and that's what
+    // it says.
+    let in_time = |s: &str| s.starts_with("400 photos ") && !s.contains("couldn't");
+    let (in_time, torn): (Vec<_>, Vec<_>) =
+        (said.iter().flatten()).partition(|s| cfg!(target_os = "macos") && in_time(s));
+    assert_eq!(in_time.len() + torn.len(), 40, "one said nothing");
+    assert!(torn.len() >= 10, "{} were too fast", in_time.len());
+    let without: Vec<_> = torn.iter().filter(|s| !s.ends_with(why)).collect();
+    assert!(without.is_empty(), "{} of 40: {without:?}", without.len());
 }
 
 /// A heavy film and an hour of sound, in the middle of them. BLAZE_TORN_FILM: an MKV that's much larger than what's read ahead.

@@ -21,10 +21,15 @@ final class RenamePanel: NSPanel, NSWindowDelegate {
         isRestorable = false
         collectionBehavior = .fullScreenAuxiliary
         contentView = NSHostingView(
-            rootView: RenameView(rename: rename) { [weak self] title, place in
-                self?.title = title
-                self?.subtitle = place
-            })
+            rootView: RenameView(
+                rename: rename,
+                titled: { [weak self] title, place in
+                    self?.title = title
+                    self?.subtitle = place
+                },
+                changed: { [weak self] in
+                    DispatchQueue.main.async { self?.enterNewField() }
+                }))
         contentMinSize = RenameView.least
         delegate = self
         place(remembers: remembers)
@@ -90,6 +95,12 @@ final class RenamePanel: NSPanel, NSWindowDelegate {
         makeKeyAndOrderFront(nil)
         // SwiftUI makes its fields with the first layout, and gives none of them the keys (Fabio, 2026-12-29).
         DispatchQueue.main.async { [weak self] in self?.enterFirstField() }
+    }
+
+    /// The field that had the keys went with its way of renaming, and typing went nowhere (Fabio, 2026-12-30). Whoever goes through the ways with the arrows stays there.
+    func enterNewField() {
+        contentView?.layoutSubtreeIfNeeded()
+        if firstResponder === self { enterFirstField() }
     }
 
     func enterFirstField() {

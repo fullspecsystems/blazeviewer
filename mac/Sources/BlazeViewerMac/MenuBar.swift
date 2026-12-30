@@ -61,6 +61,7 @@ final class MenuBar: NSObject {
     /// Cached because the badges are also refreshed outside `sync` (install, a Settings
     /// save), and they must agree with the state the menu last applied.
     private var spaceTogglesVideo = false
+    private weak var redo: NSMenuItem?
     /// The last `MenuStateFfi.step_keys` applied (0 = the slideshow's `[` / `]`).
     private var stepKeys: UInt8 = 0
     /// Undo as the core last described it: whether there is one, and its name.
@@ -435,8 +436,23 @@ final class MenuBar: NSObject {
         }
     }
 
+    /// Only text has one so far (task #370). It could always be chosen and did nothing (Fabio, 2026-12-30).
+    private func redoItem() -> NSMenuItem {
+        let item = textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift])
+        item.isEnabled = false
+        redo = item
+        return item
+    }
+
+    static func nameRedo(_ redo: NSMenuItem, _ text: NSTextView?) {
+        let typed = text.flatMap { $0.isEditable ? $0.undoManager : nil }
+        redo.isEnabled = typed?.canRedo ?? false
+        redo.title = typed?.redoMenuItemTitle ?? "Redo"
+    }
+
     /// Undo belongs to the text being edited while there is some, and to files otherwise.
     private func refreshUndo() {
+        if let redo { Self.nameRedo(redo, TextFocus.view) }
         guard let undo = items["undo"] else { return }
         if let text = TextFocus.view, text.isEditable {
             undo.isEnabled = text.undoManager?.canUndo ?? false
@@ -795,7 +811,7 @@ final class MenuBar: NSObject {
             delete: [], sort: "Move Checked To")
         main.addItem(submenu("Edit", [
             item("undo", "Undo", key: "z"),
-            textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift]),
+            redoItem(),
             sep(),
             textItem("Cut", #selector(NSText.cut(_:)), key: "x"),
             item("copy", "Copy", key: "c"),

@@ -503,7 +503,12 @@ fn the_folder_is_read_again_when_the_viewers_changes() {
     assert_eq!(rows(&core), ["new", "three.jpg", "two.jpg"]);
     // Closed and open again: what came meanwhile is there.
     core.show_browse(false);
-    assert_eq!(core.tree_readers.threads(), 0);
+    // A reader answers first and signs off after that.
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while core.tree_readers.threads() > 0 {
+        assert!(std::time::Instant::now() < end, "nobody reads any more");
+        std::thread::yield_now();
+    }
     std::fs::write(root.join("other/four.jpg"), b"x").unwrap();
     core.show_browse(true);
     assert_eq!(

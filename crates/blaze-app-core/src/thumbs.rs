@@ -88,6 +88,9 @@ pub struct Thumbs {
     /// stays false until the panel is actually opened. A folder with no videos
     /// never turns either on, so the zero-cost-when-unused property holds.
     pub capture: bool,
+    /// TEST ONLY: whoever has it keeps the scaler from beginning the next picture.
+    #[cfg(test)]
+    pub scaler: Arc<std::sync::Mutex<()>>,
     /// Items whose *thumb* fill decode failed — never re-planned (no retry loop).
     /// Distinct from `AppCore::failed` (display failures), which is also skipped.
     pub failed: HashSet<usize>,
@@ -137,6 +140,8 @@ impl Default for Thumbs {
             cache: ThumbCache::new(THUMB_BUDGET_BYTES),
             enabled: false,
             capture: false,
+            #[cfg(test)]
+            scaler: Default::default(),
             diag: None,
             failed: HashSet::new(),
             follow: FollowState::default(),
@@ -185,10 +190,14 @@ impl Thumbs {
         let (tx, job_rx) = sync_channel::<DeriveJob>(DERIVE_QUEUE);
         let (res_tx, rx): (Sender<DeriveResult>, Receiver<DeriveResult>) =
             std::sync::mpsc::channel();
+        #[cfg(test)]
+        let scaler = self.scaler.clone();
         std::thread::Builder::new()
             .name("thumb-derive".into())
             .spawn(move || {
                 while let Ok(job) = job_rx.recv() {
+                    #[cfg(test)]
+                    drop(scaler.lock());
                     if let Some(thumb) = blaze_decode::derive_thumbnail(job.img, THUMB_EDGE) {
                         if res_tx
                             .send(DeriveResult {

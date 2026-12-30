@@ -279,6 +279,7 @@ final class BrowseTile: NSView, NSDraggingSource {
         pressed = nil
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         guard let model = grid?.model else { return }
+        TextFocus.leaveField(in: window)
         // As in the list: Command adds this one or takes it out, Shift selects through to it, and neither changes the photo.
         if event.clickCount == 2 {
             model.open(from.at)

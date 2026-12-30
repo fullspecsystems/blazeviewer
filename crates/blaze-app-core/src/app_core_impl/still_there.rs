@@ -23,9 +23,13 @@ pub struct StillThere {
 #[derive(Default)]
 struct Lost {
     asking: Option<(usize, Receiver<Looked>)>,
+    /// Another card has come up meanwhile, or the same one again. What the drive says now may be from before that.
+    asked_again: bool,
     /// Some weren't there when one was looked for last.
     some: bool,
     again: Option<Instant>,
+    /// The song whose card has nothing in it that has been looked for, and in which deck.
+    song: Option<(u64, usize)>,
 }
 
 struct Looked {
@@ -107,6 +111,14 @@ impl AppCore {
     }
 
     fn look_again_on(&mut self, drive: &Path) {
+        // What couldn't be read of the one on screen, like how long a song is.
+        let here = self.displayed_item.filter(|&i| {
+            let path = self.source.path(i);
+            path.is_some_and(|p| p.starts_with(drive))
+        });
+        if let Some(item) = here {
+            self.details_come_up(item);
+        }
         if (self.browse_view().folder).is_some_and(|f| f.starts_with(drive)) {
             self.browse_refresh();
         }
@@ -138,6 +150,7 @@ impl AppCore {
     /// The card of a photo that can't be shown is up: is its file there at all? One question at a time, however fast they go by.
     pub(super) fn look_for_the_file(&mut self, item: usize) {
         if self.still_there.lost.asking.is_some() {
+            self.still_there.lost.asked_again = true;
             return;
         }
         let Some(path) = self.viewed_from(item) else {
@@ -165,15 +178,29 @@ impl AppCore {
                 Ok(looked) => (*item, Some(looked)),
             };
             (lost.asking, lost.again) = (None, Some(now + AGAIN));
+            let too_early = std::mem::take(&mut lost.asked_again);
             if let Some(looked) = looked {
                 self.looked_for(item, looked);
             }
+            if let Some(card) = self
+                .displayed_item
+                .filter(|_| too_early && self.failure_presented())
+            {
+                self.look_for_the_file(card);
+                return Some(now + SOON);
+            }
         }
+        let some = self.still_there.lost.some;
+        let song = self.unread_song();
+        let deck = self.content_gen;
+        let new = song.filter(|&i| self.still_there.lost.song != Some((deck, i)));
         let card = self.displayed_item.filter(|i| self.failed.contains(i));
-        let item = card.filter(|_| self.still_there.lost.some)?;
+        let item = card.or(song).filter(|_| some).or(new)?;
+        self.still_there.lost.song = song.map(|i| (deck, i));
         let named = |r: &crate::engine::FailReason| r.isnt_there();
         // Another one than was asked about says what's wrong at once.
         let known = self.failed_reason.get(&item).is_some_and(named);
+        let known = known || new.is_none() && song.is_some();
         let again = self.still_there.lost.again.filter(|&t| known && now < t);
         if again.is_none() {
             self.look_for_the_file(item);
@@ -227,12 +254,23 @@ impl AppCore {
             .copied()
             .collect();
         failed.into_iter().for_each(|item| self.retry_recover(item));
+        if self.unread_song().is_some() {
+            // Its picture is made again as after a drag at the window's edge, and it plays on.
+            self.invalidate_geometry();
+            self.refresh_after_geometry_change();
+        }
         if self.video.is_none() {
             self.presented_epoch = None;
         }
         self.request_prefetch();
         self.browse_refresh();
         self.draw();
+    }
+
+    /// The song on screen, if its card says no more than its name because its file wasn't there.
+    fn unread_song(&self) -> Option<usize> {
+        let card = self.current.as_ref()?.song.as_ref()?;
+        self.displayed_item.filter(|_| card.unread)
     }
 
     /// The file that an item comes from: its own, or its archive.
@@ -529,5 +567,172 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(core.failed.contains(&1));
+    }
+
+    /// A film on its way to another folder left the viewer. Its drive goes, so it stays where it is, and the viewer was black, without a word, also when the
+    /// drive was back (Fabio, 2026-12-30).
+    #[test]
+    fn a_film_whose_move_fails_has_a_card() {
+        for others in [0, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let (there, away) = (dir.path().join("Trips"), dir.path().join("away"));
+            std::fs::create_dir(&there).unwrap();
+            let names = ["film.mp4", "x.mp4", "y.mp4"];
+            let paths: Vec<_> = names[..=others].iter().map(|n| there.join(n)).collect();
+            paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
+            let mut core = test_core();
+            core.native_toast = true;
+            let deck = Arc::new(FsSource::new(paths.clone()));
+            core.rebuild_playlist(deck, there.clone(), Some(there.clone()), false, 0);
+            let until = |core: &mut AppCore, what: &str, so: &dyn Fn(&AppCore) -> bool| {
+                let end = Instant::now() + Duration::from_secs(10);
+                while !so(core) {
+                    assert!(Instant::now() < end, "{what}, {others} others");
+                    core.now += Duration::from_millis(16);
+                    core.tick();
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            until(
+                &mut core,
+                "it's no film, so it has a card",
+                &AppCore::failure_presented,
+            );
+            core.pending_delete = Some((core.now, 0));
+            core.flush_pending_delete();
+            assert_eq!(core.source.len(), others);
+            std::fs::rename(&there, &away).unwrap();
+            core.photo_restored(0, &paths[0], "film.mp4");
+            assert_eq!(core.source.len(), others + 1);
+            until(&mut core, "the card", &AppCore::failure_presented);
+            let says = |core: &AppCore| {
+                let reason = core.failed_reason.get(&0);
+                reason.is_some_and(|r| r.text == DRIVE_GONE)
+            };
+            until(&mut core, "the reason", &says);
+            std::fs::rename(&away, &there).unwrap();
+            until(&mut core, "another try", &|core: &AppCore| !says(core));
+        }
+    }
+
+    /// With nothing else to do, the loop sleeps until it's told to wake. The message has to be taken away all the same.
+    #[test]
+    fn the_message_goes_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = film(dir.path());
+        core.video = None;
+        core.mark_resolved(0);
+        core.say_why_it_wont_play(0, "Can't play this video", "broken");
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut said = false;
+        loop {
+            assert!(Instant::now() < end);
+            core.effects.clear();
+            core.tick();
+            let up = core.toast_native.is_some();
+            if said && !up {
+                break;
+            }
+            said |= up;
+            // As a host does it.
+            let wake = core.effects.iter().find_map(|e| match e {
+                contract::CoreEffect::SetWake(at) => Some(*at),
+                _ => None,
+            });
+            let at = wake.flatten().expect("it sleeps with a message up");
+            core.now = at.max(core.now);
+            std::thread::yield_now();
+        }
+    }
+
+    /// A song's card that says only its name gets another try when the file is back, and what plays goes on. One that's there and can't be read is looked at once.
+    #[test]
+    fn a_song_without_its_facts_gets_another_try() {
+        let (dir, paths, mut core) = viewing(&["a.mp3", "b.mp3"]);
+        let (there, away) = (dir.path().join("trip"), dir.path().join("away"));
+        let unread = |core: &mut AppCore| {
+            let img = crate::engine::clear_pixel("MP3");
+            let mut meta = crate::engine::meta_for(core.source.as_ref(), 0, &core.root, &img);
+            let card = blaze_decode::SongCard {
+                unread: true,
+                ..Default::default()
+            };
+            meta.song = Some(card.into());
+            core.current = Some(meta);
+        };
+        let settle = |core: &mut AppCore| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                let asks = core.tick_still_there(core.now);
+                if core.still_there.lost.asking.is_none() {
+                    return asks;
+                }
+                assert!(Instant::now() < end);
+                std::thread::yield_now();
+            }
+        };
+        unread(&mut core);
+        let before = core.epoch;
+        assert_eq!(settle(&mut core), None, "it's there, so that's that");
+        assert_eq!(core.epoch, before);
+        // Another one, whose drive goes.
+        core.content_gen += 1;
+        std::fs::rename(&there, &away).unwrap();
+        let again = settle(&mut core).expect("it's looked for again");
+        assert_eq!(core.epoch, before);
+        assert!(again > core.now + Duration::from_secs(1), "now and then");
+        core.now = again;
+        std::fs::rename(&away, &there).unwrap();
+        assert!(paths[0].exists());
+        settle(&mut core);
+        assert_ne!(core.epoch, before, "its picture is made again");
+    }
+
+    /// Where a film's picture is chosen by itself, as on Windows, a stand-in has its place in the ring when that fails. With the drive back the real one takes that
+    /// place, and it's shown like any other: with its facts, and without a loading disc (Armin, 2026-12-30).
+    #[test]
+    fn a_picture_that_takes_the_place_of_its_stand_in_is_shown() {
+        let (dir, _paths, mut core) = viewing(&["film.mp4"]);
+        let (there, away) = (dir.path().join("trip"), dir.path().join("away"));
+        let fit = blaze_decode::FitBox {
+            max_width: 320,
+            max_height: 180,
+        };
+        (core.fit, core.targets, core.target_item) = (Some(fit), vec![0], Some(0));
+        core.ring = blaze_core::ResidentRing::new(4);
+        let picture = |core: &mut AppCore, stand_in: bool| {
+            let mut img = crate::engine::video_placeholder(crate::video::VideoContainer::Mp4);
+            img.is_preview = stand_in;
+            let kind = blaze_core::RepKind::Fit;
+            core.pending_uploads
+                .push(crate::decode_pool::Outcome::synthetic(
+                    0,
+                    core.epoch,
+                    core.content_gen,
+                    kind,
+                    Ok(img),
+                ));
+            core.drain_results();
+        };
+        picture(&mut core, true);
+        assert!(core.preview_resident.contains(&0) && core.current.is_some());
+        // Its drive goes before the real one is there.
+        std::fs::rename(&there, &away).unwrap();
+        core.failed.insert(0);
+        let why = blaze_decode::DecodeError::Unsupported;
+        core.failed_reason
+            .insert(0, crate::engine::fail_reason(&why));
+        core.present_failed(0);
+        assert!(core.failure_presented());
+        std::fs::rename(&away, &there).unwrap();
+        core.try_the_lost_again();
+        assert!(
+            !core.target_caught_up(),
+            "the disc turns while it's fetched"
+        );
+        picture(&mut core, false);
+        assert!(core.target_caught_up(), "and no longer");
+        assert!(core.current.is_some());
+        assert_eq!(core.sharpen_now(), None);
     }
 }

@@ -610,8 +610,16 @@ impl Keymap {
             Action::PlayPause if space_toggles_video => {
                 primary(Action::Next).or_else(|| primary(Action::PlayPause))
             }
+            // In Browse's list a bare V leads to a name, and the menu is the same in both places. So it names the key that checks in either (task #384).
+            Action::ToggleSelected => self.works_in_a_list(action).or_else(|| primary(action)),
             _ => primary(action),
         }
+    }
+
+    /// Its first key with a modifier. Letters by themselves belong to the names in a list.
+    pub fn works_in_a_list(&self, action: Action) -> Option<KeyChord> {
+        let mut keys = self.bindings_for(action).iter();
+        keys.find(|k| k.ctrl || k.logo || k.alt).copied()
     }
 
     /// Assign `chord` to `action`'s positional `slot` (0 = primary, 1 = secondary),
@@ -1262,6 +1270,12 @@ mod tests {
         let km = Keymap::defaults();
         let chord = |s: &str| KeyChord::parse(s);
         assert_eq!(km.menu_hint(Action::Next, false), chord("Space"));
+        // The key that checks in Browse's list as well, where V begins a name.
+        let check = km.menu_hint(Action::ToggleSelected, false).unwrap();
+        assert!(check.ctrl || check.logo, "{check:?}");
+        let mut only_v = km.clone();
+        only_v.clear_slot(Action::ToggleSelected, 1);
+        assert_eq!(only_v.menu_hint(Action::ToggleSelected, false), chord("V"));
         assert_eq!(km.menu_hint(Action::PlayPause, false), chord("P"));
         assert_eq!(km.menu_hint(Action::SkipNext, false), chord("Shift+Space"));
         assert_eq!(

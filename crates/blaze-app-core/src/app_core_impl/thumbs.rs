@@ -1049,9 +1049,14 @@ mod tests {
         core.left_tab = crate::overlay::LeftTab::Thumbnails;
         core.thumbs.viewport = Some(((0, 5), (0, 5)));
         core.fill_the_strip();
-        // Large ones, so that the scaler is still at the first when the poster comes.
+        // The scaler has begun the first and can't go on, its queue is full, and one more waits.
+        let scaler = core.thumbs.scaler.clone();
+        let busy = scaler.lock().unwrap();
         for i in [0, 2, 3, 4, 5] {
-            core.thumbs.offer_tile(i, captured_img(6000, 4000));
+            core.thumbs.offer_tile(i, captured_img(60, 40));
+        }
+        while core.thumbs.room() < crate::thumbs::THUMB_MAX_FILL_JOBS - 1 {
+            core.thumbs.poll(0);
         }
         core.thumbs_capture(Outcome::synthetic(
             1,
@@ -1061,6 +1066,7 @@ mod tests {
             Ok(captured_img(128, 64)),
         ));
         assert!(!core.thumbs.pending_now(1), "it was turned away");
+        drop(busy);
         while core.thumbs.working() {
             core.thumbs.poll(0);
         }

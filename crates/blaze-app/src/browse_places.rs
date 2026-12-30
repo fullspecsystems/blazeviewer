@@ -43,6 +43,7 @@ pub fn drives_changed() {
 }
 
 /// Another number whenever what's known of the drives changed (a card put in, a name read): the sidebar is drawn again.
+#[cfg(windows)]
 pub fn drives_version() -> u64 {
     platform::drives_version()
 }
@@ -310,10 +311,6 @@ mod platform {
     }
 
     pub fn drives_changed() {}
-
-    pub fn drives_version() -> u64 {
-        0
-    }
 
     pub fn drives() -> Vec<Place> {
         let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();

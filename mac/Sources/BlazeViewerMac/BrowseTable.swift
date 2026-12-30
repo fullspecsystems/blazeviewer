@@ -117,6 +117,7 @@ final class BrowseNSTable: NSTableView {
     override func mouseDown(with event: NSEvent) {
         let from = convert(event.locationInWindow, from: nil)
         guard let box, event.clickCount == 1, box.isEmpty(from) else { return super.mouseDown(with: event) }
+        TextFocus.leaveField(in: window)
         let keep = !event.modifierFlags.intersection([.command, .shift]).isEmpty
         var (began, last, moved): (Bool, IndexSet?, NSEvent) = (false, nil, event)
         let mask: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp, .periodic]
@@ -1369,6 +1370,7 @@ struct BrowseList: NSViewRepresentable {
         /// leaves it, with Shift everything through to it is selected, and neither changes the photo.
         func click(row: Int, with keys: NSEvent.ModifierFlags = []) {
             defer { showSelection() }
+            TextFocus.leaveField(in: table.window)
             // Beside the rows: nothing is selected then, as in Finder, and the keys are for the list all the same.
             if row < 0 {
                 model.takeKeys()

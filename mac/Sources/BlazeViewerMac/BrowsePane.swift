@@ -189,7 +189,7 @@ struct BrowsePane: View {
 /// two can't stand side by side with any words left, each has one.
 ///
 /// How many lines it is goes by the pane's width alone. The room is reckoned as if the viewer's button were there and with the other button's words at their
-/// usual length, because a click on a row changes both: the photo goes into the viewer, and View says the row's name. Nothing may move under that click, or
+/// usual length, because a click on a row changes both: the photo goes into the viewer, and View says how many are selected. Nothing may move under that click, or
 /// its second half opens another row.
 struct BrowseBar: View {
     let browse: BrowseModel
@@ -201,8 +201,8 @@ struct BrowseBar: View {
 
     /// How short the viewer's folder may get in its button before the buttons have a line of their own: a few letters and the dots.
     static let leastName: CGFloat = 48
-    /// How wide "View Folder" is, which is what the other button says when nothing is selected.
-    static let usualWords: CGFloat = 76
+    /// How wide "View 12 Folders" is. The other button says that, or something shorter, for nearly everybody. It's never cut: the number would be what's missing.
+    static let usualWords: CGFloat = 97
     /// The room the viewer's button needs at its shortest: its edges, the eye and that name. And the other one.
     static let leastThere: CGFloat = 11 + 20 + 5 + leastName + 11
     static let usualLoads: CGFloat = 11 + 20 + 5 + usualWords + 11
@@ -218,11 +218,11 @@ struct BrowseBar: View {
 
     /// How wide the words of the two buttons are beside the filter: as they are, or shortened. Of a wide pane they get more than their least, and the filter
     /// has the rest.
-    private var words: (there: CGFloat, loads: CGFloat) {
+    var words: (there: CGFloat, loads: CGFloat) {
         func wide(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width) + 1 }
         let more = max(width - Self.inLine, 0) * 0.3
-        let loads = min(wide(state.opens), Self.usualWords + more)
-        let left = Self.leastName + more + max(Self.usualWords + more - loads, 0)
+        let loads = wide(state.opens)
+        let left = max(Self.leastName + more + Self.usualWords - loads, 20)
         return (min(wide(viewerName), left), loads)
     }
 

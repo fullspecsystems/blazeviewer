@@ -2122,6 +2122,7 @@ impl AppCore {
 
         // 4b. Transient status toast: hold then fade; clears itself when expired.
         let toast_active = self.tick_toast(now);
+        let toast_known = self.toast_seq;
 
         // 4c. The "not-ready" loading pie while the next photo is still decoding.
         let pie_active = self.tick_pie(now);
@@ -2300,6 +2301,8 @@ impl AppCore {
         let waveform_wake = self.tick_waveform(now, blazing);
         let notes_wake = self.tick_module_notes(now);
         let still_there_wake = self.tick_still_there(now);
+        // A message from anything after 4b has to go again. With nothing else to do it stayed until somebody moved (Fabio, 2026-12-30).
+        let toast_wake = (self.toast_seq != toast_known).then_some(now + self.frame_interval);
         let browse_wake = self.tick_browse(now);
         let wake = [
             model_list_wake,
@@ -2316,6 +2319,7 @@ impl AppCore {
             notes_wake,
             browse_wake,
             still_there_wake,
+            toast_wake,
             poster_wake,
             text_wake,
             base_wake,
@@ -5052,9 +5056,7 @@ impl AppCore {
                         m.recovered.clone_from(&img.recovered);
                     }
                     // Without its card, a song without a cover would show nothing at all.
-                    if img.song.is_some() {
-                        m.song.clone_from(&img.song);
-                    }
+                    blaze_decode::SongCard::renew(&mut m.song, &img.song);
                 };
                 if let Some(m) = self.meta_cache.get_mut(&item) {
                     learn(m);
@@ -5150,9 +5152,12 @@ impl AppCore {
                     }
                 }
                 uploads += 1;
-                // Refresh dimensions/peak without disturbing zoom, pan or dwell.
-                // Preserve a zoom-selected Original when the Fit sharpens (#124).
-                if self.displayed_item == Some(item)
+                let shown = self.target_item != Some(item) || self.target_caught_up();
+                if rk == dk && !shown && self.may_present_still(item) {
+                    // It failed before, beside its stand-in, and only its card was up: a film whose drive is back. A new texture alone left it without its facts,
+                    // and the loading disc went on (Armin, 2026-12-30).
+                    self.present_item(item, slot);
+                } else if self.displayed_item == Some(item)
                     && (!self.keep_original_on_screen(item) || rk == blaze_core::RepKind::Original)
                     && self.may_present_still(item)
                 {

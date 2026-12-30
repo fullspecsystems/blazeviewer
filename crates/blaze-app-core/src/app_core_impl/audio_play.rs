@@ -1330,7 +1330,7 @@ pub(super) mod tests {
             title: "Song".into(),
             artist: String::new(),
             rows: vec![],
-            opening: None,
+            ..Default::default()
         };
         core.current = Some(crate::meta::PhotoMeta {
             song: Some(card.into()),

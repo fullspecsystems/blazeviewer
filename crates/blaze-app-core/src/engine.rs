@@ -1080,6 +1080,12 @@ pub fn decode_item_cancellable(
                         if !e.is_cancelled() {
                             eprintln!("video poster failed: {}: {e}", crate::console::file(&path));
                         }
+                        // A film without a picture still plays, so it has a clear one instead. One that isn't there was plain black that way, without a
+                        // word, also when its drive was back (Fabio, 2026-12-30).
+                        let lost = |e: std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+                        if path.metadata().is_err_and(lost) {
+                            return Err(e);
+                        }
                     }
                 }
             }
@@ -2497,14 +2503,19 @@ mod tests {
         assert!(!ffmpeg_poster(&plain));
     }
 
-    /// Task #79 phase 1: a video item resolves to the placeholder WITHOUT any bytes
-    /// request — the path here does not exist, so a `bytes()` call would error, and
-    /// success proves the typed dispatch fired first.
+    /// Task #79 phase 1: a film that nothing can make a picture of has the placeholder, and its bytes are never asked for. One that isn't there is an error.
     #[test]
     fn video_items_dispatch_before_bytes_and_get_the_placeholder() {
-        use blaze_source::FsSource;
-        let src = FsSource::new(vec![PathBuf::from(r"C:\definitely\not\here\clip.mp4")]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, "no film").unwrap();
+        let src = ExplodingSource(path.clone());
         let img = decode_item(&src, 0, None, true).expect("placeholder needs no read");
+        if cfg!(any(windows, target_os = "macos")) {
+            std::fs::remove_file(&path).unwrap();
+            // Where the picture is chosen by itself, a preview is only the placeholder, whatever is there.
+            assert!(decode_item(&src, 0, None, false).is_err());
+        }
         assert_eq!(img.codec, "MP4");
         assert!(
             img.is_well_formed(),

@@ -538,6 +538,151 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(side.rows.first, .head("Favorites"))
     }
 
+    /// A film is sorted away with a key, but its folder has gone meanwhile. It's still in the viewer then, with a card that says what's wrong and not in plain black, and
+    /// with its folder it comes back (Fabio, 2026-12-30).
+    func testAFilmWhoseMoveFailsHasACard() throws {
+        let film = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../crates/blaze-decode/tests/fixtures/video/color_with_tone.mp4").standardized
+        for others in [0, 1] {
+            let (films, away) = (root.appending(path: "Films\(others)"), root.appending(path: "away\(others)"))
+            try FileManager.default.createDirectory(at: films, withIntermediateDirectories: true)
+            for name in ["film.mp4", "other.mp4"].prefix(others + 1) {
+                try FileManager.default.copyItem(at: film, to: films.appending(path: name))
+            }
+            browse.openPlace(films.path)
+            wait("the film") { core.current_file_name().toString() == "film.mp4" }
+            core.quick_sort_set_slot(0, root.appending(path: "Rome").path, "", 0)
+            try FileManager.default.moveItem(at: films, to: away)
+            core.menu_action("quick_sort_1")
+            wait("the card") { core.current_decode_error().toString() == "The drive or folder isn't there anymore." }
+            XCTAssertEqual(core.current_file_name().toString(), "film.mp4")
+            try FileManager.default.moveItem(at: away, to: films)
+            wait("it's back") { core.current_decode_error().toString().isEmpty }
+        }
+    }
+
+    /// Whoever clicks a photo's row, a picture of the grid or a folder in the sidebar has left the filter, and types a name or a command there (Fabio, 2026-12-30).
+    func testAClickInTheListLeavesTheFilter() throws {
+        open("Iceland")
+        let (list, table, _) = try aList()
+        let window = try XCTUnwrap(table.window)
+        let filter = NSSearchField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        table.addSubview(filter)
+        let typing = { window.makeFirstResponder(filter); XCTAssertNotNil(filter.currentEditor()) }
+        for row in [1, -1] {
+            typing()
+            list.click(row: row)
+            XCTAssertNil(filter.currentEditor(), "a click on row \(row)")
+            XCTAssertTrue(browse.state.hasKeys)
+        }
+        typing()
+        list.click(row: 2, with: .command)
+        XCTAssertNil(filter.currentEditor())
+        // Text that somebody only reads keeps what's selected in it.
+        let text = NSTextView(frame: filter.frame)
+        table.addSubview(text)
+        window.makeFirstResponder(text)
+        list.click(row: 1)
+        XCTAssertTrue(window.firstResponder === text)
+    }
+
+    /// Edit > Redo is for text that has one. It could always be chosen and did nothing (Fabio, 2026-12-30).
+    func testRedoIsOnlyForText() throws {
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        MenuBar.nameRedo(redo, nil)
+        XCTAssertFalse(redo.isEnabled, "nobody types")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        text.allowsUndo = true
+        window.contentView = text
+        window.makeFirstResponder(text)
+        text.insertText("Norway", replacementRange: NSRange(location: 0, length: 0))
+        text.breakUndoCoalescing()
+        MenuBar.nameRedo(redo, text)
+        XCTAssertFalse(redo.isEnabled, "nothing has been undone yet")
+        text.undoManager?.undo()
+        MenuBar.nameRedo(redo, text)
+        XCTAssertTrue(redo.isEnabled)
+        MenuBar.nameRedo(redo, nil)
+        XCTAssertFalse(redo.isEnabled)
+        XCTAssertEqual(redo.title, "Redo")
+    }
+
+    /// A song's card keeps what it says when its drive goes and the window gets another size, which has its picture made again (Fabio, 2026-12-30).
+    func testASongKeepsItsCard() throws {
+        let (songs, away) = (root.appending(path: "Songs"), root.appending(path: "away"))
+        try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
+        func word(_ n: Int, _ bytes: Int) -> Data { Data((0..<bytes).map { UInt8(n >> (8 * $0) & 255) }) }
+        let sound = Data(count: 8000 * 2 * 3)
+        var wav = Data("RIFF".utf8) + word(36 + sound.count, 4)
+        wav += Data("WAVEfmt ".utf8) + word(16, 4)
+        for (n, bytes) in [(1, 2), (1, 2), (8000, 4), (16000, 4), (2, 2), (16, 2)] { wav += word(n, bytes) }
+        wav += Data("data".utf8) + word(sound.count, 4)
+        wav += sound
+        for name in ["one.wav", "two.wav"] { try wav.write(to: songs.appending(path: name)) }
+        func card() -> [String] { core.song_card().map { $0.as_str().toString() } }
+        browse.openPlace(songs.path)
+        wait("the song") { core.current_file_name().toString() == "one.wav" && card().contains("Duration") }
+        let whole = card()
+        XCTAssertTrue(whole.contains("Size"), "\(whole)")
+        for _ in 0..<60 { wait("a moment") { true } }
+        try FileManager.default.moveItem(at: songs, to: away)
+        for i in 0..<120 {
+            if i % 40 == 0 { core.resized(UInt32(900 + i), 700, 2) }
+            wait("a moment") { true }
+            XCTAssertEqual(card(), whole, "after \(i)")
+        }
+        try FileManager.default.moveItem(at: away, to: songs)
+        for i in 0..<40 {
+            if i == 10 { core.resized(1000, 700, 2) }
+            wait("a moment") { true }
+            XCTAssertEqual(card(), whole, "and with its folder again, \(i)")
+        }
+    }
+
+    /// How long the window's own thread is kept busy at a time by a folder with thousands of folders in the sidebar (task #394). BLAZE_MANY_FOLDERS=7000.
+    func testManyFoldersInTheSidebar() throws {
+        guard let many = ProcessInfo.processInfo.environment["BLAZE_MANY_FOLDERS"].flatMap(Int.init) else { throw XCTSkip("only on request") }
+        for i in 0..<many { try FileManager.default.createDirectory(at: root.appending(path: "Many/folder \(i)/in"), withIntermediateDirectories: true) }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        browse.listWidth = 400
+        browse.treeWidth = 200
+        open("Iceland")
+        let view = NSHostingView(rootView: BrowsePane(model: model, browse: browse, room: 900).frame(height: 700))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        func turns(_ what: String, for seconds: Double) {
+            var (times, coreTimes) = ([Double](), [Double]())
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                let from = CFAbsoluteTimeGetCurrent()
+                work()
+                let mid = CFAbsoluteTimeGetCurrent()
+                browse.refresh()
+                RunLoop.main.run(until: Date())
+                view.layoutSubtreeIfNeeded()
+                times.append((CFAbsoluteTimeGetCurrent() - from) * 1000)
+                coreTimes.append((mid - from) * 1000)
+                Thread.sleep(forTimeInterval: 0.004)
+            }
+            let slow = times.filter { $0 > 16 }
+            print(String(format: "LOOK %@: rows %d, longest %.0f ms (core %.0f), over 16 ms: %d, together %.0f ms", what, browse.treeCount, times.max()!, coreTimes.max()!, slow.count, slow.reduce(0, +)))
+        }
+        turns("before", for: 1)
+        core.browse_to(root.appending(path: "Many").path)
+        turns("the folder is listed", for: 3)
+        func row(_ name: String) -> BrowseTreeRow? { (0..<browse.treeCount).map { browse.treeRow($0) }.first { $0.name == name } }
+        for i in [3, 5000 % many, 6000 % many] {
+            guard let r = row("folder \(i)") else { print("LOOK no row for", i); continue }
+            browse.toggleTree(r)
+            turns("folder \(i) opened in the tree", for: 1.5)
+        }
+        core.browse_to(root.appending(path: "Many/folder 40").path)
+        turns("into one of them", for: 1.5)
+    }
+
     /// The edge between Browse and the photo, and the sidebar's: from 4 points inside to 8 outside, every press there moves it, at any height, and the pointer says
     /// so with every move (the owner, 2026-12-30: "half the time I can't grab it").
     func testTheEdgesAreGrabbedEveryTime() throws {
@@ -868,13 +1013,21 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(try high(BrowsePane.leastList), lines(4), accuracy: 1, "a line each")
         // A click on a row changes what's in the viewer and what View says. The bar is as high after it as before, at
         // every width, or the list would move under the pointer.
+        // What View says is never cut: it was "View…Folders" (Fabio, 2026-12-30).
+        for says in ["View Folder", "View 3 Folders", "View 12,345 Folders"] {
+            let wide = (says as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width
+            for width: CGFloat in [BrowseBar.inLine, 501, 660, 1200] {
+                let there = bar(long, says)(width).words
+                XCTAssertGreaterThanOrEqual(there.loads, wide, "\(says) at \(width)")
+                XCTAssertGreaterThanOrEqual(there.there, 20)
+            }
+        }
         for width: CGFloat in [660, 501, BrowseBar.inLine, 395, 300, 225, BrowsePane.leastList] {
             let usual = try high(width)
             XCTAssertEqual(try drawn(bar(""), width: width).height, usual, "without the viewer's button at \(width)")
             XCTAssertEqual(try drawn(bar("Rome"), width: width).height, usual, "with a short name at \(width)")
             XCTAssertEqual(
-                try drawn(bar(long, "View \u{201C}1_Primary photos of the trip\u{201D}"), width: width).height, usual,
-                "with a long name on View at \(width)")
+                try drawn(bar(long, "View 12,345 Folders"), width: width).height, usual, "with the longest words on View at \(width)")
         }
     }
 
