@@ -379,7 +379,7 @@ fn view_buttons(
 ) {
     // View, at the right: what the button says it opens (the selected folder or files, or the folder listed).
     let opens = if view.opens.is_empty() {
-        "View folder".to_string()
+        "View Folder".to_string()
     } else {
         view.opens.clone()
     };
@@ -441,7 +441,16 @@ fn view_buttons(
     ui.painter()
         .with_clip_rect(r.shrink(6.0))
         .galley(at, label, tint);
-    if on && resp.on_hover_text("View (Ctrl+Enter)").clicked() {
+    // Which folder or file it loads, which its words never name (the owner, 2026-12-30), as the Mac says it.
+    let loads = match (view.selected, view.focus) {
+        (0, _) => "Load everything in this folder into the viewer".to_string(),
+        (1, Some(row)) => match core.browse_row(row) {
+            Some(r) => format!("Load \u{201C}{}\u{201D} into the viewer", r.name),
+            None => "Load what's selected into the viewer".to_string(),
+        },
+        _ => "Load what's selected into the viewer".to_string(),
+    };
+    if on && resp.on_hover_text(loads).clicked() {
         events.push(Event::ViewPicked);
     }
 }
@@ -1032,35 +1041,16 @@ fn sidebar(
     }
     let pins = core.browse_pins().to_vec();
     let here = view.folder.clone();
-    let viewing = core.browse_viewing();
+    // What's viewed together: one row above the part that scrolls, always in sight while it's there (the owner,
+    // 2026-12-30: scrolled down, he never saw it come), as the Mac's.
+    if let Some(v) = core.browse_viewing() {
+        viewing_row(ui, p, &v, events);
+    }
     let out = egui::ScrollArea::vertical()
         .id_salt("browse_side")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            // The files viewed together (task #360), at the very top: a click lists them, the x goes back.
-            if let Some(v) = &viewing {
-                section(ui, p, "Viewing");
-                let resp = side_row(ui, p, Icon::Images, &v.name, 0.0, v.here, None);
-                side_eye(ui, p, &resp, resp.row.rect.right() - 24.0);
-                let x = Rect::from_center_size(
-                    egui::pos2(resp.row.rect.right() - 14.0, resp.row.rect.center().y),
-                    egui::Vec2::splat(16.0),
-                );
-                let close = ui.interact(x, ui.id().with("browse_close_viewing"), Sense::click());
-                let tip = v
-                    .from
-                    .as_ref()
-                    .map_or_else(|| "Close".to_string(), |f| format!("Back to {f}"));
-                if resp.row.hovered() || close.hovered() {
-                    icon::paint_tinted(ui, x.shrink(3.0), Icon::Xmark, p.text_secondary);
-                }
-                if close.on_hover_text(tip).clicked() {
-                    events.push(Event::CloseViewing);
-                } else if resp.row.clicked() {
-                    events.push(Event::AllOpen);
-                }
-            }
             if !pins.is_empty() {
                 section(ui, p, "Pinned");
                 for pin in &pins {
@@ -1468,6 +1458,79 @@ fn name_field(
         }
     }
     let _ = p;
+}
+
+/// The Viewing row: the stack in the accent, "Viewing" in grey, what's viewed in the text colour, its x always there, a thin
+/// line below, and grey behind it while Browse lists them. A click lists them; the x goes back to the folder from before.
+fn viewing_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    v: &blaze_app_core::app_core_impl::browse_viewing::Viewing,
+    events: &mut Vec<Event>,
+) {
+    let (strip, row) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), Sense::click());
+    let inner = strip.shrink2(egui::vec2(5.0, 4.0));
+    if v.here {
+        ui.painter().rect_filled(inner, 6.0, p.control_hover);
+    }
+    let icon_at = Rect::from_center_size(
+        egui::pos2(inner.left() + 13.0, inner.center().y),
+        egui::Vec2::splat(15.0),
+    );
+    icon::paint_tinted(ui, icon_at, Icon::Images, p.accent);
+    let x = Rect::from_center_size(
+        egui::pos2(inner.right() - 10.0, inner.center().y),
+        egui::vec2(16.0, 20.0),
+    );
+    let font = FontId::proportional(TEXT);
+    let words = Rect::from_min_max(
+        egui::pos2(icon_at.right() + 6.0, inner.top()),
+        egui::pos2(x.left() - 2.0, inner.bottom()),
+    );
+    let lead = ui
+        .painter()
+        .layout_no_wrap("Viewing".into(), font.clone(), p.text_secondary);
+    let name = ui
+        .painter()
+        .layout_no_wrap(v.name.clone(), font.clone(), p.text);
+    let mut at = words.left();
+    // "Viewing" first, if both fit; otherwise only what's viewed.
+    if lead.size().x + 4.0 + name.size().x <= words.width() {
+        let w = lead.size().x;
+        ui.painter().galley(
+            egui::pos2(at, words.center().y - lead.size().y / 2.0),
+            lead,
+            p.text_secondary,
+        );
+        at += w + 4.0;
+    }
+    ui.painter().with_clip_rect(words).galley(
+        egui::pos2(at, words.center().y - name.size().y / 2.0),
+        name,
+        p.text,
+    );
+    let close = ui.interact(x, ui.id().with("browse_close_viewing"), Sense::click());
+    icon::paint_tinted(
+        ui,
+        x.shrink2(egui::vec2(4.0, 6.0)),
+        Icon::Xmark,
+        p.text_secondary,
+    );
+    let tip = match &v.from {
+        Some(from) => format!("Close these and go back to \u{201C}{from}\u{201D}"),
+        None => "Close these".to_string(),
+    };
+    if close.on_hover_text(tip).clicked() {
+        events.push(Event::CloseViewing);
+    } else if row.on_hover_text(&v.says).clicked() {
+        events.push(Event::AllOpen);
+    }
+    ui.painter().hline(
+        strip.x_range(),
+        strip.bottom() - 0.5,
+        Stroke::new(1.0_f32, p.card_stroke),
+    );
 }
 
 /// The foot, as on Windows: how many there are, Show current photo while the viewer is elsewhere, and a slider for the
