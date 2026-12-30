@@ -527,6 +527,57 @@ fn filter(
 
 /// Browse's address bar (task #380): the path's folders in a light rounded field, each leading there, and a click beside
 /// them or on the current one makes it a field, with the folders that fit offered below it.
+/// The address bar's measures, in points, as the Mac has them: room at the edges, the folder in front (17) and the room
+/// after it (6), and 10 between two names, with the chevron in the middle.
+const ADDRESS_EDGE: f32 = 8.0;
+const ADDRESS_TEXT: f32 = ADDRESS_EDGE + 17.0 + 6.0;
+const ADDRESS_BETWEEN: f32 = 10.0;
+
+/// The folder in front, in both: the field has it in the same place.
+fn address_folder(ui: &egui::Ui, bar: Rect) {
+    let at = Rect::from_center_size(
+        egui::pos2(bar.left() + ADDRESS_EDGE + 8.5, bar.center().y),
+        egui::Vec2::splat(17.0),
+    );
+    icon::paint_tinted(ui, at, Icon::Folder, Color32::from_rgb(0xE8, 0xB3, 0x3C));
+}
+
+/// The room on each side of a separator, so that it has as much as a chevron.
+fn separator_room(ui: &egui::Ui, font: &FontId) -> f32 {
+    let slash = ui.fonts(|f| {
+        f.layout_no_wrap("/".into(), font.clone(), Color32::WHITE)
+            .rect
+            .width()
+    });
+    ((ADDRESS_BETWEEN - slash) / 2.0).max(0.0)
+}
+
+/// The path laid out as the field and the names share it: before each separator (but a leading one, the root) and before
+/// the letter after it, `room` more. Measured the same way in both, the names stay where they are.
+fn spaced_job(text: &str, font: &FontId, color: Color32, room: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let format = egui::TextFormat {
+        font_id: font.clone(),
+        color,
+        ..Default::default()
+    };
+    let (mut start, mut lead) = (0, 0.0);
+    for (i, ch) in text.char_indices() {
+        if i > 0 && (ch == '/' || ch == '\\') {
+            if start < i {
+                job.append(&text[start..i], lead, format.clone());
+            }
+            let end = i + ch.len_utf8();
+            job.append(&text[i..end], room, format.clone());
+            (start, lead) = (end, room);
+        }
+    }
+    if start < text.len() || text.is_empty() {
+        job.append(&text[start..], lead, format);
+    }
+    job
+}
+
 fn address(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -546,40 +597,140 @@ fn address(
         let crumbs = core.browse_crumbs();
         // Under the names, so that a name gets its own click and the room beside them this one.
         let beside = ui.interact(rect, id.with("bar"), Sense::click());
-        let inner = Rect::from_min_max(
-            rect.min + egui::vec2(10.0, 0.0),
-            rect.max - egui::vec2(10.0, 0.0),
-        );
-        if crumbs.is_empty() {
-            let title = core.browse_view().title;
-            ui.painter().with_clip_rect(inner).text(
-                egui::pos2(inner.left() + 4.0, inner.center().y),
+        address_folder(ui, rect);
+        let (x0, x1) = (rect.left() + ADDRESS_TEXT, rect.right() - ADDRESS_EDGE);
+        let font = FontId::proportional(TEXT);
+        let pieces = browse_pane::path_pieces(crumbs.iter().map(|c| c.path.as_path()));
+        let Some((text, ranges)) = pieces.filter(|_| !crumbs.is_empty()) else {
+            // An album, Viewing, the checked files: their title. Or an archive's inside, one name after another.
+            let words = match crumbs.is_empty() {
+                true => core.browse_view().title,
+                false => crumbs
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" \u{203A} "),
+            };
+            let room =
+                Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
+            ui.painter().with_clip_rect(room).text(
+                egui::pos2(x0, rect.center().y),
                 Align2::LEFT_CENTER,
-                title,
-                FontId::proportional(TEXT),
+                words,
+                font,
                 p.text,
             );
             if beside.clicked() {
                 events.push(Event::OpenAddress);
             }
             return;
+        };
+        // Every name where the field has it: measured by the width of the text up to it, in the field's own layout
+        // (Rowan, on the Mac: caret places lie in the middle of the room between two letters).
+        let room = separator_room(ui, &font);
+        let width_to = |i: usize| -> f32 {
+            let job = spaced_job(&text[..i], &font, p.text, room);
+            ui.fonts(|f| f.layout_job(job)).rect.width()
+        };
+        let long = width_to(text.len());
+        let dots = 20.0;
+        let shift = (long - (x1 - x0)).max(0.0);
+        let from = x0 + if shift > 0.0 { dots } else { 0.0 };
+        let clip = Rect::from_min_max(egui::pos2(from, rect.top()), egui::pos2(x1, rect.bottom()));
+        let last = ranges.len() - 1;
+        let mut first_whole = None;
+        let mut clicked = None;
+        for (i, r) in ranges.iter().enumerate() {
+            let lead = if r.start > 0 { room } else { 0.0 };
+            let left = x0 + width_to(r.start) + lead - shift;
+            let right = x0 + width_to(r.end) - shift;
+            let button = Rect::from_min_max(
+                egui::pos2((left - 3.0).max(from), rect.top() + 4.0),
+                egui::pos2(right + 3.0, rect.bottom() - 4.0),
+            );
+            if button.right() <= from {
+                continue;
+            }
+            if left >= from && first_whole.is_none() {
+                first_whole = Some(i);
+            }
+            let resp = ui.interact(button, id.with(("name", i)), Sense::click());
+            if resp.hovered() && (crumbs[i].opens || i == last) {
+                ui.painter()
+                    .with_clip_rect(clip)
+                    .rect_filled(button, 6.0, p.control_hover);
+            }
+            let color = if i == last { p.text } else { p.text_secondary };
+            ui.painter().with_clip_rect(clip).text(
+                egui::pos2(left, rect.center().y),
+                Align2::LEFT_CENTER,
+                &text[r.clone()],
+                font.clone(),
+                color,
+            );
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+            // The separator after it: a chevron in the room the field gives its slash.
+            if let Some(next) = ranges.get(i + 1) {
+                let a = x0 + width_to(r.end) - shift;
+                let b = x0 + width_to(next.start) + room - shift;
+                let chevron = Rect::from_center_size(
+                    egui::pos2((a + b) / 2.0, rect.center().y),
+                    egui::Vec2::splat(8.0),
+                );
+                if chevron.left() >= from {
+                    icon::paint_tinted(
+                        ui,
+                        chevron,
+                        Icon::ChevronRight,
+                        p.text_secondary.gamma_multiply(0.6),
+                    );
+                }
+            }
         }
-        let steps: Vec<blaze_ui::breadcrumb::Step> = crumbs
-            .iter()
-            .map(|c| blaze_ui::breadcrumb::Step {
-                label: &c.name,
-                icon: match c.kind {
-                    blaze_app_core::fs_tree::CrumbKind::Archive => Icon::Archive,
-                    _ => Icon::Folder,
+        // The folders that can't be seen whole: a menu behind the "…", nearest first.
+        if shift > 0.0 {
+            let more = Rect::from_min_max(
+                egui::pos2(x0 - 3.0, rect.top() + 4.0),
+                egui::pos2(x0 + dots - 2.0, rect.bottom() - 4.0),
+            );
+            let resp = ui.interact(more, id.with("more"), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(more, 6.0, p.control_hover);
+            }
+            ui.painter().text(
+                more.center(),
+                Align2::CENTER_CENTER,
+                "\u{2026}",
+                font.clone(),
+                p.text_secondary,
+            );
+            let popup = id.with("more_menu");
+            if resp.clicked() {
+                ui.memory_mut(|m| m.toggle_popup(popup));
+            }
+            let hidden = first_whole.unwrap_or(last);
+            egui::popup::popup_below_widget(
+                ui,
+                popup,
+                &resp,
+                egui::popup::PopupCloseBehavior::CloseOnClick,
+                |ui| {
+                    ui.set_min_width(160.0);
+                    for i in (0..hidden).rev() {
+                        if ui.button(&crumbs[i].name).clicked() {
+                            clicked = Some(i);
+                        }
+                    }
                 },
-                opens: c.opens,
-                id: egui::Id::new(("browse_crumb", &c.path)),
-            })
-            .collect();
-        match blaze_ui::breadcrumb::breadcrumb(ui, p, inner, &steps, false) {
+            );
+        }
+        match clicked {
             Some(i) if crumbs[i].opens => events.push(Event::ToAbove(crumbs[i].path.clone())),
-            _ if beside.clicked() => events.push(Event::OpenAddress),
-            _ => {}
+            Some(_) => events.push(Event::OpenAddress),
+            None if beside.clicked() => events.push(Event::OpenAddress),
+            None => {}
         }
         return;
     }
@@ -626,15 +777,26 @@ fn address(
             went = true;
         }
     }
+    // Where the names were, with the folder in front: each separator has a chevron's room in it, so that the names
+    // don't move (the owner, 2026-12-30).
+    address_folder(ui, rect);
     let inner = Rect::from_min_max(
-        rect.min + egui::vec2(16.0, 0.0),
-        rect.max - egui::vec2(12.0, 0.0),
+        egui::pos2(rect.left() + ADDRESS_TEXT, rect.top()),
+        egui::pos2(rect.right() - ADDRESS_EDGE, rect.bottom()),
     );
+    let font = FontId::proportional(TEXT);
+    let room = separator_room(ui, &font);
+    let ink = p.text;
+    let mut layouter = move |ui: &egui::Ui, text: &str, wrap: f32| {
+        let mut job = spaced_job(text, &font, ink, room);
+        job.wrap.max_width = wrap;
+        ui.fonts(|f| f.layout_job(job))
+    };
     let edit = egui::TextEdit::singleline(&mut state.address)
         .id(id)
         .frame(false)
-        .font(FontId::proportional(TEXT))
-        .text_color(p.text)
+        .margin(egui::Margin::ZERO)
+        .layouter(&mut layouter)
         .desired_width(inner.width())
         .vertical_align(egui::Align::Center);
     let resp = ui.put(inner, edit);
@@ -1878,6 +2040,37 @@ fn rows(
 mod tests {
     use super::*;
 
+    /// A click on the address bar changes nothing but its separators: the field's text has each name where the names were
+    /// (the owner, 2026-12-30: "less layout shift"). Measured in what egui draws, to within a point, as Rowan's Mac test
+    /// does in pixels.
+    #[test]
+    fn the_address_bar_keeps_its_names_where_they_are() {
+        let mut bench = Bench::new(2);
+        bench.frames();
+        let closed = bench.texts();
+        let crumbs = bench.core.browse_crumbs();
+        let last = crumbs.last().unwrap().name.clone();
+        let named = closed
+            .iter()
+            .find(|(t, _)| *t == last)
+            .expect("the folder's name is drawn");
+        let names_at = named.1[0];
+        bench.core.browse_open_address();
+        bench.frames();
+        let open = bench.texts();
+        let path = crumbs.last().unwrap().path.display().to_string();
+        let field = open
+            .iter()
+            .find(|(t, _)| *t == path)
+            .expect("the field has the path");
+        let start = path[..path.len() - last.len()].chars().count();
+        let field_at = field.1[start];
+        assert!(
+            (names_at - field_at).abs() <= 1.0,
+            "{last} at {names_at} in the names, at {field_at} in the field"
+        );
+    }
+
     /// The pane without a window: each frame gets what a mouse or a keyboard would have sent.
     struct Bench {
         ctx: egui::Context,
@@ -1950,6 +2143,38 @@ mod tests {
 
         fn frames(&mut self) {
             (0..4).for_each(|_| self.frame(Vec::new()));
+        }
+
+        /// One more frame, and what it drew: every text, by where its letters begin.
+        fn texts(&mut self) -> Vec<(String, Vec<f32>)> {
+            self.state.places_at = Some(std::time::Instant::now());
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            };
+            let (core, state, out) = (&self.core, &mut self.state, &mut self.events);
+            let full = (self.ctx).run(input, |ctx| pane(ctx, core, state, true, 0.0, SIZE.x, out));
+            let mut found = Vec::new();
+            for clipped in &full.shapes {
+                let mut stack = vec![&clipped.shape];
+                while let Some(shape) = stack.pop() {
+                    match shape {
+                        egui::Shape::Text(text) => {
+                            let xs = text
+                                .galley
+                                .rows
+                                .iter()
+                                .flat_map(|r| r.glyphs.iter())
+                                .map(|g| text.pos.x + g.pos.x)
+                                .collect();
+                            found.push((text.galley.text().to_string(), xs));
+                        }
+                        egui::Shape::Vec(shapes) => stack.extend(shapes.iter()),
+                        _ => {}
+                    }
+                }
+            }
+            found
         }
 
         fn row_of(&self, name: &str) -> At {

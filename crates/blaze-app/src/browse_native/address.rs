@@ -98,10 +98,80 @@ unsafe fn round_rect(hdc: HDC, r: RECT, fill: u32, edge: u32, round: i32) {
     let _ = DeleteObject(HGDIOBJ(pen.0));
 }
 
-/// The bar into `bar`: a light rounded field, a small folder, and the names, or only the field while it's being typed in.
-/// What each part is on is kept for the clicks ([`hit`]).
+/// The bar's measures, in points (the owner, 2026-12-30, as the Mac has them): room at the edges, the folder in front and
+/// the room after it. The field begins where the names do, so that a click changes nothing but the separators.
+pub(super) const EDGE: f64 = 8.0;
+pub(super) const ICON: f64 = 17.0;
+pub(super) const AFTER_ICON: f64 = 6.0;
+
+/// Where the names begin in a bar, in pixels: the field's text begins there, too.
+pub(super) fn text_left(bar: RECT, scale: f64) -> i32 {
+    bar.left + ((EDGE + ICON + AFTER_ICON) * scale).round() as i32
+}
+
+/// Where the names end.
+pub(super) fn text_right(bar: RECT, scale: f64) -> i32 {
+    bar.right - (EDGE * scale).round() as i32
+}
+
+/// A colour between two: `t` of the way from `a` to `b`.
+fn blend(a: u32, b: u32, t: f64) -> u32 {
+    let ch = |shift: u32| {
+        let (x, y) = (
+            f64::from((a >> shift) & 0xFF),
+            f64::from((b >> shift) & 0xFF),
+        );
+        ((x + (y - x) * t).round() as u32) << shift
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// Explorer's small folder icon, from the shell's own list: nothing is asked of a drive for it.
+unsafe fn draw_folder(hdc: HDC, r: RECT) {
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+    use windows::Win32::UI::Shell::{
+        SHGetFileInfoW, SHFILEINFOW, SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
+    };
+    let mut info = SHFILEINFOW::default();
+    let list = SHGetFileInfoW(
+        w!("folder"),
+        FILE_ATTRIBUTE_DIRECTORY,
+        Some(&mut info),
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+    );
+    if list == 0 {
+        return;
+    }
+    let list = windows::Win32::UI::Controls::HIMAGELIST(list as isize);
+    let (mut w, mut h) = (16, 16);
+    let _ = windows::Win32::UI::Controls::ImageList_GetIconSize(list, Some(&mut w), Some(&mut h));
+    let x = r.left + ((r.right - r.left) - w) / 2;
+    let y = r.top + ((r.bottom - r.top) - h) / 2;
+    let _ = windows::Win32::UI::Controls::ImageList_Draw(
+        list,
+        info.iIcon,
+        hdc,
+        x,
+        y,
+        windows::Win32::UI::Controls::ILD_TRANSPARENT,
+    );
+}
+
+/// The names, cut out of the path as the field shows it ([`crate::browse_pane::path_pieces`]).
+pub(super) fn pieces(
+    steps: &[(String, PathBuf, bool)],
+) -> Option<(String, Vec<std::ops::Range<usize>>)> {
+    crate::browse_pane::path_pieces(steps.iter().map(|s| s.1.as_path()))
+}
+
+/// The bar into `bar`: a light rounded field, the folder in front, and the names, or the field while it's being typed in.
+/// Each name is where the field has it, its separators chevrons, so that a click changes nothing but those (the owner,
+/// 2026-12-30: "finder-like and mac-assed, just less layout shift"). What doesn't fit is cut off at the beginning, as in
+/// the field, which shows its end, with a "…" in front whose menu has the rest. What each part is on is kept for the
+/// clicks ([`hit`]).
 pub(super) unsafe fn paint(hdc: HDC, bar: RECT) {
-    let (dark, scale, crumbs, hover, open, font, bold, icons) = SHARED.with(|s| {
+    let (dark, scale, crumbs, hover, open, font) = SHARED.with(|s| {
         let s = s.borrow();
         (
             s.dark,
@@ -110,122 +180,144 @@ pub(super) unsafe fn paint(hdc: HDC, bar: RECT) {
             s.crumb_hover,
             s.address_open,
             s.font,
-            s.title_font,
-            s.icon_font,
         )
     });
     let c = colors(dark);
     let px = |points: f64| (points * scale).round() as i32;
     let height = bar.bottom - bar.top;
     round_rect(hdc, bar, c.field, c.edge, height / 2);
+    // The folder, in both: the field has it in the same place.
+    let icon = RECT {
+        left: bar.left + px(EDGE),
+        right: bar.left + px(EDGE + ICON),
+        ..bar
+    };
+    draw_folder(hdc, icon);
     let mut hits = Vec::new();
     if open {
         SHARED.with(|s| s.borrow_mut().crumb_hits = hits);
         return;
     }
     SetBkMode(hdc, TRANSPARENT);
-    // The small folder.
-    let old = SelectObject(hdc, HGDIOBJ(icons as *mut core::ffi::c_void));
-    SetTextColor(hdc, rgb(c.dim));
-    let mut folder = RECT {
-        left: bar.left + px(10.0),
-        right: bar.left + px(26.0),
-        ..bar
-    };
-    draw(hdc, "\u{E8B7}", &mut folder, DT_CENTER.0); // Segoe Fluent Icons: Folder
-    let (x0, x1) = (folder.right + px(4.0), bar.right - px(10.0));
-    let normal = HGDIOBJ(font as *mut core::ffi::c_void);
-    let semibold = HGDIOBJ(bold as *mut core::ffi::c_void);
-    if crumbs.steps.is_empty() {
-        SelectObject(hdc, semibold);
+    let (x0, x1) = (text_left(bar, scale), text_right(bar, scale));
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+    let above = blend(c.dim, c.text, 0.25);
+    let faint = blend(c.dim, c.field, 0.35);
+    let pieces = pieces(&crumbs.steps);
+    let Some((text, ranges)) = pieces.filter(|_| !crumbs.steps.is_empty()) else {
+        // An album, Viewing, the checked files: their title. Or an archive's inside, one name after another.
         SetTextColor(hdc, rgb(c.text));
+        let words = match crumbs.steps.is_empty() {
+            true => crumbs.title.clone(),
+            false => crumbs
+                .steps
+                .iter()
+                .map(|s| s.0.as_str())
+                .collect::<Vec<_>>()
+                .join(" \u{203A} "),
+        };
         let mut r = RECT {
-            left: x0 + px(5.0),
+            left: x0,
             right: x1,
             ..bar
         };
-        draw(hdc, &crumbs.title, &mut r, (DT_LEFT | DT_END_ELLIPSIS).0);
+        draw(hdc, &words, &mut r, (DT_LEFT | DT_END_ELLIPSIS).0);
         hits.push((bar, Hit::Beside));
         SelectObject(hdc, old);
         SHARED.with(|s| s.borrow_mut().crumb_hits = hits);
         return;
-    }
-    // Each name's natural width in points, as blaze-ui's bar lays its steps out: from the end, the current one always.
-    let last = crumbs.steps.len() - 1;
-    let pad = 5.0;
-    let widths: Vec<f32> = crumbs
-        .steps
-        .iter()
-        .enumerate()
-        .map(|(i, (name, ..))| {
-            SelectObject(hdc, if i == last { semibold } else { normal });
-            (f64::from(width_of(hdc, name)) / scale + 2.0 * pad) as f32
-        })
-        .collect();
-    let room = (f64::from(x1 - x0) / scale) as f32;
-    let (first, cells) = blaze_ui::breadcrumb::layout(&widths, room, false);
-    let inner = |r: RECT| RECT {
-        top: r.top + px(4.0),
-        bottom: r.bottom - px(4.0),
-        ..r
     };
-    let mut x = x0;
-    let chevron = |hdc: HDC, x: &mut i32| {
-        let mut r = RECT {
-            left: *x,
-            right: *x + px(14.0),
-            ..bar
-        };
-        SelectObject(hdc, HGDIOBJ(icons as *mut core::ffi::c_void));
-        SetTextColor(hdc, rgb(c.dim));
-        draw(hdc, "\u{E76C}", &mut r, DT_CENTER.0); // ChevronRight
-        *x = r.right;
-    };
-    if first > 0 {
+    // Measured as the field measures: the width of the text up to each place, never by guesses about a letter's room.
+    let at = |i: usize| width_of(hdc, &text[..i]);
+    let long = at(text.len());
+    let room = x1 - x0;
+    let dots = px(20.0);
+    // Too long: it ends where the field's text ends, scrolled to its end, and the "…" lies over the beginning.
+    let shift = (long - room).max(0);
+    // Before the names: the "…" for the folders that can't be seen whole.
+    let from = x0 + if shift > 0 { dots } else { 0 };
+    if shift > 0 {
         let r = RECT {
-            left: x,
-            right: x + px(24.0),
-            ..bar
+            left: x0 - px(3.0),
+            right: x0 + dots - px(2.0),
+            top: bar.top + px(4.0),
+            bottom: bar.bottom - px(4.0),
         };
         if hover == Some(Hit::More) {
-            round_rect(hdc, inner(r), c.hover, c.hover, px(6.0));
+            round_rect(hdc, r, c.hover, c.hover, px(6.0));
         }
-        SelectObject(hdc, normal);
-        SetTextColor(hdc, rgb(c.text));
-        let mut t = r;
-        draw(hdc, "\u{2026}", &mut t, DT_CENTER.0);
-        hits.push((r, Hit::More));
-        x = r.right;
-        chevron(hdc, &mut x);
-    }
-    for (k, w) in cells.iter().enumerate() {
-        let i = first + k;
-        let (name, _, opens) = &crumbs.steps[i];
-        let r = RECT {
-            left: x,
-            right: x + (f64::from(*w) * scale).round() as i32,
-            ..bar
-        };
-        if hover == Some(Hit::Step(i)) && (*opens || i == last) {
-            round_rect(hdc, inner(r), c.hover, c.hover, px(6.0));
-        }
-        SelectObject(hdc, if i == last { semibold } else { normal });
-        SetTextColor(hdc, rgb(c.text));
+        SetTextColor(hdc, rgb(above));
         let mut t = RECT {
-            left: r.left + px(pad),
-            right: r.right - px(pad),
+            top: bar.top,
+            bottom: bar.bottom,
             ..r
         };
-        let room = (t.right - t.left) as f32;
-        let shown = crate::rename_dialog::fit_middle(name, room, |s| width_of(hdc, s) as f32);
-        draw(hdc, &shown, &mut t, DT_LEFT.0);
-        hits.push((r, Hit::Step(i)));
-        x = r.right;
-        if i < last {
-            chevron(hdc, &mut x);
+        draw(hdc, "\u{2026}", &mut t, DT_CENTER.0);
+        hits.push((
+            RECT {
+                top: bar.top,
+                bottom: bar.bottom,
+                ..r
+            },
+            Hit::More,
+        ));
+    }
+    let clip = windows::Win32::Graphics::Gdi::CreateRectRgn(from, bar.top, x1, bar.bottom);
+    windows::Win32::Graphics::Gdi::SelectClipRgn(hdc, Some(clip));
+    let last = ranges.len() - 1;
+    for (i, r) in ranges.iter().enumerate() {
+        let left = x0 + at(r.start) - shift;
+        let right = x0 + at(r.end) - shift;
+        // A button over its name, reaching a little over the separators.
+        let button = RECT {
+            left: (left - px(3.0)).max(from),
+            right: right + px(3.0),
+            top: bar.top + px(4.0),
+            bottom: bar.bottom - px(4.0),
+        };
+        let opens = crumbs.steps[i].2;
+        if hover == Some(Hit::Step(i)) && (opens || i == last) {
+            round_rect(hdc, button, c.hover, c.hover, px(6.0));
+        }
+        SetTextColor(hdc, rgb(if i == last { c.text } else { above }));
+        let mut t = RECT {
+            left,
+            right: right + px(1.0),
+            ..bar
+        };
+        draw(hdc, &text[r.clone()], &mut t, DT_LEFT.0);
+        if button.right > from {
+            hits.push((
+                RECT {
+                    top: bar.top,
+                    bottom: bar.bottom,
+                    ..button
+                },
+                Hit::Step(i),
+            ));
+        }
+        // The separator after it: a chevron where the field has its backslash, as narrow.
+        if let Some(next) = ranges.get(i + 1) {
+            let (a, b) = (x0 + at(r.end) - shift, x0 + at(next.start) - shift);
+            SetTextColor(hdc, rgb(faint));
+            let mut t = RECT {
+                left: a - px(2.0),
+                right: b + px(2.0),
+                ..bar
+            };
+            draw(hdc, "\u{203A}", &mut t, DT_CENTER.0);
         }
     }
-    hits.push((RECT { left: x, ..bar }, Hit::Beside));
+    windows::Win32::Graphics::Gdi::SelectClipRgn(hdc, None);
+    let _ = DeleteObject(HGDIOBJ(clip.0));
+    let end = x0 + long - shift;
+    hits.push((
+        RECT {
+            left: end + px(3.0),
+            ..bar
+        },
+        Hit::Beside,
+    ));
     SelectObject(hdc, old);
     SHARED.with(|s| s.borrow_mut().crumb_hits = hits);
 }

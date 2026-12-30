@@ -2497,6 +2497,20 @@ impl NativePane {
         self.followed = Some(now);
     }
 
+    /// The height of a line in the pane's font, in pixels.
+    fn line_height(&self) -> i32 {
+        // SAFETY: the pane's own DC, given back at once.
+        unsafe {
+            let dc = windows::Win32::Graphics::Gdi::GetDC(Some(self.pane));
+            let old = SelectObject(dc, HGDIOBJ(self.font.0));
+            let mut tm = windows::Win32::Graphics::Gdi::TEXTMETRICW::default();
+            let _ = windows::Win32::Graphics::Gdi::GetTextMetricsW(dc, &mut tm);
+            SelectObject(dc, old);
+            windows::Win32::Graphics::Gdi::ReleaseDC(Some(self.pane), dc);
+            tm.tmHeight
+        }
+    }
+
     /// How wide some words are in the pane's font, in pixels.
     fn text_width(&self, words: &str) -> i32 {
         let w: Vec<u16> = words.encode_utf16().collect();
@@ -3018,21 +3032,40 @@ impl NativePane {
                 }
                 return;
             }
-            // In the bar, where the names were, after the small folder.
-            let inner = self.px(30.0);
-            let text_h = self.px(18.0);
+            // Where the names are, its text where theirs was: no margins, the same font, as tall as a line of it and
+            // centred as they are (`DT_VCENTER` centres by the same height).
+            let scale = SHARED.with(|s| s.borrow().scale);
+            let (x0, x1) = (
+                address::text_left(bar, scale),
+                address::text_right(bar, scale),
+            );
+            let line = self.line_height();
             Self::place(
                 self.address,
-                bar.left + inner,
-                (bar.top + bar.bottom - text_h) / 2,
-                bar.right - bar.left - inner - self.px(12.0),
-                text_h,
+                x0,
+                (bar.top + bar.bottom - line) / 2,
+                (x1 - x0).max(1),
+                line,
             );
             if self.address_openings != Some(a.openings) {
                 self.address_openings = Some(a.openings);
+                const EC_LEFTMARGIN: usize = 1;
+                const EC_RIGHTMARGIN: usize = 2;
+                const EM_SETMARGINS: u32 = 0x00D3;
+                send(
+                    self.address,
+                    EM_SETMARGINS,
+                    EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                    0,
+                );
                 address::set_text(self.address, &a.text);
                 let _ = show_window(self.address, SW_SHOWNOACTIVATE);
                 set_focus(self.address);
+                // Its end in sight, where the names' end was, and all of it selected.
+                let n = a.text.encode_utf16().count();
+                send(self.address, EM_SETSEL, n, n as isize);
+                const EM_SCROLLCARET: u32 = 0x00B7;
+                send(self.address, EM_SCROLLCARET, 0, 0);
                 send(self.address, EM_SETSEL, 0, -1);
             }
             if self.address_version != Some(a.version) {
