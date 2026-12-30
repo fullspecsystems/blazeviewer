@@ -56,6 +56,15 @@ pub const PICTURE: f32 = 240.0;
 // The egui pane, the only one on Linux, doesn't do all of it yet.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum Event {
+    /// The checked files moved, or copied, into this folder, or into where they go by themselves: the selected folder,
+    /// or else the one listed (task #396).
+    PutChecked {
+        into: Option<PathBuf>,
+        moving: bool,
+    },
+    /// A menu of the list's to open once the core has said what Move and Copy Checked Files are called there.
+    #[cfg(windows)]
+    Menu(crate::browse_native::MenuAsk),
     /// A row was clicked: it's selected, and a photo is shown at once.
     Click(At),
     /// A double-click: a folder is looked into, a file opened (and played).
@@ -404,6 +413,9 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::CloseViewing => core.browse_close_viewing(),
         Event::Put { files, folder, how } => _ = core.browse_put(files, &folder, how),
         Event::NameTreeFolder(_) => {}
+        #[cfg(windows)]
+        Event::Menu(_) => {}
+        Event::PutChecked { into, moving } => _ = core.browse_put_checked(into.as_deref(), moving),
         Event::NewFolder => {
             if let Err(why) = core.browse_new_folder() {
                 core.show_toast(&why);

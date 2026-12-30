@@ -867,6 +867,77 @@ const RENAME: usize = 6;
 const RENAME_MANY: usize = 7;
 const SELECT_CHECKED: usize = 8;
 const CHECK: usize = 9;
+const PUT_MOVE: usize = 30;
+const PUT_COPY: usize = 31;
+
+/// A menu of the list's that has Move and Copy Checked Files, whose words only the core knows: main asks it, then opens
+/// the menu ([`show_menu`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAsk {
+    /// A folder's row.
+    Folder {
+        owner: isize,
+        x: i32,
+        y: i32,
+        path: PathBuf,
+        pinned: bool,
+        at: At,
+        picked: (usize, bool),
+    },
+    /// Beside the rows: about the folder that's listed.
+    Empty { owner: isize, x: i32, y: i32 },
+}
+
+impl MenuAsk {
+    /// Where the checked files would go: the folder of the row, or (`None`) where they go by themselves.
+    pub fn folder(&self) -> Option<&Path> {
+        match self {
+            MenuAsk::Folder { path, .. } => Some(path),
+            MenuAsk::Empty { .. } => None,
+        }
+    }
+}
+
+/// The menu asked for, with Move and Copy Checked Files called `put` (`None`: there's nothing for them to do, and they're
+/// grey).
+pub fn show_menu(ask: &MenuAsk, put: Option<[String; 2]>) {
+    match ask {
+        MenuAsk::Folder {
+            owner,
+            x,
+            y,
+            path,
+            pinned,
+            at,
+            picked,
+        } => folder_menu(
+            hwnd(*owner),
+            *x,
+            *y,
+            path,
+            *pinned,
+            Some(*at),
+            Some(*picked),
+            Some(put),
+        ),
+        MenuAsk::Empty { owner, x, y } => view_menu(hwnd(*owner), *x, *y, put),
+    }
+}
+
+/// Move and Copy Checked Files, after a line, as the core calls them, or grey with what they'd be (task #396).
+fn put_items(items: &mut Vec<(usize, String, u32)>, put: &Option<[String; 2]>) {
+    items.push((0, String::new(), 0));
+    match put {
+        Some([moving, copying]) => {
+            items.push((PUT_MOVE, moving.clone(), 0));
+            items.push((PUT_COPY, copying.clone(), 0));
+        }
+        None => {
+            items.push((PUT_MOVE, "Move Checked Files Here".into(), MF_GRAYED));
+            items.push((PUT_COPY, "Copy Checked Files Here".into(), MF_GRAYED));
+        }
+    }
+}
 
 /// Select Checked Files at the end, while some rows are checked (the owner, 2026-12-29): after a line, or right below a
 /// file's Check.
@@ -879,7 +950,9 @@ fn select_checked_item(items: &mut Vec<(usize, &str, u32)>, line: bool) {
     }
 }
 
-/// `picked`: how many the menu's commands are about, and whether folders are among them; `None` in the tree.
+/// `picked`: how many the menu's commands are about, and whether folders are among them; `None` in the tree. `put`: Move
+/// and Copy Checked Files into it, as the core calls them; `None` in the tree, which hasn't got them.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn folder_menu(
     owner: HWND,
     x: i32,
@@ -888,6 +961,7 @@ pub(super) fn folder_menu(
     pinned: bool,
     at: Option<At>,
     picked: Option<(usize, bool)>,
+    put: Option<Option<[String; 2]>>,
 ) {
     const OPEN: usize = 1;
     const VIEW: usize = 2;
@@ -914,7 +988,16 @@ pub(super) fn folder_menu(
     if at.is_some() {
         select_checked_item(&mut items, true);
     }
+    let mut puts = Vec::new();
+    if let Some(put) = &put {
+        put_items(&mut puts, put);
+    }
+    items.extend(puts.iter().map(|(id, w, f)| (*id, w.as_str(), *f)));
     match popup(owner, x, y, &items) {
+        n @ (PUT_MOVE | PUT_COPY) => push(Event::PutChecked {
+            into: Some(path.to_path_buf()),
+            moving: n == PUT_MOVE,
+        }),
         OPEN => push(match at {
             Some(at) => Event::Open(at),
             None => Event::TreeClick {
@@ -5422,9 +5505,16 @@ unsafe fn list_proc_body(
                     false => (1, folder),
                 };
                 match (folder, path) {
-                    (true, Some(path)) => {
-                        folder_menu(h, x, y, &path, pinned, Some(at), Some(picked))
-                    }
+                    // Opened once the core has said what Move and Copy Checked Files are called for it.
+                    (true, Some(path)) => push(Event::Menu(MenuAsk::Folder {
+                        owner: h.0 as isize,
+                        x,
+                        y,
+                        path,
+                        pinned,
+                        at,
+                        picked,
+                    })),
                     (_, path) => {
                         // One of several selected: Check is for those; otherwise for this file.
                         let (many, check_picked) = SHARED
@@ -5442,7 +5532,13 @@ unsafe fn list_proc_body(
                     }
                 }
             } else {
-                view_menu(h, x, y);
+                // As in Explorer, a click beside the rows is about the folder listed: nothing is selected any more.
+                push(Event::PickNone);
+                push(Event::Menu(MenuAsk::Empty {
+                    owner: h.0 as isize,
+                    x,
+                    y,
+                }));
             }
             return LRESULT(0);
         }
@@ -5485,7 +5581,7 @@ unsafe fn list_proc_body(
 }
 
 /// A right-click beside the rows, as Explorer's View: three sizes of icons, or the details.
-fn view_menu(list: HWND, x: i32, y: i32) {
+fn view_menu(list: HWND, x: i32, y: i32, put: Option<[String; 2]>) {
     const DETAILS: usize = 10;
     let (grid, size) = SHARED.with(|s| (s.borrow().grid, s.borrow().size));
     let mut items: Vec<_> = PRESETS
@@ -5500,8 +5596,15 @@ fn view_menu(list: HWND, x: i32, y: i32) {
     items.push((DETAILS, "Details", if grid { 0 } else { MF_CHECKED }));
     items.push((0, "", 0));
     items.push((NEW_FOLDER, "New folder", 0));
+    let mut puts = Vec::new();
+    put_items(&mut puts, &put);
+    items.extend(puts.iter().map(|(id, w, f)| (*id, w.as_str(), *f)));
     select_checked_item(&mut items, true);
     match popup(list, x, y, &items) {
+        n @ (PUT_MOVE | PUT_COPY) => push(Event::PutChecked {
+            into: None,
+            moving: n == PUT_MOVE,
+        }),
         DETAILS => push(Event::Layout(Layout::List)),
         SELECT_CHECKED => push(Event::SelectChecked),
         NEW_FOLDER => push(Event::NewFolder),

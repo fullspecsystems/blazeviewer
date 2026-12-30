@@ -58,6 +58,8 @@ pub mod ids {
     pub const SELECT_CHECKED: &str = "select_checked";
     /// File ▸ New Folder and View ▸ Show Sidebar (tasks #360, #260): Browse's.
     pub const NEW_FOLDER: &str = "new_folder";
+    pub const PUT_CHECKED_MOVE: &str = "put_checked_move";
+    pub const PUT_CHECKED_COPY: &str = "put_checked_copy";
     pub const BROWSE_SIDEBAR: &str = "browse_sidebar";
     /// View ▸ Browse (task #260), while Browse is behind its switch only there.
     pub const BROWSE: &str = "browse";
@@ -363,6 +365,8 @@ pub enum MenuAction {
     QuickSortSettings,
     /// Edit ▸ Select Checked Files: the checked files that Browse lists become its selection (task #361).
     SelectChecked,
+    /// File ▸ Move (`true`) or Copy Checked Files Here (task #396): into the selected folder, or else the one listed.
+    PutChecked(bool),
     /// File ▸ New Folder, in the folder Browse lists (task #360).
     NewFolder,
     /// View ▸ Show Sidebar: Browse's places and folders (task #260).
@@ -459,9 +463,10 @@ impl MenuAction {
             MenuAction::QuickSortSettings => Action::Settings,
             // The shell does it (`dispatch_menu`); this is only what it's nearest to.
             MenuAction::SelectChecked => Action::SelectAll,
-            MenuAction::NewFolder | MenuAction::BrowseSidebar | MenuAction::Browse => {
-                Action::Refresh
-            }
+            MenuAction::NewFolder
+            | MenuAction::BrowseSidebar
+            | MenuAction::Browse
+            | MenuAction::PutChecked(_) => Action::Refresh,
             MenuAction::Exit => Action::Quit,
             MenuAction::Undo => Action::Undo,
             MenuAction::Copy => Action::Copy,
@@ -552,6 +557,8 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         QUICK_SORT_SETTINGS => MenuAction::QuickSortSettings,
         SELECT_CHECKED => MenuAction::SelectChecked,
         NEW_FOLDER => MenuAction::NewFolder,
+        PUT_CHECKED_MOVE => MenuAction::PutChecked(true),
+        PUT_CHECKED_COPY => MenuAction::PutChecked(false),
         BROWSE_SIDEBAR => MenuAction::BrowseSidebar,
         BROWSE => MenuAction::Browse,
         EXIT => MenuAction::Exit,
@@ -1017,6 +1024,14 @@ pub struct RenameMenu {
 /// What [`RenameMenu`] says. `browse_keys`: Browse has the keys; `selected`: its selected rows; `picked`: how many the
 /// selection's commands are about, and whether folders are among them; `can_modify`: the file on screen can be renamed;
 /// `checked`: the checked files, which Rename by the photo is about when there are some (the owner, 2026-12-29).
+/// What Move and Copy Checked Files say while there's nothing for them to do (task #396).
+const PUT_WORDS: [&str; 2] = ["Move Checked Files Here", "Copy Checked Files Here"];
+
+/// The words of Move and Copy Checked Files: the core's, or [`PUT_WORDS`].
+pub fn put_words(put: &Option<[String; 2]>) -> [String; 2] {
+    put.clone().unwrap_or(PUT_WORDS.map(String::from))
+}
+
 pub fn rename_menu(
     browse_keys: bool,
     selected: usize,
@@ -1083,6 +1098,9 @@ pub struct SelectionItems {
     delete: MenuItem,
     /// File ▸ Move Selected To.
     pub sort: Submenu,
+    /// File ▸ Move and Copy Checked Files Here, below it (task #396).
+    put_move: MenuItem,
+    put_copy: MenuItem,
 }
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
@@ -1121,7 +1139,18 @@ impl SelectionItems {
             deselect: new(Action::DeselectAll, "Uncheck All"),
             delete: new(Action::DeleteSelected, "Delete Checked"),
             sort: Submenu::new("Move Checked To", true),
+            put_move: MenuItem::with_id(ids::PUT_CHECKED_MOVE, PUT_WORDS[0], false, None),
+            put_copy: MenuItem::with_id(ids::PUT_CHECKED_COPY, PUT_WORDS[1], false, None),
         }
+    }
+
+    /// Move and Copy Checked Files as the core calls them now, or grey (`None`).
+    pub fn set_put(&self, put: &Option<[String; 2]>) {
+        let words = put_words(put);
+        self.put_move.set_text(&words[0]);
+        self.put_copy.set_text(&words[1]);
+        self.put_move.set_enabled(put.is_some());
+        self.put_copy.set_enabled(put.is_some());
     }
 
     pub fn refresh(&self, keymap: &Keymap, s: &crate::contract::MenuState) {
@@ -1266,6 +1295,8 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &reveal,
         &quick_sort,
         &selection.sort,
+        &selection.put_move,
+        &selection.put_copy,
         &sep(),
         &selection.rename,
         &selection.advanced,
@@ -1667,7 +1698,9 @@ pub fn menu_bar_spec(
     browse_keys: bool,
     browse: Option<(bool, blaze_app_core::browse::Layout)>,
     rename: &RenameMenu,
+    put: &Option<[String; 2]>,
 ) -> Vec<MenuGroup> {
+    let put_words = put_words(put);
     let (browse_shown, browse_layout) = (browse.map(|b| b.0), browse.map(|b| b.1));
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
@@ -1749,6 +1782,8 @@ pub fn menu_bar_spec(
                     "Show in File Explorer",
                     s.reveal_enabled,
                 ),
+                item(MenuAction::PutChecked(true), &put_words[0], put.is_some()),
+                item(MenuAction::PutChecked(false), &put_words[1], put.is_some()),
                 sep(),
                 item(
                     MenuAction::Selection(Action::Rename),

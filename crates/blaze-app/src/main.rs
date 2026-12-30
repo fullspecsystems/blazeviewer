@@ -616,6 +616,8 @@ struct App {
     drops_arrive: bool,
     /// What File ▸ Rename says now, so that the native items change only when it does.
     rename_menu_shown: std::cell::RefCell<Option<menu::RenameMenu>>,
+    /// What File ▸ Move and Copy Checked Files say now (`Some(None)`: grey).
+    put_menu_shown: std::cell::RefCell<Option<Option<[String; 2]>>>,
     /// Whether Edit ▸ Select All says so now, or Check All.
     all_label_shown: Option<bool>,
     /// Whether the core knows the fixed drives yet, for the address bar's offers.
@@ -1482,6 +1484,7 @@ impl App {
             rename_dialog: rename_dialog::RenameDialog::default(),
             drops_arrive: true,
             rename_menu_shown: std::cell::RefCell::new(None),
+            put_menu_shown: std::cell::RefCell::new(None),
             all_label_shown: None,
             told_own_drives: false,
             browse_watch: None,
@@ -1953,8 +1956,16 @@ impl App {
         menu::rename_menu(keys, selected, picked, self.core.can_modify_file(), checked)
     }
 
-    /// The native File menu's Rename items, when they've changed (no native menu on Linux: there it does nothing).
+    /// The native File menu's Rename items, and Move and Copy Checked Files, when they've changed (no native menu on
+    /// Linux: there it does nothing).
     fn refresh_rename_menu(&self) {
+        let put = self.core.browse_put_checked_titles(None);
+        if self.put_menu_shown.borrow().as_ref() != Some(&put) {
+            if let Some(items) = &self.selection_items {
+                items.set_put(&put);
+                *self.put_menu_shown.borrow_mut() = Some(put);
+            }
+        }
         let now = self.rename_menu();
         if self.rename_menu_shown.borrow().as_ref() != Some(&now) {
             if let Some(items) = &self.selection_items {
@@ -2029,6 +2040,12 @@ impl App {
                                 Some(browse_egui::Renaming::new(what, name, Some(why)));
                         }
                     }
+                }
+                // A menu of the list's with Move and Copy Checked Files, called as the core says for that folder.
+                #[cfg(windows)]
+                browse_pane::Event::Menu(ask) => {
+                    let put = self.core.browse_put_checked_titles(ask.folder());
+                    browse_native::show_menu(&ask, put);
                 }
                 #[cfg(windows)]
                 browse_pane::Event::NameTreeFolder(path) => {
@@ -2467,6 +2484,7 @@ impl App {
                     self.browse_menu_shown()
                         .map(|sidebar| (sidebar, self.core.browse_layout())),
                     &self.rename_menu(),
+                    &self.core.browse_put_checked_titles(None),
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -2886,6 +2904,7 @@ impl App {
                 self.browse_menu_shown()
                     .map(|sidebar| (sidebar, self.core.browse_layout())),
                 &self.rename_menu(),
+                &self.core.browse_put_checked_titles(None),
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -4258,6 +4277,11 @@ impl App {
                 if let Err(why) = self.core.browse_new_folder() {
                     self.core.show_toast(&why);
                 }
+                self.sync_browse();
+            }
+            // Into the selected folder, or else the one listed (task #396).
+            MenuAction::PutChecked(moving) => {
+                _ = self.core.browse_put_checked(None, moving);
                 self.sync_browse();
             }
             MenuAction::Browse => {
