@@ -131,6 +131,12 @@ pub enum Event {
     RenameMany,
     /// Select Checked Files, from a right-click as from the Edit menu (task #361).
     SelectChecked,
+    /// The sidebar's Checked entry: the checked files are listed.
+    ToChecked,
+    /// Its x, and its right-click's Uncheck All: no file is checked any more.
+    UncheckAll,
+    /// A row menu's Check or Uncheck: for the selected files.
+    CheckPicked,
     /// A drag of Browse's edge (`pane`) or of its sidebar's has ended: the width it left, in points, to be kept.
     KeepWidths {
         pane: Option<f32>,
@@ -203,6 +209,16 @@ pub fn rename_items(picked: usize, folders: bool) -> Vec<(RenameItem, String)> {
     }
 }
 
+/// A row menu's Check (the owner, 2026-12-30): for one file "Check" or "Uncheck", for one of several selected ones
+/// "Check 12 Files" or "Uncheck 12 Files". It takes the checks away when all of them have one.
+pub fn check_words(files: usize, all_checked: bool) -> String {
+    let verb = if all_checked { "Uncheck" } else { "Check" };
+    match files {
+        0 | 1 => verb.to_string(),
+        n => format!("{verb} {} Files", group(n)),
+    }
+}
+
 /// Which of the menu's ways of renaming.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenameItem {
@@ -236,7 +252,9 @@ pub fn foot_text(view: &blaze_app_core::browse::View, says: Option<&str>) -> Str
         1 => "    1 item selected".to_string(),
         n => format!("    {} items selected", group(n)),
     };
+    // In the Checked list it's no news.
     let checked = match view.checked {
+        _ if view.is_checked_list => String::new(),
         0 => String::new(),
         n => format!("    {} checked", group(n)),
     };
@@ -262,6 +280,11 @@ pub fn listed_name(
         let folder = path.parent()?.file_name()?;
         Some(folder.to_string_lossy().into_owned())
     };
+    // In the Checked list the folder is said only when they're from more than one.
+    let checked = core.browse_checked();
+    if checked.here && checked.folders <= 1 {
+        return r.name.clone();
+    }
     match (many_folders, r.depth) {
         (true, 0) => match own() {
             Some(folder) => format!("{}  \u{b7}  {}", r.name, folder),
@@ -331,6 +354,12 @@ pub fn apply(core: &mut AppCore, event: Event) {
         Event::ToggleBrowse => core.toggle_browse(),
         Event::RenameMany => core.browse_rename_picked(),
         Event::SelectChecked => core.browse_pick_checked(),
+        Event::ToChecked => {
+            core.browse_take_keys(true);
+            core.browse_to_checked();
+        }
+        Event::UncheckAll => core.uncheck_all_files(),
+        Event::CheckPicked => core.browse_check_picked(),
         Event::KeepWidths { pane, sidebar } => core.browse_keep_widths(pane, sidebar),
         Event::KeepColumns(columns) => core.browse_keep_columns(columns),
         Event::AllOpen => {
@@ -458,6 +487,34 @@ mod tests {
             [(RenameItem::Many, "Rename 12 Files\u{2026}".to_string())]
         );
         assert_eq!(rename_items(3, true)[0].1, "Rename 3 Items\u{2026}");
+    }
+
+    /// Check for one file or several, and Uncheck when all of them have one.
+    #[test]
+    fn a_row_menu_checks_or_unchecks() {
+        use super::check_words;
+        assert_eq!(check_words(1, false), "Check");
+        assert_eq!(check_words(1, true), "Uncheck");
+        assert_eq!(check_words(1_200, false), "Check 1,200 Files");
+        assert_eq!(check_words(12, true), "Uncheck 12 Files");
+    }
+
+    /// The foot says how many are checked, but not in the Checked list, where that's all of them.
+    #[test]
+    fn the_checked_list_doesnt_say_how_many_are_checked() {
+        use blaze_app_core::browse::View;
+        let view = View {
+            rows: 4,
+            of: 4,
+            checked: 4,
+            ..View::default()
+        };
+        assert_eq!(super::foot_text(&view, None), "4 items    4 checked");
+        let list = View {
+            is_checked_list: true,
+            ..view
+        };
+        assert_eq!(super::foot_text(&list, None), "4 items");
     }
 
     #[test]

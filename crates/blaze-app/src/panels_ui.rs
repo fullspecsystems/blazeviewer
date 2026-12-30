@@ -5446,11 +5446,11 @@ pub fn selection_shot(ctx: &egui::Context, dark: bool) {
         actions,
     );
     let (p, at) = (Palette::new(dark), egui::Vec2::ZERO);
-    // `PB_SHOT_HERE=0`: the photo on screen isn't selected.
+    // `PB_SHOT_HERE=0`: the photo on screen isn't checked.
     let here = core.selected_here() && set("PB_SHOT_HERE").is_none_or(|v| v != "0");
     let mut count = Count::snapshot(&core);
     if let Some(count) = count.as_mut().filter(|_| !here) {
-        count.labels[1] = count.labels[1].replace("Deselect", "Select");
+        count.labels[1] = count.labels[1].replace("Uncheck", "Check");
     }
     selection::corner(ctx, &p, 235, at, here, count.as_ref(), actions);
 }

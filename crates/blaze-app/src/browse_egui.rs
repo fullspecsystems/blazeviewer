@@ -54,6 +54,9 @@ pub struct EguiBrowse {
     many_folders: Option<(u64, bool)>,
     /// What the selection's commands are about, for the context menu: asked once for each version of the rows and selection.
     picked: Option<((u64, usize), (usize, bool))>,
+    /// And for its Check: how many of the selected rows are files, and whether all of them are checked, asked again when
+    /// the rows, the selection or the checks change.
+    check_picked: Option<((u64, usize, usize), (usize, bool))>,
     /// The sidebar's width once somebody has dragged its edge, in points.
     side_w: Option<f32>,
     /// The places above the folders, and when they were read.
@@ -580,7 +583,9 @@ fn sidebar(
             }
             let (favorites, drives) = state.places.clone();
             for (title, places) in [("Favorites", favorites), ("Drives", drives)] {
-                if places.is_empty() {
+                // Favorites is there also without any: the Checked entry is its last row.
+                let with_checked = title == "Favorites";
+                if places.is_empty() && !with_checked {
                     continue;
                 }
                 section(ui, p, title);
@@ -594,6 +599,9 @@ fn sidebar(
                     let resp = side_row(ui, p, glyph, &place.name, 0.0, on, None);
                     place_clicked(&resp.row, &place.path, on, events);
                     pin_menu(&resp.row, &place.path, pins.contains(&place.path), events);
+                }
+                if with_checked {
+                    checked_entry(ui, p, core, events);
                 }
             }
             let rows = core.browse_tree_rows();
@@ -641,6 +649,46 @@ fn sidebar(
                 pin_menu(&resp.row, &path, pins.contains(&path), events);
             }
         });
+}
+
+/// The sidebar's Checked entry (the owner, 2026-12-30): always there, how many at its end, nothing for none. A click lists
+/// them; under the pointer an x takes the number's place, Uncheck All, as Viewing's x does; and its right-click has it too.
+fn checked_entry(ui: &mut egui::Ui, p: &Palette, core: &AppCore, events: &mut Vec<Event>) {
+    let c = core.browse_checked();
+    let resp = side_row(ui, p, Icon::Check, "Checked", 0.0, c.here, None);
+    let cell = resp.row.rect;
+    let mut uncheck = false;
+    if c.count > 0 {
+        let x = Rect::from_center_size(
+            egui::pos2(cell.right() - 14.0, cell.center().y),
+            egui::Vec2::splat(16.0),
+        );
+        let close = ui.interact(x, ui.id().with("browse_uncheck_all"), Sense::click());
+        if resp.row.hovered() || close.hovered() {
+            icon::paint_tinted(ui, x.shrink(3.0), Icon::Xmark, p.text_secondary);
+        } else {
+            ui.painter().text(
+                egui::pos2(cell.right() - 8.0, cell.center().y),
+                Align2::RIGHT_CENTER,
+                browse_pane::group(c.count),
+                FontId::proportional(TEXT - 1.0),
+                p.text_secondary,
+            );
+        }
+        uncheck = close.on_hover_text("Uncheck All").clicked();
+    }
+    if uncheck {
+        events.push(Event::UncheckAll);
+    } else if resp.row.clicked() {
+        events.push(Event::ToChecked);
+    }
+    resp.row.context_menu(|ui| {
+        let all = ui.add_enabled(c.count > 0, egui::Button::new("Uncheck All"));
+        if all.clicked() {
+            events.push(Event::UncheckAll);
+            ui.close_menu();
+        }
+    });
 }
 
 /// A heading in the sidebar.
@@ -751,7 +799,14 @@ fn side_row(
         Icon::Folder | Icon::Archive => Color32::from_rgb(0xF2, 0xB8, 0x3C),
         _ => p.text_secondary,
     };
-    icon::paint_tinted(ui, icon_rect, glyph, tint);
+    if glyph == Icon::Check {
+        // The Checked entry: a check in a circle of the accent, as the rows' checks are.
+        ui.painter()
+            .circle_filled(icon_rect.center(), icon_rect.width() / 2.0, p.accent);
+        icon::paint_tinted(ui, icon_rect.shrink(3.5), Icon::Check, Color32::WHITE);
+    } else {
+        icon::paint_tinted(ui, icon_rect, glyph, tint);
+    }
     let text = Rect::from_min_max(
         egui::pos2(icon_rect.right() + 6.0, cell.top()),
         egui::pos2(cell.right() - 4.0, cell.bottom()),
@@ -1332,6 +1387,22 @@ fn rows(
                 }
                 false => (1, r.is_folder),
             };
+            // Check or Uncheck: for the selected files this is one of, or for this file alone.
+            let check = match r.selected && view.selected > 1 {
+                true => {
+                    let key = (version, view.selected, view.checked);
+                    let (files, all) = match state.check_picked {
+                        Some((k, c)) if k == key => c,
+                        _ => {
+                            let c = core.browse_check_count();
+                            state.check_picked = Some((key, c));
+                            c
+                        }
+                    };
+                    browse_pane::check_words(files, all)
+                }
+                false => browse_pane::check_words(1, r.checked),
+            };
             resp.context_menu(|ui| {
                 for (item, label) in browse_pane::rename_items(picked.0, picked.1) {
                     if ui.button(label).clicked() {
@@ -1349,13 +1420,21 @@ fn rows(
                     events.push(Event::NewFolder);
                     ui.close_menu();
                 }
-                // Select Checked Files at the end, after a line, while some rows are checked (the owner, 2026-12-29).
-                if view.checked > 0 {
+                // A file's Check, and Select Checked Files right below it while some rows are checked (the owner,
+                // 2026-12-29); for a folder after a line.
+                if !r.is_folder || view.checked > 0 {
                     ui.separator();
-                    if ui.button("Select Checked Files").clicked() {
-                        events.push(Event::SelectChecked);
-                        ui.close_menu();
+                }
+                if !r.is_folder && ui.button(&check).clicked() {
+                    if !r.selected {
+                        events.push(Event::Click(at));
                     }
+                    events.push(Event::CheckPicked);
+                    ui.close_menu();
+                }
+                if view.checked > 0 && ui.button("Select Checked Files").clicked() {
+                    events.push(Event::SelectChecked);
+                    ui.close_menu();
                 }
             });
             if on_arrow && resp.clicked() {

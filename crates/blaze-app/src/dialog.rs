@@ -683,8 +683,8 @@ pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
     let sample = |text: &str| std::env::var("PB_SHOT_MSG").unwrap_or_else(|_| text.into());
     match kind {
         DialogKind::LoseSelection => {
-            let longest = "125 items are selected, 120 of them in other folders or libraries. \
-                           If you quit, the selection is lost.";
+            let longest = "125 items are checked, 120 of them in other folders or libraries. \
+                           If you quit, the checks are lost.";
             lose_selection_dialog(ctx, &sample(longest));
         }
         DialogKind::QuitPrompt => {

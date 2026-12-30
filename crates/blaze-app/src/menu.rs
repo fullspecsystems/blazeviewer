@@ -1091,9 +1091,9 @@ impl SelectionItems {
             advanced: new(Action::AdvancedRename, "Advanced Rename\u{2026}"),
             advanced_in: std::cell::Cell::new(true),
             file: std::cell::RefCell::new(None),
-            toggle: new(Action::ToggleSelected, "Select"),
-            show: check_item(show.id(), &labeled(keymap, "Show Selected", show)),
-            all: new(Action::SelectAll, "Select All"),
+            toggle: new(Action::ToggleSelected, "Check"),
+            show: check_item(show.id(), &labeled(keymap, "Show Checked", show)),
+            all: new(Action::SelectAll, all_label(false)),
             checked: MenuItem::with_id(ids::SELECT_CHECKED, "Select Checked Files", false, None),
             new_folder: MenuItem::with_id(ids::NEW_FOLDER, "New Folder\tCtrl+Shift+N", false, None),
             sidebar: CheckMenuItem::with_id(ids::BROWSE_SIDEBAR, "Show Sidebar", false, true, None),
@@ -1112,9 +1112,9 @@ impl SelectionItems {
                 Action::BrowseList.id(),
                 &labeled(keymap, "Browse as List", Action::BrowseList),
             ),
-            deselect: new(Action::DeselectAll, "Deselect All"),
-            delete: new(Action::DeleteSelected, "Delete Selected"),
-            sort: Submenu::new("Move Selected To", true),
+            deselect: new(Action::DeselectAll, "Uncheck All"),
+            delete: new(Action::DeleteSelected, "Delete Checked"),
+            sort: Submenu::new("Move Checked To", true),
         }
     }
 
@@ -1139,6 +1139,12 @@ impl SelectionItems {
 
 #[cfg_attr(not(windows), allow(dead_code))] // as with `build_menu`
 impl SelectionItems {
+    /// Edit ▸ Check All, or Select All while Browse or a text field has the keys.
+    pub fn set_all_label(&self, keymap: &Keymap, rows_or_text: bool) {
+        self.all
+            .set_text(labeled(keymap, all_label(rows_or_text), Action::SelectAll));
+    }
+
     /// File ▸ Rename and Advanced Rename as they are now (see [`rename_menu`]).
     pub fn set_rename(&self, keymap: &Keymap, r: &RenameMenu) {
         self.rename
@@ -1187,11 +1193,21 @@ impl SelectionItems {
     }
 }
 
+/// Edit ▸ Select All by its other name: by the photo it checks them all; while Browse or a text field has the keys it
+/// selects rows or text (the owner, 2026-12-30). The keymap's name for it stays.
+pub fn all_label(rows_or_text: bool) -> &'static str {
+    if rows_or_text {
+        "Select All"
+    } else {
+        "Check All"
+    }
+}
+
 fn select_label(selected: bool) -> &'static str {
     if selected {
-        "Deselect"
+        "Uncheck"
     } else {
-        "Select"
+        "Check"
     }
 }
 
@@ -1722,7 +1738,7 @@ pub fn menu_bar_spec(
                 ),
                 item(
                     MenuAction::Selection(Action::DeleteSelected),
-                    &l("Delete Selected", Action::DeleteSelected),
+                    &l("Delete Checked", Action::DeleteSelected),
                     s.selection.files,
                 ),
                 sep(),
@@ -1748,13 +1764,13 @@ pub fn menu_bar_spec(
                 ),
                 check(
                     MenuAction::Selection(Action::ShowSelected),
-                    &l("Show Selected", Action::ShowSelected),
+                    &l("Show Checked", Action::ShowSelected),
                     true,
                     s.selection.only,
                 ),
                 item(
                     MenuAction::Selection(Action::SelectAll),
-                    &l("Select All", Action::SelectAll),
+                    &l(all_label(browse_keys), Action::SelectAll),
                     s.compare_pin_enabled,
                 ),
                 // While Browse has the keys: the checked files it lists become its selection (task #361).
@@ -1765,7 +1781,7 @@ pub fn menu_bar_spec(
                 ),
                 item(
                     MenuAction::Selection(Action::DeselectAll),
-                    &l("Deselect All", Action::DeselectAll),
+                    &l("Uncheck All", Action::DeselectAll),
                     s.selection.count > 0,
                 ),
                 sep(),
@@ -2859,9 +2875,9 @@ mod tests {
         let slots = vec![blaze_app_core::quick_sort::QuickSortSlot::default(); 3];
         let quick = Submenu::new("Quick Sort", true);
         fill_quick_sort(&quick, &slots, &Keymap::defaults());
-        let selected = Submenu::new("Move Selected To", true);
+        let selected = Submenu::new("Move Checked To", true);
         fill_sort_selected(&selected, &slots, true);
-        assert_eq!(selected.text(), "Move Selected To", "no slot set: Move");
+        assert_eq!(selected.text(), "Move Checked To", "no slot set: Move");
         for sub in [quick, selected] {
             let last = sub.items().pop().expect("a footer");
             let item = last
@@ -2881,7 +2897,7 @@ mod tests {
             label: String::new(),
             mode: blaze_app_core::quick_sort::SortMode::Move,
         };
-        let sub = Submenu::new("Move Selected To", true);
+        let sub = Submenu::new("Move Checked To", true);
         let enabled = |sub: &Submenu| -> Vec<(String, bool)> {
             let items = sub.items();
             let plain = items.iter().filter_map(|i| i.as_menuitem());
