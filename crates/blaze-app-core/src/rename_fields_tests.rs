@@ -380,7 +380,7 @@ fn every_format_gives_the_same_name() {
     let rows = crate::rename_many::new_names(
         &files,
         &crate::rename_many::Way::Pattern(pattern),
-        Default::default(),
+        crate::rename_many::Extras::default(),
         blaze_pattern::Rules::MAC,
         &Default::default(),
     )
