@@ -2831,6 +2831,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 399,
+        "title": "Browse's sidebar and numbers: two small things from the newcomer's round",
+        "description": "Found by Fabio on the Mac on 2026-12-30. 1. At the sidebar's usual width a folder three levels down that has the eye shows only \"…\" and the eye: the name should keep some letters, perhaps with less indentation far down. 2. The number of photos on a folded folder's row doesn't change when a file comes in from outside, only when the folder is opened (the folder itself isn't watched, see #395).",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
