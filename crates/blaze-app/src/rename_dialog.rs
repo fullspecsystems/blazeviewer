@@ -555,8 +555,7 @@ impl RenameDialog {
                 self.add_field_button(ui, Editor::Pattern);
                 ui.add_space(SPACE_2);
                 let mut as_text = self.as_text;
-                // In a right-to-left row the choices come out reversed, so they're given reversed.
-                blaze_ui::segmented(ui, p, &mut as_text, &[(true, "Pattern"), (false, "Fields")]);
+                blaze_ui::segmented(ui, p, &mut as_text, &[(false, "Fields"), (true, "Pattern")]);
                 if as_text != self.as_text {
                     self.as_text = as_text;
                     if !as_text {
