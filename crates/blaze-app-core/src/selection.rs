@@ -92,6 +92,9 @@ pub struct Selection {
     pub(crate) for_rows: bool,
     /// It's a Paste, so a file that's copied into its own folder gets a second one beside it.
     pub(crate) twins: bool,
+    /// The files come from another program, so it's about exactly those. Nothing else goes along that nobody has chosen there, such as a Live Photo's movie: that
+    /// would be a surprise (the owner, 2026-12-30). Browse doesn't list such files, so from there they do.
+    pub(crate) exact: bool,
 }
 
 impl Selection {

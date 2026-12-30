@@ -493,6 +493,9 @@ final class BrowseModel {
 
     // MARK: Rename and New Folder (task #360)
 
+    /// The field for a name opens on this row. Another program can put another file in its place while somebody types, and that one keeps its name.
+    func nameBegins(_ at: BrowseAt) { core.browse_name_begins(at.version, UInt(at.row)) }
+
     /// Why the file or folder can't have that name, in words for the person, to say beside the field. `nil`: it's being renamed,
     /// and stays selected. If the name turns out to be taken, a message says so and nothing has happened.
     func rename(_ at: BrowseAt, to name: String) -> String? {
@@ -681,10 +684,11 @@ final class BrowseModel {
         default: []
         }
     }
-    /// Move or copy them there. Whether it has begun. What can't be done is said in a message.
-    @discardableResult func put(_ files: [String], into folder: String, _ how: Put = .usual) -> Bool {
+    /// Move or copy them there. Whether it has begun. What can't be done is said in a message. `ours`: somebody has dragged them from Blaze. From another program
+    /// it's exactly those files, and nothing that belongs to them.
+    @discardableResult func put(_ files: [String], into folder: String, _ how: Put = .usual, ours: Bool = true) -> Bool {
         var begun = false
-        self.do { begun = core.browse_put(list(files), folder, how.rawValue) }
+        self.do { begun = core.browse_put(list(files), folder, how.rawValue, ours) }
         return begun
     }
 

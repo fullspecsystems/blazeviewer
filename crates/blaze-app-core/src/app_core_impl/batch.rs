@@ -346,6 +346,7 @@ impl AppCore {
             let (index, path) = (*index, path.clone());
             let work = match (&what, &folder) {
                 (What::File { to, mode, .. }, Some(folder)) => SortWork::File(SortJob {
+                    alone: self.selection.exact,
                     index,
                     src: path,
                     dest_dir: folder.clone(),
@@ -386,12 +387,14 @@ impl AppCore {
             job.asked = asked.clone();
             self.submit_for(id, SortWork::Folder(job));
         }
+        // Those that stay where they are stay checked, too: somebody may want them for something else as well (the owner, 2026-12-30).
+        let going = files.iter().filter(|_| leaves);
         // Those the viewer doesn't have may be checked in their folders.
-        for path in files.iter().filter(|f| f.0.is_none()).map(|f| &f.1) {
+        for path in going.clone().filter(|f| f.0.is_none()).map(|f| &f.1) {
             self.check_file(path, false);
         }
         let source = self.source.clone();
-        let here = files.iter().filter_map(|f| f.0);
+        let here = going.filter_map(|f| f.0);
         self.selection
             .set(here.map(|i| (i, item_id(source.as_ref(), i))), false);
         if self.selection.is_empty() {

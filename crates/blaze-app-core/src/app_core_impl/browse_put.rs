@@ -41,7 +41,20 @@ impl AppCore {
         })
     }
 
-    /// Put these files into this folder. Whether that has begun. What can't be done is said in a message.
+    /// The same with files from another program, such as Finder or Explorer: exactly those.
+    pub fn browse_put_from_outside(
+        &mut self,
+        files: Vec<PathBuf>,
+        folder: &Path,
+        how: Put,
+    ) -> bool {
+        self.selection.exact = true;
+        let begun = self.browse_put(files, folder, how);
+        self.selection.exact = false;
+        begun
+    }
+
+    /// Put these files, which somebody has dragged from here, into this folder. Whether that has begun. What can't be done is said in a message.
     pub fn browse_put(&mut self, files: Vec<PathBuf>, folder: &Path, how: Put) -> bool {
         let Some(mode) = self.browse_put_does(&files, folder, how) else {
             return false;

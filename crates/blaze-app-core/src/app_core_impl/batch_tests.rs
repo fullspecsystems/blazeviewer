@@ -248,7 +248,8 @@ fn a_copy_leaves_the_photos_where_they_are() {
     r.settle();
     assert_eq!(r.said(), "2 photos copied to prints");
     assert_eq!((r.files("prints").len(), r.files("photos").len()), (2, 5));
-    assert!(r.selected().is_empty(), "that's done");
+    let still = "somebody may want them for something else as well (the owner, 2026-12-30)";
+    assert_eq!(r.selected(), ["a.jpg", "b.jpg"], "{still}");
     r.core.undo();
     r.settle();
     assert_eq!((r.files("prints").len(), r.files("photos").len()), (0, 5));
@@ -468,7 +469,7 @@ fn undoing_a_copy_selects_them_again() {
     r.select(&["a.jpg", "d.jpg"]);
     r.core.sort_selected(1);
     r.settle();
-    assert!(r.selected().is_empty());
+    r.core.deselect_all();
     let deck = r.core.content_gen;
     r.core.undo();
     r.settle();

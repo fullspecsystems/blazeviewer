@@ -797,6 +797,8 @@ pub(crate) fn io_text(e: std::io::Error) -> String {
 /// `name`: what it's called there. That's Rename, with the folder it's in (task #360). What belongs to the photo gets the new
 /// name, too, and if any of those names is taken, nothing happens at all.
 ///
+/// `alone`: only this file, and nothing that belongs to it. Somebody has chosen it in another program, which shows them all.
+///
 /// **Runs on a worker, never the event loop** (see the module doc).
 pub(crate) fn file_photo(
     src: &Path,
@@ -804,6 +806,7 @@ pub(crate) fn file_photo(
     mode: SortMode,
     seen: Option<FileStamp>,
     name: Option<&str>,
+    alone: bool,
 ) -> Result<SortOutcome, String> {
     if mode == SortMode::Move {
         not_in_a_photo_library(src)?;
@@ -835,7 +838,10 @@ pub(crate) fn file_photo(
                 .collect()
         })
         .unwrap_or_default();
-    let present = companions_in(src_name, &siblings);
+    let present = match alone {
+        true => Vec::new(),
+        false => companions_in(src_name, &siblings),
+    };
 
     // By another way, such as /tmp for /private/tmp. The file itself would be in its own way, and get a number.
     if mode == SortMode::Move && name.is_none() && same_folder(src_dir, dest_dir) {
@@ -908,7 +914,7 @@ pub(crate) fn file_photo(
 /// [`file_photo`] for a photo that hasn't changed.
 #[cfg(test)]
 pub(crate) fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcome, String> {
-    file_photo(src, dest_dir, mode, FileStamp::of(src), None)
+    file_photo(src, dest_dir, mode, FileStamp::of(src), None, false)
 }
 
 /// Whether both lead to one folder. **Asks the drive.**
@@ -1047,6 +1053,8 @@ pub struct SortJob {
     pub(crate) seen: Option<FileStamp>,
     /// Somebody was asked about it, or typed a new name for it. Then it's the one from that time.
     pub(crate) asked: Option<Asked>,
+    /// Nothing that belongs to it goes along ([`file_photo`]).
+    pub(crate) alone: bool,
     pub(crate) batch: BatchId,
     /// Where the undo of a single one goes ([`crate::undo::UndoStack::reserve`]).
     pub(crate) undo_place: u64,
@@ -1269,6 +1277,7 @@ impl SortWork {
                     job.mode,
                     job.seen,
                     job.name.as_deref(),
+                    job.alone,
                 );
                 SortDone::Filed(job, result)
             }
@@ -2836,6 +2845,25 @@ mod tests {
         assert_eq!(label, "hours of retouching");
     }
 
+    /// A rotation that's saved and then undone puts a new file in place of the old one, twice. The move from before it can still be undone.
+    #[test]
+    fn an_edit_of_our_own_that_is_undone_isnt_somebody_elses() {
+        let t = TempTree::new("restamp");
+        let src = t.write("src/a.jpg", "pixels");
+        let mut outcome = perform(&src, &t.path("out"), SortMode::Move).expect("sort");
+        let was = FileStamp::of(&outcome.dest);
+        t.write("out/new.jpg", "pixels");
+        std::fs::rename(t.path("out/new.jpg"), &outcome.dest).unwrap();
+        let undo = |files: &[SortedFile]| undo_move(&src, &outcome.dest, &[], files);
+        assert_eq!(undo(&outcome.files), Err(UndoError::Changed));
+        let now = FileStamp::of(&outcome.dest);
+        for f in &mut outcome.files {
+            f.restamp(&outcome.dest, was, now);
+        }
+        undo(&outcome.files).expect("undo");
+        assert!(src.is_file());
+    }
+
     /// The original was saved over while a big file was on its way: it isn't what was copied, so
     /// it's no reason to remove the copy for good.
     #[test]
@@ -2906,6 +2934,7 @@ mod tests {
             }
             let work = SortWork::File(SortJob {
                 asked: None,
+                alone: false,
                 makes_folder: true,
                 name: None,
                 batch: None,
@@ -2963,6 +2992,7 @@ mod tests {
         let mut queue = SortQueue::new();
         assert!(queue.submit(SortWork::File(SortJob {
             asked: None,
+            alone: false,
             batch: None,
             undo_place: 0,
             index: Some(0),

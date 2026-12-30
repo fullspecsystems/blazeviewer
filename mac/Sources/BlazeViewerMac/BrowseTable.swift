@@ -1377,7 +1377,7 @@ struct BrowseList: NSViewRepresentable {
         ) -> Bool {
             table.ringed = false
             guard let drop = drop(info) else { return false }
-            return model.put(BrowseDrop.dragged(info).paths, into: drop.folder, drop.plan.how)
+            return model.put(BrowseDrop.dragged(info).paths, into: drop.folder, drop.plan.how, ours: info.draggingSource != nil)
         }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {

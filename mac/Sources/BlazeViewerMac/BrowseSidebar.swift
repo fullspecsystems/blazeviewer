@@ -600,7 +600,7 @@ struct BrowseSidebar: NSViewRepresentable {
         ) -> Bool {
             switch drop(info, proposed: row, dropOperation) {
             case .put(let folder, _, let plan):
-                return model.put(BrowseDrop.dragged(info).paths, into: folder, plan.how)
+                return model.put(BrowseDrop.dragged(info).paths, into: folder, plan.how, ours: info.draggingSource != nil)
             case .pin(var place):
                 for folder in BrowseDrop.dragged(info).folders {
                     model.pin(folder, at: place)

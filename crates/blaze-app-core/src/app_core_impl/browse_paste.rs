@@ -34,7 +34,8 @@ impl AppCore {
             true => f.join(""),
             false => f,
         };
-        let files = files.into_iter().map(marked).collect();
+        let files: Vec<PathBuf> = files.into_iter().map(marked).collect();
+        self.browse.copied = files.clone();
         let toast = format!("{} {what}", if cut { "Cut" } else { "Copied" });
         self.effects.push(contract::CoreEffect::WriteClipboard(
             contract::ClipboardPayload::Files { files, cut, toast },
@@ -57,6 +58,11 @@ impl AppCore {
             self.show_toast("Go to a folder to paste files there");
             return false;
         };
+        // Some hosts bring them without the slash at a folder's end.
+        let plain = |files: &[PathBuf]| -> Vec<PathBuf> {
+            files.iter().map(|f| f.components().collect()).collect()
+        };
+        let ours = plain(&files) == plain(&self.browse.copied);
         let (mut files, mut folders) = self.sort_out_folders(files);
         let library = |p: &PathBuf| blaze_source::photo_library_of(p).is_some();
         if blaze_source::photo_library_of(&folder).is_some() {
@@ -75,8 +81,9 @@ impl AppCore {
         };
         let before = self.selection.batches.len();
         self.selection.twins = true;
+        self.selection.exact = !ours;
         self.sort_all(files, folders, folder, mode);
-        self.selection.twins = false;
+        (self.selection.twins, self.selection.exact) = (false, false);
         self.selection.batches.len() > before
     }
 }

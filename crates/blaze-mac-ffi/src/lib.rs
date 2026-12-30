@@ -87,6 +87,8 @@ pub struct AppCoreHandle {
     core: AppCore,
     /// What Delete in the menu of a row in Browse is about, from when it was opened, and a number for that menu.
     aimed: (u64, Option<blaze_app_core::browse_picks::ToTrash>),
+    /// What somebody types a new name for.
+    naming: Option<blaze_app_core::browse::Named>,
     // Both worker handles and their generation counters now live on `AppCore` (task #126):
     // `core.dir_scan`, `core.archive_load`, and the single `core.bg` generation space they
     // share — which is what lets the core cancel a displaced worker of EITHER kind itself,
@@ -388,6 +390,7 @@ impl AppCoreHandle {
         AppCoreHandle {
             core,
             aimed: (0, None),
+            naming: None,
             pending_clipboard: None,
             last_menu_state: contract::MenuState::default(),
             last_slide_interval: std::time::Duration::ZERO,
@@ -7815,7 +7818,7 @@ mod ffi {
         // Files dropped on a folder, from Browse or another program. how: 0 as usual (moved on the same drive, copied from another), 1 move,
         // 2 copy. The first says what it would do, for the pointer (0 nothing, 1 move, 2 copy), and asks no drive.
         fn browse_put_does(&self, files: Vec<String>, folder: &str, how: u8) -> u8;
-        fn browse_put(&mut self, files: Vec<String>, folder: &str, how: u8) -> bool;
+        fn browse_put(&mut self, files: Vec<String>, folder: &str, how: u8, ours: bool) -> bool;
         // The clipboard's files, after PasteFiles. A folder has a slash at its end.
         fn browse_put_checked_titles(&self, into: &str) -> Vec<String>;
         fn browse_put_checked(&mut self, into: &str, moving: bool) -> bool;
@@ -7882,6 +7885,7 @@ mod ffi {
         fn browse_pick_checked(&mut self);
         fn browse_view_picked(&mut self) -> bool;
         // Rename and New Folder (task #360). Empty: it's begun. Otherwise why not, in words for the person.
+        fn browse_name_begins(&mut self, version: u64, row: usize);
         fn browse_rename(&mut self, version: u64, row: usize, name: &str) -> String;
         fn browse_new_folder(&mut self) -> String;
         // The row whose name somebody wants to type, once: after Rename, and for a new folder as soon as it's listed. Ask after

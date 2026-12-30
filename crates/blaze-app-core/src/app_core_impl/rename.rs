@@ -61,6 +61,7 @@ impl AppCore {
         let id = self.next_batch();
         self.open_batch(id, What::Rename, 1, is_picture(path));
         let job = SortJob {
+            alone: false,
             index,
             src: path.to_path_buf(),
             dest_dir: folder,

@@ -375,9 +375,11 @@ fn what_is_checked_is_brought_together() {
             vec!["c.jpg".to_string()]
         )
     );
-    // What has been copied isn't checked any more, as with the Quick Sort folders.
-    assert_eq!(core.browse_checked().count, 1);
-    check(&mut core, "other", "c.jpg");
+    // They're still checked, for whatever else somebody wants to do with them (the owner, 2026-12-30).
+    assert_eq!(core.browse_checked().count, 3);
+    core.browse_to(root.join("trip"));
+    settle(&mut core);
+    assert!(core.browse_check(row(&core, "a.jpg"), false));
     // A new folder is selected, and that's where they go.
     core.browse_to(root.clone());
     settle(&mut core);
@@ -407,9 +409,9 @@ fn what_is_checked_is_brought_together() {
     assert_eq!(titles(&core), None);
 }
 
-/// Undo takes copies away again, and what was checked before is checked.
+/// What was checked before a copy still is, and after its Undo as well.
 #[test]
-fn undoing_a_copy_of_what_is_checked_brings_the_checks_back() {
+fn a_copy_and_its_undo_leave_the_checks_alone() {
     let (_dir, root) = tree(&["trip/a.jpg", "other/c.jpg", "best/d.jpg"]);
     let mut core = viewing(&root, "trip", 0);
     core.persist_prefs = false;
@@ -423,7 +425,7 @@ fn undoing_a_copy_of_what_is_checked_brings_the_checks_back() {
     assert!(core.browse_put_checked(None, false));
     done(&mut core);
     assert!(root.join("best/c.jpg").exists());
-    assert_eq!(core.browse_checked().count, 0);
+    assert_eq!(core.browse_checked().count, 2);
     core.undo();
     done(&mut core);
     assert!(!root.join("best/c.jpg").exists() && root.join("other/c.jpg").exists());

@@ -34,10 +34,9 @@ pub(in crate::app_core_impl) fn shown(core: &mut AppCore) {
 
 /// Until the rows are those for what was typed last, and the decoder has said that it can't decode anything here, which
 /// changes the title.
-/// Until the rows are those for what was typed last, and the decoder has said that it can't decode anything here, which
-/// changes the title.
 pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
-    let end = std::time::Instant::now() + Duration::from_secs(10);
+    // With everything else going on a disk can take this long for one folder (a build on the machine that runs the tests, 2026-12-30).
+    let end = std::time::Instant::now() + Duration::from_secs(30);
     core.tick();
     // The folders beside the list, too: they come in their own time, and that's news for the host.
     let busy = |core: &AppCore| {
@@ -48,8 +47,11 @@ pub(in crate::app_core_impl) fn settle(core: &mut AppCore) {
     while busy(core) {
         assert!(
             std::time::Instant::now() < end,
-            "no answer: rows {}, tiles {}, counts {}, tree {}, threads {}",
+            "no answer: rows {} (sorting {}, reading {}, asking {}), tiles {}, counts {}, tree {}, threads {}",
             core.browse_view().pending,
+            core.browse.arranging(),
+            core.browse.reading.is_some(),
+            core.browse.asking.is_some(),
             core.pool.has_work(),
             core.browse.counts.asking.is_some(),
             core.browse_tree_waits().is_some(),

@@ -74,10 +74,21 @@ impl AppCoreHandle {
         }
     }
 
-    pub(crate) fn browse_put(&mut self, files: Vec<String>, folder: &str, how: u8) -> bool {
+    /// `ours`: somebody has dragged them from Blaze itself.
+    pub(crate) fn browse_put(
+        &mut self,
+        files: Vec<String>,
+        folder: &str,
+        how: u8,
+        ours: bool,
+    ) -> bool {
         self.core.now = Instant::now();
         let files = files.into_iter().map(PathBuf::from).collect();
-        self.core.browse_put(files, Path::new(folder), put(how))
+        let (folder, how) = (Path::new(folder), put(how));
+        match ours {
+            true => self.core.browse_put(files, folder, how),
+            false => self.core.browse_put_from_outside(files, folder, how),
+        }
     }
 
     /// What Move and Copy are called for the checked files (task #396), into this folder, or where they go by themselves for "". Empty: nothing to do.
@@ -503,9 +514,19 @@ impl AppCoreHandle {
         self.core.browse_view_picked()
     }
 
+    /// The field for a new name opens on this row. What's there now is what gets the name later, and nothing that has taken its place by then.
+    pub(crate) fn browse_name_begins(&mut self, version: u64, row: usize) {
+        self.naming = self.core.browse_named(At { version, row });
+    }
+
     pub(crate) fn browse_rename(&mut self, version: u64, row: usize, name: &str) -> String {
         self.core.now = Instant::now();
-        let done = self.core.browse_rename(At { version, row }, name);
+        let now = self.core.browse_named(At { version, row });
+        let begun = self.naming.clone().filter(|n| Some(n) == now.as_ref());
+        let done = match begun.or(now) {
+            Some(it) => self.core.browse_rename_it(&it, name),
+            None => Err("That can't be renamed.".into()),
+        };
         done.err().unwrap_or_default()
     }
 

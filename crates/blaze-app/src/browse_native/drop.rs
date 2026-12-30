@@ -493,12 +493,18 @@ impl IDropTarget_Impl for Target_Impl {
             Some(Dropping {
                 files,
                 folder: Some(folder),
+                ours,
                 ..
             }),
             Some(how),
         ) = (dropped, operation)
         {
-            push(Event::Put { files, folder, how });
+            push(Event::Put {
+                files,
+                folder,
+                how,
+                ours,
+            });
             // The worker owns any move. The source must never remove the originals itself.
             unsafe { *effect = DROPEFFECT_COPY };
         }
@@ -707,7 +713,9 @@ mod drags {
             crate::browse_native::take_events()
                 .into_iter()
                 .find_map(|event| match event {
-                    Event::Put { files, folder, how } => core.browse_put_does(&files, &folder, how),
+                    Event::Put {
+                        files, folder, how, ..
+                    } => core.browse_put_does(&files, &folder, how),
                     _ => None,
                 });
         (effect, actual)

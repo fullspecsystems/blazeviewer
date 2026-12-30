@@ -52,6 +52,7 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
         if isOpen { take(staying: false) }
         guard let r = model.row(at), let path = model.path(at) else { return }
         what = (path, r.name, r.isFolder, at.row)
+        model.nameBegins(at)
         if !(r.selected && model.state.selected == 1) { model.pickRows(at.version, [at.row], keep: false) }
         // That may have drawn the rows again, and found the file gone.
         guard let now = what else { return }

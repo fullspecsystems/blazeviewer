@@ -652,7 +652,7 @@ struct BrowseGrid: NSViewRepresentable {
             let drop = drop(info)
             aim(at: nil)
             guard let drop else { return false }
-            return model.put(BrowseDrop.dragged(info).paths, into: drop.folder, drop.plan.how)
+            return model.put(BrowseDrop.dragged(info).paths, into: drop.folder, drop.plan.how, ours: info.draggingSource != nil)
         }
     }
 }

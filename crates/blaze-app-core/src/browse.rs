@@ -457,6 +457,8 @@ pub struct Browse {
     /// What was selected went by a command of Blaze's own, which is done. Then the next row is selected, so that somebody can go on. Only until the rows are
     /// without it, or it's back, or something else is selected: what happens to a file of that name later isn't ours.
     pub(crate) ours: Option<Ours>,
+    /// What was last copied or cut here, to tell it from another program's files at a Paste.
+    pub(crate) copied: Vec<PathBuf>,
     pub(crate) picks: crate::browse_picks::Picks,
     /// The viewer still shows what's in this archive, and it has been deleted from here. It has no row in the tree any more.
     pub(crate) lost_archive: Option<PathBuf>,

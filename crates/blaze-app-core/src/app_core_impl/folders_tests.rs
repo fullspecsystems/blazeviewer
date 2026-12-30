@@ -401,6 +401,37 @@ fn check_says_what_it_does_with_a_folder_open() {
     assert_eq!(count, (2, false), "{:?}", rows(&core));
 }
 
+/// A Live Photo's movie or a sidecar goes along with a photo that's moved in Browse, which doesn't list them. In another program somebody has seen them all and
+/// has chosen one, so it's that one (the owner, 2026-12-30).
+#[test]
+fn from_another_program_its_exactly_the_chosen_files() {
+    for how in ["paste", "drop", "drag from here", "copied here"] {
+        let (_dir, root) = tree(&["other/a.jpg", "other/a.xmp", "trip/b.jpg"]);
+        let mut core = viewing(&root, "trip", 0);
+        core.persist_prefs = false;
+        let (file, trip) = (root.join("other/a.jpg"), root.join("trip"));
+        if how == "copied here" {
+            core.browse_to(root.join("other"));
+            settle(&mut core);
+            core.browse_focus(at(&core, "a.jpg", 0));
+            core.browse_copy_picked(true);
+        }
+        core.browse_to(trip.clone());
+        settle(&mut core);
+        let files = vec![file.clone()];
+        assert!(match how {
+            "drop" => core.browse_put_from_outside(files, &trip, Put::Move),
+            "drag from here" => core.browse_put(files, &trip, Put::Move),
+            _ => core.browse_paste(files, true),
+        });
+        done(&mut core);
+        assert!(trip.join("a.jpg").is_file() && !file.exists(), "{how}");
+        let ours = how.ends_with("here");
+        assert_eq!(trip.join("a.xmp").exists(), ours, "{how}");
+        assert_eq!(root.join("other/a.xmp").exists(), !ours, "{how}");
+    }
+}
+
 #[test]
 fn pasting_a_document_leaves_the_one_beside_it() {
     let (_dir, root, mut core) = start("trip");

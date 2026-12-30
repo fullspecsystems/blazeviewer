@@ -401,6 +401,16 @@ impl AppCore {
         })
     }
 
+    /// The same for a folder in the tree beside the list. Once, when the field opens.
+    pub fn folder_named(&self, folder: &Path) -> Named {
+        let path = folder.to_path_buf();
+        Named {
+            folder: true,
+            asked: crate::file_stamp::Asked::about(vec![path.clone()], false),
+            path,
+        }
+    }
+
     /// Where it is now, for the field to go there. `None`: it isn't listed any more, and the field ends.
     pub fn browse_row_of(&self, it: &Named) -> Option<At> {
         let rows = self.browse_rows()?;

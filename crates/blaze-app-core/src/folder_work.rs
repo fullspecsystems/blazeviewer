@@ -585,11 +585,73 @@ fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Folders that somebody's account or the system can't do without: a drive, the folders at its top, the home folder and what's above it, and
 /// those that every account has in there. By the path alone, no drive is asked.
 pub(crate) fn is_needed(folder: &Path) -> bool {
+    static KNOWN: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    needed(folder, home.as_deref().map(Path::new))
+    let known = KNOWN.get_or_init(known_folders);
+    needed(folder, home.as_deref().map(Path::new), known)
 }
 
-fn needed(folder: &Path, home: Option<&Path>) -> bool {
+/// The folders that the system itself says it needs, or that somebody's account has, wherever they are. Documents may be on another drive or in OneDrive.
+#[cfg(windows)]
+fn known_folders() -> Vec<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::*;
+    let all = [
+        &FOLDERID_Windows,
+        &FOLDERID_ProgramFiles,
+        &FOLDERID_ProgramFilesX86,
+        &FOLDERID_ProgramData,
+        &FOLDERID_UserProfiles,
+        &FOLDERID_Public,
+        &FOLDERID_Profile,
+        &FOLDERID_Desktop,
+        &FOLDERID_Documents,
+        &FOLDERID_Downloads,
+        &FOLDERID_Pictures,
+        &FOLDERID_Music,
+        &FOLDERID_Videos,
+        &FOLDERID_SkyDrive,
+        &FOLDERID_LocalAppData,
+        &FOLDERID_RoamingAppData,
+    ];
+    let path = |id: &windows::core::GUID| {
+        // SAFETY: a string of the shell's, which is ours to free. No drive is asked.
+        unsafe {
+            let said = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
+            let path = said.to_string().ok().map(PathBuf::from);
+            CoTaskMemFree(Some(said.as_ptr().cast()));
+            path
+        }
+    };
+    all.into_iter().filter_map(path).collect()
+}
+
+#[cfg(not(windows))]
+fn known_folders() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// One way to write a path: Windows takes `\\?\C:\users` for `C:\Users`, and on the Mac all of the disk can be reached by way of `/System/Volumes/Data` as well.
+/// Most disks of both take capitals for small letters, and a folder too many that can't be deleted does no harm.
+fn plainly(path: &Path) -> PathBuf {
+    if cfg!(target_os = "linux") {
+        return path.to_path_buf();
+    }
+    let text = path.to_string_lossy();
+    let text = match cfg!(windows) {
+        true => match text.strip_prefix(r"\\?\UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+        },
+        false => match text.strip_prefix("/System/Volumes/Data/") {
+            Some(rest) => format!("/{rest}"),
+            None => text.to_string(),
+        },
+    };
+    PathBuf::from(text.to_lowercase())
+}
+
+fn needed(folder: &Path, home: Option<&Path>, known: &[PathBuf]) -> bool {
     const OWN: [&str; 17] = [
         "Desktop",
         "Documents",
@@ -612,9 +674,16 @@ fn needed(folder: &Path, home: Option<&Path>) -> bool {
     if folder.file_name().is_none() || !crate::fs_tree::crumb_opens(folder) {
         return true;
     }
-    let Some(home) = home.filter(|h| h.parent().is_some()) else {
+    let folder = plainly(folder);
+    let folder = folder.as_path();
+    // Also one that has such a folder in it.
+    if known.iter().any(|k| plainly(k).starts_with(folder)) {
+        return true;
+    }
+    let Some(home) = home.filter(|h| h.parent().is_some()).map(plainly) else {
         return false;
     };
+    let home = home.as_path();
     let name = crate::fs_tree::display_name(folder);
     let own = || name.starts_with('.') || OWN.iter().any(|o| name.eq_ignore_ascii_case(o));
     home.starts_with(folder) || folder.parent() == Some(home) && own()
@@ -982,7 +1051,11 @@ mod tests {
             "/Volumes/Stick",
             "/Applications",
         ] {
-            assert!(needed(Path::new(f), Some(home)), "{f}");
+            assert!(needed(Path::new(f), Some(home), &[]), "{f}");
+        }
+        #[cfg(target_os = "macos")]
+        for f in ["/users/ADA/Documents", "/System/Volumes/Data/Users/ada"] {
+            assert!(needed(Path::new(f), Some(home), &[]), "{f}");
         }
         for f in [
             "/Users/ada/Trip",
@@ -991,7 +1064,43 @@ mod tests {
             "/Volumes/Stick/Pictures",
             "/Users/ada/Pictures/2026",
         ] {
-            assert!(!needed(Path::new(f), Some(home)), "{f}");
+            assert!(!needed(Path::new(f), Some(home), &[]), "{f}");
+        }
+        let elsewhere = ["/Volumes/Work/Ada/Documents".into()];
+        for (f, is) in [
+            ("/Volumes/Work/Ada", true),
+            ("/Volumes/Work/Ada/Documents", true),
+            ("/Volumes/Work/Ada/Documents/Trip", false),
+            ("/Volumes/Work/Bob", false),
+        ] {
+            assert_eq!(needed(Path::new(f), Some(home), &elsewhere), is, "{f}");
+        }
+    }
+
+    /// However somebody has come to them: another program writes them its own way.
+    #[test]
+    #[cfg(windows)]
+    fn some_folders_are_needed_in_any_spelling() {
+        let home = Path::new(r"C:\Users\Ada");
+        let known = [
+            PathBuf::from(r"C:\Windows"),
+            PathBuf::from(r"D:\OneDrive\Dokumente"),
+        ];
+        for (f, is) in [
+            (r"C:\", true),
+            (r"C:\Users", true),
+            (r"C:\Users\Ada\Documents", true),
+            (r"C:\users\ada\documents", true),
+            (r"\\?\C:\Users\Ada", true),
+            (r"\\?\C:\Users\Ada\Documents", true),
+            (r"c:\WINDOWS", true),
+            (r"\\?\D:\OneDrive\Dokumente", true),
+            (r"D:\OneDrive", true),
+            (r"C:\Users\Ada\Documents\Trip", false),
+            (r"\\?\C:\Users\Ada\Trip", false),
+            (r"D:\Trip", false),
+        ] {
+            assert_eq!(needed(Path::new(f), Some(home), &known), is, "{f}");
         }
     }
 

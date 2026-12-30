@@ -170,6 +170,8 @@ pub enum Event {
         files: Vec<PathBuf>,
         folder: PathBuf,
         how: blaze_app_core::app_core_impl::browse_put::Put,
+        /// Dragged from here. From another program it's exactly those files, and nothing that belongs to them.
+        ours: bool,
     },
     /// Esc in the filter (the owner: "should clear the filter, otherwise just quit"): the core clears it if there's
     /// one, and otherwise quits. The field isn't told the filter is empty first, or the core would quit at once.
@@ -458,7 +460,17 @@ pub fn apply(core: &mut AppCore, event: Event) {
             core.browse_all_open();
         }
         Event::CloseViewing => core.browse_close_viewing(),
-        Event::Put { files, folder, how } => _ = core.browse_put(files, &folder, how),
+        Event::Put {
+            files,
+            folder,
+            how,
+            ours,
+        } => {
+            _ = match ours {
+                true => core.browse_put(files, &folder, how),
+                false => core.browse_put_from_outside(files, &folder, how),
+            }
+        }
         Event::NameTreeFolder(_) => {}
         #[cfg(windows)]
         Event::Menu(_) => {}
