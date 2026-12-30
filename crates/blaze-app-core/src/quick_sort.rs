@@ -24,6 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::delete::NotTrashed;
 use crate::file_stamp::FileStamp;
 use crate::folder_work::{FolderJob, FolderWork};
 use crate::rename::respelled;
@@ -433,6 +434,11 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
     // nothing to do with `trip.mov`.
     let is_photo = is_photo_name(image_name);
     let is_song = is_song_name(image_name);
+    // `report.docx` and `report.txt` are two documents, and moving one of them must never move the other.
+    let shares_its_stem = is_photo || is_song || is_film_name(image_name);
+    if !shares_its_stem && !is_drawn_name(image_name) {
+        return Vec::new();
+    }
     // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
     // companion named after the stem alone.
     let rivals: Vec<&str> = siblings
@@ -496,7 +502,7 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         let Some(tail) = lower.strip_prefix(&lower_stem) else {
             continue;
         };
-        if !tail.starts_with('.') {
+        if !tail.starts_with('.') || !shares_its_stem {
             continue;
         }
         let ext = tail.rsplit('.').next().unwrap_or("");
@@ -561,6 +567,20 @@ fn is_photo_name(name: &str) -> bool {
         Some(LibraryItemKind::Image)
     ) && !blaze_decode::pdf::is_pdf(name)
         && !blaze_decode::is_drawn_to_fit(split_name(name).1.trim_start_matches('.'))
+}
+
+fn is_film_name(name: &str) -> bool {
+    use crate::video::{classify_library_file, LibraryItemKind};
+    let kind = classify_library_file(Path::new(name));
+    matches!(kind, Some(LibraryItemKind::Video(_)))
+}
+
+/// A PDF, a drawing or a 3D model. Blaze shows it like a picture, and it's a document all the same: only a file that has the whole name in its own, such as
+/// `plan.pdf.xmp`, belongs to it.
+fn is_drawn_name(name: &str) -> bool {
+    use crate::video::{classify_library_file, LibraryItemKind};
+    let kind = classify_library_file(Path::new(name));
+    matches!(kind, Some(LibraryItemKind::Image)) && !is_photo_name(name)
 }
 
 fn is_song_name(name: &str) -> bool {
@@ -1595,15 +1615,15 @@ impl std::fmt::Debug for SortQueue {
     }
 }
 
-fn to_trash(path: &Path) -> Result<(), String> {
+fn to_trash(path: &Path) -> Result<(), NotTrashed> {
     if cfg!(test) {
-        return Err("tests leave the real Trash alone".into());
+        return Err(NotTrashed::NoBin("tests leave the real Trash alone".into()));
     }
     // Windows can be told to delete for good instead, and `recycle` then reports success.
     if !crate::delete::will_recycle(path) {
-        return Err("this drive has no Recycle Bin".into());
+        return Err(NotTrashed::NoBin("this drive has no Recycle Bin".into()));
     }
-    crate::delete::recycle(path).map(drop)
+    crate::delete::try_recycle(path).map(drop)
 }
 
 /// Reverse a Copy — take back the files it made. The originals never moved, so there is nothing
@@ -1611,10 +1631,11 @@ fn to_trash(path: &Path) -> Result<(), String> {
 ///
 /// A copy that was edited since is the user's work, so then everything is kept. Otherwise the
 /// copies go to the Trash (`trash`). Where there is no Trash, a copy is removed only if its
-/// original is still there and unchanged too, so nothing is lost.
+/// original is still there and unchanged too, so nothing is lost. When the Trash is there and it
+/// didn't work, the copy stays, and Undo can be tried again.
 fn undo_copy(
     files: &[SortedFile],
-    trash: impl Fn(&Path) -> Result<(), String>,
+    trash: impl Fn(&Path) -> Result<(), NotTrashed>,
 ) -> Result<(), UndoError> {
     // One the user already removed needs no undoing.
     let present: Vec<&SortedFile> = files.iter().filter(|c| c.to.exists()).collect();
@@ -1634,8 +1655,10 @@ fn undo_copy(
             kept = true;
             continue;
         }
-        let Err(e) = trash(&copy.to) else {
-            continue;
+        let e = match trash(&copy.to) {
+            Ok(()) => continue,
+            Err(NotTrashed::Failed(e)) => return Err(UndoError::Failed(e)),
+            Err(NotTrashed::NoBin(e)) => e,
         };
         if copy.original_changed() {
             return Err(UndoError::Failed(e));
@@ -2111,8 +2134,27 @@ mod tests {
 
     #[test]
     fn a_file_is_never_its_own_companion() {
-        let out = found("notes.txt", &["notes.txt", "notes.txt.txt"]);
-        assert_eq!(out, vec!["notes.txt.txt".to_string()], "{out:?}");
+        let out = found("a.jpg", &["a.jpg", "A.jpg", "a.jpg.txt"]);
+        assert_eq!(out, vec!["a.jpg.txt".to_string()], "{out:?}");
+    }
+
+    /// Only a photo, a film or a song takes others along. Two documents with one name are two documents (a review, 2026-12-30).
+    #[test]
+    fn a_document_takes_no_other_file_along() {
+        let beside = [
+            "report.txt",
+            "report.xmp",
+            "report.srt",
+            "report.json",
+            "report.pdf.xmp",
+        ];
+        for document in ["report.docx", "report.zip", "report.txt", "report"] {
+            assert!(found(document, &beside).is_empty(), "{document}");
+        }
+        // Blaze shows these like a picture. What has the whole name in its own is about nothing else.
+        assert_eq!(found("report.pdf", &beside), ["report.pdf.xmp"]);
+        assert!(found("report.svg", &beside).is_empty());
+        assert_eq!(found("report.jpg", &["report.xmp"]), ["report.xmp"]);
     }
 
     #[test]
@@ -2675,7 +2717,7 @@ mod tests {
 
     #[test]
     fn with_no_trash_a_copy_is_removed_only_while_its_original_is_unchanged() {
-        let no_trash = |_: &Path| Err("no Trash here".to_string());
+        let no_trash = |_: &Path| Err(NotTrashed::NoBin("no Trash here".to_string()));
         let t = TempTree::new("undo_no_trash");
         let (src, outcome) = copied(&t);
         undo_copy(&outcome.files, no_trash).expect("undo");
@@ -2685,6 +2727,26 @@ mod tests {
         std::fs::remove_file(&src).expect("the original goes");
         assert!(undo_copy(&outcome.files, no_trash).is_err());
         assert!(t.path("out/a.jpg").exists(), "the last copy is kept");
+    }
+
+    /// The Trash is there, and it didn't work: somebody stopped it, or another program has the file open. That's no permission to delete anything for good.
+    #[test]
+    fn a_copy_stays_when_the_trash_only_failed() {
+        let t = TempTree::new("undo_stopped");
+        let (_, outcome) = copied(&t);
+        let stopped = |_: &Path| Err(NotTrashed::Failed("the delete was stopped".into()));
+        let undone = undo_copy(&outcome.files, stopped);
+        assert_eq!(
+            undone,
+            Err(UndoError::Failed("the delete was stopped".into()))
+        );
+        assert!(t.path("out/a.jpg").exists() && t.path("out/a.txt").exists());
+        // And it can be tried again.
+        undo_copy(&outcome.files, |path| {
+            std::fs::remove_file(path).map_err(|e| NotTrashed::Failed(e.to_string()))
+        })
+        .expect("undo");
+        assert!(!t.path("out/a.jpg").exists());
     }
 
     #[test]
@@ -2703,7 +2765,7 @@ mod tests {
         let undone = undo_copy(&outcome.files, |path| {
             assert!(path.ends_with("a.jpg"), "only the photo");
             t.write("out/a.txt", "hours of retouching");
-            std::fs::remove_file(path).map_err(|e| e.to_string())
+            std::fs::remove_file(path).map_err(|e| NotTrashed::Failed(e.to_string()))
         });
         assert_eq!(undone, Err(UndoError::Changed));
         let label = std::fs::read_to_string(t.path("out/a.txt")).unwrap();
@@ -2720,7 +2782,7 @@ mod tests {
         let copy = t.write("out/a.jpg", "old");
         t.write("src/a.jpg", "another photo");
         let filed = [SortedFile::new(&src, before, &copy)];
-        let no_trash = |_: &Path| Err("no Trash here".to_string());
+        let no_trash = |_: &Path| Err(NotTrashed::NoBin("no Trash here".to_string()));
         assert!(undo_copy(&filed, no_trash).is_err());
         assert!(copy.exists());
     }

@@ -128,6 +128,27 @@ pub enum RecycleOutcome {
     Permanent,
 }
 
+/// Why a file didn't go to the Trash. It's still there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotTrashed {
+    /// Its drive has none, or it's turned off for it.
+    NoBin(String),
+    /// There may be one. The attempt was stopped, another program has the file open, or whatever else the system says. **Never a reason to delete it for good.**
+    Failed(String),
+}
+
+impl NotTrashed {
+    pub fn why(self) -> String {
+        let (NotTrashed::NoBin(why) | NotTrashed::Failed(why)) = self;
+        why
+    }
+}
+
+/// [`try_recycle`], for whoever only says what went wrong.
+pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+    try_recycle(path).map_err(NotTrashed::why)
+}
+
 // ── Windows + FreeDesktop (Linux): restore via the `trash` crate's `os_limited` module ──
 
 /// A restorable handle to a just-recycled file — the `trash` crate's [`trash::TrashItem`] on the
@@ -148,9 +169,9 @@ impl RestoreHandle {
 /// restorable bin. No confirmation — the deletion is reversible, mirroring Explorer's `Del`.
 /// `Err` when the OS refused the trash operation (the caller then offers permanent delete).
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
-pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
-    trash_is_left_alone()?;
-    not_in_a_photo_library(path)?;
+pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
+    trash_is_left_alone().map_err(NotTrashed::Failed)?;
+    not_in_a_photo_library(path).map_err(NotTrashed::Failed)?;
     // Windows says which item it made in the bin: that's the one to restore, with nothing to search for.
     #[cfg(windows)]
     return windows_bin::recycle(path);
@@ -158,7 +179,7 @@ pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
     {
         // Before the delete: a link may not resolve once the file is gone.
         let places = recorded_places(path);
-        trash::delete(path).map_err(|e| e.to_string())?;
+        trash::delete(path).map_err(|e| NotTrashed::Failed(e.to_string()))?;
         // Confirm the file actually reached a restorable bin: a bypass-the-bin volume that slipped
         // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
         Ok(match find_trashed(&places) {
@@ -174,7 +195,7 @@ pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
 /// entry listed without its extension (a shortcut always is), and couldn't tell two files of one name apart for sure.
 #[cfg(windows)]
 mod windows_bin {
-    use super::{RecycleOutcome, RestoreHandle};
+    use super::{NotTrashed, RecycleOutcome, RestoreHandle};
     use std::cell::RefCell;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStrExt;
@@ -350,7 +371,21 @@ mod windows_bin {
         out
     }
 
-    pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+    /// The shell shows nothing here. Where it would ask whether to delete for good, because the drive has no bin, it stops instead. That's the same answer as for
+    /// any other delete that was stopped, so it only counts as "no bin" on a drive of a kind that has none.
+    pub fn recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
+        match recycle_or_stop(path) {
+            Ok(Some(outcome)) => Ok(outcome),
+            Ok(None) if super::win::kind_without_a_bin(path) => {
+                Err(NotTrashed::NoBin("the delete was stopped".into()))
+            }
+            Ok(None) => Err(NotTrashed::Failed("the delete was stopped".into())),
+            Err(why) => Err(NotTrashed::Failed(why)),
+        }
+    }
+
+    /// `None`: it was stopped.
+    fn recycle_or_stop(path: &Path) -> Result<Option<RecycleOutcome>, String> {
         COM.with(|_| {});
         let wide = shell_path(path);
         let sink: IFileOperationProgressSink = Sink(RefCell::new(Told::default())).into();
@@ -369,7 +404,7 @@ mod windows_bin {
                 .map_err(|e| e.to_string())?
                 .as_bool()
             {
-                return Err("the delete was stopped".into());
+                return Ok(None);
             }
             let sink = sink.cast_object_ref::<Sink>().map_err(|e| e.to_string())?;
             std::mem::take(&mut *sink.0.borrow_mut())
@@ -383,20 +418,21 @@ mod windows_bin {
                 "delete: the shell put no item in the Recycle Bin ({:?}); it's gone for good",
                 told.result
             );
-            return Ok(RecycleOutcome::Permanent);
+            return Ok(Some(RecycleOutcome::Permanent));
         };
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return Ok(RecycleOutcome::Permanent);
+            return Ok(Some(RecycleOutcome::Permanent));
         };
         let deleted = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        Ok(RecycleOutcome::Recycled(RestoreHandle(trash::TrashItem {
+        let item = trash::TrashItem {
             id,
             name: name.to_os_string(),
             original_parent: parent.to_path_buf(),
             time_deleted: deleted,
-        })))
+        };
+        Ok(Some(RecycleOutcome::Recycled(RestoreHandle(item))))
     }
 }
 
@@ -503,9 +539,9 @@ impl RestoreHandle {
 /// `Err` when the OS refused (read-only / some network volumes) — the caller then offers a
 /// permanent delete with confirmation.
 #[cfg(target_os = "macos")]
-pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
-    trash_is_left_alone()?;
-    not_in_a_photo_library(path)?;
+pub fn try_recycle(path: &Path) -> Result<RecycleOutcome, NotTrashed> {
+    trash_is_left_alone().map_err(NotTrashed::Failed)?;
+    not_in_a_photo_library(path).map_err(NotTrashed::Failed)?;
     let trashed = macos::trash_item(path)?;
     Ok(RecycleOutcome::Recycled(RestoreHandle {
         original: path.to_path_buf(),
@@ -530,21 +566,31 @@ mod macos {
     //! needs to move it back. Runs on the host main thread for one photo, and on the Quick Sort
     //! worker for many (`NSFileManager`'s shared instance is fine with any thread).
 
+    use super::NotTrashed;
     use objc2::rc::Retained;
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     use std::path::{Path, PathBuf};
 
+    /// Cocoa's `NSFeatureUnsupportedError`: the volume has no Trash, as many shares.
+    const UNSUPPORTED: isize = 3328;
+
     /// Move `path` to the Trash, returning its resulting location inside the Trash.
-    pub fn trash_item(path: &Path) -> Result<PathBuf, String> {
+    pub fn trash_item(path: &Path) -> Result<PathBuf, NotTrashed> {
+        let failed = |why: &str| NotTrashed::Failed(why.into());
         objc2::rc::autoreleasepool(|_| {
             let src = NSString::from_str(&path.to_string_lossy());
             let url = NSURL::fileURLWithPath(&src);
             let fm = NSFileManager::defaultManager();
             let mut resulting: Option<Retained<NSURL>> = None;
             fm.trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
-                .map_err(|e| e.localizedDescription().to_string())?;
-            let resulting = resulting.ok_or("Trash returned no resulting URL")?;
-            let path = resulting.path().ok_or("Trashed item URL has no path")?;
+                .map_err(|e| match e.code() {
+                    UNSUPPORTED => NotTrashed::NoBin(e.localizedDescription().to_string()),
+                    _ => NotTrashed::Failed(e.localizedDescription().to_string()),
+                })?;
+            let resulting = resulting.ok_or_else(|| failed("Trash returned no resulting URL"))?;
+            let path = resulting
+                .path()
+                .ok_or_else(|| failed("Trashed item URL has no path"))?;
             Ok(PathBuf::from(path.to_string()))
         })
     }
@@ -561,7 +607,7 @@ mod win {
     use std::path::Path;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{
-        GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+        GetDriveTypeW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
     };
     use windows::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
@@ -571,6 +617,22 @@ mod win {
     const BITBUCKET_VOLUME: &str =
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\";
     const POLICIES_EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+
+    /// A share or a removable drive: Windows has no Recycle Bin on those.
+    pub fn kind_without_a_bin(path: &Path) -> bool {
+        const REMOVABLE: u32 = 2;
+        const REMOTE: u32 = 4;
+        let wide = wide(path.as_os_str().to_string_lossy().as_ref());
+        let mut root = vec![0u16; 260];
+        // SAFETY: a path that ends in a nul, and a buffer whose length goes along.
+        let kind = unsafe {
+            if GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut root).is_err() {
+                return false;
+            }
+            GetDriveTypeW(PCWSTR(root.as_ptr()))
+        };
+        matches!(kind, REMOVABLE | REMOTE)
+    }
 
     /// `Some(true)` if `path`'s volume will recycle, `Some(false)` if it bypasses the bin, `None`
     /// if we couldn't determine it (caller assumes recycling).

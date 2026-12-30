@@ -281,7 +281,7 @@ fn the_focus_begins_at_whats_on_screen_and_opening_is_asked_for() {
     assert_eq!(focused(&core).as_deref(), Some("Zoo.jpg"));
     assert_eq!(core.playlist.current(), Some(2), "looking isn't opening");
     filter(&mut core, "night");
-    assert_eq!(focused(&core).as_deref(), Some("Lake at night.jpg"));
+    assert_eq!(focused(&core), None, "nobody has chosen that one");
     assert!(core.browse_open(at(&core, "Lake at night.jpg", 0)));
     assert_eq!(on_screen(&core), "p/Lake at night.jpg");
     assert_eq!(rows(&core), ["Lake at night.jpg"], "the filter stays");
@@ -314,14 +314,20 @@ fn the_focus_follows_its_file() {
     assert_eq!(focused(&core), None, "there's no row to go to");
     filter(&mut core, "");
     assert_eq!(focused(&core).as_deref(), Some("Lake at night.jpg"));
-    // Filtered out: the first one that was found.
+    // Filtered out: nothing is selected until it's back. A command would be about something that nobody has chosen (2026-12-30).
     filter(&mut core, "e"); // Beach 2, Beach 10, Concert, Lake, Lake at night, Sunset
     filter(&mut core, "set");
-    assert_eq!(focused(&core).as_deref(), Some("Sunset.jpg"));
+    assert_eq!(focused(&core), None);
+    assert_eq!(core.browse_view().selected, 0);
     filter(&mut core, "");
-    filter(&mut core, "beach");
-    assert_eq!(focused(&core).as_deref(), Some("Beach 2.jpg"));
+    assert_eq!(focused(&core).as_deref(), Some("Lake at night.jpg"));
     assert_eq!(core.playlist.current(), Some(4));
+    // Unless somebody has gone to another one meanwhile: Down goes to the first that's there.
+    filter(&mut core, "beach");
+    core.browse_enter_rows();
+    assert_eq!(focused(&core).as_deref(), Some("Beach 2.jpg"));
+    filter(&mut core, "");
+    assert_eq!(focused(&core).as_deref(), Some("Beach 2.jpg"));
 }
 
 /// Every word counts, wherever it is. Capitals and accents don't, however a drive stores them.
@@ -786,12 +792,12 @@ fn moving_on_while_the_rows_are_made() {
     core.browse_focus(at(&core, "Lake.jpg", 0));
     assert!(core.browse.take(answer));
     assert_eq!(focused(&core).as_deref(), Some("Lake.jpg"));
-    // To a row that isn't there any more, though, there's no going.
+    // To a row that isn't there any more, though, there's no going, and nobody has chosen another one.
     core.browse_set_filter("beach");
     let answer = core.browse.answer_by_hand(&core.source.clone(), Some(0));
     core.browse_focus(at(&core, "Lake at night.jpg", 0));
     assert!(core.browse.take(answer));
-    assert_eq!(focused(&core).as_deref(), Some("Beach 2.jpg"));
+    assert_eq!(focused(&core), None);
 }
 
 /// Whatever someone does in Browse, in whatever order, against the simplest way to say what's right.
@@ -903,7 +909,7 @@ fn nothing_random_opens_or_checks_another_file() {
                     sorted.sort();
                     assert_eq!(sorted, want, "{what}");
                 }
-                assert_eq!(view.focus.is_some(), !want.is_empty(), "{what}");
+                assert!(view.focus.is_none() || !want.is_empty(), "{what}");
                 assert_eq!(view.checked + view.checked_hidden, marks.len(), "{what}");
             }
             assert_eq!(on_screen(&core), here, "{what}");
@@ -936,7 +942,9 @@ fn nothing_is_done_to_rows_from_before_the_last_letter() {
     settle(&mut core);
     core.dispatch_action(Action::SelectAll);
     assert_eq!(checked(&core), ["Lake.jpg", "Lake at night.jpg"]);
-    assert!(core.browse_open_focus());
+    // Nothing is selected yet, and Return in the filter begins at the first one.
+    assert!(!core.browse_open_focus());
+    core.browse_open_found();
     assert_eq!(on_screen(&core), "p/Lake.jpg");
     // More of the folder is another matter: what's listed is still what was asked for.
     core.deselect_all();

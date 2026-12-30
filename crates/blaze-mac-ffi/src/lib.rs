@@ -85,6 +85,8 @@ struct ListedChapters {
 /// clipboard, …).
 pub struct AppCoreHandle {
     core: AppCore,
+    /// What Delete in the menu of a row in Browse is about, from when it was opened, and a number for that menu.
+    aimed: (u64, Option<blaze_app_core::browse_picks::ToTrash>),
     // Both worker handles and their generation counters now live on `AppCore` (task #126):
     // `core.dir_scan`, `core.archive_load`, and the single `core.bg` generation space they
     // share — which is what lets the core cancel a displaced worker of EITHER kind itself,
@@ -385,6 +387,7 @@ impl AppCoreHandle {
         }
         AppCoreHandle {
             core,
+            aimed: (0, None),
             pending_clipboard: None,
             last_menu_state: contract::MenuState::default(),
             last_slide_interval: std::time::Duration::ZERO,
@@ -7889,6 +7892,9 @@ mod ffi {
         // And how many files and folders that is, as the question counts them.
         fn browse_trash_picked(&mut self);
         fn browse_trash_count(&self) -> usize;
+        fn browse_aim(&mut self, version: u64, row: usize) -> u64;
+        fn browse_aimed_count(&self) -> usize;
+        fn browse_trash_aimed(&mut self, aim: u64);
         // Whether there's a folder among them.
         fn browse_picks_folders(&self) -> bool;
         // Renaming many files (task #369). Rename on several rows and Advanced Rename open it for what's selected, and the dialog comes as

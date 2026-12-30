@@ -516,13 +516,14 @@ final class BrowseModel {
     }
 
     /// Move to Trash in a row's right-click menu, as in Finder: on one of several selected rows it's all of them, and
-    /// the core asks first and says how many, as after Command-Delete. On any other row it's that row alone, which
-    /// becomes the selection and goes without a question. The file is looked for by its path, as for Rename.
-    func trash(path: String, near row: Int) {
-        guard let at = at(path: path, near: row) else { return }
-        if !(self.row(at)?.selected == true && state.selected > 1) { pickRows(at.version, [at.row], keep: false) }
-        self.do { core.browse_trash_picked() }
+    /// the core asks first and says how many, as after Command-Delete. On any other row it's that row alone, without a
+    /// question, and the selection stays as it is. The core notes the files when the menu opens. It can be open for a
+    /// long time, and whatever is listed or selected by then, only those go.
+    func aim(_ at: BrowseAt) -> (menu: UInt64, count: Int) {
+        let menu = core.browse_aim(at.version, UInt(at.row))
+        return (menu, Int(core.browse_aimed_count()))
     }
+    func trashAimed(_ menu: UInt64) { self.do { core.browse_trash_aimed(menu) } }
 
     /// Rename for several, and Advanced Rename: the dialog for what's selected, or for that row alone if it isn't (task #369).
     func renameMany(path: String, near row: Int) {

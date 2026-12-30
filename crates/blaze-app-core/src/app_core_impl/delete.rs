@@ -206,6 +206,7 @@ impl AppCore {
         movie: Option<(PathBuf, Option<FileStamp>)>,
         permanent: bool,
     ) {
+        self.ours_go([&path.to_path_buf()]);
         // Release media handles FIRST (task #79 action matrix): a playing video's
         // reader holds the file open; stopping starts its (async) retirement so
         // the delete — or its brief retry below — can succeed.

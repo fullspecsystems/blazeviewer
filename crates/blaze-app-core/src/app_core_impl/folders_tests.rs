@@ -237,3 +237,127 @@ fn some_folders_stay() {
     done(&mut core);
     assert!(file.is_file() && root.join("trip/in/x.jpg").is_file() && core.undo_stack.is_empty());
 }
+
+// ── What a command is about, when files change while somebody decides (a review, 2026-12-30) ──
+
+/// Another program takes the selected file away. Then nothing is selected, and Delete isn't about the folder beside it.
+#[test]
+fn a_file_that_another_program_took_leaves_nothing_selected() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_to(root.join("other"));
+    settle(&mut core);
+    core.browse_focus(at(&core, "z.jpg", 0));
+    std::fs::rename(root.join("other/z.jpg"), root.join("kept.jpg")).unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(core.browse_view().selected, 0);
+    core.browse_trash_picked();
+    done(&mut core);
+    assert!(root.join("other/in/q.jpg").exists(), "{}", said(&core));
+    // Down goes on from where it was, and when it's back, it's selected again if nobody has chosen another.
+    std::fs::rename(root.join("kept.jpg"), root.join("other/z.jpg")).unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(core.browse_view().selected, 1);
+}
+
+/// Blaze's own Delete goes on with the next one, so that somebody can press it again.
+#[test]
+fn after_a_delete_of_its_own_the_next_one_is_selected() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_trash_picked();
+    done(&mut core);
+    settle(&mut core);
+    assert!(!root.join("trip/a.jpg").exists());
+    let row = core.browse_view().focus.expect("something is selected");
+    assert_eq!(core.browse_row(row).unwrap().name, "b.jpg");
+}
+
+/// A filter that hides the selected file selects nothing instead: the only row that's left may be a whole folder.
+#[test]
+fn a_filter_selects_nothing_that_nobody_chose() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_focus(at(&core, "a.jpg", 0));
+    core.browse_set_filter("out");
+    settle(&mut core);
+    assert_eq!(rows(&core), ["out"]);
+    core.browse_trash_picked();
+    done(&mut core);
+    assert!(root.join("trip/out/w.jpg").exists(), "{}", said(&core));
+}
+
+/// The menu's word and the command are about the same files, with a folder open in the list, too.
+#[test]
+fn check_says_what_it_does_with_a_folder_open() {
+    let (_dir, root, mut core) = start("trip");
+    assert!(core.browse_set_open(at(&core, "in", 0), true));
+    settle(&mut core);
+    core.browse_focus(at(&core, "x.jpg", 0));
+    core.browse_pick(at(&core, "a.jpg", 0), crate::browse_picks::Pick::Toggle);
+    assert_eq!(core.browse_view().selected, 2);
+    core.browse_check(at(&core, "a.jpg", 0), false);
+    assert!(core.is_checked(&root.join("trip/a.jpg")));
+    let count = core.browse_check_count();
+    core.browse_check_picked();
+    assert!(core.is_checked(&root.join("trip/in/x.jpg")));
+    assert_eq!(count, (2, false), "{:?}", rows(&core));
+}
+
+#[test]
+fn pasting_a_document_leaves_the_one_beside_it() {
+    let (_dir, root, mut core) = start("trip");
+    let file = root.join("other/report.docx");
+    let sibling = root.join("other/report.txt");
+    std::fs::write(&file, b"document").unwrap();
+    std::fs::write(&sibling, b"separate document").unwrap();
+    assert!(core.browse_paste(vec![file], true));
+    done(&mut core);
+    assert!(root.join("trip/report.docx").exists());
+    assert!(sibling.exists(), "{}", said(&core));
+}
+
+/// A menu is open while files come, and while something else is selected. Its Delete is about the row it was opened on, and about nothing at all if that row was
+/// drawn before the rows changed.
+#[test]
+fn delete_in_a_menu_is_about_the_row_it_was_opened_on() {
+    let (_dir, root, mut core) = start("trip");
+    core.browse_focus(at(&core, "out", 0));
+    let row = at(&core, "b.jpg", 0);
+    let menu = core.browse_to_trash(row).expect("a file");
+    assert_eq!(menu.count(), 1);
+    std::fs::write(root.join("trip/aa.jpg"), b"added").unwrap();
+    core.browse_refresh();
+    settle(&mut core);
+    assert_eq!(
+        core.browse_to_trash(row),
+        None,
+        "a row from before is nobody's"
+    );
+    core.browse_trash_these(menu);
+    done(&mut core);
+    let there = |p: &str| root.join("trip").join(p).exists();
+    assert!(
+        !there("b.jpg") && there("aa.jpg") && there("out/w.jpg"),
+        "{}",
+        said(&core)
+    );
+
+    // One of several that are selected means all of them, with a question.
+    core.browse_focus(at(&core, "out", 0));
+    core.browse_pick(at(&core, "a.jpg", 0), crate::browse_picks::Pick::Toggle);
+    let menu = core.browse_to_trash(at(&core, "a.jpg", 0)).unwrap();
+    assert_eq!((menu.count(), core.browse_trash_count()), (2, 2));
+    core.browse_focus(at(&core, "aa.jpg", 0));
+    core.browse_trash_these(menu);
+    assert!(core.dialog_open);
+    core.handle(contract::CoreEvent::DialogResolved(
+        contract::DialogResult::ConfirmAnswered(true),
+    ));
+    done(&mut core);
+    assert!(
+        !there("a.jpg") && !there("out") && there("aa.jpg"),
+        "{}",
+        said(&core)
+    );
+}

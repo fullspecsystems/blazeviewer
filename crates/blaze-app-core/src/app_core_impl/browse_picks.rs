@@ -5,7 +5,7 @@
 use super::compare::path_id;
 use super::*;
 use crate::browse::{At, Named, Place, Rows, Spot};
-use crate::browse_picks::{Many, Pick};
+use crate::browse_picks::{Many, Pick, ToTrash};
 use crate::words::number;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -123,14 +123,19 @@ impl AppCore {
 
     /// How many files a menu's Check is about, and whether it would take the checks away: when all of them have one.
     pub fn browse_check_count(&self) -> (usize, bool) {
+        let files = self.picked_file_rows();
+        let all = files.iter().all(|&r| self.is_row_checked(r));
+        (files.len(), !files.is_empty() && all)
+    }
+
+    /// The rows of the selected files, without folders. With a folder open in the list, files and folders are in any order.
+    pub(super) fn picked_file_rows(&self) -> Vec<usize> {
         let Some(rows) = self.browse_rows().filter(|_| self.browse.rows_match()) else {
-            return (0, false);
+            return Vec::new();
         };
-        let files = (rows.folders..rows.entries.len()).filter(|&r| self.is_picked(rows.entries[r]));
-        let (count, checked) = files.fold((0, 0), |(n, c), r| {
-            (n + 1, c + usize::from(self.is_row_checked(r)))
-        });
-        (count, count > 0 && count == checked)
+        let folders = rows.listing().map_or(0, |l| l.folders.len());
+        let files = (0..rows.entries.len()).filter(|&r| rows.entries[r] >= folders);
+        files.filter(|&r| self.is_picked(rows.entries[r])).collect()
     }
 
     /// Edit > Select Checked Files: the checked files that are listed here. Those in other folders can't be, and it says so.
@@ -253,13 +258,46 @@ impl AppCore {
     /// The selected files go to the Trash. With more than one it asks first and says how many (the owner, 2026-12-29).
     pub fn browse_trash_picked(&mut self) {
         // Right after a letter was typed, nobody has seen yet what's selected now.
-        if self.dialog_open || self.quitting() || !self.browse.rows_match() {
+        if !self.browse.rows_match() {
             return;
         }
         let (files, folders) = self.picked_to_trash();
+        if files.is_empty() && folders.is_empty() && !self.dialog_open && !self.quitting() {
+            return self.show_toast(match self.browse_view().selected {
+                0 => "Nothing is selected",
+                _ => "Only files can be moved or deleted",
+            });
+        }
+        self.browse_trash_these(ToTrash { files, folders });
+    }
+
+    /// What Delete in the menu of this row is about: all the selected rows if it's one of them, and otherwise that row alone. A menu asks when it opens and keeps the
+    /// answer, for its words ([`ToTrash::count`]) and for [`browse_trash_these`](Self::browse_trash_these). It can be open for a long time, and the rows can be others
+    /// by then, or others can be selected. `None`: there's nothing on disk in that row, or the row is from before.
+    pub fn browse_to_trash(&self, at: At) -> Option<ToTrash> {
+        let spot = self.browse_spot(at).filter(|_| self.browse.rows_match())?;
+        let several = self.browse.picks.many.is_some() && self.is_picked(spot.entry);
+        let (files, folders) = match several {
+            true => self.picked_to_trash(),
+            false => {
+                let listing = self.browse_rows()?.listing()?;
+                let folder = listing.folder(spot.entry).map(|f| f.path.clone());
+                let file = listing.path(spot.entry).map(Path::to_path_buf);
+                let file = file.filter(|_| folder.is_none());
+                (file.into_iter().collect(), folder.into_iter().collect())
+            }
+        };
+        let some = !files.is_empty() || !folders.is_empty();
+        some.then_some(ToTrash { files, folders })
+    }
+
+    /// Exactly these go to the Trash, whatever is selected by now. With more than one it asks first.
+    pub fn browse_trash_these(&mut self, ToTrash { files, folders }: ToTrash) {
+        if self.dialog_open || self.quitting() {
+            return;
+        }
         match files.len() + folders.len() {
-            0 if self.browse_view().selected == 0 => self.show_toast("Nothing is selected"),
-            0 => self.show_toast("Only files can be moved or deleted"),
+            0 => {}
             1 => self.trash_all(files, folders),
             n => {
                 let photos =

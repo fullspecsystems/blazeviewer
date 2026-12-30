@@ -844,6 +844,8 @@ fn a_folder_that_is_only_there_for_a_find_isnt_it() {
         core.browse_set_filter("y");
         settle(&mut core);
         assert_eq!(rows(&core), ["in", "y.jpg"]);
+        assert_eq!(focused(&core), None, "from {from}");
+        core.browse_enter_rows();
         assert_eq!(focused(&core).as_deref(), Some("y.jpg"), "from {from}");
     }
     // Nor with nothing selected.
