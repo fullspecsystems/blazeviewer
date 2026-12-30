@@ -3744,7 +3744,34 @@ final class BrowseTests: XCTestCase {
         window.contentView = nil
         settle()
         XCTAssertTrue(isThere("Iceland/Geyser.jpg"))
-        XCTAssertFalse(isThere("Iceland/Hal"))
+        XCTAssertFalse(isThere("Iceland/Hal.jpg") || isThere("Iceland/Hal"))
+    }
+
+    /// The click on the red button comes first, and a click elsewhere takes the name (Fabio, 2026-12-30). One beside the button still does.
+    func testTheRedButtonGivesNoName() throws {
+        open("Iceland")
+        let (list, table, _) = try aList()
+        let rename = list.renaming
+        let window = try XCTUnwrap(table.window)
+        window.styleMask = [.titled, .closable]
+        browse.beginName(BrowseAt(row: 2, version: browse.state.version))
+        type("Hal", into: rename)
+        let button = try XCTUnwrap(window.standardWindowButton(.closeButton))
+        let click = { (at: NSPoint) in
+            try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let middle = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        let press = try click(middle)
+        XCTAssertTrue(press.window === window)
+        rename.clicked(press)
+        XCTAssertTrue(rename.isOpen, "until the window closes")
+        XCTAssertEqual(rename.field.stringValue, "Hal")
+        rename.clicked(try click(NSPoint(x: window.frame.width - 5, y: middle.y)))
+        XCTAssertFalse(rename.isOpen)
+        wait("a click elsewhere takes it") { isThere("Iceland/Hal.jpg") }
     }
 
     /// Why a name can't be is said under the field while it's typed, in the core's words. Return then keeps the field

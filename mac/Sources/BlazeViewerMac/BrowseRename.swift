@@ -152,7 +152,14 @@ final class BrowseRename: NSObject, NSTextFieldDelegate {
     }
 
     func clicked(_ event: NSEvent) {
-        guard isOpen else { return }
+        // One without a window is on the menu bar, where Paste is about this field and Quit gives no name.
+        guard isOpen, let window = event.window else { return }
+        // On the red button Blaze closes, and nobody has confirmed the name. Whoever lets go beside it goes on typing.
+        if let close = window.standardWindowButton(.closeButton), close.window === window,
+            close.bounds.contains(close.convert(event.locationInWindow, from: nil))
+        {
+            return
+        }
         if event.window === field.window, field.frame.contains(table.convert(event.locationInWindow, from: nil)) { return }
         // It says nothing about the name, which may be half typed.
         if Press.onlyMoves(event, model) { return }
