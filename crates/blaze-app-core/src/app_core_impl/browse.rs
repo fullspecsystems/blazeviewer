@@ -726,6 +726,11 @@ impl AppCore {
         rows.filter(|r| r.listing().is_some())
     }
 
+    /// Grid or list, for View ▸ Browse as Grid and Browse as List: cheaper for the menus than all of [`browse_view`].
+    pub fn browse_layout(&self) -> Layout {
+        self.browse.layout
+    }
+
     pub fn browse_view(&self) -> View {
         let (b, rows) = (&self.browse, self.browse_rows());
         let row = |spot: &Option<Spot>| rows?.row_of(spot.as_ref()?.entry);

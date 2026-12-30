@@ -418,6 +418,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             false,
             false,
             None,
+            None,
             &crate::menu::rename_menu(false, 0, (0, false), true, 0),
         )
     };

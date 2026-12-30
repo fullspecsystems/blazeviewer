@@ -421,6 +421,18 @@ struct Shared {
     tree_width: Option<i32>,
     pane_width: i32,
     scale: f64,
+    /// The folder's row with the eye in the list (the photo on screen is somewhere inside it): its row and name, the name
+    /// as it's shown, shortened when the eye after it needs the room, and the shown name's width. Measured as the row is
+    /// drawn, with the list's font.
+    eye_name: Option<EyeName>,
+}
+
+#[derive(Clone, Default)]
+struct EyeName {
+    row: usize,
+    name: Vec<u16>,
+    shown: Vec<u16>,
+    width: i32,
 }
 
 thread_local! {
@@ -2776,8 +2788,14 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
                     item.iIndent = (row.depth + usize::from(room)) as i32;
                 }
                 if item.mask.0 & LVIF_TEXT != 0 && !item.pszText.is_null() && item.cchTextMax > 0 {
+                    let eye = s.eye_name.as_ref().filter(|e| {
+                        e.row == item.iItem.max(0) as usize
+                            && row.here
+                            && row.folder
+                            && e.name == row.name
+                    });
                     let text: &[u16] = match item.iSubItem {
-                        0 => &row.name,
+                        0 => eye.map_or(&row.name, |e| &e.shown),
                         n => match s.columns.get(n as usize - 1) {
                             Some(Column::Modified) => &row.date,
                             Some(Column::Kind) => &row.kind,
@@ -2856,22 +2874,28 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
 unsafe fn list_custom_draw(lp: LPARAM) -> isize {
     let cd = &mut *(lp.0 as *mut NMLVCUSTOMDRAW);
     let row = cd.nmcd.dwItemSpec;
-    let (marked, folder, open, grid, arrows, dark, list, small, scale, count) = SHARED.with(|s| {
-        let s = s.borrow();
-        let r = s.rows.get(row);
-        (
-            r.is_some_and(|r| r.checked || r.here && (MARK == Mark::Eye || !all_selected(&s, row))),
-            r.is_some_and(|r| r.folder),
-            r.is_some_and(|r| r.open),
-            s.grid,
-            s.arrows,
-            s.dark,
-            s.list,
-            s.small_icon_font,
-            s.scale,
-            r.and_then(|r| r.count),
-        )
-    });
+    let (marked, folder, open, grid, arrows, dark, list, small, scale, count, here) =
+        SHARED.with(|s| {
+            let s = s.borrow();
+            let r = s.rows.get(row);
+            (
+                r.is_some_and(|r| {
+                    r.checked || r.here && (MARK == Mark::Eye || !all_selected(&s, row))
+                }),
+                r.is_some_and(|r| r.folder),
+                r.is_some_and(|r| r.open),
+                s.grid,
+                s.arrows,
+                s.dark,
+                s.list,
+                s.small_icon_font,
+                s.scale,
+                r.and_then(|r| r.count),
+                r.is_some_and(|r| r.here),
+            )
+        });
+    // On a folder's row in the list the eye goes after the name, as in the sidebar's tree; on a file's, before its icon.
+    let eye_after_name = here && folder && !grid && MARK == Mark::Eye;
     match cd.nmcd.dwDrawStage.0 {
         CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT,
         CDDS_POSTPAINT => {
@@ -2879,6 +2903,9 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
             CDRF_DODEFAULT
         }
         CDDS_ITEMPREPAINT if marked || (folder && (arrows && !grid || count.is_some())) => {
+            if eye_after_name {
+                fit_eye_name(cd.nmcd.hdc, hwnd(list), row, scale);
+            }
             CDRF_NOTIFYPOSTPAINT
         }
         CDDS_ITEMPOSTPAINT => {
@@ -2924,7 +2951,19 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
                         )
                     })
                 });
-                if here && MARK == Mark::Eye {
+                if here && eye_after_name {
+                    let font = SHARED.with(|s| s.borrow().icon_font);
+                    let width = SHARED.with(|s| {
+                        s.borrow()
+                            .eye_name
+                            .as_ref()
+                            .filter(|e| e.row == row)
+                            .map(|e| e.width)
+                    });
+                    if let Some(width) = width {
+                        paint_eye_after(hdc, hwnd(list), row, width, dark, scale, font);
+                    }
+                } else if here && MARK == Mark::Eye {
                     let (font, picture) = SHARED.with(|s| {
                         let s = s.borrow();
                         (s.icon_font, s.rows.get(row).and_then(|r| r.picture))
@@ -3031,6 +3070,105 @@ unsafe fn list_custom_draw(lp: LPARAM) -> isize {
     }
 }
 
+/// The room the eye takes after a name: its glyph and the gap before it.
+fn eye_room(scale: f64) -> i32 {
+    (22.0 * scale) as i32
+}
+
+/// The name of the folder's row with the eye as it can be shown: shortened at the end, as the list itself does, when the
+/// eye after it wouldn't fit in the name's column otherwise (the owner, 2026-12-30). `hdc` has the list's font.
+unsafe fn fit_eye_name(hdc: HDC, list: HWND, row: usize, scale: f64) {
+    let Some(name) = SHARED.with(|s| s.borrow().rows.get(row).map(|r| r.name.clone())) else {
+        return;
+    };
+    let mut label = RECT {
+        top: 0,
+        left: LVIR_LABEL,
+        ..Default::default()
+    };
+    send(list, LVM_GETSUBITEMRECT, row, &mut label as *mut _ as isize);
+    let pad = (6.0 * scale) as i32;
+    let room = label.right - label.left - pad * 2 - eye_room(scale);
+    let len = name.iter().position(|&ch| ch == 0).unwrap_or(name.len());
+    let (shown, width) = fit_end(&name[..len], room, |s| {
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, s, &mut size);
+        size.cx
+    });
+    let mut shown = shown;
+    shown.push(0);
+    SHARED.with(|s| {
+        s.borrow_mut().eye_name = Some(EyeName {
+            row,
+            name,
+            shown,
+            width,
+        })
+    });
+}
+
+/// `text` as it fits in `room`, with an ellipsis at the end when it doesn't, and its width.
+fn fit_end(text: &[u16], room: i32, measure: impl Fn(&[u16]) -> i32) -> (Vec<u16>, i32) {
+    let whole = measure(text);
+    if whole <= room {
+        return (text.to_vec(), whole);
+    }
+    let mut keep = text.len();
+    while keep > 0 {
+        keep -= 1;
+        // Not between the halves of a pair that makes one character.
+        if (0xDC00..=0xDFFF).contains(&text[keep]) {
+            continue;
+        }
+        let mut short = text[..keep].to_vec();
+        short.push(0x2026);
+        let w = measure(&short);
+        if w <= room {
+            return (short, w);
+        }
+    }
+    let short = vec![0x2026];
+    let w = measure(&short);
+    (short, w)
+}
+
+/// The eye right after a folder's name in the list, whose shown name is `width` wide.
+unsafe fn paint_eye_after(
+    hdc: HDC,
+    list: HWND,
+    row: usize,
+    width: i32,
+    dark: bool,
+    scale: f64,
+    font: isize,
+) {
+    let mut label = RECT {
+        top: 0,
+        left: LVIR_LABEL,
+        ..Default::default()
+    };
+    send(list, LVM_GETSUBITEMRECT, row, &mut label as *mut _ as isize);
+    // The list begins the name about 2 points into its column.
+    let left = label.left + (2.0 * scale) as i32 + width + (2.0 * scale) as i32;
+    let mut at = RECT {
+        left,
+        right: (left + (18.0 * scale) as i32).min(label.right),
+        ..label
+    };
+    let glyph = wide("\u{E890}"); // Segoe Fluent Icons: View
+    let n = glyph.len() - 1;
+    let old = SelectObject(hdc, HGDIOBJ(font as *mut core::ffi::c_void));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, rgb(colors(dark).text));
+    DrawTextW(
+        hdc,
+        &mut glyph.clone()[..n],
+        &mut at,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(hdc, old);
+}
+
 /// The eye at the photo on screen: in the list in the room before the icon, in the text's colour; in the grid a round
 /// badge at the picture's lower left, white on dark, as the check is at its lower right.
 unsafe fn paint_eye(hdc: HDC, icon: RECT, grid: bool, dark: bool, scale: f64, font: isize) {
@@ -3128,7 +3266,18 @@ unsafe fn paint_count(
         });
         let name_len = name.iter().position(|&ch| ch == 0).unwrap_or(name.len());
         let pad = (6.0 * scale) as i32;
-        let (name_w, count_w) = (measure(&name[..name_len]), measure(&words));
+        let (mut name_w, count_w) = (measure(&name[..name_len]), measure(&words));
+        // A folder with the eye after its name: the eye's room too.
+        let eye = SHARED.with(|s| {
+            s.borrow()
+                .eye_name
+                .as_ref()
+                .filter(|e| e.row == row && e.name == name)
+                .map(|e| e.width)
+        });
+        if let Some(width) = eye {
+            name_w = width + eye_room(scale);
+        }
         if label.left + pad + name_w + pad * 2 + count_w <= label.right - pad {
             SetTextColor(hdc, rgb(c.dim));
             let mut r = RECT {
@@ -4148,6 +4297,24 @@ unsafe fn paint_pane(h: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder's name with the eye after it is shortened at the end when the eye needs the room, never between the two
+    /// halves of a character such as an emoji.
+    #[test]
+    fn a_name_makes_room_for_the_eye() {
+        let units = |t: &str| t.encode_utf16().collect::<Vec<u16>>();
+        let wide = |t: &[u16]| t.len() as i32 * 10;
+        assert_eq!(fit_end(&units("Trips"), 50, wide), (units("Trips"), 50));
+        assert_eq!(
+            fit_end(&units("Holiday photos"), 80, wide),
+            (units("Holiday\u{2026}"), 80)
+        );
+        // "Ab🌊cd": shortened to four units, it would end in half the wave, so it's three and the ellipsis.
+        let (short, _) = fit_end(&units("Ab\u{1F30A}cd"), 50, wide);
+        assert_eq!(String::from_utf16(&short).unwrap(), "Ab\u{1F30A}\u{2026}");
+        let (short, _) = fit_end(&units("Ab\u{1F30A}cd"), 40, wide);
+        assert_eq!(String::from_utf16(&short).unwrap(), "Ab\u{2026}");
+    }
 
     const CELL: (i32, i32, i32, i32) = (10, 0, 100, 150);
 
