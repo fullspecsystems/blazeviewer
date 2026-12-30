@@ -149,7 +149,10 @@ impl AppCore {
                             again.leave_deck();
                         }
                         self.undo_stack.push(UndoAction::Again(again));
-                        self.file_failed(&crate::batch::couldnt_bring_back(&name));
+                        self.file_failed(&match result {
+                            Err(UndoError::Away) => crate::batch::couldnt_bring_back(&name),
+                            _ => crate::batch::couldnt_take_back(&name),
+                        });
                     } else if let Err(e) = result {
                         let why = format!("{e:?}");
                         let why = crate::console::reason(&why);
@@ -160,6 +163,9 @@ impl AppCore {
                         self.file_failed(&match (e, mode) {
                             (UndoError::Changed, SortMode::Copy) => {
                                 "The copy has changed since, so it was kept".to_string()
+                            }
+                            (UndoError::OnlyOne, _) => {
+                                "The original has changed since, so the copy was kept".to_string()
                             }
                             (UndoError::Changed, SortMode::Move) => {
                                 "That file has changed since, so it stays there".to_string()

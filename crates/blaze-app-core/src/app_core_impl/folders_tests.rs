@@ -347,10 +347,10 @@ fn undoing_a_copy_can_be_tried_again() {
     core.undo();
     done(&mut core);
     may(0o755);
-    assert!(
-        copy.is_file() && !core.undo_stack.is_empty(),
-        "{}",
-        said(&core)
+    assert!(copy.is_file() && !core.undo_stack.is_empty());
+    assert_eq!(
+        said(&core),
+        "Couldn't remove the copy of a.jpg. Undo will try once more"
     );
     core.undo();
     done(&mut core);
@@ -359,6 +359,37 @@ fn undoing_a_copy_can_be_tried_again() {
         "{}",
         said(&core)
     );
+}
+
+/// The same for several at once: one of the copies is open in another program, or its folder is locked.
+#[cfg(unix)]
+#[test]
+fn undoing_several_copies_says_how_many_stay() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root, mut core) = start("trip");
+    let other = root.join("other");
+    let may = |mode| {
+        let rights = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&other, rights).unwrap();
+    };
+    let files = ["a.jpg", "b.jpg"].map(|n| root.join("trip").join(n));
+    assert!(core.browse_put(files.to_vec(), &other, Put::Copy));
+    done(&mut core);
+    may(0o555);
+    if std::fs::write(other.join("probe"), "").is_ok() {
+        return may(0o755); // as root nothing is locked
+    }
+    core.undo();
+    done(&mut core);
+    assert_eq!(
+        said(&core),
+        "2 copies couldn't be removed. Undo will try once more"
+    );
+    core.undo();
+    done(&mut core);
+    may(0o755);
+    assert_eq!(said(&core), "2 copies couldn't be removed");
+    assert!(other.join("a.jpg").is_file() && core.undo_stack.is_empty());
 }
 
 /// Blaze's own Delete goes on with the next one, so that somebody can press it again.

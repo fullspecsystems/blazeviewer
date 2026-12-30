@@ -11,7 +11,7 @@ use crate::batch::{count, is_picture, Batch, Placed, Refused, Show, What};
 use crate::copying::Command;
 use crate::file_stamp::{Asked, Was};
 use crate::folder_work::{outermost, FolderBack, FolderJob, FolderWork};
-use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, NO_TRASH};
+use crate::quick_sort::{SortDone, SortJob, SortMode, SortWork, TrashJob, UndoError, NO_TRASH};
 use std::collections::{HashMap, HashSet};
 
 /// How long a command may take before it says that it's at work.
@@ -648,7 +648,14 @@ impl AppCore {
                 }
                 Err(e) => {
                     let file = (index, from);
-                    b.failed.push((file, format!("{e:?}")));
+                    let why = match (&e, mode) {
+                        (UndoError::Failed(why), SortMode::Copy) if again.is_some() => {
+                            eprintln!("undo: a copy stays: {}", crate::console::reason(why));
+                            crate::batch::COPY_STAYS.to_string()
+                        }
+                        _ => format!("{e:?}"),
+                    };
+                    b.failed.push((file, why));
                     b.later.extend(again.filter(|_| !b.again).map(|a| *a));
                 }
             },

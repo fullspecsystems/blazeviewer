@@ -1211,6 +1211,10 @@ impl SortDone {
 pub enum UndoError {
     /// What's there isn't the file we put there any more, so it stays.
     Changed,
+    /// There's no Trash for the copy, and the original isn't what was copied any more. So the copy may be the only one of its kind.
+    OnlyOne,
+    /// Something is away with its drive. Undo tries once more when it's there again.
+    Away,
     Failed(String),
 }
 
@@ -1295,9 +1299,20 @@ impl SortWork {
                     SortMode::Copy => undo_copy(&files, to_trash).map(|()| mode),
                 };
                 let away = || !(folder_is_there(&from) && folder_is_there(&to));
+                let result = match result {
+                    Err(UndoError::Failed(e)) if away() => {
+                        eprintln!("undo: a folder is away: {}", crate::console::reason(&e));
+                        Err(UndoError::Away)
+                    }
+                    other => other,
+                };
                 // A copy that another program has open is still there, and can go once it's closed.
-                let later = || mode == SortMode::Copy && to.exists() || away();
-                let again = (matches!(result, Err(UndoError::Failed(_))) && later()).then(|| {
+                let later = match &result {
+                    Err(UndoError::Away) => true,
+                    Err(UndoError::Failed(_)) => mode == SortMode::Copy && to.exists(),
+                    _ => false,
+                };
+                let again = later.then(|| {
                     Box::new(UndoAction::Sorted {
                         index,
                         from: from.clone(),
@@ -1733,7 +1748,8 @@ fn undo_copy(
             Err(NotTrashed::NoBin(e)) => e,
         };
         if copy.original_changed() {
-            return Err(UndoError::Failed(e));
+            eprintln!("undo: a copy stays: {}", crate::console::reason(&e));
+            return Err(UndoError::OnlyOne);
         }
         if copy.arrival_changed() {
             kept = true;
@@ -2874,7 +2890,7 @@ mod tests {
         t.write("src/a.jpg", "another photo");
         let filed = [SortedFile::new(&src, before, &copy)];
         let no_trash = |_: &Path| Err(NotTrashed::NoBin("no Trash here".to_string()));
-        assert!(undo_copy(&filed, no_trash).is_err());
+        assert_eq!(undo_copy(&filed, no_trash), Err(UndoError::OnlyOne));
         assert!(copy.exists());
     }
 

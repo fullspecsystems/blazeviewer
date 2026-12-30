@@ -150,6 +150,9 @@ pub(crate) fn one_is_at(to: &str, mode: SortMode, bytes: u64, of: u64) -> String
     format!("{doing} to {to}: {}. Esc stops.", percent(bytes, of))
 }
 
+/// Why an undo couldn't take back a copy that's still where it was put.
+pub(crate) const COPY_STAYS: &str = "The copy is still there.";
+
 const NOT_THERE: &str = "The folder isn't there right now, so Undo will try once more";
 
 /// A file or folder that stayed where it was because somebody has stopped the command.
@@ -178,6 +181,11 @@ pub(crate) fn is_picture(path: &Path) -> bool {
 /// For one file whose folder is away with its drive.
 pub(crate) fn couldnt_bring_back(name: &str) -> String {
     format!("Couldn't bring back {name}. {NOT_THERE}")
+}
+
+/// For a copy that's still there, because another program has it open or the Trash didn't work.
+pub(crate) fn couldnt_take_back(name: &str) -> String {
+    format!("Couldn't remove the copy of {name}. Undo will try once more")
 }
 
 /// What this system calls it.
@@ -470,7 +478,10 @@ impl Batch {
         let one = self.later.first().filter(|_| self.total == 1);
         let one = one.map(|_| crate::engine::file_name_of(&self.failed[0].0 .1.to_string_lossy()));
         let first = one
-            .map(|name| couldnt_bring_back(&name))
+            .map(|name| match self.copies_stay() {
+                true => couldnt_take_back(&name),
+                false => couldnt_bring_back(&name),
+            })
             .or_else(|| self.failures());
         let mut parts: Vec<String> = first.into_iter().collect();
         let undoing = self.what == What::Undo;
@@ -510,6 +521,11 @@ impl Batch {
         Some(parts.join(". "))
     }
 
+    /// An undo couldn't remove copies, and every one of them is still there with its folder.
+    fn copies_stay(&self) -> bool {
+        !self.failed.is_empty() && self.failed.iter().all(|(_, why)| why == COPY_STAYS)
+    }
+
     /// Somebody has stopped it. The others are where they were.
     fn stopped(&self) -> String {
         let done = self.done();
@@ -546,6 +562,18 @@ impl Batch {
             some => format!("{} of {of}", number(some)),
         };
         let what = self.was();
+        if self.copies_stay() {
+            let copies = if self.total == 1 { "copy" } else { "copies" };
+            let n = match self.failed.len() {
+                all if all == self.total => number(all),
+                some => format!("{} of {}", number(some), number(self.total)),
+            };
+            let more = match self.later.is_empty() {
+                true => "",
+                false => ". Undo will try once more",
+            };
+            return Some(format!("{n} {copies} couldn't be removed{more}"));
+        }
         if !self.later.is_empty() {
             return Some(format!("{n} couldn't be {what}. {NOT_THERE}"));
         }
