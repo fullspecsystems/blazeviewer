@@ -754,6 +754,55 @@ mod tests {
         assert!(t.path("Keep/photo.jpg").exists());
     }
 
+    /// The same with a real second drive, whose folder is in `BLAZE_OTHER_DRIVE`, and a film of 6 GB beside the temporary folder. On the Mac a disk image will do.
+    #[test]
+    #[ignore = "needs a folder on another drive, and 6 GB on both"]
+    fn esc_stops_a_film_on_its_way_to_another_drive() {
+        let other = PathBuf::from(std::env::var("BLAZE_OTHER_DRIVE").unwrap());
+        let t = TempTree::new("other_drive");
+        let film = t.write("film.mp4", "");
+        let piece = vec![7u8; 64 << 20];
+        let mut file = std::fs::File::create(&film).unwrap();
+        (0..96).for_each(|_| std::io::Write::write_all(&mut file, &piece).unwrap());
+        drop(file);
+        let there = other.join("Films");
+        for (mode, quits) in [
+            (SortMode::Copy, false),
+            (SortMode::Move, false),
+            (SortMode::Copy, true),
+        ] {
+            let mut core = test_core();
+            configure(&mut core, 0, &there, mode);
+            core.source = Arc::new(FsSource::new(vec![film.clone()]));
+            core.mark_resolved(0);
+            core.quick_sort_to_slot(0);
+            let far = |c: &AppCore| toast_of(c).is_some_and(|t| t.ends_with("%. Esc stops."));
+            let end = Instant::now() + Duration::from_secs(20);
+            while !far(&core) {
+                assert!(Instant::now() < end, "{:?}", toast_of(&core));
+                core.now = Instant::now();
+                core.poll_quick_sort();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let half = std::fs::read_dir(&there).unwrap().count();
+            let (said, began) = (toast_of(&core).unwrap(), Instant::now());
+            if quits {
+                core.finish_file_work_for_exit(Duration::from_millis(50));
+            } else {
+                assert!(core.esc_stops_files());
+                drain_worker(&mut core);
+            }
+            eprintln!(
+                "{mode:?}: {said:?}, then {:?} after {:?}",
+                toast_of(&core),
+                began.elapsed()
+            );
+            assert_eq!(half, 1, "it was in the middle of it");
+            assert_eq!(std::fs::read_dir(&there).unwrap().count(), 0);
+            assert_eq!(std::fs::metadata(&film).unwrap().len(), 96 * (64 << 20));
+        }
+    }
+
     /// "Quit again to stop." It ended in the middle, and what was there of the film stayed, as a file of the full size.
     #[test]
     fn quitting_twice_leaves_no_half_film() {

@@ -2725,8 +2725,8 @@
       {
         "id": 387,
         "title": "One large file by Quick Sort key: say how far it is, and let Esc stop it",
-        "description": "Found by Ember on Windows on 2026-12-30 with 50 GB from C: to D:, and true on all three systems: a single file had no number for the meter of copying.rs, so nothing was said, nothing could be stopped, and Esc went on to quit. Quitting a second time ended Blaze in the middle of the copy, and the half file stayed, with the full size. Fixed the same night in the shared core: Command::Alone, SortQueue::alone, one_file_takes_long, Meter::stop_now. Tried by Ember on Windows with 50 GB: Esc and closing twice both take the half file away at once, and the original stays. To be tried on the Mac to another drive. Still open: bringing one back with Undo from another drive says nothing while it goes on, and can't be stopped.",
-        "status": "in-progress",
+        "description": "Found by Ember on Windows on 2026-12-30 with 50 GB from C: to D:, and true on all three systems: a single file had no number for the meter of copying.rs, so nothing was said, nothing could be stopped, and Esc went on to quit. Quitting a second time ended Blaze in the middle of the copy, and the half file stayed, with the full size. Fixed the same night in the shared core: Command::Alone, SortQueue::alone, one_file_takes_long, Meter::stop_now. Tried by Ember on Windows with 50 GB: Esc and closing twice both take the half file away at once, and the original stays. On the Mac tried with 6 GB to a second volume (a disk image): stopped within 10 ms when copying and moving, and quitting leaves nothing half done (the ignored test esc_stops_a_film_on_its_way_to_another_drive). What's left is #390.",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
         "subtasks": []
@@ -2747,6 +2747,17 @@
         "status": "pending",
         "priority": "low",
         "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 390,
+        "title": "Undo of a large file from another drive: say how far it is",
+        "description": "From #387. Bringing back a large file that was moved to another drive takes as long as moving it did. Nothing is said meanwhile, and Esc goes on to quit, which then waits for it. It should say how far it is. Whether it can be stopped is a question of its own: the file is still in the other folder then, and Undo should stay there for another try.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          387
+        ],
         "subtasks": []
       }
     ],
