@@ -77,6 +77,8 @@ pub struct Selection {
     pub(crate) others: std::cell::RefCell<Option<(u64, Arc<[PathBuf]>)>>,
     /// How many of them are files on disk, wherever, and which `changes` that was for.
     pub(crate) on_disk_count: std::cell::Cell<Option<(u64, usize)>>,
+    /// The bar with their buttons in Browse, and which `changes` and folder that was for.
+    pub(crate) bar: std::cell::RefCell<Option<BarFor>>,
     /// The pointer is on the small count in the corner.
     pub(crate) pointed: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
@@ -96,6 +98,11 @@ pub struct Selection {
     /// would be a surprise (the owner, 2026-12-30). Browse doesn't list such files, so from there they do.
     pub(crate) exact: bool,
 }
+
+type BarFor = (
+    (u64, Option<PathBuf>),
+    Option<crate::app_core_impl::browse_checked::CheckedBar>,
+);
 
 impl Selection {
     pub fn contains(&self, item: usize) -> bool {

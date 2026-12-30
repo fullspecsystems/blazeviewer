@@ -104,6 +104,33 @@ impl AppCoreHandle {
         self.core.browse_put_checked(into, moving)
     }
 
+    pub(crate) fn browse_checked_bar(&self) -> ffi::BrowseCheckedBarFfi {
+        let bar = self.core.browse_checked_bar();
+        let can = bar.as_ref().is_some_and(|b| b.put.is_some());
+        let put = bar.as_ref().and_then(|b| b.put.clone());
+        let all_here = || blaze_app_core::app_core_impl::browse_checked::ALL_IN_HERE.to_string();
+        let [moves, copies] = put.unwrap_or_else(|| [all_here(), all_here()]);
+        let (says, here, trash) = bar.map_or_else(Default::default, |b| (b.says, b.here, b.trash));
+        ffi::BrowseCheckedBarFfi {
+            says,
+            here,
+            can,
+            moves,
+            copies,
+            trash,
+        }
+    }
+
+    pub(crate) fn browse_put_checked_here(&mut self, moving: bool) -> bool {
+        self.core.now = Instant::now();
+        self.core.browse_put_checked_here(moving)
+    }
+
+    pub(crate) fn browse_trash_checked(&mut self) {
+        self.core.now = Instant::now();
+        self.core.browse_trash_checked();
+    }
+
     pub(crate) fn browse_paste(&mut self, files: Vec<String>, moving: bool) -> bool {
         self.core.now = Instant::now();
         let files = files.into_iter().map(PathBuf::from).collect();

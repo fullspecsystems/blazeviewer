@@ -72,6 +72,7 @@ struct BrowsePane: View {
                         }
                     }
                     .overlay { nothing(state) }
+                    if let checked = browse.checkedActions { BrowseCheckedBar(browse: browse, checked: checked, width: list) }
                     Divider()
                     foot(state)
                 }

@@ -3996,6 +3996,60 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(BrowseMenu.trashTitle(1), "Move to Trash")
     }
 
+    /// The bar for the checked files (task #396): there while something is checked, in whichever folder that is. With `BLAZE_BROWSE_SHOTS` there are pictures of it.
+    func testTheBarForCheckedFiles() throws {
+        try FileManager.default.createDirectory(at: root.appending(path: "Best of"), withIntermediateDirectories: true)
+        for i in 0..<2 { try picture(i).write(to: root.appending(path: "Best of/Sunset \(i + 1).jpg")) }
+        open("Iceland")
+        XCTAssertNil(browse.checkedActions)
+        for i in [1, 3, 5] { _ = core.browse_check(browse.state.version, UInt(i), false) }
+        browse.refresh()
+        let all = try XCTUnwrap(browse.checkedActions)
+        XCTAssertEqual(all.says, "3 checked")
+        XCTAssertEqual([all.here, all.can], [true, false], "they're all in here")
+        XCTAssertEqual(all.moves, "They're all in this folder already")
+        open("Best of")
+        let there = try XCTUnwrap(browse.checkedActions)
+        XCTAssertTrue(there.can)
+        XCTAssertEqual(there.moves, "Move 3 Checked Files to “Best of”")
+        XCTAssertEqual(there.copies, "Copy 3 Checked Files to “Best of”")
+        XCTAssertEqual(there.trash, "Move 3 Checked Files to Trash")
+
+        BrowseGlass.isDrawn = false
+        defer { BrowseGlass.isDrawn = true }
+        let model = CoreModel(testPlaces: BrowsePlaces(favorites: [], drives: []))
+        func pane(_ room: CGFloat, _ list: CGFloat, _ look: NSAppearance.Name) -> NSHostingView<AnyView> {
+            browse.listWidth = list
+            let view = NSHostingView(rootView: AnyView(BrowsePane(model: model, browse: browse, room: room).frame(height: 300)))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: room, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: look)
+            window.contentView = view
+            view.frame.size = view.fittingSize
+            for _ in 0..<30 { core.tick(); browse.refresh(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            view.layoutSubtreeIfNeeded()
+            return view
+        }
+        if let to = ProcessInfo.processInfo.environment["BLAZE_BROWSE_SHOTS"] {
+            for (name, room, list) in [("wide", 760, 540), ("middle", 330, 330), ("narrow", 240, 240), ("least", 190, 190)] as [(String, CGFloat, CGFloat)] {
+                for (look, called) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                    let view = pane(room, list, look)
+                    let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                        .write(to: URL(fileURLWithPath: to).appending(path: "checked-\(name)-\(called).png"))
+                }
+            }
+        }
+
+        browse.putCheckedHere(moving: false)
+        wait("the copies") { browse.state.rows == 5 }
+        XCTAssertEqual(browse.checkedActions?.says, "3 checked", "copies leave the checks alone")
+        browse.uncheckAll()
+        browse.refresh()
+        XCTAssertNil(browse.checkedActions)
+    }
+
     /// Move to Trash is in a row's right-click menu after Rename, as in Finder (Dom, 2026-12-29). On one of several
     /// selected rows it's all of them, the menu says how many, and the core asks first, as after Command-Delete. On a
     /// row outside the selection it's that row alone. (Nothing is moved here: the Trash is the real one.)
