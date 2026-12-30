@@ -437,6 +437,8 @@ impl RenameDialog {
                 if self.tab != before {
                     self.adding = false;
                     self.after_percent = None;
+                    // Another way's first field has the keys, as when the window opens (Fabio, on the Mac).
+                    self.focus_first = true;
                 }
                 ui.add_space(SPACE_2);
                 // As tall as the tallest way, so that the list stays where it is.
