@@ -37,6 +37,7 @@ pub struct PatternRow {
     /// Whether one of the capsules' menus was open in the last frame.
     menu_open: bool,
     rect: Option<Rect>,
+    ids: Vec<egui::Id>,
 }
 
 impl PatternRow {
@@ -51,6 +52,11 @@ impl PatternRow {
 
     pub fn text(&self) -> String {
         join(&self.pieces)
+    }
+
+    /// The text pieces' fields in the last frame: Return in one of them renames.
+    pub fn piece_ids(&self) -> Vec<egui::Id> {
+        self.ids.clone()
     }
 
     /// Where the box was in the last frame.
@@ -115,6 +121,15 @@ impl PatternRow {
             .splice(n..=n, [Piece::Text(before), field, Piece::Text(after)]);
         self.put_caret = Some((n + 2, 0));
         self.all = false;
+    }
+
+    /// Back one step, if there is one: only this pattern's own steps, since [`set`](Self::set) begins anew.
+    fn undo(&mut self, fields: &[FieldItem]) {
+        if let Some(last) = self.history.pop() {
+            self.pieces = tidy(pieces(&last), fields);
+            self.put_caret = Some((self.pieces.len() - 1, usize::MAX));
+            self.all = false;
+        }
     }
 
     fn remember(&mut self) {
@@ -220,11 +235,7 @@ impl PatternRow {
         if focused_piece.is_some() || self.all {
             let undo = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
             if undo {
-                if let Some(last) = self.history.pop() {
-                    self.pieces = tidy(pieces(&last), fields);
-                    self.put_caret = Some((self.pieces.len() - 1, usize::MAX));
-                    self.all = false;
-                }
+                self.undo(fields);
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
                 self.all = true;
@@ -248,6 +259,7 @@ impl PatternRow {
             .stroke(stroke)
             .rounding(5.0)
             .inner_margin(egui::Margin::symmetric(8.0, 6.0));
+        self.ids.clear();
         let mut caret_now = None;
         let mut changed_piece = None;
         // The pointer is on one of the pieces.
@@ -264,6 +276,7 @@ impl PatternRow {
                     match self.pieces[n].clone() {
                         Piece::Text(mut text) => {
                             let id = box_id.with(("piece", n));
+                            self.ids.push(id);
                             if let Some((at, offset)) = self.put_caret.filter(|(at, _)| *at == n) {
                                 let _ = at;
                                 let chars = text.chars().count();
@@ -761,6 +774,22 @@ mod tests {
         assert_eq!(row.text(), "ab");
         assert_eq!(row.put_caret, Some((0, 1)));
         assert_eq!(row.history.last().map(String::as_str), Some("a%artist%b"));
+    }
+
+    /// Undo after another pattern was chosen goes back no further than that pattern, however often it's pressed (on the Mac
+    /// the old field's steps were still there, and Blaze ended).
+    #[test]
+    fn undo_after_switching_stays_with_the_new_pattern() {
+        let mut row = PatternRow::default();
+        row.set("a%artist%b", &fields());
+        row.remove(1);
+        row.set("%title%", &fields());
+        row.caret = Some((2, 0));
+        row.insert_field("artist", false);
+        for _ in 0..10 {
+            row.undo(&fields());
+        }
+        assert_eq!(row.text(), "%title%");
     }
 
     /// Add Field puts a capsule at the caret; one found after a `%` takes the place of what was typed.

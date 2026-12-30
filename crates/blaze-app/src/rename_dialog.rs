@@ -97,6 +97,11 @@ pub struct RenameDialog {
     focus_pattern: bool,
     /// Add Field's list opened with this frame's click.
     opened_now: bool,
+    /// The text fields of the last frame: Return in one of them renames, as on the Mac.
+    text_ids: Vec<egui::Id>,
+    frame_ids: Vec<egui::Id>,
+    /// Whether the last Return the window had went down there, or repeats.
+    return_fresh: Option<bool>,
     /// Where Add Field's button is, and the field being typed in, for the list to open under.
     anchor: Option<Rect>,
     typing_in: Option<Rect>,
@@ -139,6 +144,9 @@ impl Default for RenameDialog {
             after_percent: None,
             focus_pattern: false,
             opened_now: false,
+            text_ids: Vec::new(),
+            frame_ids: Vec::new(),
+            return_fresh: None,
             anchor: None,
             typing_in: None,
         }
@@ -196,6 +204,11 @@ impl RenameDialog {
     /// Whether Esc is for something open inside the dialog (its list of fields, a capsule's menu), not for the dialog.
     pub fn wants_esc(&self) -> bool {
         self.adding || self.after_percent.is_some() || self.row.menu_open()
+    }
+
+    /// Return went down in the dialog's window: `fresh`, or repeating, because it's held (perhaps since it opened the dialog).
+    pub fn note_return(&mut self, fresh: bool) {
+        self.return_fresh = Some(fresh);
     }
 
     /// The window's title: "Rename 12 Files".
@@ -294,11 +307,21 @@ impl RenameDialog {
             egui::CentralPanel::default().show(ctx, |_| {});
             return;
         };
-        // Return renames, as the default button does, unless the field list is open.
-        let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.any());
-        if enter && !self.adding && self.after_percent.is_none() && view.can_go {
+        // Return renames, as the default button does: from a text field or with nothing focused, and not while it repeats.
+        let pressed = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. } if !modifiers.any())
+            })
+        });
+        // egui calls the first press this window sees fresh; the window's own message says whether it repeats.
+        let fresh = pressed && std::mem::take(&mut self.return_fresh) == Some(true);
+        let focused = ctx.memory(|m| m.focused());
+        let list_open =
+            self.adding || self.after_percent.is_some() || ctx.memory(|m| m.any_popup_open());
+        if return_renames(fresh, focused, &self.text_ids, list_open) && view.can_go {
             self.actions.push(Action::Go);
         }
+        let mut text_ids = Vec::new();
         egui::TopBottomPanel::bottom("rename_buttons")
             .frame(
                 egui::Frame::none()
@@ -380,6 +403,10 @@ impl RenameDialog {
         if self.adding || self.after_percent.is_some() {
             self.field_list(ctx, p);
         }
+        // The text fields of this frame, for the next one's Return.
+        text_ids.extend(std::mem::take(&mut self.frame_ids));
+        text_ids.extend(self.row.piece_ids());
+        self.text_ids = text_ids;
     }
 
     fn footer(&mut self, ui: &mut egui::Ui, p: &Palette, view: &RenameView) {
@@ -422,11 +449,13 @@ impl RenameDialog {
             let button = 110.0;
             let w = ((ui.available_width() - button - 2.0 * SPACE_3) / 2.0).max(80.0);
             Self::labelled(ui, p, "Find", w, |ui| {
-                ui.add(blaze_ui::text_field(ui, &mut self.find, "").desired_width(w));
+                let field = ui.add(blaze_ui::text_field(ui, &mut self.find, "").desired_width(w));
+                self.frame_ids.push(field.id);
             });
             ui.add_space(SPACE_3 - SPACE_2);
             Self::labelled(ui, p, "Replace with", w, |ui| {
                 let out = pattern_text(ui, p, &mut self.with, w, 1, "rename_with");
+                self.frame_ids.push(out.response.id);
                 self.after_text(ui, &out, Editor::With);
             });
             ui.add_space(SPACE_3 - SPACE_2);
@@ -442,7 +471,8 @@ impl RenameDialog {
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 180.0).max(120.0);
             Self::labelled(ui, p, "Text", w, |ui| {
-                ui.add(blaze_ui::text_field(ui, &mut self.added, "").desired_width(w));
+                let field = ui.add(blaze_ui::text_field(ui, &mut self.added, "").desired_width(w));
+                self.frame_ids.push(field.id);
             });
             ui.vertical(|ui| {
                 ui.add_space(19.0);
@@ -464,12 +494,14 @@ impl RenameDialog {
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 90.0 - 150.0 - 3.0 * SPACE_3).max(120.0);
             Self::labelled(ui, p, "Name", w, |ui| {
-                ui.add(blaze_ui::text_field(ui, &mut self.name, "").desired_width(w));
+                let field = ui.add(blaze_ui::text_field(ui, &mut self.name, "").desired_width(w));
+                self.frame_ids.push(field.id);
             });
             ui.add_space(SPACE_3 - SPACE_2);
             Self::labelled(ui, p, "Start at", 90.0, |ui| {
                 let resp =
                     ui.add(blaze_ui::text_field(ui, &mut self.start, "").desired_width(90.0));
+                self.frame_ids.push(resp.id);
                 if resp.changed() {
                     self.start.retain(|c| c.is_ascii_digit());
                 }
@@ -537,6 +569,7 @@ impl RenameDialog {
         let w = ui.available_width();
         if self.as_text {
             let out = pattern_text(ui, p, &mut self.pattern, w, 2, "rename_pattern");
+            self.frame_ids.push(out.response.id);
             if out.response.changed() {
                 self.typed_pattern = true;
             }
@@ -871,6 +904,18 @@ impl RenameDialog {
     }
 }
 
+/// Whether Return renames: a fresh press, not one that repeats (it may be the one that opened the dialog, held a moment too
+/// long), in a text field or with nothing focused. Never while a list or a menu is open, nor on a button, a box or a
+/// choice that has the focus, whose own press Return is.
+fn return_renames(
+    fresh: bool,
+    focused: Option<egui::Id>,
+    text_fields: &[egui::Id],
+    list_open: bool,
+) -> bool {
+    fresh && !list_open && focused.is_none_or(|id| text_fields.contains(&id))
+}
+
 /// The fields for these words, from the core.
 fn fields_of(core: &AppCore, words: &str) -> Vec<FieldItem> {
     core.rename_fields(words)
@@ -965,17 +1010,51 @@ fn tinted(text: &str, accent: Color32, ink: Color32) -> LayoutJob {
     job
 }
 
+/// How wide a text is in this font.
+fn width_of(ui: &egui::Ui, text: &str, font: &FontId) -> f32 {
+    ui.fonts(|f| {
+        f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+    })
+}
+
+/// The text shortened in the middle with "…" to fit `room`, as the Mac shortens a name, so that its end stays in sight.
+pub fn fit_middle(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> String {
+    if wide(text) <= room {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |keep: usize| -> String {
+        let head = keep.div_ceil(2);
+        let tail = keep / 2;
+        let mut s: String = chars[..head].iter().collect();
+        s.push('\u{2026}');
+        s.extend(&chars[chars.len() - tail..]);
+        s
+    };
+    // The most characters that still fit, found by halving.
+    let (mut lo, mut hi) = (0, chars.len().saturating_sub(1));
+    while lo < hi {
+        let try_keep = (lo + hi).div_ceil(2);
+        if wide(&cut(try_keep)) <= room {
+            lo = try_keep;
+        } else {
+            hi = try_keep - 1;
+        }
+    }
+    cut(lo)
+}
+
 /// One row of the list: the name now, then the folders and the name it gets, with its word on the right.
 fn row_ui(ui: &egui::Ui, p: &Palette, r: &RenameRow, cell: Rect, old_w: f32, resp: egui::Response) {
     let painter = ui.painter();
     let font = FontId::proportional(13.5);
     let mid = cell.center().y;
-    let old = painter.layout_no_wrap(r.old.clone(), font.clone(), p.text);
-    let old_clip = Rect::from_min_max(
-        cell.min,
-        egui::pos2(cell.left() + old_w - 8.0, cell.bottom()),
-    );
-    painter.with_clip_rect(old_clip).galley(
+    let wide = |t: &str| width_of(ui, t, &font);
+    let old_room = old_w - 12.0 - 10.0;
+    let old = painter.layout_no_wrap(fit_middle(&r.old, old_room, wide), font.clone(), p.text);
+    painter.galley(
         egui::pos2(cell.left() + 12.0, mid - old.size().y / 2.0),
         old,
         p.text,
@@ -999,7 +1078,8 @@ fn row_ui(ui: &egui::Ui, p: &Palette, r: &RenameRow, cell: Rect, old_w: f32, res
         painter.galley(egui::pos2(wx, mid - word.size().y / 2.0), word, color);
         right = icon_rect.left() - 8.0;
     }
-    // The new name: its folders in gray, then the name, with an added number in the accent.
+    // The new name: its folders in gray, then the name, with an added number in the accent. Without room the folders are
+    // shortened first, in the middle, and the name only when they're gone, so that its end stays in sight.
     let ink = if r.changes { p.text } else { p.text_secondary };
     let mut job = LayoutJob::default();
     let format = |color: Color32| TextFormat {
@@ -1007,17 +1087,38 @@ fn row_ui(ui: &egui::Ui, p: &Palette, r: &RenameRow, cell: Rect, old_w: f32, res
         color,
         ..Default::default()
     };
-    for folder in &r.folders {
+    let room = right - (cell.left() + 12.0 + old_w) - 4.0;
+    let name = format!("{}{}{}", r.head, r.number, r.tail);
+    let name_w = wide(&name);
+    let folders = r
+        .folders
+        .iter()
+        .map(|f| format!("{f} / "))
+        .collect::<String>();
+    let gap = wide(" / ");
+    // Each folder is a run of its own, and so is each " / ": a name in Hebrew or Arabic is put right to left within its own
+    // run (crate::shaped_text), and the folders stay in their order around it.
+    let shown: Option<Vec<String>> = if folders.is_empty() || name_w + wide(&folders) <= room {
+        Some(r.folders.clone())
+    } else if name_w + gap + wide("\u{2026}") <= room {
+        let short = fit_middle(&r.folders.join(" / "), room - name_w - gap, wide);
+        Some(short.split(" / ").map(str::to_string).collect())
+    } else {
+        None
+    };
+    for folder in shown.iter().flatten() {
         job.append(folder, 0.0, format(p.text_secondary));
         job.append(" / ", 0.0, format(p.text_secondary));
     }
-    job.append(&r.head, 0.0, format(ink));
-    if !r.number.is_empty() {
-        let mut number = format(p.accent);
-        number.font_id = FontId::new(13.5, egui::FontFamily::Proportional);
-        job.append(&r.number, 0.0, number);
+    if name_w <= room {
+        job.append(&r.head, 0.0, format(ink));
+        if !r.number.is_empty() {
+            job.append(&r.number, 0.0, format(p.accent));
+        }
+        job.append(&r.tail, 0.0, format(ink));
+    } else {
+        job.append(&fit_middle(&name, room, wide), 0.0, format(ink));
     }
-    job.append(&r.tail, 0.0, format(ink));
     let galley = ui.fonts(|f| f.layout_job(job));
     let new_clip = Rect::from_min_max(
         egui::pos2(cell.left() + old_w, cell.top()),
@@ -1043,4 +1144,45 @@ fn row_ui(ui: &egui::Ui, p: &Palette, r: &RenameRow, cell: Rect, old_w: f32, res
         false => format!("{whole}\n{}", r.sentence),
     };
     resp.on_hover_text(tip);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Return renames from a text field or with nothing focused; not on a button, not while it repeats, not with a list open.
+    #[test]
+    fn return_renames_only_from_a_field_and_once() {
+        let field = egui::Id::new("find");
+        let cancel = egui::Id::new("cancel");
+        let fields = [field];
+        assert!(return_renames(true, Some(field), &fields, false));
+        assert!(return_renames(true, None, &fields, false));
+        assert!(
+            !return_renames(true, Some(cancel), &fields, false),
+            "Cancel has the focus: Return is its own"
+        );
+        assert!(
+            !return_renames(false, Some(field), &fields, false),
+            "held: it may be the press that opened the dialog"
+        );
+        assert!(
+            !return_renames(true, Some(field), &fields, true),
+            "the list of fields is open"
+        );
+    }
+
+    /// A long name is shortened in the middle, so that its end stays in sight; one that fits stays as it is.
+    #[test]
+    fn a_long_name_loses_its_middle() {
+        let wide = |t: &str| t.chars().count() as f32;
+        assert_eq!(fit_middle("short.mp3", 20.0, wide), "short.mp3");
+        let cut = fit_middle("a very long name of a song.mp3", 13.0, wide);
+        assert_eq!(cut.chars().count(), 13);
+        assert!(
+            cut.starts_with("a very") && cut.ends_with(".mp3") && cut.contains('\u{2026}'),
+            "{cut}"
+        );
+        assert_eq!(fit_middle("abc", 0.0, wide), "\u{2026}");
+    }
 }

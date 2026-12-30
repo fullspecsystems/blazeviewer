@@ -4343,6 +4343,23 @@ impl App {
                     ..
                 }
             );
+        // Return in the rename dialog renames only when its key went down there (task #369). egui counts the first press a
+        // window sees as fresh, even when the key went down elsewhere and is held: Windows says it repeats.
+        if let WindowEvent::KeyboardInput {
+            event:
+                KeyEvent {
+                    physical_key: PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter),
+                    state: ElementState::Pressed,
+                    repeat,
+                    ..
+                },
+            ..
+        } = &event
+        {
+            if self.dialog.as_ref().map(|d| d.kind()) == Some(dialog::DialogKind::RenameMany) {
+                self.rename_dialog.note_return(!*repeat);
+            }
+        }
         // Esc in the rename dialog closes its list of fields or a capsule's menu first (task #369).
         let rename_keeps = !matches!(event, WindowEvent::CloseRequested)
             && self.dialog.as_ref().map(|d| d.kind()) == Some(dialog::DialogKind::RenameMany)
