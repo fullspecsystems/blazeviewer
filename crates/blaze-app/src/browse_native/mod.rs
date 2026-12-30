@@ -1950,8 +1950,10 @@ impl NativePane {
         }
         self.words(&view);
 
+        // Rows told to the list again end a name's field there: what was typed is kept, and it opens again with its file.
+        let kept = self.field_kept(view.version);
         self.rows_in_view(core, view.version, view.rows, (view.checked, view.checks));
-        self.field_follows(view.version);
+        self.field_follows(view.version, kept);
         // Files dragged over the pane from another program: the core says what dropping them there would do.
         let question = SHARED.with(|s| {
             let s = s.borrow();
@@ -2091,36 +2093,78 @@ impl NativePane {
         }
     }
 
-    /// The rows are others now: a name's field stays while its file is still on its row, and ends as Esc ends it when the
-    /// file has gone, or moved to another row (Armin: deleted from the menu, its field stayed, on the next file's row).
-    fn field_follows(&mut self, version: u64) {
-        let gone = SHARED.with(|s| {
-            let mut s = s.borrow_mut();
-            let Some(Renaming::Row { at, .. }) = s.renaming.clone() else {
-                return false;
-            };
-            if at.version == version {
-                return false;
+    /// What a name's field holds, before the rows are told to the list again: its row, whether it's a folder's, the file's
+    /// own name, what was typed and the selection in it. `None` without a field, or when the rows aren't others.
+    fn field_kept(&self, version: u64) -> Option<(At, bool, Vec<u16>, String, isize)> {
+        let (at, folder, name) = SHARED.with(|s| {
+            let s = s.borrow();
+            match (&s.renaming, &s.renaming_name) {
+                (Some(Renaming::Row { at, folder, .. }), Some(name)) if at.version != version => {
+                    Some((*at, *folder, name.clone()))
+                }
+                _ => None,
             }
-            let same = s
-                .rows
-                .get(at.row)
-                .zip(s.renaming_name.as_ref())
-                .is_some_and(|(r, name)| r.name == *name);
-            if same {
-                if let Some(Renaming::Row { at, .. }) = s.renaming.as_mut() {
+        })?;
+        let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
+        if edit.is_invalid() {
+            return None;
+        }
+        Some((at, folder, name, text_of(edit), send(edit, EM_GETSEL, 0, 0)))
+    }
+
+    /// The rows are others now: a name's field stays with its file (Armin: a file that sorts above it came in, as a camera
+    /// or a download does while the watcher reads the folder, and the field closed with what was typed). Its file on the
+    /// same row, the field stays; on another row, or ended by the list as the rows were told again, it opens there with
+    /// what was typed and the selection it had. When the file has gone, the field ends as Esc ends it.
+    fn field_follows(&mut self, version: u64, kept: Option<(At, bool, Vec<u16>, String, isize)>) {
+        let Some((at, folder, name, typed, sel)) = kept else {
+            return;
+        };
+        let now = SHARED.with(|s| {
+            let s = s.borrow();
+            match s.rows.get(at.row).is_some_and(|r| r.name == name) {
+                true => Some(at.row),
+                false => (0..s.rows.len())
+                    .filter(|&i| s.rows[i].name == name)
+                    .min_by_key(|&i| i.abs_diff(at.row)),
+            }
+        });
+        let still_open = SHARED.with(|s| matches!(s.borrow().renaming, Some(Renaming::Row { .. })));
+        if still_open && now == Some(at.row) {
+            SHARED.with(|s| {
+                if let Some(Renaming::Row { at, .. }) = s.borrow_mut().renaming.as_mut() {
                     at.version = version;
                 }
-                return false;
-            }
-            s.renaming = None;
-            s.renaming_name = None;
-            true
-        });
-        if gone {
-            send(self.list, LVM_CANCELEDITLABEL, 0, 0);
-            self.give_back_focus();
+            });
+            return;
         }
+        // With no row set, the old field, if it's still open, ends without a name as the keyboard goes to the list.
+        SHARED.with(|s| s.borrow_mut().renaming = None);
+        let Some(row) = now else {
+            if still_open {
+                send(self.list, LVM_CANCELEDITLABEL, 0, 0);
+            }
+            SHARED.with(|s| s.borrow_mut().renaming_name = None);
+            self.give_back_focus();
+            return;
+        };
+        // SAFETY: the keyboard away from the old field, which ends it, to the list.
+        unsafe { set_focus(self.list) };
+        // It opens with the file's own name, and what was typed replaces that as typing would: the list gives no name for
+        // a field whose text is still what it began with, so Return would have ended it like Esc.
+        let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        self.open_field(Renaming::Row {
+            at: At { version, row },
+            text: String::from_utf16_lossy(&name[..n]),
+            folder,
+            why: None,
+        });
+        let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
+        let typed = wide(&typed);
+        send(edit, EM_SETSEL, 0, -1);
+        send(edit, EM_REPLACESEL, 1, typed.as_ptr() as isize);
+        let (from, to) = (sel & 0xFFFF, (sel >> 16) & 0xFFFF);
+        send(edit, EM_SETSEL, from as usize, to);
     }
 
     /// Open the field for a folder of the tree, from its right-click menu.
@@ -3212,9 +3256,17 @@ unsafe fn list_notify(code: u32, lp: LPARAM) -> Option<isize> {
             let info = &*(lp.0 as *const NMLVDISPINFOW);
             let typed = (!info.item.pszText.is_null())
                 .then(|| info.item.pszText.to_string().unwrap_or_default());
-            let renaming = SHARED.with(|s| s.borrow_mut().renaming.take());
+            let (renaming, own) = SHARED.with(|s| {
+                let mut s = s.borrow_mut();
+                (s.renaming.take(), s.renaming_name.take())
+            });
             if let (Some(name), Some(Renaming::Row { at, text, .. })) = (typed, renaming) {
-                if name != text {
+                // Against the file's own name: a field that followed its file opened with what was typed already.
+                let own = own.map(|w| {
+                    let n = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+                    String::from_utf16_lossy(&w[..n])
+                });
+                if name != own.unwrap_or(text) {
                     push(Event::Rename { at, name });
                 }
             }
