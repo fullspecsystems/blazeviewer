@@ -44,7 +44,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
-- On the Mac, moving something to the Trash and undoing that has the same sound as in Finder. It follows Play user interface sound effects
+- On the Mac, moving something to the Trash has a sound, and undoing that has another one, as in Finder. It follows Play user interface sound effects
   in System Settings, and Mute in Blaze.
 - The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You
   can also drop a folder on the window, as before.
