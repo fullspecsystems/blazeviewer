@@ -243,6 +243,9 @@ apart, and the date it bit. Keep it general (no paths, names or private details)
   `%LOCALAPPDATA%\BlazeViewer\models` and `\components` to `%LOCALAPPDATA%\BlazeViewer Data`, and the older installed Blaze
   then can't find them and offers to download them again. On a PC with a release installed, start such a build only with
   `LOCALAPPDATA` pointed at a scratch folder; copy a model into the scratch `BlazeViewer\models` to see the move too.
+- **"Found invalid metadata files for crate" on Windows, for a crate that has just been built:** read the note below it. With "The paging file is too small for
+  this operation to complete (os error 1455)", nothing is wrong with the file: the computer had no memory left to give while many programs were linked at once.
+  See what else is running there, and run it again. (Hit 2026-12-29.)
 - **`cargo check | tail` succeeds when the check fails,** since the shell reports the last command of a pipe. A second run is
   quiet too, because nothing is compiled again. Look for `error` in the output, or use `set -o pipefail`. (Hit 2026-07-14.)
 - **A test break can stay on `main` unseen:** the winit app doesn't build on a Mac, and `cargo check` without `--tests` leaves tests out.
