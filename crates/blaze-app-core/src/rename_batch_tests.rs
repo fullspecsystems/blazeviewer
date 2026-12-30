@@ -1324,3 +1324,209 @@ fn links() {
     assert!(!outside.join("b.jpg").exists());
     std::fs::remove_dir_all(&outside).unwrap();
 }
+
+/// What Blaze does at its start with what a renaming has left, once: the newest list that's half done is answered, with the thread
+/// the app uses, and its questions are skipped. Lists with nothing to choose are ended. `false`: there was none to answer.
+fn answer_what_is_left(lists: &Path, put_back: bool, begun: Option<&Path>) -> bool {
+    use crate::rename_work::{Job, News, Renaming};
+    let mut found = Left::find(lists).into_iter();
+    let first = found.by_ref().find_map(|l| match l.is_half_done() {
+        true => Some(l),
+        false => {
+            l.end();
+            None
+        }
+    });
+    drop(found); // older ones are looked at again afterwards
+    let Some(left) = first else {
+        return false;
+    };
+    let job = match put_back {
+        true => Job {
+            units: left.renamed.iter().rev().map(Unit::back).collect(),
+            undoes: Some(left.made.clone()),
+            lists: Some(lists.to_path_buf()),
+            left: Some(left),
+        },
+        false => Job {
+            units: left.waiting.clone(),
+            undoes: None,
+            lists: Some(lists.to_path_buf()),
+            left: Some(left),
+        },
+    };
+    if let Some(begun) = begun {
+        std::fs::write(begun, "").unwrap();
+    }
+    let mut renaming = Renaming::start(job).unwrap();
+    loop {
+        match renaming.poll() {
+            Some(News::Question(_)) => renaming.answer(Answer::Skip),
+            Some(News::End(_)) => return true,
+            None => std::thread::yield_now(),
+        }
+    }
+}
+
+/// Two real ends in a row: a Blaze is killed while it renames, the next one is killed while it puts the old names back or finishes,
+/// and the third answers whatever lists there are until none is left. Then every file is there once, all of them have their old
+/// names or all of them their new ones, none has a name in between, and no list is left. `BLAZE_RENAME_KILLS2=N` for N rounds.
+#[test]
+fn a_blaze_killed_twice_can_be_undone_or_finished() {
+    let role = std::env::var("BLAZE_RENAME_KILL2_ROLE").ok();
+    if let (Some(role), Some(root)) = (&role, std::env::var_os("BLAZE_RENAME_KILL2_ROOT")) {
+        let root = PathBuf::from(root);
+        let lists = root.join("lists");
+        match role.as_str() {
+            "rename" => {
+                use crate::rename_work::{Job, News, Renaming};
+                let units: Vec<Unit> =
+                    serde_json::from_slice(&std::fs::read(root.join("units.json")).unwrap())
+                        .unwrap();
+                let job = Job {
+                    units,
+                    undoes: None,
+                    lists: Some(lists),
+                    left: None,
+                };
+                std::fs::write(root.join("begun1"), "").unwrap();
+                let mut renaming = Renaming::start(job).unwrap();
+                loop {
+                    match renaming.poll() {
+                        Some(News::Question(_)) => renaming.answer(Answer::Skip),
+                        Some(News::End(_)) => break,
+                        None => std::thread::yield_now(),
+                    }
+                }
+            }
+            back_or_finish => {
+                answer_what_is_left(&lists, back_or_finish == "back", Some(&root.join("begun2")));
+            }
+        }
+        return;
+    }
+    let rounds: usize = match std::env::var("BLAZE_RENAME_KILLS2") {
+        Ok(n) => n.parse().unwrap(),
+        Err(_) => return,
+    };
+    let me = std::env::current_exe().unwrap();
+    let (mut twice, mut bad) = (0, Vec::new());
+    for round in 0..rounds {
+        let f = Folder::new();
+        let mut names: Vec<(String, String, &[&str])> = Vec::new();
+        for i in (0..240).step_by(6) {
+            let n = |k: usize| format!("f{:03}", i + k);
+            let pair: &[&str] = if i % 12 == 0 { PAIR } else { ONE };
+            names.push((n(0), n(1), pair));
+            names.push((n(1), n(0), pair));
+            names.push((n(2), n(3), ONE));
+            names.push((n(3), n(4), ONE));
+            names.push((n(4), n(2), ONE));
+            names.push((n(5), format!("New/In{}/{}", i % 5, n(5)), pair));
+        }
+        let units = f.units(&names);
+        f.make(&units);
+        let before = f.all();
+        std::fs::write(f.0.join("units.json"), serde_json::to_vec(&units).unwrap()).unwrap();
+        let lists = f.0.join("lists");
+        // The second Blaze's answer, and the third's answers: all four pairs in turn.
+        let (second_back, third_back) = (round % 2 == 0, round / 2 % 2 == 0);
+        let kill = |role: &str, begun: &str, micros: u64| {
+            let mut child = std::process::Command::new(&me)
+                .args([
+                    "--exact",
+                    "rename_batch::tests::a_blaze_killed_twice_can_be_undone_or_finished",
+                    "--nocapture",
+                ])
+                .env("BLAZE_RENAME_KILL2_ROLE", role)
+                .env("BLAZE_RENAME_KILL2_ROOT", &f.0)
+                .env_remove("BLAZE_RENAME_KILLS2")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            while !f.0.join(begun).exists() && child.try_wait().unwrap().is_none() {
+                std::thread::yield_now();
+            }
+            let until = std::time::Instant::now() + std::time::Duration::from_micros(micros);
+            while std::time::Instant::now() < until {
+                std::hint::spin_loop();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        };
+        kill("rename", "begun1", 2_000 + 300 * (round as u64 % 61));
+        let after_first = std::fs::read_dir(&lists).unwrap().count();
+        kill(
+            if second_back { "back" } else { "finish" },
+            "begun2",
+            1_000 + 700 * (round as u64 % 43),
+        );
+        let after_second = std::fs::read_dir(&lists).unwrap().count();
+        twice += usize::from(after_second > 1);
+        let state = names_of(&f);
+        // The third Blaze, which nobody kills.
+        let mut answers = 0;
+        while answer_what_is_left(&lists, third_back, None) {
+            answers += 1;
+            if answers > 6 {
+                break;
+            }
+        }
+        let mut trouble: Vec<String> = Vec::new();
+        if answers > 6 {
+            trouble.push("it never comes to an end".into());
+        }
+        if let Err(e) = is_whole(&f, &units) {
+            trouble.push(format!(
+                "not whole: {}",
+                &e.to_string()[..e.to_string().len().min(300)]
+            ));
+        }
+        let now = f.all();
+        if now.keys().any(|n| n.contains("Blaze is renaming")) {
+            trouble.push("a name in between is left".into());
+        }
+        let all_new = units.iter().flat_map(|u| &u.files).all(|m| {
+            std::fs::read_to_string(&m.to)
+                .is_ok_and(|t| t.as_str() == m.from.file_name().unwrap().to_str().unwrap())
+        });
+        let files_as_before = now
+            .iter()
+            .filter(|(n, _)| !n.ends_with('/'))
+            .eq(before.iter().filter(|(n, _)| !n.ends_with('/')));
+        if files_as_before && now != before {
+            trouble.push(
+                "every file has its old name, and empty folders that were made for them are left"
+                    .into(),
+            );
+        } else if now != before && !all_new {
+            trouble.push("some have their old names and some their new ones".into());
+        }
+        // A list whose first line was never finished stays for a minute, in case another Blaze is just writing it. Any other is gone.
+        let begun =
+            |e: &std::fs::DirEntry| std::fs::read(e.path()).is_ok_and(|text| text.contains(&b'\n'));
+        let left_over = std::fs::read_dir(&lists)
+            .unwrap()
+            .flatten()
+            .filter(begun)
+            .count();
+        if left_over != 0 {
+            trouble.push(format!("{left_over} lists are left"));
+        }
+        if !trouble.is_empty() {
+            bad.push(format!(
+                "round {round} (second: {}, third: {}, lists after the kills: {after_first} and {after_second}, answers: {answers}): {}\\n      before the third: {}",
+                if second_back { "back" } else { "finish" },
+                if third_back { "back" } else { "finish" },
+                trouble.join("; "),
+                &state[..state.len().min(300)]
+            ));
+        }
+    }
+    eprintln!(
+        "{rounds} rounds, {twice} with two lists on the disk after the second kill, {} went wrong",
+        bad.len()
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\\n"));
+}
