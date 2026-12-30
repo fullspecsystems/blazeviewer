@@ -1043,6 +1043,13 @@ final class CoreModel {
         }
     }
 
+    /// The app has launched. If nothing came with it, Browse may be the place to begin.
+    func startedWithNothing() {
+        core.started_with_nothing()
+        kick()
+        drainEffects()
+    }
+
     private func cameToFront() {
         core.came_to_front()
         kick()

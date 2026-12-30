@@ -27,13 +27,11 @@ struct EmptyStateView: View {
     enum Open: Equatable { case file, folder, browse, library }
 
     /// The ones there are. Browse takes the place of Open Folder, which stays in the File menu with its key (the owner,
-    /// 2026-12-29). While it's open it needs no button.
-    static func buttons(browse: Bool, isOpen: Bool) -> [Open] {
-        guard browse else { return [.file, .folder, .library] }
-        // The owner is on the fence about Open Folder. To have it back beside Browse Files:
-        // return isOpen ? [.file, .folder, .library] : [.file, .folder, .browse, .library]
-        return isOpen ? [.file, .library] : [.file, .browse, .library]
-    }
+    /// 2026-12-29). The owner is on the fence about that: to have it back, put `.folder` beside `.browse`.
+    static func buttons(browse: Bool) -> [Open] { browse ? [.file, .browse, .library] : [.file, .folder, .library] }
+
+    /// The button stays while Browse is open and closes it then, "so that it's very obvious you can toggle it" (the owner, 2026-12-29).
+    static func browseLabel(isOpen: Bool) -> String { isOpen ? "Hide Browser" : "Browse Files" }
 
     /// The shared open-button width (0 until first layout → natural size meanwhile).
     @State private var openButtonWidth: CGFloat = 0
@@ -48,7 +46,7 @@ struct EmptyStateView: View {
             // stacked vertically so the two pills line up. Gap is the app's shared spacing
             // (`Layout.edge`) — the same used between stacked chrome elements everywhere else.
             VStack(spacing: Layout.edge) {
-                ForEach(Self.buttons(browse: model.browse.on, isOpen: model.browse.state.visible), id: \.self) { button($0) }
+                ForEach(Self.buttons(browse: model.browse.on), id: \.self) { button($0) }
             }
             .onPreferenceChange(OpenButtonWidth.self) { openButtonWidth = $0 }
             // Once measured, the fixed frame BOUNDS the content, so the GeometryReader
@@ -57,6 +55,7 @@ struct EmptyStateView: View {
             // 2026-07-11). Re-enter measuring mode whenever the metrics' inputs change:
             // the backing scale (display move) or the keycap strings (keymap edit).
             .onChange(of: displayScale) { openButtonWidth = 0 }
+            .onChange(of: model.browse.state.visible) { openButtonWidth = 0 }
             .onChange(
                 of: ["open_file", "open_folder", "browse", "open_library"].map(model.shortcut).joined()
             ) {
@@ -84,7 +83,9 @@ struct EmptyStateView: View {
             openButton("Open Folder", icon: "folder", key: model.shortcut("open_folder")) { model.openFolder() }
         case .browse:
             // The toolbar's icon, so that people know it again there.
-            openButton("Browse Files", icon: BrowseModel.symbol, key: model.shortcut("browse")) { model.browse.toggle() }
+            openButton(Self.browseLabel(isOpen: model.browse.state.visible), icon: BrowseModel.symbol, key: model.shortcut("browse")) {
+                model.browse.toggle()
+            }
         case .library:
             openButton(
                 "Open Photos Library", icon: "photo.on.rectangle.angled", key: model.shortcut("open_library")

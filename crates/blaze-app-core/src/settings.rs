@@ -778,10 +778,22 @@ impl Settings {
     }
 
     fn load_file() -> Settings {
-        let Some((path, text)) =
-            settings_path().and_then(|p| Some((p.clone(), text_at(&p).ok()??)))
-        else {
-            return Self::default();
+        Self::from_file(settings_path().map(|p| (p.clone(), text_at(&p))))
+    }
+
+    /// `there`: where the file should be, and what's in it, if there's one.
+    fn from_file(there: Option<(PathBuf, std::io::Result<Option<String>>)>) -> Settings {
+        let (path, text) = match there {
+            Some((path, Ok(Some(text)))) => (path, text),
+            // Nobody has used Blaze here before, so it shows that it has a file browser (the owner, 2026-12-29). Whoever closes it has said
+            // what they want, and whoever comes from an older version finds Blaze as it was.
+            Some((_, Ok(None))) => {
+                return Self {
+                    browse_open: true,
+                    ..Self::default()
+                }
+            }
+            _ => return Self::default(),
         };
         let damaged = settings_text::read(&text).is_none();
         let Some(read) = settings_text::read(&text).or_else(|| settings_text::salvage(&text))
@@ -997,6 +1009,26 @@ mod tests {
 
     /// A short hand-made file stays short: a save adds only what differs from the defaults.
     /// Two windows, each with its own copy of the settings.
+    /// Browse is open for somebody new, and stays as it was for everybody else.
+    #[test]
+    fn a_new_installation_begins_with_browse() {
+        let from = |there| Settings::from_file(Some((PathBuf::from("settings.toml"), there)));
+        let new = from(Ok(None));
+        assert!(new.browse_open);
+        let mut otherwise = new.clone();
+        otherwise.browse_open = false;
+        assert_eq!(otherwise, Settings::default(), "and nothing else differs");
+        // From an older version, from this one, broken, and there but not to be read.
+        assert!(!from(Ok(Some("recursive = false\n".into()))).browse_open);
+        assert!(!from(Ok(Some("browse_open = false\n".into()))).browse_open);
+        assert!(from(Ok(Some("browse_open = true\n".into()))).browse_open);
+        assert!(!from(Ok(Some("= = =".into()))).browse_open);
+        assert!(!from(Err(std::io::ErrorKind::PermissionDenied.into())).browse_open);
+        // The first thing that's saved says it, so the second start is like the first.
+        let text = new.merged_body(None, None).unwrap();
+        assert!(from(Ok(Some(text))).browse_open);
+    }
+
     #[test]
     fn a_window_saves_only_what_it_changed() {
         let before = Settings {

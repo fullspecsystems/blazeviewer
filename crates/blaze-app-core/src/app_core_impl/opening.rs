@@ -28,13 +28,25 @@ impl AppCore {
         crate::readers::look_for_new_shares();
         if all_here(&paths) {
             let plan = crate::opening::plan(paths, recursive, typed);
-            return self.open_and(plan.source, plan.cursor, remember);
+            return self.open_asked_for(plan, remember);
         }
         let name = crate::dir_scan::scan_display_name(&paths);
         self.ask_what_is_there(name, move || find(paths, recursive, typed, shown));
         if let Some(opening) = &mut self.opening {
             opening.remember = remember;
         }
+    }
+
+    /// Browse comes back with a folder that somebody has opened, however that came about: with the Open dialog, a drop, Finder or Explorer, or in a
+    /// terminal. For a photo that was double-clicked, that photo is all somebody wants to see. Going on to the next folder with a key opens
+    /// one, too, but nobody has asked for anything else then.
+    pub(super) fn open_asked_for(&mut self, plan: blaze_core::open::OpenPlan, remember: bool) {
+        use blaze_core::open::{Cursor, Source};
+        let is_folder = matches!(plan.source, Source::Scan { .. }) && plan.cursor == Cursor::First;
+        if remember && is_folder {
+            self.bring_browse_back();
+        }
+        self.open_and(plan.source, plan.cursor, remember);
     }
 
     /// Have a worker look, and go on in [`poll_opening`](Self::poll_opening). A thread of its own, like a scan's: what
@@ -78,7 +90,7 @@ impl AppCore {
         };
         match found.answer {
             Answer::Plan(plan) => {
-                self.open_and(plan.source, plan.cursor, remember);
+                self.open_asked_for(plan, remember);
                 self.perf.open_begin(asked); // whoever opened it has been waiting since then
             }
             Answer::List(list) => {

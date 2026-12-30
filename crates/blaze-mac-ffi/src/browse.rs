@@ -45,6 +45,11 @@ impl AppCoreHandle {
         self.core.show_browse(on);
     }
 
+    pub(crate) fn started_with_nothing(&mut self) {
+        self.core.now = Instant::now();
+        self.core.started_with_nothing();
+    }
+
     pub(crate) fn browse_toggle(&mut self) {
         self.core.now = Instant::now();
         self.core.toggle_browse();

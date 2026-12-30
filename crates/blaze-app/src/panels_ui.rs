@@ -404,9 +404,11 @@ pub struct WelcomePanel {
     pub prev_key: String,
     /// A message is on screen. It takes the place of the keys at the bottom until it goes.
     pub message_up: bool,
-    /// Browse is part of the app and closed: Browse Files takes Open Folder's place (the owner, 2026-12-29: "if we're
-    /// trying to help a noob out, the browser is something they definitely need to be able to open").
+    /// Browse is part of the app: its button takes Open Folder's place (the owner, 2026-12-29: "if we're trying to help a
+    /// noob out, the browser is something they definitely need to be able to open").
     pub browse_key: Option<String>,
+    /// It's open, and the button closes it ("so that it's very obvious you can toggle it", the same day).
+    pub browse_open: bool,
     /// Browse is part of the app: Open Folder is in the File menu only, while Browse is open too, as on the Mac.
     pub browse: bool,
 }
@@ -642,8 +644,9 @@ impl PanelFrame {
             next_key: core.shortcut_for(Action::Next),
             prev_key: core.shortcut_for(Action::Prev),
             message_up: core.toast.is_some(),
-            browse_key: (crate::browse_pane::kind().is_some() && !core.browse_visible())
+            browse_key: (crate::browse_pane::kind().is_some())
                 .then(|| core.shortcut_for(Action::Browse)),
+            browse_open: core.browse_visible(),
             browse: crate::browse_pane::kind().is_some(),
         });
         PanelFrame {
@@ -2019,6 +2022,14 @@ const OPEN_LABEL_SIZE: f32 = 14.0;
 const OPEN_STACK_GAP: f32 = 18.0;
 const OPEN_HINT_SIZE: f32 = 13.0;
 
+/// What the welcome screen's button for Browse does next.
+fn welcome_browse_label(open: bool) -> &'static str {
+    match open {
+        true => "Hide Browser",
+        false => "Browse Files",
+    }
+}
+
 /// The welcome / empty-state surface: two equal-width Open File / Open Folder buttons stacked
 /// over a "or drag and drop here" hint, centered on screen, with [`navigation_tips`] at the
 /// bottom — the egui skin of the SwiftUI `EmptyStateView`. Transparent (no card): it sits
@@ -2038,13 +2049,17 @@ fn welcome_panel(
             // Both buttons take the wider one's natural content width, so they line up
             // (SwiftUI's `OpenButtonWidth` preference key).
             let browse = welcome.browse_key.as_deref();
+            let browse_label = welcome_browse_label(welcome.browse_open);
             let folder = !welcome.browse || WELCOME_OPEN_FOLDER_TOO;
             let mut w = open_button_width(ui, "Open File", &welcome.file_key);
             if folder {
                 w = w.max(open_button_width(ui, "Open Folder", &welcome.folder_key));
             }
             if let Some(key) = browse {
-                w = w.max(open_button_width(ui, "Browse Files", key));
+                // Room for either word, so that nothing moves with a click.
+                for open in [false, true] {
+                    w = w.max(open_button_width(ui, welcome_browse_label(open), key));
+                }
             }
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             if open_button(ui, p, Icon::File, "Open File", &welcome.file_key, w) {
@@ -2054,7 +2069,7 @@ fn welcome_panel(
             // Browse in Open Folder's place, with the toolbar's icon for it; Open Folder stays in the File menu. Each
             // button has the same gap after it, the last one before the hint.
             if let Some(key) = browse {
-                if open_button(ui, p, Icon::Browse, "Browse Files", key, w) {
+                if open_button(ui, p, Icon::Browse, browse_label, key, w) {
                     actions.push(PanelAction::ToggleBrowse);
                 }
                 ui.add_space(OPEN_STACK_GAP);
@@ -5782,6 +5797,7 @@ mod tests {
             prev_key: "Backspace".into(),
             message_up: false,
             browse_key: None,
+            browse_open: false,
             browse: false,
         };
         change(&mut welcome);

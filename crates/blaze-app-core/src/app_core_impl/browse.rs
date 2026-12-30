@@ -52,17 +52,43 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// Blaze has started and knows by now that nobody has handed it anything. Then there's nothing to look at, and Browse is where to go from
+    /// here, if it was open the last time or this is the first one. It has the keys, as if somebody had just opened it.
+    pub fn started_with_nothing(&mut self) {
+        use contract::CoreEffect::{BeginArchiveOpen, BeginDirScan};
+        let opens =
+            |e: &contract::CoreEffect| matches!(e, BeginArchiveOpen { .. } | BeginDirScan { .. });
+        let something = !self.source.is_empty()
+            || self.scanning
+            || self.launching
+            || self.opening.is_some()
+            || self.archive_load.is_some()
+            || self.library_open()
+            || self.effects.iter().any(opens);
+        if something || self.browse.visible {
+            return;
+        }
+        if self.bring_browse_back() {
+            // Always the same place, as in Finder and Explorer: nobody has asked for anything yet, so it doesn't show where somebody was last.
+            let pinned = self.settings.picker_dir.clone().into_iter();
+            self.begin_browse_in(pinned.chain(crate::engine::usual_folders()).collect());
+            self.follow_in_browse();
+            self.browse_take_keys(true);
+        }
+    }
+
     /// As it was left, for the first folder that's opened after a start. The keys stay with the viewer. It lists that folder as soon as
-    /// there's something of it.
-    pub(super) fn bring_browse_back(&mut self) {
+    /// there's something of it. `false`: it stays closed.
+    pub(super) fn bring_browse_back(&mut self) -> bool {
         let off = std::env::var_os("BLAZE_BROWSE").is_some_and(|v| v == "0");
         if !std::mem::take(&mut self.browse.comes_back) || off {
-            return;
+            return false;
         }
         self.browse.visible = true;
         self.browse.stale = true;
         self.share_tile_memory();
         self.emit_panels_changed();
+        true
     }
 
     /// Whether the first of these folders is there turns out when it's read, and then it's the next one's turn. Asking first

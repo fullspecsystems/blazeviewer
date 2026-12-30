@@ -7,10 +7,11 @@ import XCTest
 /// The buttons while nothing is open.
 @MainActor
 final class EmptyStateTests: XCTestCase {
-    func testBrowseHasAButtonUntilItIsOpen() {
-        XCTAssertEqual(EmptyStateView.buttons(browse: true, isOpen: false), [.file, .browse, .library])
-        XCTAssertEqual(EmptyStateView.buttons(browse: true, isOpen: true), [.file, .library])
-        XCTAssertEqual(EmptyStateView.buttons(browse: false, isOpen: false), [.file, .folder, .library], "without Browse as before")
+    func testBrowseHasAButtonThatGoesBothWays() {
+        XCTAssertEqual(EmptyStateView.buttons(browse: true), [.file, .browse, .library])
+        XCTAssertEqual(EmptyStateView.buttons(browse: false), [.file, .folder, .library], "without Browse as before")
+        XCTAssertEqual(EmptyStateView.browseLabel(isOpen: false), "Browse Files")
+        XCTAssertEqual(EmptyStateView.browseLabel(isOpen: true), "Hide Browser")
     }
 
     /// The key is the keymap's, so the button shows the one that somebody has chosen, and so do the menu and the toolbar.
