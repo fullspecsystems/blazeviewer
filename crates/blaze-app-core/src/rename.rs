@@ -333,6 +333,19 @@ mod tests {
         let other = ('C'..='Z')
             .filter(|d| *d != tmp_drive)
             .map(|d| std::path::PathBuf::from(format!(r"{d}:\")))
+            // Only this computer's own. Ten of these folders stayed on a share that a test machine had as a drive (2026-12-30).
+            .filter(|root| {
+                use std::os::windows::ffi::OsStrExt;
+                const FIXED: u32 = 3;
+                let root: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+                // SAFETY: a drive's root that ends with a nul.
+                let kind = unsafe {
+                    windows::Win32::Storage::FileSystem::GetDriveTypeW(windows::core::PCWSTR(
+                        root.as_ptr(),
+                    ))
+                };
+                kind == FIXED
+            })
             .find_map(|root| {
                 let dir = root.join(format!("blaze_held_{}", std::process::id()));
                 std::fs::create_dir_all(&dir).ok().map(|_| dir)
