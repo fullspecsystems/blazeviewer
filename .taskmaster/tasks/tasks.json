@@ -2625,7 +2625,7 @@
       {
         "id": 377,
         "title": "Say \"Checked\" everywhere for photos with a check, not \"Selected\"",
-        "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter.",
+        "description": "Seen by Giz when the owner asked how checked and selected items relate, 2026-12-29. In Browse the blue rows are selected and the photos with a check are checked. The viewer's own menus still call those selected: Select, Show Selected, Move Selected to Trash, Move Selected To, Favorite Selected, Add Selected to Album, and the shortcuts Select or deselect and Show selected. Change all of them, on all three systems, with the guides and pictures. Waits for the owner's word, and it's best done before 0.12, since Browse makes the two words matter. 2026-12-29: done in the core and on the Mac, on branch address-bar. Windows and Linux are Ember's.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],

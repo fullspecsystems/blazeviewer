@@ -25,6 +25,10 @@ with any pre-release suffix carried only by the tag.
   folders that aren't downloaded, the number appears once you've opened them.
 - Select several files in Browse to view just those. The sidebar then has a section called Viewing, and Back leads to the folder
   you came from.
+- The top of Browse shows the path. Click a folder in it to go there. Click beside the names, or press Shift-Command-G (Ctrl+L on Windows and Linux), to
+  type or paste a path: folders are suggested as you type, and the path to a photo opens its folder with that photo on screen.
+- All the files you've checked with V are together under Checked in the sidebar, whichever folders they're in. Shift-V leads there from anywhere. Select
+  them there to rename, move or delete them. Point at the entry and click the x to uncheck them all.
 - An eye marks the photo you're viewing, the folder in the list that it's in, and its folder in the sidebar. When Browse shows another folder, a button with the name of
   the one you're viewing leads back to it.
 - Rename, move, copy and delete files and whole folders in Browse, and make new ones. Drag them onto a folder, or copy and paste them,
@@ -49,6 +53,10 @@ with any pre-release suffix carried only by the tag.
 
 - On the Mac, moving something to the Trash has a sound, and undoing that has another one, as in Finder. It follows Play user interface sound effects
   in System Settings, and Mute in Blaze.
+- Photos with a checkmark are called checked now, and selected are the highlighted rows in Browse. The menus say so, too: Check, Show Checked and Uncheck
+  All. The keys are the same.
+- Shift-V shows the checked files in Browse instead of the Thumbnails panel, which still has its switch. In archives, PDFs and your Photos library it shows
+  them in the panel, as before.
 - The screen with nothing open has a button that shows and hides Browse instead of Open Folder, which is still in the File menu with the same key. You
   can also drop a folder on the window, as before.
 - Keys without Ctrl or Command go by what's printed on them, on every keyboard: on a French keyboard, M mutes from the key marked M. Menus, tooltips, Help and Settings call each key what's printed on it, such as Ù or ^. Linux still shows the US names.
