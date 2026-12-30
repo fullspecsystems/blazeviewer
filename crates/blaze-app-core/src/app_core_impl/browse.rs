@@ -702,6 +702,7 @@ impl AppCore {
             return None;
         }
         self.follow_in_browse();
+        self.tick_browse_eye();
         self.browse.arriving &= self.scanning;
         let mut new = self.poll_browse_folder();
         new |= self.poll_all_facts();

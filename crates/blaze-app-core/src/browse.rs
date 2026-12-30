@@ -472,6 +472,7 @@ pub struct Browse {
     pub(crate) name_wanted: Option<String>,
     /// What the host moves with every photo that goes by, and that it has moved something since it last had a whole view.
     pub(crate) follow: Follow,
+    pub(crate) eye: crate::app_core_impl::browse_tree::Eye,
     pub(crate) followed: bool,
     /// For which of the selection's `changes` the checked files were listed last, and the folder that all of them are below.
     pub(crate) checked_at: Option<u64>,

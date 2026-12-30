@@ -43,6 +43,14 @@ impl BrowseTree {
     }
 }
 
+/// Where the photo was when a key began to go through the photos.
+#[derive(Default)]
+pub(crate) struct Eye {
+    from: Option<PathBuf>,
+    /// It's somewhere else by now.
+    away: bool,
+}
+
 impl AppCore {
     /// The rows, the same ones until the tree changes. While an archive or a disc is listed, it's the tree around that. None for
     /// an album, or for files from several folders.
@@ -54,8 +62,8 @@ impl AppCore {
     /// The row of the folder or archive that's in the viewer, for the same eye that marks the photo in the list. While that's folded up, it's
     /// the closest one above it that has a row. `None`: it isn't in this tree, or the viewer has files somebody has picked.
     pub fn browse_eye_in_tree(&self) -> Option<Arc<Path>> {
-        if self.browse_viewing().is_some() {
-            return None; // that has a row of its own
+        if self.browse_viewing().is_some() || self.browse.eye.away {
+            return None; // that has a row of its own, or it's somewhere else with every frame
         }
         let photo = self.displayed_item.and_then(|i| self.source.path(i));
         let place = self.archive_on_disk().or_else(|| photo?.parent())?;
@@ -65,6 +73,26 @@ impl AppCore {
             false => place.starts_with(&r.path),
         });
         above.max_by_key(|r| r.depth).map(|r| r.path.clone())
+    }
+
+    /// While a key is held the list waits, and the eye with it, but the photos may come from other folders by now. Then there's no eye until the key is let go
+    /// of, rather than one at the wrong folder (Giz, 2026-12-30). A host hears of it once, and not with every photo.
+    pub(super) fn tick_browse_eye(&mut self) {
+        let held = self.blaze_repeating() && self.browse_on_screen();
+        let photo = self.displayed_item.and_then(|i| self.source.path(i));
+        let folder = photo.and_then(Path::parent);
+        let eye = &mut self.browse.eye;
+        if !held {
+            let was = std::mem::take(eye);
+            if was.away {
+                self.emit_panels_changed();
+            }
+        } else if eye.from.is_none() {
+            eye.from = folder.map(Path::to_path_buf);
+        } else if !eye.away && eye.from.as_deref() != folder {
+            eye.away = true;
+            self.emit_panels_changed();
+        }
     }
 
     /// Another number with every change of the rows. 0: there's no tree.

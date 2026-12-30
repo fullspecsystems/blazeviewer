@@ -225,6 +225,49 @@ fn the_eye_in_the_tree_is_where_the_viewer_is() {
     assert_eq!(core.browse_viewer_name().as_deref(), Some("x.jpg"));
 }
 
+/// While a key is held the photos may come from other folders, and the list waits. Then there's no eye, rather than one at the wrong folder, and it's back when
+/// the key is let go of (Giz, 2026-12-30).
+#[test]
+fn no_eye_while_photos_from_elsewhere_go_by() {
+    let (_dir, root) = tree(&FILES);
+    let mut core = viewing(&root, "home/trip/in", 0);
+    wait(&mut core);
+    let news = |core: &mut AppCore| {
+        let changed = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        core.effects.drain(..).any(|e| changed(&e))
+    };
+    let (key, mods) = (crate::BlazeKey::Space, contract::Modifiers::NONE);
+    core.handle(contract::CoreEvent::KeyDown {
+        key,
+        mods,
+        repeat: false,
+    });
+    let t = core.now + Duration::from_secs(1);
+    core.now = t;
+    let here = core.displayed_item;
+    core.tick_browse_eye();
+    assert!(
+        core.browse_eye_in_tree().is_some(),
+        "still in the same folder"
+    );
+    // The next photos are from another one.
+    let theirs = std::sync::Arc::new(blaze_source::FsSource::new(vec![
+        root.join("home/other/q.jpg")
+    ]));
+    let ours = std::mem::replace(&mut core.source, theirs);
+    core.displayed_item = Some(0);
+    news(&mut core);
+    core.tick_browse_eye();
+    assert_eq!(core.browse_eye_in_tree(), None);
+    assert!(news(&mut core), "the host hears of it");
+    core.tick_browse_eye();
+    assert!(!news(&mut core), "once");
+    (core.source, core.displayed_item) = (ours, here);
+    core.handle(contract::CoreEvent::KeyUp { key });
+    core.tick_browse_eye();
+    assert!(core.browse_eye_in_tree().is_some() && news(&mut core));
+}
+
 /// A dragged width is kept in whole points, nothing that isn't a number changes it, and the columns chosen are kept in
 /// their order. All of it comes back from the settings file.
 #[test]
