@@ -65,7 +65,12 @@ impl AppCore {
         Some(Viewing {
             name,
             here: self.browse.place == Place::Deck,
-            folders: from.folders,
+            // Nested in their folders, no file needs a column that says which one.
+            folders: if self.browse.is_nested() {
+                1
+            } else {
+                from.folders
+            },
             says: format!("{} from {place}", count(files, "file")),
             from: back,
         })

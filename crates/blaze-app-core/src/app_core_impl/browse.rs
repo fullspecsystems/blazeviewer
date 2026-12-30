@@ -187,7 +187,8 @@ impl AppCore {
             self.browse.layout = layout;
             self.settings.browse_grid = layout == Layout::Grid;
             self.save_settings_soon();
-            if !self.browse.open.is_empty() {
+            if !self.browse.open.is_empty() || !self.browse.together.is_empty() {
+                self.follow_in_browse();
                 self.ask_browse(); // what's in open folders comes or goes
             }
             self.emit_panels_changed();
@@ -325,10 +326,13 @@ impl AppCore {
 
     /// Something has happened to these files. The folder that's listed may hold them, even if the viewer is elsewhere.
     pub(super) fn browse_hears_of(&mut self, paths: &[PathBuf]) {
-        if let Place::Folder(folder) = &self.browse.place {
+        if let Some(folder) = self.browse.reads() {
             let open = &self.browse.open;
             let listed = |f: &Path| f == folder || open.contains(f);
-            self.browse.stale |= paths.iter().filter_map(|p| p.parent()).any(listed);
+            let nested = self.browse.is_nested();
+            let one_of_them = |p: &PathBuf| nested && self.browse.together.contains(p);
+            let stale = paths.iter().filter_map(|p| p.parent()).any(listed);
+            self.browse.stale |= stale || paths.iter().any(one_of_them);
         }
         self.browse.counts.look_again();
     }
@@ -393,6 +397,7 @@ impl AppCore {
     /// What there is in the place that Browse is in. `None`: that's still being read.
     fn browse_listing(&self) -> Option<Listing> {
         let mut listing = match self.browse.place {
+            Place::Deck if self.browse.is_nested() => self.browse.listing.clone()?,
             Place::Deck => Listing::of_deck(&self.source),
             // Pictures side by side have no room for what's in a folder.
             Place::Folder(ref folder) if self.browse.layout == Layout::Grid => {
@@ -494,6 +499,11 @@ impl AppCore {
     fn on_screen_in(&self, listing: &Listing) -> Option<usize> {
         let item = self.displayed_item?;
         match &self.browse.place {
+            Place::Deck if self.browse.is_nested() => {
+                let entry = listing.entry_near(self.source.path(item)?, self.browse.near.get())?;
+                self.browse.near.set(entry);
+                Some(entry)
+            }
             Place::Deck => Some(item),
             Place::Checked => {
                 let path = self
@@ -523,12 +533,28 @@ impl AppCore {
         if self.browse.viewer_has_news(&self.source) {
             self.viewer_moves_browse();
         }
+        self.nest_in_browse();
         self.read_for_browse();
         self.list_checked();
         let files = self.browse_listing().map(|l| l.files);
         if files.is_some_and(|f| self.browse.is_new(&f)) {
             self.ask_browse();
         }
+    }
+
+    /// Have the folders open that are viewed together, when somebody comes to them, and leave them as they've left them after that.
+    fn nest_in_browse(&mut self) {
+        let b = &mut self.browse;
+        if !b.is_nested() || b.nested_for == b.together {
+            return;
+        }
+        b.nested_for = b.together.clone();
+        if !b.together.iter().any(|f| b.open.contains(f)) {
+            b.open = b.together.iter().cloned().collect();
+        }
+        (b.listing, b.reading, b.trouble) = (None, None, None);
+        b.parts.clear();
+        b.stale = true;
     }
 
     fn viewer_moves_browse(&mut self) {
@@ -545,6 +571,7 @@ impl AppCore {
         if !another {
             // Something was deleted, or added, or somebody asked for it to be read again.
             let inside = folder.is_some_and(|f| f.starts_with(&self.root));
+            let inside = inside || self.browse.is_nested();
             self.browse.stale |= inside && !self.browse.arriving;
             return;
         }
@@ -589,9 +616,10 @@ impl AppCore {
     /// Have the folder read, if it has to be. The drive is asked on one of the tree's threads.
     fn read_for_browse(&mut self) {
         let b = &mut self.browse;
-        let Place::Folder(folder) = &b.place else {
+        let Some(folder) = b.reads().map(Path::to_path_buf) else {
             return;
         };
+        let together = b.is_nested().then(|| b.together.clone());
         let shown = self.settings.shown();
         let anew = b.stale || b.shown != Some(shown);
         let old = anew || b.opened;
@@ -608,7 +636,7 @@ impl AppCore {
         };
         let open = b.open.clone();
         let (tell, answer) = std::sync::mpsc::channel();
-        let (folder, off) = (folder.clone(), Arc::<AtomicBool>::default());
+        let off = Arc::<AtomicBool>::default();
         let stop = off.clone();
         #[cfg(test)]
         let test_read = b.read.clone();
@@ -626,6 +654,10 @@ impl AppCore {
         let drive = drive.unwrap_or(here);
         self.tree_readers.run(drive, off, move || {
             let read = |folder: &Path| {
+                if let Some(together) = together.as_ref().filter(|_| folder.as_os_str().is_empty())
+                {
+                    return crate::browse_folder::read_together(together);
+                }
                 #[cfg(test)]
                 if let Some(read) = &test_read {
                     return read(folder, shown, &stop);
@@ -874,11 +906,10 @@ impl AppCore {
         if let Some((_, count)) = self.browse.counted.get().filter(|(at, _)| *at == now) {
             return count;
         }
+        let reads = self.browse.reads();
         let count = match (&self.browse.place, rows.listing()) {
-            (Place::Folder(folder), Some(listing))
-                if self.selection.knows_any(folder)
-                    || self.browse.open.iter().any(|f| self.selection.knows_any(f)) =>
-            {
+            (_, Some(listing)) if reads.is_some_and(|folder| self.may_be_checked_in(folder)) => {
+                let folder = reads.unwrap_or(Path::new(""));
                 let files = listing.folders.len()..listing.len();
                 let checked = files.filter(|&e| self.checked_in(folder, listing, e));
                 let (rows, all) = checked.fold((0, 0), |(rows_, all), e| {
@@ -887,6 +918,7 @@ impl AppCore {
                 let hidden = all - rows;
                 Checked { rows, hidden }
             }
+            _ if reads.is_some() => Checked::default(),
             (Place::Folder(_), _) => Checked::default(),
             // All of them are.
             (Place::Checked, listing) => Checked {
@@ -905,6 +937,13 @@ impl AppCore {
         };
         self.browse.counted.set(Some((now, count)));
         count
+    }
+
+    /// Whether it's worth going through the files of what's listed for their checks.
+    fn may_be_checked_in(&self, folder: &Path) -> bool {
+        let open = self.browse.open.iter().any(|f| self.selection.knows_any(f));
+        open || self.selection.knows_any(folder)
+            || self.browse.is_nested() && !self.selection.is_empty()
     }
 
     /// The folder that an entry is in: the one that's listed, or one that's open in it.
@@ -948,7 +987,7 @@ impl AppCore {
             });
         };
         let deck = &listing.files;
-        if let Some(folder) = self.browse.place.on_disk() {
+        if let Some(folder) = self.browse.on_disk() {
             let on_screen = self.displayed_item.and_then(|i| self.source.path(i));
             return Some(Row {
                 name,
@@ -1052,9 +1091,7 @@ impl AppCore {
     ///
     /// Asked with every frame, also while a key is held. The answer is the same for all photos of a folder, so it's kept.
     fn row_around_the_photo(&self, rows: &Rows) -> Option<usize> {
-        let Place::Folder(folder) = &self.browse.place else {
-            return None;
-        };
+        let folder = self.browse.reads()?;
         let photo = self.displayed_item.and_then(|i| self.source.path(i));
         let place = match self.displayed_item {
             Some(_) => self.archive_on_disk().or_else(|| photo?.parent())?,
@@ -1068,7 +1105,7 @@ impl AppCore {
             }
         }
         let listing = rows.listing()?;
-        let inside = |p: &&Path| *p != folder.as_path() && p.starts_with(folder);
+        let inside = |p: &&Path| *p != folder && p.starts_with(folder);
         let row = place
             .ancestors()
             .take_while(inside)
@@ -1441,7 +1478,7 @@ impl AppCore {
     /// The file on disk, for one in a folder of Browse's own.
     fn browse_file(&self, spot: &Spot) -> Option<PathBuf> {
         let listing = self.browse_rows()?.listing()?;
-        let own = self.browse.place.on_disk().is_some();
+        let own = self.browse.on_disk().is_some();
         let path = listing.files.path(listing.item(spot.entry)?)?;
         own.then(|| path.to_path_buf())
     }
@@ -1450,7 +1487,7 @@ impl AppCore {
     fn is_spot_checked(&self, spot: &Spot) -> Option<bool> {
         let listing = self.browse_rows()?.listing()?;
         listing.item(spot.entry)?;
-        match self.browse.place.on_disk() {
+        match self.browse.on_disk() {
             Some(folder) => Some(self.checked_in(folder, listing, spot.entry)),
             None => Some(self.selection.contains(self.browse_item(spot)?)),
         }
@@ -1526,8 +1563,8 @@ impl AppCore {
         if self.browse.place == Place::Checked {
             return self.uncheck_all_files();
         }
-        if let Place::Folder(folder) = &self.browse.place {
-            let folder = folder.clone();
+        if let Some(folder) = self.browse.reads() {
+            let folder = folder.to_path_buf();
             if let Some(listing) = self.browse_listing() {
                 let files: Vec<_> = (listing.folders.len()..listing.len()).collect();
                 self.check_elsewhere(&folder, &listing, &files, false, |_| true);
@@ -1535,7 +1572,8 @@ impl AppCore {
             // Those of them that the viewer has count as its own.
             let id = self.ids_to_select();
             let open = &self.browse.open;
-            let listed = |f: &Path| f == folder || open.contains(f);
+            let nested = self.browse.is_nested();
+            let listed = |f: &Path| f == folder || nested || open.contains(f);
             // Somebody may have selected everything while the viewer was still finding more of it, here or below here.
             self.selection.stop_all(|viewers| {
                 folder.starts_with(viewers) || open.iter().any(|f| f.starts_with(viewers))
@@ -1566,7 +1604,7 @@ impl AppCore {
         let here = self.items_now(rows, &items);
         let id = self.ids_to_select();
         let here: Vec<_> = here.into_iter().map(|i| (i, id(i))).collect();
-        if let Some(folder) = self.browse.place.on_disk() {
+        if let Some(folder) = self.browse.on_disk() {
             let (folder, listing) = (folder.to_path_buf(), listing.clone());
             // Those that the viewer doesn't have wait for it to come there. Taken out, a file isn't checked anywhere.
             let known: HashSet<&str> = here.iter().map(|(_, id)| id.as_str()).collect();

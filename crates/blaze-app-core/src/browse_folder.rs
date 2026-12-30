@@ -308,6 +308,33 @@ pub(crate) fn read(folder: &Path, shown: Shown, off: &AtomicBool) -> Read {
     })
 }
 
+/// Folders, and files among them, that somebody views together: the rows on the first level. One that's gone has none. **Asks their drives.**
+pub(crate) fn read_together(together: &[PathBuf]) -> Read {
+    let (mut folders, mut files) = (Vec::new(), Vec::new());
+    for path in together {
+        match std::fs::metadata(path) {
+            Ok(about) if about.is_dir() => folders.push(Folder {
+                name: crate::fs_tree::display_name(path),
+                path: path.clone(),
+            }),
+            Ok(_) => files.push(path.clone()),
+            Err(_) => {}
+        }
+    }
+    if folders.is_empty() && files.is_empty() {
+        return Err(Trouble::Gone);
+    }
+    let paths = folders.iter().map(|f| &f.path).chain(&files);
+    let facts: Vec<Facts> = paths.map(|p| Facts::of(p)).collect();
+    Ok(Listing {
+        files: Arc::new(FsSource::new(files)),
+        folders: folders.into(),
+        facts: Some(facts.into()),
+        above: None,
+        whole: true,
+    })
+}
+
 /// Read `folder` and those of the `open` ones that can be seen in it, apart from what's in `parts` already. What nobody
 /// needs any more leaves `parts`. An open folder that can't be read is empty.
 pub(crate) fn read_with(

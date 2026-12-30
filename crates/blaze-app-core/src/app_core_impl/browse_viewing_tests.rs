@@ -299,3 +299,103 @@ fn folders_are_viewed_together_too() {
         ("2 Items", "2 files from 2 items")
     );
 }
+
+/// Folders that are viewed together are rows of the list, open, with their files below (the owner, 2026-12-30). A click goes to a photo of the deck there is, the eye
+/// goes along from folder to folder, and folders fold as anywhere in the list.
+#[test]
+fn folders_viewed_together_have_their_files_nested() {
+    let files = [
+        "trip/a/1.jpg",
+        "trip/a/2.jpg",
+        "trip/b/3.jpg",
+        "trip/b/deep/4.jpg",
+        "trip/c/5.jpg",
+        "trip/z.jpg",
+    ];
+    let (_dir, root) = tree(&files);
+    let mut core = viewing(&root, "trip", 0);
+    core.persist_prefs = false;
+    core.settings.recursive = false;
+    core.browse_focus(at(&core, "a", 0));
+    ["b", "z.jpg"].iter().for_each(|n| toggle(&mut core, n));
+    assert!(core.browse_view_picked());
+    walked(&mut core);
+    let listed = |core: &AppCore| -> Vec<String> {
+        let rows = (0..core.browse_view().rows).map(|r| core.browse_row(r).unwrap());
+        rows.map(|r| {
+            format!(
+                "{}{}{}",
+                "  ".repeat(r.depth),
+                r.name,
+                if r.here { " <" } else { "" }
+            )
+        })
+        .collect()
+    };
+    let all = [
+        "a",
+        "  1.jpg <",
+        "  2.jpg",
+        "b",
+        "  deep",
+        "  3.jpg",
+        "z.jpg",
+    ];
+    assert_eq!(listed(&core), all);
+    let row = core.browse_viewing().unwrap();
+    assert_eq!((&*row.name, row.here, row.folders), ("3 Items", true, 1));
+    // A click shows the photo that the viewer has already, and nothing is opened for it.
+    let deck_before = core.content_gen;
+    core.effects.clear();
+    assert!(core.browse_click(at(&core, "3.jpg", 0)));
+    shown(&mut core);
+    settle(&mut core);
+    let on_screen = |core: &AppCore| {
+        let path = core.source.path(core.displayed_item.unwrap()).unwrap();
+        path.strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    assert_eq!(on_screen(&core), "trip/b/3.jpg");
+    assert_eq!(core.content_gen, deck_before);
+    let opens = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
+    assert!(!core.effects.iter().any(opens));
+    // Folded, the folder has the eye. Opened again, the photo.
+    assert!(core.browse_set_open(at(&core, "b", 0), false));
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a", "  1.jpg", "  2.jpg", "b <", "z.jpg"]);
+    // Somewhere else and back: it's as it was left.
+    core.browse_to(root.join("trip/c"));
+    settle(&mut core);
+    assert!(core.browse_viewer_name().is_some());
+    core.browse_show_current();
+    settle(&mut core);
+    assert!(core.browse_viewing().unwrap().here);
+    assert!(core.browse_back());
+    assert!(core.browse_back());
+    settle(&mut core);
+    assert_eq!(listed(&core), ["a", "  1.jpg", "  2.jpg", "b <", "z.jpg"]);
+    // What comes into one of them is listed, and checks are the files' own.
+    assert!(core.browse_set_open(at(&core, "b", 0), true));
+    settle(&mut core);
+    std::fs::write(root.join("trip/a/new.jpg"), "x").unwrap();
+    assert!(core.browse_watched().contains(&root.join("trip/a")));
+    core.browse_refresh();
+    settle(&mut core);
+    assert!(
+        listed(&core).contains(&"  new.jpg".to_string()),
+        "{:?}",
+        listed(&core)
+    );
+    assert!(core.browse_check(at(&core, "2.jpg", 0), false));
+    assert!(core.is_checked(&root.join("trip/a/2.jpg")));
+    assert_eq!(core.browse_view().checked, 1);
+    // Side by side there's no room for folders in each other: all of the pictures, as before.
+    core.browse_set_layout(crate::browse::Layout::Grid);
+    settle(&mut core);
+    assert_eq!(rows(&core), ["1.jpg", "2.jpg", "3.jpg", "z.jpg"]);
+    core.browse_set_layout(crate::browse::Layout::List);
+    settle(&mut core);
+    assert!(listed(&core).contains(&"  2.jpg".to_string()));
+}

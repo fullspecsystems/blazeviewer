@@ -6,7 +6,6 @@
 //! A drive over the network often says nothing about what others do there. Then it's as before: coming back to Blaze reads the folder.
 
 use super::*;
-use crate::browse::Place;
 
 /// How long changes are gathered.
 const GATHER: Duration = Duration::from_millis(200);
@@ -30,7 +29,7 @@ impl AppCore {
     /// The folders to watch: the one that's listed, and those that are open in the list. Only what could be read, so nobody is asked for permission, and
     /// only while Browse is on screen.
     pub fn browse_watched(&self) -> Vec<PathBuf> {
-        let Place::Folder(folder) = &self.browse.place else {
+        let Some(folder) = self.browse.reads() else {
             return Vec::new();
         };
         if !self.browse_on_screen() || !self.browse.parts.contains_key(folder) {
@@ -38,10 +37,11 @@ impl AppCore {
         }
         let open = self.browse.open.iter();
         let read = |f: &&PathBuf| self.browse.parts.contains_key(*f);
-        std::iter::once(folder)
-            .chain(open.filter(read))
+        let first = Some(folder).filter(|f| !f.as_os_str().is_empty());
+        (first.into_iter())
+            .chain(open.filter(read).map(PathBuf::as_path))
             .take(MOST)
-            .cloned()
+            .map(Path::to_path_buf)
             .collect()
     }
 

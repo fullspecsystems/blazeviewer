@@ -466,6 +466,8 @@ pub struct Browse {
     pub(crate) viewed_from: Option<Stop>,
     /// The folders, or folders and files, that somebody has opened together, in their order. Empty for anything else that's in the viewer.
     pub(crate) together: Vec<PathBuf>,
+    /// For which of those the list has its folders open ([`is_nested`](Self::is_nested)).
+    pub(crate) nested_for: Vec<PathBuf>,
     /// Where the viewer's files are from, for that deck.
     pub(crate) deck_from:
         std::cell::RefCell<Option<crate::app_core_impl::browse_viewing::DeckFrom>>,
@@ -536,6 +538,26 @@ pub(crate) struct Checked {
 }
 
 impl Browse {
+    /// Folders that are viewed together are the rows of the list, with what's in them below (the owner, 2026-12-30: "showing all the files nested in their folders kind
+    /// of makes sense"). Side by side there's no room for that, so the grid has all of their pictures.
+    pub(crate) fn is_nested(&self) -> bool {
+        self.place == Place::Deck && !self.together.is_empty() && self.layout == Layout::List
+    }
+
+    /// The folder that's read for the list, and "" where it's put together from several: then each file is in its own.
+    pub(crate) fn reads(&self) -> Option<&Path> {
+        match &self.place {
+            Place::Folder(folder) => Some(folder),
+            Place::Deck if self.is_nested() => Some(Path::new("")),
+            Place::Deck | Place::Checked => None,
+        }
+    }
+
+    /// As [`Place::on_disk`], for what's listed now.
+    pub(crate) fn on_disk(&self) -> Option<&Path> {
+        self.reads().or_else(|| self.place.on_disk())
+    }
+
     pub fn pending(&self) -> bool {
         self.arranging() || self.reading.is_some() || self.asking.is_some()
     }
@@ -593,6 +615,7 @@ impl Browse {
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
         (self.known, self.asking, self.waits_at) = (None, None, None);
         (self.open, self.parts, self.opened) = (stop.open, Parts::new(), false);
+        self.nested_for.clear();
         self.stale = matches!(self.place, Place::Folder(_));
         self.version += 1;
         (self.looks_soon, self.opens_soon) = (false, false);
@@ -655,6 +678,9 @@ impl Browse {
         };
         place(&mut self.place);
         folders(&mut self.open);
+        let together = self.together.iter_mut().chain(&mut self.nested_for);
+        let mut moved = false;
+        together.for_each(|f| moved |= m.follow(f));
         let stops = self.back.iter_mut().chain(&mut self.forward);
         for stop in stops.chain(&mut self.viewed_from) {
             place(&mut stop.place);
@@ -680,12 +706,12 @@ impl Browse {
             .flatten();
         ids.for_each(|id| m.follow_id(id));
         self.lost_archive.iter_mut().for_each(|a| _ = m.follow(a));
-        if inside {
+        if inside || moved && self.is_nested() {
             // What's listed has the old paths, and a click on one would lead nowhere.
             let stop = self.stop();
             self.go(stop);
         }
-        self.stale = matches!(self.place, Place::Folder(_));
+        self.stale = self.reads().is_some();
     }
 
     /// Where somebody is now, for coming back.
