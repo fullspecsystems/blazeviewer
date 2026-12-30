@@ -7,6 +7,9 @@
 //! Linux: `text/uri-list` through arboard, which has no word for a cut. So on every system Blaze remembers what it put
 //! there itself. Only Linux infers Cut from this list. Windows uses the current clipboard's preferred effect.
 //!
+//! Whether the clipboard still holds what Blaze put there: on Windows its sequence number says, which changes with every
+//! write by anybody (another program can copy the very same files after Blaze, Armin). On Linux the paths say.
+//!
 //! The clipboard is an explicit command, outside the no-trace guarantee (see `clipboard.rs`).
 
 use std::path::{Path, PathBuf};
@@ -14,6 +17,8 @@ use std::sync::Mutex;
 
 /// What Blaze itself last put on the clipboard: the files, a folder ending in a separator, and whether they were cut.
 static OURS: Mutex<Option<(Vec<PathBuf>, bool)>> = Mutex::new(None);
+/// The clipboard's sequence number right after Blaze put them there (Windows; `None` elsewhere).
+static OURS_AT: Mutex<Option<u32>> = Mutex::new(None);
 
 /// Without the separator at a folder's end, as Explorer and the file managers want a path. A drive's root keeps it.
 pub fn without_separator(path: &Path) -> PathBuf {
@@ -44,11 +49,22 @@ fn recognised(listed: Vec<PathBuf>, ours: Option<&(Vec<PathBuf>, bool)>) -> (Vec
 pub fn put(files: &[PathBuf], cut: bool) -> Result<(), String> {
     platform::put(files, cut)?;
     *OURS.lock().unwrap_or_else(|e| e.into_inner()) = Some((files.to_vec(), cut));
+    *OURS_AT.lock().unwrap_or_else(|e| e.into_inner()) = sequence();
     Ok(())
 }
 
-/// The files on the clipboard, a folder ending in a separator, and whether they're to be moved. `None`: no files.
-pub fn take() -> Option<(Vec<PathBuf>, bool)> {
+/// The clipboard's sequence number, which every write changes (Windows); `None` where there's none.
+fn sequence() -> Option<u32> {
+    #[cfg(test)]
+    if let Some(n) = TEST_SEQUENCE.with(|s| s.get()) {
+        return Some(n);
+    }
+    platform::sequence()
+}
+
+/// The files on the clipboard, a folder ending in a separator, whether they're to be moved, and whether they're what
+/// Blaze put there itself (nobody has written to the clipboard since). `None`: no files.
+pub fn take() -> Option<(Vec<PathBuf>, bool, bool)> {
     #[cfg(test)]
     let (listed, moving) = match TEST_READ.with(|mock| mock.take()) {
         Some(read) => read,
@@ -56,10 +72,26 @@ pub fn take() -> Option<(Vec<PathBuf>, bool)> {
     };
     #[cfg(not(test))]
     let (listed, moving) = platform::take()?;
-    let ours = OURS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let (files, ours_cut) = recognised(listed, ours.as_ref());
+    let record = OURS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Where the clipboard says whether it's still ours, only then is it: the same paths from another program are its.
+    let still = match (
+        *OURS_AT.lock().unwrap_or_else(|e| e.into_inner()),
+        sequence(),
+    ) {
+        (Some(then), Some(now)) => then == now,
+        (None, Some(_)) => false,
+        (_, None) => true,
+    };
+    // Ours: nobody has written since, and it's Blaze's own list. Then folders keep their mark, and a cut on Linux says so.
+    let record = record.filter(|_| still);
+    let (files, ours_cut) = recognised(listed.clone(), record.as_ref());
+    let ours = record.as_ref().is_some_and(|(mine, _)| {
+        mine.iter()
+            .map(|p| without_separator(p))
+            .eq(listed.iter().map(|p| without_separator(p)))
+    });
     // A later Copy in Explorer can have the exact same paths as an earlier Cut here.
-    Some((files, moving || (!cfg!(windows) && ours_cut)))
+    Some((files, moving || (!cfg!(windows) && ours_cut), ours))
 }
 
 /// Files that were cut have been pasted: the clipboard is emptied, so that a second paste doesn't move them again.
@@ -164,6 +196,12 @@ mod platform {
         effect == DROPEFFECT_MOVE.0
     }
 
+    /// The clipboard's sequence number, which every write by anybody changes.
+    pub fn sequence() -> Option<u32> {
+        // SAFETY: a plain query.
+        Some(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() })
+    }
+
     pub fn take() -> Option<(Vec<PathBuf>, bool)> {
         // SAFETY: the clipboard's data object, asked for its files and its effect, and let go.
         unsafe {
@@ -195,6 +233,11 @@ mod platform {
         let plain: Vec<PathBuf> = files.iter().map(|f| super::without_separator(f)).collect();
         let mut board = arboard::Clipboard::new().map_err(|e| e.to_string())?;
         board.set().file_list(&plain).map_err(|e| e.to_string())
+    }
+
+    /// No number to tell writes apart: the paths say whether it's what Blaze put there.
+    pub fn sequence() -> Option<u32> {
+        None
     }
 
     /// A list from elsewhere has no word for a cut, and folders are known only when Blaze put them there.
@@ -258,6 +301,7 @@ mod tests {
 #[cfg(test)]
 thread_local! {
     static TEST_READ: std::cell::Cell<Option<(Vec<PathBuf>, bool)>> = const { std::cell::Cell::new(None) };
+    static TEST_SEQUENCE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 #[test]
@@ -265,8 +309,40 @@ thread_local! {
 fn a_later_copy_of_the_same_files_is_not_an_earlier_cut() {
     let paths = vec![PathBuf::from(r"C:\fixture\file.jpg")];
     *OURS.lock().unwrap() = Some((paths.clone(), true));
+    *OURS_AT.lock().unwrap() = Some(7);
+    TEST_SEQUENCE.with(|s| s.set(Some(8)));
     TEST_READ.with(|mock| mock.set(Some((paths.clone(), false))));
     let actual = take();
     *OURS.lock().unwrap() = None;
-    assert_eq!(actual, Some((paths, false)));
+    *OURS_AT.lock().unwrap() = None;
+    TEST_SEQUENCE.with(|s| s.set(None));
+    assert_eq!(actual, Some((paths, false, false)));
+}
+
+/// What Blaze put there is its own while nobody has written to the clipboard since; the very same files copied by another
+/// program after that are the other program's (Armin), and a folder keeps its mark only while they're ours.
+#[test]
+#[cfg(windows)]
+fn the_clipboard_is_blazes_only_while_nobody_has_written_to_it() {
+    let ours = vec![PathBuf::from(r"C:\p\a.jpg"), PathBuf::from(r"C:\p\trip\")];
+    let listed = vec![PathBuf::from(r"C:\p\a.jpg"), PathBuf::from(r"C:\p\trip")];
+    *OURS.lock().unwrap() = Some((ours.clone(), false));
+    *OURS_AT.lock().unwrap() = Some(41);
+    TEST_SEQUENCE.with(|s| s.set(Some(41)));
+    TEST_READ.with(|mock| mock.set(Some((listed.clone(), false))));
+    assert_eq!(
+        take(),
+        Some((ours.clone(), false, true)),
+        "nobody wrote since"
+    );
+    TEST_SEQUENCE.with(|s| s.set(Some(42)));
+    TEST_READ.with(|mock| mock.set(Some((listed.clone(), true))));
+    assert_eq!(
+        take(),
+        Some((listed, true, false)),
+        "another program cut the same files"
+    );
+    *OURS.lock().unwrap() = None;
+    *OURS_AT.lock().unwrap() = None;
+    TEST_SEQUENCE.with(|s| s.set(None));
 }

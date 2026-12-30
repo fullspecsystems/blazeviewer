@@ -5320,8 +5320,10 @@ impl App {
                     // The clipboard's files into Browse's folder (task #360), a folder's path ending in a separator. Moved
                     // when they were cut or somebody asked; with none, the core says that there's nothing to paste.
                     contract::CoreEffect::PasteFiles { moving } => {
-                        let (files, cut) = file_clipboard::take().unwrap_or_default();
-                        if self.core.browse_paste(files, moving || cut) && cut {
+                        // `ours`: nobody has written to the clipboard since Blaze put its files there (the clipboard says,
+                        // not the paths: another program can copy the very same files after that, Armin).
+                        let (files, cut, ours) = file_clipboard::take().unwrap_or_default();
+                        if self.core.browse_paste_from(files, moving || cut, ours) && cut {
                             // As Explorer does: files that were cut are pasted once.
                             file_clipboard::pasted_cut();
                         }
