@@ -76,7 +76,7 @@ Folder, Undo, deleting or moving files.
 - **Checked and selected are two things.** V checks, the checkmark says so, and it goes along from folder to folder. Selected are the blue rows of one list. Right-click has Check,
   Check 12 Files, and Select Checked Files. **All guides that say "selected" for photos with a checkmark need the new word**, and the pictures of those menus.
 - **View Folder** and the button with the eye are beside the filter now, or in a line of their own in a narrow window.
-- **New files:** what another program saves in the listed folder shows up by itself (the Mac so far; Windows and Linux when Blaze comes to the front).
+- **New files:** what another program saves in the listed folder shows up by itself: at once on the Mac and Linux, within about two seconds on Windows. On Windows, a USB stick, card or network drive shows only what Explorer does there, and the rest when Blaze comes to the front. A file that grows, such as a download, keeps its old size in the list until then.
 - **Progress:** moving, copying or deleting many or large files says how far it is after half a second. Esc stops it, what has arrived stays, and Undo takes
   it back.
 - **Next Folder on the Mac** goes over folders that macOS asks about: Desktop, Documents, Downloads, Music, Library, cloud drives, other drives. Opened by name they work.
