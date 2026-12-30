@@ -1436,6 +1436,7 @@ impl NativePane {
             return;
         }
         self.layout_key = Some(key);
+        self.field_aside();
         let (x, y, w, h) = rect;
         Self::place(self.pane, x, y, w, h);
         let pad = self.px(8.0);
@@ -1707,6 +1708,8 @@ impl NativePane {
         if self.images == Some(key) && (self.cells.is_some() || !grid && list_edge == 0) {
             return;
         }
+        // Taller or shorter rows: the field goes to its row's new place (Armin: it stayed over another file's name).
+        self.field_aside();
         let was = self.images.map(|k| k.0);
         let edge = if grid { grid_edge } else { list_edge };
         // The list lets go of the old cells before they go.
@@ -1851,8 +1854,10 @@ impl NativePane {
             self.layout_key = None;
         }
         let height = size.1 as i32 - top as i32;
-        // A field for a name is cancelled by the list moving or changing size: the layout waits until it's closed.
-        if SHARED.with(|s| s.borrow().renaming.is_none()) {
+        // The list moving or changing size ends its field for a name: the field is set aside and comes back on its row
+        // (`field_aside`), so the pane follows the window and its edges at once (Armin: they stayed put until the field
+        // closed). The sidebar's own field still waits for the layout until it's closed.
+        if !SHARED.with(|s| matches!(s.borrow().renaming, Some(Renaming::Tree { .. }))) {
             self.layout(
                 (0, top as i32, (width as i32).min(size.0 as i32), height),
                 types_on,
@@ -2280,6 +2285,40 @@ impl NativePane {
                 self.give_back_focus();
             }
         }
+    }
+
+    /// The list's field for a name ends now, without a name, and comes back on its file's row with the rest of this sync
+    /// (as a field the list ended by itself does), with what was typed and the caret: before the list moves, changes size,
+    /// or gets taller or shorter rows, any of which would end it or leave it over another file's row.
+    fn field_aside(&self) {
+        let what = SHARED.with(|s| {
+            let mut s = s.borrow_mut();
+            match s.renaming {
+                Some(Renaming::Row { .. }) => s.renaming.take(),
+                _ => None,
+            }
+        });
+        let Some(what) = what else {
+            return;
+        };
+        let edit = HWND(send(self.list, LVM_GETEDITCONTROL, 0, 0) as *mut core::ffi::c_void);
+        let (typed, sel) = match edit.is_invalid() {
+            false => (text_of(edit), send(edit, EM_GETSEL, 0, 0)),
+            true => match SHARED.with(|s| s.borrow().field_seen.clone()) {
+                Some(seen) => seen,
+                None => return,
+            },
+        };
+        // SAFETY: the keyboard to our own list, which ends its field; with no row set, its name goes nowhere.
+        unsafe { set_focus(self.list) };
+        SHARED.with(|s| {
+            s.borrow_mut().reopen = Some(Kept {
+                what,
+                typed,
+                sel,
+                tries: 0,
+            })
+        });
     }
 
     /// The field opens on this row, which its file has now, with what was typed and the selection. It opens with the file's
