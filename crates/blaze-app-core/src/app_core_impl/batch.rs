@@ -280,6 +280,7 @@ impl AppCore {
             self.show_toast("Still working on the last command");
             return;
         }
+        self.ours_go(files.iter().map(|(_, path)| path).chain(&folders));
         // A Live Photo's movie goes along with its photo. If both are selected, the photo is filed first and takes it along, so that they
         // keep one name. In the Trash each has its own place, so there the movie goes first.
         let last = matches!(what, What::File { .. });

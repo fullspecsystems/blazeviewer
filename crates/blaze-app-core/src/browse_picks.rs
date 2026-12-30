@@ -10,6 +10,20 @@ use crate::browse::{Rows, Spot};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+/// The files and folders that a menu's Delete is about, from when it was opened.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ToTrash {
+    pub(crate) files: Vec<std::path::PathBuf>,
+    pub(crate) folders: Vec<std::path::PathBuf>,
+}
+
+impl ToTrash {
+    /// How many that is. What's in a folder goes along and doesn't count.
+    pub fn count(&self) -> usize {
+        self.files.len() + self.folders.len()
+    }
+}
+
 /// How a click on a row counts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pick {

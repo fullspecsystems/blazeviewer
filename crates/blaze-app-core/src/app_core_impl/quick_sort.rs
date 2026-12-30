@@ -90,6 +90,7 @@ impl AppCore {
             seen: None,
         };
         let undo_place = job.undo_place;
+        self.ours_go([&job.src]);
         if !self.quick_sort_queue().submit(SortWork::File(job)) {
             self.undo_stack.settle(undo_place, None);
             self.show_toast("Sort failed");

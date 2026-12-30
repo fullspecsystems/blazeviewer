@@ -4053,9 +4053,13 @@ final class BrowseTests: XCTestCase {
         // Chosen on a row outside: that row alone, and no question about the Trash. A test's core leaves the real Trash
         // alone, so the file doesn't go. Blaze then asks what it asks when a Trash refuses: whether to delete for good.
         let waterfall = root.appending(path: "Iceland/Waterfall.jpg")
+        let selected = browse.selectedRows
+        XCTAssertFalse(selected.contains(5))
         let outside = try XCTUnwrap(menu(5).items.first { $0.title == "Move to Trash" })
+        // Something else is selected while the menu is open. It's still about the row it was opened on.
+        list.click(row: 1)
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(outside.action), to: outside.target, from: outside))
-        XCTAssertEqual(browse.selectedRows, [5], "that row alone")
+        XCTAssertEqual(browse.selectedRows, [1], "the selection is left alone")
         wait("the Trash refused") { !core.dialog_confirm_to_trash() && core.dialog_message().toString().contains("Waterfall.jpg") }
         XCTAssertTrue(FileManager.default.fileExists(atPath: waterfall.path))
         core.dialog_confirm_answered(false)

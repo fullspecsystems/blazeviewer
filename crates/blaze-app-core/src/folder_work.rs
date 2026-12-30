@@ -205,6 +205,7 @@ impl FolderWork {
                 not_in_a_photo_library(from)?;
                 not_in_a_photo_library(to)?;
                 a_folder(from)?;
+                no_library(from)?;
                 let done = match respelled(from, to) {
                     true => std::fs::rename(from, to),
                     false => rename_no_replace(from, to),
@@ -288,20 +289,28 @@ fn a_folder(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Whether the folder has a photo library in it, as Pictures mostly does. Blaze changes nothing in one, and a folder takes along what's in
-/// it. Not all of the folder is gone through for that: people don't keep one deeper down.
+/// So many folders are looked into for a photo library, those nearest to the top first. A folder with a program's hundred thousand little ones in it would take minutes
+/// on a share, and a library isn't down there.
+const LOOKED_INTO: usize = 5_000;
+
+/// Whether the folder has a photo library in it, however deep, as Pictures mostly does. Blaze changes nothing in one, and a folder takes along what's in it.
 fn no_library(folder: &Path) -> Result<(), String> {
-    fn has(folder: &Path, deeper: usize) -> bool {
+    let mut next = std::collections::VecDeque::from([folder.to_path_buf()]);
+    for _ in 0..LOOKED_INTO {
+        let Some(folder) = next.pop_front() else {
+            return Ok(());
+        };
+        // One that can't be read says nothing. Its name has been looked at.
         let inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
-        inside
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .map(|e| e.path())
-            .any(|p| blaze_source::is_photo_library(&p) || deeper > 0 && has(&p, deeper - 1))
+        for entry in inside.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            let path = entry.path();
+            if blaze_source::is_photo_library(&path) {
+                return Err(LIBRARY.into());
+            }
+            next.push_back(path);
+        }
     }
-    match has(folder, 2) {
-        true => Err(LIBRARY.into()),
-        false => Ok(()),
-    }
+    Ok(())
 }
 
 /// Before a folder is moved or copied: both ends are what they should be, and it doesn't go into itself, also by way of a link.
@@ -870,5 +879,35 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert!(there.contains(&"TRIP".into()), "{there:?}");
+    }
+
+    #[test]
+    fn a_library_deep_down_stays_and_so_does_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("annual");
+        let library = from.join("a/b/c/d/Family.photoslibrary");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::create_dir(dir.path().join("there")).unwrap();
+        let to = dir.path().join("there/annual");
+        let renamed = dir.path().join("yearly");
+        for work in [
+            FolderWork::Move {
+                from: from.clone(),
+                to: to.clone(),
+            },
+            FolderWork::Copy {
+                from: from.clone(),
+                to,
+            },
+            FolderWork::Rename {
+                from: from.clone(),
+                to: renamed,
+            },
+            FolderWork::Trash { at: from.clone() },
+        ] {
+            let done = work.run(&AtomicBool::new(false));
+            assert_eq!(done.err().as_deref(), Some(LIBRARY));
+            assert!(library.exists());
+        }
     }
 }

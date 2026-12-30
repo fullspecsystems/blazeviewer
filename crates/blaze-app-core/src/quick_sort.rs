@@ -434,6 +434,11 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
     // nothing to do with `trip.mov`.
     let is_photo = is_photo_name(image_name);
     let is_song = is_song_name(image_name);
+    // `report.docx` and `report.txt` are two documents, and moving one of them must never move the other.
+    let shares_its_stem = is_photo || is_song || is_film_name(image_name);
+    if !shares_its_stem && !is_drawn_name(image_name) {
+        return Vec::new();
+    }
     // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
     // companion named after the stem alone.
     let rivals: Vec<&str> = siblings
@@ -497,7 +502,7 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         let Some(tail) = lower.strip_prefix(&lower_stem) else {
             continue;
         };
-        if !tail.starts_with('.') {
+        if !tail.starts_with('.') || !shares_its_stem {
             continue;
         }
         let ext = tail.rsplit('.').next().unwrap_or("");
@@ -562,6 +567,20 @@ fn is_photo_name(name: &str) -> bool {
         Some(LibraryItemKind::Image)
     ) && !blaze_decode::pdf::is_pdf(name)
         && !blaze_decode::is_drawn_to_fit(split_name(name).1.trim_start_matches('.'))
+}
+
+fn is_film_name(name: &str) -> bool {
+    use crate::video::{classify_library_file, LibraryItemKind};
+    let kind = classify_library_file(Path::new(name));
+    matches!(kind, Some(LibraryItemKind::Video(_)))
+}
+
+/// A PDF, a drawing or a 3D model. Blaze shows it like a picture, and it's a document all the same: only a file that has the whole name in its own, such as
+/// `plan.pdf.xmp`, belongs to it.
+fn is_drawn_name(name: &str) -> bool {
+    use crate::video::{classify_library_file, LibraryItemKind};
+    let kind = classify_library_file(Path::new(name));
+    matches!(kind, Some(LibraryItemKind::Image)) && !is_photo_name(name)
 }
 
 fn is_song_name(name: &str) -> bool {
@@ -2115,8 +2134,27 @@ mod tests {
 
     #[test]
     fn a_file_is_never_its_own_companion() {
-        let out = found("notes.txt", &["notes.txt", "notes.txt.txt"]);
-        assert_eq!(out, vec!["notes.txt.txt".to_string()], "{out:?}");
+        let out = found("a.jpg", &["a.jpg", "A.jpg", "a.jpg.txt"]);
+        assert_eq!(out, vec!["a.jpg.txt".to_string()], "{out:?}");
+    }
+
+    /// Only a photo, a film or a song takes others along. Two documents with one name are two documents (a review, 2026-12-30).
+    #[test]
+    fn a_document_takes_no_other_file_along() {
+        let beside = [
+            "report.txt",
+            "report.xmp",
+            "report.srt",
+            "report.json",
+            "report.pdf.xmp",
+        ];
+        for document in ["report.docx", "report.zip", "report.txt", "report"] {
+            assert!(found(document, &beside).is_empty(), "{document}");
+        }
+        // Blaze shows these like a picture. What has the whole name in its own is about nothing else.
+        assert_eq!(found("report.pdf", &beside), ["report.pdf.xmp"]);
+        assert!(found("report.svg", &beside).is_empty());
+        assert_eq!(found("report.jpg", &["report.xmp"]), ["report.xmp"]);
     }
 
     #[test]

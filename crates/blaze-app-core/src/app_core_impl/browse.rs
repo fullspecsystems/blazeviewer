@@ -324,8 +324,18 @@ impl AppCore {
         self.emit_panels_changed();
     }
 
+    /// A command of Blaze's own takes these away. Then the next one is selected in the list.
+    pub(super) fn ours_go<'a>(&mut self, paths: impl IntoIterator<Item = &'a PathBuf>) {
+        let ours = Arc::make_mut(&mut self.browse.ours);
+        if ours.len() > 100_000 {
+            ours.clear(); // only the last ones matter
+        }
+        ours.extend(paths.into_iter().map(|p| path_id(p)));
+    }
+
     /// Something has happened to these files. The folder that's listed may hold them, even if the viewer is elsewhere.
     pub(super) fn browse_hears_of(&mut self, paths: &[PathBuf]) {
+        self.ours_go(paths);
         if let Some(folder) = self.browse.reads() {
             let open = &self.browse.open;
             let listed = |f: &Path| f == folder || open.contains(f);
@@ -1272,7 +1282,14 @@ impl AppCore {
         let Some(last) = view.rows.checked_sub(1) else {
             return;
         };
-        let row = view.focus.map_or(0, |f| f.saturating_add_signed(by));
+        // From a row that has gone, Down goes to what's in its place now, and Up to the one before that.
+        let gone = self.browse.left.as_ref().filter(|_| view.focus.is_none());
+        let at = gone.and_then(|l| self.browse_rows()?.row_of(l.near.entry));
+        let row = match (view.focus, at) {
+            (Some(row), _) => row.saturating_add_signed(by),
+            (None, Some(row)) => row.saturating_add_signed(by - isize::from(by > 0)),
+            (None, None) => 0,
+        };
         let version = view.version;
         self.browse_focus(At {
             version,
@@ -1563,10 +1580,7 @@ impl AppCore {
         let Some(rows) = self.browse_rows().filter(|_| self.browse.rows_match()) else {
             return;
         };
-        let picked = (0..rows.entries.len()).filter(|&r| self.is_picked(rows.entries[r]));
-        let files: Vec<usize> = picked
-            .filter(|&r| rows.entries[r] >= self.browse_folders())
-            .collect();
+        let files = self.picked_file_rows();
         let on = !files.iter().all(|&r| self.is_row_checked(r));
         if !on
             && !files.is_empty()

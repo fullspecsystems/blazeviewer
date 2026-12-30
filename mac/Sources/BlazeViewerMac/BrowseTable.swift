@@ -416,9 +416,8 @@ final class BrowseMenu: NSObject {
             add("Advanced Rename…") { model.renameMany(path: url.path, near: at.row) }
         }
         menu.addItem(.separator())
-        add(trashTitle(count)) {
-            model.trash(path: url.path, near: at.row)
-        }
+        let aim = model.aim(at)
+        if aim.count > 0 { add(trashTitle(aim.count)) { model.trashAimed(aim.menu) } }
         place(menu, url, isFolder: r.isFolder, model)
         if r.isFolder { putChecked(menu, into: url.path, model) }
         // The checks are the viewer's, and the commands here are about the blue rows. This makes the one the other (the owner asked for it, 2026-12-29).

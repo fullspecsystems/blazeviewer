@@ -17,7 +17,7 @@
 //! an earlier question than the last one is thrown away. Until the answer is there, the old rows stay, together with the
 //! listing they were made from: a row's number then may mean another file in the one there is now.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -435,6 +435,11 @@ pub struct Browse {
     pub(crate) version: u64,
     /// The row the arrow keys are at. Kept while nothing matches, to come back to.
     pub(crate) focus: Option<Spot>,
+    /// The selected row has gone, and nobody has chosen another: a filter hides it, or another program has taken the file away. Then nothing is selected, because a
+    /// command like Delete would be about something that nobody has chosen, a whole folder perhaps. It's selected again as soon as it's back.
+    pub(crate) left: Option<Left>,
+    /// What Blaze's own commands have taken away, by id. After those the next row is selected, so that somebody can go on.
+    pub(crate) ours: Arc<HashSet<String>>,
     pub(crate) picks: crate::browse_picks::Picks,
     /// The viewer still shows what's in this archive, and it has been deleted from here. It has no row in the tree any more.
     pub(crate) lost_archive: Option<PathBuf>,
@@ -617,6 +622,7 @@ impl Browse {
         self.place = stop.place;
         self.filter = stop.filter;
         (self.focus, self.top, self.check_from) = (stop.focus, stop.top, None);
+        self.left = None;
         self.picks.one(None);
         self.picks_wanted = Some(stop.picks).filter(|p| !p.is_empty());
         (self.rows, self.listing, self.reading, self.trouble) = (None, None, None, None);
@@ -782,6 +788,8 @@ impl Browse {
                 many: self.picks.many.clone(),
                 picks: self.picks.changes,
                 focus: (self.focus.clone()).or_else(|| start().filter(|_| !self.picks.none)),
+                left: self.left.clone().filter(|_| self.focus.is_none()),
+                ours: self.ours.clone(),
                 top: self.top.clone(),
                 check_from: self.check_from.clone(),
             },
@@ -828,6 +836,8 @@ impl Browse {
             theirs.and_then(|spot| rows.find(&spot)).or(found)
         };
         self.focus = keep(self.focus.take(), answer.asked.focus, answer.found.focus);
+        self.left = answer.found.left.filter(|_| self.focus.is_none());
+        self.picks.none |= self.left.is_some(); // nor is it the photo on screen
         self.top = keep(self.top.take(), answer.asked.top, answer.found.top);
         self.check_from = keep(
             self.check_from.take(),
@@ -988,8 +998,18 @@ pub(crate) struct Spots {
     many: Option<Arc<Many>>,
     picks: u64,
     focus: Option<Spot>,
+    left: Option<Left>,
+    ours: Arc<HashSet<String>>,
     top: Option<Spot>,
     check_from: Option<Spot>,
+}
+
+/// A selected row that has gone.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Left {
+    pub was: Spot,
+    /// What's at its place now, for the arrow keys to go on from.
+    pub near: Spot,
 }
 
 pub(crate) struct Answer {
@@ -1173,21 +1193,20 @@ fn arrange(names: &mut Names, ask: &Ask, stop: impl Fn() -> bool) -> Option<Answ
     }
     let (spots, before) = (&ask.spots, ask.before.as_ref());
     let near = |spot: &Option<Spot>| settle(&rows, spot.as_ref()?, before);
-    // Somebody is looking for something else now. If what was selected isn't that, it's the first one that is, and never
-    // whatever has come to its place, nor a folder that's only there for what's in it.
+    // Somebody is looking for something else now. If what was selected isn't that, the rows begin at the top.
     let asked = |b: &Rows| b.filter == ask.filter && b.types == ask.types;
     let new = !(ask.filter.is_empty() && ask.types.is_empty()) && !before.is_some_and(asked);
     let known = |s: &Spot| before.is_some_and(|b| b.from(&listing.files) && b.has(s.entry));
     let place = |s: &Spot| known(s).then_some(s.entry).or_else(|| find(listing, s));
     let strayed = |s: &Spot| new && !place(s).is_some_and(fits);
-    let first = first.filter(|_| spots.focus.as_ref().is_some_and(strayed));
-    let first = first.map(|entry| Spot {
-        entry,
-        id: listing.id(entry),
-    });
+    let (focus, left) = selected_after(&rows, spots, before, fits);
+    let was = spots.focus.as_ref();
+    let begins = was.is_some_and(strayed) && first.is_some();
     let found = Spots {
-        top: near(&spots.top).filter(|_| first.is_none()),
-        focus: first.or_else(|| near(&spots.focus)),
+        top: near(&spots.top).filter(|_| !begins),
+        focus,
+        left,
+        ours: spots.ours.clone(),
         many: (spots.many.as_ref())
             .map(|m| Arc::new(Many::of(carry(&m.set, before, &rows, fits), &rows))),
         picks: spots.picks,
@@ -1251,6 +1270,43 @@ fn by_fact<T: Ord>(entries: &mut [usize], reversed: bool, fact: impl Fn(usize) -
 /// The number of a file or folder that will be listed soon. The thread that sorts once counted down from it, one by one, looking for a neighbour: it never came
 /// to an end, and Browse couldn't sort, filter or go anywhere any more (Armin, 2026-12-30).
 pub(crate) const NOT_YET: usize = usize::MAX;
+
+/// What's selected after the rows have changed, or what was. The same file or folder, if it's still listed for itself and not only for what's in it. Another one only
+/// when Blaze itself has taken this one away: whoever deletes one after the other goes on with the next.
+fn selected_after(
+    rows: &Rows,
+    spots: &Spots,
+    before: Option<&Rows>,
+    fits: impl Fn(usize) -> bool,
+) -> (Option<Spot>, Option<Left>) {
+    let Some(was) = (spots.focus.as_ref()).or(spots.left.as_ref().map(|l| &l.was)) else {
+        return (None, None);
+    };
+    let near = spots.left.as_ref().map_or(was, |l| &l.near);
+    let (Some(listing), Some(near)) = (rows.listing(), settle(rows, near, before)) else {
+        return (None, None);
+    };
+    // Nothing is listed, or it isn't yet, and then it's waited for.
+    if spots.focus.is_some() && (rows.entries.is_empty() || was.entry == NOT_YET) {
+        return (rows.find(was).or(Some(was.clone())), None);
+    }
+    let same = before.is_some_and(|b| b.from(&listing.files) && b.has(was.entry));
+    let there = match same && spots.focus.is_some() && rows.has(was.entry) {
+        true => Some(was.clone()),
+        false => rows.find(was),
+    };
+    if let Some(there) = there.filter(|s| fits(s.entry)) {
+        return (Some(there), None);
+    }
+    // What isn't a file on disk can't be told apart like this: a photo that has left the library has done so in the library.
+    let on_disk = Path::new(&was.id).is_absolute();
+    let gone = find(listing, was).is_none();
+    if spots.focus.is_some() && gone && (!on_disk || spots.ours.contains(&was.id)) {
+        return (Some(near), None);
+    }
+    let was = was.clone();
+    (None, Some(Left { was, near }))
+}
 
 /// Where somebody is after the rows have changed: at the same file or folder, or at the nearest one that's still there.
 fn settle(rows: &Rows, was: &Spot, before: Option<&Rows>) -> Option<Spot> {

@@ -527,6 +527,27 @@ impl AppCoreHandle {
         self.core.browse_trash_count()
     }
 
+    /// The menu of this row opens. Its Delete stays about what's selected now, or about this row, however long the menu is open. The answer is the number of that
+    /// menu, for `browse_trash_aimed`.
+    pub(crate) fn browse_aim(&mut self, version: u64, row: usize) -> u64 {
+        let what = self.core.browse_to_trash(At { version, row });
+        self.aimed = (self.aimed.0 + 1, what);
+        self.aimed.0
+    }
+
+    pub(crate) fn browse_aimed_count(&self) -> usize {
+        self.aimed.1.as_ref().map_or(0, |a| a.count())
+    }
+
+    pub(crate) fn browse_trash_aimed(&mut self, aim: u64) {
+        self.core.now = Instant::now();
+        if self.aimed.0 == aim {
+            if let Some(what) = self.aimed.1.take() {
+                self.core.browse_trash_these(what);
+            }
+        }
+    }
+
     pub(crate) fn browse_name_now(&mut self) -> ffi::BrowseAtFfi {
         let at = self.core.browse_name_now();
         ffi::BrowseAtFfi {
